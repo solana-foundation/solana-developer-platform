@@ -1,0 +1,178 @@
+---
+module: subscriptions
+title: Subscriptions
+description: Charge your customers on a schedule from their own wallets, with SDP collecting each period and paying every network fee.
+steps:
+  - Create and activate a plan
+  - Subscribe a customer
+  - Collect each period
+  - Cancel, resume and stop
+---
+
+A subscription charges your customer a fixed amount every period, straight from their own Solana
+wallet. Your customer signs once to subscribe. SDP then collects each period from your plan's
+collector wallet, so the customer never signs again. SDP pays every network fee and every rent
+deposit, so the customer needs no SOL.
+
+The Solana Subscriptions program enforces the terms on chain. Each period it lets SDP pull at most
+the plan's amount, and only into the plan's destination. The customer can cancel from their own
+wallet at any time.
+
+## Prerequisites
+
+- A custody wallet that owns the plan. By default it also collects; set `pullerWalletId` to collect
+  with another of your wallets.
+- A destination for the payments: one of your project's wallets, or a counterparty's Solana
+  `crypto_wallet` account.
+- An API key holding `subscriptions.execute`, whose
+  [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) includes the owner and
+  collector wallets. Creating and editing plans and subscriptions needs only `subscriptions.manage`.
+- A wallet in your app that can sign a Solana transaction for your customer.
+
+## How it works
+
+<HowItWorks>
+
+<Step number={1} title="Create and activate a plan">
+
+Create the plan as a draft, then activate it. Activation creates the plan on chain, signed by its
+owner wallet, and makes it `active` once SDP reads it back with the same terms. An active plan's
+amount, period and destination are fixed: to change them, archive the plan and create another.
+
+<StepPanel>
+
+```bash
+curl -X POST "https://api.solana.com/v1/payments/subscription-plans" \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "ownerWalletId": "wal_merchant",
+    "token": "USDC",
+    "amount": "25.00",
+    "periodHours": 720,
+    "destination": { "walletId": "wal_merchant" }
+  }'
+
+curl -X POST "https://api.solana.com/v1/payments/subscription-plans/psp_example/activate" \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)"
+```
+
+</StepPanel>
+
+</Step>
+
+<Step number={2} title="Subscribe a customer">
+
+Create the subscription for the counterparty and the wallet that pays, then build the
+authorization. Your customer signs the returned `transaction` exactly as it is, and you submit it.
+SDP checks the bytes, adds its fee-payer signature and broadcasts them. Once the authorization
+lands, the subscription is `active` and its first collection is due at once.
+
+<StepPanel>
+
+```bash
+curl -X POST "https://api.solana.com/v1/payments/subscriptions" \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{
+    "planId": "psp_example",
+    "counterpartyId": "cp_example",
+    "subscriberAddress": "CustomerWa11et1111111111111111111111111111"
+  }'
+
+curl -X POST "https://api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction" \
+  -H "Authorization: Bearer $SDP_API_KEY"
+```
+
+```ts
+import {
+  getBase64EncodedWireTransaction,
+  getTransactionDecoder,
+  partiallySignTransaction,
+} from "@solana/kit";
+
+// `preparedTransaction` comes from the build response; `customer` is your customer's key pair or
+// wallet signer.
+const unsigned = getTransactionDecoder().decode(
+  Buffer.from(preparedTransaction.transaction, "base64")
+);
+const signed = await partiallySignTransaction([customer.keyPair], unsigned);
+
+await fetch(
+  `https://api.solana.com/v1/payments/subscriptions/${subscriptionId}/prepared-transactions/${preparedTransaction.id}/submit`,
+  {
+    method: "POST",
+    headers: { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ signedTransaction: getBase64EncodedWireTransaction(signed) }),
+  }
+);
+```
+
+</StepPanel>
+
+A build stays valid for about a minute. If your customer takes longer to sign, build again: the
+build route answers the same transaction while it is still valid and a new one after.
+
+</Step>
+
+<Step number={3} title="Collect each period">
+
+SDP collects every due subscription on its own, from the plan's collector wallet into the plan's
+destination. You can also collect a due period now, with an `Idempotency-Key`: a retry with the same
+key answers the same attempt and never charges twice.
+
+<StepPanel>
+
+```bash
+curl -X POST "https://api.solana.com/v1/payments/subscriptions/psub_example/collect" \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Idempotency-Key: $(uuidgen)"
+```
+
+</StepPanel>
+
+Periods run back to back from the moment the customer subscribed. A period that goes uncollected
+is skipped, not charged later: the program never pulls more than one period's amount, in the period
+it is in.
+
+If a period fails to collect five times, or your custody policy refuses the collection, SDP pauses
+the subscription and records why in `pausedReason`. Fix the cause, for example a customer with too
+little balance, then resume collections with `POST /v1/payments/subscriptions/{subscriptionId}/unpause`.
+
+</Step>
+
+<Step number={4} title="Cancel, resume and stop">
+
+- **Your customer cancels.** Build the cancel with `POST
+  /v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction`, have your customer sign it and
+  submit it. The subscription is `canceling` until the end of the current period: SDP may still
+  collect that period, and your customer may change their mind.
+- **Your customer resumes.** Before the period ends, build the resume with `POST
+  /v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` and submit it the same way. After
+  the period ends, the program refuses a resume, and the customer cannot subscribe to the same plan
+  again.
+- **You stop it.** `POST /v1/payments/subscriptions/{subscriptionId}/cancel` stops collections at
+  once. It needs no signature: your collector wallet is the plan's only puller, so once SDP stops,
+  nothing else can pull.
+
+Your customer can also cancel from their own wallet without your app. SDP reads every subscription's
+state from chain every few minutes, so the subscription shows `canceling` and then `canceled` on its
+own.
+
+</Step>
+
+</HowItWorks>
+
+## Statuses
+
+| Status | Meaning |
+| --- | --- |
+| `pending_authorization` | Created; waiting for the customer's signed authorization. |
+| `active` | Collecting every period. |
+| `paused` | SDP stopped collecting after repeated failures or a custody policy refusal. See `pausedReason`. |
+| `canceling` | The customer canceled; it ends at the end of the current period. |
+| `canceled` | Ended by the customer's cancel or by you. Nothing collects from it again. |
+
+Track changes by polling `GET /v1/payments/subscriptions` with the `status` filter and each
+subscription's `GET /v1/payments/subscriptions/{subscriptionId}/collection-attempts`.
