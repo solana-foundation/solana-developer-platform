@@ -2,6 +2,7 @@ import { COUNTERPARTY_ENTITY_TYPES } from "@sdp/types/counterparties";
 import { OFFRAMP_CRYPTO_RAILS, ONRAMP_CRYPTO_RAILS } from "@sdp/types/payment-rails";
 import {
   PAYMENT_REQUEST_STATUSES,
+  PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES,
   type PaymentRampQuote,
   paymentSubscriptionCollectionAttemptMetadataSchema,
   paymentTransferBatchEstimateWarningSchema,
@@ -55,7 +56,6 @@ import {
   createSubscriptionSchema as createSubscriptionSchemaBase,
   listSubscriptionsQuerySchema as listSubscriptionsQuerySchemaBase,
   paymentSubscriptionStatusSchema as paymentSubscriptionStatusSchemaBase,
-  prepareSubscriptionAuthorizationSchema as prepareSubscriptionAuthorizationSchemaBase,
   prepareSubscriptionCollectionSchema as prepareSubscriptionCollectionSchemaBase,
   prepareSubscriptionLifecycleSchema as prepareSubscriptionLifecycleSchemaBase,
   subscriptionIdParamsSchema as subscriptionIdParamsSchemaBase,
@@ -1166,8 +1166,7 @@ export const createSubscriptionPlanRequestSchema = createSubscriptionPlanSchemaB
     }),
     destination: subscriptionPlanDestinationRequestSchema.optional(),
     pullerWalletId: withOpenApi(createSubscriptionPlanSchemaBase.shape.pullerWalletId, {
-      description:
-        "Custody wallet that collects each period. Defaults to the owner wallet.",
+      description: "Custody wallet that collects each period. Defaults to the owner wallet.",
       example: "wal_collector",
     }),
     metadataUri: withOpenApi(createSubscriptionPlanSchemaBase.shape.metadataUri, {
@@ -1346,38 +1345,20 @@ export const paymentSubscriptionResponseSchema = z
   })
   .openapi({ description: "Subscription response payload." });
 
-export const prepareSubscriptionAuthorizationRequestSchema =
-  prepareSubscriptionAuthorizationSchemaBase
-    .extend({
-      subscriberTokenAccount: withOpenApi(
-        prepareSubscriptionAuthorizationSchemaBase.shape.subscriberTokenAccount,
-        {
-          description:
-            "Subscriber token account that authorizes the subscription authority delegation.",
-          example: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
-        }
-      ),
-      expectedPlanCreatedAt: withOpenApi(
-        prepareSubscriptionAuthorizationSchemaBase.shape.expectedPlanCreatedAt,
-        {
-          description:
-            "Unsigned 64-bit created-at timestamp from the on-chain plan terms that the subscriber consents to.",
-          example: "0",
-        }
-      ),
-      expectedSubscriptionAuthorityInitId: withOpenApi(
-        prepareSubscriptionAuthorizationSchemaBase.shape.expectedSubscriptionAuthorityInitId,
-        {
-          description:
-            "Signed 64-bit init id from the on-chain subscription authority that the subscriber consents to.",
-          example: "0",
-        }
-      ),
-    })
-    .openapi({
+export const buildSubscriptionTransactionRequestSchema = z
+  .object({})
+  .strict()
+  .openapi({ description: "Takes no fields: SDP derives every account." });
+
+export const submitSubscriptionTransactionRequestSchema = z
+  .object({
+    signedTransaction: z.string().min(1).max(1700).openapi({
       description:
-        "Inputs for preparing the subscriber-signed Solana subscription authorization transaction.",
-    });
+        "The prepared `transaction`, base64, signed by the subscriber and nobody else. SDP refuses any other bytes.",
+    }),
+  })
+  .strict()
+  .openapi({ description: "A prepared transaction the subscriber signed." });
 
 export const prepareSubscriptionLifecycleRequestSchema = prepareSubscriptionLifecycleSchemaBase
   .extend({})
@@ -1386,18 +1367,41 @@ export const prepareSubscriptionLifecycleRequestSchema = prepareSubscriptionLife
       "Empty request body for preparing subscriber-signed subscription lifecycle transactions.",
   });
 
-export const preparePaymentSubscriptionAuthorizationResponseSchema = z
+const paymentSubscriptionPreparedTransactionSchema = z
+  .object({
+    id: z.string().openapi({ example: "pspt_example" }),
+    subscriptionId: z.string(),
+    operation: z.enum(["authorize", "cancel", "resume"]),
+    status: z.enum(PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES).openapi({
+      description:
+        "`built` until submitted, then `submitted` until it confirms (`confirmed`) or fails on chain (`failed`). A build whose blockhash passed before submit is `expired`; build again.",
+    }),
+    transaction: z.string().openapi({
+      description: "Base64 wire transaction with empty signature slots. Sign it as it is.",
+    }),
+    lastValidBlockHeight: z.string().openapi({
+      description: "The block height after which the transaction can no longer land.",
+    }),
+    requiredSigners: z.array(solanaAddressSchema).openapi({
+      description: "The subscriber, who signs, and SDP's fee payer, who signs at submit.",
+    }),
+    signature: z.string().nullable(),
+    error: z.string().nullable(),
+    submittedAt: isoDateTimeSchema.nullable(),
+    finishedAt: isoDateTimeSchema.nullable(),
+    createdAt: isoDateTimeSchema,
+  })
+  .openapi({
+    description:
+      "A transaction SDP built for the subscriber to sign. SDP pays its fee and any rent.",
+  });
+
+export const paymentSubscriptionPreparedTransactionResponseSchema = z
   .object({
     subscription: paymentSubscriptionSchema,
-    subscriptionPda: solanaAddressSchema.openapi({
-      description: "Derived subscription delegation PDA.",
-    }),
-    subscriptionAuthorityAddress: solanaAddressSchema.openapi({
-      description: "Derived subscription authority PDA.",
-    }),
-    preparedTransaction: preparedSubscriptionTransactionSchema,
+    preparedTransaction: paymentSubscriptionPreparedTransactionSchema,
   })
-  .openapi({ description: "Prepared subscription authorization response payload." });
+  .openapi({ description: "A subscription and the transaction prepared for its subscriber." });
 
 export const preparePaymentSubscriptionLifecycleResponseSchema = z
   .object({

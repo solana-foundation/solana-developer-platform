@@ -130,8 +130,15 @@ const WALLET_SCOPE_ROUTES = {
     exempt:
       "reads the chain, then the custody signer decides on the owner wallet before the send or a cleared send is written",
   },
-  "POST /v1/payments/subscriptions": { exempt: "creates a pending subscription, which signs nothing" },
-  "POST /v1/payments/subscriptions/:subscriptionId/prepare-authorization": { exempt: SPONSOR_ONLY },
+  "POST /v1/payments/subscriptions": {
+    exempt: "creates a pending subscription, which signs nothing",
+  },
+  "POST /v1/payments/subscriptions/:subscriptionId/authorization-transactions": {
+    exempt: "builds a transaction the subscriber signs; no custody wallet signs it",
+  },
+  "POST /v1/payments/subscriptions/:subscriptionId/prepared-transactions/:transactionId/submit": {
+    exempt: "submits the subscriber's signed transaction; SDP signs only as fee sponsor",
+  },
   "POST /v1/payments/subscriptions/:subscriptionId/prepare-cancel": { exempt: SPONSOR_ONLY },
   "POST /v1/payments/subscriptions/:subscriptionId/prepare-resume": { exempt: SPONSOR_ONLY },
   "POST /v1/payments/subscriptions/:subscriptionId/prepare-collection": {

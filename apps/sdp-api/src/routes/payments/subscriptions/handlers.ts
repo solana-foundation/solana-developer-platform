@@ -4,25 +4,24 @@ import { assertValidAddress } from "@sdp/solana/address";
 import type {
   ListPaymentSubscriptionsResponse,
   PaymentSubscription,
+  PaymentSubscriptionPreparedTransaction,
+  PaymentSubscriptionPreparedTransactionResponse,
   PaymentSubscriptionResponse,
-  PreparePaymentSubscriptionAuthorizationResponse,
   PreparePaymentSubscriptionCollectionResponse,
   PreparePaymentSubscriptionLifecycleResponse,
 } from "@sdp/types/payments";
 import { type Address, createNoopSigner } from "@solana/kit";
 import {
   fetchMaybeSubscriptionDelegation,
-  findSubscriptionAuthorityPda,
   findSubscriptionDelegationPda,
   getCancelSubscriptionOverlayInstructionAsync,
-  getInitSubscriptionAuthorityOverlayInstructionAsync,
   getResumeSubscriptionOverlayInstructionAsync,
-  getSubscribeOverlayInstructionAsync,
   getTransferSubscriptionOverlayInstructionAsync,
 } from "@solana/subscriptions";
 import { z } from "zod";
 import type {
   PaymentSubscriptionPlanRow,
+  PaymentSubscriptionPreparedTransactionRow,
   PaymentSubscriptionRow,
 } from "@/db/repositories/payment-subscriptions.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
@@ -30,6 +29,7 @@ import { resolveCreatorUserId } from "@/lib/creator";
 import { badRequest, badRequestParams, badRequestQuery, conflict, notFound } from "@/lib/errors";
 import { created, success } from "@/lib/response";
 import { getAuthorized } from "@/middleware/authorize";
+import { getIdempotencyClaim } from "@/middleware/idempotency";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { type AppContext, getPaymentSubscriptionsRepository } from "@/routes/payments/context";
 import { respondWithCollectionAttemptsPage } from "@/routes/payments/mappers";
@@ -38,7 +38,6 @@ import {
   resolveScope,
   resolveWallet,
 } from "@/routes/payments/wallets";
-import { parseI64String, parseU64String } from "@/services/payment-operation.service";
 import {
   assertSubscriptionTokenMint,
   buildPreparedSubscriptionTransaction,
@@ -46,15 +45,23 @@ import {
   resolvePlanRuntime,
 } from "@/services/payments/recurring-payments/shared";
 import {
+  buildSubscriptionAuthorization,
+  type PreparedSubscriptionOperation,
+  settleSubscriptionAuthorization,
+  submitSubscriptionPreparedTransaction,
+} from "@/services/payments/subscriptions/authorization";
+import {
   resolveRequestSponsorshipScope,
   resolveSponsoredFeePayer,
 } from "@/services/sponsorship.service";
 import {
+  type buildSubscriptionTransactionSchema,
   type createSubscriptionSchema,
   listSubscriptionsQuerySchema,
-  type prepareSubscriptionAuthorizationSchema,
+  preparedTransactionParamsSchema,
   type prepareSubscriptionCollectionSchema,
   type prepareSubscriptionLifecycleSchema,
+  type submitSubscriptionTransactionSchema,
   subscriptionIdParamsSchema,
 } from "./schemas";
 
@@ -91,41 +98,6 @@ async function getExpectedSubscriptionExpiresAtTs(subscriptionPda: Address): Pro
     throw conflict("Subscription was not found on-chain");
   }
   return onChainSubscription.data.expiresAtTs;
-}
-
-async function persistSubscriptionAuthorizationAddresses(
-  c: AppContext,
-  subscription: PaymentSubscriptionRow,
-  input: {
-    subscriberTokenAccount: Address;
-    subscriptionPda: Address;
-    subscriptionAuthorityAddress: Address;
-  }
-): Promise<PaymentSubscriptionRow> {
-  if (
-    subscription.subscriber_token_account === input.subscriberTokenAccount &&
-    subscription.subscription_pda === input.subscriptionPda &&
-    subscription.subscription_authority_address === input.subscriptionAuthorityAddress
-  ) {
-    return subscription;
-  }
-
-  const updated = await getPaymentSubscriptionsRepository(c).updateSubscription({
-    subscriptionId: subscription.id,
-    organizationId: subscription.organization_id,
-    projectId: subscription.project_id,
-    subscriberTokenAccount: input.subscriberTokenAccount,
-    subscriptionPda: input.subscriptionPda,
-    subscriptionAuthorityAddress: input.subscriptionAuthorityAddress,
-    expectedStatus: "pending_authorization",
-    updatedAt: new Date().toISOString(),
-  });
-
-  if (!updated) {
-    throw conflict("Subscription authorization state changed while preparing authorization");
-  }
-
-  return updated;
 }
 
 async function getSubscriptionWithPlan(
@@ -240,85 +212,99 @@ export const createSubscription = async (
   return created(c, response);
 };
 
-export const prepareSubscriptionAuthorization = async (
-  c: ValidatedBodyContext<typeof prepareSubscriptionAuthorizationSchema>
+function mapPreparedTransaction(
+  row: PaymentSubscriptionPreparedTransactionRow
+): PaymentSubscriptionPreparedTransaction {
+  return {
+    id: row.id,
+    subscriptionId: row.subscription_id,
+    operation: row.operation,
+    status: row.status,
+    transaction: row.unsigned_transaction,
+    lastValidBlockHeight: row.last_valid_block_height,
+    requiredSigners: [row.subscriber_address, row.fee_payer],
+    signature: row.signature,
+    error: row.error,
+    submittedAt: row.submitted_at,
+    finishedAt: row.finished_at,
+    createdAt: row.created_at,
+  };
+}
+
+function preparedResponse(
+  c: AppContext,
+  result: PreparedSubscriptionOperation,
+  status: 200 | 201 = 200
+) {
+  const response: PaymentSubscriptionPreparedTransactionResponse = {
+    subscription: mapSubscription(result.subscription),
+    preparedTransaction: mapPreparedTransaction(result.transaction),
+  };
+  return status === 201 ? created(c, response) : success(c, response);
+}
+
+/**
+ * Builds the transaction the subscriber signs to authorize the subscription (PRO-2493). SDP
+ * derives every account; the subscriber signs the returned bytes as they are and submits them.
+ */
+export const buildSubscriptionAuthorizationTransaction = async (
+  c: ValidatedBodyContext<typeof buildSubscriptionTransactionSchema>
 ) => {
-  const params = subscriptionIdParamsSchema.safeParse(c.req.param());
-
-  if (!params.success) {
-    throw badRequestParams();
-  }
-
-  const body = c.req.valid("json");
-
-  const { plan, subscription } = await getSubscriptionWithPlan(c, params.data.subscriptionId);
+  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
+  await assertStandaloneSubscription(c, subscription);
   // One created before the create route refused it: refused here, before its authorization can
   // approve anything.
   await refuseCustodyWalletSubscriber(c, subscription.subscriber_address);
-  if (plan.status !== "active") {
-    throw badRequest("Subscription plan must be active before authorization");
-  }
-  if (subscription.status !== "pending_authorization") {
-    throw badRequest("Subscription authorization can only be prepared while pending authorization");
-  }
+  const { plan } = await getSubscriptionWithPlan(c, subscription.id);
+  const auth = getAuth(c);
+  const result = await buildSubscriptionAuthorization({
+    env: c.env,
+    repo: getPaymentSubscriptionsRepository(c),
+    subscription,
+    plan,
+    createdBy: await resolveCreatorUserId(c),
+    initiatedByKeyId: auth.authType === "api_key" ? auth.id : null,
+  });
+  return preparedResponse(c, result, 201);
+};
 
-  const { owner, planId, planPda } = await derivePlanAddresses(plan);
-  const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
-  const subscriberTokenAccount = assertValidAddress(
-    body.subscriberTokenAccount,
-    "subscriberTokenAccount"
-  );
-  const { amountBaseUnits, mint, tokenProgram } = await resolvePlanRuntime(plan);
-  const expectedCreatedAt = parseU64String(body.expectedPlanCreatedAt, "expectedPlanCreatedAt");
-  const expectedSubscriptionAuthorityInitId = parseI64String(
-    body.expectedSubscriptionAuthorityInitId,
-    // biome-ignore lint/security/noSecrets: Field name used for validation errors, not a secret.
-    "expectedSubscriptionAuthorityInitId"
-  );
-  const [subscriptionAuthorityAddress] = await findSubscriptionAuthorityPda({
-    tokenMint: mint,
-    user: subscriber,
+/**
+ * Submits a build the subscriber signed. SDP checks the bytes, adds its fee-payer signature,
+ * broadcasts, and activates the subscription once the delegation is on chain.
+ */
+export const submitSubscriptionTransaction = async (
+  c: ValidatedBodyContext<typeof submitSubscriptionTransactionSchema>
+) => {
+  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
+  const params = preparedTransactionParamsSchema.parse(c.req.param());
+  const repo = getPaymentSubscriptionsRepository(c);
+  const build = await repo.getPreparedTransactionById({
+    id: params.transactionId,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+    subscriptionId: subscription.id,
   });
-  const [subscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
-  const feePayer = await resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c));
-  const payer = createNoopSigner(feePayer);
-  const subscriberSigner = createNoopSigner(subscriber);
-  const initAuthorityInstruction = await getInitSubscriptionAuthorityOverlayInstructionAsync({
-    owner: subscriberSigner,
-    payer,
-    tokenMint: mint,
-    tokenProgram,
-    userAta: subscriberTokenAccount,
+  if (!build) throw notFound("Prepared transaction");
+  const { plan } = await getSubscriptionWithPlan(c, subscription.id);
+  const result = await submitSubscriptionPreparedTransaction({
+    c,
+    env: c.env,
+    repo,
+    subscription,
+    plan,
+    build,
+    signedTransaction: c.req.valid("json").signedTransaction,
+    requestId: getIdempotencyClaim(c)?.key ?? null,
+    settle: (rpc, current) =>
+      settleSubscriptionAuthorization({
+        repo,
+        rpc,
+        subscription: current,
+        plan,
+        authorizationSignature: null,
+      }),
   });
-  const subscribeInstruction = await getSubscribeOverlayInstructionAsync({
-    expectedAmount: amountBaseUnits,
-    expectedCreatedAt,
-    expectedPeriodHours: BigInt(plan.period_hours),
-    expectedSubscriptionAuthorityInitId,
-    merchant: owner,
-    payer,
-    planId,
-    subscriber: subscriberSigner,
-    tokenMint: mint,
-  });
-  const updatedSubscription = await persistSubscriptionAuthorizationAddresses(c, subscription, {
-    subscriberTokenAccount,
-    subscriptionAuthorityAddress,
-    subscriptionPda,
-  });
-  const preparedTransaction = await buildPreparedSubscriptionTransaction(
-    feePayer,
-    [initAuthorityInstruction, subscribeInstruction],
-    [subscriber]
-  );
-  const response: PreparePaymentSubscriptionAuthorizationResponse = {
-    subscription: mapSubscription(updatedSubscription),
-    subscriptionAuthorityAddress,
-    subscriptionPda,
-    preparedTransaction,
-  };
-
-  return success(c, response);
+  return preparedResponse(c, result);
 };
 
 export const listSubscriptions = async (c: AppContext) => {

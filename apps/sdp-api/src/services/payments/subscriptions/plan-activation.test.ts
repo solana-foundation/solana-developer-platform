@@ -161,7 +161,11 @@ function repoFor(initial: PaymentSubscriptionPlanRow, recurringOwned = false) {
   return { repo: repo as unknown as PaymentSubscriptionsRepository, current: () => row };
 }
 
-const ownerWallet = { id: "cwlt_owner", walletId: "wal_owner", publicKey: OWNER } as unknown as CustodyWallet;
+const ownerWallet = {
+  id: "cwlt_owner",
+  walletId: "wal_owner",
+  publicKey: OWNER,
+} as unknown as CustodyWallet;
 
 describe("activateSubscriptionPlan", () => {
   beforeEach(() => {

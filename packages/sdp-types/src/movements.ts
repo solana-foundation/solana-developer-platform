@@ -125,6 +125,16 @@ export const MOVEMENTS = {
     kind: "start",
     actions: ["subscriptions.execute"],
   },
+  /**
+   * The fee sponsor's signature on a direct subscription's authorization, which only the external
+   * subscriber signs otherwise: it sets up the subscriber's per-mint authority and delegation, with
+   * the sponsor paying fee and rent.
+   */
+  "subscriptions.authorize": {
+    module: "subscriptions",
+    kind: "start",
+    actions: ["subscriptions.execute"],
+  },
 
   /**
    * Mint, deploy, thaw, unpause, metadata and authority changes, and

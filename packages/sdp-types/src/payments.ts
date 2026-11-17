@@ -1634,11 +1634,42 @@ export interface PaymentSubscriptionResponse {
   subscription: PaymentSubscription;
 }
 
-export interface PreparePaymentSubscriptionAuthorizationResponse {
+export const PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES = [
+  "built",
+  "submitted",
+  "confirmed",
+  "failed",
+  "expired",
+] as const;
+
+export type PaymentSubscriptionPreparedTransactionStatus =
+  (typeof PAYMENT_SUBSCRIPTION_PREPARED_TRANSACTION_STATUSES)[number];
+
+/**
+ * A transaction SDP built for a direct subscription's subscriber to sign (PRO-2493). Sign
+ * `transaction` as it is and submit it: SDP adds the fee-payer signature and broadcasts.
+ */
+export interface PaymentSubscriptionPreparedTransaction {
+  id: string;
+  subscriptionId: string;
+  operation: "authorize" | "cancel" | "resume";
+  status: PaymentSubscriptionPreparedTransactionStatus;
+  /** Base64 wire transaction with empty signature slots. */
+  transaction: string;
+  /** The block height after which the transaction can no longer land. */
+  lastValidBlockHeight: string;
+  /** The subscriber, who signs, and SDP's fee payer, who signs at submit. */
+  requiredSigners: string[];
+  signature: string | null;
+  error: string | null;
+  submittedAt: string | null;
+  finishedAt: string | null;
+  createdAt: string;
+}
+
+export interface PaymentSubscriptionPreparedTransactionResponse {
   subscription: PaymentSubscription;
-  preparedTransaction: PreparedPaymentSubscriptionTransaction;
-  subscriptionPda: string;
-  subscriptionAuthorityAddress: string;
+  preparedTransaction: PaymentSubscriptionPreparedTransaction;
 }
 
 export interface PreparePaymentSubscriptionLifecycleResponse {

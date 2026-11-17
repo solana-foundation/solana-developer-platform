@@ -22,6 +22,7 @@ import type {
   ListRecurringPaymentCollectionAttemptsInput,
   PaymentSubscriptionCollectionAttemptRow,
   PaymentSubscriptionPlanRow,
+  PaymentSubscriptionPreparedTransactionRow,
   PaymentSubscriptionRow,
   PaymentSubscriptionsRepository,
   UpdatePaymentSubscriptionCollectionAttemptInput,
@@ -142,6 +143,54 @@ async function updateDirectPlan(
     [...setValues, key.planId, key.organizationId, key.projectId, ...guardValues]
   );
   return row === null ? null : mapPlanRow(row);
+}
+
+const preparedTransactionRowSchema = z.object({
+  id: z.string(),
+  organization_id: z.string(),
+  project_id: z.string(),
+  subscription_id: z.string(),
+  operation: z.enum(["authorize", "cancel", "resume"]),
+  subscriber_address: z.string(),
+  fee_payer: z.string(),
+  unsigned_transaction: z.string(),
+  // NUMERIC comes back from pg as a string.
+  last_valid_block_height: z.string(),
+  status: z.enum(["built", "submitted", "confirmed", "failed", "expired"]),
+  signed_transaction: z.string().nullable(),
+  signature: z.string().nullable(),
+  request_id: z.string().nullable(),
+  error: z.string().nullable(),
+  created_by: z.string().nullable(),
+  initiated_by_key_id: z.string().nullable(),
+  submitted_at: z.string().nullable(),
+  finished_at: z.string().nullable(),
+  created_at: z.string(),
+  updated_at: z.string(),
+});
+
+function mapPreparedTransactionRow(
+  row: Record<string, unknown>
+): PaymentSubscriptionPreparedTransactionRow {
+  return preparedTransactionRowSchema.parse(row);
+}
+
+async function updatePreparedTransaction(
+  db: DatabaseExecutor,
+  key: { id: string; organizationId: string; projectId: string },
+  set: string,
+  setValues: readonly unknown[],
+  guard: string,
+  guardValues: readonly unknown[] = []
+): Promise<PaymentSubscriptionPreparedTransactionRow | null> {
+  const row = await db.queryOne<Record<string, unknown>>(
+    `UPDATE payment_subscription_prepared_transactions
+        SET ${set}
+      WHERE id = ? AND organization_id = ? AND project_id = ? AND ${guard}
+      RETURNING *`,
+    [...setValues, key.id, key.organizationId, key.projectId, ...guardValues]
+  );
+  return row === null ? null : mapPreparedTransactionRow(row);
 }
 
 async function getPlanByIdInternal(
@@ -318,6 +367,102 @@ export function createPostgresPaymentSubscriptionsRepository(
 
     getPlanById(params) {
       return getPlanByIdInternal(db, params);
+    },
+
+    async getLivePreparedTransaction(params) {
+      const row = await db.queryOne<Record<string, unknown>>(
+        `SELECT * FROM payment_subscription_prepared_transactions
+          WHERE organization_id = ? AND project_id = ? AND subscription_id = ? AND operation = ?
+            AND status = 'built'`,
+        [params.organizationId, params.projectId, params.subscriptionId, params.operation]
+      );
+      return row === null ? null : mapPreparedTransactionRow(row);
+    },
+
+    async getPreparedTransactionById(params) {
+      const row = await db.queryOne<Record<string, unknown>>(
+        `SELECT * FROM payment_subscription_prepared_transactions
+          WHERE id = ? AND organization_id = ? AND project_id = ? AND subscription_id = ?`,
+        [params.id, params.organizationId, params.projectId, params.subscriptionId]
+      );
+      return row === null ? null : mapPreparedTransactionRow(row);
+    },
+
+    async createPreparedTransaction(input) {
+      const row = await db.queryOne<Record<string, unknown>>(
+        `INSERT INTO payment_subscription_prepared_transactions (
+           id, organization_id, project_id, subscription_id, operation, subscriber_address,
+           fee_payer, unsigned_transaction, last_valid_block_height, status, created_by,
+           initiated_by_key_id, created_at, updated_at
+         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?::numeric, 'built', ?, ?, ?, ?)
+         ON CONFLICT (subscription_id, operation) WHERE status = 'built' DO NOTHING
+         RETURNING *`,
+        [
+          input.id,
+          input.organizationId,
+          input.projectId,
+          input.subscriptionId,
+          input.operation,
+          input.subscriberAddress,
+          input.feePayer,
+          input.unsignedTransaction,
+          input.lastValidBlockHeight,
+          input.createdBy,
+          input.initiatedByKeyId,
+          input.createdAt,
+          input.createdAt,
+        ]
+      );
+      return row === null ? null : mapPreparedTransactionRow(row);
+    },
+
+    expirePreparedTransaction(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        "status = 'expired', updated_at = ?",
+        [params.updatedAt],
+        "status = 'built'"
+      );
+    },
+
+    recordPreparedTransactionSubmission(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        `status = 'submitted', signed_transaction = ?, signature = ?, request_id = ?,
+         submitted_at = ?, updated_at = ?`,
+        [
+          params.signedTransaction,
+          params.signature,
+          params.requestId,
+          params.submittedAt,
+          params.submittedAt,
+        ],
+        "status = 'built'"
+      );
+    },
+
+    clearPreparedTransactionSubmission(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        `status = 'built', signed_transaction = NULL, signature = NULL, request_id = NULL,
+         submitted_at = NULL, updated_at = ?`,
+        [params.updatedAt],
+        "status = 'submitted' AND signature = ?",
+        [params.signature]
+      );
+    },
+
+    finishPreparedTransaction(params) {
+      return updatePreparedTransaction(
+        db,
+        params,
+        "status = ?, error = ?, finished_at = ?, updated_at = ?",
+        [params.status, params.error, params.finishedAt, params.finishedAt],
+        "status = 'submitted'"
+      );
     },
 
     async isRecurringPaymentPlan(params) {

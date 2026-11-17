@@ -93,6 +93,28 @@ export interface PaymentSubscriptionPreparedTransactionRow {
   updated_at: string;
 }
 
+export type PaymentSubscriptionPreparedOperation =
+  PaymentSubscriptionPreparedTransactionRow["operation"];
+
+/** A prepared transaction's row, by tenant. */
+export interface PreparedTransactionKey {
+  id: string;
+  organizationId: string;
+  projectId: string;
+}
+
+export interface CreatePreparedTransactionInput extends PreparedTransactionKey {
+  subscriptionId: string;
+  operation: PaymentSubscriptionPreparedOperation;
+  subscriberAddress: string;
+  feePayer: string;
+  unsignedTransaction: string;
+  lastValidBlockHeight: string;
+  createdBy: string | null;
+  initiatedByKeyId: string | null;
+  createdAt: string;
+}
+
 export interface PaymentSubscriptionCollectionAttemptRow {
   id: string;
   organization_id: string;
@@ -347,6 +369,48 @@ export interface PaymentSubscriptionsRepository {
   markPlanActive(
     params: DirectPlanKey & { planPda: string; programPlanCreatedAt: string; activatedAt: string }
   ): Promise<PaymentSubscriptionPlanRow | null>;
+  /**
+   * Transactions SDP built for a direct subscription's subscriber to sign (migration 0254). Each
+   * write is a compare-and-swap on the row's status and returns null when it matched nothing.
+   */
+  getLivePreparedTransaction(params: {
+    organizationId: string;
+    projectId: string;
+    subscriptionId: string;
+    operation: PaymentSubscriptionPreparedOperation;
+  }): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  getPreparedTransactionById(
+    params: PreparedTransactionKey & { subscriptionId: string }
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /** Null when the subscription already has a live build for the operation. */
+  createPreparedTransaction(
+    input: CreatePreparedTransactionInput
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /** `built` to `expired`, once its blockhash can no longer land. */
+  expirePreparedTransaction(
+    params: PreparedTransactionKey & { updatedAt: string }
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /** `built` to `submitted`, saving the fully signed bytes before they are broadcast. */
+  recordPreparedTransactionSubmission(
+    params: PreparedTransactionKey & {
+      signedTransaction: string;
+      signature: string;
+      requestId: string | null;
+      submittedAt: string;
+    }
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /** `submitted` back to `built`, for a send that was provably refused. */
+  clearPreparedTransactionSubmission(
+    params: PreparedTransactionKey & { signature: string; updatedAt: string }
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
+  /** `submitted` to `confirmed` or `failed`. */
+  finishPreparedTransaction(
+    params: PreparedTransactionKey & {
+      status: "confirmed" | "failed";
+      error: string | null;
+      finishedAt: string;
+    }
+  ): Promise<PaymentSubscriptionPreparedTransactionRow | null>;
   isRecurringPaymentSubscription(params: {
     subscriptionId: string;
     organizationId: string;

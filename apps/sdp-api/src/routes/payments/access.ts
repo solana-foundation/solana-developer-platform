@@ -128,6 +128,21 @@ export async function authorizeSubscriptionPlanActivate(c: AppContext, input: Au
   return plan;
 }
 
+/** A write to an existing subscription: the subscription, in the caller's project. */
+export async function authorizeExistingSubscription(c: AppContext, input: AuthorizeInput) {
+  // SAFETY: mounted after validateParams with a schema that has `subscriptionId`.
+  const { subscriptionId } = input.params as { subscriptionId: string };
+  const subscription = await getPaymentSubscriptionsRepository(c).getSubscriptionById({
+    subscriptionId,
+    organizationId: getAuth(c).organizationId,
+    projectId: requireProjectId(c),
+  });
+  if (!subscription) {
+    throw notFound("Subscription");
+  }
+  return subscription;
+}
+
 /** Subscription create: the plan and the counterparty it names, in the caller's project. */
 export async function authorizeSubscriptionCreate(c: AppContext, input: AuthorizeInput) {
   const { planId, counterpartyId } = body<{ planId: string; counterpartyId: string }>(input);

@@ -5,10 +5,11 @@ import { errorResponseSchema } from "@/openapi/schemas/base";
 
 import {
   activateRecurringPaymentRequestSchema,
+  activateSubscriptionPlanRequestSchema,
+  buildSubscriptionTransactionRequestSchema,
   createOnrampQuoteRequestSchema,
   createPaymentRequestRequestSchema,
   createRecurringPaymentRequestSchema,
-  activateSubscriptionPlanRequestSchema,
   createSubscriptionPlanRequestSchema,
   createSubscriptionRequestSchema,
   createTransferBatchRequestSchema,
@@ -30,10 +31,10 @@ import {
   paymentTransferBatchIdParamsSchema,
   paymentTransferIdParamsSchema,
   paymentWalletIdParamsSchema,
-  prepareSubscriptionAuthorizationRequestSchema,
   prepareSubscriptionCollectionRequestSchema,
   prepareSubscriptionLifecycleRequestSchema,
   simulateSandboxTransferRequestSchema,
+  submitSubscriptionTransactionRequestSchema,
   updateRecurringPaymentRequestSchema,
   updateSubscriptionPlanRequestSchema,
 } from "@/openapi/schemas/payments";
@@ -54,8 +55,8 @@ import {
   paymentSubscriptionListResponse,
   paymentSubscriptionPlanListResponse,
   paymentSubscriptionPlanResponse,
+  paymentSubscriptionPreparedTransactionResponse,
   paymentSubscriptionResponse,
-  preparePaymentSubscriptionAuthorizationResponse,
   preparePaymentSubscriptionCollectionResponse,
   preparePaymentSubscriptionLifecycleResponse,
   transferBatchEstimateResponse,
@@ -843,27 +844,58 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "post",
-    path: "/v1/payments/subscriptions/{subscriptionId}/authorize/build-unsigned-transaction",
+    path: "/v1/payments/subscriptions/{subscriptionId}/authorization-transactions",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
-    summary: "Build unsigned subscription authorization transaction",
-    operationId: "buildPaymentSubscriptionAuthorizationUnsignedTransaction",
+    summary: "Build subscription authorization",
+    operationId: "buildPaymentSubscriptionAuthorization",
     description:
-      "Prepares the subscriber-signed Solana transaction that initializes the subscription authority and subscribes to the plan. The transaction must still be signed and submitted by the client. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.",
+      "Builds the transaction the subscriber signs to authorize the subscription: it sets up the subscriber's per-mint authority when they have none, then subscribes to the plan. SDP derives every account and pays the fee and rent, so the subscriber needs no SOL. The plan must be `active` and the subscription `pending_authorization`. While the build's blockhash is live, the same build is answered again. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
+        required: false,
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
+      },
+    },
+    responses: {
+      201: {
+        description: "Authorization transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit",
+    tags: ["Payments"],
+    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
+    summary: "Submit subscriber transaction",
+    operationId: "submitPaymentSubscriptionTransaction",
+    description:
+      "Submits a prepared transaction the subscriber signed. SDP checks it is exactly the built transaction with a valid subscriber signature, adds its fee-payer signature, broadcasts it and waits briefly for it to confirm. Once an authorization confirms and SDP reads the subscription back from chain, the subscription is `active` and its first collection is due. A transaction still landing when the wait ends stays `submitted`, and SDP finishes it in the background. Resubmitting the same signed bytes answers the build as it stands. A build whose blockhash passed answers 409: build again.",
+    security: [{ apiKeyAuth: [] }],
+    request: {
+      headers: keyAcceptedHeaders,
+      params: z.object({
+        subscriptionId: z.string().openapi({ example: "psub_example" }),
+        transactionId: z.string().openapi({ example: "pspt_example" }),
+      }),
+      body: {
         required: true,
-        content: jsonContent(prepareSubscriptionAuthorizationRequestSchema),
+        content: jsonContent(submitSubscriptionTransactionRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription authorization prepared",
-        content: jsonContent(preparePaymentSubscriptionAuthorizationResponse),
+        description: "Transaction submitted",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 429, 500, 503]),
     },
   });
 

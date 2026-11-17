@@ -649,6 +649,7 @@ describe("MOVEMENTS starts", () => {
       "recurring.collect": ["recurring.execute"],
       "recurring.resume": ["recurring.execute"],
       "subscriptions.plan_activate": ["subscriptions.execute"],
+      "subscriptions.authorize": ["subscriptions.execute"],
       "issuance.authority": [
         "issuance.manage",
         "issuance.execute",
