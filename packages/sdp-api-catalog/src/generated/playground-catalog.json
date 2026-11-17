@@ -3048,6 +3048,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3153,6 +3154,7 @@
                 "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
                 "cancelAt": "2025-01-01T00:00:00.000Z",
                 "canceledAt": "2025-01-01T00:00:00.000Z",
+                "pausedReason": "failed_attempts",
                 "createdBy": "example",
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3215,6 +3217,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3292,6 +3295,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3364,6 +3368,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3436,6 +3441,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3508,6 +3514,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3566,6 +3573,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3646,6 +3654,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3694,6 +3703,7 @@
               "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
               "cancelAt": "2025-01-01T00:00:00.000Z",
               "canceledAt": "2025-01-01T00:00:00.000Z",
+              "pausedReason": "failed_attempts",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
