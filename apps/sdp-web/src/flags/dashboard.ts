@@ -28,6 +28,8 @@ export type DashboardFlags = {
   payments: boolean;
   privateChannels: boolean;
   ramps: boolean;
+  /** Direct subscriptions (beta) show whenever the deployment's release channel runs them. */
+  subscriptions: boolean;
   /** The workspace switcher links to the hosted sandbox (the `sandbox-on-beta` flag). */
   sandboxOnBeta: boolean;
   /** This deployment's release channel; the API playground offers only its modules. */
@@ -80,6 +82,8 @@ export async function getDashboardFlags(): Promise<DashboardFlags> {
     payments: isModuleInDeploymentReleaseChannel("payments"),
     privateChannels: privateChannelsEnabled,
     ramps: rampsEnabled,
+    // Subscriptions has no flag of its own: the release channel alone decides, as the API does.
+    subscriptions: isModuleInDeploymentReleaseChannel("subscriptions"),
     sandboxOnBeta: sandboxOnBetaEnabled,
     releaseChannel: deploymentReleaseChannel(),
   };

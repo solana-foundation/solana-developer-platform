@@ -595,6 +595,25 @@ describe("dashboardRequest Idempotency-Key per user action (HOO-1918)", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
+  // A direct subscription's collect pulls money, so it keeps its key or does not send.
+  it("refuses to send a subscription collect when storage refuses its key", async () => {
+    openTab(`/dashboard/${SANDBOX_PROJECT.id}/payments/subscriptions/psub_1`);
+    installSessionStorage(true);
+    const fetchMock = statusFetchMock(200);
+    vi.stubGlobal("fetch", fetchMock);
+
+    const response = await dashboardRequest(
+      "/api/dashboard/payments/subscriptions/psub_1/collect",
+      {
+        method: "POST",
+        body: "{}",
+      }
+    );
+
+    expect(response.status).toBe(428);
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
   // Editing an active schedule signs and broadcasts a replacement subscription.
   it("keys a recurring edit, and refuses it when storage refuses its key", async () => {
     openTab(`/dashboard/${SANDBOX_PROJECT.id}/payments/recurring`);

@@ -29,6 +29,7 @@ export const DASHBOARD_PAYMENTS_SUBNAV_HREFS = {
   deposit: "/dashboard/payments/deposit",
   requests: "/dashboard/payments/requests",
   recurring: "/dashboard/payments/recurring",
+  subscriptions: "/dashboard/payments/subscriptions",
 } as const;
 
 export type DashboardLoadingRoute =
@@ -61,6 +62,8 @@ export type DashboardLoadingRoute =
   | "recurring-payments"
   | "recurring-payment-create"
   | "recurring-payment-detail"
+  | "subscriptions"
+  | "subscription-detail"
   | "api-keys-list"
   | "api-key-new"
   | "api-key-edit"
@@ -156,6 +159,10 @@ export function resolveDashboardLoadingRoute(rawPathname: string): DashboardLoad
   if (pathname === "/dashboard/payments/recurring/create") return "recurring-payment-create";
   if (/^\/dashboard\/payments\/recurring\/[^/]+$/.test(pathname)) {
     return "recurring-payment-detail";
+  }
+  if (pathname === DASHBOARD_PAYMENTS_SUBNAV_HREFS.subscriptions) return "subscriptions";
+  if (new RegExp(`^${DASHBOARD_PAYMENTS_SUBNAV_HREFS.subscriptions}/[^/]+$`).test(pathname)) {
+    return "subscription-detail";
   }
 
   const operationsRoute = resolveOperationsLoadingRoute(pathname);

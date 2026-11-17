@@ -16,6 +16,7 @@ vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 import IssuanceLayout from "./issuance/layout";
 import EmbeddedYieldLayout from "./markets/embedded-yield/layout";
+import SubscriptionsLayout from "./payments/subscriptions/layout";
 import TokensLayout from "./tokens/layout";
 import WalletsLayout from "./wallets/layout";
 
@@ -34,6 +35,22 @@ describe("dashboard module feature gates", () => {
     );
 
     await expect(TokensLayout({ children: <div>Tokens</div> })).rejects.toThrow("NEXT_NOT_FOUND");
+  });
+
+  it("404s every Subscriptions route when the release channel leaves Subscriptions out", async () => {
+    channelMocks.isModuleInDeploymentReleaseChannel.mockImplementation(
+      (module) => module !== "subscriptions"
+    );
+
+    await expect(SubscriptionsLayout({ children: <div>Subscriptions</div> })).rejects.toThrow(
+      "NEXT_NOT_FOUND"
+    );
+  });
+
+  it("renders Subscriptions where the release channel runs it", async () => {
+    channelMocks.isModuleInDeploymentReleaseChannel.mockReturnValue(true);
+
+    await expect(SubscriptionsLayout({ children: <div>Subscriptions</div> })).resolves.toBeTruthy();
   });
 
   it("404s every Issuance route when Issuance is disabled", async () => {

@@ -122,10 +122,12 @@ export function findCurrentNavRow(
 /**
  * Payments sub-destinations. Pay only starts a payment, so a member who cannot write (a
  * read-only `viewer`) is not offered it; Deposit stays, since its address tab only reads.
+ * Subscriptions is its own module (beta), listed only where the release channel runs it.
  */
 export function getPaymentsActions(
   t: ReturnType<typeof useTranslations>,
-  canWrite: boolean
+  canWrite: boolean,
+  subscriptionsEnabled = false
 ): SubNavItem[] {
   const actions: SubNavItem[] = [
     {
@@ -152,6 +154,14 @@ export function getPaymentsActions(
       label: t("Shared.dashboardShell.newDesign.recurring"),
       href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.recurring,
     },
+    ...(subscriptionsEnabled
+      ? [
+          {
+            label: t("Shared.dashboardShell.subscriptions"),
+            href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.subscriptions,
+          },
+        ]
+      : []),
   ];
   return canWrite
     ? actions
@@ -209,6 +219,8 @@ export function getNavSections(
     /** Wallets pinned from the Wallets page, listed under Wallets in the order they were pinned. */
     walletFavorites?: SubNavItem[];
     rampsEnabled: boolean;
+    /** Whether the release channel runs direct subscriptions; absent counts as not. */
+    subscriptionsEnabled?: boolean;
   }
 ): NavSection[] {
   const marketsActions = getMarketsActions(t, options.earnEnabled, options.dvpEnabled);
@@ -254,7 +266,11 @@ export function getNavSections(
                 label: t("Shared.dashboardShell.payments"),
                 href: DASHBOARD_SIDE_NAV_HREFS.payments,
                 icon: ArrowLeftRightIcon,
-                children: getPaymentsActions(t, options.canWrite),
+                children: getPaymentsActions(
+                  t,
+                  options.canWrite,
+                  options.subscriptionsEnabled === true
+                ),
                 subnavKey: "payments" as const,
               },
             ]

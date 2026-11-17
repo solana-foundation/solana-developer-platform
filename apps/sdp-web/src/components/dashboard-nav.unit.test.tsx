@@ -155,6 +155,17 @@ describe("Payments dashboard navigation", () => {
     ]);
   });
 
+  it("lists Subscriptions last only where the release channel runs it", () => {
+    const hrefs = (subscriptionsEnabled: boolean) =>
+      findPaymentsItem(navOptions({ subscriptionsEnabled }))?.children?.map((child) => child.href);
+
+    expect(hrefs(true)?.at(-1)).toBe("/dashboard/payments/subscriptions");
+    expect(hrefs(false)).not.toContain("/dashboard/payments/subscriptions");
+    expect(findPaymentsItem(navOptions({}))?.children?.map((child) => child.href)).not.toContain(
+      "/dashboard/payments/subscriptions"
+    );
+  });
+
   it("drops the entry and every payments destination when the flag is off", () => {
     const options = navOptions({ paymentsEnabled: false });
 

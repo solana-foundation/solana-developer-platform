@@ -136,6 +136,11 @@ function resolveCurrentPageLoadingComponent(
       return RecurringPaymentCreateSkeleton;
     case "recurring-payment-detail":
       return RecurringPaymentDetailSkeleton;
+    // Subscriptions lay out as the recurring list and record do.
+    case "subscriptions":
+      return RecurringPaymentsPageSkeleton;
+    case "subscription-detail":
+      return RecurringPaymentDetailSkeleton;
     case "api-keys-list":
       return ApiKeysListSkeleton;
     case "api-key-new":
