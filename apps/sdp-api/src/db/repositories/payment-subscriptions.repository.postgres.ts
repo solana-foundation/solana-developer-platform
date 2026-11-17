@@ -650,6 +650,12 @@ export function createPostgresPaymentSubscriptionsRepository(
         clauses.push("status = ?");
         values.push(params.status);
       }
+      if (params.directOnly) {
+        clauses.push(
+          `NOT EXISTS (SELECT 1 FROM payment_recurring_payments owner
+                        WHERE owner.plan_id = payment_subscription_plans.id)`
+        );
+      }
 
       const whereClause = clauses.join(" AND ");
       const [rows, countRow] = await Promise.all([
@@ -894,6 +900,15 @@ export function createPostgresPaymentSubscriptionsRepository(
       if (params.dueBefore) {
         clauses.push("next_collection_due_at <= ?");
         values.push(params.dueBefore);
+      }
+      if (params.directOnly) {
+        clauses.push(
+          `NOT EXISTS (SELECT 1 FROM payment_recurring_payments owner
+                        WHERE owner.subscription_id = payment_subscriptions.id)
+           AND NOT EXISTS (SELECT 1 FROM payment_recurring_payment_update_attempts linked
+                            WHERE linked.new_subscription_id = payment_subscriptions.id
+                               OR linked.old_subscription_id = payment_subscriptions.id)`
+        );
       }
 
       const whereClause = clauses.join(" AND ");

@@ -184,6 +184,7 @@ export const listSubscriptionPlans = async (c: AppContext) => {
     organizationId: auth.organizationId,
     projectId,
     status,
+    directOnly: true,
     limit: pageSize,
     offset: (page - 1) * pageSize,
   });

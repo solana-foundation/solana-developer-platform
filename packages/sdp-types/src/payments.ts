@@ -1325,6 +1325,8 @@ export interface PaymentSubscription {
   nextCollectionDueAt: string | null;
   cancelAt: string | null;
   canceledAt: string | null;
+  /** Why SDP paused a direct subscription: `failed_attempts`, `custody_policy_refused` or `destination_unavailable`. */
+  pausedReason: "failed_attempts" | "custody_policy_refused" | "destination_unavailable" | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;

@@ -89,6 +89,7 @@ function mapSubscription(row: PaymentSubscriptionRow): PaymentSubscription {
     nextCollectionDueAt: row.next_collection_due_at,
     cancelAt: row.cancel_at,
     canceledAt: row.canceled_at,
+    pausedReason: row.paused_reason,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
@@ -323,6 +324,7 @@ export const listSubscriptions = async (c: AppContext) => {
     counterpartyId,
     status,
     dueBefore,
+    directOnly: true,
     limit: pageSize,
     offset: (page - 1) * pageSize,
   });
