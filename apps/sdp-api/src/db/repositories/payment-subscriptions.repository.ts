@@ -236,6 +236,8 @@ export interface UpdatePaymentSubscriptionInput {
   expectedStatus?: PaymentSubscriptionStatus;
   cancelAt?: string | null;
   canceledAt?: string | null;
+  /** When SDP last read the delegation from chain (direct subscriptions). */
+  lastReconciledAt?: string | null;
   updatedAt: string;
 }
 
@@ -373,6 +375,19 @@ export interface PaymentSubscriptionsRepository {
    * Transactions SDP built for a direct subscription's subscriber to sign (migration 0254). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
+  /** Submitted builds in an environment, oldest first, for the reconciler. */
+  listSubmittedPreparedTransactions(params: {
+    environment: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionPreparedTransactionRow[]>;
+  /**
+   * Direct subscriptions in an environment whose delegation may change on chain, least recently
+   * read first. None a recurring payment owns.
+   */
+  listReconcilableDirectSubscriptions(params: {
+    environment: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionRow[]>;
   getLivePreparedTransaction(params: {
     organizationId: string;
     projectId: string;

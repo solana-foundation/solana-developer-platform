@@ -31,7 +31,8 @@ export const submitSubscriptionTransactionSchema = z
   })
   .strict();
 
-export const prepareSubscriptionLifecycleSchema = z.object({});
+/** The merchant's cancel takes no fields. */
+export const cancelSubscriptionSchema = z.object({}).strict();
 
 export const listSubscriptionsQuerySchema = z.object({
   planId: z.string().min(1).optional(),

@@ -7,6 +7,7 @@ import {
   activateRecurringPaymentRequestSchema,
   activateSubscriptionPlanRequestSchema,
   buildSubscriptionTransactionRequestSchema,
+  cancelSubscriptionRequestSchema,
   createOnrampQuoteRequestSchema,
   createPaymentRequestRequestSchema,
   createRecurringPaymentRequestSchema,
@@ -32,7 +33,6 @@ import {
   paymentTransferIdParamsSchema,
   paymentWalletIdParamsSchema,
   prepareSubscriptionCollectionRequestSchema,
-  prepareSubscriptionLifecycleRequestSchema,
   simulateSandboxTransferRequestSchema,
   submitSubscriptionTransactionRequestSchema,
   updateRecurringPaymentRequestSchema,
@@ -58,7 +58,6 @@ import {
   paymentSubscriptionPreparedTransactionResponse,
   paymentSubscriptionResponse,
   preparePaymentSubscriptionCollectionResponse,
-  preparePaymentSubscriptionLifecycleResponse,
   transferBatchEstimateResponse,
   transferBatchListResponse,
   transferBatchResponse,
@@ -844,11 +843,11 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "post",
-    path: "/v1/payments/subscriptions/{subscriptionId}/authorization-transactions",
+    path: "/v1/payments/subscriptions/{subscriptionId}/authorize/build-unsigned-transaction",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
-    summary: "Build subscription authorization",
-    operationId: "buildPaymentSubscriptionAuthorization",
+    summary: "Build unsigned subscription authorization transaction",
+    operationId: "buildPaymentSubscriptionAuthorizationUnsignedTransaction",
     description:
       "Builds the transaction the subscriber signs to authorize the subscription: it sets up the subscriber's per-mint authority when they have none, then subscribes to the plan. SDP derives every account and pays the fee and rent, so the subscriber needs no SOL. The plan must be `active` and the subscription `pending_authorization`. While the build's blockhash is live, the same build is answered again. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.",
     security: [{ apiKeyAuth: [] }],
@@ -904,24 +903,25 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     path: "/v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
-    summary: "Build unsigned subscription cancellation transaction",
+    summary: "Build unsigned subscription cancel transaction",
     operationId: "buildPaymentSubscriptionCancelUnsignedTransaction",
     description:
-      "Prepares the subscriber-signed Solana transaction that cancels a subscription. The transaction must still be signed and submitted by the client.",
+      "Builds the transaction the subscriber signs to cancel an `active` or `paused` subscription; submit it like an authorization, and SDP pays the fee. The cancel takes effect at the end of the current period: until then SDP may still collect that period and the subscriber may resume, and the subscription is `canceling`. After it, the subscription is `canceled` and the subscriber cannot subscribe to the plan again. A subscription a recurring payment owns answers 409.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionLifecycleRequestSchema),
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
       },
     },
     responses: {
-      200: {
-        description: "Subscription cancellation prepared",
-        content: jsonContent(preparePaymentSubscriptionLifecycleResponse),
+      201: {
+        description: "Subscriber cancel transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
     },
   });
 
@@ -933,21 +933,49 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Build unsigned subscription resume transaction",
     operationId: "buildPaymentSubscriptionResumeUnsignedTransaction",
     description:
-      "Prepares the subscriber-signed Solana transaction that resumes a canceled subscription before revocation. The transaction must still be signed and submitted by the client. A subscription that belongs to a recurring payment answers 409: a recurring payment's cancel is final.",
+      "Builds the transaction the subscriber signs to resume a `canceling` subscription before its cancel takes effect; submit it like an authorization. Once the period has ended the program refuses a resume, and this answers 409. A subscription a recurring payment owns answers 409.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionLifecycleRequestSchema),
+        content: jsonContent(buildSubscriptionTransactionRequestSchema),
+      },
+    },
+    responses: {
+      201: {
+        description: "Subscriber resume transaction built",
+        content: jsonContent(paymentSubscriptionPreparedTransactionResponse),
+      },
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+    },
+  });
+
+  registry.registerPath({
+    method: "post",
+    path: "/v1/payments/subscriptions/{subscriptionId}/cancel",
+    tags: ["Payments"],
+    [DOCS_GROUP]: PAYMENT_GROUPS.subscriptions,
+    summary: "Cancel subscription",
+    operationId: "cancelPaymentSubscription",
+    description:
+      "Stops the subscription for the merchant: SDP never collects from it again, and any build not yet submitted expires. It signs nothing: the subscriber's delegation stays on chain until they cancel it, but SDP's wallet is the plan's only collector. A canceled subscription answers as it is. A subscription a recurring payment owns answers 409.",
+    security: [{ apiKeyAuth: [] }],
+    request: {
+      headers: keyAcceptedHeaders,
+      params: paymentSubscriptionIdParamsSchema,
+      body: {
+        required: false,
+        content: jsonContent(cancelSubscriptionRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription resume prepared",
-        content: jsonContent(preparePaymentSubscriptionLifecycleResponse),
+        description: "Subscription canceled",
+        content: jsonContent(paymentSubscriptionResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500]),
     },
   });
 

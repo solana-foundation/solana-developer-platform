@@ -57,7 +57,6 @@ import {
   listSubscriptionsQuerySchema as listSubscriptionsQuerySchemaBase,
   paymentSubscriptionStatusSchema as paymentSubscriptionStatusSchemaBase,
   prepareSubscriptionCollectionSchema as prepareSubscriptionCollectionSchemaBase,
-  prepareSubscriptionLifecycleSchema as prepareSubscriptionLifecycleSchemaBase,
   subscriptionIdParamsSchema as subscriptionIdParamsSchemaBase,
 } from "@/routes/payments/subscriptions/schemas";
 import {
@@ -1360,12 +1359,10 @@ export const submitSubscriptionTransactionRequestSchema = z
   .strict()
   .openapi({ description: "A prepared transaction the subscriber signed." });
 
-export const prepareSubscriptionLifecycleRequestSchema = prepareSubscriptionLifecycleSchemaBase
-  .extend({})
-  .openapi({
-    description:
-      "Empty request body for preparing subscriber-signed subscription lifecycle transactions.",
-  });
+export const cancelSubscriptionRequestSchema = z
+  .object({})
+  .strict()
+  .openapi({ description: "Takes no fields." });
 
 const paymentSubscriptionPreparedTransactionSchema = z
   .object({
@@ -1402,13 +1399,6 @@ export const paymentSubscriptionPreparedTransactionResponseSchema = z
     preparedTransaction: paymentSubscriptionPreparedTransactionSchema,
   })
   .openapi({ description: "A subscription and the transaction prepared for its subscriber." });
-
-export const preparePaymentSubscriptionLifecycleResponseSchema = z
-  .object({
-    subscription: paymentSubscriptionSchema,
-    preparedTransaction: preparedSubscriptionTransactionSchema,
-  })
-  .openapi({ description: "Prepared subscription lifecycle response payload." });
 
 export const paymentSubscriptionListResponseSchema = z
   .object({

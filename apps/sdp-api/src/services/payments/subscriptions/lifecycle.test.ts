@@ -1,0 +1,228 @@
+import { address } from "@solana/kit";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  PaymentSubscriptionPlanRow,
+  PaymentSubscriptionPreparedTransactionRow,
+  PaymentSubscriptionRow,
+  PaymentSubscriptionsRepository,
+} from "@/db/repositories/payment-subscriptions.repository";
+import { env } from "@/test/helpers/env";
+
+const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
+const SUBSCRIBER = address("7iQJKBEwzBccKMvyZgnPmXfSPJB5XjN7hE2vgGYX5Kkv");
+const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const NOW_S = 1_800_000_000n;
+
+const chain = vi.hoisted(() => ({
+  delegation: null as null | { expiresAtTs: bigint },
+  built: [] as string[],
+}));
+
+vi.mock("@sdp/rpc/factory", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/rpc/factory")>()),
+  createClusterRpc: () => ({}),
+}));
+vi.mock("@solana/subscriptions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@solana/subscriptions")>();
+  return {
+    ...actual,
+    fetchMaybeSubscriptionDelegation: async () =>
+      chain.delegation === null
+        ? { exists: false }
+        : {
+            exists: true,
+            data: { ...chain.delegation, header: {}, terms: {}, currentPeriodStartTs: 0n },
+          },
+  };
+});
+vi.mock("@/services/payments/recurring-payments/shared", async (importOriginal) => {
+  const actual =
+    await importOriginal<typeof import("@/services/payments/recurring-payments/shared")>();
+  return {
+    ...actual,
+    resolvePlanRuntime: async () => ({
+      amountBaseUnits: 1n,
+      mint: MINT,
+      tokenProgram: address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA"),
+    }),
+  };
+});
+vi.mock("./authorization", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./authorization")>();
+  return {
+    ...actual,
+    answerLiveBuild: async () => null,
+    createSponsor: async () => ({ getFeePayer: async () => OWNER }),
+    storeBuild: async (input: { subscription: PaymentSubscriptionRow; operation: string }) => {
+      chain.built.push(input.operation);
+      return { subscription: input.subscription, transaction: { operation: input.operation } };
+    },
+  };
+});
+
+const {
+  buildSubscriptionCancel,
+  buildSubscriptionResume,
+  cancelSubscriptionForMerchant,
+  reconcileDirectSubscription,
+  statusFromDelegation,
+} = await import("./lifecycle");
+
+const plan = {
+  id: "psp_test",
+  organization_id: "org_test",
+  project_id: "prj_test",
+  owner_address: OWNER,
+  program_plan_id: "7",
+  status: "active",
+} as unknown as PaymentSubscriptionPlanRow;
+
+function subscription(status: PaymentSubscriptionRow["status"]): PaymentSubscriptionRow {
+  return {
+    id: "psub_test",
+    organization_id: "org_test",
+    project_id: "prj_test",
+    plan_id: "psp_test",
+    subscriber_address: SUBSCRIBER,
+    status,
+    cancel_at: null,
+  } as unknown as PaymentSubscriptionRow;
+}
+
+let updates: Record<string, unknown>[];
+let expired: string[];
+let liveBuilds: Partial<Record<string, PaymentSubscriptionPreparedTransactionRow>>;
+const repo = {
+  updateSubscription: async (input: Record<string, unknown>) => {
+    updates.push(input);
+    return { ...subscription("active"), status: input.status } as PaymentSubscriptionRow;
+  },
+  getLivePreparedTransaction: async ({ operation }: { operation: string }) =>
+    liveBuilds[operation] ?? null,
+  expirePreparedTransaction: async ({ id }: { id: string }) => {
+    expired.push(id);
+    return null;
+  },
+} as unknown as PaymentSubscriptionsRepository;
+
+beforeEach(() => {
+  chain.delegation = { expiresAtTs: 0n };
+  chain.built = [];
+  updates = [];
+  expired = [];
+  liveBuilds = {};
+  vi.useFakeTimers({ now: Number(NOW_S) * 1000, toFake: ["Date"] });
+});
+
+describe("statusFromDelegation", () => {
+  const delegation = (expiresAtTs: bigint) => ({ exists: true, data: { expiresAtTs } }) as never;
+
+  it.each([
+    ["no delegation", { exists: false } as never, "active", "canceled"],
+    ["no cancel", delegation(0n), "active", "active"],
+    ["no cancel, paused by SDP", delegation(0n), "paused", "paused"],
+    ["a resume", delegation(0n), "canceling", "active"],
+    ["a cancel ahead", delegation(NOW_S + 60n), "active", "canceling"],
+    ["a cancel that took effect", delegation(NOW_S - 1n), "canceling", "canceled"],
+  ])("maps %s", (_label, account, current, expected) => {
+    expect(statusFromDelegation(account, current as never, NOW_S).status).toBe(expected);
+  });
+});
+
+describe("reconcileDirectSubscription", () => {
+  it("records a cancel made in the subscriber's wallet as canceling, with its end", async () => {
+    chain.delegation = { expiresAtTs: NOW_S + 3600n };
+    await reconcileDirectSubscription({
+      repo,
+      rpc: {} as never,
+      subscription: subscription("active"),
+      plan,
+    });
+    expect(updates[0]).toMatchObject({
+      status: "canceling",
+      cancelAt: new Date(Number(NOW_S + 3600n) * 1000).toISOString(),
+      expectedStatus: "active",
+    });
+  });
+
+  it("ends a lapsed subscription and stops its collections", async () => {
+    chain.delegation = { expiresAtTs: NOW_S - 10n };
+    await reconcileDirectSubscription({
+      repo,
+      rpc: {} as never,
+      subscription: subscription("canceling"),
+      plan,
+    });
+    expect(updates[0]).toMatchObject({ status: "canceled", nextCollectionDueAt: null });
+  });
+
+  it("never reopens a subscription the merchant canceled", async () => {
+    await reconcileDirectSubscription({
+      repo,
+      rpc: {} as never,
+      subscription: subscription("canceled"),
+      plan,
+    });
+    expect(updates).toEqual([]);
+  });
+});
+
+describe("subscriber builds", () => {
+  const input = (status: PaymentSubscriptionRow["status"]) => ({
+    env,
+    repo,
+    subscription: subscription(status),
+    plan,
+    createdBy: null,
+    initiatedByKeyId: null,
+  });
+
+  it("builds a cancel only for a running subscription not already canceled on chain", async () => {
+    await buildSubscriptionCancel(input("active"));
+    expect(chain.built).toEqual(["cancel"]);
+    await expect(buildSubscriptionCancel(input("canceling"))).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    chain.delegation = { expiresAtTs: NOW_S + 60n };
+    await expect(buildSubscriptionCancel(input("active"))).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+  });
+
+  it("builds a resume only while the cancel is still ahead", async () => {
+    chain.delegation = { expiresAtTs: NOW_S + 60n };
+    await buildSubscriptionResume(input("canceling"));
+    expect(chain.built).toEqual(["resume"]);
+    chain.delegation = { expiresAtTs: NOW_S - 1n };
+    await expect(buildSubscriptionResume(input("canceling"))).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+    await expect(buildSubscriptionResume(input("active"))).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+  });
+});
+
+describe("cancelSubscriptionForMerchant", () => {
+  it("cancels and expires every build not yet submitted", async () => {
+    liveBuilds = {
+      authorize: { id: "pspt_authorize" } as PaymentSubscriptionPreparedTransactionRow,
+      resume: { id: "pspt_resume" } as PaymentSubscriptionPreparedTransactionRow,
+    };
+    await cancelSubscriptionForMerchant({
+      repo,
+      subscription: subscription("pending_authorization"),
+    });
+    expect(updates[0]).toMatchObject({
+      status: "canceled",
+      nextCollectionDueAt: null,
+      expectedStatus: "pending_authorization",
+    });
+    expect(expired.sort()).toEqual(["pspt_authorize", "pspt_resume"]);
+  });
+
+  it("answers a canceled subscription as it is", async () => {
+    await cancelSubscriptionForMerchant({ repo, subscription: subscription("canceled") });
+    expect(updates).toEqual([]);
+  });
+});

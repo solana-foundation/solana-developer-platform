@@ -133,14 +133,21 @@ const WALLET_SCOPE_ROUTES = {
   "POST /v1/payments/subscriptions": {
     exempt: "creates a pending subscription, which signs nothing",
   },
-  "POST /v1/payments/subscriptions/:subscriptionId/authorization-transactions": {
+  "POST /v1/payments/subscriptions/:subscriptionId/authorize/build-unsigned-transaction": {
     exempt: "builds a transaction the subscriber signs; no custody wallet signs it",
   },
   "POST /v1/payments/subscriptions/:subscriptionId/prepared-transactions/:transactionId/submit": {
     exempt: "submits the subscriber's signed transaction; SDP signs only as fee sponsor",
   },
-  "POST /v1/payments/subscriptions/:subscriptionId/prepare-cancel": { exempt: SPONSOR_ONLY },
-  "POST /v1/payments/subscriptions/:subscriptionId/prepare-resume": { exempt: SPONSOR_ONLY },
+  "POST /v1/payments/subscriptions/:subscriptionId/cancel/build-unsigned-transaction": {
+    exempt: "builds a transaction the subscriber signs; no custody wallet signs it",
+  },
+  "POST /v1/payments/subscriptions/:subscriptionId/resume/build-unsigned-transaction": {
+    exempt: "builds a transaction the subscriber signs; no custody wallet signs it",
+  },
+  "POST /v1/payments/subscriptions/:subscriptionId/cancel": {
+    exempt: "marks the subscription canceled, which signs nothing",
+  },
   "POST /v1/payments/subscriptions/:subscriptionId/prepare-collection": {
     exempt: "returns an unsigned transaction and signs nothing",
   },

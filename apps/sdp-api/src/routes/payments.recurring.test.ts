@@ -4049,7 +4049,10 @@ describe("Payments routes — recurring", () => {
   });
 
   it.each([
+    ["authorize/build-unsigned-transaction", {}],
+    ["cancel/build-unsigned-transaction", {}],
     ["resume/build-unsigned-transaction", {}],
+    ["cancel", {}],
     ["collect/build-unsigned-transaction", { receiverTokenAccount: TEST_SOLANA_ADDRESSES.wallet3 }],
   ] as const)(
     "refuses the standalone %s route for a recurring payment's subscription",

@@ -36,6 +36,7 @@ import { secretRetirementsCron } from "@/cron/secret-retirements";
 import { slackDailyGrowthCron } from "@/cron/slack-daily-growth";
 import { sponsorshipBudgetsCron } from "@/cron/sponsorship-budgets";
 import { subscriptionAuthoritiesCron } from "@/cron/subscription-authorities";
+import { subscriptionsReconcileCron } from "@/cron/subscriptions";
 import { runWithSystemDatabaseIdentity } from "@/db/identity";
 import { assertProjectEnvironmentsConfig, environmentAllowed } from "@/lib/production-entitlement";
 import type { BackgroundRunner } from "@/runtime/background";
@@ -69,6 +70,7 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   sponsorshipBudgetsCron,
   recurringPaymentsCron,
   subscriptionAuthoritiesCron,
+  subscriptionsReconcileCron,
   rampTransfersCron,
   rampDeliveriesCron,
   rampTransferStatusesCron,

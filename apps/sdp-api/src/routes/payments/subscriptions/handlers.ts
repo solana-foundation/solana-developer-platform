@@ -1,5 +1,4 @@
 import type { CounterpartyRow } from "@sdp/payments/counterparty";
-import { createClusterRpc } from "@sdp/rpc/factory";
 import { assertValidAddress } from "@sdp/solana/address";
 import type {
   ListPaymentSubscriptionsResponse,
@@ -8,14 +7,10 @@ import type {
   PaymentSubscriptionPreparedTransactionResponse,
   PaymentSubscriptionResponse,
   PreparePaymentSubscriptionCollectionResponse,
-  PreparePaymentSubscriptionLifecycleResponse,
 } from "@sdp/types/payments";
-import { type Address, createNoopSigner } from "@solana/kit";
+import { createNoopSigner } from "@solana/kit";
 import {
-  fetchMaybeSubscriptionDelegation,
   findSubscriptionDelegationPda,
-  getCancelSubscriptionOverlayInstructionAsync,
-  getResumeSubscriptionOverlayInstructionAsync,
   getTransferSubscriptionOverlayInstructionAsync,
 } from "@solana/subscriptions";
 import { z } from "zod";
@@ -39,7 +34,6 @@ import {
   resolveWallet,
 } from "@/routes/payments/wallets";
 import {
-  assertSubscriptionTokenMint,
   buildPreparedSubscriptionTransaction,
   derivePlanAddresses,
   resolvePlanRuntime,
@@ -51,16 +45,22 @@ import {
   submitSubscriptionPreparedTransaction,
 } from "@/services/payments/subscriptions/authorization";
 import {
+  buildSubscriptionCancel,
+  buildSubscriptionResume,
+  cancelSubscriptionForMerchant,
+  reconcileDirectSubscription,
+} from "@/services/payments/subscriptions/lifecycle";
+import {
   resolveRequestSponsorshipScope,
   resolveSponsoredFeePayer,
 } from "@/services/sponsorship.service";
 import {
   type buildSubscriptionTransactionSchema,
+  type cancelSubscriptionSchema,
   type createSubscriptionSchema,
   listSubscriptionsQuerySchema,
   preparedTransactionParamsSchema,
   type prepareSubscriptionCollectionSchema,
-  type prepareSubscriptionLifecycleSchema,
   type submitSubscriptionTransactionSchema,
   subscriptionIdParamsSchema,
 } from "./schemas";
@@ -86,18 +86,6 @@ function mapSubscription(row: PaymentSubscriptionRow): PaymentSubscription {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
-}
-
-async function getExpectedSubscriptionExpiresAtTs(subscriptionPda: Address): Promise<bigint> {
-  const onChainSubscription = await fetchMaybeSubscriptionDelegation(
-    createClusterRpc(),
-    subscriptionPda,
-    { commitment: "confirmed" }
-  );
-  if (!onChainSubscription.exists) {
-    throw conflict("Subscription was not found on-chain");
-  }
-  return onChainSubscription.data.expiresAtTs;
 }
 
 async function getSubscriptionWithPlan(
@@ -295,14 +283,17 @@ export const submitSubscriptionTransaction = async (
     build,
     signedTransaction: c.req.valid("json").signedTransaction,
     requestId: getIdempotencyClaim(c)?.key ?? null,
+    // The confirmed transaction's effect, read back from chain.
     settle: (rpc, current) =>
-      settleSubscriptionAuthorization({
-        repo,
-        rpc,
-        subscription: current,
-        plan,
-        authorizationSignature: null,
-      }),
+      build.operation === "authorize"
+        ? settleSubscriptionAuthorization({
+            repo,
+            rpc,
+            subscription: current,
+            plan,
+            authorizationSignature: build.signature,
+          })
+        : reconcileDirectSubscription({ repo, rpc, subscription: current, plan }),
   });
   return preparedResponse(c, result);
 };
@@ -388,62 +379,52 @@ async function assertStandaloneSubscription(
   }
 }
 
-async function prepareSubscriptionLifecycle(
-  c: ValidatedBodyContext<typeof prepareSubscriptionLifecycleSchema>,
-  operation: "cancel" | "resume"
-): Promise<Response> {
-  const params = subscriptionIdParamsSchema.safeParse(c.req.param());
-
-  if (!params.success) {
-    throw badRequestParams();
-  }
-
-  const { plan, subscription } = await getSubscriptionWithPlan(c, params.data.subscriptionId);
-  if (operation === "resume") {
-    await assertStandaloneSubscription(c, subscription);
-  }
-  const { planPda } = await derivePlanAddresses(plan);
-  const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
-  const [derivedSubscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
-  const subscriptionPda = subscription.subscription_pda
-    ? assertValidAddress(subscription.subscription_pda, "subscriptionPda")
-    : derivedSubscriptionPda;
-  const tokenMint = assertSubscriptionTokenMint(plan.token);
-  const subscriberSigner = createNoopSigner(subscriber);
-  const instruction =
-    operation === "cancel"
-      ? await getCancelSubscriptionOverlayInstructionAsync({
-          planPda,
-          subscriber: subscriberSigner,
-          subscriptionPda,
-        })
-      : await getResumeSubscriptionOverlayInstructionAsync({
-          expectedExpiresAtTs: await getExpectedSubscriptionExpiresAtTs(subscriptionPda),
-          planPda,
-          subscriber: subscriberSigner,
-          subscriptionPda,
-          tokenMint,
-        });
-  const preparedTransaction = await buildPreparedSubscriptionTransaction(
-    await resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c)),
-    [instruction],
-    [subscriber]
-  );
-  const response: PreparePaymentSubscriptionLifecycleResponse = {
-    subscription: mapSubscription(subscription),
-    preparedTransaction,
-  };
-
-  return success(c, response);
+/** The two subscriber builds after authorization: the same shape, their own rules. */
+async function buildSubscriberLifecycleTransaction(
+  c: ValidatedBodyContext<typeof buildSubscriptionTransactionSchema>,
+  build: typeof buildSubscriptionCancel
+) {
+  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
+  await assertStandaloneSubscription(c, subscription);
+  const { plan } = await getSubscriptionWithPlan(c, subscription.id);
+  const auth = getAuth(c);
+  const result = await build({
+    env: c.env,
+    repo: getPaymentSubscriptionsRepository(c),
+    subscription,
+    plan,
+    createdBy: await resolveCreatorUserId(c),
+    initiatedByKeyId: auth.authType === "api_key" ? auth.id : null,
+  });
+  return preparedResponse(c, result, 201);
 }
 
-export const prepareCancelSubscription = async (
-  c: ValidatedBodyContext<typeof prepareSubscriptionLifecycleSchema>
-) => prepareSubscriptionLifecycle(c, "cancel");
+/** Builds the subscriber's cancel, which takes effect at the end of the current period. */
+export const buildSubscriptionCancelTransaction = (
+  c: ValidatedBodyContext<typeof buildSubscriptionTransactionSchema>
+) => buildSubscriberLifecycleTransaction(c, buildSubscriptionCancel);
 
-export const prepareResumeSubscription = async (
-  c: ValidatedBodyContext<typeof prepareSubscriptionLifecycleSchema>
-) => prepareSubscriptionLifecycle(c, "resume");
+/** Builds the subscriber's resume of a cancel that has not taken effect yet. */
+export const buildSubscriptionResumeTransaction = (
+  c: ValidatedBodyContext<typeof buildSubscriptionTransactionSchema>
+) => buildSubscriberLifecycleTransaction(c, buildSubscriptionResume);
+
+/**
+ * The merchant stops the subscription: SDP never collects from it again. The subscriber's
+ * delegation stays on chain until they cancel it, but SDP is the plan's only puller.
+ */
+export const cancelSubscriptionRoute = async (
+  c: ValidatedBodyContext<typeof cancelSubscriptionSchema>
+) => {
+  const subscription = getAuthorized<PaymentSubscriptionRow>(c);
+  await assertStandaloneSubscription(c, subscription);
+  const canceled = await cancelSubscriptionForMerchant({
+    repo: getPaymentSubscriptionsRepository(c),
+    subscription,
+  });
+  const response: PaymentSubscriptionResponse = { subscription: mapSubscription(canceled) };
+  return success(c, response);
+};
 
 export const prepareSubscriptionCollection = async (
   c: ValidatedBodyContext<typeof prepareSubscriptionCollectionSchema>

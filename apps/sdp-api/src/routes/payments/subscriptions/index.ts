@@ -10,21 +10,22 @@ import {
 import type { Env } from "@/types/env";
 import {
   buildSubscriptionAuthorizationTransaction,
+  buildSubscriptionCancelTransaction,
+  buildSubscriptionResumeTransaction,
+  cancelSubscriptionRoute,
   createSubscription,
   getSubscription,
   listSubscriptionCollectionAttempts,
   listSubscriptions,
-  prepareCancelSubscription,
-  prepareResumeSubscription,
   prepareSubscriptionCollection,
   submitSubscriptionTransaction,
 } from "./handlers";
 import {
   buildSubscriptionTransactionSchema,
+  cancelSubscriptionSchema,
   createSubscriptionSchema,
   preparedTransactionParamsSchema,
   prepareSubscriptionCollectionSchema,
-  prepareSubscriptionLifecycleSchema,
   submitSubscriptionTransactionSchema,
   subscriptionIdParamsSchema,
 } from "./schemas";
@@ -41,7 +42,7 @@ subscriptions.post(
 );
 subscriptions.get("/", requireAction("subscriptions.read"), listSubscriptions);
 subscriptions.post(
-  "/:subscriptionId/authorization-transactions",
+  "/:subscriptionId/authorize/build-unsigned-transaction",
   requireAction("subscriptions.execute"),
   validateParams(subscriptionIdParamsSchema),
   validateBody(buildSubscriptionTransactionSchema),
@@ -63,14 +64,30 @@ subscriptions.post(
 subscriptions.post(
   "/:subscriptionId/cancel/build-unsigned-transaction",
   requireAction("subscriptions.manage"),
-  validateBody(prepareSubscriptionLifecycleSchema),
-  prepareCancelSubscription
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(buildSubscriptionTransactionSchema),
+  authorize(authorizeExistingSubscription),
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  buildSubscriptionCancelTransaction
 );
 subscriptions.post(
   "/:subscriptionId/resume/build-unsigned-transaction",
   requireAction("subscriptions.execute"),
-  validateBody(prepareSubscriptionLifecycleSchema),
-  prepareResumeSubscription
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(buildSubscriptionTransactionSchema),
+  authorize(authorizeExistingSubscription),
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  buildSubscriptionResumeTransaction
+);
+subscriptions.post(
+  "/:subscriptionId/cancel",
+  requireAction("subscriptions.manage"),
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(cancelSubscriptionSchema),
+  authorize(authorizeExistingSubscription),
+  // A canceled subscription answers as it is, so a 5xx re-runs safely.
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  cancelSubscriptionRoute
 );
 subscriptions.post(
   "/:subscriptionId/collect/build-unsigned-transaction",

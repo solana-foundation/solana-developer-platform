@@ -465,6 +465,46 @@ export function createPostgresPaymentSubscriptionsRepository(
       );
     },
 
+    async listSubmittedPreparedTransactions({ environment, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT tx.* FROM payment_subscription_prepared_transactions tx
+             JOIN projects p ON p.id = tx.project_id
+            WHERE p.environment = ? AND tx.status = 'submitted'
+            ORDER BY tx.updated_at ASC, tx.id ASC
+            LIMIT ?`
+        )
+        .bind(environment, limit)
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapPreparedTransactionRow);
+    },
+
+    async listReconcilableDirectSubscriptions({ environment, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT s.* FROM payment_subscriptions s
+             JOIN projects p ON p.id = s.project_id
+            WHERE p.environment = ?
+              AND (s.status IN ('active', 'paused', 'canceling')
+                   OR (s.status = 'pending_authorization' AND s.subscription_pda IS NOT NULL))
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_recurring_payments owner
+                     WHERE owner.subscription_id = s.id
+                       AND owner.organization_id = s.organization_id
+                       AND owner.project_id = s.project_id)
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_recurring_payment_update_attempts linked
+                     WHERE (linked.new_subscription_id = s.id OR linked.old_subscription_id = s.id)
+                       AND linked.organization_id = s.organization_id
+                       AND linked.project_id = s.project_id)
+            ORDER BY s.last_reconciled_at ASC NULLS FIRST, s.id ASC
+            LIMIT ?`
+        )
+        .bind(environment, limit)
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapSubscriptionRow);
+    },
+
     async isRecurringPaymentPlan(params) {
       const row = await db.queryOne<{ owned: boolean }>(
         `SELECT EXISTS (
@@ -667,6 +707,7 @@ export function createPostgresPaymentSubscriptionsRepository(
                     CASE WHEN ?::boolean THEN ? ELSE next_collection_due_at END,
                   cancel_at = CASE WHEN ?::boolean THEN ? ELSE cancel_at END,
                   canceled_at = CASE WHEN ?::boolean THEN ? ELSE canceled_at END,
+                  last_reconciled_at = CASE WHEN ?::boolean THEN ? ELSE last_reconciled_at END,
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
@@ -693,6 +734,8 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.cancelAt ?? null,
           input.canceledAt !== undefined,
           input.canceledAt ?? null,
+          input.lastReconciledAt !== undefined,
+          input.lastReconciledAt ?? null,
           input.updatedAt,
           input.subscriptionId,
           input.organizationId,

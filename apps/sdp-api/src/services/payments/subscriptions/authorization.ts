@@ -57,14 +57,16 @@ const SUBMIT_CONFIRMATION_TIMEOUT_MS = 20_000;
 /** The movement each subscriber operation's sponsor signature serves. */
 const SPONSOR_MOVEMENTS = {
   authorize: "subscriptions.authorize",
-} as const satisfies Partial<Record<PaymentSubscriptionPreparedOperation, string>>;
+  cancel: "subscriptions.cancel",
+  resume: "subscriptions.resume",
+} as const satisfies Record<PaymentSubscriptionPreparedOperation, string>;
 
 export interface PreparedSubscriptionOperation {
   subscription: PaymentSubscriptionRow;
   transaction: PaymentSubscriptionPreparedTransactionRow;
 }
 
-function tenantOf(subscription: PaymentSubscriptionRow) {
+export function tenantOf(subscription: PaymentSubscriptionRow) {
   return { organizationId: subscription.organization_id, projectId: subscription.project_id };
 }
 
@@ -123,16 +125,7 @@ export async function buildSubscriptionAuthorization(input: {
     tokenMint: mint,
   });
   const [subscriptionPda] = await findSubscriptionDelegationPda({ planPda, subscriber });
-  const scope = await resolveProjectSponsorshipScope(env, {
-    ...tenantOf(subscription),
-    actor: { type: "subscription", id: subscription.id },
-  });
-  const feePayer = await createSponsorshipFeePayment<"subscriptions">(
-    env,
-    scope,
-    "subscriptions.authorize",
-    { custodyWalletId: null }
-  ).getFeePayer();
+  const feePayer = await (await createSponsor(env, subscription, "authorize")).getFeePayer();
   // The subscriber and the sponsor sign later: a build only names them as signers.
   const payer = createNoopSigner(feePayer);
   const subscriberSigner = createNoopSigner(subscriber);
@@ -170,19 +163,64 @@ export async function buildSubscriptionAuthorization(input: {
     })
   );
 
-  const prepared = await buildPreparedSubscriptionTransaction(feePayer, instructions, [subscriber]);
   subscription = await saveAuthorizationAddresses(repo, subscription, {
     subscriberTokenAccount,
     subscriptionPda,
     subscriptionAuthorityAddress: authorityAddress,
   });
+  return storeBuild({
+    repo,
+    subscription,
+    operation: "authorize",
+    feePayer,
+    instructions,
+    createdBy: input.createdBy,
+    initiatedByKeyId: input.initiatedByKeyId,
+  });
+}
+
+/**
+ * The sponsor for a subscriber operation, scoped to the subscription so each has its own quota.
+ * The subscriber signs; no custody wallet does.
+ */
+export async function createSponsor(
+  env: Env,
+  subscription: PaymentSubscriptionRow,
+  operation: PaymentSubscriptionPreparedOperation
+) {
+  return createSponsorshipFeePayment<"subscriptions">(
+    env,
+    await resolveProjectSponsorshipScope(env, {
+      ...tenantOf(subscription),
+      actor: { type: "subscription", id: subscription.id },
+    }),
+    SPONSOR_MOVEMENTS[operation],
+    { custodyWalletId: null }
+  );
+}
+
+/** Compiles a subscriber build with the sponsor as fee payer and stores it as the live one. */
+export async function storeBuild(input: {
+  repo: PaymentSubscriptionsRepository;
+  subscription: PaymentSubscriptionRow;
+  operation: PaymentSubscriptionPreparedOperation;
+  feePayer: Address;
+  instructions: Instruction[];
+  createdBy: string | null;
+  initiatedByKeyId: string | null;
+}): Promise<PreparedSubscriptionOperation> {
+  const { repo, subscription, operation } = input;
+  const subscriber = assertValidAddress(subscription.subscriber_address, "subscriberAddress");
+  const prepared = await buildPreparedSubscriptionTransaction(input.feePayer, input.instructions, [
+    subscriber,
+  ]);
   const created = await repo.createPreparedTransaction({
     id: `pspt_${crypto.randomUUID()}`,
     ...tenantOf(subscription),
     subscriptionId: subscription.id,
-    operation: "authorize",
+    operation,
     subscriberAddress: subscriber,
-    feePayer,
+    feePayer: input.feePayer,
     unsignedTransaction: prepared.serialized,
     lastValidBlockHeight: prepared.lastValidBlockHeight ?? "0",
     createdBy: input.createdBy,
@@ -194,9 +232,9 @@ export async function buildSubscriptionAuthorization(input: {
   const winner = await repo.getLivePreparedTransaction({
     ...tenantOf(subscription),
     subscriptionId: subscription.id,
-    operation: "authorize",
+    operation,
   });
-  if (!winner) throw conflict("Subscription authorization changed concurrently");
+  if (!winner) throw conflict("Subscription changed concurrently");
   return { subscription, transaction: winner };
 }
 
@@ -204,7 +242,7 @@ export async function buildSubscriptionAuthorization(input: {
  * The subscription's live build for `operation`, while its blockhash can still land; an expired
  * one is marked `expired` so a new build can take its place.
  */
-async function answerLiveBuild(
+export async function answerLiveBuild(
   repo: PaymentSubscriptionsRepository,
   rpc: SolanaRpc,
   subscription: PaymentSubscriptionRow,
@@ -338,14 +376,22 @@ export async function submitSubscriptionPreparedTransaction(input: {
     if (!replayed) throw conflict("This build was already submitted");
     return { subscription: input.subscription, transaction: build };
   }
+  const allowed: Record<PaymentSubscriptionPreparedOperation, readonly string[]> = {
+    authorize: ["pending_authorization"],
+    cancel: ["active", "paused"],
+    resume: ["canceling"],
+  };
+  if (!allowed[build.operation].includes(input.subscription.status)) {
+    throw conflict(
+      `The subscription is ${input.subscription.status}; build again if it still applies`
+    );
+  }
   const rpc = createClusterRpc();
   if ((await chainHeight(rpc)) > BigInt(build.last_valid_block_height)) {
     await repo.expirePreparedTransaction({ ...key, updatedAt: new Date().toISOString() });
     throw conflict("This build expired; build the transaction again");
   }
   const signedBytes = await verifySubscriberSignedTransaction(build, input.signedTransaction);
-  const movement = SPONSOR_MOVEMENTS[build.operation as keyof typeof SPONSOR_MOVEMENTS];
-  if (!movement) throw internalError(`No sponsor movement for ${build.operation}`);
 
   await enforceRateLimit(
     c,
@@ -353,16 +399,7 @@ export async function submitSubscriptionPreparedTransaction(input: {
     SPONSOR_SIGNATURES_PER_HOUR,
     { failClosed: true, windowMs: SPONSOR_SIGNATURE_WINDOW_MS, metricTier: "subscription_sponsor" }
   );
-  const feePayment = createSponsorshipFeePayment<"subscriptions">(
-    env,
-    await resolveProjectSponsorshipScope(env, {
-      ...tenantOf(input.subscription),
-      actor: { type: "subscription", id: input.subscription.id },
-    }),
-    movement,
-    // The subscriber signs; no custody wallet does.
-    { custodyWalletId: null }
-  );
+  const feePayment = await createSponsor(env, input.subscription, build.operation);
   const audit = new AuditService(getDb(env));
   const intent = await audit.beginCritical(c, {
     organizationId: input.subscription.organization_id,

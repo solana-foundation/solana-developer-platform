@@ -135,6 +135,17 @@ export const MOVEMENTS = {
     kind: "start",
     actions: ["subscriptions.execute"],
   },
+  /** The fee sponsor's signature on a subscriber's resume of a canceled direct subscription. */
+  "subscriptions.resume": {
+    module: "subscriptions",
+    kind: "start",
+    actions: ["subscriptions.execute"],
+  },
+  /**
+   * The fee sponsor's signature on a subscriber's cancel of a direct subscription. It moves
+   * nothing and only ends the delegation at the period's end.
+   */
+  "subscriptions.cancel": { module: "subscriptions", kind: "exit" },
 
   /**
    * Mint, deploy, thaw, unpause, metadata and authority changes, and
