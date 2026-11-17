@@ -1,42 +1,48 @@
 import { generateProgramPlanId } from "@sdp/payments/recurring-payment-lifecycle";
-import { assertValidAddress } from "@sdp/solana/address";
 import type {
   ListPaymentSubscriptionPlansResponse,
   PaymentSubscriptionPlan,
+  PaymentSubscriptionPlanDestination,
   PaymentSubscriptionPlanResponse,
-  PreparePaymentSubscriptionPlanResponse,
 } from "@sdp/types/payments";
-import { type Address, createNoopSigner } from "@solana/kit";
-import { getCreatePlanOverlayInstructionAsync } from "@solana/subscriptions";
 import { z } from "zod";
 import type { PaymentSubscriptionPlanRow } from "@/db/repositories/payment-subscriptions.repository";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { resolveCreatorUserId } from "@/lib/creator";
-import { AppError, badRequest, badRequestParams, badRequestQuery } from "@/lib/errors";
+import { AppError, badRequestParams, badRequestQuery, conflict } from "@/lib/errors";
 import { created, success } from "@/lib/response";
 import { getAuthorized } from "@/middleware/authorize";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { type AppContext, getPaymentSubscriptionsRepository } from "@/routes/payments/context";
 import { resolveScope, resolveWallet } from "@/routes/payments/wallets";
-import { normalizePaymentToken, parseU64String } from "@/services/payment-operation.service";
-import {
-  assertSubscriptionTokenMint,
-  buildPreparedSubscriptionTransaction,
-  derivePlanAddresses,
-  resolvePlanRuntime,
-} from "@/services/payments/recurring-payments/shared";
+import { normalizePaymentToken } from "@/services/payment-operation.service";
+import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
+import { assertSubscriptionTokenMint } from "@/services/payments/recurring-payments/shared";
+import { activateSubscriptionPlan } from "@/services/payments/subscriptions/plan-activation";
 import { parseStaticPaymentAmount } from "@/services/payments/token-amount";
 import {
-  resolveRequestSponsorshipScope,
-  resolveSponsoredFeePayer,
-} from "@/services/sponsorship.service";
-import {
+  type activateSubscriptionPlanSchema,
   type createSubscriptionPlanSchema,
   listSubscriptionPlansQuerySchema,
-  type prepareSubscriptionPlanCreateSchema,
+  type subscriptionPlanDestinationSchema,
   subscriptionPlanIdParamsSchema,
   type updateSubscriptionPlanSchema,
 } from "./schemas";
+
+function mapDestination(
+  row: PaymentSubscriptionPlanRow
+): PaymentSubscriptionPlanDestination | null {
+  if (row.destination_counterparty_account_id !== null) {
+    return {
+      type: "counterparty_account",
+      counterpartyAccountId: row.destination_counterparty_account_id,
+    };
+  }
+  if (row.destination_wallet_id !== null) {
+    return { type: "wallet", walletId: row.destination_wallet_id };
+  }
+  return null;
+}
 
 function mapPlan(row: PaymentSubscriptionPlanRow): PaymentSubscriptionPlan {
   return {
@@ -55,30 +61,42 @@ function mapPlan(row: PaymentSubscriptionPlanRow): PaymentSubscriptionPlan {
     pullerAddress: row.puller_address,
     metadataUri: row.metadata_uri,
     status: row.status,
+    destination: mapDestination(row),
+    activatedAt: row.activated_at,
     createdBy: row.created_by,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
 }
 
-async function persistPlanPda(
+/**
+ * Resolves a plan's destination to its address-book entry and address: an active counterparty's
+ * Solana account, or one of the project's wallets (the route's authorize step checked access).
+ */
+async function resolvePlanDestination(
   c: AppContext,
-  plan: PaymentSubscriptionPlanRow,
-  planPda: Address
-): Promise<PaymentSubscriptionPlanRow> {
-  if (plan.plan_pda === planPda) {
-    return plan;
+  destination: z.infer<typeof subscriptionPlanDestinationSchema>
+): Promise<{ address: string; counterpartyAccountId: string | null; walletId: string | null }> {
+  if ("walletId" in destination) {
+    const wallet = resolveWallet((await resolveScope(c)).wallets, destination.walletId);
+    return { address: wallet.publicKey, counterpartyAccountId: null, walletId: wallet.walletId };
   }
-
-  const updated = await getPaymentSubscriptionsRepository(c).updatePlan({
-    planId: plan.id,
-    organizationId: plan.organization_id,
-    projectId: plan.project_id,
-    planPda,
-    updatedAt: new Date().toISOString(),
+  const resolved = await resolveSolanaCounterpartyAccount({
+    env: c.env,
+    organizationId: getAuth(c).organizationId,
+    projectId: requireProjectId(c),
+    counterpartyId: destination.counterpartyId,
+    counterpartyAccountId: destination.counterpartyAccountId,
+    use: {
+      subject: "making it a plan's destination",
+      requirement: "A plan's destination must be a crypto_wallet counterparty account",
+    },
   });
-
-  return updated ?? plan;
+  return {
+    address: resolved.destinationAddress,
+    counterpartyAccountId: resolved.account.id,
+    walletId: null,
+  };
 }
 
 async function resolvePullerWalletAddress(
@@ -107,20 +125,21 @@ export const createSubscriptionPlan = async (
   const projectId = requireProjectId(c);
   const body = c.req.valid("json");
 
-  // The route's authorize step checked the credential's access to both wallets.
+  // The route's authorize step checked the credential's access to every wallet the body names.
   const scope = await resolveScope(c);
   const ownerWallet = resolveWallet(scope.wallets, body.ownerWalletId);
   const token = assertSubscriptionTokenMint(normalizePaymentToken(body.token));
   await parseStaticPaymentAmount(body.amount, token);
 
-  const puller = await resolvePullerWalletAddress(c, body.pullerWalletId);
+  const [puller, destination] = await Promise.all([
+    resolvePullerWalletAddress(c, body.pullerWalletId),
+    body.destination ? resolvePlanDestination(c, body.destination) : null,
+  ]);
   const now = new Date().toISOString();
-  const id = `psp_${crypto.randomUUID()}`;
   const createdBy = await resolveCreatorUserId(c);
-  const repo = getPaymentSubscriptionsRepository(c);
 
-  const plan = await repo.createPlan({
-    id,
+  const plan = await getPaymentSubscriptionsRepository(c).createPlan({
+    id: `psp_${crypto.randomUUID()}`,
     organizationId: scope.auth.organizationId,
     projectId,
     ownerWalletId: ownerWallet.walletId,
@@ -128,13 +147,15 @@ export const createSubscriptionPlan = async (
     token,
     amount: body.amount,
     periodHours: body.periodHours,
-    programPlanId: body.programPlanId ?? generateProgramPlanId(),
-    planPda: body.planPda ?? null,
-    destinationAddress: body.destinationAddress ?? null,
+    programPlanId: generateProgramPlanId(),
+    planPda: null,
+    destinationAddress: destination?.address ?? null,
+    destinationCounterpartyAccountId: destination?.counterpartyAccountId ?? null,
+    destinationWalletId: destination?.walletId ?? null,
     pullerWalletId: puller.pullerWalletId ?? null,
     pullerAddress: puller.pullerAddress ?? null,
     metadataUri: body.metadataUri ?? null,
-    status: body.status,
+    status: "draft",
     createdBy,
     createdAt: now,
     updatedAt: now,
@@ -201,126 +222,76 @@ export const getSubscriptionPlan = async (c: AppContext) => {
   return success(c, response);
 };
 
-export const prepareCreateSubscriptionPlan = async (
-  c: ValidatedBodyContext<typeof prepareSubscriptionPlanCreateSchema>
-) => {
-  const auth = getAuth(c);
-  const projectId = requireProjectId(c);
-  const params = subscriptionPlanIdParamsSchema.safeParse(c.req.param());
-
-  if (!params.success) {
-    throw badRequestParams();
-  }
-
-  const body = c.req.valid("json");
-
-  const repo = getPaymentSubscriptionsRepository(c);
-  const plan = await repo.getPlanById({
-    planId: params.data.planId,
-    organizationId: auth.organizationId,
-    projectId,
-  });
-
-  if (!plan) {
-    throw new AppError("NOT_FOUND", "Subscription plan not found");
-  }
-  if (plan.status === "archived") {
-    throw badRequest("Cannot prepare an archived subscription plan");
-  }
-
-  const scope = await resolveScope(c);
-  const ownerWallet = resolveWallet(scope.wallets, plan.owner_wallet_id);
-
-  const { owner, planId, planPda } = await derivePlanAddresses(plan);
-  if (ownerWallet.publicKey !== owner) {
-    throw new AppError(
-      "BAD_REQUEST",
-      "Subscription plan owner wallet does not match owner address"
-    );
-  }
-
-  const destinations = (
-    body.destinations ?? (plan.destination_address ? [plan.destination_address] : [])
-  ).map((value) => assertValidAddress(value, "destinations entry"));
-  if (destinations.length === 0) {
-    throw new AppError(
-      "BAD_REQUEST",
-      "At least one destination address is required to create an on-chain subscription plan"
-    );
-  }
-
-  const pullers = (
-    body.pullers ?? (plan.puller_address ? [plan.puller_address] : [plan.owner_address])
-  ).map((value) => assertValidAddress(value, "pullers entry"));
-  const { amountBaseUnits, mint, tokenProgram } = await resolvePlanRuntime(plan);
-  const endTs = body.endTs ? parseU64String(body.endTs, "endTs") : 0n;
-  const metadataUri = body.metadataUri ?? plan.metadata_uri ?? "";
-
-  const instruction = await getCreatePlanOverlayInstructionAsync({
-    amount: amountBaseUnits,
-    destinations,
-    endTs,
-    metadataUri,
-    mint,
-    owner: createNoopSigner(owner),
-    periodHours: BigInt(plan.period_hours),
-    planId,
-    pullers,
-    tokenProgram,
-  });
-  const updatedPlan = await persistPlanPda(c, plan, planPda);
-  const preparedTransaction = await buildPreparedSubscriptionTransaction(
-    await resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c)),
-    [instruction],
-    [owner]
-  );
-  const response: PreparePaymentSubscriptionPlanResponse = {
-    subscriptionPlan: mapPlan(updatedPlan),
-    planPda,
-    preparedTransaction,
-  };
-
-  return success(c, response);
-};
-
 export const updateSubscriptionPlan = async (
   c: ValidatedBodyContext<typeof updateSubscriptionPlanSchema>
 ) => {
-  const auth = getAuth(c);
-  const projectId = requireProjectId(c);
-  const params = subscriptionPlanIdParamsSchema.safeParse(c.req.param());
-
-  if (!params.success) {
-    throw badRequestParams();
-  }
-
   const body = c.req.valid("json");
-
   const repo = getPaymentSubscriptionsRepository(c);
   // Loaded in the project, its wallets' access checked, by the route's authorize step.
-  const existingPlan = getAuthorized<PaymentSubscriptionPlanRow>(c);
+  const existing = getAuthorized<PaymentSubscriptionPlanRow>(c);
+  const key = {
+    planId: existing.id,
+    organizationId: existing.organization_id,
+    projectId: existing.project_id,
+  };
+  if (await repo.isRecurringPaymentPlan(key)) {
+    throw conflict("A recurring payment uses this plan; change it through the recurring payment");
+  }
 
+  if (body.status === "archived") {
+    if (existing.status === "archived") {
+      return success(c, { subscriptionPlan: mapPlan(existing) });
+    }
+    const archived = await repo.archivePlan({ ...key, updatedAt: new Date().toISOString() });
+    if (!archived) {
+      throw conflict("Subscription plan changed concurrently");
+    }
+    const response: PaymentSubscriptionPlanResponse = { subscriptionPlan: mapPlan(archived) };
+    return success(c, response);
+  }
+
+  if (existing.status !== "draft") {
+    throw conflict("Only a draft plan can change; archive it and create a new one instead");
+  }
   // The plan's owner must still be one of the project's wallets.
-  resolveWallet((await resolveScope(c)).wallets, existingPlan.owner_wallet_id);
+  resolveWallet((await resolveScope(c)).wallets, existing.owner_wallet_id);
 
-  const puller = await resolvePullerWalletAddress(c, body.pullerWalletId);
-  const updated = await repo.updatePlan({
-    planId: params.data.planId,
-    organizationId: auth.organizationId,
-    projectId,
-    planPda: body.planPda,
-    destinationAddress: body.destinationAddress,
+  const [puller, destination] = await Promise.all([
+    resolvePullerWalletAddress(c, body.pullerWalletId),
+    body.destination ? resolvePlanDestination(c, body.destination) : body.destination,
+  ]);
+  const updated = await repo.updateDraftPlan({
+    ...key,
+    destination,
     pullerWalletId: puller.pullerWalletId,
     pullerAddress: puller.pullerAddress,
     metadataUri: body.metadataUri,
-    status: body.status,
     updatedAt: new Date().toISOString(),
   });
-
   if (!updated) {
-    throw new AppError("NOT_FOUND", "Subscription plan not found");
+    throw conflict("Subscription plan changed concurrently");
   }
 
   const response: PaymentSubscriptionPlanResponse = { subscriptionPlan: mapPlan(updated) };
+  return success(c, response);
+};
+
+/**
+ * Creates the plan on chain, signed by its owner wallet, and makes it `active` once SDP reads it
+ * back with the row's terms (PRO-2493). Safe to retry: an active plan answers as it is, and a
+ * send that may have landed is settled before another is made.
+ */
+export const activateSubscriptionPlanRoute = async (
+  c: ValidatedBodyContext<typeof activateSubscriptionPlanSchema>
+) => {
+  const plan = getAuthorized<PaymentSubscriptionPlanRow>(c);
+  const ownerWallet = resolveWallet((await resolveScope(c)).wallets, plan.owner_wallet_id);
+  const activated = await activateSubscriptionPlan({
+    env: c.env,
+    repo: getPaymentSubscriptionsRepository(c),
+    plan,
+    ownerWallet,
+  });
+  const response: PaymentSubscriptionPlanResponse = { subscriptionPlan: mapPlan(activated) };
   return success(c, response);
 };

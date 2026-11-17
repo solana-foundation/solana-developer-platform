@@ -121,6 +121,23 @@ const WALLET_SCOPE_ROUTES = {
   "POST /v1/payments/ramps/transfers/cancel": { exempt: "a provider-side cancel; signs nothing" },
   "POST /v1/counterparties/:counterpartyId/ramp-requirements/check": { exempt: SIGNS_NOTHING },
 
+  // Direct subscriptions (PRO-2493)
+  "POST /v1/payments/subscription-plans": { exempt: "creates a draft plan, which signs nothing" },
+  "PATCH /v1/payments/subscription-plans/:planId": {
+    exempt: "edits or archives a plan row, which signs nothing",
+  },
+  "POST /v1/payments/subscription-plans/:planId/activate": {
+    exempt:
+      "reads the chain, then the custody signer decides on the owner wallet before the send or a cleared send is written",
+  },
+  "POST /v1/payments/subscriptions": { exempt: "creates a pending subscription, which signs nothing" },
+  "POST /v1/payments/subscriptions/:subscriptionId/prepare-authorization": { exempt: SPONSOR_ONLY },
+  "POST /v1/payments/subscriptions/:subscriptionId/prepare-cancel": { exempt: SPONSOR_ONLY },
+  "POST /v1/payments/subscriptions/:subscriptionId/prepare-resume": { exempt: SPONSOR_ONLY },
+  "POST /v1/payments/subscriptions/:subscriptionId/prepare-collection": {
+    exempt: "returns an unsigned transaction and signs nothing",
+  },
+
   // Recurring payments
   "POST /v1/payments/recurring-payments": {
     exempt: "creates a pending mandate, which signs nothing until it is activated",

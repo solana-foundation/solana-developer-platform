@@ -1,0 +1,281 @@
+import { type Address, address } from "@solana/kit";
+import { PlanStatus, ZERO_ADDRESS } from "@solana/subscriptions";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type {
+  PaymentSubscriptionPlanRow,
+  PaymentSubscriptionsRepository,
+} from "@/db/repositories/payment-subscriptions.repository";
+import type { CustodyWallet } from "@/services/stores/custody-config.store";
+import { env } from "@/test/helpers/env";
+
+const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
+const DESTINATION = address("9wVmMF2GpxZMsJLxCv2xXWjDWVv8HtqTmKqnZxNKkYTz");
+const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
+const PLAN_PDA = address("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
+const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
+
+const chain = vi.hoisted(() => ({
+  plan: null as null | Record<string, unknown>,
+  /** The plan the next send lands. */
+  landed: null as null | Record<string, unknown>,
+  blockHeight: 100n,
+  sends: [] as string[],
+}));
+
+vi.mock("@sdp/rpc/factory", () => ({ createClusterRpc: () => ({}) }));
+vi.mock("@sdp/rpc/solana", () => ({
+  getChainHeight: async () => ({ blockHeight: chain.blockHeight, absoluteSlot: 0n }),
+}));
+vi.mock("@/services/solana/signer", () => ({
+  createOrgSignerForCustodyWallet: async () => ({ address: OWNER }),
+}));
+vi.mock("@solana/subscriptions", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@solana/subscriptions")>();
+  return {
+    ...actual,
+    fetchMaybePlan: async () =>
+      chain.plan === null ? { exists: false } : { exists: true, data: chain.plan },
+    getCreatePlanOverlayInstructionAsync: async () => ({ programAddress: PLAN_PDA }),
+  };
+});
+vi.mock("@/services/payments/recurring-payments/shared", () => ({
+  derivePlanAddresses: async () => ({ owner: OWNER, planId: 1n, planPda: PLAN_PDA }),
+  resolvePlanRuntime: async () => ({
+    amountBaseUnits: 25_000_000n,
+    mint: MINT,
+    tokenProgram: TOKEN_PROGRAM,
+  }),
+  subscriptionProgramMetadataUri: (uri: string | null) => uri ?? "",
+  confirmSubscriptionSignature: async () => {},
+  sendCustodySignedSubscriptionInstructions: async (input: {
+    submissionStore: {
+      persistSigned(send: {
+        signature: string;
+        signedTransaction: string;
+        lastValidBlockHeight: string;
+      }): Promise<void>;
+    };
+  }) => {
+    const signature = `sig_${chain.sends.length + 1}`;
+    await input.submissionStore.persistSigned({
+      signature,
+      signedTransaction: "",
+      lastValidBlockHeight: "150",
+    });
+    chain.sends.push(signature);
+    chain.plan = chain.landed;
+    return signature;
+  },
+}));
+
+const { activateSubscriptionPlan } = await import("./plan-activation");
+
+function onChainPlan(overrides: Record<string, unknown> = {}): Record<string, unknown> {
+  const pad = (entry: Address) => [entry, ZERO_ADDRESS, ZERO_ADDRESS, ZERO_ADDRESS];
+  return {
+    owner: OWNER,
+    status: PlanStatus.Active,
+    data: {
+      planId: 1n,
+      mint: MINT,
+      terms: { amount: 25_000_000n, periodHours: 720n, createdAt: 1_770_000_000n },
+      endTs: 0n,
+      destinations: pad(DESTINATION),
+      pullers: pad(OWNER),
+      metadataUri: "",
+    },
+    ...overrides,
+  };
+}
+
+function draftPlan(
+  overrides: Partial<PaymentSubscriptionPlanRow> = {}
+): PaymentSubscriptionPlanRow {
+  return {
+    id: "psp_test",
+    organization_id: "org_test",
+    project_id: "prj_test",
+    owner_wallet_id: "wal_owner",
+    owner_address: OWNER,
+    token: MINT,
+    amount: "25.00",
+    period_hours: 720,
+    program_plan_id: "1",
+    plan_pda: null,
+    destination_address: DESTINATION,
+    puller_wallet_id: null,
+    puller_address: null,
+    metadata_uri: null,
+    status: "draft",
+    destination_counterparty_account_id: null,
+    destination_wallet_id: "wal_destination",
+    program_plan_created_at: null,
+    activation_signature: null,
+    activation_last_valid_block_height: null,
+    activated_at: null,
+    created_by: null,
+    created_at: "2026-11-17T00:00:00.000Z",
+    updated_at: "2026-11-17T00:00:00.000Z",
+    ...overrides,
+  };
+}
+
+/** A repository over one plan row that applies the same guards as the Postgres one. */
+function repoFor(initial: PaymentSubscriptionPlanRow, recurringOwned = false) {
+  let row = initial;
+  const repo = {
+    isRecurringPaymentPlan: async () => recurringOwned,
+    recordPlanActivationSend: async (input: {
+      signature: string;
+      lastValidBlockHeight: string;
+    }) => {
+      if (row.status !== "draft" || row.activation_signature !== null) return null;
+      row = {
+        ...row,
+        activation_signature: input.signature,
+        activation_last_valid_block_height: input.lastValidBlockHeight,
+      };
+      return row;
+    },
+    clearPlanActivationSend: async (input: { signature: string }) => {
+      if (row.status !== "draft" || row.activation_signature !== input.signature) return null;
+      row = { ...row, activation_signature: null, activation_last_valid_block_height: null };
+      return row;
+    },
+    markPlanActive: async (input: {
+      planPda: string;
+      programPlanCreatedAt: string;
+      activatedAt: string;
+    }) => {
+      if (row.status !== "draft") return null;
+      row = {
+        ...row,
+        status: "active",
+        plan_pda: input.planPda,
+        program_plan_created_at: input.programPlanCreatedAt,
+        activated_at: input.activatedAt,
+      };
+      return row;
+    },
+  };
+  return { repo: repo as unknown as PaymentSubscriptionsRepository, current: () => row };
+}
+
+const ownerWallet = { id: "cwlt_owner", walletId: "wal_owner", publicKey: OWNER } as unknown as CustodyWallet;
+
+describe("activateSubscriptionPlan", () => {
+  beforeEach(() => {
+    chain.plan = null;
+    chain.landed = onChainPlan();
+    chain.blockHeight = 100n;
+    chain.sends = [];
+  });
+
+  it("sends createPlan once, saving the send first, and activates on a matching read", async () => {
+    const { repo, current } = repoFor(draftPlan());
+    const activated = await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    expect(chain.sends).toEqual(["sig_1"]);
+    expect(activated).toMatchObject({
+      status: "active",
+      plan_pda: PLAN_PDA,
+      program_plan_created_at: "1770000000",
+      activation_signature: "sig_1",
+    });
+  });
+
+  it("answers an active plan as it is, sending nothing", async () => {
+    const { repo, current } = repoFor(draftPlan({ status: "active" }));
+    await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    expect(chain.sends).toEqual([]);
+  });
+
+  it("refuses an archived plan, a plan with no destination, and a recurring payment's plan", async () => {
+    const archived = repoFor(draftPlan({ status: "archived" }));
+    await expect(
+      activateSubscriptionPlan({ env, repo: archived.repo, plan: archived.current(), ownerWallet })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    const noDestination = repoFor(draftPlan({ destination_address: null }));
+    await expect(
+      activateSubscriptionPlan({
+        env,
+        repo: noDestination.repo,
+        plan: noDestination.current(),
+        ownerWallet,
+      })
+    ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    const recurring = repoFor(draftPlan(), true);
+    await expect(
+      activateSubscriptionPlan({
+        env,
+        repo: recurring.repo,
+        plan: recurring.current(),
+        ownerWallet,
+      })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(chain.sends).toEqual([]);
+  });
+
+  it("adopts a plan a lost reply already landed, without sending again", async () => {
+    chain.plan = onChainPlan();
+    const { repo, current } = repoFor(
+      draftPlan({ activation_signature: "sig_lost", activation_last_valid_block_height: "150" })
+    );
+    const activated = await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    expect(chain.sends).toEqual([]);
+    expect(activated.status).toBe("active");
+  });
+
+  it("waits while a saved send's blockhash is live, then clears it and sends again once it expired", async () => {
+    const { repo, current } = repoFor(
+      draftPlan({ activation_signature: "sig_lost", activation_last_valid_block_height: "150" })
+    );
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(chain.sends).toEqual([]);
+
+    chain.blockHeight = 151n;
+    const activated = await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    expect(chain.sends).toEqual(["sig_1"]);
+    expect(activated).toMatchObject({ status: "active", activation_signature: "sig_1" });
+  });
+
+  it.each([
+    ["owner", { owner: DESTINATION }],
+    ["status", { status: PlanStatus.Sunset }],
+    [
+      "destinations",
+      {
+        data: {
+          ...(onChainPlan().data as object),
+          destinations: [OWNER, ZERO_ADDRESS, ZERO_ADDRESS, ZERO_ADDRESS],
+        },
+      },
+    ],
+    [
+      "pullers",
+      {
+        data: {
+          ...(onChainPlan().data as object),
+          pullers: [OWNER, DESTINATION, ZERO_ADDRESS, ZERO_ADDRESS],
+        },
+      },
+    ],
+    [
+      "amount",
+      {
+        data: {
+          ...(onChainPlan().data as object),
+          terms: { amount: 1n, periodHours: 720n, createdAt: 1n },
+        },
+      },
+    ],
+  ])("never adopts an on-chain plan whose %s differs", async (field, overrides) => {
+    chain.plan = onChainPlan(overrides);
+    const { repo, current } = repoFor(draftPlan());
+    await expect(
+      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
+    ).rejects.toMatchObject({ code: "CONFLICT", details: { field } });
+    expect(current().status).toBe("draft");
+  });
+});

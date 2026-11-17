@@ -117,6 +117,16 @@ export const MOVEMENTS = {
   "recurring.revoke_authority": { module: "recurring_payments", kind: "exit" },
 
   /**
+   * A direct subscription plan's `createPlan` (PRO-2493): its owner wallet opens the plan that
+   * external subscribers delegate to and SDP later pulls from.
+   */
+  "subscriptions.plan_activate": {
+    module: "subscriptions",
+    kind: "start",
+    actions: ["subscriptions.execute"],
+  },
+
+  /**
    * Mint, deploy, thaw, unpause, metadata and authority changes, and
    * control-list changes that grant access (allowlist additions, blocklist
    * removals).

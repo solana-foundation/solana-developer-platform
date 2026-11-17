@@ -4,21 +4,22 @@ import { idempotent } from "@/middleware/idempotency";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
 import {
+  authorizeSubscriptionPlanActivate,
   authorizeSubscriptionPlanCreate,
   authorizeSubscriptionPlanUpdate,
 } from "@/routes/payments/access";
 import { canonicalizePaymentBody } from "@/routes/payments/fingerprint";
 import type { Env } from "@/types/env";
 import {
+  activateSubscriptionPlanRoute,
   createSubscriptionPlan,
   getSubscriptionPlan,
   listSubscriptionPlans,
-  prepareCreateSubscriptionPlan,
   updateSubscriptionPlan,
 } from "./handlers";
 import {
+  activateSubscriptionPlanSchema,
   createSubscriptionPlanSchema,
-  prepareSubscriptionPlanCreateSchema,
   subscriptionPlanIdParamsSchema,
   updateSubscriptionPlanSchema,
 } from "./schemas";
@@ -34,19 +35,23 @@ subscriptionPlans.post(
   createSubscriptionPlan
 );
 subscriptionPlans.get("/", requireAction("subscriptions.read"), listSubscriptionPlans);
-subscriptionPlans.post(
-  "/:planId/create/build-unsigned-transaction",
-  requireAction("subscriptions.manage"),
-  validateBody(prepareSubscriptionPlanCreateSchema),
-  prepareCreateSubscriptionPlan
-);
 subscriptionPlans.get("/:planId", requireAction("subscriptions.read"), getSubscriptionPlan);
 subscriptionPlans.patch(
   "/:planId",
-  requireAction("subscriptions.execute"),
+  requireAction("subscriptions.manage"),
   validateParams(subscriptionPlanIdParamsSchema),
   validateBody(updateSubscriptionPlanSchema),
   authorize(authorizeSubscriptionPlanUpdate),
   idempotent({ key: "accepted", serverErrors: "store", canonicalize: canonicalizePaymentBody }),
   updateSubscriptionPlan
+);
+subscriptionPlans.post(
+  "/:planId/activate",
+  requireAction("subscriptions.execute"),
+  validateParams(subscriptionPlanIdParamsSchema),
+  validateBody(activateSubscriptionPlanSchema),
+  authorize(authorizeSubscriptionPlanActivate),
+  // Activation settles a saved send before it makes another, so a 5xx re-runs safely.
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  activateSubscriptionPlanRoute
 );

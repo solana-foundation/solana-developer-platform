@@ -8,6 +8,7 @@ import {
   createOnrampQuoteRequestSchema,
   createPaymentRequestRequestSchema,
   createRecurringPaymentRequestSchema,
+  activateSubscriptionPlanRequestSchema,
   createSubscriptionPlanRequestSchema,
   createSubscriptionRequestSchema,
   createTransferBatchRequestSchema,
@@ -32,7 +33,6 @@ import {
   prepareSubscriptionAuthorizationRequestSchema,
   prepareSubscriptionCollectionRequestSchema,
   prepareSubscriptionLifecycleRequestSchema,
-  prepareSubscriptionPlanCreateRequestSchema,
   simulateSandboxTransferRequestSchema,
   updateRecurringPaymentRequestSchema,
   updateSubscriptionPlanRequestSchema,
@@ -58,7 +58,6 @@ import {
   preparePaymentSubscriptionAuthorizationResponse,
   preparePaymentSubscriptionCollectionResponse,
   preparePaymentSubscriptionLifecycleResponse,
-  preparePaymentSubscriptionPlanResponse,
   transferBatchEstimateResponse,
   transferBatchListResponse,
   transferBatchResponse,
@@ -681,7 +680,7 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     summary: "Create subscription plan",
     operationId: "createPaymentSubscriptionPlan",
     description:
-      "Creates a recurring-payment subscription plan record. This stores SDP backend state and Solana subscriptions program identifiers; it does not by itself create the on-chain plan.",
+      "Creates a `draft` subscription plan: its owner wallet, token, amount, period, and optionally its destination (an address-book entry), collector wallet and metadata. A draft changes nothing on chain. Activate it to create it on chain.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,
@@ -722,27 +721,28 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "post",
-    path: "/v1/payments/subscription-plans/{planId}/create/build-unsigned-transaction",
+    path: "/v1/payments/subscription-plans/{planId}/activate",
     tags: ["Payments"],
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
-    summary: "Build unsigned subscription plan creation transaction",
-    operationId: "buildPaymentSubscriptionPlanCreateUnsignedTransaction",
+    summary: "Activate subscription plan",
+    operationId: "activatePaymentSubscriptionPlan",
     description:
-      "Prepares an unsigned Solana subscriptions program create-plan transaction from an SDP subscription plan. This derives and stores the plan PDA but does not submit the transaction.",
+      "Creates the draft plan on chain, signed by its owner wallet with SDP sponsoring the fee, and makes it `active` once SDP reads the plan back with the same terms, destination and collector. The plan needs a destination first. An `active` plan answers as it is, so a retry is safe; while an earlier activation is still landing the answer is 409, and you retry once it settles.",
     security: [{ apiKeyAuth: [] }],
     request: {
+      headers: keyAcceptedHeaders,
       params: paymentSubscriptionPlanIdParamsSchema,
       body: {
         required: false,
-        content: jsonContent(prepareSubscriptionPlanCreateRequestSchema),
+        content: jsonContent(activateSubscriptionPlanRequestSchema),
       },
     },
     responses: {
       200: {
-        description: "Subscription plan creation prepared",
-        content: jsonContent(preparePaymentSubscriptionPlanResponse),
+        description: "Subscription plan active",
+        content: jsonContent(paymentSubscriptionPlanResponse),
       },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503]),
+      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500, 503]),
     },
   });
 
@@ -774,7 +774,8 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     [DOCS_GROUP]: PAYMENT_GROUPS.subscriptionPlans,
     summary: "Update subscription plan",
     operationId: "updatePaymentSubscriptionPlan",
-    description: "Updates mutable subscription plan fields and on-chain identifiers.",
+    description:
+      "Changes a `draft` plan's destination, collector wallet or metadata, or archives a plan. An `active` plan's terms are fixed on chain, so it accepts only `status: \"archived\"`. A plan a recurring payment created answers 409.",
     security: [{ apiKeyAuth: [] }],
     request: {
       headers: keyAcceptedHeaders,

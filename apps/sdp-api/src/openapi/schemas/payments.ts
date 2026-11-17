@@ -48,7 +48,6 @@ import {
   createSubscriptionPlanSchema as createSubscriptionPlanSchemaBase,
   listSubscriptionPlansQuerySchema as listSubscriptionPlansQuerySchemaBase,
   paymentSubscriptionPlanStatusSchema as paymentSubscriptionPlanStatusSchemaBase,
-  prepareSubscriptionPlanCreateSchema as prepareSubscriptionPlanCreateSchemaBase,
   subscriptionPlanIdParamsSchema as subscriptionPlanIdParamsSchemaBase,
   updateSubscriptionPlanSchema as updateSubscriptionPlanSchemaBase,
 } from "@/routes/payments/subscription-plans/schemas";
@@ -1126,10 +1125,30 @@ export const paymentRecurringPaymentListResponseSchema = z
   })
   .openapi({ description: "Recurring payment list response payload." });
 
+const subscriptionPlanDestinationRequestSchema = z
+  .union([
+    z
+      .object({
+        counterpartyId: z.string().min(1).openapi({ example: "cp_example" }),
+        counterpartyAccountId: z.string().min(1).openapi({ example: "cpa_example" }),
+      })
+      .strict()
+      .openapi({ description: "An active counterparty's Solana `crypto_wallet` account." }),
+    z
+      .object({ walletId: walletIdParamSchema })
+      .strict()
+      .openapi({ description: "One of the project's custody wallets." }),
+  ])
+  .openapi({
+    description:
+      "Where the plan pays: an entry in the project's address book. SDP derives the address from it, whitelists only that address on chain, and collects only into it.",
+  });
+
 export const createSubscriptionPlanRequestSchema = createSubscriptionPlanSchemaBase
   .extend({
     ownerWalletId: withOpenApi(createSubscriptionPlanSchemaBase.shape.ownerWalletId, {
-      description: "Custody wallet that owns the Solana subscription plan.",
+      description:
+        "Custody wallet that owns the plan on chain and signs its creation when you activate it.",
       example: "wal_merchant",
     }),
     token: withOpenApi(createSubscriptionPlanSchemaBase.shape.token, {
@@ -1138,60 +1157,52 @@ export const createSubscriptionPlanRequestSchema = createSubscriptionPlanSchemaB
       example: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
     }),
     amount: withOpenApi(createSubscriptionPlanSchemaBase.shape.amount, {
-      description: "Recurring charge amount in UI units.",
+      description: "Amount charged once per period, in UI units.",
       example: "25.00",
     }),
     periodHours: withOpenApi(createSubscriptionPlanSchemaBase.shape.periodHours, {
       description: "Billing period length in hours.",
       example: 720,
     }),
-    programPlanId: withOpenApi(createSubscriptionPlanSchemaBase.shape.programPlanId, {
-      description:
-        "Unsigned 64-bit decimal program plan identifier used in the Solana subscriptions PDA seed. Defaults to a generated nonzero value.",
-      example: "17014118346046923173",
-    }),
-    planPda: withOpenApi(createSubscriptionPlanSchemaBase.shape.planPda, {
-      description: "On-chain plan PDA once created.",
-      example: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
-    }),
-    destinationAddress: withOpenApi(createSubscriptionPlanSchemaBase.shape.destinationAddress, {
-      description: "Optional destination owner address allowed by the on-chain plan.",
-      example: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
-    }),
+    destination: subscriptionPlanDestinationRequestSchema.optional(),
     pullerWalletId: withOpenApi(createSubscriptionPlanSchemaBase.shape.pullerWalletId, {
-      description: "Optional custody wallet allowed to pull subscription payments.",
+      description:
+        "Custody wallet that collects each period. Defaults to the owner wallet.",
       example: "wal_collector",
     }),
     metadataUri: withOpenApi(createSubscriptionPlanSchemaBase.shape.metadataUri, {
       description: "Optional plan metadata URI.",
       example: "https://example.com/subscriptions/monthly-usdc.json",
     }),
-    status: paymentSubscriptionPlanStatusSchema.optional(),
   })
   .openapi({
     description:
-      "Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptions program transaction separately with the plan prepare endpoint.",
+      "Creates a `draft` subscription plan. It changes nothing on chain until you activate it with `POST /v1/payments/subscription-plans/{planId}/activate`. Unknown fields are refused.",
   });
 
 export const updateSubscriptionPlanRequestSchema = updateSubscriptionPlanSchemaBase
   .safeExtend({
-    planPda: withOpenApi(updateSubscriptionPlanSchemaBase.shape.planPda, {
-      description: "On-chain plan PDA, or null to clear it.",
-      example: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
-    }),
-    destinationAddress: withOpenApi(updateSubscriptionPlanSchemaBase.shape.destinationAddress, {
-      description: "Destination owner address, or null to clear it.",
-    }),
+    destination: subscriptionPlanDestinationRequestSchema.nullable().optional(),
     pullerWalletId: withOpenApi(updateSubscriptionPlanSchemaBase.shape.pullerWalletId, {
-      description: "Collection wallet ID, or null to clear it.",
+      description: "Collection wallet ID, or null for the owner wallet.",
       example: "wal_collector",
     }),
     metadataUri: withOpenApi(updateSubscriptionPlanSchemaBase.shape.metadataUri, {
       description: "Plan metadata URI, or null to clear it.",
     }),
-    status: paymentSubscriptionPlanStatusSchema.optional(),
+    status: withOpenApi(updateSubscriptionPlanSchemaBase.shape.status, {
+      description: "`archived` stops new subscriptions and collections. It changes nothing else.",
+    }),
   })
-  .openapi({ description: "Updates mutable SDP subscription plan fields." });
+  .openapi({
+    description:
+      "A `draft` plan may change its destination, puller and metadata. Any plan that is not archived may be archived, alone in its own request. An `active` plan's terms are fixed on chain.",
+  });
+
+export const activateSubscriptionPlanRequestSchema = z
+  .object({})
+  .strict()
+  .openapi({ description: "Takes no fields." });
 
 export const paymentListSubscriptionPlansQuerySchema = listSubscriptionPlansQuerySchemaBase
   .extend({
@@ -1223,11 +1234,27 @@ const paymentSubscriptionPlanSchema = z
       .openapi({ description: "Collector wallet address." }),
     metadataUri: z.string().nullable().openapi({ description: "Optional plan metadata URI." }),
     status: paymentSubscriptionPlanStatusSchema,
+    destination: z
+      .discriminatedUnion("type", [
+        z.object({
+          type: z.literal("counterparty_account"),
+          counterpartyAccountId: z.string(),
+        }),
+        z.object({ type: z.literal("wallet"), walletId: walletIdParamSchema }),
+      ])
+      .nullable()
+      .openapi({
+        description:
+          "The address-book entry the plan pays into. Null on a draft with no destination yet, and on a plan a recurring payment created.",
+      }),
+    activatedAt: isoDateTimeSchema
+      .nullable()
+      .openapi({ description: "When SDP read the plan back from chain and made it `active`." }),
     createdBy: z.string().nullable().openapi({ description: "Creator user ID or API key ID." }),
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "Recurring payment subscription plan record." });
+  .openapi({ description: "Subscription plan record." });
 
 export const paymentSubscriptionPlanResponseSchema = z
   .object({
@@ -1245,40 +1272,6 @@ const preparedSubscriptionTransactionSchema = preparedTransactionSchema
   .openapi({
     description: "Unsigned Solana subscriptions transaction payload for client-side signing.",
   });
-
-export const prepareSubscriptionPlanCreateRequestSchema = prepareSubscriptionPlanCreateSchemaBase
-  .extend({
-    destinations: withOpenApi(prepareSubscriptionPlanCreateSchemaBase.shape.destinations, {
-      description:
-        "Allowed destination addresses for the on-chain plan. Defaults to the stored plan destination.",
-    }),
-    pullers: withOpenApi(prepareSubscriptionPlanCreateSchemaBase.shape.pullers, {
-      description:
-        "Allowed puller addresses for the on-chain plan. Defaults to the stored puller or owner address.",
-    }),
-    endTs: withOpenApi(prepareSubscriptionPlanCreateSchemaBase.shape.endTs, {
-      description: "Optional unsigned 64-bit Unix timestamp when the on-chain plan ends.",
-      example: "1770000000",
-    }),
-    metadataUri: withOpenApi(prepareSubscriptionPlanCreateSchemaBase.shape.metadataUri, {
-      description: "Optional metadata URI to embed in the on-chain plan.",
-      example: "https://example.com/subscriptions/monthly-usdc.json",
-    }),
-  })
-  .openapi({
-    description:
-      "Optional overrides used when preparing the Solana subscriptions create-plan transaction.",
-  });
-
-export const preparePaymentSubscriptionPlanResponseSchema = z
-  .object({
-    subscriptionPlan: paymentSubscriptionPlanSchema,
-    planPda: solanaAddressSchema.openapi({
-      description: "Derived Solana subscriptions plan PDA.",
-    }),
-    preparedTransaction: preparedSubscriptionTransactionSchema,
-  })
-  .openapi({ description: "Prepared Solana subscriptions create-plan response payload." });
 
 export const paymentSubscriptionPlanListResponseSchema = z
   .object({

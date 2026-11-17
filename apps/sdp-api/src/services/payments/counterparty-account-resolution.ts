@@ -41,7 +41,13 @@ export async function resolveSolanaCounterpartyAccount(input: {
   projectId: string;
   counterpartyId: string;
   counterpartyAccountId: string;
+  /** What the account is for, in the refusals. */
+  use?: { subject: string; requirement: string };
 }): Promise<ResolvedSolanaCounterpartyAccount> {
+  const use = input.use ?? {
+    subject: "creating a recurring payment",
+    requirement: "Recurring payments require a crypto_wallet counterparty account",
+  };
   const scope = createTenantScope({
     organizationId: input.organizationId,
     projectId: input.projectId,
@@ -57,7 +63,7 @@ export async function resolveSolanaCounterpartyAccount(input: {
   if (counterparty.status !== "active") {
     throw new AppError(
       "BAD_REQUEST",
-      "Counterparty must be active before creating a recurring payment"
+      `Counterparty must be active before ${use.subject}`
     );
   }
 
@@ -76,14 +82,11 @@ export async function resolveSolanaCounterpartyAccount(input: {
   if (account.status !== "active") {
     throw new AppError(
       "BAD_REQUEST",
-      "Counterparty account must be active before creating a recurring payment"
+      `Counterparty account must be active before ${use.subject}`
     );
   }
   if (account.account_kind !== "crypto_wallet") {
-    throw new AppError(
-      "BAD_REQUEST",
-      "Recurring payments require a crypto_wallet counterparty account"
-    );
+    throw new AppError("BAD_REQUEST", use.requirement);
   }
 
   return {

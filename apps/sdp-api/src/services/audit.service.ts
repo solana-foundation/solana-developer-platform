@@ -118,6 +118,8 @@ export type ResourceType =
   | "dvp_trade"
   | "payment_request"
   | "payment_transfer"
+  | "payment_subscription_plan"
+  | "payment_subscription"
   | "audit_ledger";
 
 export interface AuditLogEntry {

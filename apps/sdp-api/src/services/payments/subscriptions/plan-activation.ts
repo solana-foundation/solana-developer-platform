@@ -1,0 +1,214 @@
+import { createClusterRpc } from "@sdp/rpc/factory";
+import { getChainHeight } from "@sdp/rpc/solana";
+import { assertValidAddress } from "@sdp/solana/address";
+import type { Address, Signature } from "@solana/kit";
+import {
+  fetchMaybePlan,
+  getCreatePlanOverlayInstructionAsync,
+  type Plan,
+  PlanStatus,
+  ZERO_ADDRESS,
+} from "@solana/subscriptions";
+import type {
+  PaymentSubscriptionPlanRow,
+  PaymentSubscriptionsRepository,
+} from "@/db/repositories/payment-subscriptions.repository";
+import { badRequest, conflict, serviceUnavailable } from "@/lib/errors";
+import {
+  confirmSubscriptionSignature,
+  derivePlanAddresses,
+  resolvePlanRuntime,
+  sendCustodySignedSubscriptionInstructions,
+  subscriptionProgramMetadataUri,
+} from "@/services/payments/recurring-payments/shared";
+import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
+import type { CustodyWallet } from "@/services/stores/custody-config.store";
+import type { Env } from "@/types/env";
+
+const ACTIVATION_IN_FLIGHT =
+  "This plan's activation was sent and has not landed yet. Retry once it settles.";
+
+/**
+ * Activates a direct subscription plan (PRO-2493): SDP signs `createPlan` with the plan's owner
+ * wallet, sponsors it, and turns the plan `active` only after it reads the plan account back with
+ * the terms, destination and puller the row holds. The send is saved before it leaves, so a
+ * retry after a crash or a lost reply settles that send instead of sending a second one.
+ *
+ * @param input.plan - The plan, loaded in the caller's project.
+ * @param input.ownerWallet - The plan's owner wallet, resolved from the caller's wallet scope.
+ * @returns The plan, `active`.
+ * @throws AppError `CONFLICT` when the plan is archived, a recurring payment uses it, or its
+ *   saved send has not settled yet; `BAD_REQUEST` when it has no destination.
+ */
+export async function activateSubscriptionPlan(input: {
+  env: Env;
+  repo: PaymentSubscriptionsRepository;
+  plan: PaymentSubscriptionPlanRow;
+  ownerWallet: CustodyWallet;
+}): Promise<PaymentSubscriptionPlanRow> {
+  const { env, repo, ownerWallet } = input;
+  let plan = input.plan;
+  if (plan.status === "active") {
+    return plan;
+  }
+  if (plan.status !== "draft") {
+    throw conflict("Only a draft subscription plan can be activated");
+  }
+  const key = {
+    planId: plan.id,
+    organizationId: plan.organization_id,
+    projectId: plan.project_id,
+  };
+  if (await repo.isRecurringPaymentPlan(key)) {
+    throw conflict("A recurring payment uses this plan; it cannot be activated directly");
+  }
+  if (plan.destination_address === null) {
+    throw badRequest("Set the plan's destination before activating it");
+  }
+  const { owner, planId, planPda } = await derivePlanAddresses(plan);
+  if (ownerWallet.publicKey !== owner) {
+    throw conflict("The plan's owner wallet no longer matches its owner address");
+  }
+  const destination = assertValidAddress(plan.destination_address, "destinationAddress");
+  const puller = assertValidAddress(plan.puller_address ?? plan.owner_address, "pullerAddress");
+  const runtime = await resolvePlanRuntime(plan);
+  const rpc = createClusterRpc();
+
+  let onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
+  if (!onChain.exists && plan.activation_signature !== null) {
+    // A saved send may still land: wait for its blockhash to expire before sending another.
+    const lastValid = BigInt(plan.activation_last_valid_block_height ?? "0");
+    if ((await getChainHeight(rpc, "confirmed")).blockHeight <= lastValid) {
+      throw conflict(ACTIVATION_IN_FLIGHT);
+    }
+    onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
+  }
+
+  if (!onChain.exists) {
+    // The custody signer decides before anything is written, a cleared send included.
+    const ownerSigner = await createOrgSignerForCustodyWallet<"subscriptions">(
+      env,
+      plan.organization_id,
+      plan.project_id,
+      ownerWallet.id,
+      "subscriptions.plan_activate"
+    );
+    if (plan.activation_signature !== null) {
+      // Its blockhash expired and the plan never appeared: that send never landed.
+      const cleared = await repo.clearPlanActivationSend({
+        ...key,
+        signature: plan.activation_signature,
+        updatedAt: new Date().toISOString(),
+      });
+      if (cleared === null) {
+        throw conflict("Subscription plan changed concurrently");
+      }
+      plan = cleared;
+    }
+    const instruction = await getCreatePlanOverlayInstructionAsync({
+      amount: runtime.amountBaseUnits,
+      destinations: [destination],
+      endTs: 0n,
+      metadataUri: subscriptionProgramMetadataUri(plan.metadata_uri),
+      mint: runtime.mint,
+      owner: ownerSigner,
+      periodHours: BigInt(plan.period_hours),
+      planId,
+      pullers: [puller],
+      tokenProgram: runtime.tokenProgram,
+    });
+    const signature: Signature = await sendCustodySignedSubscriptionInstructions<"subscriptions">({
+      env,
+      movement: "subscriptions.plan_activate",
+      organizationId: plan.organization_id,
+      projectId: plan.project_id,
+      sourceWallet: ownerWallet,
+      sourceSigner: ownerSigner,
+      instructions: [instruction],
+      submissionStore: {
+        persistSigned: async ({ signature: sent, lastValidBlockHeight }) => {
+          const saved = await repo.recordPlanActivationSend({
+            ...key,
+            signature: sent,
+            lastValidBlockHeight,
+            updatedAt: new Date().toISOString(),
+          });
+          if (saved === null) {
+            throw conflict("Subscription plan changed concurrently");
+          }
+        },
+        markStarted: async () => {},
+        hasStarted: async () => false,
+        clearSigned: async (refused) => {
+          await repo.clearPlanActivationSend({
+            ...key,
+            signature: refused,
+            updatedAt: new Date().toISOString(),
+          });
+        },
+      },
+    });
+    await confirmSubscriptionSignature(signature, "Subscription plan creation failed on chain");
+    onChain = await fetchMaybePlan(rpc, planPda, { commitment: "confirmed" });
+    if (!onChain.exists) {
+      throw serviceUnavailable(ACTIVATION_IN_FLIGHT);
+    }
+  }
+
+  assertOnChainPlanMatches(onChain.data, {
+    owner,
+    mint: runtime.mint,
+    amount: runtime.amountBaseUnits,
+    periodHours: BigInt(plan.period_hours),
+    destination,
+    puller,
+  });
+  const activated = await repo.markPlanActive({
+    ...key,
+    planPda,
+    programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
+    activatedAt: new Date().toISOString(),
+  });
+  if (activated === null) {
+    throw conflict("Subscription plan changed concurrently");
+  }
+  return activated;
+}
+
+/**
+ * The plan account must carry exactly what the row holds: SDP pulls only into the row's
+ * destination and only with the row's puller, so an account at the same address with other
+ * terms is never adopted.
+ *
+ * @throws AppError `CONFLICT` naming the first field that differs.
+ */
+export function assertOnChainPlanMatches(
+  onChain: Plan,
+  expected: {
+    owner: Address;
+    mint: Address;
+    amount: bigint;
+    periodHours: bigint;
+    destination: Address;
+    puller: Address;
+  }
+): void {
+  const listed = (addresses: readonly Address[]) =>
+    addresses.filter((entry) => entry !== ZERO_ADDRESS);
+  const mismatch = (field: string) =>
+    conflict(`The on-chain plan's ${field} does not match this plan`, { field });
+  if (onChain.owner !== expected.owner) throw mismatch("owner");
+  if (onChain.status !== PlanStatus.Active) throw mismatch("status");
+  if (onChain.data.mint !== expected.mint) throw mismatch("mint");
+  if (onChain.data.terms.amount !== expected.amount) throw mismatch("amount");
+  if (onChain.data.terms.periodHours !== expected.periodHours) throw mismatch("periodHours");
+  if (onChain.data.endTs !== 0n) throw mismatch("endTs");
+  const destinations = listed(onChain.data.destinations);
+  if (destinations.length !== 1 || destinations[0] !== expected.destination) {
+    throw mismatch("destinations");
+  }
+  const pullers = listed(onChain.data.pullers);
+  if (pullers.length !== 1 || pullers[0] !== expected.puller) {
+    throw mismatch("pullers");
+  }
+}

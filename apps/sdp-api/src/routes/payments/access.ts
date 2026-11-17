@@ -72,10 +72,12 @@ export async function authorizeExistingPaymentRequest(
 async function authorizePlanWallets(
   c: AppContext,
   ownerWalletId: string,
-  pullerWalletId: string | null | undefined
+  pullerWalletId: string | null | undefined,
+  destination?: { walletId?: string } | null
 ): Promise<void> {
-  const walletIds =
-    typeof pullerWalletId === "string" ? [ownerWalletId, pullerWalletId] : [ownerWalletId];
+  const walletIds = [ownerWalletId];
+  if (typeof pullerWalletId === "string") walletIds.push(pullerWalletId);
+  if (destination && typeof destination.walletId === "string") walletIds.push(destination.walletId);
   const wallets = await Promise.all(
     walletIds.map((walletId) => findRetainedPaymentWalletByWalletId(c, walletId))
   );
@@ -86,11 +88,12 @@ async function authorizePlanWallets(
 
 /** Plan create: the owner wallet and any puller wallet the body names. */
 export async function authorizeSubscriptionPlanCreate(c: AppContext, input: AuthorizeInput) {
-  const { ownerWalletId, pullerWalletId } = body<{
+  const { ownerWalletId, pullerWalletId, destination } = body<{
     ownerWalletId: string;
     pullerWalletId?: string;
+    destination?: { walletId?: string };
   }>(input);
-  await authorizePlanWallets(c, ownerWalletId, pullerWalletId);
+  await authorizePlanWallets(c, ownerWalletId, pullerWalletId, destination);
 }
 
 /** Plan update: the plan in the caller's project, its owner wallet, and any new puller wallet. */
@@ -103,8 +106,25 @@ export async function authorizeSubscriptionPlanUpdate(c: AppContext, input: Auth
   if (!plan) {
     throw notFound("Subscription plan");
   }
-  const { pullerWalletId } = body<{ pullerWalletId?: string | null }>(input);
-  await authorizePlanWallets(c, plan.owner_wallet_id, pullerWalletId);
+  const { pullerWalletId, destination } = body<{
+    pullerWalletId?: string | null;
+    destination?: { walletId?: string } | null;
+  }>(input);
+  await authorizePlanWallets(c, plan.owner_wallet_id, pullerWalletId, destination);
+  return plan;
+}
+
+/** Plan activation: the plan in the caller's project and its owner wallet, which signs. */
+export async function authorizeSubscriptionPlanActivate(c: AppContext, input: AuthorizeInput) {
+  const plan = await getPaymentSubscriptionsRepository(c).getPlanById({
+    planId: planIdParam(input),
+    organizationId: getAuth(c).organizationId,
+    projectId: requireProjectId(c),
+  });
+  if (!plan) {
+    throw notFound("Subscription plan");
+  }
+  await authorizePlanWallets(c, plan.owner_wallet_id, null);
   return plan;
 }
 

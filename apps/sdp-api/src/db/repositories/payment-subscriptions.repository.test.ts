@@ -209,3 +209,195 @@ describe("PaymentSubscriptionsRepository.listRecurringPaymentCollectionAttempts 
     expect(result.total).toBe(3);
   });
 });
+
+describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
+  const PLAN_PROJECT_ID = "prj_direct_plan_test";
+  let repo: PaymentSubscriptionsRepository;
+  let tenant: SubscriptionAuthorityTenant;
+
+  beforeAll(async () => {
+    await seedTestDatabase(env);
+  });
+
+  afterAll(async () => {
+    await seedTestDatabase(env);
+  });
+
+  beforeEach(async () => {
+    tenant = await seedSubscriptionAuthorityTenant({
+      projectId: PLAN_PROJECT_ID,
+      custodyWalletId: "cwlt_direct_plan_test",
+      providerWalletId: "wallet_direct_plan_test",
+      walletAddress: "Owner11111111111111111111111111111111111",
+    });
+    repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
+  });
+
+  async function seedDraft(id: string) {
+    const now = "2026-11-17T00:00:00.000Z";
+    return required(
+      await repo.createPlan({
+        id,
+        organizationId: TEST_ORG.id,
+        projectId: PLAN_PROJECT_ID,
+        ownerWalletId: "wallet_direct_plan_test",
+        ownerAddress: "Owner11111111111111111111111111111111111",
+        token: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+        amount: "1",
+        periodHours: 24,
+        programPlanId: `${Date.now()}${id.length}`,
+        planPda: null,
+        destinationAddress: "Destination111111111111111111111111111111",
+        destinationCounterpartyAccountId: tenant.counterpartyAccountId,
+        destinationWalletId: null,
+        pullerWalletId: null,
+        pullerAddress: null,
+        metadataUri: null,
+        status: "draft",
+        createdBy: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+    );
+  }
+
+  const key = (planId: string) => ({
+    planId,
+    organizationId: TEST_ORG.id,
+    projectId: PLAN_PROJECT_ID,
+  });
+
+  it("saves one activation send at a time and clears only that one", async () => {
+    await seedDraft("psp_direct_send");
+    const updatedAt = new Date().toISOString();
+    const saved = required(
+      await repo.recordPlanActivationSend({
+        ...key("psp_direct_send"),
+        signature: "sig_one",
+        lastValidBlockHeight: "150",
+        updatedAt,
+      })
+    );
+    expect(saved).toMatchObject({
+      activation_signature: "sig_one",
+      activation_last_valid_block_height: "150",
+      destination_counterparty_account_id: tenant.counterpartyAccountId,
+    });
+    expect(
+      await repo.recordPlanActivationSend({
+        ...key("psp_direct_send"),
+        signature: "sig_two",
+        lastValidBlockHeight: "151",
+        updatedAt,
+      })
+    ).toBeNull();
+    // A send in flight fixed the plan's terms.
+    expect(
+      await repo.updateDraftPlan({ ...key("psp_direct_send"), metadataUri: "x", updatedAt })
+    ).toBeNull();
+    expect(
+      await repo.clearPlanActivationSend({
+        ...key("psp_direct_send"),
+        signature: "sig_two",
+        updatedAt,
+      })
+    ).toBeNull();
+    expect(
+      await repo.clearPlanActivationSend({
+        ...key("psp_direct_send"),
+        signature: "sig_one",
+        updatedAt,
+      })
+    ).toMatchObject({ activation_signature: null });
+  });
+
+  it("activates a draft once, and archives draft or active plans only", async () => {
+    await seedDraft("psp_direct_active");
+    const activatedAt = new Date().toISOString();
+    const active = required(
+      await repo.markPlanActive({
+        ...key("psp_direct_active"),
+        planPda: "PlanPda1111111111111111111111111111111111",
+        programPlanCreatedAt: "1770000000",
+        activatedAt,
+      })
+    );
+    expect(active).toMatchObject({ status: "active", activated_at: activatedAt });
+    expect(
+      await repo.markPlanActive({
+        ...key("psp_direct_active"),
+        planPda: "PlanPda1111111111111111111111111111111111",
+        programPlanCreatedAt: "1770000000",
+        activatedAt,
+      })
+    ).toBeNull();
+    expect(
+      await repo.updateDraftPlan({
+        ...key("psp_direct_active"),
+        metadataUri: "x",
+        updatedAt: activatedAt,
+      })
+    ).toBeNull();
+    expect(
+      await repo.archivePlan({ ...key("psp_direct_active"), updatedAt: activatedAt })
+    ).toMatchObject({
+      status: "archived",
+    });
+    expect(
+      await repo.archivePlan({ ...key("psp_direct_active"), updatedAt: activatedAt })
+    ).toBeNull();
+  });
+
+  it("changes and clears a draft's destination as one unit", async () => {
+    await seedDraft("psp_direct_destination");
+    const updatedAt = new Date().toISOString();
+    expect(
+      await repo.updateDraftPlan({
+        ...key("psp_direct_destination"),
+        destination: {
+          address: "Wallet1111111111111111111111111111111111",
+          counterpartyAccountId: null,
+          walletId: "wallet_direct_plan_test",
+        },
+        updatedAt,
+      })
+    ).toMatchObject({
+      destination_address: "Wallet1111111111111111111111111111111111",
+      destination_counterparty_account_id: null,
+      destination_wallet_id: "wallet_direct_plan_test",
+    });
+    expect(
+      await repo.updateDraftPlan({ ...key("psp_direct_destination"), destination: null, updatedAt })
+    ).toMatchObject({
+      destination_address: null,
+      destination_counterparty_account_id: null,
+      destination_wallet_id: null,
+    });
+  });
+
+  it("writes nothing to a plan a recurring payment uses", async () => {
+    const seeded = await seedAuthoritySubscription(tenant, {
+      authority: "Authority1111111111111111111111111111111",
+      tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+      status: "canceled",
+      changedAt: "2026-01-01T00:00:00.000Z",
+      recurring: { status: "canceled" },
+    });
+    const planRow = required(
+      await getDb(env)
+        .prepare("SELECT plan_id FROM payment_subscriptions WHERE id = ?")
+        .bind(seeded.subscriptionId)
+        .first<{ plan_id: string }>()
+    );
+    await getDb(env).execute("UPDATE payment_recurring_payments SET plan_id = ? WHERE id = ?", [
+      planRow.plan_id,
+      required(seeded.recurringPaymentId),
+    ]);
+    const updatedAt = new Date().toISOString();
+    expect(await repo.isRecurringPaymentPlan(key(planRow.plan_id))).toBe(true);
+    expect(await repo.archivePlan({ ...key(planRow.plan_id), updatedAt })).toBeNull();
+    expect(
+      await repo.updateDraftPlan({ ...key(planRow.plan_id), metadataUri: "x", updatedAt })
+    ).toBeNull();
+  });
+});

@@ -112,6 +112,38 @@ function mapAttemptRow(row: AttemptQueryRow): PaymentSubscriptionCollectionAttem
   return attemptRowSchema.parse(row);
 }
 
+/**
+ * One compare-and-swap on a direct plan: `set` applies only while `guard` holds and no recurring
+ * payment uses the plan.
+ *
+ * @returns The plan as written, or null when the guard or the tenant matched nothing.
+ */
+async function updateDirectPlan(
+  db: DatabaseExecutor,
+  key: { planId: string; organizationId: string; projectId: string },
+  set: string,
+  setValues: readonly unknown[],
+  guard: string,
+  guardValues: readonly unknown[] = []
+): Promise<PaymentSubscriptionPlanRow | null> {
+  const row = await db.queryOne<Record<string, unknown>>(
+    `UPDATE payment_subscription_plans plan
+        SET ${set}
+      WHERE plan.id = ?
+        AND plan.organization_id = ?
+        AND plan.project_id = ?
+        AND ${guard}
+        AND NOT EXISTS (
+              SELECT 1 FROM payment_recurring_payments owner
+               WHERE owner.plan_id = plan.id
+                 AND owner.organization_id = plan.organization_id
+                 AND owner.project_id = plan.project_id)
+      RETURNING plan.*`,
+    [...setValues, key.planId, key.organizationId, key.projectId, ...guardValues]
+  );
+  return row === null ? null : mapPlanRow(row);
+}
+
 async function getPlanByIdInternal(
   db: DatabaseExecutor,
   params: { planId: string; organizationId: string; projectId: string }
@@ -197,10 +229,12 @@ export function createPostgresPaymentSubscriptionsRepository(
              puller_address,
              metadata_uri,
              status,
+             destination_counterparty_account_id,
+             destination_wallet_id,
              created_by,
              created_at,
              updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
            ON CONFLICT DO NOTHING`
         )
         .bind(
@@ -219,6 +253,8 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.pullerAddress,
           input.metadataUri,
           input.status,
+          input.destinationCounterpartyAccountId ?? null,
+          input.destinationWalletId ?? null,
           input.createdBy,
           input.createdAt,
           input.updatedAt
@@ -282,6 +318,96 @@ export function createPostgresPaymentSubscriptionsRepository(
 
     getPlanById(params) {
       return getPlanByIdInternal(db, params);
+    },
+
+    async isRecurringPaymentPlan(params) {
+      const row = await db.queryOne<{ owned: boolean }>(
+        `SELECT EXISTS (
+                  SELECT 1 FROM payment_recurring_payments owner
+                   WHERE owner.plan_id = ?
+                     AND owner.organization_id = ?
+                     AND owner.project_id = ?) AS owned`,
+        [params.planId, params.organizationId, params.projectId]
+      );
+      if (row === null) {
+        throw internalError("Failed to read whether a recurring payment uses the plan");
+      }
+      return row.owned;
+    },
+
+    updateDraftPlan(input) {
+      const destination = input.destination;
+      return updateDirectPlan(
+        db,
+        input,
+        `destination_address = CASE WHEN ?::boolean THEN ? ELSE destination_address END,
+         destination_counterparty_account_id =
+           CASE WHEN ?::boolean THEN ? ELSE destination_counterparty_account_id END,
+         destination_wallet_id = CASE WHEN ?::boolean THEN ? ELSE destination_wallet_id END,
+         puller_wallet_id = CASE WHEN ?::boolean THEN ? ELSE puller_wallet_id END,
+         puller_address = CASE WHEN ?::boolean THEN ? ELSE puller_address END,
+         metadata_uri = CASE WHEN ?::boolean THEN ? ELSE metadata_uri END,
+         updated_at = ?`,
+        [
+          destination !== undefined,
+          destination?.address ?? null,
+          destination !== undefined,
+          destination?.counterpartyAccountId ?? null,
+          destination !== undefined,
+          destination?.walletId ?? null,
+          input.pullerWalletId !== undefined,
+          input.pullerWalletId ?? null,
+          input.pullerAddress !== undefined,
+          input.pullerAddress ?? null,
+          input.metadataUri !== undefined,
+          input.metadataUri ?? null,
+          input.updatedAt,
+        ],
+        // A send in flight fixed the terms it carries.
+        "status = 'draft' AND activation_signature IS NULL"
+      );
+    },
+
+    archivePlan(params) {
+      return updateDirectPlan(
+        db,
+        params,
+        "status = 'archived', updated_at = ?",
+        [params.updatedAt],
+        "status IN ('draft', 'active')"
+      );
+    },
+
+    recordPlanActivationSend(params) {
+      return updateDirectPlan(
+        db,
+        params,
+        `activation_signature = ?, activation_last_valid_block_height = ?::numeric, updated_at = ?`,
+        [params.signature, params.lastValidBlockHeight, params.updatedAt],
+        "status = 'draft' AND activation_signature IS NULL"
+      );
+    },
+
+    clearPlanActivationSend(params) {
+      return updateDirectPlan(
+        db,
+        params,
+        `activation_signature = NULL, activation_last_valid_block_height = NULL, updated_at = ?`,
+        [params.updatedAt],
+        "status = 'draft' AND activation_signature = ?",
+        [params.signature]
+      );
+    },
+
+    markPlanActive(params) {
+      return updateDirectPlan(
+        db,
+        params,
+        `status = 'active', plan_pda = ?, program_plan_created_at = ?, activated_at = ?,
+         updated_at = ?`,
+        [params.planPda, params.programPlanCreatedAt, params.activatedAt, params.activatedAt],
+        "status = 'draft'"
+      );
     },
 
     async listPlans(params: ListPaymentSubscriptionPlansInput) {

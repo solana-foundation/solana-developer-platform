@@ -1261,10 +1261,21 @@ export interface PaymentSubscriptionPlan {
   pullerAddress: string | null;
   metadataUri: string | null;
   status: PaymentSubscriptionPlanStatus;
+  /**
+   * The address-book entry a direct plan pays into (PRO-2493); null on a plan a recurring
+   * payment created, and on a draft with no destination yet.
+   */
+  destination: PaymentSubscriptionPlanDestination | null;
+  /** When SDP read the plan back from chain and turned it `active`. */
+  activatedAt: string | null;
   createdBy: string | null;
   createdAt: string;
   updatedAt: string;
 }
+
+export type PaymentSubscriptionPlanDestination =
+  | { type: "counterparty_account"; counterpartyAccountId: string }
+  | { type: "wallet"; walletId: string };
 
 export interface PaymentSubscription {
   id: string;
@@ -1610,12 +1621,6 @@ export interface ListPaymentRecurringPaymentsResponse {
 
 export interface PaymentSubscriptionPlanResponse {
   subscriptionPlan: PaymentSubscriptionPlan;
-}
-
-export interface PreparePaymentSubscriptionPlanResponse {
-  subscriptionPlan: PaymentSubscriptionPlan;
-  preparedTransaction: PreparedPaymentSubscriptionTransaction;
-  planPda: string;
 }
 
 export interface ListPaymentSubscriptionPlansResponse {

@@ -127,8 +127,35 @@ export interface CreatePaymentSubscriptionPlanInput {
   pullerAddress: string | null;
   metadataUri: string | null;
   status: PaymentSubscriptionPlanStatus;
+  /** Direct plans only: the address-book entry `destinationAddress` came from. */
+  destinationCounterpartyAccountId?: string | null;
+  destinationWalletId?: string | null;
   createdBy: string | null;
   createdAt: string;
+  updatedAt: string;
+}
+
+/** A direct plan's row, by tenant. */
+export interface DirectPlanKey {
+  planId: string;
+  organizationId: string;
+  projectId: string;
+}
+
+/**
+ * The fields a direct plan may change while it is a `draft`. Undefined leaves a field as it is.
+ * The destination moves as one unit: its address and the address-book entry it came from.
+ */
+export interface UpdateDraftSubscriptionPlanInput extends DirectPlanKey {
+  /** Null clears it. */
+  destination?: {
+    address: string;
+    counterpartyAccountId: string | null;
+    walletId: string | null;
+  } | null;
+  pullerWalletId?: string | null;
+  pullerAddress?: string | null;
+  metadataUri?: string | null;
   updatedAt: string;
 }
 
@@ -296,6 +323,30 @@ export interface PaymentSubscriptionsRepository {
    * Whether a recurring payment owns the subscription: it names it, or an update attempt created
    * or replaced it. SDP signs for those; the standalone routes do not.
    */
+  /**
+   * Direct plans (PRO-2493). Every write below is a compare-and-swap on the plan's state and
+   * refuses a plan a recurring payment uses, returning null when it matched nothing.
+   */
+  isRecurringPaymentPlan(params: DirectPlanKey): Promise<boolean>;
+  updateDraftPlan(
+    input: UpdateDraftSubscriptionPlanInput
+  ): Promise<PaymentSubscriptionPlanRow | null>;
+  /** Archives a `draft` or `active` plan. */
+  archivePlan(
+    params: DirectPlanKey & { updatedAt: string }
+  ): Promise<PaymentSubscriptionPlanRow | null>;
+  /** Saves `createPlan`'s signature and blockhash window before it is sent, while none is saved. */
+  recordPlanActivationSend(
+    params: DirectPlanKey & { signature: string; lastValidBlockHeight: string; updatedAt: string }
+  ): Promise<PaymentSubscriptionPlanRow | null>;
+  /** Forgets a saved `createPlan` send that provably never landed. */
+  clearPlanActivationSend(
+    params: DirectPlanKey & { signature: string; updatedAt: string }
+  ): Promise<PaymentSubscriptionPlanRow | null>;
+  /** `draft` to `active`, once the plan account was read back from chain. */
+  markPlanActive(
+    params: DirectPlanKey & { planPda: string; programPlanCreatedAt: string; activatedAt: string }
+  ): Promise<PaymentSubscriptionPlanRow | null>;
   isRecurringPaymentSubscription(params: {
     subscriptionId: string;
     organizationId: string;
