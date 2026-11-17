@@ -22,14 +22,12 @@ import {
   paymentSubscriptionListResponseSchema,
   paymentSubscriptionPlanListResponseSchema,
   paymentSubscriptionPlanResponseSchema,
+  paymentSubscriptionPreparedTransactionResponseSchema,
   paymentSubscriptionResponseSchema,
-  preparePaymentSubscriptionAuthorizationResponseSchema,
   preparePaymentSubscriptionCollectionResponseSchema,
-  preparePaymentSubscriptionLifecycleResponseSchema,
-  preparePaymentSubscriptionPlanResponseSchema,
 } from "@/openapi/schemas/payments";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { epochInfoResult, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import {
   DEVNET_USDC_MINT,
@@ -61,11 +59,8 @@ const SUBSCRIBER = TEST_SOLANA_ADDRESSES.wallet2;
 const RECEIVER = TEST_SOLANA_ADDRESSES.wallet3;
 /** The address of the puller wallet `seedPullerWallet` adds; it shares RECEIVER's, so a collection pays into OWNER. */
 const PULLER = TEST_SOLANA_ADDRESSES.wallet3;
-const AUTHORIZATION_BODY = {
-  expectedSubscriptionAuthorityInitId: "0",
-  subscriberTokenAccount: RECEIVER,
-  expectedPlanCreatedAt: "1700000000",
-} as const;
+/** The on-chain plan address an activation would record; any valid address stands in. */
+const PLAN_PDA = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
 const CUSTODY_SUBSCRIBER_REFUSAL = {
   code: "CONFLICT",
   message:
@@ -151,6 +146,24 @@ async function getSubscription(subscriptionId: string): Promise<PaymentSubscript
   expect(res.status).toBe(200);
   return successResponseSchema(paymentSubscriptionResponseSchema).parse(await res.json()).data
     .subscription;
+}
+
+/**
+ * Stands in for `POST /:planId/activate`, which creates the plan on chain and turns it active once
+ * it reads it back; the plan-activation service tests cover that.
+ */
+async function activatePlan(planId: string): Promise<PaymentSubscriptionPlan> {
+  required(
+    await createPostgresPaymentSubscriptionsRepository(getDb(env)).markPlanActive({
+      planId,
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      planPda: PLAN_PDA,
+      programPlanCreatedAt: "1770000000",
+      activatedAt: new Date().toISOString(),
+    })
+  );
+  return getPlan(planId);
 }
 
 /** Stands in for the subscriber's authorization landing on chain: no route records it. */
@@ -240,6 +253,7 @@ describe("Payments routes — subscriptions", () => {
 
   beforeEach(() => {
     rpc.answer("getAccountInfo", mintAccountInfoResult({ decimals: 6, extensions: null }));
+    rpc.answer("getEpochInfo", epochInfoResult({ absoluteSlot: 900, blockHeight: 900 }));
   });
 
   it("stores a Production plan's USDC as the mainnet mint", async () => {
@@ -295,31 +309,29 @@ describe("Payments routes — subscriptions", () => {
     expect(stored).toEqual({ count: 0 });
   });
 
-  it("refuses a second plan with the same on-chain plan id", async () => {
-    const plan = await createPlan();
+  it("refuses a plan create that names its on-chain plan id or its status, storing nothing", async () => {
+    await createPlan();
+    const base = {
+      ownerWalletId: TEST_WALLET_ID,
+      token: DEVNET_USDC_MINT,
+      amount: "10.00",
+      periodHours: 24,
+    };
 
-    const res = await send(
-      "POST",
-      PLANS,
-      {
-        ownerWalletId: TEST_WALLET_ID,
-        token: DEVNET_USDC_MINT,
-        amount: "10.00",
-        periodHours: 24,
-        programPlanId: plan.programPlanId,
-      },
-      null
-    );
+    const withPlanId = await send("POST", PLANS, { ...base, programPlanId: "1" }, null);
+    const withStatus = await send("POST", PLANS, { ...base, status: "active" }, null);
 
-    expect(res.status).toBe(409);
-    expect(await errorOf(res)).toEqual({
-      code: "CONFLICT",
-      message: "Subscription plan already exists",
-    });
+    expect(withPlanId.status).toBe(400);
+    expect(withStatus.status).toBe(400);
+    const stored = await getDb(env)
+      .prepare(
+        "SELECT COUNT(*)::integer AS count FROM payment_subscription_plans WHERE project_id = ?"
+      )
+      .bind(TEST_PROJECT.id)
+      .first<{ count: number }>();
+    expect(stored).toEqual({ count: 1 });
   });
 
-  // A plan is a record and an unsigned transaction the owner signs; SDP signs
-  // nothing, so a key's wallet scope does not limit it (HOO-2099).
   it("lets a key that signs with no wallet archive a project plan", async () => {
     const plan = await createPlan();
     await seedCachedKey({ walletScope: "selected", walletIds: [] });
@@ -332,10 +344,11 @@ describe("Payments routes — subscriptions", () => {
   it("replays a plan update with the same key and refuses the key with a different payload", async () => {
     const plan = await createPlan();
     const path = `${PLANS}/${plan.id}`;
+    const once = { metadataUri: "https://sdp.dev/plan-once.json" };
 
-    const first = await send("PATCH", path, { status: "active" }, "plan-activate-once");
-    const replay = await send("PATCH", path, { status: "active" }, "plan-activate-once");
-    const changed = await send("PATCH", path, { status: "archived" }, "plan-activate-once");
+    const first = await send("PATCH", path, once, "plan-update-once");
+    const replay = await send("PATCH", path, once, "plan-update-once");
+    const changed = await send("PATCH", path, { status: "archived" }, "plan-update-once");
 
     expect(first.status).toBe(200);
     expect(replay.status).toBe(200);
@@ -343,12 +356,18 @@ describe("Payments routes — subscriptions", () => {
     expect(await replay.json()).toEqual(await first.json());
     expect(changed.status).toBe(422);
     expect((await errorOf(changed)).code).toBe("IDEMPOTENCY_KEY_REUSED");
-    expect((await getPlan(plan.id)).status).toBe("active");
+    expect(await getPlan(plan.id)).toMatchObject({
+      status: "draft",
+      metadataUri: once.metadataUri,
+    });
   });
 
-  it("stores a plan's created and updated fields and prepares its on-chain creation for the owner to sign", async () => {
+  it("stores a draft plan's fields, edits it as a draft, and only activation makes it active", async () => {
     const pullerWalletId = await seedPullerWallet();
-    const plan = await createPlan({ metadataUri: "https://sdp.dev/plan.json" });
+    const plan = await createPlan({
+      destination: { walletId: TEST_WALLET_ID },
+      metadataUri: "https://sdp.dev/plan.json",
+    });
     expect(plan).toMatchObject({
       ownerWalletId: TEST_WALLET_ID,
       ownerAddress: OWNER,
@@ -358,47 +377,42 @@ describe("Payments routes — subscriptions", () => {
       planPda: null,
       pullerWalletId: null,
       metadataUri: "https://sdp.dev/plan.json",
+      destination: { type: "wallet", walletId: TEST_WALLET_ID },
+      destinationAddress: OWNER,
+      activatedAt: null,
       status: "draft",
     });
-    const activated = await updatePlan(plan.id, {
-      status: "active",
+    const edited = await updatePlan(plan.id, {
       pullerWalletId,
       metadataUri: "https://sdp.dev/plan-active.json",
     });
-    expect(activated).toMatchObject({
-      status: "active",
+    expect(edited).toMatchObject({
+      status: "draft",
       pullerWalletId,
       pullerAddress: PULLER,
       metadataUri: "https://sdp.dev/plan-active.json",
     });
-    expect(await getPlan(plan.id)).toEqual(activated);
+    expect(await getPlan(plan.id)).toEqual(edited);
 
-    const res = await send(
-      "POST",
-      `${PLANS}/${plan.id}/create/build-unsigned-transaction`,
-      { destinations: [RECEIVER], endTs: "1770000000" },
-      null
-    );
+    // A PATCH never activates: only `POST /:planId/activate` does, after reading the plan back from chain.
+    const patchActive = await send("PATCH", `${PLANS}/${plan.id}`, { status: "active" }, null);
+    expect(patchActive.status).toBe(400);
+    expect((await getPlan(plan.id)).status).toBe("draft");
 
-    expect(res.status).toBe(200);
-    const prepared = successResponseSchema(preparePaymentSubscriptionPlanResponseSchema).parse(
-      await res.json()
-    ).data;
-    expectPrepared(prepared.preparedTransaction, {
-      signer: OWNER,
-      instructions: [SubscriptionsInstruction.CreatePlan],
-    });
+    const active = await activatePlan(plan.id);
+    expect(active).toMatchObject({ status: "active", planPda: PLAN_PDA });
+    expect(active.activatedAt).not.toBeNull();
     const listed = successResponseSchema(paymentSubscriptionPlanListResponseSchema).parse(
       await (await get(`${PLANS}?status=active`)).json()
     );
     expect(listed.data.subscriptionPlans.map(({ id, planPda }) => [id, planPda])).toEqual([
-      [plan.id, prepared.planPda],
+      [plan.id, PLAN_PDA],
     ]);
   });
 
   it("reads a plan of this project by id and lists plans by status", async () => {
     const draft = await createPlan();
-    const active = await updatePlan((await createPlan()).id, { status: "active" });
+    const active = await activatePlan((await createPlan()).id);
     const listedIds = async (query: string) =>
       successResponseSchema(paymentSubscriptionPlanListResponseSchema)
         .parse(await (await get(`${PLANS}?${query}`)).json())
@@ -503,7 +517,7 @@ describe("Payments routes — subscriptions", () => {
 
     // The subscriber's address becomes one of the organization's SDP wallets after it subscribed:
     // its authorization and collection are refused too, and nothing is recorded.
-    await updatePlan(plan.id, { status: "active" });
+    await activatePlan(plan.id);
     const created = successResponseSchema(paymentSubscriptionResponseSchema).parse(
       await (
         await postSubscription(
@@ -517,7 +531,7 @@ describe("Payments routes — subscriptions", () => {
     const authorizeRes = await send(
       "POST",
       `${SUBSCRIPTIONS}/${created.id}/authorize/build-unsigned-transaction`,
-      AUTHORIZATION_BODY,
+      {},
       null
     );
     await markAuthorized(created.id);
@@ -539,9 +553,9 @@ describe("Payments routes — subscriptions", () => {
     });
   });
 
-  it("creates a subscription awaiting authorization and prepares the subscriber's authorization", async () => {
+  it("creates a subscription awaiting authorization and builds the subscriber's authorization", async () => {
     const plan = await createPlan();
-    await updatePlan(plan.id, { status: "active" });
+    await activatePlan(plan.id);
     const created = await subscribe(plan.id);
     expect(created).toMatchObject({
       planId: plan.id,
@@ -553,63 +567,77 @@ describe("Payments routes — subscriptions", () => {
       status: "pending_authorization",
       nextCollectionDueAt: null,
     });
+    const build = () =>
+      send("POST", `${SUBSCRIPTIONS}/${created.id}/authorize/build-unsigned-transaction`, {}, null);
 
-    const res = await send(
-      "POST",
-      `${SUBSCRIPTIONS}/${created.id}/authorize/build-unsigned-transaction`,
-      AUTHORIZATION_BODY,
-      null
-    );
+    const res = await build();
 
-    expect(res.status).toBe(200);
-    const prepared = successResponseSchema(
-      preparePaymentSubscriptionAuthorizationResponseSchema
-    ).parse(await res.json()).data;
-    expectPrepared(prepared.preparedTransaction, {
-      signer: SUBSCRIBER,
-      instructions: [
-        SubscriptionsInstruction.InitSubscriptionAuthority,
-        SubscriptionsInstruction.Subscribe,
-      ],
+    expect(res.status).toBe(201);
+    const built = successResponseSchema(paymentSubscriptionPreparedTransactionResponseSchema).parse(
+      await res.json()
+    ).data;
+    expect(built.preparedTransaction).toMatchObject({
+      subscriptionId: created.id,
+      operation: "authorize",
+      status: "built",
+      requiredSigners: [SUBSCRIBER, TEST_MOCK_FEE_PAYER],
+      signature: null,
     });
+    expect(decodePrepared({ serialized: built.preparedTransaction.transaction }).signers).toEqual(
+      new Set([SUBSCRIBER, TEST_MOCK_FEE_PAYER])
+    );
     // The addresses the authorization creates are recorded; the status waits for it to land.
     expect(await getSubscription(created.id)).toMatchObject({
-      subscriberTokenAccount: RECEIVER,
-      subscriptionPda: prepared.subscriptionPda,
-      subscriptionAuthorityAddress: prepared.subscriptionAuthorityAddress,
+      subscriptionPda: built.subscription.subscriptionPda,
+      subscriptionAuthorityAddress: built.subscription.subscriptionAuthorityAddress,
       status: "pending_authorization",
     });
-    const listed = successResponseSchema(paymentSubscriptionListResponseSchema).parse(
-      await (await get(`${SUBSCRIPTIONS}?planId=${plan.id}&status=pending_authorization`)).json()
+
+    // While its blockhash is live, building again answers the same transaction.
+    const rebuilt = successResponseSchema(
+      paymentSubscriptionPreparedTransactionResponseSchema
+    ).parse(await (await build()).json()).data;
+    expect(rebuilt.preparedTransaction.id).toBe(built.preparedTransaction.id);
+
+    // The unsigned build itself is refused at submit: the subscriber's signature is missing.
+    const submitRes = await send(
+      "POST",
+      `${SUBSCRIPTIONS}/${created.id}/prepared-transactions/${built.preparedTransaction.id}/submit`,
+      { signedTransaction: built.preparedTransaction.transaction },
+      null
     );
-    expect(listed.data.subscriptions.map(({ id }) => id)).toEqual([created.id]);
+    expect(submitRes.status).toBe(400);
+    expect((await errorOf(submitRes)).message).toBe(
+      "signedTransaction is missing the subscriber's signature"
+    );
+    expect((await getSubscription(created.id)).status).toBe("pending_authorization");
   });
 
-  it("prepares an authorization only for an active plan and a subscription awaiting authorization", async () => {
+  it("builds an authorization only for an active plan and a subscription awaiting authorization", async () => {
     const plan = await createPlan();
     const subscription = await subscribe(plan.id);
     const authorize = () =>
       send(
         "POST",
         `${SUBSCRIPTIONS}/${subscription.id}/authorize/build-unsigned-transaction`,
-        AUTHORIZATION_BODY,
+        {},
         null
       );
 
     const draftRes = await authorize();
-    await updatePlan(plan.id, { status: "active" });
+    await activatePlan(plan.id);
     await markAuthorized(subscription.id);
     const activeRes = await authorize();
 
-    expect(draftRes.status).toBe(400);
+    expect(draftRes.status).toBe(409);
     expect(await errorOf(draftRes)).toEqual({
-      code: "BAD_REQUEST",
-      message: "Subscription plan must be active before authorization",
+      code: "CONFLICT",
+      message: "The subscription's plan must be active",
     });
-    expect(activeRes.status).toBe(400);
+    expect(activeRes.status).toBe(409);
     expect(await errorOf(activeRes)).toEqual({
-      code: "BAD_REQUEST",
-      message: "Subscription authorization can only be prepared while pending authorization",
+      code: "CONFLICT",
+      message: "Only a subscription pending authorization can be authorized",
     });
     expect(await getSubscription(subscription.id)).toMatchObject({
       subscriberTokenAccount: null,
@@ -618,44 +646,49 @@ describe("Payments routes — subscriptions", () => {
     });
   });
 
-  it("prepares the subscriber's cancel and resume", async () => {
+  it("builds the subscriber's resume only while canceling, and stops a subscription the merchant cancels", async () => {
     const plan = await createPlan();
-    await updatePlan(plan.id, { status: "active" });
+    await activatePlan(plan.id);
     const subscription = await subscribe(plan.id);
     await markAuthorized(subscription.id);
+    const resume = () =>
+      send(
+        "POST",
+        `${SUBSCRIPTIONS}/${subscription.id}/resume/build-unsigned-transaction`,
+        {},
+        null
+      );
 
-    const cancelRes = await send(
+    const activeResume = await resume();
+    expect(activeResume.status).toBe(409);
+    expect(await errorOf(activeResume)).toEqual({
+      code: "CONFLICT",
+      message: "Only a subscription that is canceling can be resumed",
+    });
+
+    // The merchant stops it: nothing collects from it again, and a repeat answers as it is.
+    for (const attempt of ["first", "repeat"]) {
+      const res = await send("POST", `${SUBSCRIPTIONS}/${subscription.id}/cancel`, {}, null);
+      expect(res.status, attempt).toBe(200);
+      expect(
+        successResponseSchema(paymentSubscriptionResponseSchema).parse(await res.json()).data
+          .subscription
+      ).toMatchObject({ status: "canceled", nextCollectionDueAt: null });
+    }
+    const cancelBuild = await send(
       "POST",
       `${SUBSCRIPTIONS}/${subscription.id}/cancel/build-unsigned-transaction`,
       {},
       null
     );
-    const resumeRes = await send(
-      "POST",
-      `${SUBSCRIPTIONS}/${subscription.id}/resume/build-unsigned-transaction`,
-      {},
-      null
-    );
-
-    expect(cancelRes.status).toBe(200);
-    expectPrepared(
-      successResponseSchema(preparePaymentSubscriptionLifecycleResponseSchema).parse(
-        await cancelRes.json()
-      ).data.preparedTransaction,
-      { signer: SUBSCRIBER, instructions: [SubscriptionsInstruction.CancelSubscription] }
-    );
-    expect(resumeRes.status).toBe(200);
-    expectPrepared(
-      successResponseSchema(preparePaymentSubscriptionLifecycleResponseSchema).parse(
-        await resumeRes.json()
-      ).data.preparedTransaction,
-      { signer: SUBSCRIBER, instructions: [SubscriptionsInstruction.ResumeSubscription] }
-    );
+    expect(cancelBuild.status).toBe(409);
+    expect((await resume()).status).toBe(409);
   });
 
   it("prepares a collection of the plan's amount for the puller, only while subscription and plan are active", async () => {
     const plan = await createPlan();
-    await updatePlan(plan.id, { status: "active", pullerWalletId: await seedPullerWallet() });
+    await updatePlan(plan.id, { pullerWalletId: await seedPullerWallet() });
+    await activatePlan(plan.id);
     const subscription = await subscribe(plan.id);
     const collect = (body: Record<string, unknown>) =>
       send(

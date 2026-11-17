@@ -7,7 +7,7 @@
       "Wallets": 9,
       "Integrations": 1,
       "Issuance": 37,
-      "Payments": 41,
+      "Payments": 43,
       "Compliance": 1,
       "Counterparties": 12,
       "Asset Profiles": 7,
@@ -15,7 +15,7 @@
     },
     "modules": {
       "wallets": 9,
-      "payments": 41,
+      "payments": 43,
       "counterparties": 12,
       "issuance": 37
     }
@@ -2705,7 +2705,7 @@
             "description": "Generated from this operation's public OpenAPI request schema.",
             "kind": "textarea",
             "valueType": "json",
-            "defaultValue": "{\n  \"ownerWalletId\": \"wal_merchant\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"programPlanId\": \"17014118346046923173\",\n  \"planPda\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"destinationAddress\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"pullerWalletId\": \"wal_collector\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\",\n  \"status\": \"active\"\n}",
+            "defaultValue": "{\n  \"ownerWalletId\": \"wal_merchant\",\n  \"token\": \"EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v\",\n  \"amount\": \"25.00\",\n  \"periodHours\": 720,\n  \"destination\": {\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
             "required": true
           }
         ],
@@ -2727,6 +2727,11 @@
               "pullerAddress": "So11111111111111111111111111111111111111112",
               "metadataUri": "example",
               "status": "active",
+              "destination": {
+                "type": "counterparty_account",
+                "counterpartyAccountId": "counterpartyaccount_example"
+              },
+              "activatedAt": "2025-01-01T00:00:00.000Z",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -2805,6 +2810,11 @@
                 "pullerAddress": "So11111111111111111111111111111111111111112",
                 "metadataUri": "example",
                 "status": "active",
+                "destination": {
+                  "type": "counterparty_account",
+                  "counterpartyAccountId": "counterpartyaccount_example"
+                },
+                "activatedAt": "2025-01-01T00:00:00.000Z",
                 "createdBy": "example",
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -2824,11 +2834,11 @@
         "shadowedBy": []
       },
       {
-        "id": "build-payment-subscription-plan-create-unsigned-transaction",
-        "operationId": "buildPaymentSubscriptionPlanCreateUnsignedTransaction",
-        "title": "Build unsigned subscription plan creation transaction",
+        "id": "activate-payment-subscription-plan",
+        "operationId": "activatePaymentSubscriptionPlan",
+        "title": "Activate subscription plan",
         "method": "POST",
-        "path": "/v1/payments/subscription-plans/{planId}/create/build-unsigned-transaction",
+        "path": "/v1/payments/subscription-plans/{planId}/activate",
         "pathFields": [
           {
             "key": "planId",
@@ -2845,7 +2855,7 @@
             "description": "Generated from this operation's public OpenAPI request schema.",
             "kind": "textarea",
             "valueType": "json",
-            "defaultValue": "{\n  \"destinations\": [\n    \"example\"\n  ],\n  \"pullers\": [\n    \"example\"\n  ],\n  \"endTs\": \"1770000000\",\n  \"metadataUri\": \"https://example.com/subscriptions/monthly-usdc.json\"\n}",
+            "defaultValue": "{}",
             "required": false
           }
         ],
@@ -2867,16 +2877,14 @@
               "pullerAddress": "So11111111111111111111111111111111111111112",
               "metadataUri": "example",
               "status": "active",
+              "destination": {
+                "type": "counterparty_account",
+                "counterpartyAccountId": "counterpartyaccount_example"
+              },
+              "activatedAt": "2025-01-01T00:00:00.000Z",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
-            },
-            "planPda": "So11111111111111111111111111111111111111112",
-            "preparedTransaction": {
-              "serialized": "AQID",
-              "blockhash": "blockhash_example",
-              "lastValidBlockHeight": "123456",
-              "requiredSigners": ["So11111111111111111111111111111111111111112"]
             }
           },
           "meta": {
@@ -2884,7 +2892,7 @@
             "timestamp": "2025-01-01T00:00:00.000Z"
           }
         },
-        "takesIdempotencyKey": false,
+        "takesIdempotencyKey": true,
         "releaseModule": "subscriptions",
         "shadowedBy": []
       },
@@ -2922,6 +2930,11 @@
               "pullerAddress": "So11111111111111111111111111111111111111112",
               "metadataUri": "example",
               "status": "active",
+              "destination": {
+                "type": "counterparty_account",
+                "counterpartyAccountId": "counterpartyaccount_example"
+              },
+              "activatedAt": "2025-01-01T00:00:00.000Z",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -2958,7 +2971,7 @@
             "description": "Generated from this operation's public OpenAPI request schema.",
             "kind": "textarea",
             "valueType": "json",
-            "defaultValue": "{\n  \"planPda\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"pullerWalletId\": \"wal_collector\",\n  \"status\": \"active\"\n}",
+            "defaultValue": "{\n  \"destination\": {\n    \"counterpartyId\": \"cp_example\",\n    \"counterpartyAccountId\": \"cpa_example\"\n  },\n  \"pullerWalletId\": \"wal_collector\",\n  \"status\": \"archived\"\n}",
             "required": true
           }
         ],
@@ -2980,6 +2993,11 @@
               "pullerAddress": "So11111111111111111111111111111111111111112",
               "metadataUri": "example",
               "status": "active",
+              "destination": {
+                "type": "counterparty_account",
+                "counterpartyAccountId": "counterpartyaccount_example"
+              },
+              "activatedAt": "2025-01-01T00:00:00.000Z",
               "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3175,7 +3193,84 @@
             "description": "Generated from this operation's public OpenAPI request schema.",
             "kind": "textarea",
             "valueType": "json",
-            "defaultValue": "{\n  \"subscriberTokenAccount\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\",\n  \"expectedPlanCreatedAt\": \"0\",\n  \"expectedSubscriptionAuthorityInitId\": \"0\"\n}",
+            "defaultValue": "{}",
+            "required": false
+          }
+        ],
+        "expectedResponse": {
+          "data": {
+            "subscription": {
+              "id": "psub_example",
+              "organizationId": "org_example",
+              "projectId": "prj_example",
+              "planId": "plan_example",
+              "counterpartyId": "counterparty_example",
+              "subscriberAddress": "So11111111111111111111111111111111111111112",
+              "subscriberTokenAccount": "So11111111111111111111111111111111111111112",
+              "subscriptionPda": "So11111111111111111111111111111111111111112",
+              "subscriptionAuthorityAddress": "So11111111111111111111111111111111111111112",
+              "authorizationSignature": "example",
+              "status": "active",
+              "currentPeriodStartAt": "2025-01-01T00:00:00.000Z",
+              "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
+              "cancelAt": "2025-01-01T00:00:00.000Z",
+              "canceledAt": "2025-01-01T00:00:00.000Z",
+              "createdBy": "example",
+              "createdAt": "2025-01-01T00:00:00.000Z",
+              "updatedAt": "2025-01-01T00:00:00.000Z"
+            },
+            "preparedTransaction": {
+              "id": "pspt_example",
+              "subscriptionId": "subscription_example",
+              "operation": "authorize",
+              "status": "built",
+              "transaction": "example",
+              "lastValidBlockHeight": "example",
+              "requiredSigners": ["So11111111111111111111111111111111111111112"],
+              "signature": "example",
+              "error": "example",
+              "submittedAt": "2025-01-01T00:00:00.000Z",
+              "finishedAt": "2025-01-01T00:00:00.000Z",
+              "createdAt": "2025-01-01T00:00:00.000Z"
+            }
+          },
+          "meta": {
+            "requestId": "req_example",
+            "timestamp": "2025-01-01T00:00:00.000Z"
+          }
+        },
+        "takesIdempotencyKey": true,
+        "releaseModule": "subscriptions",
+        "shadowedBy": []
+      },
+      {
+        "id": "submit-payment-subscription-transaction",
+        "operationId": "submitPaymentSubscriptionTransaction",
+        "title": "Submit subscriber transaction",
+        "method": "POST",
+        "path": "/v1/payments/subscriptions/{subscriptionId}/prepared-transactions/{transactionId}/submit",
+        "pathFields": [
+          {
+            "key": "subscriptionId",
+            "label": "{subscriptionId}",
+            "defaultValue": "psub_example",
+            "required": true
+          },
+          {
+            "key": "transactionId",
+            "label": "{transactionId}",
+            "defaultValue": "pspt_example",
+            "required": true
+          }
+        ],
+        "bodyFields": [
+          {
+            "key": "$body",
+            "label": "JSON request body",
+            "description": "Generated from this operation's public OpenAPI request schema.",
+            "kind": "textarea",
+            "valueType": "json",
+            "defaultValue": "{\n  \"signedTransaction\": \"example\"\n}",
             "required": true
           }
         ],
@@ -3201,13 +3296,19 @@
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
-            "subscriptionPda": "So11111111111111111111111111111111111111112",
-            "subscriptionAuthorityAddress": "So11111111111111111111111111111111111111112",
             "preparedTransaction": {
-              "serialized": "AQID",
-              "blockhash": "blockhash_example",
-              "lastValidBlockHeight": "123456",
-              "requiredSigners": ["So11111111111111111111111111111111111111112"]
+              "id": "pspt_example",
+              "subscriptionId": "subscription_example",
+              "operation": "authorize",
+              "status": "built",
+              "transaction": "example",
+              "lastValidBlockHeight": "example",
+              "requiredSigners": ["So11111111111111111111111111111111111111112"],
+              "signature": "example",
+              "error": "example",
+              "submittedAt": "2025-01-01T00:00:00.000Z",
+              "finishedAt": "2025-01-01T00:00:00.000Z",
+              "createdAt": "2025-01-01T00:00:00.000Z"
             }
           },
           "meta": {
@@ -3215,14 +3316,14 @@
             "timestamp": "2025-01-01T00:00:00.000Z"
           }
         },
-        "takesIdempotencyKey": false,
+        "takesIdempotencyKey": true,
         "releaseModule": "subscriptions",
         "shadowedBy": []
       },
       {
         "id": "build-payment-subscription-cancel-unsigned-transaction",
         "operationId": "buildPaymentSubscriptionCancelUnsignedTransaction",
-        "title": "Build unsigned subscription cancellation transaction",
+        "title": "Build unsigned subscription cancel transaction",
         "method": "POST",
         "path": "/v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction",
         "pathFields": [
@@ -3268,10 +3369,18 @@
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
             "preparedTransaction": {
-              "serialized": "AQID",
-              "blockhash": "blockhash_example",
-              "lastValidBlockHeight": "123456",
-              "requiredSigners": ["So11111111111111111111111111111111111111112"]
+              "id": "pspt_example",
+              "subscriptionId": "subscription_example",
+              "operation": "authorize",
+              "status": "built",
+              "transaction": "example",
+              "lastValidBlockHeight": "example",
+              "requiredSigners": ["So11111111111111111111111111111111111111112"],
+              "signature": "example",
+              "error": "example",
+              "submittedAt": "2025-01-01T00:00:00.000Z",
+              "finishedAt": "2025-01-01T00:00:00.000Z",
+              "createdAt": "2025-01-01T00:00:00.000Z"
             }
           },
           "meta": {
@@ -3279,7 +3388,7 @@
             "timestamp": "2025-01-01T00:00:00.000Z"
           }
         },
-        "takesIdempotencyKey": false,
+        "takesIdempotencyKey": true,
         "releaseModule": "subscriptions",
         "shadowedBy": []
       },
@@ -3332,10 +3441,18 @@
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
             "preparedTransaction": {
-              "serialized": "AQID",
-              "blockhash": "blockhash_example",
-              "lastValidBlockHeight": "123456",
-              "requiredSigners": ["So11111111111111111111111111111111111111112"]
+              "id": "pspt_example",
+              "subscriptionId": "subscription_example",
+              "operation": "authorize",
+              "status": "built",
+              "transaction": "example",
+              "lastValidBlockHeight": "example",
+              "requiredSigners": ["So11111111111111111111111111111111111111112"],
+              "signature": "example",
+              "error": "example",
+              "submittedAt": "2025-01-01T00:00:00.000Z",
+              "finishedAt": "2025-01-01T00:00:00.000Z",
+              "createdAt": "2025-01-01T00:00:00.000Z"
             }
           },
           "meta": {
@@ -3343,7 +3460,65 @@
             "timestamp": "2025-01-01T00:00:00.000Z"
           }
         },
-        "takesIdempotencyKey": false,
+        "takesIdempotencyKey": true,
+        "releaseModule": "subscriptions",
+        "shadowedBy": []
+      },
+      {
+        "id": "cancel-payment-subscription",
+        "operationId": "cancelPaymentSubscription",
+        "title": "Cancel subscription",
+        "method": "POST",
+        "path": "/v1/payments/subscriptions/{subscriptionId}/cancel",
+        "pathFields": [
+          {
+            "key": "subscriptionId",
+            "label": "{subscriptionId}",
+            "description": "SDP subscription record ID.",
+            "defaultValue": "psub_example",
+            "required": true
+          }
+        ],
+        "bodyFields": [
+          {
+            "key": "$body",
+            "label": "JSON request body",
+            "description": "Generated from this operation's public OpenAPI request schema.",
+            "kind": "textarea",
+            "valueType": "json",
+            "defaultValue": "{}",
+            "required": false
+          }
+        ],
+        "expectedResponse": {
+          "data": {
+            "subscription": {
+              "id": "psub_example",
+              "organizationId": "org_example",
+              "projectId": "prj_example",
+              "planId": "plan_example",
+              "counterpartyId": "counterparty_example",
+              "subscriberAddress": "So11111111111111111111111111111111111111112",
+              "subscriberTokenAccount": "So11111111111111111111111111111111111111112",
+              "subscriptionPda": "So11111111111111111111111111111111111111112",
+              "subscriptionAuthorityAddress": "So11111111111111111111111111111111111111112",
+              "authorizationSignature": "example",
+              "status": "active",
+              "currentPeriodStartAt": "2025-01-01T00:00:00.000Z",
+              "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
+              "cancelAt": "2025-01-01T00:00:00.000Z",
+              "canceledAt": "2025-01-01T00:00:00.000Z",
+              "createdBy": "example",
+              "createdAt": "2025-01-01T00:00:00.000Z",
+              "updatedAt": "2025-01-01T00:00:00.000Z"
+            }
+          },
+          "meta": {
+            "requestId": "req_example",
+            "timestamp": "2025-01-01T00:00:00.000Z"
+          }
+        },
+        "takesIdempotencyKey": true,
         "releaseModule": "subscriptions",
         "shadowedBy": []
       },

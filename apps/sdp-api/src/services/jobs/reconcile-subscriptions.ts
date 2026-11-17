@@ -57,7 +57,12 @@ export async function reconcileSubscriptions(env: Env): Promise<ReconcileSubscri
   };
   const { environment } = currentClusterScope();
   const repo = createPostgresPaymentSubscriptionsRepository(getDb(env));
-  const rpc = createClusterRpc();
+  // Built only when a row needs the chain: an environment with none makes no RPC call.
+  let clusterRpc: SolanaRpc | null = null;
+  const rpcFor = () => {
+    clusterRpc ??= createClusterRpc();
+    return clusterRpc;
+  };
   const plans = new Map<string, Promise<PaymentSubscriptionPlanRow | null>>();
   const planOf = (subscription: PaymentSubscriptionRow) => {
     const key = `${subscription.organization_id}:${subscription.project_id}:${subscription.plan_id}`;
@@ -80,7 +85,7 @@ export async function reconcileSubscriptions(env: Env): Promise<ReconcileSubscri
   // A confirmed authorization's subscription is still pending with its address saved, so the
   // pass below settles it in this same run.
   if (submitted.length > 0) {
-    await finishSubmitted(repo, rpc, submitted, result);
+    await finishSubmitted(repo, rpcFor(), submitted, result);
   }
 
   const subscriptions = await repo.listReconcilableDirectSubscriptions({
@@ -104,7 +109,7 @@ export async function reconcileSubscriptions(env: Env): Promise<ReconcileSubscri
   const delegations =
     present.length === 0
       ? []
-      : await fetchAllMaybeSubscriptionDelegation(rpc, present, { commitment: "confirmed" });
+      : await fetchAllMaybeSubscriptionDelegation(rpcFor(), present, { commitment: "confirmed" });
   const byAddress = new Map(delegations.map((entry) => [entry.address, entry]));
 
   for (const subscription of subscriptions) {
@@ -117,7 +122,7 @@ export async function reconcileSubscriptions(env: Env): Promise<ReconcileSubscri
       // react-doctor-disable-next-line react-doctor/async-await-in-loop -- bounded batch.
       await reconcileDirectSubscription({
         repo,
-        rpc,
+        rpc: rpcFor(),
         subscription,
         plan,
         delegation: pda ? byAddress.get(pda) : undefined,

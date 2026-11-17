@@ -264,11 +264,13 @@ exports[`API route ownership > lists every route with its owner 1`] = `
   "subscriptions GET /v1/payments/subscriptions/:subscriptionId/collection-attempts",
   "subscriptions PATCH /v1/payments/subscription-plans/:planId",
   "subscriptions POST /v1/payments/subscription-plans",
-  "subscriptions POST /v1/payments/subscription-plans/:planId/create/build-unsigned-transaction",
+  "subscriptions POST /v1/payments/subscription-plans/:planId/activate",
   "subscriptions POST /v1/payments/subscriptions",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/authorize/build-unsigned-transaction",
+  "subscriptions POST /v1/payments/subscriptions/:subscriptionId/cancel",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/cancel/build-unsigned-transaction",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/collect/build-unsigned-transaction",
+  "subscriptions POST /v1/payments/subscriptions/:subscriptionId/prepared-transactions/:transactionId/submit",
   "subscriptions POST /v1/payments/subscriptions/:subscriptionId/resume/build-unsigned-transaction",
 ]
 `;

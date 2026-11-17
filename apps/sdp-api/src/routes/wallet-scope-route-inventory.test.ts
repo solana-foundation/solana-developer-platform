@@ -148,7 +148,7 @@ const WALLET_SCOPE_ROUTES = {
   "POST /v1/payments/subscriptions/:subscriptionId/cancel": {
     exempt: "marks the subscription canceled, which signs nothing",
   },
-  "POST /v1/payments/subscriptions/:subscriptionId/prepare-collection": {
+  "POST /v1/payments/subscriptions/:subscriptionId/collect/build-unsigned-transaction": {
     exempt: "returns an unsigned transaction and signs nothing",
   },
 

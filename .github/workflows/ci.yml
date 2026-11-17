@@ -909,6 +909,12 @@ jobs:
             test_files: src/tests/recurring-payments-authority-revocation.test.ts
             rpc_provider: alchemy
             custody_provider: local
+          - name: Surfpool / Direct Subscriptions
+            provider: surfpool
+            kora_mode: docker
+            test_files: src/tests/direct-subscriptions.test.ts
+            rpc_provider: alchemy
+            custody_provider: local
           - name: Surfpool / Token and Payment Flows (Kora)
             provider: surfpool
             kora_mode: docker
