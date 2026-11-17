@@ -8671,6 +8671,15 @@
     "recurring.execute": {
       "module": "recurring_payments"
     },
+    "subscriptions.read": {
+      "module": "subscriptions"
+    },
+    "subscriptions.manage": {
+      "module": "subscriptions"
+    },
+    "subscriptions.execute": {
+      "module": "subscriptions"
+    },
     "wallets.read": {
       "module": "custody"
     },

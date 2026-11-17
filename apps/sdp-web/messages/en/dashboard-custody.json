@@ -719,7 +719,11 @@
       },
       "recurring": {
         "label": "Recurring payments",
-        "description": "Recurring payments, plans and subscriptions. Execute activates, collects, resumes and changes amounts or destinations."
+        "description": "Recurring payments and their collections. Execute activates, collects, resumes and changes amounts or destinations."
+      },
+      "subscriptions": {
+        "label": "Subscriptions",
+        "description": "Subscription plans and subscriptions paid from a customer's wallet. Execute authorizes, resumes and collects."
       },
       "wallets": {
         "label": "Wallets",
