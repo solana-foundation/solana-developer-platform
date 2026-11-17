@@ -54,6 +54,7 @@ const planRowSchema = z.object({
   // NUMERIC comes back from pg as a string.
   activation_last_valid_block_height: z.string().nullable(),
   activated_at: z.string().nullable(),
+  puller_custody_wallet_id: z.string().nullable(),
   created_by: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -465,6 +466,46 @@ export function createPostgresPaymentSubscriptionsRepository(
       );
     },
 
+    async listDueDirectSubscriptions({ environment, dueBefore, retryBefore, limit }) {
+      const result = await db
+        .prepare(
+          `SELECT s.* FROM payment_subscriptions s
+             JOIN projects p ON p.id = s.project_id
+             JOIN payment_subscription_plans plan
+               ON plan.id = s.plan_id AND plan.organization_id = s.organization_id
+              AND plan.project_id = s.project_id
+            WHERE p.environment = ?
+              AND s.status IN ('active', 'canceling')
+              AND s.next_collection_due_at IS NOT NULL AND s.next_collection_due_at <= ?
+              AND plan.status = 'active' AND plan.puller_custody_wallet_id IS NOT NULL
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_recurring_payments owner
+                     WHERE owner.subscription_id = s.id
+                       AND owner.organization_id = s.organization_id
+                       AND owner.project_id = s.project_id)
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_subscription_collection_attempts active_attempt
+                     WHERE active_attempt.organization_id = s.organization_id
+                       AND active_attempt.project_id = s.project_id
+                       AND active_attempt.subscription_id = s.id
+                       AND active_attempt.due_at = s.next_collection_due_at
+                       AND active_attempt.status IN ('pending', 'processing', 'confirmed'))
+              AND NOT EXISTS (
+                    SELECT 1 FROM payment_subscription_collection_attempts failed_attempt
+                     WHERE failed_attempt.organization_id = s.organization_id
+                       AND failed_attempt.project_id = s.project_id
+                       AND failed_attempt.subscription_id = s.id
+                       AND failed_attempt.due_at = s.next_collection_due_at
+                       AND failed_attempt.status = 'failed'
+                       AND failed_attempt.updated_at > ?)
+            ORDER BY s.next_collection_due_at ASC, s.id ASC
+            LIMIT ?`
+        )
+        .bind(environment, dueBefore, retryBefore, limit)
+        .all<Record<string, unknown>>();
+      return result.rows.map(mapSubscriptionRow);
+    },
+
     async listSubmittedPreparedTransactions({ environment, limit }) {
       const result = await db
         .prepare(
@@ -588,9 +629,15 @@ export function createPostgresPaymentSubscriptionsRepository(
       return updateDirectPlan(
         db,
         params,
-        `status = 'active', plan_pda = ?, program_plan_created_at = ?, activated_at = ?,
-         updated_at = ?`,
-        [params.planPda, params.programPlanCreatedAt, params.activatedAt, params.activatedAt],
+        `status = 'active', plan_pda = ?, program_plan_created_at = ?, puller_custody_wallet_id = ?,
+         activated_at = ?, updated_at = ?`,
+        [
+          params.planPda,
+          params.programPlanCreatedAt,
+          params.pullerCustodyWalletId,
+          params.activatedAt,
+          params.activatedAt,
+        ],
         "status = 'draft'"
       );
     },
@@ -708,6 +755,8 @@ export function createPostgresPaymentSubscriptionsRepository(
                   cancel_at = CASE WHEN ?::boolean THEN ? ELSE cancel_at END,
                   canceled_at = CASE WHEN ?::boolean THEN ? ELSE canceled_at END,
                   last_reconciled_at = CASE WHEN ?::boolean THEN ? ELSE last_reconciled_at END,
+                  paused_reason = CASE WHEN ?::boolean THEN ? ELSE paused_reason END,
+                  failed_collection_attempts = COALESCE(?::integer, failed_collection_attempts),
                   updated_at = ?
             WHERE id = ?
               AND organization_id = ?
@@ -736,6 +785,9 @@ export function createPostgresPaymentSubscriptionsRepository(
           input.canceledAt ?? null,
           input.lastReconciledAt !== undefined,
           input.lastReconciledAt ?? null,
+          input.pausedReason !== undefined,
+          input.pausedReason ?? null,
+          input.failedCollectionAttempts ?? null,
           input.updatedAt,
           input.subscriptionId,
           input.organizationId,

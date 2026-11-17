@@ -15,9 +15,11 @@ import * as loggerModule from "@/runtime/logger";
 import { RINGS_UNSIGNED_GRACE_MS } from "@/services/jobs/poll-rings-indexing";
 import { STUCK_PROCESSING_AFTER_MS } from "@/services/jobs/track-pending-transfers";
 import { required } from "@/test/helpers/required";
+import { signingTimedOut } from "./sign-with-wallet";
 import {
   boundSigningTime,
   custodySigningTimeoutMs,
+  isCustodySigningDeadline,
   MAX_CUSTODY_SIGNING_TIMEOUT_MS,
   warnIfCustodySigningBudgetCapped,
 } from "./signing-timeout";
@@ -25,6 +27,27 @@ import {
 const { address: SIGNER_ADDRESS } = await generateKeyPairSigner();
 
 describe("boundSigningTime", () => {
+  it("reports a bound running out, the signer's or a custody client wait's, as a signing deadline, and nothing else as one", async () => {
+    vi.useFakeTimers();
+    try {
+      const signer: TransactionPartialSigner = {
+        address: SIGNER_ADDRESS,
+        signTransactions: vi.fn(() => new Promise<never>(() => undefined)),
+      };
+      const bounded = boundSigningTime(signer, 1_000);
+      if (!isTransactionPartialSigner(bounded)) {
+        throw new Error("the bounded signer lost signTransactions");
+      }
+      const failure = bounded.signTransactions([]).catch((error: unknown) => error);
+      await vi.advanceTimersByTimeAsync(1_000);
+      expect(isCustodySigningDeadline(await failure)).toBe(true);
+      expect(isCustodySigningDeadline(signingTimedOut(1_000))).toBe(true);
+      expect(isCustodySigningDeadline(new SigningError("down", "NETWORK_ERROR"))).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("fails a signing call that outlives the bound as a retryable network error, and aborts the provider", async () => {
     vi.useFakeTimers();
     try {

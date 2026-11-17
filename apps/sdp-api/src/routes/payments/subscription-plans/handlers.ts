@@ -285,12 +285,16 @@ export const activateSubscriptionPlanRoute = async (
   c: ValidatedBodyContext<typeof activateSubscriptionPlanSchema>
 ) => {
   const plan = getAuthorized<PaymentSubscriptionPlanRow>(c);
-  const ownerWallet = resolveWallet((await resolveScope(c)).wallets, plan.owner_wallet_id);
+  const { wallets } = await resolveScope(c);
+  const ownerWallet = resolveWallet(wallets, plan.owner_wallet_id);
+  const pullerWallet =
+    plan.puller_wallet_id === null ? null : resolveWallet(wallets, plan.puller_wallet_id);
   const activated = await activateSubscriptionPlan({
     env: c.env,
     repo: getPaymentSubscriptionsRepository(c),
     plan,
     ownerWallet,
+    pullerWallet,
   });
   const response: PaymentSubscriptionPlanResponse = { subscriptionPlan: mapPlan(activated) };
   return success(c, response);

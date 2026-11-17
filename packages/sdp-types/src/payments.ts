@@ -818,7 +818,7 @@ const collectionAttemptMetadataBaseSchema = z.object({
   recurringPaymentId: z.string(),
   initiatedByKeyId: z.string().nullable(),
 });
-export const paymentSubscriptionCollectionAttemptMetadataSchema = z.discriminatedUnion("source", [
+const recurringCollectionAttemptMetadataVariants = [
   collectionAttemptMetadataBaseSchema.extend({ source: z.literal("manual") }),
   collectionAttemptMetadataBaseSchema.extend({ source: z.literal("automated") }),
   collectionAttemptMetadataBaseSchema.extend({
@@ -833,7 +833,39 @@ export const paymentSubscriptionCollectionAttemptMetadataSchema = z.discriminate
     initialSource: z.enum(["manual", "automated"]),
     transferId: z.string(),
   }),
+] as const;
+
+/** A recurring payment's collection attempt. */
+export const recurringCollectionAttemptMetadataSchema = z.discriminatedUnion(
+  "source",
+  recurringCollectionAttemptMetadataVariants
+);
+export type RecurringCollectionAttemptMetadata = z.infer<
+  typeof recurringCollectionAttemptMetadataSchema
+>;
+
+/**
+ * A direct subscription's collection attempt (PRO-2493), which no recurring payment owns. Its
+ * `source` is how it started, one the attempts table's check already allows; `direct` marks it.
+ */
+export const directCollectionAttemptMetadataSchema = z.object({
+  source: z.enum(["manual", "automated"]),
+  direct: z.literal(true),
+  initiatedByKeyId: z.string().nullable(),
+});
+
+/** Any row of `payment_subscription_collection_attempts`. */
+export const paymentSubscriptionCollectionAttemptMetadataSchema = z.union([
+  directCollectionAttemptMetadataSchema,
+  recurringCollectionAttemptMetadataSchema,
 ]);
+
+/** Whether an attempt belongs to a recurring payment rather than a direct subscription. */
+export function isRecurringCollectionAttemptMetadata(
+  metadata: PaymentSubscriptionCollectionAttemptMetadata
+): metadata is RecurringCollectionAttemptMetadata {
+  return !("direct" in metadata);
+}
 export type PaymentSubscriptionCollectionAttemptMetadata = z.infer<
   typeof paymentSubscriptionCollectionAttemptMetadataSchema
 >;
@@ -1688,10 +1720,12 @@ export interface PaymentSubscriptionCollectionAttemptResponse {
   collectionAttempt: PaymentSubscriptionCollectionAttempt;
 }
 
-export interface PreparePaymentSubscriptionCollectionResponse {
+/** A direct subscription's collect (PRO-2493): what happened, and the attempt it wrote. */
+export interface PaymentSubscriptionCollectionResponse {
   subscription: PaymentSubscription;
-  preparedTransaction: PreparedPaymentSubscriptionTransaction;
-  collectionAttempt?: PaymentSubscriptionCollectionAttempt;
+  /** Null when nothing was attempted: the period was already collected, or the subscription ended. */
+  collectionAttempt: PaymentSubscriptionCollectionAttempt | null;
+  outcome: "collected" | "already_collected" | "skipped" | "ended" | "failed";
 }
 
 export interface ListPaymentSubscriptionCollectionAttemptsResponse {

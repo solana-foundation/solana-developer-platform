@@ -7,7 +7,7 @@
       "Wallets": 9,
       "Integrations": 1,
       "Issuance": 37,
-      "Payments": 43,
+      "Payments": 44,
       "Compliance": 1,
       "Counterparties": 12,
       "Asset Profiles": 7,
@@ -15,7 +15,7 @@
     },
     "modules": {
       "wallets": 9,
-      "payments": 43,
+      "payments": 44,
       "counterparties": 12,
       "issuance": 37
     }
@@ -2434,9 +2434,9 @@
               "signature": "example",
               "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
               "metadata": {
-                "recurringPaymentId": "recurringpayment_example",
-                "initiatedByKeyId": "initiatedbykey_example",
-                "source": "manual"
+                "source": "manual",
+                "direct": true,
+                "initiatedByKeyId": "initiatedbykey_example"
               },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -2670,9 +2670,9 @@
                 "signature": "example",
                 "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
                 "metadata": {
-                  "recurringPaymentId": "recurringpayment_example",
-                  "initiatedByKeyId": "initiatedbykey_example",
-                  "source": "manual"
+                  "source": "manual",
+                  "direct": true,
+                  "initiatedByKeyId": "initiatedbykey_example"
                 },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -3523,11 +3523,11 @@
         "shadowedBy": []
       },
       {
-        "id": "build-payment-subscription-collection-unsigned-transaction",
-        "operationId": "buildPaymentSubscriptionCollectionUnsignedTransaction",
-        "title": "Build unsigned subscription collection transaction",
+        "id": "collect-payment-subscription",
+        "operationId": "collectPaymentSubscription",
+        "title": "Collect subscription",
         "method": "POST",
-        "path": "/v1/payments/subscriptions/{subscriptionId}/collect/build-unsigned-transaction",
+        "path": "/v1/payments/subscriptions/{subscriptionId}/collect",
         "pathFields": [
           {
             "key": "subscriptionId",
@@ -3544,8 +3544,8 @@
             "description": "Generated from this operation's public OpenAPI request schema.",
             "kind": "textarea",
             "valueType": "json",
-            "defaultValue": "{\n  \"receiverTokenAccount\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\"\n}",
-            "required": true
+            "defaultValue": "{}",
+            "required": false
           }
         ],
         "expectedResponse": {
@@ -3570,12 +3570,6 @@
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
             },
-            "preparedTransaction": {
-              "serialized": "AQID",
-              "blockhash": "blockhash_example",
-              "lastValidBlockHeight": "123456",
-              "requiredSigners": ["So11111111111111111111111111111111111111112"]
-            },
             "collectionAttempt": {
               "id": "psca_example",
               "organizationId": "org_example",
@@ -3590,10 +3584,69 @@
               "signature": "example",
               "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
               "metadata": {
-                "recurringPaymentId": "recurringpayment_example",
-                "initiatedByKeyId": "initiatedbykey_example",
-                "source": "manual"
+                "source": "manual",
+                "direct": true,
+                "initiatedByKeyId": "initiatedbykey_example"
               },
+              "createdAt": "2025-01-01T00:00:00.000Z",
+              "updatedAt": "2025-01-01T00:00:00.000Z"
+            },
+            "outcome": "collected"
+          },
+          "meta": {
+            "requestId": "req_example",
+            "timestamp": "2025-01-01T00:00:00.000Z"
+          }
+        },
+        "takesIdempotencyKey": true,
+        "releaseModule": "subscriptions",
+        "shadowedBy": []
+      },
+      {
+        "id": "unpause-payment-subscription",
+        "operationId": "unpausePaymentSubscription",
+        "title": "Unpause subscription",
+        "method": "POST",
+        "path": "/v1/payments/subscriptions/{subscriptionId}/unpause",
+        "pathFields": [
+          {
+            "key": "subscriptionId",
+            "label": "{subscriptionId}",
+            "description": "SDP subscription record ID.",
+            "defaultValue": "psub_example",
+            "required": true
+          }
+        ],
+        "bodyFields": [
+          {
+            "key": "$body",
+            "label": "JSON request body",
+            "description": "Generated from this operation's public OpenAPI request schema.",
+            "kind": "textarea",
+            "valueType": "json",
+            "defaultValue": "{}",
+            "required": false
+          }
+        ],
+        "expectedResponse": {
+          "data": {
+            "subscription": {
+              "id": "psub_example",
+              "organizationId": "org_example",
+              "projectId": "prj_example",
+              "planId": "plan_example",
+              "counterpartyId": "counterparty_example",
+              "subscriberAddress": "So11111111111111111111111111111111111111112",
+              "subscriberTokenAccount": "So11111111111111111111111111111111111111112",
+              "subscriptionPda": "So11111111111111111111111111111111111111112",
+              "subscriptionAuthorityAddress": "So11111111111111111111111111111111111111112",
+              "authorizationSignature": "example",
+              "status": "active",
+              "currentPeriodStartAt": "2025-01-01T00:00:00.000Z",
+              "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
+              "cancelAt": "2025-01-01T00:00:00.000Z",
+              "canceledAt": "2025-01-01T00:00:00.000Z",
+              "createdBy": "example",
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
             }
@@ -3603,7 +3656,7 @@
             "timestamp": "2025-01-01T00:00:00.000Z"
           }
         },
-        "takesIdempotencyKey": false,
+        "takesIdempotencyKey": true,
         "releaseModule": "subscriptions",
         "shadowedBy": []
       },
@@ -3732,9 +3785,9 @@
                 "signature": "example",
                 "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
                 "metadata": {
-                  "recurringPaymentId": "recurringpayment_example",
-                  "initiatedByKeyId": "initiatedbykey_example",
-                  "source": "manual"
+                  "source": "manual",
+                  "direct": true,
+                  "initiatedByKeyId": "initiatedbykey_example"
                 },
                 "createdAt": "2025-01-01T00:00:00.000Z",
                 "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -9795,9 +9848,9 @@
               "signature": "example",
               "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
               "metadata": {
-                "recurringPaymentId": "recurringpayment_example",
-                "initiatedByKeyId": "initiatedbykey_example",
-                "source": "manual"
+                "source": "manual",
+                "direct": true,
+                "initiatedByKeyId": "initiatedbykey_example"
               },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -10787,9 +10840,9 @@
               "signature": "example",
               "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
               "metadata": {
-                "recurringPaymentId": "recurringpayment_example",
-                "initiatedByKeyId": "initiatedbykey_example",
-                "source": "manual"
+                "source": "manual",
+                "direct": true,
+                "initiatedByKeyId": "initiatedbykey_example"
               },
               "createdAt": "2025-01-01T00:00:00.000Z",
               "updatedAt": "2025-01-01T00:00:00.000Z"

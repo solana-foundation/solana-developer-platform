@@ -1502,7 +1502,36 @@
           }
         },
         {
-          "name": "Build unsigned subscription collection transaction",
+          "name": "Collect subscription",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json",
+                "type": "text"
+              },
+              {
+                "key": "Idempotency-Key",
+                "value": "{{idempotencyKey.collectPaymentSubscription}}",
+                "type": "text"
+              }
+            ],
+            "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/collect",
+            "description": "Collects the subscription's due period now, the same pull SDP's collection job makes on schedule: the plan's collector wallet signs, SDP sponsors the fee, and the program pulls at most the plan amount into the plan's destination. Only a due `active` or `canceling` subscription can be collected; a `canceling` one until its cancel takes effect. A period that went uncollected is gone, not owed. Requires an Idempotency-Key: a retry is answered from the attempt it wrote and never pulls a second period. A subscription a recurring payment owns, or one paid from an SDP wallet, answers 409.",
+            "body": {
+              "mode": "raw",
+              "raw": "{}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          }
+        },
+        {
+          "name": "Unpause subscription",
           "request": {
             "method": "POST",
             "header": [
@@ -1512,11 +1541,11 @@
                 "type": "text"
               }
             ],
-            "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/collect/build-unsigned-transaction",
-            "description": "Prepares the collector-signed Solana subscriptions transfer transaction for an active subscription. The transaction must still be signed and submitted by the collector/fee-payer flow. A subscription that belongs to a recurring payment, or whose subscriber is one of the organization's SDP wallets, answers 409: SDP collects from an SDP wallet only through a recurring payment.",
+            "url": "{{baseUrl}}/v1/payments/subscriptions/{{subscriptionId}}/unpause",
+            "description": "Resumes collections on a subscription SDP paused, after five failed collections of one period or a custody policy refusal. The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.",
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"receiverTokenAccount\": \"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU\"\n}",
+              "raw": "{}",
               "options": {
                 "raw": {
                   "language": "json"

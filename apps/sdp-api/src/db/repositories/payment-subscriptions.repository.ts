@@ -29,6 +29,8 @@ export interface PaymentSubscriptionPlanRow {
   activation_signature: string | null;
   activation_last_valid_block_height: string | null;
   activated_at: string | null;
+  /** The custody wallet that collects, fixed when the plan is activated. */
+  puller_custody_wallet_id: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -238,6 +240,9 @@ export interface UpdatePaymentSubscriptionInput {
   canceledAt?: string | null;
   /** When SDP last read the delegation from chain (direct subscriptions). */
   lastReconciledAt?: string | null;
+  /** Direct subscriptions: why SDP paused it, and the current period's failed collections. */
+  pausedReason?: PaymentSubscriptionPauseReason | null;
+  failedCollectionAttempts?: number;
   updatedAt: string;
 }
 
@@ -369,12 +374,28 @@ export interface PaymentSubscriptionsRepository {
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /** `draft` to `active`, once the plan account was read back from chain. */
   markPlanActive(
-    params: DirectPlanKey & { planPda: string; programPlanCreatedAt: string; activatedAt: string }
+    params: DirectPlanKey & {
+      planPda: string;
+      programPlanCreatedAt: string;
+      pullerCustodyWalletId: string;
+      activatedAt: string;
+    }
   ): Promise<PaymentSubscriptionPlanRow | null>;
   /**
    * Transactions SDP built for a direct subscription's subscriber to sign (migration 0254). Each
    * write is a compare-and-swap on the row's status and returns null when it matched nothing.
    */
+  /**
+   * Direct subscriptions in an environment due a collection: `active` or `canceling`, due by
+   * `dueBefore`, with an active plan, no collection in flight for the due period and no failed one
+   * since `retryBefore`. None a recurring payment owns.
+   */
+  listDueDirectSubscriptions(params: {
+    environment: string;
+    dueBefore: string;
+    retryBefore: string;
+    limit: number;
+  }): Promise<PaymentSubscriptionRow[]>;
   /** Submitted builds in an environment, oldest first, for the reconciler. */
   listSubmittedPreparedTransactions(params: {
     environment: string;

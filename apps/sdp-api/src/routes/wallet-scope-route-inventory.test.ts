@@ -148,8 +148,14 @@ const WALLET_SCOPE_ROUTES = {
   "POST /v1/payments/subscriptions/:subscriptionId/cancel": {
     exempt: "marks the subscription canceled, which signs nothing",
   },
-  "POST /v1/payments/subscriptions/:subscriptionId/collect/build-unsigned-transaction": {
-    exempt: "returns an unsigned transaction and signs nothing",
+  "POST /v1/payments/subscriptions/:subscriptionId/collect": {
+    refusedEarly: {
+      file: "routes/payments.subscriptions.test.ts",
+      test: "refuses collect by a selected-wallet key outside the plan's collector wallet, writing nothing",
+    },
+  },
+  "POST /v1/payments/subscriptions/:subscriptionId/unpause": {
+    exempt: "makes a paused subscription due again, which signs nothing",
   },
 
   // Recurring payments

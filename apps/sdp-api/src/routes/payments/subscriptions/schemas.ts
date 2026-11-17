@@ -43,8 +43,7 @@ export const listSubscriptionsQuerySchema = z.object({
   pageSize: z.coerce.number().int().min(1).max(100).default(20),
 });
 
-export const prepareSubscriptionCollectionSchema = z
-  .object({
-    receiverTokenAccount: solanaAddressSchema("receiverTokenAccount"),
-  })
-  .strict();
+/**
+ * Manual collect takes no fields: the plan fixes the amount, the collector and the destination.
+ */
+export const collectSubscriptionSchema = z.object({}).strict();

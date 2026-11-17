@@ -1,3 +1,5 @@
+import { isSubscriptionsEnabled } from "@/lib/feature-flags";
+import { collectDueDirectSubscriptions } from "@/services/jobs/collect-direct-subscriptions";
 import { reconcileSubscriptions } from "@/services/jobs/reconcile-subscriptions";
 import type { Env } from "@/types/env";
 import { alwaysEnabled, defineCron } from "./define-cron";
@@ -18,4 +20,22 @@ export const subscriptionsReconcileCron = defineCron({
   effect: "finishes",
   enabled: alwaysEnabled,
   run: reconcileNow,
+});
+
+async function collectNow(env: Env): Promise<void> {
+  await collectDueDirectSubscriptions(env, new Date());
+}
+
+/**
+ * Direct subscription collection (PRO-2493): signs new pulls, each admitted through
+ * `assertMoneyStartAdmitted` as the subscription's mandate. It starts money, so it runs only where
+ * the release channel offers the module.
+ */
+export const subscriptionsCollectCron = defineCron({
+  name: "collect-subscriptions",
+  schedule: "*/5 * * * *",
+  scope: "cluster",
+  effect: "starts",
+  enabled: isSubscriptionsEnabled,
+  run: collectNow,
 });

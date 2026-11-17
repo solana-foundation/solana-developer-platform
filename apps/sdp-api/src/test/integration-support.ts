@@ -42,6 +42,10 @@ import {
 import { createMosaicService } from "@/services/issuance/mosaic";
 import { reconcileEarnVaultMovements } from "@/services/jobs/reconcile-earn-vault-movements";
 import {
+  type CollectDueDirectSubscriptionsResult,
+  collectDueDirectSubscriptions,
+} from "@/services/jobs/collect-direct-subscriptions";
+import {
   type ReconcileSubscriptionsResult,
   reconcileSubscriptions,
 } from "@/services/jobs/reconcile-subscriptions";
@@ -114,6 +118,14 @@ export const apiTestSupport = {
         await reconcileOperations(env);
       })
     ),
+  /** One run of the collect-subscriptions cron, as the worker runs it, per cluster. */
+  collectDueDirectSubscriptions: async (env: Env, now: Date) => {
+    const results: CollectDueDirectSubscriptionsResult[] = [];
+    await runInEachClusterScope(async () => {
+      results.push(await collectDueDirectSubscriptions(env, now));
+    });
+    return results;
+  },
   /** One run of the reconcile-subscriptions cron, as the worker runs it, per cluster. */
   reconcileSubscriptions: async (env: Env) => {
     const results: ReconcileSubscriptionsResult[] = [];

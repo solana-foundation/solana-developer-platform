@@ -38,15 +38,18 @@ const ACTIVATION_IN_FLIGHT =
  * @param input.ownerWallet - The plan's owner wallet, resolved from the caller's wallet scope.
  * @returns The plan, `active`.
  * @throws AppError `CONFLICT` when the plan is archived, a recurring payment uses it, or its
- *   saved send has not settled yet; `BAD_REQUEST` when it has no destination.
+ *   saved send has not settled yet; `BAD_REQUEST` when it has no destination, no puller, or a
+ *   puller that is its owner wallet.
  */
 export async function activateSubscriptionPlan(input: {
   env: Env;
   repo: PaymentSubscriptionsRepository;
   plan: PaymentSubscriptionPlanRow;
   ownerWallet: CustodyWallet;
+  /** The plan's puller wallet; null when the plan names none, which activation refuses. */
+  pullerWallet: CustodyWallet | null;
 }): Promise<PaymentSubscriptionPlanRow> {
-  const { env, repo, ownerWallet } = input;
+  const { env, repo, ownerWallet, pullerWallet } = input;
   let plan = input.plan;
   if (plan.status === "active") {
     return plan;
@@ -65,12 +68,23 @@ export async function activateSubscriptionPlan(input: {
   if (plan.destination_address === null) {
     throw badRequest("Set the plan's destination before activating it");
   }
+  // The owner can change the plan's pullers, so its custody approval stays with people; the puller
+  // only pulls, so its custody can sign on a standing rule. One wallet cannot be both.
+  if (pullerWallet === null || plan.puller_address === null) {
+    throw badRequest("Set a puller wallet before activating the plan");
+  }
+  if (plan.puller_address === plan.owner_address || pullerWallet.id === ownerWallet.id) {
+    throw badRequest("The plan's puller wallet must be a different wallet from its owner");
+  }
   const { owner, planId, planPda } = await derivePlanAddresses(plan);
   if (ownerWallet.publicKey !== owner) {
     throw conflict("The plan's owner wallet no longer matches its owner address");
   }
   const destination = assertValidAddress(plan.destination_address, "destinationAddress");
-  const puller = assertValidAddress(plan.puller_address ?? plan.owner_address, "pullerAddress");
+  const puller = assertValidAddress(plan.puller_address, "pullerAddress");
+  if (pullerWallet.publicKey !== puller) {
+    throw conflict("The plan's collector wallet no longer matches its address");
+  }
   const runtime = await resolvePlanRuntime(plan);
   const rpc = createClusterRpc();
 
@@ -167,6 +181,7 @@ export async function activateSubscriptionPlan(input: {
     ...key,
     planPda,
     programPlanCreatedAt: onChain.data.data.terms.createdAt.toString(),
+    pullerCustodyWalletId: pullerWallet.id,
     activatedAt: new Date().toISOString(),
   });
   if (activated === null) {

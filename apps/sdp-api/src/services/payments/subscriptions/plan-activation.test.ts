@@ -10,6 +10,7 @@ import { env } from "@/test/helpers/env";
 
 const OWNER = address("8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ");
 const DESTINATION = address("9wVmMF2GpxZMsJLxCv2xXWjDWVv8HtqTmKqnZxNKkYTz");
+const PULLER = address("7EYnhQoR9YM3N7UoaKRoA44Uy8JeaZV3qyouov87awMs");
 const MINT = address("4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU");
 const PLAN_PDA = address("7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU");
 const TOKEN_PROGRAM = address("TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA");
@@ -81,7 +82,7 @@ function onChainPlan(overrides: Record<string, unknown> = {}): Record<string, un
       terms: { amount: 25_000_000n, periodHours: 720n, createdAt: 1_770_000_000n },
       endTs: 0n,
       destinations: pad(DESTINATION),
-      pullers: pad(OWNER),
+      pullers: pad(PULLER),
       metadataUri: "",
     },
     ...overrides,
@@ -103,8 +104,8 @@ function draftPlan(
     program_plan_id: "1",
     plan_pda: null,
     destination_address: DESTINATION,
-    puller_wallet_id: null,
-    puller_address: null,
+    puller_wallet_id: "wal_puller",
+    puller_address: PULLER,
     metadata_uri: null,
     status: "draft",
     destination_counterparty_account_id: null,
@@ -113,6 +114,7 @@ function draftPlan(
     activation_signature: null,
     activation_last_valid_block_height: null,
     activated_at: null,
+    puller_custody_wallet_id: null,
     created_by: null,
     created_at: "2026-11-17T00:00:00.000Z",
     updated_at: "2026-11-17T00:00:00.000Z",
@@ -167,6 +169,12 @@ const ownerWallet = {
   publicKey: OWNER,
 } as unknown as CustodyWallet;
 
+const pullerWallet = {
+  id: "cwlt_puller",
+  walletId: "wal_puller",
+  publicKey: PULLER,
+} as unknown as CustodyWallet;
+
 describe("activateSubscriptionPlan", () => {
   beforeEach(() => {
     chain.plan = null;
@@ -177,7 +185,13 @@ describe("activateSubscriptionPlan", () => {
 
   it("sends createPlan once, saving the send first, and activates on a matching read", async () => {
     const { repo, current } = repoFor(draftPlan());
-    const activated = await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    const activated = await activateSubscriptionPlan({
+      env,
+      repo,
+      plan: current(),
+      ownerWallet,
+      pullerWallet,
+    });
     expect(chain.sends).toEqual(["sig_1"]);
     expect(activated).toMatchObject({
       status: "active",
@@ -189,14 +203,26 @@ describe("activateSubscriptionPlan", () => {
 
   it("answers an active plan as it is, sending nothing", async () => {
     const { repo, current } = repoFor(draftPlan({ status: "active" }));
-    await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    await activateSubscriptionPlan({
+      env,
+      repo,
+      plan: current(),
+      ownerWallet,
+      pullerWallet,
+    });
     expect(chain.sends).toEqual([]);
   });
 
   it("refuses an archived plan, a plan with no destination, and a recurring payment's plan", async () => {
     const archived = repoFor(draftPlan({ status: "archived" }));
     await expect(
-      activateSubscriptionPlan({ env, repo: archived.repo, plan: archived.current(), ownerWallet })
+      activateSubscriptionPlan({
+        env,
+        repo: archived.repo,
+        plan: archived.current(),
+        ownerWallet,
+        pullerWallet,
+      })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     const noDestination = repoFor(draftPlan({ destination_address: null }));
     await expect(
@@ -205,6 +231,7 @@ describe("activateSubscriptionPlan", () => {
         repo: noDestination.repo,
         plan: noDestination.current(),
         ownerWallet,
+        pullerWallet,
       })
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     const recurring = repoFor(draftPlan(), true);
@@ -214,8 +241,23 @@ describe("activateSubscriptionPlan", () => {
         repo: recurring.repo,
         plan: recurring.current(),
         ownerWallet,
+        pullerWallet,
       })
     ).rejects.toMatchObject({ code: "CONFLICT" });
+    expect(chain.sends).toEqual([]);
+  });
+
+  it("refuses a plan with no puller, or with its owner as puller, before signing", async () => {
+    for (const [plan, puller] of [
+      [draftPlan({ puller_wallet_id: null, puller_address: null }), null],
+      [draftPlan({ puller_wallet_id: "wal_owner", puller_address: OWNER }), ownerWallet],
+    ] as const) {
+      const { repo, current } = repoFor(plan);
+      await expect(
+        activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet, pullerWallet: puller })
+      ).rejects.toMatchObject({ code: "BAD_REQUEST" });
+      expect(current().status).toBe("draft");
+    }
     expect(chain.sends).toEqual([]);
   });
 
@@ -224,7 +266,13 @@ describe("activateSubscriptionPlan", () => {
     const { repo, current } = repoFor(
       draftPlan({ activation_signature: "sig_lost", activation_last_valid_block_height: "150" })
     );
-    const activated = await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    const activated = await activateSubscriptionPlan({
+      env,
+      repo,
+      plan: current(),
+      ownerWallet,
+      pullerWallet,
+    });
     expect(chain.sends).toEqual([]);
     expect(activated.status).toBe("active");
   });
@@ -234,12 +282,24 @@ describe("activateSubscriptionPlan", () => {
       draftPlan({ activation_signature: "sig_lost", activation_last_valid_block_height: "150" })
     );
     await expect(
-      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
+      activateSubscriptionPlan({
+        env,
+        repo,
+        plan: current(),
+        ownerWallet,
+        pullerWallet,
+      })
     ).rejects.toMatchObject({ code: "CONFLICT" });
     expect(chain.sends).toEqual([]);
 
     chain.blockHeight = 151n;
-    const activated = await activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet });
+    const activated = await activateSubscriptionPlan({
+      env,
+      repo,
+      plan: current(),
+      ownerWallet,
+      pullerWallet,
+    });
     expect(chain.sends).toEqual(["sig_1"]);
     expect(activated).toMatchObject({ status: "active", activation_signature: "sig_1" });
   });
@@ -261,7 +321,7 @@ describe("activateSubscriptionPlan", () => {
       {
         data: {
           ...(onChainPlan().data as object),
-          pullers: [OWNER, DESTINATION, ZERO_ADDRESS, ZERO_ADDRESS],
+          pullers: [PULLER, DESTINATION, ZERO_ADDRESS, ZERO_ADDRESS],
         },
       },
     ],
@@ -278,7 +338,13 @@ describe("activateSubscriptionPlan", () => {
     chain.plan = onChainPlan(overrides);
     const { repo, current } = repoFor(draftPlan());
     await expect(
-      activateSubscriptionPlan({ env, repo, plan: current(), ownerWallet })
+      activateSubscriptionPlan({
+        env,
+        repo,
+        plan: current(),
+        ownerWallet,
+        pullerWallet,
+      })
     ).rejects.toMatchObject({ code: "CONFLICT", details: { field } });
     expect(current().status).toBe("draft");
   });

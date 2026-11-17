@@ -8,6 +8,7 @@ import {
   movementActions,
   movementAllowsWalletPurpose,
   PAYMENT_REQUEST_MOVEMENT_STATUSES,
+  SUBSCRIPTION_MANDATE_MOVEMENT_STATUSES,
 } from "@sdp/types/movements";
 import {
   memberStatusMayMoveMoney,
@@ -125,6 +126,15 @@ export type MoneyPrincipalFacts =
   | {
       kind: "mandate";
       mandate: { status: string; sourceCustodyWalletId: string | null } | null;
+    }
+  | {
+      kind: "subscription_mandate";
+      subscription: {
+        status: string;
+        planStatus: string | null;
+        pullerCustodyWalletId: string | null;
+        recurringOwned: boolean;
+      } | null;
     }
   | { kind: "payment_request"; request: { status: string; expiresAt: string | null } | null };
 
@@ -419,6 +429,7 @@ function decideRequiredAction(
     case "none":
       return refuse("principal_missing");
     case "mandate":
+    case "subscription_mandate":
     case "payment_request":
       return refuseActionNotHeld(required);
     default: {
@@ -467,6 +478,27 @@ export function decidePrincipal(
       const otherWallet =
         subject.custodyWalletId !== null &&
         subject.custodyWalletId !== mandate.sourceCustodyWalletId;
+      return otherWallet ? refuse("wallet_out_of_scope") : ADMITTED;
+    }
+    case "subscription_mandate": {
+      const subscription = principal.subscription;
+      if (
+        !subscription ||
+        // A recurring payment's subscription signs only as that recurring payment.
+        subscription.recurringOwned ||
+        subscription.planStatus !== "active" ||
+        !mayActInStatus(
+          SUBSCRIPTION_MANDATE_MOVEMENT_STATUSES,
+          movement,
+          actions,
+          subscription.status
+        )
+      ) {
+        return refuse("principal_not_live");
+      }
+      const otherWallet =
+        subject.custodyWalletId !== null &&
+        subject.custodyWalletId !== subscription.pullerCustodyWalletId;
       return otherWallet ? refuse("wallet_out_of_scope") : ADMITTED;
     }
     case "payment_request": {
@@ -677,6 +709,10 @@ interface MoneyAdmissionRow {
   member_in_project: boolean;
   mandate_status: string | null;
   mandate_wallet_id: string | null;
+  subscription_status: string | null;
+  subscription_plan_status: string | null;
+  subscription_wallet_id: string | null;
+  subscription_recurring_owned: boolean | null;
   request_status: string | null;
   request_expires_at: string | null;
 }
@@ -692,6 +728,8 @@ function principalIdOf(principal: MoneyPrincipal | null, kind: MoneyPrincipalKin
       return principal.userId;
     case "mandate":
       return principal.recurringPaymentId;
+    case "subscription_mandate":
+      return principal.subscriptionId;
     case "payment_request":
       return principal.paymentRequestId;
     default: {
@@ -743,6 +781,19 @@ function principalFacts(
           row.mandate_status === null
             ? null
             : { status: row.mandate_status, sourceCustodyWalletId: row.mandate_wallet_id },
+      };
+    case "subscription_mandate":
+      return {
+        kind: "subscription_mandate",
+        subscription:
+          row.subscription_status === null
+            ? null
+            : {
+                status: row.subscription_status,
+                planStatus: row.subscription_plan_status,
+                pullerCustodyWalletId: row.subscription_wallet_id,
+                recurringOwned: row.subscription_recurring_owned === true,
+              },
       };
     case "payment_request":
       return {
@@ -823,6 +874,16 @@ async function readMoneyAdmissionFactsWith(
               om.status AS member_status, om.role AS member_role,
               pm.id IS NOT NULL AS member_in_project,
               rp.status AS mandate_status, rp.source_custody_wallet_id AS mandate_wallet_id,
+              ss.status AS subscription_status, sp.status AS subscription_plan_status,
+              sp.puller_custody_wallet_id AS subscription_wallet_id,
+              CASE WHEN ss.id IS NULL THEN NULL
+                   ELSE EXISTS (
+                     SELECT 1 FROM payment_recurring_payments owner
+                      WHERE owner.subscription_id = ss.id
+                        AND owner.organization_id = ss.organization_id
+                        AND owner.project_id = ss.project_id
+                   )
+              END AS subscription_recurring_owned,
               pr.status AS request_status, pr.expires_at AS request_expires_at
          FROM projects p
          JOIN organizations o ON o.id = p.organization_id
@@ -834,6 +895,11 @@ async function readMoneyAdmissionFactsWith(
            ON pm.user_id = om.user_id AND pm.project_id = p.id
          LEFT JOIN payment_recurring_payments rp
            ON rp.id = ?::text AND rp.organization_id = p.organization_id AND rp.project_id = p.id
+         LEFT JOIN payment_subscriptions ss
+           ON ss.id = ?::text AND ss.organization_id = p.organization_id AND ss.project_id = p.id
+         LEFT JOIN payment_subscription_plans sp
+           ON sp.id = ss.plan_id AND sp.organization_id = ss.organization_id
+          AND sp.project_id = ss.project_id
          LEFT JOIN payment_requests pr
            ON pr.id = ?::text AND pr.organization_id = p.organization_id AND pr.project_id = p.id
         WHERE p.id = ? AND p.organization_id = ?`
@@ -844,6 +910,7 @@ async function readMoneyAdmissionFactsWith(
       principalIdOf(principal, "api_key"),
       principalIdOf(principal, "member"),
       principalIdOf(principal, "mandate"),
+      principalIdOf(principal, "subscription_mandate"),
       principalIdOf(principal, "payment_request"),
       scope.projectId,
       scope.organizationId

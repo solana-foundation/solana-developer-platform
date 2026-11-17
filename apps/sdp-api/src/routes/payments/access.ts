@@ -2,6 +2,7 @@ import type { PaymentRequestRow } from "@/db/repositories/payment-requests.repos
 import { createPaymentRequestsRepository } from "@/db/repositories/repository-factory";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { notFound, walletNotFound } from "@/lib/errors";
+import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { AuthorizeInput } from "@/middleware/authorize";
 import { paymentRequestParamsSchema } from "@/routes/payments/payment-requests/schemas";
@@ -139,6 +140,23 @@ export async function authorizeExistingSubscription(c: AppContext, input: Author
   });
   if (!subscription) {
     throw notFound("Subscription");
+  }
+  return subscription;
+}
+
+/**
+ * Collect: the subscription in the caller's project, and its plan's collector wallet in the
+ * caller's wallet scope, refused before the Idempotency-Key is claimed or an attempt is written.
+ */
+export async function authorizeSubscriptionCollect(c: AppContext, input: AuthorizeInput) {
+  const subscription = await authorizeExistingSubscription(c, input);
+  const plan = await getPaymentSubscriptionsRepository(c).getPlanById({
+    planId: subscription.plan_id,
+    organizationId: subscription.organization_id,
+    projectId: subscription.project_id,
+  });
+  if (plan?.puller_custody_wallet_id) {
+    assertCallerWalletInScope(getAuth(c), plan.puller_custody_wallet_id);
   }
   return subscription;
 }

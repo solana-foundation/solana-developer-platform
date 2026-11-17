@@ -319,6 +319,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         ...key("psp_direct_active"),
         planPda: "PlanPda1111111111111111111111111111111111",
         programPlanCreatedAt: "1770000000",
+        pullerCustodyWalletId: "cwlt_test",
         activatedAt,
       })
     );
@@ -328,6 +329,7 @@ describe("PaymentSubscriptionsRepository direct plans (postgres)", () => {
         ...key("psp_direct_active"),
         planPda: "PlanPda1111111111111111111111111111111111",
         programPlanCreatedAt: "1770000000",
+        pullerCustodyWalletId: "cwlt_test",
         activatedAt,
       })
     ).toBeNull();

@@ -119,6 +119,24 @@ describe("SubscriptionAuthorityRevocationsRepository (postgres)", () => {
     ]);
   });
 
+  it("never offers a direct subscriber's authority: it is the subscriber's, not a custody wallet's", async () => {
+    // A direct subscription (PRO-2493): an external wallet subscribed, so SDP cannot sign its
+    // authority's revoke, and the authority may serve the subscriber's other plans.
+    const { subscriptionId } = await seedAuthoritySubscription(tenant, {
+      authority: AUTHORITY,
+      tokenMint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address,
+      status: "canceled",
+      changedAt: LONG_AGO,
+      recurring: null,
+    });
+    await getDb(env).execute(
+      "UPDATE payment_subscriptions SET subscriber_address = ? WHERE id = ?",
+      ["External1111111111111111111111111111111111", subscriptionId]
+    );
+
+    expect(await list()).toEqual([]);
+  });
+
   it("offers an authority an update left behind when it moved the schedule's wallet or token", async () => {
     // The recurring payment now names another authority; only its old subscription names this one.
     await seedAuthoritySubscription(tenant, {

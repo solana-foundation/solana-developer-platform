@@ -262,6 +262,8 @@ export const CAPABILITIES = [
       `${API}/middleware/clerk-auth.ts`,
       // The recurring-payment job, as the mandate it collects (APE-343).
       `${API}/services/jobs/collect-recurring-payments.ts`,
+      // The direct-subscription job, as the subscription it collects (PRO-2493).
+      `${API}/services/jobs/collect-direct-subscriptions.ts`,
       // A `/pay` link, as the payment request its token names.
       `${API}/routes/pay/context.ts`,
       // Exact leased operation action, restored only by its guarded recovery worker.

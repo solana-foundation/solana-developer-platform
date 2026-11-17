@@ -15813,7 +15813,8 @@ Source: https://platform.solana.com/docs/reference/api/payments
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/cancel/build-unsigned-transaction` | [Build unsigned subscription cancel transaction](/docs/reference/api/payments/build-payment-subscription-cancel-unsigned-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/resume/build-unsigned-transaction` | [Build unsigned subscription resume transaction](/docs/reference/api/payments/build-payment-subscription-resume-unsigned-transaction.md) |
 | `POST` | `/v1/payments/subscriptions/{subscriptionId}/cancel` | [Cancel subscription](/docs/reference/api/payments/cancel-payment-subscription.md) |
-| `POST` | `/v1/payments/subscriptions/{subscriptionId}/collect/build-unsigned-transaction` | [Build unsigned subscription collection transaction](/docs/reference/api/payments/build-payment-subscription-collection-unsigned-transaction.md) |
+| `POST` | `/v1/payments/subscriptions/{subscriptionId}/collect` | [Collect subscription](/docs/reference/api/payments/collect-payment-subscription.md) |
+| `POST` | `/v1/payments/subscriptions/{subscriptionId}/unpause` | [Unpause subscription](/docs/reference/api/payments/unpause-payment-subscription.md) |
 | `GET` | `/v1/payments/subscriptions/{subscriptionId}` | [Get subscription](/docs/reference/api/payments/get-payment-subscription.md) |
 | `GET` | `/v1/payments/subscriptions/{subscriptionId}/collection-attempts` | [List subscription collection attempts](/docs/reference/api/payments/list-payment-subscription-collection-attempts.md) |
 
@@ -22843,7 +22844,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
     - **`collectionAttempt`** · `object` · required
 
-      Recurring payment collection attempt record.
+      A collection attempt, for a recurring payment's subscription or a direct subscription (`metadata.direct` is `true`).
 
       - **`id`** · `string` · required · example `psca_example`
 
@@ -22897,9 +22898,17 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Provider/job metadata for the attempt.
 
-        One of:
+        Any of:
 
-        - **source: "manual"**
+        - **object**
+
+          - **`source`** · `string` · required · one of `manual`, `automated`
+
+          - **`direct`** · `boolean` · required · always `true`
+
+          - **`initiatedByKeyId`** · `string | null` · required
+
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -22907,7 +22916,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           - **`source`** · `string` · required · always `manual`
 
-        - **source: "automated"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -22915,7 +22924,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           - **`source`** · `string` · required · always `automated`
 
-        - **source: "retry"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -22931,7 +22940,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           - **`retryAfterAt`** · `string` · required
 
-        - **source: "linked_transfer"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -23369,9 +23378,9 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp
       "signature": "example",
       "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
       "metadata": {
-        "recurringPaymentId": "recurringpayment_example",
-        "initiatedByKeyId": "initiatedbykey_example",
-        "source": "manual"
+        "source": "manual",
+        "direct": true,
+        "initiatedByKeyId": "initiatedbykey_example"
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -23913,9 +23922,17 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
         Provider/job metadata for the attempt.
 
-        One of:
+        Any of:
 
-        - **source: "manual"**
+        - **object**
+
+          - **`source`** · `string` · required · one of `manual`, `automated`
+
+          - **`direct`** · `boolean` · required · always `true`
+
+          - **`initiatedByKeyId`** · `string | null` · required
+
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -23923,7 +23940,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           - **`source`** · `string` · required · always `manual`
 
-        - **source: "automated"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -23931,7 +23948,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           - **`source`** · `string` · required · always `automated`
 
-        - **source: "retry"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -23947,7 +23964,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
           - **`retryAfterAt`** · `string` · required
 
-        - **source: "linked_transfer"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -24070,9 +24087,9 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_
         "signature": "example",
         "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
         "metadata": {
-          "recurringPaymentId": "recurringpayment_example",
-          "initiatedByKeyId": "initiatedbykey_example",
-          "source": "manual"
+          "source": "manual",
+          "direct": true,
+          "initiatedByKeyId": "initiatedbykey_example"
         },
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-01T00:00:00.000Z"
@@ -28927,14 +28944,14 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 
 ---
 
-### Build unsigned subscription collection transaction
-Source: https://platform.solana.com/docs/reference/api/payments/build-payment-subscription-collection-unsigned-transaction
+### Collect subscription
+Source: https://platform.solana.com/docs/reference/api/payments/collect-payment-subscription
 
-> Prepares the collector-signed Solana subscriptions transfer transaction for an active subscription.
+> Collects the subscription's due period now, the same pull SDP's collection job makes on schedule: the plan's collector wallet signs, SDP sponsors the fee, and the program pulls at most the plan amount into the plan's destination.
 
-`POST /v1/payments/subscriptions/{subscriptionId}/collect/build-unsigned-transaction`
+`POST /v1/payments/subscriptions/{subscriptionId}/collect`
 
-The transaction must still be signed and submitted by the collector/fee-payer flow. A subscription that belongs to a recurring payment, or whose subscriber is one of the organization's SDP wallets, answers 409: SDP collects from an SDP wallet only through a recurring payment.
+Only a due `active` or `canceling` subscription can be collected; a `canceling` one until its cancel takes effect. A period that went uncollected is gone, not owed. Requires an Idempotency-Key: a retry is answered from the attempt it wrote and never pulls a second period. A subscription a recurring payment owns, or one paid from an SDP wallet, answers 409.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.execute` action.
 
@@ -28944,23 +28961,25 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
   SDP subscription record ID.
 
+## Headers
+
+- **`Idempotency-Key`** · `string` · required
+
+  Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
+
 ## Request body
 
-`application/json` · required
+`application/json`
 
-Inputs for preparing the collector-signed Solana subscriptions transfer transaction. The amount is always derived from the stored plan.
-
-- **`receiverTokenAccount`** · `string` · required · example `7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU`
-
-  Receiver token account for the pulled subscription payment. It must be allowed by the on-chain plan.
+Takes no fields: the plan fixes the amount, the collector wallet and the destination.
 
 ## Responses
 
-- **`200`** Subscription collection prepared
+- **`200`** Collect result
 
   - **`data`** · `object` · required
 
-    Prepared subscription collection response payload.
+    A direct subscription's collect.
 
     - **`subscription`** · `object` · required
 
@@ -29036,29 +29055,9 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
         ISO 8601 timestamp.
 
-    - **`preparedTransaction`** · `object` · required
+    - **`collectionAttempt`** · `object | null` · required
 
-      Unsigned Solana subscriptions transaction payload for client-side signing.
-
-      - **`serialized`** · `string` · required · min length 1 · example `AQID`
-
-        Base64-encoded unsigned transaction.
-
-      - **`blockhash`** · `string` · required · example `blockhash_example`
-
-        Blockhash for the transaction.
-
-      - **`lastValidBlockHeight`** · `string` · required · example `123456`
-
-        Last valid block height.
-
-      - **`requiredSigners`** · `string[]` · required · each min length 32 · each max length 44 · each example `So11111111111111111111111111111111111111112`
-
-        Addresses that must sign the prepared transaction. This includes the sponsored fee payer when the transaction uses one.
-
-    - **`collectionAttempt`** · `object`
-
-      Recurring payment collection attempt record.
+      The attempt this collect wrote. Null when nothing was attempted: the period was already collected, or the subscription ended.
 
       - **`id`** · `string` · required · example `psca_example`
 
@@ -29112,9 +29111,17 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
         Provider/job metadata for the attempt.
 
-        One of:
+        Any of:
 
-        - **source: "manual"**
+        - **object**
+
+          - **`source`** · `string` · required · one of `manual`, `automated`
+
+          - **`direct`** · `boolean` · required · always `true`
+
+          - **`initiatedByKeyId`** · `string | null` · required
+
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -29122,7 +29129,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
           - **`source`** · `string` · required · always `manual`
 
-        - **source: "automated"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -29130,7 +29137,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
           - **`source`** · `string` · required · always `automated`
 
-        - **source: "retry"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -29146,7 +29153,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 
           - **`retryAfterAt`** · `string` · required
 
-        - **source: "linked_transfer"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -29165,6 +29172,10 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
       - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
 
         ISO 8601 timestamp.
+
+    - **`outcome`** · `string` · required · one of `collected`, `already_collected`, `skipped`, `ended`, `failed`
+
+      `collected`: one period's amount was pulled into the plan's destination. `already_collected`: the chain shows this period was pulled. `skipped`: money admission refused it, and the period is skipped, never caught up. `ended`: the subscriber's cancel takes effect before this period. `failed`: the pull failed; it is retried, and the subscription pauses after five failures.
 
   - **`meta`** · `object` · required
 
@@ -29231,35 +29242,36 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction' \
+IDEMPOTENCY_KEY=$(uuidgen)
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect' \
   -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
-  -d '{
-    "receiverTokenAccount": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
-  }'
+  -d '{}'
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction", {
+// Reuse this key when you retry this request.
+const idempotencyKey = crypto.randomUUID();
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+    "Idempotency-Key": idempotencyKey,
     "Content-Type": "application/json"
   },
-  body: JSON.stringify({
-    "receiverTokenAccount": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
-  })
+  body: JSON.stringify({})
 });
 ```
 
 ```python tab="Python"
-import os, requests
+import os, requests, uuid
 
-r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction",
-  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
-  json={
-    "receiverTokenAccount": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
-  })
+# Reuse this key when you retry this request.
+idempotency_key = str(uuid.uuid4())
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect",
+  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
+  json={})
 ```
 
 ## Example responses
@@ -29287,14 +29299,6 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
     },
-    "preparedTransaction": {
-      "serialized": "AQID",
-      "blockhash": "blockhash_example",
-      "lastValidBlockHeight": "123456",
-      "requiredSigners": [
-        "So11111111111111111111111111111111111111112"
-      ]
-    },
     "collectionAttempt": {
       "id": "psca_example",
       "organizationId": "org_example",
@@ -29309,13 +29313,14 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
       "signature": "example",
       "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
       "metadata": {
-        "recurringPaymentId": "recurringpayment_example",
-        "initiatedByKeyId": "initiatedbykey_example",
-        "source": "manual"
+        "source": "manual",
+        "direct": true,
+        "initiatedByKeyId": "initiatedbykey_example"
       },
       "createdAt": "2025-01-01T00:00:00.000Z",
       "updatedAt": "2025-01-01T00:00:00.000Z"
-    }
+    },
+    "outcome": "collected"
   },
   "meta": {
     "requestId": "req_example",
@@ -29331,6 +29336,262 @@ r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exa
     "message": "Missing action: subscriptions.execute",
     "details": {
       "action": "subscriptions.execute"
+    }
+  },
+  "meta": {
+    "requestId": "req_example"
+  }
+}
+```
+
+Error responses use the [standard error shape](/docs/reference/conventions/errors).
+
+---
+
+### Unpause subscription
+Source: https://platform.solana.com/docs/reference/api/payments/unpause-payment-subscription
+
+> Resumes collections on a subscription SDP paused, after five failed collections of one period or a custody policy refusal.
+
+`POST /v1/payments/subscriptions/{subscriptionId}/unpause`
+
+The next collection is due at once. An `active` subscription answers as it is. A subscription the subscriber canceled is not paused; it cannot be unpaused.
+
+Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscriptions.manage` action.
+
+## Path parameters
+
+- **`subscriptionId`** · `string` · required · min length 1 · example `psub_example`
+
+  SDP subscription record ID.
+
+## Headers
+
+- **`Idempotency-Key`** · `string`
+
+  Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
+
+## Request body
+
+`application/json`
+
+Takes no fields.
+
+## Responses
+
+- **`200`** Subscription active
+
+  - **`data`** · `object` · required
+
+    Subscription response payload.
+
+    - **`subscription`** · `object` · required
+
+      Recurring payment subscription record.
+
+      - **`id`** · `string` · required · example `psub_example`
+
+        SDP subscription ID.
+
+      - **`organizationId`** · `string` · required · min length 1 · example `org_example`
+
+        Organization identifier.
+
+      - **`projectId`** · `string` · required · min length 1 · example `prj_example`
+
+        Project identifier.
+
+      - **`planId`** · `string` · required
+
+        SDP subscription plan ID.
+
+      - **`counterpartyId`** · `string` · required
+
+        Counterparty ID.
+
+      - **`subscriberAddress`** · `string` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
+
+        Base58-encoded Solana address.
+
+      - **`subscriberTokenAccount`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
+
+        Subscriber token account address.
+
+      - **`subscriptionPda`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
+
+        On-chain subscription PDA.
+
+      - **`subscriptionAuthorityAddress`** · `string | null` · required · min length 32 · max length 44 · example `So11111111111111111111111111111111111111112`
+
+        On-chain subscription authority address.
+
+      - **`authorizationSignature`** · `string | null` · required
+
+        Customer authorization transaction signature.
+
+      - **`status`** · `string` · required · one of `pending_authorization`, `active`, `paused`, `canceling`, `canceled`, `expired` · example `active`
+
+        Subscription status.
+
+      - **`currentPeriodStartAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`nextCollectionDueAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`cancelAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`canceledAt`** · `string | null` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`createdBy`** · `string | null` · required
+
+      - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+      - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+        ISO 8601 timestamp.
+
+  - **`meta`** · `object` · required
+
+    Response metadata.
+
+    - **`requestId`** · `string` · required · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
+
+      ISO 8601 timestamp.
+
+- **`400`** Bad Request
+
+  - **`error`** · `object` · required
+
+    Standard error payload.
+
+    - **`code`** · `string` · required
+
+      Machine-readable error code.
+
+    - **`message`** · `string` · required
+
+      Human-readable error message.
+
+    - **`details`** · `object`
+
+      Optional error details for debugging.
+
+      - **`*`** · `any`
+
+  - **`meta`** · `object`
+
+    - **`requestId`** · `string` · min length 1 · example `req_example`
+
+      Request identifier for tracing.
+
+- **`401`** Unauthorized
+
+  Same fields as `400`.
+
+- **`403`** Forbidden. Requires the `subscriptions.manage` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
+
+  Same fields as `400`.
+
+- **`404`** Not Found
+
+  Same fields as `400`.
+
+- **`409`** Conflict
+
+  Same fields as `400`.
+
+- **`500`** Internal Server Error
+
+  Same fields as `400`.
+
+## Example request
+
+```bash tab="cURL"
+IDEMPOTENCY_KEY=$(uuidgen)
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/unpause' \
+  -H "Authorization: Bearer $SDP_API_KEY" \
+  -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
+  -H "Content-Type: application/json" \
+  -d '{}'
+```
+
+```ts tab="TypeScript"
+// Reuse this key when you retry this request.
+const idempotencyKey = crypto.randomUUID();
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/unpause", {
+  method: "POST",
+  headers: {
+    Authorization: `Bearer ${process.env.SDP_API_KEY}`,
+    "Idempotency-Key": idempotencyKey,
+    "Content-Type": "application/json"
+  },
+  body: JSON.stringify({})
+});
+```
+
+```python tab="Python"
+import os, requests, uuid
+
+# Reuse this key when you retry this request.
+idempotency_key = str(uuid.uuid4())
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/unpause",
+  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
+  json={})
+```
+
+## Example responses
+
+```json tab="200"
+{
+  "data": {
+    "subscription": {
+      "id": "psub_example",
+      "organizationId": "org_example",
+      "projectId": "prj_example",
+      "planId": "plan_example",
+      "counterpartyId": "counterparty_example",
+      "subscriberAddress": "So11111111111111111111111111111111111111112",
+      "subscriberTokenAccount": "So11111111111111111111111111111111111111112",
+      "subscriptionPda": "So11111111111111111111111111111111111111112",
+      "subscriptionAuthorityAddress": "So11111111111111111111111111111111111111112",
+      "authorizationSignature": "example",
+      "status": "active",
+      "currentPeriodStartAt": "2025-01-01T00:00:00.000Z",
+      "nextCollectionDueAt": "2025-01-01T00:00:00.000Z",
+      "cancelAt": "2025-01-01T00:00:00.000Z",
+      "canceledAt": "2025-01-01T00:00:00.000Z",
+      "createdBy": "example",
+      "createdAt": "2025-01-01T00:00:00.000Z",
+      "updatedAt": "2025-01-01T00:00:00.000Z"
+    }
+  },
+  "meta": {
+    "requestId": "req_example",
+    "timestamp": "2025-01-01T00:00:00.000Z"
+  }
+}
+```
+
+```json tab="403"
+{
+  "error": {
+    "code": "INSUFFICIENT_PERMISSIONS",
+    "message": "Missing action: subscriptions.manage",
+    "details": {
+      "action": "subscriptions.manage"
     }
   },
   "meta": {
@@ -29652,9 +29913,17 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
         Provider/job metadata for the attempt.
 
-        One of:
+        Any of:
 
-        - **source: "manual"**
+        - **object**
+
+          - **`source`** · `string` · required · one of `manual`, `automated`
+
+          - **`direct`** · `boolean` · required · always `true`
+
+          - **`initiatedByKeyId`** · `string | null` · required
+
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -29662,7 +29931,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
           - **`source`** · `string` · required · always `manual`
 
-        - **source: "automated"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -29670,7 +29939,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
           - **`source`** · `string` · required · always `automated`
 
-        - **source: "retry"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -29686,7 +29955,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `subscr
 
           - **`retryAfterAt`** · `string` · required
 
-        - **source: "linked_transfer"**
+        - **object**
 
           - **`recurringPaymentId`** · `string` · required
 
@@ -29809,9 +30078,9 @@ r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions/psub_exam
         "signature": "example",
         "error": "The wallet used for this payment does not have enough funds. Add funds and try again.",
         "metadata": {
-          "recurringPaymentId": "recurringpayment_example",
-          "initiatedByKeyId": "initiatedbykey_example",
-          "source": "manual"
+          "source": "manual",
+          "direct": true,
+          "initiatedByKeyId": "initiatedbykey_example"
         },
         "createdAt": "2025-01-01T00:00:00.000Z",
         "updatedAt": "2025-01-01T00:00:00.000Z"

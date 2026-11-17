@@ -1,10 +1,12 @@
 import { Hono } from "hono";
 import { authorize } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
+import { replayFromRecord } from "@/middleware/movement-steps";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
 import {
   authorizeExistingSubscription,
+  authorizeSubscriptionCollect,
   authorizeSubscriptionCreate,
 } from "@/routes/payments/access";
 import type { Env } from "@/types/env";
@@ -13,19 +15,21 @@ import {
   buildSubscriptionCancelTransaction,
   buildSubscriptionResumeTransaction,
   cancelSubscriptionRoute,
+  collectSubscriptionRoute,
   createSubscription,
+  findSubscriptionCollectReplay,
   getSubscription,
   listSubscriptionCollectionAttempts,
   listSubscriptions,
-  prepareSubscriptionCollection,
   submitSubscriptionTransaction,
+  unpauseSubscriptionRoute,
 } from "./handlers";
 import {
   buildSubscriptionTransactionSchema,
   cancelSubscriptionSchema,
+  collectSubscriptionSchema,
   createSubscriptionSchema,
   preparedTransactionParamsSchema,
-  prepareSubscriptionCollectionSchema,
   submitSubscriptionTransactionSchema,
   subscriptionIdParamsSchema,
 } from "./schemas";
@@ -90,10 +94,24 @@ subscriptions.post(
   cancelSubscriptionRoute
 );
 subscriptions.post(
-  "/:subscriptionId/collect/build-unsigned-transaction",
+  "/:subscriptionId/collect",
   requireAction("subscriptions.execute"),
-  validateBody(prepareSubscriptionCollectionSchema),
-  prepareSubscriptionCollection
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(collectSubscriptionSchema),
+  authorize(authorizeSubscriptionCollect),
+  // The attempt carries the key, so a 5xx re-runs and the attempt answers.
+  idempotent({ key: "required", serverErrors: "rerun", recovery: "record" }),
+  replayFromRecord(findSubscriptionCollectReplay),
+  collectSubscriptionRoute
+);
+subscriptions.post(
+  "/:subscriptionId/unpause",
+  requireAction("subscriptions.manage"),
+  validateParams(subscriptionIdParamsSchema),
+  validateBody(cancelSubscriptionSchema),
+  authorize(authorizeExistingSubscription),
+  idempotent({ key: "accepted", serverErrors: "rerun" }),
+  unpauseSubscriptionRoute
 );
 subscriptions.get("/:subscriptionId", requireAction("subscriptions.read"), getSubscription);
 subscriptions.get(
