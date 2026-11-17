@@ -28,6 +28,7 @@ import type {
   UpdatePaymentSubscriptionInput,
   UpdatePaymentSubscriptionPlanInput,
 } from "./payment-subscriptions.repository";
+import { PAYMENT_SUBSCRIPTION_PAUSE_REASONS } from "./payment-subscriptions.repository";
 
 const planRowSchema = z.object({
   id: z.string(),
@@ -45,6 +46,13 @@ const planRowSchema = z.object({
   puller_address: z.string().nullable(),
   metadata_uri: z.string().nullable(),
   status: z.enum(PAYMENT_SUBSCRIPTION_PLAN_STATUSES),
+  destination_counterparty_account_id: z.string().nullable(),
+  destination_wallet_id: z.string().nullable(),
+  program_plan_created_at: z.string().nullable(),
+  activation_signature: z.string().nullable(),
+  // NUMERIC comes back from pg as a string.
+  activation_last_valid_block_height: z.string().nullable(),
+  activated_at: z.string().nullable(),
   created_by: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),
@@ -65,6 +73,9 @@ const subscriptionRowSchema = z.object({
   next_collection_due_at: z.string().nullable(),
   cancel_at: z.string().nullable(),
   canceled_at: z.string().nullable(),
+  paused_reason: z.enum(PAYMENT_SUBSCRIPTION_PAUSE_REASONS).nullable(),
+  failed_collection_attempts: z.number().int(),
+  last_reconciled_at: z.string().nullable(),
   created_by: z.string().nullable(),
   created_at: z.string(),
   updated_at: z.string(),

@@ -21,6 +21,14 @@ export interface PaymentSubscriptionPlanRow {
   puller_address: string | null;
   metadata_uri: string | null;
   status: PaymentSubscriptionPlanStatus;
+  /** Direct plans: the address-book entry the plan pays into (at most one of the two). */
+  destination_counterparty_account_id: string | null;
+  destination_wallet_id: string | null;
+  /** Direct plans: the chain's `terms.createdAt`, read back after `createPlan` lands. */
+  program_plan_created_at: string | null;
+  activation_signature: string | null;
+  activation_last_valid_block_height: string | null;
+  activated_at: string | null;
   created_by: string | null;
   created_at: string;
   updated_at: string;
@@ -42,7 +50,45 @@ export interface PaymentSubscriptionRow {
   next_collection_due_at: string | null;
   cancel_at: string | null;
   canceled_at: string | null;
+  /** Why SDP paused a direct subscription; null for one a recurring payment owns. */
+  paused_reason: PaymentSubscriptionPauseReason | null;
+  failed_collection_attempts: number;
+  last_reconciled_at: string | null;
   created_by: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+/** Mirrors `payment_subscriptions_paused_reason_check` (migration 0253). */
+export const PAYMENT_SUBSCRIPTION_PAUSE_REASONS = [
+  "failed_attempts",
+  "custody_policy_refused",
+  "custody_approval_required",
+  "destination_unavailable",
+] as const;
+
+export type PaymentSubscriptionPauseReason = (typeof PAYMENT_SUBSCRIPTION_PAUSE_REASONS)[number];
+
+/** One row of `payment_subscription_prepared_transactions` (migration 0254). */
+export interface PaymentSubscriptionPreparedTransactionRow {
+  id: string;
+  organization_id: string;
+  project_id: string;
+  subscription_id: string;
+  operation: "authorize" | "cancel" | "resume";
+  subscriber_address: string;
+  fee_payer: string;
+  unsigned_transaction: string;
+  last_valid_block_height: string;
+  status: "built" | "submitted" | "confirmed" | "failed" | "expired";
+  signed_transaction: string | null;
+  signature: string | null;
+  request_id: string | null;
+  error: string | null;
+  created_by: string | null;
+  initiated_by_key_id: string | null;
+  submitted_at: string | null;
+  finished_at: string | null;
   created_at: string;
   updated_at: string;
 }
