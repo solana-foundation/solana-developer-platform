@@ -112,10 +112,17 @@ function statusBand({
           : t("DashboardPayments.subscriptions.band.activeNothingDue"),
       };
     case "paused":
-      // The API does not say why yet; the last failed collection usually does.
       return {
         tone: "warn",
-        body: t("DashboardPayments.subscriptions.band.paused"),
+        body: t(
+          subscription.pausedReason === "failed_attempts"
+            ? "DashboardPayments.subscriptions.band.pausedFailedAttempts"
+            : subscription.pausedReason === "custody_policy_refused"
+              ? "DashboardPayments.subscriptions.band.pausedCustodyPolicy"
+              : subscription.pausedReason === "destination_unavailable"
+                ? "DashboardPayments.subscriptions.band.pausedDestination"
+                : "DashboardPayments.subscriptions.band.paused"
+        ),
         detail: lastFailure,
       };
     case "canceling":

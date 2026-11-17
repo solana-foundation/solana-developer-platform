@@ -80,6 +80,9 @@ const subscriptionSchema = z.object({
   nextCollectionDueAt: z.string().nullable(),
   cancelAt: z.string().nullable(),
   canceledAt: z.string().nullable(),
+  pausedReason: z
+    .enum(["failed_attempts", "custody_policy_refused", "destination_unavailable"])
+    .nullable(),
   createdBy: z.string().nullable(),
   createdAt: z.string(),
   updatedAt: z.string(),

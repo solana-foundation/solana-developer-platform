@@ -63,6 +63,7 @@ function subscription(overrides: Partial<PaymentSubscription> = {}): PaymentSubs
     nextCollectionDueAt: FUTURE,
     cancelAt: null,
     canceledAt: null,
+    pausedReason: null,
     createdBy: null,
     createdAt: PAST,
     updatedAt: PAST,
@@ -307,7 +308,7 @@ describe("latestCollectionAttempt", () => {
     status: "failed",
     signature: null,
     error: null,
-    metadata: { source: "direct", trigger: "manual", initiatedByKeyId: null },
+    metadata: { source: "manual", direct: true, initiatedByKeyId: null },
     createdAt,
     updatedAt: createdAt,
   });
