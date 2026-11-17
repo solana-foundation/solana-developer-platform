@@ -7,7 +7,8 @@ export type Prover = "wallet" | "service";
 export type Recipe = "static" | "program" | "remote" | "remote transaction" | "shielded" | "flow";
 
 /// An interface input as the form reads it. `amountMint` is the reference to the mint whose
-/// decimals an amount uses, such as `{inputs.mint}`.
+/// decimals an amount uses, such as `{inputs.mint}`. It is `null` for an amount of an output mint,
+/// because the service converts a decimal only when an input names the mint.
 export interface Input {
   name: string;
   type: string;
@@ -96,6 +97,8 @@ export interface ListedIndex {
   id: string;
   organization: string;
   name: string;
+  /// The organization's package that lists it, such as `earn`.
+  package: string | null;
   address: string;
   head: string | null;
   updateAuthority: string;
@@ -172,12 +175,18 @@ export interface PlannedInstruction {
 export interface Plan {
   message: string;
   intents: {
+    /// The whole intent, base64. A private intent goes onchain with its private inputs blanked, so
+    /// the verifier and the wallet read its message from this.
+    intent: string;
     display: string;
     builder: { program: string } | null;
     verify: number | null;
     span: { start: number; end: number };
     builderSimulations: number;
   }[];
+  /// The flow's whole intent, base64, when the plan is a step of a flow. `verify_intent` holds it
+  /// with the inputs that the step does not show blanked.
+  flowIntent: string | null;
   request: unknown;
   signers: { address: string; role: string }[];
   priorityFeeLamports: string;
@@ -195,6 +204,13 @@ export interface Plan {
 }
 
 /// One step of a `sign`: a plan, named, with what its signer signs.
+/// Every whole intent that a plan holds, base64, which a verifier and a wallet render from.
+export function knownIntents(plan: Pick<Plan, "intents" | "flowIntent">): string[] {
+  const intents = plan.intents.map((planned) => planned.intent);
+
+  return plan.flowIntent === null ? intents : [...intents, plan.flowIntent];
+}
+
 export interface SignStep extends Omit<Plan, "request" | "rpcCalls"> {
   name: string;
   signs: "transaction" | "digest" | "message";
@@ -239,6 +255,7 @@ export interface ContinueBody {
 
 export class ServiceError extends Error {
   constructor(
+    readonly status: number,
     readonly code: string,
     message: string,
     readonly details: unknown
@@ -251,13 +268,84 @@ interface ErrorBody {
   error?: { code: string; message: string; details: unknown };
 }
 
+/// An owner's bunker (`programs/bunker`): its account, and its vault, which holds the funds. The
+/// nonce is `null` before the bunker's first intent opens it.
+export interface Bunker {
+  owner: string;
+  bunker: string;
+  vault: string;
+  nonce: string | null;
+}
+
+/// An intent that a bunker runs, before its owner signs: the exact text that the owner's wallet
+/// shows and signs, and the call that `transaction` compiles with the signature.
+export interface BunkerPrepared extends Bunker {
+  text: string;
+  display: string[];
+  call: unknown;
+}
+
+export interface BunkerTransaction {
+  transaction: NonNullable<Plan["transaction"]>;
+  instructions: number;
+}
+
+/// A bunker owner's private side (`/v1/bunker/private`): the derivation message that the owner's
+/// wallet signs once, and the shared PDA that owns every bunker owner's notes.
+export interface PrivateBunker {
+  owner: string;
+  /// Base64.
+  derivationMessage: string;
+  sharedOwner: string;
+  users: string;
+}
+
+export interface PrivateNotes {
+  registered: boolean;
+  leaf: string;
+  notes: { mint: string; amount: string }[];
+}
+
+/// A private call before its proof: the proof goes at `proofOffset` of the instruction's data.
+export interface PrivateCall {
+  instruction: unknown;
+  proofOffset: number;
+}
+
+/// What the page proves in its worker: a circuit, and its inputs as xark's JSON.
+export interface PrivateProving {
+  circuit: string;
+  inputs: Record<string, unknown>;
+  call: PrivateCall;
+}
+
+export interface PrivateRegistration extends PrivateProving {
+  leaf: string;
+}
+
+/// A spend before the owner signs: the text that the wallet shows, and `message`, the padded
+/// bytes that it signs, in base64.
+export interface PrivatePrepared extends PrivateProving {
+  text: string;
+  message: string;
+}
+
+export type PrivateAction =
+  | { kind: "shield"; mint: string; amount: string }
+  | { kind: "transfer"; mint: string; amount: string; recipient: string };
+
 /// `base` is `/api` for the intents service, or `/wallet` for the local wallet, which holds the keys.
 async function call<T>(path: string, init?: RequestInit, base = "/api"): Promise<T> {
   const response = await fetch(`${base}${path}`, init);
   const body = (await response.json()) as T & ErrorBody;
 
   if (body.error !== undefined) {
-    throw new ServiceError(body.error.code, body.error.message, body.error.details);
+    throw new ServiceError(
+      response.status,
+      body.error.code,
+      body.error.message,
+      body.error.details
+    );
   }
 
   return body;
@@ -323,13 +411,40 @@ export const api = {
     post<Record<string, unknown>>("/shielded/build", { spend, prover }, {}, "/wallet"),
   /// `unverified` lists the instructions in no segment that the caller accepts. The wallet refuses
   /// the transaction unless the list equals what its own verification finds.
-  send: (transaction: NonNullable<Plan["transaction"]>, unverified: number[]) =>
+  send: (
+    transaction: NonNullable<Plan["transaction"]>,
+    unverified: number[],
+    intents: string[] = []
+  ) =>
     post<{ signature: string }>(
       "/send",
-      { message: transaction.messageBytes, presigned: transaction.presigned, unverified },
+      { message: transaction.messageBytes, presigned: transaction.presigned, unverified, intents },
       {},
       "/wallet"
     ),
+  bunker: (owner: string) => call<Bunker>(`/v1/bunker/${owner}`),
+  bunkerPrepare: (owner: string, request: object) =>
+    post<BunkerPrepared>("/v1/bunker/prepare", { owner, request }),
+  bunkerTransaction: (body: {
+    owner: string;
+    call: unknown;
+    signature: string;
+    feePayer: string;
+  }) => post<BunkerTransaction>("/v1/bunker/transaction", body),
+  privateBunker: (owner: string) => call<PrivateBunker>(`/v1/bunker/private/${owner}`),
+  privateNotes: (owner: string, derivation: string) =>
+    post<PrivateNotes>("/v1/bunker/private/notes", { owner, derivation }),
+  privateRegister: (owner: string, derivation: string) =>
+    post<PrivateRegistration>("/v1/bunker/private/register", { owner, derivation }),
+  privatePrepare: (body: {
+    owner: string;
+    derivation: string;
+    feePayer: string;
+    action: PrivateAction;
+  }) => post<PrivatePrepared>("/v1/bunker/private/prepare", body),
+  /// `proof` is the 256-byte proof, in base64.
+  privateTransaction: (body: { call: PrivateCall; proof: string; feePayer: string }) =>
+    post<BunkerTransaction>("/v1/bunker/private/transaction", body),
   ring: () =>
     call<{ wallets: RingBalance[] }>("/ring", undefined, "/wallet").then((body) => body.wallets),
   shield: (address: string, lamports: number) =>
@@ -341,6 +456,10 @@ export const api = {
     ),
 };
 
+function inputMint(reference: string | undefined): string | null {
+  return reference?.startsWith("{inputs.") ? reference : null;
+}
+
 /// The form's view of an interface definition.
 export function interfaceForm(definition: InterfaceDefinition): InterfaceDocument {
   return {
@@ -351,7 +470,7 @@ export function interfaceForm(definition: InterfaceDefinition): InterfaceDocumen
       type: input.type,
       signer: input.signer ?? false,
       optional: input.optional ?? false,
-      amountMint: input.display?.amount?.mint ?? null,
+      amountMint: inputMint(input.display?.amount?.mint),
     })),
     outputs: definition.outputs,
     postConditions: definition.postConditions.map((condition) => condition.message),

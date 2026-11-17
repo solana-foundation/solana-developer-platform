@@ -92,4 +92,12 @@ pub enum RegistryError {
     WrongReplacement,
     #[msg("The intent is not the flow's step at its position, with the inputs that the flow binds")]
     NotTheFlowStep,
+    #[msg("A postcondition of the intent does not hold after the instructions that check_intent checked")]
+    PostconditionFailed,
+    #[msg("The snapshot of the guarded accounts does not parse")]
+    BadSnapshot,
+    #[msg("A built instruction names a signer that is no payer, no signer input, and no builder account")]
+    UnexpectedSigner,
+    #[msg("The intent's message does not render: an account is missing, or the text is not printable")]
+    BadMessage,
 }

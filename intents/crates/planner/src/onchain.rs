@@ -2,7 +2,7 @@
 //! around the built instructions. The segment's simulation runs them with a placeholder rent cap,
 //! and the planner builds them again with the rent cap that the simulation measures.
 
-use sdp_intents_engine::Recipe;
+use sdp_intents_engine::{blank_private_inputs, Recipe};
 use sdp_intents_lighthouse::{
     guarded_addresses, Guard, GuardedAccount, LighthouseInstruction, Memory, LIGHTHOUSE_PROGRAM,
 };
@@ -65,15 +65,18 @@ impl OnchainInputs<'_, '_> {
         })
     }
 
-    /// A builder's roles come from its instructions, and a static recipe has none.
+    /// A builder's roles come from its instructions, and a static recipe has none. The intent goes
+    /// onchain with its private inputs blanked.
     fn verify_instruction(&self, guarded: &[Address], counts: SegmentCounts) -> Result<Instruction, PlanError> {
         let builder_roles = match self.recipe.implementation().recipe()? {
             RecipeKind::Program | RecipeKind::Remote | RecipeKind::Shielded => self.built.roles(),
             RecipeKind::Static | RecipeKind::RemoteTransaction | RecipeKind::Flow => Vec::new(),
         };
         let bumps = self.recipe.bumps()?;
+        let mut onchain_intent = self.intent.to_vec();
+        blank_private_inputs(&mut onchain_intent, self.recipe.interface(), self.recipe.implementation())?;
         let verify = VerifyIntent {
-            intent: self.intent,
+            intent: &onchain_intent,
             extra_accounts: self.extra_accounts,
             builder_roles,
             outputs: &self.built.outputs,

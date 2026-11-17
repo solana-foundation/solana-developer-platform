@@ -115,6 +115,7 @@ mod tests {
             },
             observe: vec![scratch],
             fixed: None,
+            state: Vec::new(),
         };
 
         let transaction = simulation_transaction(&simulation).unwrap();

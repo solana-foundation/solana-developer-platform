@@ -219,9 +219,13 @@ mod tests {
         .for_each(|path| assert_eq!(Position::parse(Path::new(path)), None, "{path}"));
     }
 
-    /// The version files under `<root>/solana.org/<kind>`, such as `interfaces/token.transfer/1.0.0.json`.
+    /// The version files under `<root>/<organization>/<kind>`, such as
+    /// `solana.org/interfaces/token.transfer/1.0.0.json`.
     fn version_files(root: &Path, kind: &str) -> usize {
-        let names = std::fs::read_dir(root.join("solana.org").join(kind)).unwrap();
+        let organizations = std::fs::read_dir(root).unwrap().map(|organization| organization.unwrap().path());
+        let names = organizations
+            .filter(|organization| organization.join(kind).is_dir())
+            .flat_map(|organization| std::fs::read_dir(organization.join(kind)).unwrap());
 
         names
             .flat_map(|name| std::fs::read_dir(name.unwrap().path()).unwrap())
@@ -241,7 +245,7 @@ mod tests {
 
         assert_eq!(tree.definitions.len(), interfaces + others);
         assert_eq!(tree.of_kind(Kind::Interface).count(), interfaces);
-        assert_eq!(tree.organizations(), ["solana.org"]);
+        assert!(tree.organizations().contains(&"solana.org"));
         assert!(tree.strays.is_empty());
     }
 }

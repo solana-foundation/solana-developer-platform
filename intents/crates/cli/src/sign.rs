@@ -75,6 +75,9 @@ struct PlanFile {
     compiled: Vec<u8>,
     presigned: Vec<ProviderSignature>,
     request: Option<Value>,
+    /// The plan's whole intents and its flow's, which a private intent's message and a flow's
+    /// part render from.
+    intents: Vec<Vec<u8>>,
 }
 
 pub fn verify(args: &VerifyArgs) -> Result<Outcome, String> {
@@ -111,7 +114,8 @@ pub fn send(args: &SendArgs) -> Result<Outcome, String> {
 /// Any other transaction proves its message through its `verify_intent`.
 fn verified(plan: &PlanFile, client: &Client, root: &Path) -> Result<Outcome, String> {
     if plan.presigned.is_empty() {
-        let verified = client.verify_message(&plan.compiled).map_err(|error| error.to_string())?;
+        let known: Vec<&[u8]> = plan.intents.iter().map(Vec::as_slice).collect();
+        let verified = client.verify_message(&plan.compiled, &known).map_err(|error| error.to_string())?;
 
         return Ok(report(plan, &verified));
     }
@@ -157,6 +161,7 @@ fn read_plan(path: &Path, client: &Client, compile: &CompileArgs) -> Result<Plan
     let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
     let message = value.get("message").and_then(Value::as_str).ok_or("the plan has no message")?;
     let request = value.get("request").cloned();
+    let intents = sdp_intents_client::json::plan_known_intents(&value)?;
 
     let Some(compiled) = value.pointer("/transaction/messageBytes").and_then(Value::as_str) else {
         let transaction = planned_transaction(&value)?;
@@ -169,6 +174,7 @@ fn read_plan(path: &Path, client: &Client, compile: &CompileArgs) -> Result<Plan
             compiled: compiled.bytes().to_vec(),
             presigned: Vec::new(),
             request,
+            intents,
         });
     };
 
@@ -184,7 +190,7 @@ fn read_plan(path: &Path, client: &Client, compile: &CompileArgs) -> Result<Plan
         .transpose()?
         .unwrap_or_default();
 
-    Ok(PlanFile { message: message.to_owned(), compiled, presigned, request })
+    Ok(PlanFile { message: message.to_owned(), compiled, presigned, request, intents })
 }
 
 /// The transaction of a plan of instructions alone: the request's fee payer, the plan's

@@ -81,10 +81,10 @@ struct Holding {
 }
 
 pub(crate) struct GuardInputs<'g> {
-    pub(crate) conditions: &'g [Condition],
+    pub(crate) conditions: Vec<Condition>,
     pub(crate) accounts: &'g [GuardedAccount<'g>],
     /// The associated token accounts that the implementation names, which need no derivation.
-    pub(crate) named_atas: &'g [NamedAta],
+    pub(crate) named_atas: Vec<NamedAta>,
     pub(crate) payers: Payers<'g>,
     pub(crate) rent_cap: u64,
 }

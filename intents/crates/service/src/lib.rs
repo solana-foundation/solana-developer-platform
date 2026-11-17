@@ -17,18 +17,21 @@
 //! | `POST /v1/prepare` | A plan request | The plan of a request of one step, and the RPC calls that it made |
 //! | `POST /v1/verify` | `{ message, expected }` or `{ transaction, expected }`, of any version | What the message proves to its signer |
 //! | `/v1/intents/prover/*` | The Privacy Rings prover's API | The answer of the service's prover (`--prover`) |
+//! | `/v1/bunker/private/*` | A bunker owner's private spends | See [`private_bunker`] |
 //!
 //! The service holds no key, sends nothing, and calls no key holder. A shielded step answers
 //! `build`, and the caller's wallet builds the spend. With `--allow-tamper`, `start`, `continue`, and
 //! `prepare` take `x-sdp-tamper: 1`, for the playground.
 
 mod amounts;
+mod bunker;
 mod describe;
 mod error;
 mod flows;
 mod implementations;
 mod intents;
 mod metrics;
+pub mod private_bunker;
 pub mod prover;
 mod registry;
 mod resources;
@@ -62,6 +65,8 @@ pub struct Service {
     pub metrics: Metrics,
     /// The prover that `/v1/intents/prover` forwards to, when the service runs one.
     pub prover: Option<prover::Prover>,
+    /// A bunker owner's private spends, when the service reads a Privacy Rings indexer.
+    pub private_bunker: Option<private_bunker::PrivateBunker>,
 }
 
 type Shared = State<Arc<Service>>;
@@ -87,6 +92,15 @@ pub fn router(service: Arc<Service>) -> Router {
         .route("/v1/intents", post(start))
         .route("/v1/intents/continue", post(resume))
         .route("/v1/verify", post(verify))
+        .route("/v1/bunker/{owner}", get(bunker_of))
+        .route("/v1/bunker/prepare", post(bunker_prepare))
+        .route("/v1/bunker/transaction", post(bunker_transaction))
+        .route("/v1/bunker/private/{owner}", get(private_of))
+        .route("/v1/bunker/private/notes", post(private_notes))
+        .route("/v1/bunker/private/register", post(private_register))
+        .route("/v1/bunker/private/prepare", post(private_prepare))
+        .route("/v1/bunker/private/transaction", post(private_transaction))
+        .route("/v1/bunker/private/circuits/{circuit}/{file}", get(private_circuit_file))
         .route(
             "/v1/intents/prover/{*path}",
             any(prover::forward).layer(axum::extract::DefaultBodyLimit::max(prover::BODY_LIMIT)),
@@ -222,15 +236,55 @@ async fn resume(State(service): Shared, headers: HeaderMap, Json(body): Json<Val
     observed(&service, "continue", async { with_calls(counted) }).await
 }
 
-/// The answer, with the RPC calls that it made.
+/// The answer, with the RPC calls that it made. `progress` stays the last field.
 fn with_calls(counted: sdp_intents_chain::Counted<Result<Value, ServiceError>>) -> Result<Value, ServiceError> {
     counted.output.map(|mut answer| {
         if let Some(object) = answer.as_object_mut() {
             object.insert("rpcCalls".to_owned(), flows::calls_json(counted.calls));
+
+            if let Some(progress) = object.shift_remove("progress") {
+                object.insert("progress".to_owned(), progress);
+            }
         }
 
         answer
     })
+}
+
+async fn bunker_of(State(service): Shared, Path(owner): Path<String>) -> Response {
+    observed(&service, "bunker", bunker::of(&service, &owner)).await
+}
+
+async fn bunker_prepare(State(service): Shared, Json(body): Json<Value>) -> Response {
+    observed(&service, "bunker_prepare", bunker::prepare(&service, &body)).await
+}
+
+async fn bunker_transaction(State(service): Shared, Json(body): Json<Value>) -> Response {
+    observed(&service, "bunker_transaction", bunker::transaction(&service, &body)).await
+}
+
+async fn private_of(State(service): Shared, Path(owner): Path<String>) -> Response {
+    observed(&service, "private_bunker", private_bunker::of(&owner)).await
+}
+
+async fn private_notes(State(service): Shared, Json(body): Json<Value>) -> Response {
+    observed(&service, "private_notes", private_bunker::notes(&service, &body)).await
+}
+
+async fn private_register(State(service): Shared, Json(body): Json<Value>) -> Response {
+    observed(&service, "private_register", private_bunker::register(&service, &body)).await
+}
+
+async fn private_prepare(State(service): Shared, Json(body): Json<Value>) -> Response {
+    observed(&service, "private_prepare", private_bunker::prepare(&service, &body)).await
+}
+
+async fn private_transaction(State(service): Shared, Json(body): Json<Value>) -> Response {
+    observed(&service, "private_transaction", private_bunker::transaction(&service, &body)).await
+}
+
+async fn private_circuit_file(Path((circuit, file)): Path<(String, String)>) -> Response {
+    private_bunker::circuit_file(&circuit, &file).await
 }
 
 async fn verify(State(service): Shared, Json(body): Json<Value>) -> Response {

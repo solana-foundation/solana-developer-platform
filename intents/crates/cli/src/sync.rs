@@ -419,7 +419,7 @@ impl Sync<'_> {
         Ok(steps)
     }
 
-    /// The head, then the authorities, that the index file states.
+    /// The head, the package, then the authorities, that the index file states.
     fn index_tail(&self, kind: Kind, id: &Id) -> Result<Vec<Step>, String> {
         let Some(settings) = self.index_settings(kind, id) else { return Ok(Vec::new()) };
         let index = index_of(document_kind(kind), id)?;
@@ -431,6 +431,21 @@ impl Sync<'_> {
             .head
             .filter(|head| current_head != Some(*head))
             .map(|head| step(format!("set the head of {id} to {}", version_text(&head)), vec![change.set_head(&head)]));
+
+        let current_package = view.as_ref().and_then(IndexView::package);
+        let package_step = (current_package != settings.package.as_deref())
+            .then(|| {
+                let description = match &settings.package {
+                    Some(package) => format!("list {id} in the package {package}"),
+                    None => format!("list {id} in no package"),
+                };
+
+                Ok::<_, String>(step(
+                    description,
+                    vec![change.set_package(settings.package.as_deref()).map_err(|error| error.to_string())?],
+                ))
+            })
+            .transpose()?;
 
         let update = view.as_ref().map_or(Address::default(), |view| *view.update_authority());
         let update_step = (update != settings.update_authority).then(|| {
@@ -446,7 +461,7 @@ impl Sync<'_> {
             step(description, vec![change.set_approve_authority(&settings.approve_authority)])
         });
 
-        Ok(head.into_iter().chain(update_step).chain(approve_step).collect())
+        Ok(head.into_iter().chain(package_step).chain(update_step).chain(approve_step).collect())
     }
 
     /// The deprecation that the index file states, when the index holds another. Every
@@ -659,15 +674,18 @@ mod tests {
         assert!(creator(&HashMap::new(), VAULT).unwrap_err().contains("no config"));
     }
 
-    /// An empty registry needs the organization first, then each interface, then each
+    /// An empty registry needs the organizations first, then each interface, then each
     /// implementation's index and approval before its version, and the version approvals last.
     #[test]
     fn plans_an_empty_registry_in_the_order_that_it_accepts() {
         let tree = definitions();
         let steps = descriptions(&tree, &read_settings(&tree).unwrap());
         let position = |text: &str| steps.iter().position(|step| step == text).unwrap();
+        let (organizations, rest) = steps.split_at(tree.organizations().len());
 
-        assert_eq!(steps.first().map(String::as_str), Some("create the organization solana.org"));
+        assert!(organizations.iter().all(|step| step.starts_with("create the organization ")));
+        assert!(organizations.contains(&"create the organization solana.org".to_owned()));
+        assert!(!rest.iter().any(|step| step.starts_with("create the organization ")));
         assert!(
             position("publish solana.org/token.transfer@1.0.0")
                 < position("create the implementation index solana.org/system-transfer")
@@ -686,7 +704,10 @@ mod tests {
         let tree = definitions();
         let mut settings = read_settings(&tree).unwrap();
         settings.organizations.push(OrganizationSettings { organization: "solana.org".into(), authority: Some(VAULT) });
-        settings.indexes.iter_mut().for_each(|index| index.head = None);
+        settings.indexes.iter_mut().for_each(|index| {
+            index.head = None;
+            index.package = None;
+        });
 
         let token_transfer = settings.indexes.iter_mut().find(|index| index.id.name == "token.transfer").unwrap();
         token_transfer.approve_authority = VAULT;

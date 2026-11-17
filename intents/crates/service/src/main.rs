@@ -8,6 +8,7 @@ use std::time::Duration;
 use clap::Parser;
 
 use sdp_intents_chain::{CachedRpc, SimulateIn};
+use sdp_intents_service::private_bunker::PrivateBunker;
 use sdp_intents_service::{router, Metrics, Service};
 
 #[derive(Parser)]
@@ -40,6 +41,33 @@ struct Args {
     /// prove in its own host.
     #[arg(long)]
     prover: Option<String>,
+
+    /// A Privacy Rings indexer. With it and `--prover`, the service builds a bunker owner's private
+    /// spends (`/v1/bunker/private/*`).
+    #[arg(long)]
+    ring_indexer: Option<String>,
+
+    /// The pool tree that new notes go into. The default is the tree of the Privacy Rings localnet
+    /// snapshot.
+    #[arg(long, default_value = "777pvSGe5LaBd9nCczvE2FXEauiwtfGJ5XRpjKyniGor")]
+    ring_tree: String,
+
+    /// The cluster that the ring program's texts name, as its build names it.
+    #[arg(long, default_value = "mainnet")]
+    cluster: String,
+}
+
+fn private_bunker(args: &Args) -> Result<Option<PrivateBunker>, String> {
+    let (Some(indexer), Some(prover)) = (&args.ring_indexer, &args.prover) else { return Ok(None) };
+    let tree = args.ring_tree.parse().map_err(|_| format!("`{}` is not an address", args.ring_tree))?;
+
+    Ok(Some(PrivateBunker {
+        rpc: args.rpc.clone(),
+        indexer: indexer.clone(),
+        prover: prover.clone(),
+        tree,
+        cluster: args.cluster.clone(),
+    }))
 }
 
 #[tokio::main]
@@ -61,6 +89,7 @@ async fn run(args: Args) -> Result<(), String> {
         allow_tamper: args.allow_tamper,
         metrics: Metrics::default(),
         prover: args.prover.as_deref().map(sdp_intents_service::prover::Prover::new).transpose()?,
+        private_bunker: private_bunker(&args)?,
     };
 
     let service = Arc::new(service);

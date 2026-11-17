@@ -1,0 +1,36 @@
+[package]
+name = "ore-builder"
+description = "Builds ORE deploys, with the checkpoint of the miner's last round, for ore.com/miner.deploy, and ORE Stake deposits for ore.com/stake.deposit"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = ["no-log-ix-name"]
+no-entrypoint = []
+cpi = ["no-entrypoint"]
+idl-build = []
+no-log-ix-name = []
+
+[dependencies]
+anchor-lang.workspace = true
+bytemuck.workspace = true
+pinocchio.workspace = true
+sdp-intents-builder = { path = "../../crates/builder" }
+
+[dev-dependencies]
+anchor-v2-testing.workspace = true
+base64 = "=0.22.1"
+sdp-intents-planner = { path = "../../crates/planner" }
+sdp-intents-program-testing = { path = "../../crates/program-testing" }
+serde_json = "=1.0.154"
+solana-account = "=4.7.0"
+solana-address = { version = "=2.7.0", features = ["curve25519", "decode"] }
+
+[lints]
+workspace = true

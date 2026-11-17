@@ -45,7 +45,9 @@ const programs = readdirSync(new URL("..", import.meta.url), { withFileTypes: tr
   .filter(({ address }) => address);
 
 for (const { name, address } of programs) {
-  const path = new URL(`../target/deploy/${name}.so`, import.meta.url);
+  // A build with the bunker's private instructions (`just build-private-earn`) goes in when it exists.
+  const privateBuild = new URL(`../target/deploy/private/${name}.so`, import.meta.url);
+  const path = existsSync(privateBuild) ? privateBuild : new URL(`../target/deploy/${name}.so`, import.meta.url);
 
   if (!existsSync(path)) throw new Error(`${name}.so is not built. Run \`just build-programs\`.`);
 

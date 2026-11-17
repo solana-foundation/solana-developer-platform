@@ -85,6 +85,14 @@ pub(crate) async fn prepare_step(
     Ok(Prepared::Step(PreparedStep { json: plan_json::plan(&prepared, request), facts }))
 }
 
+/// The plan of `text`, a plan request, with no transaction. A shielded step has none here.
+pub(crate) async fn plan_of(service: &Service, text: &str) -> Result<Plan, ServiceError> {
+    match planned(service, text, None, None).await? {
+        Planning::Planned(planned) => Ok(planned.plan),
+        Planning::Build(_) => Err(needs_build()),
+    }
+}
+
 struct Planned {
     plan: Plan,
     output: PlanOutput,
@@ -210,8 +218,10 @@ pub async fn verify(service: &Service, body: &Value) -> Result<Value, ServiceErr
     let expected = body.get("expected").and_then(Value::as_str);
     let presigned = presigned(body)?;
 
+    let known = plan_json::known_intents(body.get("intents")).map_err(ServiceError::invalid_request)?;
+
     if presigned.is_empty() {
-        return Ok(plan_json::verified(&verified(chain, &message.decode(&tables)?).await?, expected));
+        return Ok(plan_json::verified(&verified(chain, &message.decode(&tables)?, &known).await?, expected));
     }
 
     let request = body
@@ -332,14 +342,18 @@ async fn call_remote(chain: &CachedRpc, call: &RemoteCall) -> Result<RemoteAnswe
     Ok(answer.read(&tables)?)
 }
 
+/// `known` are the caller's whole intents, which a private intent's message and a flow's part
+/// render from.
 async fn verified(
     chain: &CachedRpc,
     transaction: &sdp_intents_planner::Transaction,
+    known: &[Vec<u8>],
 ) -> Result<VerifiedTransaction, ServiceError> {
     let mut accounts = AccountMap::default();
+    let known: Vec<&[u8]> = known.iter().map(Vec::as_slice).collect();
 
     for _ in 0..MAX_VERIFY_ROUNDS {
-        match verify_transaction(transaction, &accounts)? {
+        match verify_transaction(transaction, &accounts, &known)? {
             VerifyStep::Fetch(addresses) => {
                 let fetched = chain.accounts(&addresses, Freshness::Live).await?;
                 accounts.insert_fetched(&addresses, fetched);

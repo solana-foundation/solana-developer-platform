@@ -1,17 +1,17 @@
 //! A plan of one step of a flow (`DESIGN.md`, 4.19). Its `verify_intent` carries the step's
 //! position and the flow's own intent, so the message can name the flow, and the signer's verifier
-//! checks that the step is the one that the flow names, with the inputs that the flow binds.
+//! checks that the step is the one that the flow names, with the inputs that the flow binds. The
+//! flow's intent holds only the inputs that the step shows, and the rest are blanked.
 
-use sdp_intents_engine::{Chain, Payers, Recipe};
+use sdp_intents_engine::{blank_flow_intent, Chain, Payers, Recipe};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{
-    check_step_binding, Address, BindingError, Implementation, Intent, StepBinding, Submitter, RECOVERY_BIT,
+    check_step_binding, Address, BindingError, Implementation, Intent, Interface, StepBinding, Submitter, RECOVERY_BIT,
 };
 
 use crate::registry::version_address;
-use crate::render::Column;
-use crate::values::Values;
 use crate::PlanError;
+use sdp_intents_render::{printable, Column, Values};
 
 /// The flow that a plan of one step belongs to: the flow's interface and implementation, the
 /// flow's own intent, and the step's position, from zero.
@@ -71,11 +71,21 @@ pub(crate) enum FlowRender {
 
 impl<'a> FlowStep<'a> {
     /// `verify_intent` carries the step's position, marked when the plan is its recovery, then the
-    /// flow's intent.
-    pub(crate) fn data(&self) -> Vec<u8> {
+    /// flow's intent with each input that the step does not show blanked. `step_private` holds the
+    /// step's own private inputs.
+    pub(crate) fn data(&self, step_private: u64) -> Result<Vec<u8>, PlanError> {
         let position = if self.recovery { self.step | RECOVERY_BIT } else { self.step };
+        let mut intent = self.intent.to_vec();
+        blank_flow_intent(
+            &mut intent,
+            &Interface::parse(self.interface)?,
+            &Implementation::parse(self.implementation)?,
+            self.step,
+            self.recovery,
+            step_private,
+        )?;
 
-        [&[position][..], self.intent].concat()
+        Ok([&[position][..], &intent].concat())
     }
 
     /// The flow context that `verify_intent` carries, read back.
@@ -109,6 +119,7 @@ impl<'a> FlowStep<'a> {
             recovery: self.recovery,
             fee_payer: payers.fee,
             rent_payer: payers.rent,
+            blanked: 0,
         };
 
         check_step_binding(&binding, step).map_err(|error| match error {
@@ -150,8 +161,8 @@ impl<'a> FlowStep<'a> {
                 let recover = &step.recover_implementation;
                 let id = format!(
                     "{}/{}@^{}",
-                    values.organization(&recover.id.publisher)?,
-                    crate::plan::printable(implementation.text(recover.name)?)?,
+                    crate::plan::organization(values.chain, &recover.id.publisher)?,
+                    printable(implementation.text(recover.name)?)?,
                     recover.id.version.major.get()
                 );
 
@@ -165,8 +176,8 @@ impl<'a> FlowStep<'a> {
             steps: steps.len(),
             id: format!(
                 "{}/{}@{version}",
-                values.organization(&id.publisher)?,
-                crate::plan::printable(implementation.name()?)?
+                crate::plan::organization(values.chain, &id.publisher)?,
+                printable(implementation.name()?)?
             ),
             outcome: values.render(implementation.message()?, Column::Message)?,
             approvals,
@@ -261,6 +272,49 @@ mod tests {
         assert_eq!(
             step(1, false).check_binding(&Intent::parse(&matching).unwrap(), payers),
             Err(PlanError::NotTheFlowStep(1))
+        );
+    }
+
+    /// The shield shows the sender, the mint and the amount. The transfer hides the mint and the
+    /// amount, so it shows only the sender and the recipient.
+    #[test]
+    fn each_step_carries_only_the_flow_inputs_that_it_shows() {
+        let catalog = catalog();
+        let usdc = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
+        let flow_intent = intent(
+            &catalog,
+            "token.transfer",
+            "privacy-rings-shield-and-transfer",
+            &format!(r#"{{ "from": "{FROM}", "to": "{TO}", "mint": "{usdc}", "amount": "5" }}"#),
+        );
+        let interface_bytes = catalog_bytes(&catalog, "token.transfer");
+        let implementation_bytes = catalog_bytes(&catalog, "privacy-rings-shield-and-transfer");
+        let transfer = catalog_bytes(&catalog, "privacy-rings-transfer");
+        let transfer_private = Implementation::parse(&transfer).unwrap().private_inputs().unwrap();
+        let step = |position| FlowStep {
+            interface: &interface_bytes,
+            implementation: &implementation_bytes,
+            intent: &flow_intent,
+            step: position,
+            recovery: false,
+        };
+        let carried = |data: Vec<u8>| -> Vec<Vec<u8>> {
+            let intent = Intent::parse(&data[1..]).unwrap();
+
+            (0..5).map(|input| intent.input(input).unwrap().to_vec()).collect()
+        };
+
+        let whole = carried([&[0][..], &flow_intent].concat());
+        let [from, to, mint, amount, memo] = whole.as_slice() else { panic!("five inputs") };
+        assert_eq!(memo, &[0]);
+
+        assert_eq!(
+            carried(step(0).data(0).unwrap()),
+            [from.clone(), vec![0; 32], mint.clone(), amount.clone(), vec![0]]
+        );
+        assert_eq!(
+            carried(step(1).data(transfer_private).unwrap()),
+            [from.clone(), to.clone(), vec![0; 32], vec![0; 8], vec![0]]
         );
     }
 

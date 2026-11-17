@@ -10,8 +10,8 @@ use crate::intents::{builder_roles, publish_transfer, unguarded, Published};
 use crate::svm::{failure, funded, send_plan, svm, Failure, SOL};
 use crate::token::{associated_token_account, set_mint, set_token_account, token_amount};
 
-/// The rent-exempt minimum of an account with no data, which a transfer to a new wallet funds.
-const NEW_WALLET_RENT: u64 = 890_880;
+/// The sender's transfer funds the new wallet, so the rent payer pays no rent.
+const NO_RENT: u64 = 0;
 
 const TEST_BUILDER_TRANSFER: &str = include_str!("../../../test-builder/fixtures/test-builder-transfer.json");
 
@@ -57,8 +57,7 @@ fn the_planner_builds_the_verify_intent_of_a_client() {
     let documents = published.compile(&intent("system-transfer", &wallets, SOL), &wallets.fee_payer.pubkey()).unwrap();
 
     let plan = prepare(&svm, &documents).unwrap();
-    let by_hand =
-        published.verify_instruction(&svm, &documents, &[], &[], unguarded(&svm, 1, NEW_WALLET_RENT)).unwrap();
+    let by_hand = published.verify_instruction(&svm, &documents, &[], &[], unguarded(&svm, 1, NO_RENT)).unwrap();
 
     assert_eq!(verify_at(&plan, 0).unwrap(), &by_hand);
     assert_eq!(plan.intents[0].span, 1..2);
@@ -107,7 +106,7 @@ fn verifies_a_builder_that_the_planner_planned() {
             &documents,
             &[test_builder::EXTRA_ACCOUNT],
             &builder_roles(&built),
-            unguarded(&svm, 1, NEW_WALLET_RENT),
+            unguarded(&svm, 1, NO_RENT),
         )
         .unwrap();
     assert_eq!(verify_at(&plan, 0).unwrap(), &by_hand);

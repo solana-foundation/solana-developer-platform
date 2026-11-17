@@ -1,19 +1,19 @@
-import type { ListedImplementation, ListedInterface, Recipe, Registry } from "@/api";
+import type { ListedImplementation, ListedInterface, Recipe, Registry, Wallet } from "@/api";
 import { recipeOf } from "@/api";
-import { Code, hexDump, Snippets } from "@/components/Code";
+import { spendsFrom } from "@/bunker";
+import { BunkerConsole } from "@/components/BunkerConsole";
+import { Code, hexDump } from "@/components/Code";
+import { Console } from "@/components/Console";
 import { InterfaceTab } from "@/components/InterfaceTab";
-import { Loop } from "@/components/Loop";
 import { AddressRow, Row } from "@/components/Plan";
 import { describe } from "@/errors";
 import type { IntentOptions, Output } from "@/intent";
-import { useImplementationVersion } from "@/queries";
-import { startSnippets } from "@/snippets";
+import { useBunker, useConnectedWallet, useImplementationVersion } from "@/queries";
 
-export type Tab = "intent" | "interface" | "implementation";
+export type Tab = "try" | "interface" | "implementation";
 
 interface Props {
   tab: Tab;
-  intent: object;
   request: object;
   requestKey: string;
   options: IntentOptions;
@@ -23,6 +23,7 @@ interface Props {
   /// The selected implementation's recipe, as the service matched it.
   recipe: Recipe | null;
   organizations: Registry["organizations"];
+  wallets: Wallet[];
   output: Output;
   tamper: boolean;
   malicious: boolean;
@@ -35,7 +36,7 @@ interface Props {
 }
 
 const TABS: { key: Tab; label: string }[] = [
-  { key: "intent", label: "Intent" },
+  { key: "try", label: "Try it" },
   { key: "interface", label: "Interface" },
   { key: "implementation", label: "Implementation" },
 ];
@@ -56,42 +57,56 @@ export function SidePanel(props: Props) {
         ))}
       </div>
 
-      <div className="side-body">
-        {props.tab === "intent" && <IntentTab {...props} />}
-        {props.tab === "interface" && (
-          <InterfaceTab listed={props.listed} organizations={props.organizations} />
-        )}
-        {props.tab === "implementation" && (
-          <ImplementationTab
-            implementation={props.implementation}
-            organizations={props.organizations}
-          />
-        )}
+      {/* The run stays mounted under the other tabs, so a look at a document keeps it. */}
+      <div className="side-body" hidden={props.tab !== "try"}>
+        <TryTab {...props} />
       </div>
+      {props.tab !== "try" && (
+        <div className="side-body">
+          {props.tab === "interface" ? (
+            <InterfaceTab listed={props.listed} organizations={props.organizations} />
+          ) : (
+            <ImplementationTab
+              implementation={props.implementation}
+              organizations={props.organizations}
+            />
+          )}
+        </div>
+      )}
     </section>
   );
 }
 
-function IntentTab(props: Props) {
+function TryTab(props: Props) {
+  const connected = useConnectedWallet();
+  const bunker = useBunker().data ?? null;
+  const viaBunker =
+    connected !== null && bunker !== null && spendsFrom(props.request, bunker.vault);
+
   return (
     <>
-      <Code text={JSON.stringify(props.intent, null, 2)} />
+      {viaBunker ? (
+        <BunkerConsole
+          key={props.requestKey}
+          request={props.request}
+          owner={connected.account.address}
+          ready={props.ready}
+          wallets={props.wallets}
+          onSent={props.onSent}
+        />
+      ) : (
+        <Console
+          key={props.requestKey}
+          request={props.request}
+          recipe={props.recipe}
+          tamper={props.tamper}
+          ready={props.ready}
+          wallets={props.wallets}
+          onSent={props.onSent}
+        />
+      )}
+      <Attacks {...props} />
       <Options {...props} />
-      <div className="section-sub">
-        The plan request holds the intent with its payers and options. Every intent starts the same
-        way, for one transaction or many.
-      </div>
-      <Snippets snippets={startSnippets(props.request)} />
-      <PrepareControls {...props} />
-      <Loop
-        key={props.requestKey}
-        request={props.request}
-        requestKey={props.requestKey}
-        recipe={props.recipe}
-        tamper={props.tamper}
-        ready={props.ready}
-        onSent={props.onSent}
-      />
     </>
   );
 }
@@ -121,49 +136,27 @@ function Switch(props: {
   );
 }
 
-/// The request's options in one place: what the chain checks, what the plan returns, and the
-/// switches that attack a plan to show the checks.
-function Options(props: Props) {
-  const frozen = props.recipe === "remote transaction";
+/// Switches that attack a plan. Each one ends in a refusal that the run shows.
+function Attacks(props: Props) {
   const attackable = props.recipe !== "shielded" && props.recipe !== "flow";
-  const check = (key: "verifyIntent" | "assertions") => (checked: boolean) =>
-    props.onOptions({ ...props.options, [key]: checked });
+
+  if (!attackable && props.recipe !== "remote") return null;
 
   return (
-    <div className="options">
-      <div className="section-title">Options</div>
-      <Switch
-        label="verify_intent"
-        sub="The registry checks the built instructions against the intent, or limits them to the implementation's programs when it cannot rebuild them."
-        checked={props.options.verifyIntent}
-        onChange={check("verifyIntent")}
-      />
-      <Switch
-        label="Lighthouse assertions"
-        sub="Each guarantee becomes an assertion after the segment."
-        checked={props.options.assertions}
-        onChange={check("assertions")}
-      />
-      {!frozen && (
-        <Switch
-          label="Instructions only"
-          sub="The plan holds no transaction. The caller compiles the instructions as legacy, v0, or v1."
-          checked={props.output === "instructions"}
-          onChange={(checked) => props.onOutput(checked ? "instructions" : "transaction")}
-        />
-      )}
+    <div className="attacks">
+      <div className="section-title">Try to break it</div>
       {props.recipe === "remote" && (
         <Switch
           label="Malicious endpoint"
-          sub="The Jupiter wrapper also approves an attacker. The assertions refuse it."
+          sub="The Jupiter wrapper also approves an attacker for your tokens."
           checked={props.malicious}
           onChange={props.onMalicious}
         />
       )}
       {attackable && (
         <Switch
-          label="Tamper with the plan"
-          sub="The service changes one built byte. verify_intent refuses it onchain."
+          label="Tamper with the transaction"
+          sub="The service changes one byte after it plans."
           checked={props.tamper}
           onChange={props.onTamper}
         />
@@ -172,30 +165,38 @@ function Options(props: Props) {
   );
 }
 
-/// What the recipe means for planning: a flow plans one step at a time, a shielded spend is built
-/// and proved by the spender, and a provider's transaction is checked by simulation only.
-function PrepareControls(props: Props) {
-  const callout = RECIPE_CALLOUTS[props.recipe ?? ""];
+/// What the chain checks and what the plan returns. Each one is a field of the request.
+function Options(props: Props) {
+  const frozen = props.recipe === "remote transaction";
+  const check = (key: "verifyIntent" | "assertions") => (checked: boolean) =>
+    props.onOptions({ ...props.options, [key]: checked });
 
-  return callout === undefined ? null : (
-    <div className={`callout ${callout.tone}`}>{callout.text}</div>
+  return (
+    <details className="options">
+      <summary>Request options</summary>
+      <Switch
+        label="verify_intent"
+        sub="The chain rebuilds the instructions from the registry."
+        checked={props.options.verifyIntent}
+        onChange={check("verifyIntent")}
+      />
+      <Switch
+        label="Lighthouse assertions"
+        sub="The chain asserts each guarantee after the instructions."
+        checked={props.options.assertions}
+        onChange={check("assertions")}
+      />
+      {!frozen && (
+        <Switch
+          label="Instructions only"
+          sub="You compile the transaction yourself."
+          checked={props.output === "instructions"}
+          onChange={(checked) => props.onOutput(checked ? "instructions" : "transaction")}
+        />
+      )}
+    </details>
   );
 }
-
-const RECIPE_CALLOUTS: Record<string, { tone: string; text: string }> = {
-  flow: {
-    tone: "callout-gray",
-    text: "This implementation is a flow: each step is its own transaction, and the loop below plans one step at a time.",
-  },
-  shielded: {
-    tone: "callout-amber",
-    text: "The spender's client builds and proves this spend, so verify_intent cannot rebuild it. It limits the spend to the pool, and the assertions bound its public effects. The notes inside stay hidden. The verifier reports the statement, and the wallet signs only a spend that it built from that statement.",
-  },
-  "remote transaction": {
-    tone: "callout-amber",
-    text: "The provider signs this transaction, so nothing onchain checks it. Turn both onchain checks off to accept it. The service's simulation checks every guarantee, and the verifier proves none of them.",
-  },
-};
 
 /// The default address means that the index follows its organization's authority.
 const FOLLOWS_ORGANIZATION = "11111111111111111111111111111111";

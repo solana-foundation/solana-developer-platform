@@ -8,6 +8,8 @@ pub struct Input {
     pub message: Vec<u8>,
     /// Each fetched account, with `None` for one that does not exist.
     pub accounts: Vec<(Address, Option<Account>)>,
+    /// The whole intents that the caller knows.
+    pub intents: Vec<Vec<u8>>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -36,12 +38,24 @@ impl Input {
         let message = reader.take(message_len, "message")?.to_vec();
         let count = reader.u32("account count")?;
         let accounts = (0..count).map(|_| reader.account()).collect::<Result<Vec<_>, _>>()?;
+        let intents = match reader.0.is_empty() {
+            true => Vec::new(),
+            false => {
+                let count = reader.u32("intent count")?;
+                (0..count)
+                    .map(|_| {
+                        let len = reader.u32("intent length")?;
+                        Ok(reader.take(len, "intent")?.to_vec())
+                    })
+                    .collect::<Result<Vec<_>, _>>()?
+            }
+        };
 
         if !reader.0.is_empty() {
             return Err(InputError::TrailingBytes);
         }
 
-        Ok(Self { message, accounts })
+        Ok(Self { message, accounts, intents })
     }
 
     /// `None` when the caller did not fetch `address`, and `Some(None)` when it does not exist.

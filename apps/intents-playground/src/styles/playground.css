@@ -35,6 +35,12 @@
   color: var(--emph-l);
 }
 
+.tree-package {
+  margin: 10px 12px 2px;
+  font-size: 12px;
+  color: var(--emph-l);
+}
+
 .sub-nav .tree-item {
   gap: 8px;
 }
@@ -140,7 +146,7 @@
 }
 
 .side-panel {
-  width: 460px;
+  width: clamp(460px, 48%, 760px);
   flex-shrink: 0;
   display: flex;
   flex-direction: column;
@@ -225,6 +231,22 @@
   gap: 6px;
 }
 
+.snippet-tab {
+  border: none;
+  background: none;
+  font-family: var(--font);
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--emph-l);
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.snippet-tab:hover {
+  color: var(--emph-xh);
+}
+
 .snippet-active {
   background: var(--emph-xh);
   color: white;
@@ -267,50 +289,6 @@
   gap: 12px;
 }
 
-.loop {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  border-top: 1px solid var(--border-l);
-  padding-top: 16px;
-}
-
-.loop-call,
-.loop-next,
-.loop-step {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  border: 1.5px solid var(--border-l);
-  border-radius: 10px;
-  padding: 12px;
-}
-
-.loop-next {
-  border-color: var(--emph-l);
-}
-
-.loop-step {
-  border-style: dashed;
-}
-
-.loop-call-top {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.loop details > summary {
-  cursor: pointer;
-  font-size: 13px;
-  color: var(--emph-m);
-}
-
-.loop details[open] > summary {
-  margin-bottom: 8px;
-}
-
 .circuit-detail {
   font-size: 12px;
   color: var(--emph-m);
@@ -323,46 +301,23 @@
   white-space: nowrap;
 }
 
-.prover-choice {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
-  gap: 8px;
+.options,
+.attacks {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.prover-option {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  border: 1.5px solid var(--border-l);
-  border-radius: 8px;
-  padding: 10px;
+.attacks {
+  border: 1.5px dashed var(--border-l);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.options > summary {
   cursor: pointer;
-}
-
-.prover-option.selected {
-  border-color: var(--emph-l);
-}
-
-.prover-option > span {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.prover-label {
   font-size: 13px;
-  color: var(--emph-xh);
-}
-
-.prover-sub {
-  font-size: 12px;
   color: var(--emph-m);
-}
-
-.options {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
 }
 
 .steps-bar {
@@ -408,4 +363,278 @@
 .steps-bar-step.stopped {
   color: var(--emph-l);
   text-decoration: line-through;
+}
+
+.side-body[hidden] {
+  display: none;
+}
+
+/* The Try it console: one card for each HTTP call. */
+.console {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.console-head,
+.console-actions,
+.call-head,
+.result-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.console-head {
+  justify-content: space-between;
+}
+
+.call {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border: 1.5px solid var(--border-l);
+  border-radius: 12px;
+  padding: 14px;
+}
+
+.call-number {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  background: var(--emph-xh);
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.call-title {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--emph-xh);
+}
+
+.call-host {
+  margin-left: auto;
+  font-size: 12px;
+  color: var(--emph-l);
+}
+
+.call-run {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.result {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.result-head {
+  font-size: 13px;
+  color: var(--emph-m);
+}
+
+.result-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+.result-time {
+  margin-left: auto;
+  color: var(--emph-l);
+}
+
+.json {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 12px;
+  line-height: 18px;
+  background: var(--gray-50);
+  border: 1px solid var(--border-xl);
+  border-radius: 12px;
+  padding: 12px 16px;
+  max-height: 460px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.json-line {
+  padding-left: 2ch;
+  text-indent: -2ch;
+}
+
+.json-children {
+  padding-left: 16px;
+}
+
+.json-key {
+  color: var(--emph-xh);
+}
+
+.json-string {
+  color: var(--green-tx);
+}
+
+.json-literal {
+  color: var(--blue-tx);
+}
+
+.json-fold,
+.json-more {
+  border: none;
+  background: none;
+  padding: 0;
+  font: inherit;
+  cursor: pointer;
+}
+
+.json-fold {
+  color: var(--emph-m);
+}
+
+.json-fold:hover,
+.json-more:hover {
+  text-decoration: underline;
+}
+
+.json-size {
+  margin-left: 8px;
+  color: var(--emph-xl);
+}
+
+.approval {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--sand-100);
+  border-radius: 12px;
+  padding: 14px 16px;
+}
+
+.approval-label {
+  font-size: 12px;
+  color: var(--emph-l);
+}
+
+.approval-what {
+  font-size: 15px;
+  line-height: 24px;
+  color: var(--emph-xh);
+}
+
+.approval-meta {
+  font-size: 13px;
+  color: var(--emph-m);
+}
+
+.approval-part + .approval-part::before {
+  content: " · ";
+  color: var(--emph-xl);
+}
+
+.name-chip {
+  display: inline-block;
+  padding: 0 7px;
+  margin: 0 1px;
+  border-radius: 6px;
+  background: white;
+  border: 1px solid var(--border-l);
+  line-height: 1.4;
+}
+
+.approval-exact > summary,
+.inside > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--emph-l);
+}
+
+.approval-exact code {
+  display: block;
+  margin-top: 6px;
+  font-size: 11px;
+  word-break: break-all;
+  color: var(--emph-m);
+}
+
+.inside[open] > summary {
+  margin-bottom: 8px;
+}
+
+.check-line {
+  font-size: 13px;
+  color: var(--emph-m);
+}
+
+.check-good {
+  color: var(--green-tx);
+}
+
+.check-warn {
+  color: var(--amber-tx);
+}
+
+.check-bad {
+  color: var(--red-tx);
+}
+
+.changes {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 10px;
+  background: var(--green-bg);
+  font-size: 14px;
+}
+
+.changes li {
+  display: flex;
+  justify-content: space-between;
+}
+
+.change-in {
+  font-weight: 600;
+  color: var(--green-tx);
+}
+
+.change-out {
+  font-weight: 600;
+  color: var(--emph-xh);
+}
+
+.error-view {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.error-headline {
+  font-weight: 550;
+}
+
+.error-more {
+  cursor: pointer;
+  font-size: 12px;
+}
+
+.inline-choice {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--emph-m);
+}
+
+/* The bunker's text is one line, which the card wraps so that every byte shows. */
+.code pre.bunker-text {
+  white-space: pre-wrap;
+  word-break: break-all;
 }

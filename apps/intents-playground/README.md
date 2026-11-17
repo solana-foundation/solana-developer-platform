@@ -55,8 +55,9 @@ nothing on a real cluster.
 
 ## What it shows
 
-- The registry: each organization's interfaces, and the implementations behind each one. A switch
-  shows unapproved implementations.
+- The registry: each organization's packages, each package's interfaces, and the implementations
+  behind each interface. Documents in no package come first. A switch shows unapproved
+  implementations.
 - The interface page: the display template as the title, the inputs as a form, the postconditions
   as guarantees, and each implementation with whether its `applies` checks hold.
 - Solana Privacy Rings, on an interface with a shielded implementation: each wallet's private
@@ -66,27 +67,35 @@ nothing on a real cluster.
   creates, and what it deposits and withdraws. `privacy-rings-shield-and-transfer` is a flow: it
   shields public funds, then transfers them. The tree lists the circuit that each spend proves
   with.
-- Intent: the intent JSON and the `POST /v1/intents` request as curl, TypeScript, and Rust. An
-  amount is a decimal, which the service converts with the mint's decimals.
-- The loop: every intent runs the same loop, for one transaction or many (`DESIGN.md`, 4.1). Each
-  call shows its curl and its answer, and `next` says what to do: have the wallet build a shielded
-  spend, proved in the wallet or on the service, sign each step, wait for its condition, or nothing, because the flow is done. For a step to sign, the panel shows its message,
-  each instruction with its part of the segment, and the compute units. `Verify` runs
-  `@sdp/intents-verifier` in the browser. It reads the registry from the surfnet's RPC through the
-  dev server's `/rpc`, never from the service. `Sign and send` stays off until the verifier proves
-  the step's message, and signs with the local wallets. A request of one step ends there: its sign
-  says `then: done`, so the calls stay folded and nothing asks for `continue`. A flow shows its
-  steps as a bar, and the next call sends `progress` back with the signatures. "Run the loop for
-  me" makes every call without a click. The calls stay in the browser's storage, so a refresh
-  continues the flow.
+- Try it: each HTTP call of the request as a numbered card, with its code in curl, TypeScript, and
+  Rust, and its answer. A transfer is two calls: `POST /v1/intents` to the service, then `POST
+  /send` to the local wallet. An amount is a decimal, which the service converts with the mint's
+  decimals. The answer's `progress` starts folded, because the caller only sends it back. A step to
+  sign shows its message with the known addresses named, and `@sdp/intents-verifier` checks it in
+  the browser as soon as it arrives. The verifier reads the registry from the surfnet's RPC
+  through the dev server's `/rpc`, never from the service. `Sign and send` stays off until the
+  verifier proves the step's message. A landed step shows each balance that it changed. A flow
+  adds a wallet `build` for each private spend and a `continue` call after each step, and shows
+  its steps as a bar. "Run every call" makes every call without a click. A run lives in memory: a
+  change to the request starts a new run, and the Interface and Implementation tabs keep it.
+- Browser wallet: a Wallet Standard wallet, such as Solflare. Bunker mode is on by default: the
+  wallet's bunker vault (`programs/bunker`) holds the funds and shows as a wallet, the wallet signs
+  the text of each intent, and a local wallet sends the transaction and pays its fees. Try it then
+  calls `POST /v1/bunker/prepare` and shows the text byte for byte. With bunker mode off, the
+  wallet signs transactions from its own account. "Fund on the surfnet" funds whichever spends.
+- Private bunker: in bunker mode, the wallet signs the Privacy Rings derivation message once, then
+  registers, shields USDC from a local wallet, and sends it privately to another owner. The service
+  builds each spend (`/v1/bunker/private/*`), the wallet signs its text, and the page proves the
+  signature in a worker with xark-wasm (`just build-prover`). The dev server serves the page
+  cross-origin isolated, so the worker proves on every core.
 - Deprecation: a deprecated interface or implementation shows a badge in the tree and on its
   candidate, with its replacement and end of life, and the first answer lists the warnings.
 - Interface: the selected interface, its authorities and versions, and its document as the registry holds it.
 - Implementation: the selected implementation, its versions, and its document as the registry holds it.
 
-"Tamper with the plan" makes the service change one byte of a built instruction. The verifier still
-renders the plan's message, because it reads only `verify_intent`, and `verify_intent` refuses the
-transaction onchain.
+"Try to break it" holds the attacks. "Tamper with the transaction" makes the service change one byte
+of a built instruction. The verifier still proves the plan's message, because it reads only
+`verify_intent`, and `verify_intent` refuses the transaction when the wallet sends it.
 
 The Ondo implementations route through the Jupiter wrapper, at tier 2. Their side panel has a switch that
 makes the wrapper also approve an attacker, which the segment's assertions refuse. The test

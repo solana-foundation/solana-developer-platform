@@ -89,9 +89,15 @@ export class Verifier {
   }
 
   /// One step with no IO: the accounts to fetch next, or what `message` proves. `accounts` holds
-  /// every account that the earlier steps asked for.
-  step(message: Uint8Array, accounts: ReadonlyMap<string, Account | null>): VerifyStep {
-    const input = encodeInput(message, accounts);
+  /// every account that the earlier steps asked for. `intents` are the whole intents that the
+  /// caller knows, such as its plan's `intents` and `flowIntent`: a private intent and a flow's
+  /// intent go onchain with inputs blanked, so each renders from the one of them that blanks to it.
+  step(
+    message: Uint8Array,
+    accounts: ReadonlyMap<string, Account | null>,
+    intents: readonly Uint8Array[] = []
+  ): VerifyStep {
+    const input = encodeInput(message, accounts, intents);
     const exports = this.#exports;
     // `input` can grow the memory, which detaches the old buffer, so the buffer is read after it.
     const inputAt = exports.input(input.length) >>> 0;
@@ -109,11 +115,15 @@ export class Verifier {
   }
 
   /// Runs each step, and answers its fetches with `getMultipleAccounts` on `rpc`.
-  async verifyMessage(message: Uint8Array, rpc: string): Promise<VerifiedTransaction> {
+  async verifyMessage(
+    message: Uint8Array,
+    rpc: string,
+    intents: readonly Uint8Array[] = []
+  ): Promise<VerifiedTransaction> {
     const accounts = new Map<string, Account | null>();
 
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
-      const step = this.step(message, accounts);
+      const step = this.step(message, accounts, intents);
 
       if ("verified" in step) return step.verified;
 
@@ -163,7 +173,8 @@ function exportsOf(instance: WebAssembly.Instance): Exports {
 /// The input layout of `intents/crates/verifier-wasm/src/lib.rs`.
 function encodeInput(
   message: Uint8Array,
-  accounts: ReadonlyMap<string, Account | null>
+  accounts: ReadonlyMap<string, Account | null>,
+  intents: readonly Uint8Array[]
 ): Uint8Array {
   const text = new TextEncoder();
   const address = (base58: string) => {
@@ -182,7 +193,17 @@ function encodeInput(
           u32(account.data.length),
           account.data,
         ];
-  const parts = [u32(message.length), message, u32(accounts.size), ...[...accounts].flatMap(entry)];
+  const known =
+    intents.length === 0
+      ? []
+      : [u32(intents.length), ...intents.flatMap((intent) => [u32(intent.length), intent])];
+  const parts = [
+    u32(message.length),
+    message,
+    u32(accounts.size),
+    ...[...accounts].flatMap(entry),
+    ...known,
+  ];
   const input = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let offset = 0;
 

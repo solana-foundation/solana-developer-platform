@@ -1,0 +1,20 @@
+[package]
+name = "sdp-intents-prover-wasm"
+description = "The bunker circuits' Groth16 prover for the browser: xark-wasm, built for wasm32 and bound with wasm-bindgen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+xark-wasm = "=0.4.0"
+# The `wasm-bindgen` CLI must be this exact version (`cargo install wasm-bindgen-cli --version
+# =0.2.130`), the one that the workspace's lockfile holds.
+wasm-bindgen = "=0.2.130"
+
+[lints]
+workspace = true

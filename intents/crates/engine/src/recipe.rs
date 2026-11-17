@@ -84,15 +84,17 @@ impl<'a> Recipe<'a> {
     /// interface at its version, that each input holds a value of its type, and that the input
     /// checks of `applies` hold. An optional input that the recipe does not read must be absent,
     /// because a recipe that does not read an input cannot fail on it. The owner hints of
-    /// `applies` need account data, so `resolve` checks them.
+    /// `applies` need account data, so `resolve` checks them. `blanked` is an intent whose private
+    /// inputs are blanked, as the registry gets it, so no hint on one is checked.
     pub fn bind(
         interface: Interface<'a>,
         implementation: Implementation<'a>,
         intent: Intent<'a>,
         payers: Payers<'a>,
+        blanked: bool,
     ) -> Result<Self, EngineError> {
         Ok(Self {
-            documents: Documents::bind(interface, implementation, intent, payers)?,
+            documents: Documents::bind(interface, implementation, intent, payers, blanked)?,
             addresses: Addresses::default(),
             missing_hints: HintAccounts::default(),
             complete: false,
@@ -112,6 +114,7 @@ impl<'a> Recipe<'a> {
             Implementation::parse_published(implementation)?,
             Intent::parse(intent)?,
             payers,
+            true,
         )
     }
 
@@ -122,7 +125,13 @@ impl<'a> Recipe<'a> {
         intent: &'a [u8],
         payers: Payers<'a>,
     ) -> Result<Self, EngineError> {
-        Self::bind(Interface::parse(interface)?, Implementation::parse(implementation)?, Intent::parse(intent)?, payers)
+        Self::bind(
+            Interface::parse(interface)?,
+            Implementation::parse(implementation)?,
+            Intent::parse(intent)?,
+            payers,
+            false,
+        )
     }
 
     /// Derives every address that the chain's data allows, and checks the owner hints. `Missing`

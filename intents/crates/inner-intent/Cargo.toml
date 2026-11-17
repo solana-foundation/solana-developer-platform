@@ -1,0 +1,18 @@
+[package]
+name = "sdp-intents-inner-intent"
+workspace = "../../programs"
+description = "An intent that a program runs by CPI as its PDA, checked by the registry before and after"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+pinocchio = { workspace = true, features = ["alloc"] }
+sdp-intents-spec.workspace = true
+solana-address = { version = "=2.7.0", features = ["decode"] }
+solana-sha256-hasher.workspace = true
+
+[lints]
+workspace = true

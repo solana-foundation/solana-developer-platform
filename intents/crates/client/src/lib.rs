@@ -9,12 +9,15 @@
 //! let client = sdp_intents_client::Client::new("https://api.mainnet-beta.solana.com");
 //! let prepared = client.prepare(request)?;
 //! let compiled = prepared.compiled.as_ref().ok_or(sdp_intents_client::ClientError::Decode("no message".into()))?;
-//! let verified = client.verify_message(compiled.message.bytes())?;
+//! let known: Vec<&[u8]> = prepared.plan.intents.iter().map(|intent| intent.intent.as_slice()).collect();
+//! let verified = client.verify_message(compiled.message.bytes(), &known)?;
 //! assert_eq!(verified.message, prepared.plan.message);
 //! # Ok(())
 //! # }
 //! ```
 
+pub mod bunker;
+pub mod check_call;
 pub mod json;
 pub mod remote;
 pub mod rpc;
@@ -143,7 +146,13 @@ impl Client {
         Ok(fetched)
     }
 
+    /// An RPC cannot set accounts before it simulates, so a simulation that starts from a projected
+    /// state needs the service's simulator.
     fn simulate(&self, simulation: &Simulation) -> Result<SimulationResult, ClientError> {
+        if !simulation.state.is_empty() {
+            return Err(ClientError::Compile("an RPC cannot simulate from a projected state".to_owned()));
+        }
+
         let transaction = rpc::simulation_transaction(simulation)?;
         let response = self.rpc.simulate_transaction_with_config(&transaction, rpc::simulation_config(simulation))?;
 

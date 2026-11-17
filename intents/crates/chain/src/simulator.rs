@@ -82,7 +82,8 @@ impl CachedRpc {
         }
 
         let transaction = rpc::simulation_transaction(simulation)?;
-        let loaded = self.load(simulation, known).await?;
+        let mut loaded = self.load(simulation, known).await?;
+        loaded.accounts.extend(simulation.state.iter().map(|(address, account)| (*address, Some(account.clone()))));
         let inner = std::sync::Arc::clone(&self.inner);
         let observe = simulation.observe.clone();
 
@@ -357,6 +358,7 @@ mod tests {
             },
             observe: vec![recipient],
             fixed: None,
+            state: Vec::new(),
         };
 
         let result = rpc.simulate(&simulation, &AccountMap::default()).await.unwrap();

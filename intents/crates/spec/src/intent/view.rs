@@ -49,6 +49,17 @@ impl<'a> Intent<'a> {
         self.text(*range)
     }
 
+    /// Where input `index` sits in the intent's bytes, for a caller that blanks it in place.
+    pub fn input_range(&self, index: u8) -> Result<core::ops::Range<usize>, SpecError> {
+        let range = self.inputs()?.get(usize::from(index)).ok_or(SpecError::BadIndex)?;
+        let start = usize::from(self.fixed.pool.offset.get())
+            .checked_add(usize::from(range.offset.get()))
+            .ok_or(SpecError::OutOfBounds)?;
+        let end = start.checked_add(usize::from(range.len.get())).ok_or(SpecError::OutOfBounds)?;
+
+        Ok(start..end)
+    }
+
     fn text(&self, range: PoolRefV1) -> Result<&'a [u8], SpecError> {
         Region::new(self.body).pool(self.fixed.pool)?.get(range)
     }

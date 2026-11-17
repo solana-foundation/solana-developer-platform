@@ -20,6 +20,10 @@ pub struct Simulation {
     /// The message to run in place of `transaction` when it is set. `transaction` then holds what
     /// the message decodes to, so the caller can load its accounts.
     pub fixed: Option<FixedMessage>,
+    /// Accounts that start in this state, over what the simulator loads: what a spend that cannot
+    /// run in the simulation leaves (`projection.rs`). A simulator that cannot set accounts must
+    /// refuse a simulation that has any.
+    pub state: Vec<(Address, Account)>,
 }
 
 /// A serialized message that the simulation runs as it is, such as a provider's signed message.
@@ -148,6 +152,6 @@ impl Simulation {
         let instructions = earlier.iter().cloned().chain([create_scratch, call]).collect();
         let transaction = Transaction::unbudgeted(funder, instructions);
 
-        Ok(Self { transaction, observe: vec![scratch], fixed: None })
+        Ok(Self { transaction, observe: vec![scratch], fixed: None, state: Vec::new() })
     }
 }

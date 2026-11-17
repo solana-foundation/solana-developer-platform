@@ -1,0 +1,36 @@
+[package]
+name = "private-earn"
+description = "SDP's ring program for Privacy Rings, as a spike: runs any registry implementation for a shielded owner, as one position's PDA"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = ["no-log-ix-name"]
+no-entrypoint = []
+cpi = ["no-entrypoint"]
+idl-build = []
+no-log-ix-name = []
+# Bunker owners' private spends (`src/private`). Off by default, so a release can leave them out.
+private = ["dep:sdp-intents-bunker-proof", "dep:sdp-intents-render"]
+# The cluster that a private text names. A build with neither names mainnet.
+devnet = []
+testnet = []
+
+[dependencies]
+anchor-lang.workspace = true
+bytemuck.workspace = true
+sdp-intents-bunker-proof = { path = "../../crates/bunker-proof", optional = true }
+sdp-intents-render = { path = "../../crates/render", optional = true }
+sdp-intents-spec.workspace = true
+pinocchio.workspace = true
+sdp-intents-inner-intent = { path = "../../crates/inner-intent" }
+solana-sha256-hasher.workspace = true
+
+[lints]
+workspace = true

@@ -46,15 +46,13 @@ mod onchain;
 mod plan;
 mod planner;
 mod programs;
+mod projection;
 mod registry;
 mod remote;
-mod render;
 mod segment;
 mod shielded;
 mod simulation;
-mod time;
 mod transaction;
-mod values;
 mod verifier;
 mod verify;
 
@@ -73,9 +71,9 @@ pub use remote::{
     FrozenTransaction, InputValue, ProviderSignature, RemoteAnswer, RemoteCall, RemoteInput, RemoteOutput,
 };
 pub use sdp_intents_engine::Payers;
+pub use sdp_intents_render::utc_time;
 pub use shielded::{ShieldedCall, ShieldedCircuit, ShieldedLeg, ShieldedNote, ShieldedSpend};
 pub use simulation::{FixedMessage, ReturnData, Simulation, SimulationResult};
-pub use time::utc_time;
 pub use transaction::{Budget, RequiredSignature, SignerRole, Transaction, COMPUTE_BUDGET_PROGRAM};
 pub use verifier::{verify_transaction, VerifiedIntent, VerifiedTransaction, VerifyError, VerifyStep};
 

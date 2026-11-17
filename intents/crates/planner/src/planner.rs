@@ -7,8 +7,11 @@ use sdp_intents_spec::Address;
 
 use crate::accounts::Overlay;
 use crate::flow_step::{FlowPart, FlowRender, FlowStep};
-use crate::plan::{plan_message, MessageHeader, MessagePart, PlannedIntent};
+use sdp_intents_render::MessagePart;
+
+use crate::plan::{plan_message, MessageHeader, PlannedIntent};
 use crate::programs::{CLOCK_SYSVAR, CLOCK_UNIX_TIMESTAMP};
+use crate::projection::{Projected, Projection};
 use crate::segment::{Earlier, Segment, SegmentPlanner, SegmentStep};
 use crate::{AccountMap, Budget, Instruction, IntentDocuments, Plan, PlanError, RequiredSignature, Simulation};
 
@@ -71,6 +74,8 @@ pub struct Planner<'a> {
     after: AccountMap,
     last: Option<Measured>,
     frozen: Option<FrozenTransaction>,
+    projection: Option<Projection>,
+    projected: Vec<(Address, crate::Account)>,
 }
 
 /// The simulation of the transaction up to the end of the last planned segment.
@@ -113,7 +118,7 @@ impl<'a> Planner<'a> {
         if let Some(flow) = request.flow {
             let [step] = request.intents.as_slice() else { return Err(PlanError::NotTheFlowStep(flow.step)) };
             flow.check_binding(&sdp_intents_spec::Intent::parse(step.intent)?, request.payers)?;
-            let data = flow.data();
+            let data = flow.data(sdp_intents_spec::Implementation::parse(step.implementation)?.private_inputs()?)?;
             segments.iter_mut().for_each(|segment| segment.flow = data.clone());
         }
 
@@ -133,6 +138,8 @@ impl<'a> Planner<'a> {
             after: AccountMap::default(),
             last: None,
             frozen: None,
+            projection: None,
+            projected: Vec::new(),
         })
     }
 
@@ -141,6 +148,20 @@ impl<'a> Planner<'a> {
     pub fn with_funder(mut self, funder: Address) -> Self {
         self.segments.iter_mut().for_each(|segment| segment.funder = funder);
         self
+    }
+
+    /// Plans the intents to run after a spend in one program instruction, as a ring program runs
+    /// them. Every simulation starts from the state that the spend's public legs leave: its
+    /// withdrawals and its deposits.
+    pub fn after_spend(mut self, withdrawals: &[crate::ShieldedLeg], deposits: &[crate::ShieldedLeg]) -> Self {
+        self.projection = Some(Projection::new(withdrawals, deposits));
+        self
+    }
+
+    /// The state that the spend of `after_spend` leaves, once the planner has read what it needs.
+    /// A caller simulates the plan from it, such as to quote what an intent returns.
+    pub fn projected_state(&self) -> &[(Address, crate::Account)] {
+        &self.projected
     }
 
     pub fn next<C: Chain>(&mut self, chain: &C) -> Result<Step, PlanError> {
@@ -163,6 +184,19 @@ impl<'a> Planner<'a> {
             }
         }
 
+        if let Some(projection) = self.projection.as_mut() {
+            match projection.resolve(chain)? {
+                Projected::Missing(addresses) => return Ok(Step::Fetch(addresses)),
+                Projected::Ready(state) => {
+                    let (addresses, accounts): (Vec<_>, Vec<_>) =
+                        state.iter().map(|(address, account)| (*address, Some(account.clone()))).unzip();
+                    self.after.insert_fetched(&addresses, accounts);
+                    self.projected = state.to_vec();
+                    self.projection = None;
+                }
+            }
+        }
+
         loop {
             let Some(segment) = self.segments.get_mut(self.intents.len()) else {
                 return self.finish().map(|plan| Step::Done(Box::new(plan)));
@@ -170,7 +204,7 @@ impl<'a> Planner<'a> {
 
             let overlay = Overlay { after: &self.after, base: chain };
             let fee = self.last.as_ref().map_or(0, |last| last.fee);
-            let earlier = Earlier { instructions: &self.instructions, fee, chain: &overlay };
+            let earlier = Earlier { instructions: &self.instructions, fee, chain: &overlay, state: &self.projected };
 
             match segment.next(&earlier)? {
                 SegmentStep::Fetch(addresses) => return Ok(Step::Fetch(addresses)),
@@ -272,6 +306,7 @@ impl<'a> Planner<'a> {
             units_consumed: last.units_consumed,
             units_by_instruction: last.units_by_instruction,
             frozen,
+            flow_intent: self.flow.map(|flow| flow.intent.to_vec()),
         })
     }
 }
@@ -399,6 +434,20 @@ mod tests {
         planner.simulated(spl_result(400_000_000, SOL - 15_000)).unwrap();
 
         assert!(matches!(planner.next(&accounts), Ok(Step::Done(_))));
+    }
+
+    /// The rent payer pays only the fee, so another signer funded the new token account.
+    #[test]
+    fn rent_that_another_signer_pays_is_not_the_rent_payers() {
+        let documents = Compiled::spl_transfer();
+        let mut planner = Planner::new(&request(&[&documents], 5_000), SCRATCH).unwrap();
+        let mut accounts = chain();
+        spl_final_simulation(&mut planner, &mut accounts);
+
+        planner.simulated(spl_result(400_000_000, SOL - 15_000)).unwrap();
+        let Ok(Step::Done(plan)) = planner.next(&accounts) else { panic!("the plan is done") };
+
+        assert!(plan.message.ends_with(" | not checked onchain, only simulated"), "{}", plan.message);
     }
 
     #[test]

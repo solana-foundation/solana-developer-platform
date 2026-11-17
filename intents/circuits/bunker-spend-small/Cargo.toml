@@ -1,0 +1,23 @@
+[package]
+name = "bunker-spend-small"
+description = "A bunker owner's private spend, signed as a text of up to 552 bytes"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dependencies]
+bunker-gadgets = { path = "../bunker-gadgets" }
+xark = "=0.4.0"
+xark-ed25519 = "=0.4.0"
+
+[dev-dependencies]
+bunker-testing = { path = "../bunker-testing" }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(xark)'] }
+
+[workspace]

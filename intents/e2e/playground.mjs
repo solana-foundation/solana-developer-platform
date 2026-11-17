@@ -5,11 +5,14 @@
 //
 //   node e2e/playground.mjs [rpc]
 
+import { execFileSync } from "node:child_process";
 import { mkdirSync } from "node:fs";
 
 import { REGISTRY, TOKEN_PROGRAM, USDC, USDT, cli, keypair, rpcClient } from "./surfnet.mjs";
 
 const RPC = process.argv[2] ?? "http://127.0.0.1:8899";
+const PRIVATE_EARN = "7Bnvxty4UvuJbUzn7FsBkJu2KEUiqwTQNwndhZcRbS3t";
+const BUNKER_SETUP = new URL("../target/debug/bunker-setup", import.meta.url).pathname;
 const WALLETS = new URL("../target/playground/wallets/", import.meta.url).pathname;
 const rpc = rpcClient(RPC);
 
@@ -42,9 +45,14 @@ if (!cli("plan", ...registry).includes("holds every definition")) {
 }
 
 console.log("the registry holds every definition");
+
+// The ring program's ring and its user tree, which bunker owners register in for private spends.
+// The `authority` wallet is the program's upgrade authority, which creates the ring.
+await rpc("surfnet_setProgramAuthority", [PRIVATE_EARN, authority.address]);
+execFileSync(BUNKER_SETUP, ["--rpc", RPC, "--keypair", authority.path], { stdio: "inherit" });
 wallets.forEach(({ name, address }) => console.log(`  ${name.padEnd(9)} ${address}`));
 console.log("\nnow run the Jupiter wrapper, the stand-in provider, and the service:");
 console.log("  node adapters/jupiter.mjs");
 console.log(`  cargo run -p sdp-intents-test-provider -- ${RPC}`);
 console.log(`  cargo run -p sdp-intents-local-wallet -- --rpc ${RPC} --wallets ${WALLETS} --ring-indexer http://127.0.0.1:8784`);
-console.log(`  cargo run -p sdp-intents-service -- --rpc ${RPC} --allow-tamper`);
+console.log(`  cargo run -p sdp-intents-service -- --rpc ${RPC} --allow-tamper --prover http://127.0.0.1:3001 --ring-indexer http://127.0.0.1:8784`);

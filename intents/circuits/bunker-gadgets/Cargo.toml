@@ -1,0 +1,18 @@
+[package]
+name = "bunker-gadgets"
+description = "What the bunker's circuits share: circom Poseidon, SHA-512, Ed25519 over a whole message, the text commitment, the user tree, and Privacy Rings notes"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+xark = "=0.4.0"
+xark-bignum = "=0.4.0"
+xark-bits = "=0.4.0"
+xark-ed25519 = "=0.4.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(xark)'] }
+
+[workspace]

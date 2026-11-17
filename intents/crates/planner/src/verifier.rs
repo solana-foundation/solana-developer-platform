@@ -11,16 +11,16 @@
 
 use core::ops::Range;
 
-use sdp_intents_engine::{Chain, Payers, Recipe, Resolution};
+use sdp_intents_engine::{blank_private_inputs, Chain, Payers, Recipe, Resolution};
 use sdp_intents_spec::wire::DocumentKind;
-use sdp_intents_spec::{Address, Intent, RecipeKind};
+use sdp_intents_spec::{Address, Implementation, Intent, Interface, RecipeKind};
 
 use crate::flow_step::{FlowPart, FlowRender, FlowStep};
-use crate::plan::{plan_message, MessageHeader, MessagePart};
+use crate::plan::{message_part, plan_message, MessageHeader};
 use crate::registry::{verify_intent_discriminator, version_address, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 use crate::shielded::{self, ShieldedSpend};
-use crate::values::Values;
 use crate::{Instruction, PlanError, Transaction};
+use sdp_intents_render::{MessagePart, Values};
 
 /// A version account holds the 8-byte discriminator, the version, and the publish slot, then the
 /// document.
@@ -84,6 +84,12 @@ pub enum VerifyError {
     ExpiriesDiffer,
     /// The `verify_intent` instructions name different flows, or a flow step holds more than one.
     FlowsDiffer,
+    /// The `verify_intent` at this position holds a private intent with its private inputs
+    /// blanked, and the caller knows no intent that blanks to it, so the message cannot be read.
+    PrivateIntentUnknown(usize),
+    /// The flow's intent goes onchain with the inputs that the step does not show blanked, and the
+    /// caller knows no flow intent that blanks to it.
+    FlowIntentUnknown(usize),
     /// The account is not the registry's version account of the document that the intent names.
     NotAVersion(Address),
 }
@@ -109,6 +115,14 @@ impl core::fmt::Display for VerifyError {
             Self::PayersDiffer => f.write_str("the verify_intent instructions name different rent payers"),
             Self::ExpiriesDiffer => f.write_str("the verify_intent instructions name different expiries"),
             Self::FlowsDiffer => f.write_str("the verify_intent instructions name different flows"),
+            Self::PrivateIntentUnknown(position) => write!(
+                f,
+                "the verify_intent at {position} holds a private intent, and the caller knows none that it blanks"
+            ),
+            Self::FlowIntentUnknown(position) => write!(
+                f,
+                "the verify_intent at {position} holds a blanked flow intent, and the caller knows none that it blanks"
+            ),
             Self::NotAVersion(address) => write!(f, "{} is not the version account of its document", base58(address)),
         }
     }
@@ -153,7 +167,14 @@ struct ShieldedPart {
 }
 
 /// Verifies `transaction` against `chain`, which holds the accounts that earlier steps asked for.
-pub fn verify_transaction<C: Chain>(transaction: &Transaction, chain: &C) -> Result<VerifyStep, VerifyError> {
+/// `known` holds the intents that the caller knows, such as the ones of its plan request. A private
+/// intent goes onchain with its private inputs blanked, so the message renders from the one of
+/// `known` that blanks to the onchain bytes.
+pub fn verify_transaction<C: Chain>(
+    transaction: &Transaction,
+    chain: &C,
+    known: &[&[u8]],
+) -> Result<VerifyStep, VerifyError> {
     let verifies = decode_all(transaction)?;
     let rent_payer = verifies.first().map(|verify| account(verify, RENT_PAYER)).transpose()?;
 
@@ -169,9 +190,14 @@ pub fn verify_transaction<C: Chain>(transaction: &Transaction, chain: &C) -> Res
 
     let rent_payer = rent_payer.unwrap_or(transaction.fee_payer);
     let payers = Payers { fee: &transaction.fee_payer, rent: &rent_payer };
-    let parts = verifies.iter().map(|verify| part(verify, payers, chain)).collect::<Result<Vec<_>, _>>()?;
+    let intents = verifies.iter().map(|verify| full_intent(verify, chain, known)).collect::<Result<Vec<_>, _>>()?;
+    let parts = verifies
+        .iter()
+        .zip(&intents)
+        .map(|(verify, intent)| part(verify, intent.as_ref().map(|whole| whole.bytes.as_slice()), payers, chain))
+        .collect::<Result<Vec<_>, _>>()?;
 
-    let flow = resolve_flow(&verifies, payers, chain)?;
+    let flow = resolve_flow(&verifies, intents.first().and_then(Option::as_ref), payers, chain, known)?;
     let flow_missing = match &flow {
         FlowResolved::Missing(addresses) => addresses.as_slice(),
         _ => &[],
@@ -252,10 +278,14 @@ enum FlowResolved {
 
 /// Every `verify_intent` names the same flow context. A flow step holds one intent, which must be
 /// the flow's step at its position with the inputs that the flow binds.
+/// `step_intent` is the step's whole intent, once its documents are loaded. The flow renders from
+/// the one of `known` that blanks to the onchain flow intent.
 fn resolve_flow<C: Chain>(
     verifies: &[DecodedVerify<'_>],
+    step_intent: Option<&WholeIntent>,
     payers: Payers<'_>,
     chain: &C,
+    known: &[&[u8]],
 ) -> Result<FlowResolved, VerifyError> {
     let Some(first) = verifies.first() else { return Ok(FlowResolved::None) };
 
@@ -277,14 +307,24 @@ fn resolve_flow<C: Chain>(
     else {
         return Ok(FlowResolved::Missing(vec![interface_address, implementation_address]));
     };
-    let flow = FlowStep::of_data(
+    let onchain = FlowStep::of_data(
         document(&interface_address, &interface, DocumentKind::Interface, outer.interface())?,
         document(&implementation_address, &implementation, DocumentKind::Implementation, outer.implementation())?,
         first.flow,
     )
     .ok_or_else(bad)?;
 
-    flow.check_binding(&Intent::parse(first.intent).map_err(|_| bad())?, payers)?;
+    let Some(step_intent) = step_intent else { return Ok(FlowResolved::None) };
+    let blanks_to_onchain = |whole: &[u8]| {
+        FlowStep { intent: whole, ..onchain }.data(step_intent.private_inputs).ok().as_deref() == Some(first.flow)
+    };
+    let whole = known
+        .iter()
+        .copied()
+        .find(|whole| blanks_to_onchain(whole))
+        .ok_or(VerifyError::FlowIntentUnknown(first.position))?;
+    let flow = FlowStep { intent: whole, ..onchain };
+    flow.check_binding(&Intent::parse(&step_intent.bytes).map_err(|_| bad())?, payers)?;
 
     Ok(match flow.render(payers, chain)? {
         FlowRender::Missing(addresses) => FlowResolved::Missing(addresses),
@@ -367,8 +407,62 @@ fn decode<'t>(
     })
 }
 
-/// The intent's part of the message, rendered from the documents in the version accounts.
-fn part<C: Chain>(verify: &DecodedVerify<'_>, payers: Payers<'_>, chain: &C) -> Result<Part, VerifyError> {
+/// An intent with no input blanked, and which of its inputs its implementation keeps private.
+struct WholeIntent {
+    bytes: Vec<u8>,
+    private_inputs: u64,
+}
+
+/// The whole intent that a `verify_intent` holds: its bytes, or for a private intent the one of
+/// `known` whose private inputs blank to them. `None` until the version accounts are loaded.
+fn full_intent<C: Chain>(
+    verify: &DecodedVerify<'_>,
+    chain: &C,
+    known: &[&[u8]],
+) -> Result<Option<WholeIntent>, VerifyError> {
+    let bad = || VerifyError::BadVerifyIntent(verify.position);
+    let intent = Intent::parse(verify.intent).map_err(|_| bad())?;
+    let interface_version = account(verify, INTERFACE_VERSION)?;
+    let implementation_version = account(verify, IMPLEMENTATION_VERSION)?;
+
+    let (Some(interface), Some(implementation)) =
+        (chain.account(&interface_version), chain.account(&implementation_version))
+    else {
+        return Ok(None);
+    };
+
+    let interface = document(&interface_version, &interface, DocumentKind::Interface, intent.interface())?;
+    let implementation =
+        document(&implementation_version, &implementation, DocumentKind::Implementation, intent.implementation())?;
+    let interface = Interface::parse(interface).map_err(PlanError::from)?;
+    let implementation = Implementation::parse(implementation).map_err(PlanError::from)?;
+
+    let private_inputs = implementation.private_inputs().map_err(PlanError::from)?;
+
+    if private_inputs == 0 {
+        return Ok(Some(WholeIntent { bytes: verify.intent.to_vec(), private_inputs }));
+    }
+
+    let blanks_to_onchain = |whole: &[u8]| {
+        let mut blanked = whole.to_vec();
+        blank_private_inputs(&mut blanked, &interface, &implementation).is_ok() && blanked == verify.intent
+    };
+
+    known
+        .iter()
+        .find(|whole| blanks_to_onchain(whole))
+        .map(|whole| Some(WholeIntent { bytes: whole.to_vec(), private_inputs }))
+        .ok_or(VerifyError::PrivateIntentUnknown(verify.position))
+}
+
+/// The intent's part of the message, rendered from the documents in the version accounts and the
+/// whole intent.
+fn part<C: Chain>(
+    verify: &DecodedVerify<'_>,
+    whole: Option<&[u8]>,
+    payers: Payers<'_>,
+    chain: &C,
+) -> Result<Part, VerifyError> {
     let intent = Intent::parse(verify.intent).map_err(|_| VerifyError::BadVerifyIntent(verify.position))?;
     let interface_version = account(verify, INTERFACE_VERSION)?;
     let implementation_version = account(verify, IMPLEMENTATION_VERSION)?;
@@ -382,7 +476,8 @@ fn part<C: Chain>(verify: &DecodedVerify<'_>, payers: Payers<'_>, chain: &C) -> 
     let interface = document(&interface_version, &interface, DocumentKind::Interface, intent.interface())?;
     let implementation =
         document(&implementation_version, &implementation, DocumentKind::Implementation, intent.implementation())?;
-    let mut recipe = Recipe::parse(interface, implementation, verify.intent, payers).map_err(PlanError::from)?;
+    let whole = whole.ok_or(VerifyError::BadVerifyIntent(verify.position))?;
+    let mut recipe = Recipe::parse(interface, implementation, whole, payers).map_err(PlanError::from)?;
 
     if let Resolution::Missing(missing) = recipe.resolve(chain).map_err(PlanError::from)? {
         return Ok(Part::Missing(missing.addresses().copied().collect()));
@@ -393,14 +488,18 @@ fn part<C: Chain>(verify: &DecodedVerify<'_>, payers: Payers<'_>, chain: &C) -> 
     }
 
     let values = Values { recipe: &recipe, chain, outputs: verify.outputs };
-    let missing: Vec<Address> =
-        values.message_accounts()?.into_iter().filter(|address| chain.account(address).is_none()).collect();
+    let missing: Vec<Address> = values
+        .message_accounts()
+        .map_err(PlanError::from)?
+        .into_iter()
+        .filter(|address| chain.account(address).is_none())
+        .collect();
 
     if !missing.is_empty() {
         return Ok(Part::Missing(missing));
     }
 
-    let message = values.message()?;
+    let message = message_part(&values)?;
     let shielded = match recipe.implementation().recipe().map_err(PlanError::from)? {
         RecipeKind::Shielded => {
             let circuit = shielded::circuit_address(&recipe)?;

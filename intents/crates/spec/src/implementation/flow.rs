@@ -159,6 +159,29 @@ impl<'a> Implementation<'a> {
         self.step_values(step.recover_inputs)
     }
 
+    /// The flow inputs that the step at `position` shows, one bit for each: the ones that it binds
+    /// to an input of its own outside `step_private`. The flow's intent goes onchain at each step
+    /// with every other input blanked, so no step shows a flow input that its own transaction hides.
+    pub fn shown_flow_inputs(&self, position: u8, recovery: bool, step_private: u64) -> Result<u64, SpecError> {
+        let step = self.steps()?.get(usize::from(position)).ok_or(SpecError::BadIndex)?;
+        let inputs = match recovery {
+            false => self.step_inputs(step)?,
+            true => self.recover_inputs(step)?,
+        };
+
+        inputs.iter().zip(0u8..).try_fold(0u64, |shown, (input, index)| {
+            let private = step_private.checked_shr(u32::from(index)).is_some_and(|bits| bits & 1 == 1);
+            let value = ValueRef::try_from(input.value)?;
+
+            Ok(match value.source {
+                ValueSource::Input if !private => {
+                    shown | 1u64.checked_shl(u32::from(value.index)).ok_or(SpecError::BadIndex)?
+                }
+                _ => shown,
+            })
+        })
+    }
+
     /// The condition at `index`, or `None` for `NO_CONDITION`.
     pub fn condition(&self, index: u8) -> Result<Option<&'a ConditionV1>, SpecError> {
         if index == NO_CONDITION {

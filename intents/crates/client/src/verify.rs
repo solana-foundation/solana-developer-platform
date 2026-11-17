@@ -11,16 +11,18 @@ use crate::{Client, ClientError};
 const MAX_FETCH_ROUNDS: usize = 8;
 
 impl Client {
-    /// The plan message that `message` proves, and the instructions that no segment holds.
-    pub fn verify_message(&self, message: &[u8]) -> Result<VerifiedTransaction, ClientError> {
-        self.verify(&self.decode(&WireMessage::parse(message)?)?)
+    /// The plan message that `message` proves, and the instructions that no segment holds. `known`
+    /// holds the intents that the signer knows, such as its plan's, which the message of a private
+    /// intent renders from.
+    pub fn verify_message(&self, message: &[u8], known: &[&[u8]]) -> Result<VerifiedTransaction, ClientError> {
+        self.verify(&self.decode(&WireMessage::parse(message)?)?, known)
     }
 
-    pub fn verify(&self, transaction: &Transaction) -> Result<VerifiedTransaction, ClientError> {
+    pub fn verify(&self, transaction: &Transaction, known: &[&[u8]]) -> Result<VerifiedTransaction, ClientError> {
         let mut accounts = AccountMap::default();
 
         for _ in 0..MAX_FETCH_ROUNDS {
-            match verify_transaction(transaction, &accounts)? {
+            match verify_transaction(transaction, &accounts, known)? {
                 VerifyStep::Fetch(addresses) => accounts.insert_fetched(&addresses, self.fetch(&addresses)?),
                 VerifyStep::Done(verified) => return Ok(*verified),
             }

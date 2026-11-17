@@ -601,6 +601,41 @@ fn the_update_authority_deprecates_an_implementation_for_a_replacement() {
     assert_eq!(deprecation(&svm), None);
 }
 
+/// The update authority lists an interface in a package, moves it to another, and lists it in none.
+/// A package name follows the rules of an organization name, up to 32 bytes.
+#[test]
+fn the_update_authority_lists_a_document_in_a_package() {
+    let Implemented { mut svm, organization, interface_index, .. } = implemented().unwrap();
+    let change = IndexChange {
+        authority: organization.authority.pubkey(),
+        organization: organization.address,
+        index: interface_index,
+    };
+    let package = |svm: &LiteSVM| {
+        let data = index_data(svm, &interface_index).unwrap();
+        sdp_intents_registry_client::IndexView::parse(&data).unwrap().package().map(str::to_owned)
+    };
+
+    send(&mut svm, &[change.set_package("earn")], &[&organization.authority]).unwrap();
+    assert_eq!(package(&svm).as_deref(), Some("earn"));
+
+    send(&mut svm, &[change.set_package("payments")], &[&organization.authority]).unwrap();
+    assert_eq!(package(&svm).as_deref(), Some("payments"));
+
+    for bad in ["two words", &"a".repeat(33)] {
+        let refused = send(&mut svm, &[change.set_package(bad)], &[&organization.authority]).unwrap_err();
+        assert!(refused.is(RegistryError::BadName), "{refused}");
+    }
+
+    let stranger = funded(&mut svm, SOL).unwrap();
+    let by_stranger = IndexChange { authority: stranger.pubkey(), ..change };
+    let refused = send(&mut svm, &[by_stranger.set_package("stolen")], &[&stranger]).unwrap_err();
+    assert!(refused.is(RegistryError::WrongAuthority), "{refused}");
+
+    send(&mut svm, &[change.set_package("")], &[&organization.authority]).unwrap();
+    assert_eq!(package(&svm), None);
+}
+
 #[test]
 fn an_implementation_must_name_a_published_interface_version() {
     let mut svm = svm().unwrap();

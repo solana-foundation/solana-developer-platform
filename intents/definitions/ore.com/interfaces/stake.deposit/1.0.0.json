@@ -1,0 +1,19 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "ore.com/stake.deposit",
+  "version": "1.0.0",
+  "inputs": [
+    { "name": "owner", "type": "address", "signer": true },
+    { "name": "mint", "type": "mint" },
+    { "name": "amount", "type": "u64", "display": { "amount": { "mint": "{inputs.mint}" } } }
+  ],
+  "outputs": [],
+  "display": "Stake {inputs.amount} {inputs.mint} in ORE staking",
+  "postConditions": [
+    { "outflow": { "from": "{inputs.owner}", "mint": "{inputs.mint}", "max": "{inputs.amount}" },
+      "message": "{inputs.owner} sends at most {inputs.amount} of {inputs.mint}" },
+    { "noOtherOutflows": { "from": "{inputs.owner}" },
+      "message": "nothing else leaves {inputs.owner}" }
+  ]
+}

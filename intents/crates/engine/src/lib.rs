@@ -53,6 +53,7 @@ mod hints;
 mod instructions;
 mod payers;
 mod pda;
+mod private;
 mod recipe;
 mod resolve;
 mod value;
@@ -66,6 +67,7 @@ pub use error::EngineError;
 pub use instructions::{BuiltAccount, BuiltInstruction, Instructions};
 pub use payers::Payers;
 pub use pda::{program_address, ASSOCIATED_TOKEN_PROGRAM};
+pub use private::{blank_flow_intent, blank_private_inputs};
 pub use recipe::{Bumps, Missing, NamedAta, Recipe, Resolution};
 pub use value::Bytes;
 

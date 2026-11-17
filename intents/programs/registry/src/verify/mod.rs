@@ -18,6 +18,7 @@
 
 mod assertions;
 mod chain;
+mod check;
 mod position;
 mod program_recipe;
 mod registry;
@@ -38,6 +39,8 @@ use crate::state::{spec_address, version};
 use assertions::SegmentAssertions;
 use chain::PassedAccounts;
 use position::Segment;
+
+pub use check::*;
 
 #[derive(Accounts)]
 pub struct VerifyIntent {
@@ -106,7 +109,7 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
     let mut recipe = Recipe::parse_published(interface, implementation, args.intent, payers).map_err(refused)?;
     recipe.state_bumps(args.bumps).map_err(refused)?;
     recipe.state_builder_bumps(args.builder_bumps).map_err(refused)?;
-    registry::check_indexes(accounts, &recipe)?;
+    registry::check_indexes(accounts.interface_index.account(), accounts.implementation_index.account(), &recipe)?;
 
     let layout = args.layout;
     let flow_accounts = usize::from(!args.flow.is_empty());
@@ -117,7 +120,8 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
         .ok_or(RegistryError::WrongGuardedAccounts)?;
     let (implementation, rest) = passed.split_at(implementation_len);
     let (guarded, flow_version) = rest.split_at(usize::from(layout.guarded_accounts));
-    check_flow(args.flow, flow_version.first(), args.intent, payers)?;
+    let blanked = recipe.private_inputs().map_err(refused)?;
+    check_flow(args.flow, flow_version.first(), args.intent, payers, blanked)?;
     let chain = PassedAccounts::borrow(implementation)?;
     resolve(&mut recipe, &chain)?;
 
@@ -247,7 +251,14 @@ fn check_options(intent: &[u8]) -> Result<IntentOptions> {
 /// is the last account, and the flow must name this intent as its step at that position, with the
 /// inputs that it binds. A version account that the registry owns holds the document of its id, so
 /// matching the flow intent's id is enough.
-fn check_flow(flow: &[u8], version_account: Option<&AccountView>, intent: &[u8], payers: Payers<'_>) -> Result<()> {
+/// `blanked` is the step's private inputs, which its intent holds blanked.
+fn check_flow(
+    flow: &[u8],
+    version_account: Option<&AccountView>,
+    intent: &[u8],
+    payers: Payers<'_>,
+    blanked: u64,
+) -> Result<()> {
     let Some((&position, flow_intent)) = flow.split_first() else { return Ok(()) };
     let account = version_account.ok_or(RegistryError::WrongAccount)?;
     let data = version::load(account, DocumentKind::Implementation)?;
@@ -259,6 +270,7 @@ fn check_flow(flow: &[u8], version_account: Option<&AccountView>, intent: &[u8],
         recovery: position & sdp_intents_spec::RECOVERY_BIT != 0,
         fee_payer: payers.fee,
         rent_payer: payers.rent,
+        blanked,
     };
     let step_intent = Intent::parse(intent).map_err(|error| refused(error.into()))?;
 

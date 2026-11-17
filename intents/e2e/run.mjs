@@ -128,7 +128,7 @@ async function runFlow(first, resumed) {
       const signatures = [];
 
       for (const step of answer.next.steps) {
-        const sent = await wallet("/send", JSON.stringify({ message: step.transaction.messageBytes }));
+        const sent = await wallet("/send", JSON.stringify({ message: step.transaction.messageBytes, intents: intentsOf(step) }));
         signatures.push(sent.signature);
       }
 
@@ -151,7 +151,7 @@ async function sendRefusal(answer, reason) {
   const message = answer.next?.steps?.[0]?.transaction?.messageBytes;
   if (message === undefined) throw new Error(`no step to sign: ${JSON.stringify(answer).slice(0, 400)}`);
 
-  const refused = await wallet("/send", JSON.stringify({ message })).then(
+  const refused = await wallet("/send", JSON.stringify({ message, intents: intentsOf(answer.next.steps[0]) })).then(
     () => undefined,
     (error) => error.message,
   );
@@ -211,9 +211,17 @@ function expect(condition, message) {
 
 /// Whether the TypeScript verifier, which reads only the RPC, proves the plan's message from the
 /// base64 `message`.
+/// The plan's whole intents, which a private intent's message renders from.
+function intentsOf(plan) {
+  const intents = (plan.intents ?? []).map((planned) => planned.intent);
+
+  return plan.flowIntent ? [...intents, plan.flowIntent] : intents;
+}
+
 async function typescriptProves(message, plan) {
   const bytes = Uint8Array.from(atob(message), (character) => character.charCodeAt(0));
-  const verified = await verifier.verifyMessage(bytes, RPC);
+  const intents = intentsOf(plan).map((intent) => Uint8Array.from(atob(intent), (character) => character.charCodeAt(0)));
+  const verified = await verifier.verifyMessage(bytes, RPC, intents);
 
   return verified.message === plan.message && verified.unverified.length === 0;
 }
@@ -357,8 +365,8 @@ try {
   console.log("the service reads the registry");
   const listing = await service("/v1/registry");
   expect(
-    listing.interfaces.length === 8 && listing.implementations.length === 18 && listing.circuits.length === 1,
-    "it lists 8 interfaces, 18 implementations, and 1 circuit",
+    listing.interfaces.length === 13 && listing.implementations.length === 24 && listing.circuits.length === 1,
+    "it lists 13 interfaces, 24 implementations, and 1 circuit",
   );
 
   const transfer = await service("/v1/interfaces/solana.org/token.transfer");
@@ -634,6 +642,9 @@ try {
     "the shielded spend runs with verify_intent and the assertions",
   );
   expect(await typescriptProves(shielded.transaction.messageBytes, shielded), "the verifier proves the spend's message");
+  const amount = new Uint8Array(new BigUint64Array([250_000_000n]).buffer);
+  const onchain = Buffer.from(shielded.transaction.messageBytes, "base64");
+  expect(!onchain.includes(Buffer.from(amount)), "the transaction holds no private amount: verify_intent gets the intent with it blanked");
 
   const unasserted = await service(
     "/v1/intents",
@@ -767,7 +778,8 @@ try {
     stopShieldSigning.next.steps[0].message.includes(" | if it stops after step 1: recover with solana.org/privacy-rings-unshield@^1"),
     "the shield's message names its recovery",
   );
-  const shieldSent = await wallet("/send", JSON.stringify({ message: stopShieldSigning.next.steps[0].transaction.messageBytes }));
+  const shieldStep = stopShieldSigning.next.steps[0];
+  const shieldSent = await wallet("/send", JSON.stringify({ message: shieldStep.transaction.messageBytes, intents: intentsOf(shieldStep) }));
   expect(await ringBalanceReaches(sender.address, 1_100_000_000), "the shield lands");
 
   let stopAnswer = await service(

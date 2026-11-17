@@ -20,7 +20,7 @@ use spr_client::prover::known_proving_keys;
 use spr_client::user_registry::{register_if_absent, resolve_registered_address, StrictRegistration};
 use spr_client::{
     compile_message, sign_transaction, ComputeBudgetConfig, ProverClient, Rpc as _, SignedPrivateTransaction,
-    SolanaRpc, Submission, UnsignedMessage, UtxoScan, ZolanaClient, ZolanaIndexer,
+    SolanaRpc, SprClient, SprIndexer, Submission, UnsignedMessage, UtxoScan,
 };
 use spr_interface::pda;
 use spr_keypair::{ShieldedKeypair, SigningKey};
@@ -198,20 +198,20 @@ impl ShieldedWallet {
 
 /// A connection to a privacy ring's RPC, indexer, and prover.
 pub struct Shielded {
-    client: ZolanaClient<SolanaRpc>,
-    indexer: ZolanaIndexer,
+    client: SprClient<SolanaRpc>,
+    indexer: SprIndexer,
     tree: Address,
 }
 
 impl Shielded {
     pub fn connect(endpoints: &Endpoints) -> Self {
-        let client = ZolanaClient::new(
+        let client = SprClient::new(
             SolanaRpc::new(endpoints.rpc.clone()),
-            ZolanaIndexer::new(&endpoints.indexer),
+            SprIndexer::new(&endpoints.indexer),
             ProverClient::new(endpoints.prover.clone()),
         );
 
-        Self { client, indexer: ZolanaIndexer::new(&endpoints.indexer), tree: endpoints.tree }
+        Self { client, indexer: SprIndexer::new(&endpoints.indexer), tree: endpoints.tree }
     }
 
     /// Writes the wallet's registry record, which maps its Solana address to its shielded address,
@@ -538,7 +538,7 @@ impl Shielded {
         Ok(scan.spendable)
     }
 
-    pub fn client(&self) -> &ZolanaClient<SolanaRpc> {
+    pub fn client(&self) -> &SprClient<SolanaRpc> {
         &self.client
     }
 }
@@ -559,7 +559,7 @@ mod tests {
 
     /// The `circuit` that `intents/definitions` pins for Privacy Rings. A new key set changes it, and
     /// each shielded implementation then needs a new version.
-    const DEFINITIONS_KEY_SET: &str = "affddbe0260740233c15f3f9545b1f873f99035d2f6dc55233e70f3a06b90d80";
+    const DEFINITIONS_KEY_SET: &str = "e19699018bbf0b7bf1f5b42ea2944498a981c119400a7c4b53d0884460136cbe";
 
     #[test]
     fn the_definitions_pin_this_key_set() {

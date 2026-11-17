@@ -53,10 +53,11 @@ mod test_support;
 pub use address::Address;
 pub use circuit::{Circuit, ProofSystem};
 pub use error::SpecError;
+#[cfg(not(target_os = "solana"))]
+pub use implementation::{check_flow_guarantees, FlowDocuments, GuaranteeError, StepDocuments};
 pub use implementation::{
-    check_flow_guarantees, check_step_binding, AddressSource, AppliesKind, BindingError, ConditionKind, Encoding,
-    FlowDocuments, GuaranteeError, Implementation, RecipeKind, Segment, ShieldedEntry, ShieldedProtocol, StepBinding,
-    StepDocuments, StepValue, Submitter, RECOVERY_BIT,
+    check_step_binding, AddressSource, AppliesKind, BindingError, ConditionKind, Encoding, Implementation, RecipeKind,
+    Segment, ShieldedEntry, ShieldedProtocol, StepBinding, StepValue, Submitter, RECOVERY_BIT,
 };
 pub use intent::{Intent, IntentOptions};
 pub use interface::Interface;

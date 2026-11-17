@@ -180,6 +180,10 @@ impl IndexChange {
 
         registry_instruction(instruction::SetDeprecation { deprecated, end_of_life }.data(), accounts)
     }
+
+    pub fn set_package(&self, package: &str) -> Instruction {
+        registry_instruction(instruction::SetPackage { package: package.as_bytes() }.data(), self.accounts())
+    }
 }
 
 pub fn write_buffer(writer: &Address, buffer_id: u32, document_len: u16, offset: u16, bytes: &[u8]) -> Instruction {

@@ -29,6 +29,10 @@ pub enum EngineError {
     },
     /// A builder call holds more than 64 accounts.
     TooManyAccounts,
+    /// A private input is not a value of a fixed size, so blanking it would leave its length.
+    PrivateInput {
+        input: u8,
+    },
     /// A builder asked for a payer as an account. A builder names the rent payer only with the
     /// placeholder.
     PayerAccount,
@@ -81,6 +85,12 @@ impl fmt::Display for EngineError {
             Self::WrongDocument => f.write_str("the intent names other documents"),
             Self::WrongInterface => f.write_str("the implementation does not implement this interface version"),
             Self::BadInput { input } => write!(f, "input {input} does not hold a value of its type"),
+            Self::PrivateInput { input } => {
+                write!(
+                    f,
+                    "input {input} stays off the chain and has no fixed size, so blanking it would leave its length"
+                )
+            }
             Self::AppliesFailed { applies } => write!(f, "applies check {applies} does not hold"),
             Self::UnusedInput { input } => write!(f, "input {input} is present, and the recipe does not read it"),
             Self::WrongRecipe { expected } => write!(f, "the call needs a {expected:?} recipe"),

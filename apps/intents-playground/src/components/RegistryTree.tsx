@@ -20,14 +20,14 @@ interface Props {
   onSelectImplementation: (implementation: ListedImplementation) => void;
 }
 
-/// Each organization with its interfaces, and each interface with the implementations behind it. An
-/// organization's implementations of other organizations' interfaces follow its interfaces.
+/// Each organization with its packages, each package with its interfaces, and each interface with the
+/// implementations behind it. Documents in no package come first. An organization's implementations of
+/// other organizations' interfaces follow its interfaces.
 export function RegistryTree(props: Props) {
   const { registry, showUnapproved } = props;
   const visible = registry.implementations.filter(
     (implementation) => showUnapproved || implementation.approved
   );
-  const ownInterfaces = new Set(registry.interfaces.map((listed) => listed.id));
 
   return (
     <aside className="sidebar">
@@ -40,45 +40,14 @@ export function RegistryTree(props: Props) {
         </div>
 
         <nav className="nav-groups">
-          {registry.organizations.map((organization) => {
-            const interfaces = registry.interfaces.filter(
-              (listed) => listed.organization === organization.name
-            );
-            const foreign = visible.filter(
-              (implementation) =>
-                implementation.organization === organization.name &&
-                !interfaces.some((listed) => listed.id === implementation.interface) &&
-                ownInterfaces.has(implementation.interface ?? "")
-            );
-
-            return (
-              <div className="nav-group" key={organization.address}>
-                <div className="nav-section-label">{organization.name}</div>
-                {interfaces.map((listed) => (
-                  <InterfaceItem
-                    key={listed.address}
-                    listed={listed}
-                    implementations={visible.filter(
-                      (implementation) => implementation.interface === listed.id
-                    )}
-                    {...props}
-                  />
-                ))}
-                {foreign.map((implementation) => (
-                  <ImplementationItem
-                    key={implementation.address}
-                    implementation={implementation}
-                    {...props}
-                  />
-                ))}
-                {(registry.circuits ?? [])
-                  .filter((circuit) => circuit.organization === organization.name)
-                  .map((circuit) => (
-                    <CircuitItem key={circuit.address} circuit={circuit} />
-                  ))}
-              </div>
-            );
-          })}
+          {registry.organizations.map((organization) => (
+            <div className="nav-group" key={organization.address}>
+              <div className="nav-section-label">{organization.name}</div>
+              {packagesOf(registry, visible, organization.name).map((group) => (
+                <PackageItems key={group.name ?? ""} group={group} {...props} />
+              ))}
+            </div>
+          ))}
         </nav>
       </div>
 
@@ -97,6 +66,78 @@ export function RegistryTree(props: Props) {
         </label>
       </div>
     </aside>
+  );
+}
+
+/// What one package of an organization lists. `name` is null for the documents in no package.
+interface PackageGroup {
+  name: string | null;
+  interfaces: ListedInterface[];
+  /// The package's implementations of other organizations' interfaces.
+  foreign: ListedImplementation[];
+  circuits: ListedIndex[];
+  /// Every visible implementation, which each interface filters for its own.
+  implementations: ListedImplementation[];
+}
+
+function packagesOf(
+  registry: Registry,
+  visible: ListedImplementation[],
+  organization: string
+): PackageGroup[] {
+  const ownInterfaces = new Set(registry.interfaces.map((listed) => listed.id));
+  const interfaces = registry.interfaces.filter((listed) => listed.organization === organization);
+  const foreign = visible.filter(
+    (implementation) =>
+      implementation.organization === organization &&
+      !interfaces.some((listed) => listed.id === implementation.interface) &&
+      ownInterfaces.has(implementation.interface ?? "")
+  );
+  const circuits = (registry.circuits ?? []).filter(
+    (circuit) => circuit.organization === organization
+  );
+  const names = [
+    ...new Set([...interfaces, ...foreign, ...circuits].map((listed) => listed.package)),
+  ];
+  const ordered = names.sort((a, b) => (a === null ? -1 : b === null ? 1 : a.localeCompare(b)));
+  const inPackage = (name: string | null) => (listed: ListedIndex) => listed.package === name;
+
+  return ordered.map((name) => ({
+    name,
+    interfaces: interfaces.filter(inPackage(name)),
+    foreign: foreign.filter(inPackage(name)),
+    circuits: circuits.filter(inPackage(name)),
+    implementations: visible,
+  }));
+}
+
+function PackageItems(props: Props & { group: PackageGroup }) {
+  const { group } = props;
+
+  return (
+    <>
+      {group.name !== null && <div className="tree-package">{group.name}</div>}
+      {group.interfaces.map((listed) => (
+        <InterfaceItem
+          key={listed.address}
+          listed={listed}
+          implementations={group.implementations.filter(
+            (implementation) => implementation.interface === listed.id
+          )}
+          {...props}
+        />
+      ))}
+      {group.foreign.map((implementation) => (
+        <ImplementationItem
+          key={implementation.address}
+          implementation={implementation}
+          {...props}
+        />
+      ))}
+      {group.circuits.map((circuit) => (
+        <CircuitItem key={circuit.address} circuit={circuit} />
+      ))}
+    </>
   );
 }
 

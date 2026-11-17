@@ -1,5 +1,5 @@
 import { describe } from "@/errors";
-import { MINTS } from "@/known";
+import { tokenAmount } from "@/known";
 import { useRing, useShield } from "@/queries";
 
 const SHIELDED_LAMPORTS = 1_000_000_000;
@@ -55,13 +55,4 @@ export function PrivacyRing() {
       </div>
     </div>
   );
-}
-
-/// A known mint's amount in its units, and any other mint's in base units.
-function tokenAmount(mint: string, amount: string): string {
-  const known = MINTS.find((listed) => listed.address === mint);
-
-  return known === undefined
-    ? `${amount} ${mint.slice(0, 4)}…`
-    : `${(Number(amount) / 10 ** known.decimals).toLocaleString()} ${known.symbol}`;
 }

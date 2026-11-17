@@ -23,6 +23,9 @@ pub struct StepBinding<'a> {
     pub recovery: bool,
     pub fee_payer: &'a Address,
     pub rent_payer: &'a Address,
+    /// The step's private inputs, one bit each, when the step's intent holds them blanked, as
+    /// `verify_intent` gets it. The binding skips them.
+    pub blanked: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,9 +65,13 @@ pub fn check_step_binding(binding: &StepBinding<'_>, step: &Intent<'_>) -> Resul
         return Err(BindingError::NotTheStep);
     }
 
-    inputs.iter().zip(0u8..).try_for_each(|(input, index)| match binds(binding, input, step.input(index)?)? {
-        true => Ok(()),
-        false => Err(BindingError::NotTheStep),
+    let blanked = |index: u8| binding.blanked.checked_shr(u32::from(index)).is_some_and(|bits| bits & 1 == 1);
+
+    inputs.iter().zip(0u8..).filter(|(_, index)| !blanked(*index)).try_for_each(|(input, index)| {
+        match binds(binding, input, step.input(index)?)? {
+            true => Ok(()),
+            false => Err(BindingError::NotTheStep),
+        }
     })
 }
 

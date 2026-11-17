@@ -33,6 +33,11 @@ build-programs:
 idl:
     cd programs && cargo run -q -p sdp-intents-idl
 
+# The bunker circuits' prover as WebAssembly, in `apps/intents-playground/public/prover`. Needs the
+# `wasm-bindgen` CLI at the version that `crates/prover-wasm` pins.
+build-prover:
+    node ../apps/intents-playground/build-prover.mjs
+
 # The verifier as WebAssembly, in `packages/sdp-intents-verifier/wasm`. The playground and the e2e
 # verify with it.
 build-verifier:
@@ -65,10 +70,32 @@ e2e rpc="http://127.0.0.1:8899": build-programs build-verifier fetch-zolana
     node programs/tools/deploy-surfnet.mjs {{rpc}}
     node e2e/run.mjs {{rpc}}
 
+# The ring program with the bunker's private instructions, in `programs/target/deploy/private`.
+build-private-earn:
+    cd programs && cargo build-sbf --manifest-path private-earn/Cargo.toml --features private --sbf-out-dir target/deploy/private
+
+# The bunker circuits' builds and proving keys, under each circuit's `target/xark`. The setup is
+# seeded, so the keys match the committed verifiers (`circuits/*/verifier`). Anyone can forge a
+# proof under them, so they are for tests only. Needs the `xark` CLI (`cargo install xark-cli
+# --version =0.4.0`).
+bunker-keys:
+    for circuit in bunker-register bunker-spend-small bunker-spend-large; do (cd circuits/$circuit && xark build && xark setup --deterministic-rng 4242); done
+
+# A bunker owner's private spends (`crates/private-earn-spike/tests/bunker.rs`) against the surfnet
+# that `spike-private-earn` needs.
+spike-bunker: build-programs build-private-earn
+    cargo test -p sdp-intents-private-earn-spike --test bunker -- --ignored --nocapture
+
+# The private Earn spike (`packages/sdp-intents/specs/private-earn-spike.md`) against a running
+# surfnet with Privacy Rings, Photon, and the prover (`just surfnet`, `deploy-surfnet.mjs`, `just zolana`).
+spike-private-earn: build-programs
+    cargo test -p sdp-intents-private-earn-spike --test surfnet -- --ignored --nocapture --test-threads 1
+
 # A surfnet for `apps/intents-playground`: place the programs, fund the playground wallets, publish
 # the definitions, then serve the API with those wallets. It runs in the foreground.
-playground rpc="http://127.0.0.1:8899": build-programs idl build-verifier fetch-zolana
+playground rpc="http://127.0.0.1:8899": build-programs build-private-earn idl build-verifier build-prover fetch-zolana
     cargo build -q -p sdp-intents-cli -p sdp-intents-service -p sdp-intents-test-provider -p sdp-intents-local-wallet
+    cargo build -q -p sdp-intents-private-earn-spike --bin bunker-setup
     node programs/tools/deploy-surfnet.mjs {{rpc}}
     node e2e/playground.mjs {{rpc}}
-    bash -c 'trap "kill 0" EXIT; node programs/tools/zolana-services.mjs {{rpc}} & node adapters/jupiter.mjs & ./target/debug/sdp-intents-test-provider {{rpc}} & sleep 3 && ./target/debug/sdp-intents-local-wallet --rpc {{rpc}} --wallets target/playground/wallets --ring-indexer http://127.0.0.1:8784 --ring-asset EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v & ./target/debug/sdp-intents-service --rpc {{rpc}} --allow-tamper --prover http://127.0.0.1:3001'
+    bash -c 'trap "kill 0" EXIT; node programs/tools/zolana-services.mjs {{rpc}} & node adapters/jupiter.mjs & ./target/debug/sdp-intents-test-provider {{rpc}} & sleep 3 && ./target/debug/sdp-intents-local-wallet --rpc {{rpc}} --wallets target/playground/wallets --ring-indexer http://127.0.0.1:8784 --ring-asset EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v & ./target/debug/sdp-intents-service --rpc {{rpc}} --allow-tamper --prover http://127.0.0.1:3001 --ring-indexer http://127.0.0.1:8784'

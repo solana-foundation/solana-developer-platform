@@ -155,6 +155,8 @@ fn builds_the_instructions_that_anchor_builds() {
         anchor_change.set_deprecation(true, Some(implementation_index), 1_800_000_000),
     );
     assert_same(change.set_deprecation(None), anchor_change.set_deprecation(false, None, 0));
+    assert_same(change.set_package(Some("earn")).unwrap(), anchor_change.set_package("earn"));
+    assert_same(change.set_package(None).unwrap(), anchor_change.set_package(""));
     assert_same(
         registry_client::set_organization_authority(&spec(&organization), &spec(&authority), &spec(&payer)),
         client::set_organization_authority(&organization, &authority, &payer),

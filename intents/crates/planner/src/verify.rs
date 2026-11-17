@@ -7,8 +7,8 @@ use sdp_intents_spec::wire::{PostConditionV1, RangeV1};
 use sdp_intents_spec::{Address, CheckKind, SpecError, ValueRef, ValueSource};
 
 use crate::programs::{ASSOCIATED_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM};
-use crate::values::{Table, Values};
 use crate::{Account, Instruction, PlanError};
+use sdp_intents_render::{Table, Values};
 
 const TOKEN_ACCOUNT_LEN: usize = 165;
 /// The rent-exempt minimum is 6,960 lamports for each byte of data and for the 128 bytes that the
@@ -22,10 +22,9 @@ fn funds_only(instruction: &Instruction) -> bool {
     instruction.program == ASSOCIATED_TOKEN_PROGRAM && matches!(instruction.data.as_slice(), [] | [0] | [1])
 }
 
-/// What the rent payer can spend on the accounts that the snapshots show as new: the rent-exempt
-/// minimum of each one's data, or its lamports when they are fewer. Lamports above that minimum are
-/// a transfer, not rent.
-pub(crate) fn rent_cap(snapshots: &[Snapshot]) -> u64 {
+/// The rent of the accounts that the snapshots show as new: the rent-exempt minimum of each one's
+/// data, or its lamports when they are fewer. Lamports above that minimum are a transfer, not rent.
+fn created_rent(snapshots: &[Snapshot]) -> u64 {
     snapshots
         .iter()
         .filter(|snapshot| snapshot.before.lamports == 0 && snapshot.after.lamports > 0)
@@ -183,7 +182,11 @@ impl<'v, 'a> Verification<'v, 'a> {
             .iter()
             .zip(0u8..)
             .filter(|(input, _)| input.signer())
-            .map(|(_, index)| self.values.address(ValueRef { source: ValueSource::Input, index }, Table::Interface))
+            .map(|(_, index)| {
+                self.values
+                    .address(ValueRef { source: ValueSource::Input, index }, Table::Interface)
+                    .map_err(PlanError::from)
+            })
             .collect()
     }
 
@@ -197,7 +200,7 @@ impl<'v, 'a> Verification<'v, 'a> {
                 if !self.no_authority_change(&owner, &self.delegated_mints(&owner, &conditions)?) {
                     return Err(PlanError::CheckFailed(format!(
                         "an authority of an account of {} changes",
-                        crate::render::base58(&owner)
+                        sdp_intents_render::base58(&owner)
                     )));
                 }
             }
@@ -346,7 +349,7 @@ impl<'v, 'a> Verification<'v, 'a> {
                 match (resolve(from), resolve(mint)) {
                     (Ok(from), Ok(mint)) if from == *owner => Some(Ok(mint)),
                     (Ok(_), Ok(_)) => None,
-                    (Err(error), _) | (_, Err(error)) => Some(Err(error)),
+                    (Err(error), _) | (_, Err(error)) => Some(Err(PlanError::from(error))),
                 }
             })
             .collect()
@@ -395,7 +398,18 @@ impl<'v, 'a> Verification<'v, 'a> {
     }
 
     fn created_rent(&self) -> u64 {
-        rent_cap(self.snapshots)
+        created_rent(self.snapshots)
+    }
+
+    /// What the rent payer can spend on rent onchain: the new accounts' rent, but no more than the
+    /// rent payer loses in the simulation less its fee. Another signer, such as the owner, can fund
+    /// a new account that a program creates.
+    pub(crate) fn rent_cap(&self) -> u64 {
+        let rent_payer = self.values.recipe.payers().rent;
+        let fee = if rent_payer == self.values.recipe.payers().fee { self.fee } else { 0 };
+        let rent_payer_spend = self.lamport_loss(rent_payer).saturating_sub(fee);
+
+        self.created_rent().min(rent_payer_spend)
     }
 
     fn created(&self, address: &Address) -> bool {

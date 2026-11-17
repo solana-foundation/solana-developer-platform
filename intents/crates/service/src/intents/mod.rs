@@ -417,17 +417,21 @@ fn build(name: &str, spend: &ShieldedCall) -> Value {
 }
 
 /// A plan as a step of a `sign`: its own fields, without the plan's envelope, which `progress`
-/// already holds.
-fn sign_step(mut plan: Value, name: &str) -> Value {
-    if let Some(object) = plan.as_object_mut() {
-        ["spec", "kind", "request"].iter().for_each(|key| {
-            object.remove(*key);
-        });
-        object.insert("name".to_owned(), Value::from(name));
-        object.insert("signs".to_owned(), Value::from("transaction"));
-    }
+/// already holds. The fields that a caller reads come first.
+fn sign_step(plan: Value, name: &str) -> Value {
+    let Value::Object(mut fields) = plan else {
+        return plan;
+    };
 
-    plan
+    ["spec", "kind", "request"].iter().for_each(|key| {
+        fields.shift_remove(*key);
+    });
+
+    let read_first: Vec<(String, Value)> =
+        ["message", "transaction"].iter().filter_map(|key| fields.shift_remove_entry(*key)).collect();
+    let named = [("name".to_owned(), Value::from(name)), ("signs".to_owned(), Value::from("transaction"))];
+
+    Value::Object(named.into_iter().chain(read_first).chain(fields).collect())
 }
 
 fn sign(step: Value) -> Value {
@@ -466,7 +470,8 @@ fn done(steps: &Steps, progress: &Progress) -> Value {
     json!({ "kind": "done", "message": message })
 }
 
-/// A `sign` says whether the caller calls `continue` after its transactions land.
+/// A `sign` says whether the caller calls `continue` after its transactions land. `next` comes first
+/// and `progress` last, because the caller reads `next` and only sends `progress` back.
 fn answer(progress: &Progress, list: &StepList<'_>, mut next: Value) -> Result<Value, ServiceError> {
     let pending_until = progress
         .steps
@@ -480,10 +485,10 @@ fn answer(progress: &Progress, list: &StepList<'_>, mut next: Value) -> Result<V
     }
 
     Ok(json!({
-        "progress": progress.json()?,
-        "steps": list.json(),
         "next": next,
+        "steps": list.json(),
         "pendingUntil": pending_until.map(|block_height| json!({ "blockHeight": block_height.to_string() })),
+        "progress": progress.json()?,
     }))
 }
 
@@ -685,7 +690,10 @@ mod tests {
         assert_eq!(StepList { names: &names, current: 2, stopped: false }.json()[1]["state"], "done");
 
         let stopped = StepList { names: &names, current: 1, stopped: true };
-        assert_eq!(stopped.json(), json!([{ "name": "shield", "state": "done" }, { "name": "transfer", "state": "stopped" }]));
+        assert_eq!(
+            stopped.json(),
+            json!([{ "name": "shield", "state": "done" }, { "name": "transfer", "state": "stopped" }])
+        );
         assert_eq!(stopped.then(), "done");
     }
 

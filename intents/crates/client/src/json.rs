@@ -52,6 +52,7 @@ pub fn plan(prepared: &Prepared, request: Value) -> Value {
         ("request", request),
         ("message", json!(plan.message)),
         ("intents", plan.intents.iter().map(intent_json).collect::<Value>()),
+        ("flowIntent", plan.flow_intent.as_deref().map_or(Value::Null, |intent| json!(base64(intent)))),
         ("signers", Value::Array(signers)),
         ("priorityFeeLamports", json!(plan.transaction.priority_fee_lamports.to_string())),
     ]
@@ -78,6 +79,7 @@ fn simulation_json(plan: &Plan) -> Value {
 /// `verify` and `span` are positions in the transaction's instructions.
 fn intent_json(intent: &PlannedIntent) -> Value {
     json!({
+        "intent": base64(&intent.intent),
         "display": intent.display,
         "digests": { "interface": digest(&intent.digests.interface), "implementation": digest(&intent.digests.implementation) },
         "builder": intent.builder.map(|program| json!({ "program": base58(&program) })),
@@ -97,6 +99,33 @@ pub fn instruction(instruction: &Instruction) -> Value {
         .collect();
 
     json!({ "programAddress": base58(&instruction.program), "accounts": accounts, "data": base64(&instruction.data) })
+}
+
+/// The whole intents that a caller knows, from a list of base64 intents or of a plan's intents,
+/// each with its `intent`. A private intent's message renders from one of them.
+pub fn known_intents(list: Option<&Value>) -> Result<Vec<Vec<u8>>, String> {
+    let Some(list) = list else { return Ok(Vec::new()) };
+    let entries = list.as_array().ok_or("`intents` is not a list")?;
+
+    entries
+        .iter()
+        .map(|entry| {
+            let text = entry.as_str().or_else(|| entry.get("intent").and_then(Value::as_str));
+            let text = text.ok_or("each of `intents` is a base64 intent, or a plan's intent with `intent`")?;
+
+            base64::engine::general_purpose::STANDARD
+                .decode(text)
+                .map_err(|error| format!("an intent is not base64: {error}"))
+        })
+        .collect()
+}
+
+/// Every whole intent that a plan's JSON holds: each of its `intents`, then its `flowIntent`.
+pub fn plan_known_intents(plan: &Value) -> Result<Vec<Vec<u8>>, String> {
+    let flow_intent = plan.get("flowIntent").filter(|intent| !intent.is_null()).map(|intent| json!([intent]));
+    let flow_intent = known_intents(flow_intent.as_ref())?;
+
+    Ok([known_intents(plan.get("intents"))?, flow_intent].concat())
 }
 
 pub fn base64(bytes: &[u8]) -> String {

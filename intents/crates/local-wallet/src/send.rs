@@ -19,10 +19,11 @@ use crate::error::WalletError;
 use crate::{fingerprint, Wallet};
 
 impl Wallet {
-    /// A body of `{ "message": base64, "presigned"?: [...], "unverified"?: [positions] }`: checks the
-    /// transaction, signs with each key that the message requires, and sends. `unverified` lists the
-    /// instructions that the caller accepts with no proof, which must be exactly the ones that no
-    /// segment proves.
+    /// A body of `{ "message": base64, "presigned"?: [...], "unverified"?: [positions],
+    /// "intents"?: [base64] }`: checks the transaction, signs with each key that the message requires,
+    /// and sends. `unverified` lists the instructions that the caller accepts with no proof, which
+    /// must be exactly the ones that no segment proves. `intents` are the plan's whole intents and its
+    /// `flowIntent`, which a private intent's message and a flow's part render from.
     pub fn send(&self, body: &Value) -> Result<Value, WalletError> {
         let message = body
             .get("message")
@@ -31,8 +32,10 @@ impl Wallet {
             .ok_or_else(|| WalletError::invalid_request("the body holds `message`, a base64 message"))?
             .map_err(|error| WalletError::invalid_request(format!("`message` is not base64: {error}")))?;
         let accepted = accepted_unverified(body)?;
+        let known =
+            sdp_intents_client::json::known_intents(body.get("intents")).map_err(WalletError::invalid_request)?;
 
-        let spent = self.check(&message, &accepted)?;
+        let spent = self.check(&message, &accepted, &known)?;
         let signature = self.client.send_presigned(&message, &self.keys.keypairs(), &presigned(body)?)?;
         self.forget(&spent)?;
 
@@ -41,9 +44,10 @@ impl Wallet {
 
     /// Returns the fingerprints of the spends that the transaction signs, which the wallet forgets
     /// once it sends, so that it signs each spend once.
-    fn check(&self, message: &[u8], accepted: &[usize]) -> Result<Vec<Vec<u8>>, WalletError> {
+    fn check(&self, message: &[u8], accepted: &[usize], known: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, WalletError> {
         let transaction = self.client.decode(&WireMessage::parse(message)?)?;
-        let verified = self.client.verify(&transaction)?;
+        let known: Vec<&[u8]> = known.iter().map(Vec::as_slice).collect();
+        let verified = self.client.verify(&transaction, &known)?;
         let built = self.built.lock().map_err(|_| WalletError::failed("wallet", "the record of spends is poisoned"))?;
         let pool = Address(pool_program().to_bytes());
 

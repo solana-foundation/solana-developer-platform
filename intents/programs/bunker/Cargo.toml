@@ -1,0 +1,30 @@
+[package]
+name = "bunker"
+description = "A wallet that its owner controls by signing the text of an intent: a PDA holds the funds, and the registry checks each intent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[lib]
+crate-type = ["cdylib", "lib"]
+
+[features]
+default = ["no-log-ix-name"]
+no-entrypoint = []
+cpi = ["no-entrypoint"]
+idl-build = []
+no-log-ix-name = []
+# The cluster that the owner's text names. A build with neither names mainnet.
+devnet = []
+testnet = []
+
+[dependencies]
+anchor-lang.workspace = true
+sdp-intents-inner-intent = { path = "../../crates/inner-intent" }
+sdp-intents-render = { path = "../../crates/render" }
+sdp-intents-spec.workspace = true
+
+[lints]
+workspace = true

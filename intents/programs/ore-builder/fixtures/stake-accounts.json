@@ -1,0 +1,67 @@
+[
+ {
+  "pubkey": "SysvarC1ock11111111111111111111111111111111",
+  "account": {
+   "lamports": 1169280,
+   "data": [
+    "IxcGHAAAAAD5lfpqAAAAAEAEAAAAAAAAQQQAAAAAAADGD/tqAAAAAA==",
+    "base64"
+   ],
+   "owner": "Sysvar1111111111111111111111111111111111111",
+   "executable": false,
+   "space": 40
+  }
+ },
+ {
+  "pubkey": "oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp",
+  "account": {
+   "lamports": 583528697,
+   "data": [
+    "AQAAAJ8tkeBRXHvK4szlVCAaHjYWlGhFEPDY8uJNI0tmMfHjnchc2IVkuQALAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA==",
+    "base64"
+   ],
+   "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "executable": false,
+   "space": 82
+  }
+ },
+ {
+  "pubkey": "F3ajpARUkbMnYsrbAmgnsjyp991DVbGYRzfaVXy1Dfvu",
+  "account": {
+   "lamports": 1113600,
+   "data": [
+    "aAAAAAAAAACr20sAhxAAAAAAAAAAAAAAEo5F+81wYwA=",
+    "base64"
+   ],
+   "owner": "stakecNP3FpiExZPCgZfqRgumVzi6dNqnfrjwXyTgeH",
+   "executable": false,
+   "space": 32
+  }
+ },
+ {
+  "pubkey": "8dPF5obsJxPsZeecAFqJbSWPEw9FkR1XGyRSJbry8B21",
+  "account": {
+   "lamports": 1113600,
+   "data": [
+    "bQAAAAAAAADVMU/9LwAAAJ5NdNoHAAAApwz7agAAAAA=",
+    "base64"
+   ],
+   "owner": "stakecNP3FpiExZPCgZfqRgumVzi6dNqnfrjwXyTgeH",
+   "executable": false,
+   "space": 32
+  }
+ },
+ {
+  "pubkey": "BHnZihpszx6e9rmN2ZQkABBUhwQ1AFYUUpjY6yrVzz3h",
+  "account": {
+   "lamports": 2039280,
+   "data": [
+    "DADbzrjOqnNYlFpHW8qfACrQsubYsGPIJahYFkO59XXQrO0raEnfoHfMjTbKfmjjpYIl6oGw+CI0w9UwqIaG7gX6DXCOPAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+    "base64"
+   ],
+   "owner": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA",
+   "executable": false,
+   "space": 165
+  }
+ }
+]

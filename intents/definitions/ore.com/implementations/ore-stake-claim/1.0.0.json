@@ -1,0 +1,54 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "ore.com/ore-stake-claim",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "ore.com/stake.claim@^1",
+  "annotations": {
+    "release": "ORE Stake 0.3.0, source commit 7628af733d9338e9560b353ef731a66efe9db3c8, which OtterSec verified against the mainnet program."
+  },
+  "applies": [
+    { "value": "{inputs.mint}", "equals": "oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp" }
+  ],
+  "message": "claim all of the ORE staking yield of {inputs.owner}, for at least {inputs.minAmount} ORE",
+  "recipe": {
+    "kind": "static",
+    "accounts": [
+      { "name": "rentPayer", "address": "{payers.rent}", "writable": true, "signer": true },
+      { "name": "owner", "address": "{inputs.owner}", "writable": true, "signer": true },
+      { "name": "stakeProgram", "address": "stakecNP3FpiExZPCgZfqRgumVzi6dNqnfrjwXyTgeH" },
+      { "name": "systemProgram", "address": "11111111111111111111111111111111" },
+      { "name": "tokenProgram", "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" },
+      { "name": "associatedTokenProgram", "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" },
+      { "name": "mint", "address": "{inputs.mint}" },
+      { "name": "treasury", "address": "F3ajpARUkbMnYsrbAmgnsjyp991DVbGYRzfaVXy1Dfvu", "writable": true },
+      { "name": "vesting", "address": "8dPF5obsJxPsZeecAFqJbSWPEw9FkR1XGyRSJbry8B21", "writable": true },
+      { "name": "treasuryOre", "writable": true, "address": { "ata": { "owner": "{accounts.treasury}", "mint": "{accounts.mint}", "tokenProgram": "{accounts.tokenProgram}" } } },
+      { "name": "ownerOre", "writable": true, "address": { "ata": { "owner": "{inputs.owner}", "mint": "{accounts.mint}", "tokenProgram": "{accounts.tokenProgram}" } } },
+      { "name": "stake", "writable": true, "address": { "pda": { "program": "{accounts.stakeProgram}", "seeds": [
+        { "value": "stake", "encoding": "utf8" },
+        { "value": "{inputs.owner}", "encoding": "address" }
+      ] } } }
+    ],
+    "instructions": [
+      {
+        "program": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        "accounts": ["rentPayer", "ownerOre", "owner", "mint", "systemProgram", "tokenProgram"],
+        "data": [{ "value": "01", "encoding": "hex" }]
+      },
+      {
+        "program": "stakecNP3FpiExZPCgZfqRgumVzi6dNqnfrjwXyTgeH",
+        "accounts": ["owner", "mint", "ownerOre", "stake", "treasury", "treasuryOre", "vesting", "systemProgram", "tokenProgram", "associatedTokenProgram", "stakeProgram"],
+        "data": [
+          { "value": "0c", "encoding": "hex" },
+          { "value": "ffffffffffffffff", "encoding": "hex" }
+        ]
+      }
+    ]
+  },
+  "postConditions": [
+    { "invokesOnly": ["stakecNP3FpiExZPCgZfqRgumVzi6dNqnfrjwXyTgeH", "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"],
+      "message": "only ORE Stake and ATA instructions run" }
+  ]
+}

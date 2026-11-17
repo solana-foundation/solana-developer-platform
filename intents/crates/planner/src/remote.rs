@@ -5,8 +5,8 @@ use sdp_intents_engine::{EngineError, Recipe};
 use sdp_intents_spec::Address;
 
 use crate::plan::Built;
-use crate::values::{Reader, Value};
 use crate::{Instruction, PlanError, Transaction};
+use sdp_intents_render::{Reader, Value};
 
 /// The call that a remote recipe needs. The endpoint is untrusted: the planner checks what it
 /// returns as it checks any recipe.
@@ -203,7 +203,7 @@ fn signer_inputs(recipe: &Recipe<'_>) -> Result<Vec<Address>, PlanError> {
             match Reader(recipe.intent().input(index).ok()?).read(input.value_type().ok()?, input.optional()) {
                 Ok(Value::Address(address)) => Some(Ok(address)),
                 Ok(_) => None,
-                Err(error) => Some(Err(error)),
+                Err(error) => Some(Err(PlanError::from(error))),
             }
         })
         .collect()

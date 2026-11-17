@@ -1,5 +1,6 @@
 {
   "head": "1.0.0",
+  "package": "privacy",
   "approveNewVersions": false,
   "approvals": {
     "solana.org/privacy-rings-unshield": ["1.0.0"]

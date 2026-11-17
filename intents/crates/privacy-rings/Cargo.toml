@@ -7,15 +7,14 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
-# The Zolana SDK crates come from a fork that bumps solana-address, solana-hash, and wincode to the
-# versions of this workspace's Agave 4.3 graph. The fork's branch `sdp/solana-address-2.7` starts at
-# Zolana's v0.6.0-alpha tag, which the local Photon and prover match.
+# The Zolana SDK crates are the release of `programs/tools/zolana-artifacts.json`, which the local
+# Photon and prover match.
 [dependencies]
-spr-client = { git = "https://github.com/ChewingGlass/privacy-rings", rev = "e97a1393d1f63a8fff8afb8b27f1f57f11ad85e5", features = ["client"] }
-spr-interface = { git = "https://github.com/ChewingGlass/privacy-rings", rev = "e97a1393d1f63a8fff8afb8b27f1f57f11ad85e5" }
-spr-keypair = { git = "https://github.com/ChewingGlass/privacy-rings", rev = "e97a1393d1f63a8fff8afb8b27f1f57f11ad85e5" }
-spr-program = { git = "https://github.com/ChewingGlass/privacy-rings", rev = "e97a1393d1f63a8fff8afb8b27f1f57f11ad85e5" }
-spr-transaction = { git = "https://github.com/ChewingGlass/privacy-rings", rev = "e97a1393d1f63a8fff8afb8b27f1f57f11ad85e5" }
+spr-client = { version = "=0.10.0", features = ["client"] }
+spr-interface = { version = "=0.10.0" }
+spr-keypair = { version = "=0.10.0" }
+spr-program = { version = "=0.10.0" }
+spr-transaction = { version = "=0.10.0" }
 sha2.workspace = true
 solana-address.workspace = true
 solana-keypair = "=3.1.2"

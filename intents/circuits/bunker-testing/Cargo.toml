@@ -1,0 +1,22 @@
+[package]
+name = "bunker-testing"
+description = "Test vectors for the bunker's circuits, from the Privacy Rings SDK and the sol_poseidon syscall's crate"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+publish = false
+
+[dependencies]
+bunker-gadgets = { path = "../bunker-gadgets" }
+bs58 = "=0.5.1"
+ed25519-dalek = "=2.2.0"
+solana-address = "=2.7.0"
+solana-poseidon = "=4.0.0"
+spr-hasher = "=0.8.0"
+spr-instruction = "=0.10.0"
+spr-keypair = "=0.10.0"
+spr-transaction = "=0.10.0"
+xark = "=0.4.0"
+xark-ed25519 = "=0.4.0"
+
+[workspace]

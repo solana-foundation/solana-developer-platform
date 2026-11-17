@@ -4,9 +4,14 @@
 resolver = "2"
 members = [
     "../crates/builder",
+    "../crates/bunker-proof",
+    "../crates/inner-intent",
     "../crates/program-testing",
     "jupiter-lend-builder",
     "kamino-builder",
+    "ore-builder",
+    "bunker",
+    "private-earn",
     "registry",
     "test-builder",
     "test-transfer-hook",

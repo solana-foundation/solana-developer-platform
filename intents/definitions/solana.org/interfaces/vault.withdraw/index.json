@@ -1,5 +1,6 @@
 {
   "head": "1.0.0",
+  "package": "earn",
   "approveNewVersions": false,
   "approvals": {
     "solana.org/jupiter-lend-withdraw": [

@@ -62,16 +62,7 @@ struct Slot {
 
 impl Guard<'_, '_> {
     pub fn assertions(&self) -> Result<Assertions, GuardError> {
-        let conditions = self.recipe.conditions(self.outputs)?.collect::<Result<Vec<_>, _>>()?;
-        let named_atas: Vec<_> = self.recipe.associated_token_accounts().collect();
-        let inputs = GuardInputs {
-            conditions: &conditions,
-            accounts: self.accounts,
-            named_atas: &named_atas,
-            payers: self.recipe.payers(),
-            rent_cap: self.rent_cap,
-        };
-        let guards = inputs.guards()?;
+        let guards = self.inputs()?.guards()?;
         let slots = layout(&guards)?;
         let payer = self.recipe.payers().fee;
 
@@ -94,6 +85,22 @@ impl Guard<'_, '_> {
         let checks = lamport_checks.chain(token_checks).chain(new_account_checks).chain(close).collect();
 
         Ok(Assertions { snapshots, checks })
+    }
+
+    /// The resolved postconditions and the guarded accounts as they are before the span. A
+    /// postcondition that reads a private input is the spender's wallet's to check, because it
+    /// never goes onchain.
+    pub(crate) fn inputs(&self) -> Result<GuardInputs<'_>, GuardError> {
+        let conditions = self.recipe.onchain_conditions(self.outputs)?.collect::<Result<Vec<_>, _>>()?;
+        let named_atas: Vec<_> = self.recipe.associated_token_accounts().collect();
+
+        Ok(GuardInputs {
+            conditions,
+            accounts: self.accounts,
+            named_atas,
+            payers: self.recipe.payers(),
+            rent_cap: self.rent_cap,
+        })
     }
 
     fn token_checks(&self, guard: &TokenGuard, slot_offset: u64) -> Vec<LighthouseInstruction> {
@@ -271,5 +278,46 @@ mod tests {
         ];
 
         assert_eq!(assertions(&accounts, &Address(PAYER)), Err(GuardError::SeveralAccounts));
+    }
+
+    fn holds(before: &[GuardedAccount<'_>], after: &[GuardedAccount<'_>]) -> Result<(), GuardError> {
+        let documents = spl_transfer();
+        let payers = Payers { fee: &Address(PAYER), rent: &Address(PAYER) };
+        let recipe = Recipe::parse(&documents.interface, &documents.implementation, &documents.intent, payers).unwrap();
+        let memory = Memory { address: Address([0; 32]), id: 0, bump: 0 };
+
+        Guard { recipe: &recipe, outputs: &[], accounts: before, rent_cap: 2_039_280, memory }.holds(after)
+    }
+
+    fn transfer(source_after: u64, destination_after: u64, source_owner_after: [u8; 32]) -> Result<(), GuardError> {
+        let source = token_account(FROM, 300_000_000);
+        let destination = token_account(TO, 7);
+        let source_after = [&MINT[..], &source_owner_after, &source_after.to_le_bytes(), &[0; 165 - 72]].concat();
+        let destination_after = token_account(TO, destination_after);
+        let account = |address: [u8; 32], data| GuardedAccount {
+            address: Address(address),
+            owner: token_program(),
+            lamports: 1,
+            data,
+        };
+        let payer =
+            |lamports| GuardedAccount { address: Address(PAYER), owner: Address::default(), lamports, data: &[] };
+
+        holds(
+            &[account([4; 32], &source), account([8; 32], &destination), payer(10)],
+            &[account([4; 32], &source_after), account([8; 32], &destination_after), payer(10)],
+        )
+    }
+
+    #[test]
+    fn the_guards_hold_for_the_transfer_that_the_intent_states() {
+        assert_eq!(transfer(200_000_000, 100_000_007, FROM), Ok(()));
+    }
+
+    #[test]
+    fn the_guards_refuse_a_larger_outflow_a_smaller_inflow_and_a_new_owner() {
+        assert_eq!(transfer(199_999_999, 100_000_008, FROM), Err(GuardError::Violated));
+        assert_eq!(transfer(200_000_000, 100_000_006, FROM), Err(GuardError::Violated));
+        assert_eq!(transfer(200_000_000, 100_000_007, TO), Err(GuardError::Violated));
     }
 }

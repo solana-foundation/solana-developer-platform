@@ -37,7 +37,14 @@ pub struct VersionIndexV1 {
     pub replaced_by: Address,
     /// The Unix time after which the publisher stops supporting the document, or zero.
     pub end_of_life: PodU64,
+    /// The length of `package`. Zero when no package lists the document.
+    pub package_len: u8,
+    /// The organization's package that lists the document, such as `earn`. A package groups
+    /// documents and is no part of their id, so the update authority can change it.
+    pub package: [u8; MAX_PACKAGE_NAME],
 }
+
+pub const MAX_PACKAGE_NAME: usize = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -303,9 +310,9 @@ mod tests {
 
     #[test]
     fn layouts_are_pinned() {
-        assert_eq!(core::mem::size_of::<VersionIndexV1>(), 218);
+        assert_eq!(core::mem::size_of::<VersionIndexV1>(), 251);
         assert_eq!(ENTRY_LEN, 17);
-        assert_eq!(FIXED_LEN, 226);
+        assert_eq!(FIXED_LEN, 259);
     }
 
     fn entry(minor: u16, approved: bool) -> VersionEntryV1 {

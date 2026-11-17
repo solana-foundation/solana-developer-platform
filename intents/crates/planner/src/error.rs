@@ -1,6 +1,7 @@
 use core::fmt;
 
 use sdp_intents_engine::EngineError;
+use sdp_intents_render::RenderError;
 use sdp_intents_spec::SpecError;
 
 /// A runtime limit that a transaction can break.
@@ -92,6 +93,8 @@ pub enum PlanError {
     Unresolved,
     /// The account that an `amount` display names is not a mint.
     NotAMint(sdp_intents_spec::Address),
+    /// The state after a spend that runs with the intents cannot be derived from its legs.
+    CannotProject(&'static str),
     /// The plan holds no intent.
     NoIntents,
     /// The recipe built no instructions, so no instruction can follow `verify_intent`.
@@ -126,6 +129,19 @@ impl From<EngineError> for PlanError {
     }
 }
 
+impl From<RenderError> for PlanError {
+    fn from(error: RenderError) -> Self {
+        match error {
+            RenderError::Spec(error) => Self::Spec(error),
+            RenderError::BadTemplate => Self::BadTemplate,
+            RenderError::UnsafeText => Self::UnsafeText,
+            RenderError::Unresolved => Self::Unresolved,
+            RenderError::NotAMint(address) => Self::NotAMint(address),
+            RenderError::FlowRecipe => Self::FlowRecipe,
+        }
+    }
+}
+
 impl From<SpecError> for PlanError {
     fn from(error: SpecError) -> Self {
         Self::Spec(error)
@@ -150,7 +166,7 @@ impl fmt::Display for PlanError {
             Self::ProviderSigner(address) => write!(
                 f,
                 "the provider signed for {}, which the implementation does not list and the transaction does not create",
-                crate::render::base58(address)
+                sdp_intents_render::base58(address)
             ),
             Self::RemoteNeedsAssertions => f.write_str(
                 "a remote or shielded recipe needs `assertions`, because verify_intent cannot rebuild its instructions",
@@ -187,6 +203,7 @@ impl fmt::Display for PlanError {
             Self::UnsafeText => f.write_str("the message holds text that is not printable ASCII"),
             Self::Unresolved => f.write_str("a value names an account that is not loaded"),
             Self::NotAMint(address) => write!(f, "{} is not a mint", bs58::encode(address.0).into_string()),
+            Self::CannotProject(reason) => write!(f, "the state after the spend cannot be projected: {reason}"),
             Self::NoIntents => f.write_str("the plan holds no intent"),
             Self::NoInstructions => f.write_str("the recipe built no instructions"),
             Self::DoesNotFit { limit, used, max } => write!(

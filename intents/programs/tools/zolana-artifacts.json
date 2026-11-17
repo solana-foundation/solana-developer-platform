@@ -1,38 +1,40 @@
 {
-  "release": "v0.6.0-alpha",
-  "url": "https://github.com/helius-labs/zolana/releases/download",
+  "release": "cli-v0.10.0",
+  "url": "https://github.com/helius-labs/privacy-rings/releases/download",
   "tree": "777pvSGe5LaBd9nCczvE2FXEauiwtfGJ5XRpjKyniGor",
   "programs": [
     {
-      "asset": "shielded_pool_program-v0.6.0-alpha.so",
+      "release": "shielded-pool-v1.0.0",
+      "asset": "shielded_pool_program.so",
       "address": "ring1GaLCuJnkUMVkX2JeZLTTX17wKsV4fZmPVzXANW",
-      "sha256": "1fbee0c2d794e466dd5482ee4c612aca8c3bc50cced492bad7e647d97a0b08e5"
+      "sha256": "dc68dd2793403f3aa23102cfbaba580eb612def73c05685a7ef99787d08030a2"
     },
     {
-      "asset": "spr_user_registry-v0.6.0-alpha.so",
+      "release": "user-registry-v1.0.0",
+      "asset": "spr_user_registry.so",
       "address": "regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ",
-      "sha256": "a6c9694f6a2e1b9a10e3f72139bef1dbf7a49ec66261d10cf6a9960ff42eeeb6"
+      "sha256": "cec2bce45f00d4693a8e3393b84d9b3a38e5aab08016a35b32164ebe0e03f43b"
     },
     {
-      "asset": "squads_smart_account_program-v0.6.0-alpha.so",
+      "asset": "squads_smart_account_program-cli-v0.10.0.so",
       "address": "SMRTzfY6DfH5ik3TKiyLFfXexV8uSG3d2UksSCYdunG",
       "sha256": "1c95bd7be140589d2aec38a85d7ecfe70ec69639277f622c898f821ab1d636fa"
     }
   ],
   "accounts": {
-    "asset": "accounts-v0.6.0-alpha.tar.gz",
-    "sha256": "0aa9300f67b383bb2e98331b8ea4a8a60c59fb1eca7f22bf101098ace8a54f40"
+    "asset": "accounts-cli-v0.10.0.tar.gz",
+    "sha256": "a9415431f0f6b05948d146f0ed1f3d967a11678851bbb5b3d5939d2f5ac42312"
   },
   "binaries": [
     {
       "role": "prover",
-      "asset": "prover-linux-x64-v0.6.0-alpha",
-      "sha256": "4fb8ade9cb8828556f578436926bc5a5bec5b481bcd9c5a5df325d3595202a0a"
+      "asset": "prover-linux-x64-cli-v0.10.0",
+      "sha256": "4be11e2d877e5312bb64f298fb50eb69bb46b26059e8d523678338c0e10d11b2"
     },
     {
       "role": "photon",
-      "asset": "photon-linux-x64-v0.6.0-alpha",
-      "sha256": "a087bee606f940ce954973efd1112c3d016fca555caad84431782247c39ab226"
+      "asset": "photon-linux-x64-cli-v0.10.0",
+      "sha256": "46425b41d622fdf29a3cf03d626a837896c9eb36d1c58a6b9161f0079db3fdd1"
     }
   ]
 }

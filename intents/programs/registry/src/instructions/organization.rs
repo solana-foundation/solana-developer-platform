@@ -2,7 +2,7 @@ use anchor_lang::prelude::*;
 
 use crate::error::RegistryError;
 use crate::state::config::RegistryConfigV1;
-use crate::state::organization::{check_name, OrganizationV1};
+use crate::state::organization::{check_name, OrganizationV1, MAX_ORGANIZATION_NAME};
 use crate::state::{CONFIG_SEED, ORGANIZATION_SEED};
 
 /// While the config gates organizations, only its admin creates one, and names the authority of
@@ -30,7 +30,7 @@ impl CreateOrganization {
             RegistryError::OrganizationsGated
         );
 
-        check_name(name)?;
+        check_name(name, MAX_ORGANIZATION_NAME)?;
         require!(anchor_lang::sha256(name) == name_hash, RegistryError::WrongNameHash);
 
         let organization = &mut *self.organization;

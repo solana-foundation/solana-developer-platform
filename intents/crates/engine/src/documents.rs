@@ -17,11 +17,14 @@ pub(crate) struct Documents<'a> {
 
 impl<'a> Documents<'a> {
     /// The checks of `Recipe::bind`.
+    /// `blanked` is the registry's: the intent's private inputs are blanked, so no `applies` hint
+    /// on one holds anything.
     pub(crate) fn bind(
         interface: Interface<'a>,
         implementation: Implementation<'a>,
         intent: Intent<'a>,
         payers: Payers<'a>,
+        blanked: bool,
     ) -> Result<Self, EngineError> {
         let documents = Self { interface, implementation, intent, payers };
 
@@ -31,11 +34,17 @@ impl<'a> Documents<'a> {
 
         documents.check_implements()?;
         documents.check_inputs()?;
+
+        let private = match blanked {
+            true => implementation.private_inputs()?,
+            false => 0,
+        };
         documents
             .implementation
             .applies()?
             .iter()
             .zip(0u8..)
+            .filter(|(applies, _)| !reads_private(applies, private))
             .try_for_each(|(applies, index)| documents.check_applies(applies, index))?;
 
         Ok(documents)
@@ -185,6 +194,11 @@ impl InputSet {
     }
 }
 
+/// Whether the hint reads an input that `private` marks.
+fn reads_private(applies: &AppliesV1, private: u64) -> bool {
+    ValueRef::try_from(applies.value).is_ok_and(|value| crate::private::is_private(value, private))
+}
+
 #[cfg(test)]
 mod tests {
     use sdp_intents_spec::{Address, Implementation, Intent, Interface};
@@ -242,6 +256,7 @@ mod tests {
             Implementation::parse(&system.implementation).unwrap(),
             Intent::parse(&spl.intent).unwrap(),
             Payers { fee: &Address([1; 32]), rent: &Address([1; 32]) },
+            false,
         );
 
         assert_eq!(bound.err(), Some(EngineError::WrongDocument));

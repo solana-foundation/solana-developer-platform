@@ -5,6 +5,6 @@
   "version": "1.0.0",
   "protocol": "privacy-rings",
   "proofSystem": "groth16-bn254",
-  "provingKeys": "affddbe0260740233c15f3f9545b1f873f99035d2f6dc55233e70f3a06b90d80",
-  "sources": ["https://d3gbdb0egjwcw9.cloudfront.net/proving-keys/8e234b5a589cfb79"]
+  "provingKeys": "e19699018bbf0b7bf1f5b42ea2944498a981c119400a7c4b53d0884460136cbe",
+  "sources": ["https://d3gbdb0egjwcw9.cloudfront.net/proving-keys/78751f5d1c591777"]
 }

@@ -1,18 +1,24 @@
 import { useState } from "react";
 
+/// A snippet as it shows, and as it copies when the shown text leaves out a long value.
+export interface Snippet {
+  shown: string;
+  copied: string;
+}
+
 /// A code block with a copy button. Code surfaces are the only place that the playground uses a
 /// monospace font.
-export function Code({ text }: { text: string }) {
+export function Code({ text, copy }: { text: string; copy?: string }) {
   const [copied, setCopied] = useState(false);
-  const copy = () =>
-    navigator.clipboard.writeText(text).then(() => {
+  const onCopy = () =>
+    navigator.clipboard.writeText(copy ?? text).then(() => {
       setCopied(true);
       setTimeout(() => setCopied(false), 1200);
     });
 
   return (
     <div className="code">
-      <button type="button" className="btn btn-ghost code-copy" onClick={copy}>
+      <button type="button" className="btn btn-ghost code-copy" onClick={onCopy}>
         {copied ? "Copied" : "Copy"}
       </button>
       <pre>{text}</pre>
@@ -21,9 +27,10 @@ export function Code({ text }: { text: string }) {
 }
 
 /// Snippets in several languages, one shown at a time.
-export function Snippets({ snippets }: { snippets: Record<string, string> }) {
+export function Snippets({ snippets }: { snippets: Record<string, string | Snippet> }) {
   const names = Object.keys(snippets);
-  const [shown, setShown] = useState(names[0] ?? "");
+  const [chosen, setChosen] = useState(names[0] ?? "");
+  const snippet = snippets[chosen] ?? "";
 
   return (
     <div className="snippets">
@@ -32,14 +39,18 @@ export function Snippets({ snippets }: { snippets: Record<string, string> }) {
           <button
             type="button"
             key={name}
-            className={`btn btn-sec-sm ${shown === name ? "snippet-active" : ""}`}
-            onClick={() => setShown(name)}
+            className={`snippet-tab ${chosen === name ? "snippet-active" : ""}`}
+            onClick={() => setChosen(name)}
           >
             {name}
           </button>
         ))}
       </div>
-      <Code text={snippets[shown] ?? ""} />
+      {typeof snippet === "string" ? (
+        <Code text={snippet} />
+      ) : (
+        <Code text={snippet.shown} copy={snippet.copied} />
+      )}
     </div>
   );
 }

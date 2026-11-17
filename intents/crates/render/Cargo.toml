@@ -1,0 +1,15 @@
+[package]
+name = "sdp-intents-render"
+description = "The text of an SDP intent that a signer reads, rendered the same way offchain and in a program"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sdp-intents-engine = { path = "../engine" }
+sdp-intents-spec = { path = "../spec" }
+
+[lints]
+workspace = true

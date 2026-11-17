@@ -72,6 +72,26 @@ impl<'a> Recipe<'a> {
         Ok(stated.chain(self.signer_authorities()?))
     }
 
+    /// The conditions that a check onchain enforces: each one that reads no private input, because
+    /// the registry never sees a private value (`crate::private`). The spender's wallet checks
+    /// the others against the spend it builds.
+    pub fn onchain_conditions<'r>(
+        &'r self,
+        outputs: &'r [u8],
+    ) -> Result<impl Iterator<Item = Result<Condition, EngineError>> + 'r, EngineError> {
+        let private = self.private_inputs()?;
+        let interface = self.interface().post_conditions()?.iter().map(|check| (check, Table::Interface));
+        let implementation =
+            self.implementation().post_conditions()?.iter().map(|check| (check, Table::Implementation));
+        let values = ConditionValues { recipe: self, outputs };
+        let stated = interface
+            .chain(implementation)
+            .filter(move |(check, _)| !reads_private(check, private))
+            .map(move |(check, table)| values.condition(check, table));
+
+        Ok(stated.chain(self.signer_authorities()?))
+    }
+
     /// A `NoAuthorityChange` for each required signer input, whether or not a postcondition
     /// states it.
     pub fn signer_authorities<'r>(
@@ -199,6 +219,14 @@ struct TypedBytes<'b> {
 
 fn to_address(bytes: &[u8]) -> Result<Address, EngineError> {
     bytes.try_into().map(Address).map_err(|_| EngineError::BadCondition)
+}
+
+/// Whether a postcondition reads an input that `private` marks.
+fn reads_private(check: &PostConditionV1, private: u64) -> bool {
+    let delegate = ValueRef::try_from(check.delegate());
+    let mut values = check.args.iter().map(|arg| ValueRef::try_from(*arg)).chain([delegate]);
+
+    values.any(|value| value.is_ok_and(|value| crate::private::is_private(value, private)))
 }
 
 #[cfg(test)]

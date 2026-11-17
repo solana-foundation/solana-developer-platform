@@ -40,8 +40,8 @@ struct BuilderCall<'a> {
 /// What the builder returned in hashed mode.
 pub struct Hashed {
     pub num_instructions: usize,
-    instructions_hash: [u8; 32],
-    signers: Vec<sdp_intents_spec::Address>,
+    pub(crate) instructions_hash: [u8; 32],
+    pub(crate) signers: Vec<sdp_intents_spec::Address>,
     /// The interface's outputs, in borsh.
     pub outputs: Vec<u8>,
 }

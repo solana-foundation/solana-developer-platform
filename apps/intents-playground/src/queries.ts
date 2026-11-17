@@ -8,9 +8,11 @@ import {
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { api, interfaceForm, ServiceError } from "@/api";
+import { api, type Bunker, interfaceForm, ServiceError, type Wallet } from "@/api";
+import { type Connected, connectedWallet } from "@/browser-wallet";
+import { bunkerMode } from "@/bunker";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -25,8 +27,58 @@ export function useRegistry() {
   return useQuery({ queryKey: ["registry"], queryFn: api.registry });
 }
 
+export function useConnectedWallet(): Connected | null {
+  return useSyncExternalStore(connectedWallet.subscribe, connectedWallet.get);
+}
+
+/// The local wallet's keys, then the connected browser wallet's account.
+export function useBunkerMode(): boolean {
+  return useSyncExternalStore(bunkerMode.subscribe, bunkerMode.get);
+}
+
+/// The connected wallet's bunker, while bunker mode is on.
+export function useBunker() {
+  const connected = useConnectedWallet();
+  const owner = connected?.account.address ?? null;
+  const enabled = useBunkerMode() && owner !== null;
+
+  return useQuery({
+    queryKey: ["bunker", owner],
+    queryFn: () => api.bunker(owner ?? ""),
+    enabled,
+    select: (bunker) => (enabled ? bunker : null),
+  });
+}
+
+/// The local wallets, then the browser wallet: its bunker's vault in bunker mode, or its account.
 export function useWallets() {
-  return useQuery({ queryKey: ["wallets"], queryFn: api.wallets });
+  const connected = useConnectedWallet();
+  const bunker = useBunker().data ?? null;
+  const mode = useBunkerMode();
+  const local = useQuery({ queryKey: ["wallets"], queryFn: api.wallets });
+  const data = useMemo(
+    () =>
+      local.data === undefined
+        ? undefined
+        : [...local.data, ...browserWallets(connected, mode, bunker)],
+    [local.data, connected, bunker, mode]
+  );
+
+  return { ...local, data };
+}
+
+function browserWallets(
+  connected: Connected | null,
+  mode: boolean,
+  bunker: Bunker | null
+): Wallet[] {
+  if (connected === null) return [];
+
+  if (!mode) return [{ name: connected.wallet.name, address: connected.account.address }];
+
+  return bunker === null
+    ? []
+    : [{ name: `${connected.wallet.name} bunker`, address: bunker.vault }];
 }
 
 /// One published interface version, with its definition and the registry's bytes.

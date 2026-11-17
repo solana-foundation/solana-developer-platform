@@ -32,15 +32,12 @@ impl OrganizationV1 {
     }
 }
 
-/// A name holds 1 to 64 letters, digits, `.`, `-`, and `_`, as the compiler requires of the
+/// A name holds 1 to `max_len` letters, digits, `.`, `-`, and `_`, as the compiler requires of the
 /// organization part of an id.
-pub fn check_name(name: &[u8]) -> Result<()> {
+pub fn check_name(name: &[u8], max_len: usize) -> Result<()> {
     let valid_character = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_');
 
-    require!(
-        !name.is_empty() && name.len() <= MAX_ORGANIZATION_NAME && name.iter().all(valid_character),
-        RegistryError::BadName
-    );
+    require!(!name.is_empty() && name.len() <= max_len && name.iter().all(valid_character), RegistryError::BadName);
 
     Ok(())
 }
@@ -56,9 +53,9 @@ mod tests {
 
     #[test]
     fn a_name_is_an_id_part() {
-        assert!(check_name(b"solana.org").is_ok());
-        assert!(check_name(b"").is_err());
-        assert!(check_name(b"solana org").is_err());
-        assert!(check_name(&[b'a'; 65]).is_err());
+        assert!(check_name(b"solana.org", MAX_ORGANIZATION_NAME).is_ok());
+        assert!(check_name(b"", MAX_ORGANIZATION_NAME).is_err());
+        assert!(check_name(b"solana org", MAX_ORGANIZATION_NAME).is_err());
+        assert!(check_name(&[b'a'; 65], MAX_ORGANIZATION_NAME).is_err());
     }
 }

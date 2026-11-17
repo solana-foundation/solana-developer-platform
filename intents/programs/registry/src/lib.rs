@@ -104,6 +104,10 @@ pub mod registry {
         ctx.accounts.set(deprecated, end_of_life)
     }
 
+    pub fn set_package(ctx: &mut Context<SetPackage>, package: &[u8]) -> Result<()> {
+        ctx.accounts.set(package)
+    }
+
     pub fn write_buffer(
         ctx: &mut Context<WriteBuffer>,
         buffer_id: u32,
@@ -164,5 +168,65 @@ pub mod registry {
         let args = verify::VerifyArgs { intent, builder_roles, outputs, bumps, builder_bumps, layout, flow };
 
         verify::verify_intent(&ctx.accounts, &passed, args)
+    }
+
+    /// `verify_intent` for instructions passed as data, which the calling program then runs by CPI.
+    // The arguments are the instruction's data as clients encode it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_intent(
+        ctx: &mut Context<CheckIntent>,
+        intent: &[u8],
+        outputs: &[u8],
+        bumps: &[u8],
+        builder_bumps: &[u8],
+        layout: SegmentLayout,
+        chain_len: u8,
+        instructions: &[u8],
+    ) -> Result<()> {
+        let passed = ctx.remaining_accounts();
+        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions };
+
+        verify::check_intent(&ctx.accounts, &passed, args)
+    }
+
+    /// `check_intent`, then the intent's part of the message that a signer reads, as the return
+    /// data, for a program that acts for a signed message.
+    // The arguments are the instruction's data as clients encode it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_intent_message(
+        ctx: &mut Context<CheckIntent>,
+        intent: &[u8],
+        outputs: &[u8],
+        bumps: &[u8],
+        builder_bumps: &[u8],
+        layout: SegmentLayout,
+        chain_len: u8,
+        instructions: &[u8],
+    ) -> Result<()> {
+        let passed = ctx.remaining_accounts();
+        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions };
+
+        verify::check_intent_message(&ctx.accounts, &passed, args)
+    }
+
+    /// The postconditions of an intent that `check_intent` checked, after the calling program ran
+    /// its instructions. `before` holds each guarded account's state before it ran them.
+    // The arguments are the instruction's data as clients encode it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_intent_after(
+        ctx: &mut Context<CheckIntent>,
+        intent: &[u8],
+        outputs: &[u8],
+        bumps: &[u8],
+        builder_bumps: &[u8],
+        layout: SegmentLayout,
+        chain_len: u8,
+        instructions: &[u8],
+        before: &[u8],
+    ) -> Result<()> {
+        let passed = ctx.remaining_accounts();
+        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions };
+
+        verify::check_intent_after(&ctx.accounts, &passed, args, before)
     }
 }

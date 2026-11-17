@@ -1,0 +1,19 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "ore.com/stake.claim",
+  "version": "1.0.0",
+  "inputs": [
+    { "name": "owner", "type": "address", "signer": true },
+    { "name": "mint", "type": "mint" },
+    { "name": "minAmount", "type": "u64", "display": { "amount": { "mint": "{inputs.mint}" } } }
+  ],
+  "outputs": [],
+  "display": "Claim {inputs.minAmount} {inputs.mint} or more of ORE staking yield",
+  "postConditions": [
+    { "inflow": { "to": "{inputs.owner}", "mint": "{inputs.mint}", "min": "{inputs.minAmount}" },
+      "message": "{inputs.owner} receives at least {inputs.minAmount} of {inputs.mint}" },
+    { "noOtherOutflows": { "from": "{inputs.owner}" },
+      "message": "nothing leaves {inputs.owner}" }
+  ]
+}

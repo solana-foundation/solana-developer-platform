@@ -6,8 +6,10 @@ members = [
     "crates/engine",
     "crates/lighthouse",
     "crates/planner",
+    "crates/render",
     "crates/message",
     "crates/verifier-wasm",
+    "crates/prover-wasm",
     "crates/registry-client",
     "crates/client",
     "crates/chain",
@@ -16,10 +18,12 @@ members = [
     "crates/cli",
     "crates/privacy-rings",
     "crates/local-wallet",
+    "crates/private-earn-spike",
 ]
 # `crates/builder` and `crates/program-testing` belong to the programs workspace, because they
 # depend on pinocchio and LiteSVM.
-exclude = ["crates/builder", "crates/program-testing", "programs"]
+# `circuits` holds the bunker's circuits, each its own workspace, which `xark` builds for wasm32.
+exclude = ["circuits", "crates/builder", "crates/bunker-proof", "crates/inner-intent", "crates/program-testing", "programs"]
 
 [workspace.package]
 version = "0.1.0"
@@ -41,6 +45,7 @@ sdp-intents-message = { path = "crates/message" }
 sdp-intents-planner = { path = "crates/planner" }
 sdp-intents-privacy-rings = { path = "crates/privacy-rings" }
 sdp-intents-registry-client = { path = "crates/registry-client" }
+sdp-intents-render = { path = "crates/render" }
 sdp-intents-spec = { path = "crates/spec" }
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
 sha2 = "=0.11.1"
@@ -48,12 +53,31 @@ sha2 = "=0.11.1"
 # pins `~2.7`, so both lockfiles hold 2.7 today, and each pins the exact version.
 solana-address = { version = ">=2.7.0, <2.10.0", default-features = false }
 
+# The bunker's Groth16 prover runs in tests and in the local wallet. Unoptimized, one proof takes
+# minutes instead of seconds.
+[profile.dev.package]
+ark-bn254 = { opt-level = 3 }
+ark-ec = { opt-level = 3 }
+ark-ff = { opt-level = 3 }
+ark-poly = { opt-level = 3 }
+ark-serialize = { opt-level = 3 }
+num-bigint = { opt-level = 3 }
+xark = { opt-level = 3 }
+xark-bignum = { opt-level = 3 }
+xark-bits = { opt-level = 3 }
+xark-curve = { opt-level = 3 }
+xark-ed25519 = { opt-level = 3 }
+xark-groth16 = { opt-level = 3 }
+xark-ir = { opt-level = 3 }
+xark-prover = { opt-level = 3 }
+
 [workspace.lints.rust]
 unused_imports = "deny"
 dead_code = "warn"
 unused_variables = "warn"
 deprecated = "warn"
 unsafe_code = "forbid"
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(target_os, values("solana"))'] }
 
 [workspace.lints.clippy]
 all = { level = "deny", priority = -1 }

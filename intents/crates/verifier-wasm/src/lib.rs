@@ -15,7 +15,12 @@
 //!   u8 address_len, address as base58
 //!   u8 exists, and when it is 1:
 //!     u8 owner_len, owner as base58, u64 lamports, u32 data_len, data
+//! then, when the caller knows any, u32 intent_count, then for each intent:
+//!   u32 intent_len, the whole intent document
 //! ```
+//!
+//! A private intent goes onchain with its private inputs blanked, so its message renders from the
+//! known intent that blanks to it.
 //!
 //! The output is JSON: `{ "fetch": [address] }`, `{ "verified": { message, intents, unverified } }`,
 //! or `{ "error": { code, message } }`.
@@ -122,7 +127,9 @@ pub fn step(input: &Input) -> Result<Step, StepError> {
     let (addresses, fetched): (Vec<Address>, Vec<_>) = input.accounts.iter().cloned().unzip();
     accounts.insert_fetched(&addresses, fetched);
 
-    match verify_transaction(&transaction, &accounts).map_err(StepError::Verify)? {
+    let known: Vec<&[u8]> = input.intents.iter().map(Vec::as_slice).collect();
+
+    match verify_transaction(&transaction, &accounts, &known).map_err(StepError::Verify)? {
         VerifyStep::Fetch(addresses) => Ok(Step::Fetch(addresses)),
         VerifyStep::Done(verified) => Ok(Step::Verified(verified)),
     }
@@ -214,8 +221,15 @@ mod tests {
         ];
         let bytes = encoded(&[8, 9], &accounts);
 
-        assert_eq!(Input::parse(&bytes), Ok(Input { message: vec![8, 9], accounts }));
-        assert_eq!(Input::parse(&[&bytes[..], &[0]].concat()), Err(InputError::TrailingBytes));
+        assert_eq!(
+            Input::parse(&bytes),
+            Ok(Input { message: vec![8, 9], accounts: accounts.clone(), intents: vec![] })
+        );
+        assert_eq!(Input::parse(&[&bytes[..], &[0]].concat()), Err(InputError::Truncated("intent count")));
+
+        let with_intent = [&bytes[..], &1u32.to_le_bytes(), &2u32.to_le_bytes(), &[5, 6]].concat();
+        assert_eq!(Input::parse(&with_intent), Ok(Input { message: vec![8, 9], accounts, intents: vec![vec![5, 6]] }));
+        assert_eq!(Input::parse(&[&with_intent[..], &[0]].concat()), Err(InputError::TrailingBytes));
         assert!(matches!(Input::parse(&bytes[..bytes.len() - 1]), Err(InputError::Truncated(_))));
     }
 

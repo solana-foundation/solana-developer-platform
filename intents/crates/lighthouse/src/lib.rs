@@ -24,6 +24,7 @@
 extern crate alloc;
 
 mod assertions;
+mod evaluate;
 mod guards;
 mod wire;
 
@@ -47,6 +48,8 @@ pub enum GuardError {
     NoInflowAccount,
     /// A bound does not fit in the assertion's integer.
     Overflow,
+    /// A guarded value changed by less than its bound allows, or an authority changed.
+    Violated,
 }
 
 impl From<EngineError> for GuardError {
@@ -62,6 +65,7 @@ impl fmt::Display for GuardError {
             Self::SeveralAccounts => f.write_str("an owner has more than one token account of a bounded mint"),
             Self::NoInflowAccount => f.write_str("no account that the span changes can receive the inflow"),
             Self::Overflow => f.write_str("a bound does not fit in a Lighthouse assertion"),
+            Self::Violated => f.write_str("a postcondition does not hold after the span"),
         }
     }
 }

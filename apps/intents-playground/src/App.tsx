@@ -19,7 +19,7 @@ export function App() {
   const registry = useRegistry();
   const wallets = useWallets();
   const [options, setOptions] = useState(DEFAULT_OPTIONS);
-  const [tab, setTab] = useState<Tab>("intent");
+  const [tab, setTab] = useState<Tab>("try");
   const [tamper, setTamper] = useState(false);
   const [output, setOutput] = useState<Output>("transaction");
   const adapter = useAdapterMode();
@@ -36,6 +36,7 @@ export function App() {
     output
   );
   const { selected } = form;
+  const malicious = adapter.data === true && adapter.variables === true;
   const selectedImplementation =
     registry.data?.implementations.find((implementation) => implementation.id === selected?.id) ??
     null;
@@ -68,19 +69,19 @@ export function App() {
           />
           <SidePanel
             tab={tab}
-            intent={form.intent}
             request={form.request}
-            requestKey={JSON.stringify(form.request)}
+            requestKey={JSON.stringify({ request: form.request, tamper, malicious })}
             options={options}
             onOptions={setOptions}
             listed={listed}
             implementation={selectedImplementation}
             recipe={selected?.recipe ?? null}
             organizations={registry.data.organizations}
+            wallets={wallets.data ?? []}
             output={output}
             onOutput={setOutput}
             tamper={tamper}
-            malicious={adapter.data === true && adapter.variables === true}
+            malicious={malicious}
             onMalicious={(on) => adapter.mutate(on)}
             ready={selected !== null && form.feePayer !== ""}
             onTab={setTab}

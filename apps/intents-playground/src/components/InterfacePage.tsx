@@ -7,8 +7,10 @@ import {
   type ListedInterface,
   type Wallet,
 } from "@/api";
+import { BrowserWallet } from "@/components/BrowserWallet";
 import { InputField } from "@/components/InputField";
 import { PrivacyRing } from "@/components/PrivacyRing";
+import { PrivateBunker } from "@/components/PrivateBunker";
 import { type FormValues, renderTemplate } from "@/intent";
 import { useImplementationVersion } from "@/queries";
 
@@ -82,6 +84,9 @@ export function InterfacePage(props: Props) {
             </select>
           </div>
         </div>
+
+        <BrowserWallet />
+        <PrivateBunker />
 
         <Guarantees {...props} />
 

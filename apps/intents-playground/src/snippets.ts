@@ -1,7 +1,10 @@
-// The requests of the Intent tab as curl, TypeScript, Rust, and the CLI.
+// The calls of the Try it tab as curl, TypeScript, Rust, and the CLI.
+
+import type { Snippet } from "@/components/Code";
 
 const SERVICE = "http://127.0.0.1:8787";
 const RPC = "http://127.0.0.1:8899";
+const WALLET = "http://127.0.0.1:8794";
 
 // A single quote ends the shell's quoted string, so each one closes, escapes, and reopens it.
 function shellJson(value: object): string {
@@ -22,8 +25,21 @@ export function startCurl(request: object): string {
   return `curl -s ${SERVICE}/v1/intents \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(request)}`;
 }
 
-export function continueCurl(body: object): string {
-  return `curl -s ${SERVICE}/v1/intents/continue \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`;
+/// `progress` is large, and the caller sends it back unchanged, so the shown call names it.
+export function continueSnippet(body: object): Snippet {
+  const shown = { ...body, progress: "<progress from the last answer>" };
+  const curl = (value: object) =>
+    `curl -s ${SERVICE}/v1/intents/continue \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(value)}`;
+
+  return { shown: curl(shown), copied: curl(body) };
+}
+
+/// The local wallet builds and proves the spend. Only the caller talks to its wallet.
+export function buildSnippet(spend: object, prover: string): Snippet {
+  const curl = (value: object) =>
+    `curl -s ${WALLET}/shielded/build \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(value)}`;
+
+  return { shown: curl({ spend: "<next.spend>", prover }), copied: curl({ spend, prover }) };
 }
 
 /// The signer verifies against its own RPC, not against the service that planned the transaction.
@@ -48,18 +64,22 @@ export function compileSnippets(): Record<string, string> {
   };
 }
 
-export function sendSnippets(compiled: string): Record<string, string> {
+/// The wallet's call comes first: the local wallet verifies the transaction again, signs it with its
+/// keys, and sends it. The service holds no key.
+export function sendSnippets(compiled: string): Record<string, string | Snippet> {
   const verify = verifySnippets({
     typescript:
       // biome-ignore lint/security/noSecrets: a code sample, not a secret.
       "const message = Uint8Array.from(atob(step.transaction.messageBytes), (c) => c.charCodeAt(0));",
     rust: `let message = base64::engine::general_purpose::STANDARD.decode("${compiled.slice(0, 24)}…")?;`,
   });
+  const curl = (message: string) =>
+    `curl -s ${WALLET}/send \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson({ message })}`;
 
   return {
+    curl: { shown: curl(`${compiled.slice(0, 32)}…`), copied: curl(compiled) },
     TypeScript: verify.TypeScript,
     Rust: `${verify.Rust}\n\nlet signature = client.send_message(&message, &[&fee_payer, &owner])?;`,
     CLI: `# The client's verifier reads the registry over RPC, with no service.\nsdp-intents verify plan.json --rpc ${RPC}\nsdp-intents send plan.json --rpc ${RPC} --keypair <signer.json>`,
-    curl: `# The local wallet verifies the transaction, signs it with its keys, and sends it. The service holds no key.\ncurl -s http://127.0.0.1:8794/send \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson({ message: compiled })}`,
   };
 }

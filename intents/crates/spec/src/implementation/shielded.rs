@@ -5,11 +5,13 @@
 
 use bytemuck::{Pod, Zeroable};
 
+use super::account::AddressSource;
 use super::flow::DocumentRefV1;
+use super::segment::Segment;
 use super::view::Implementation;
-use super::wire::RecipeKind;
+use super::wire::{RecipeKind, SegmentV1};
 use crate::code::wire_code;
-use crate::SpecError;
+use crate::{SpecError, ValueRef, ValueSource};
 
 wire_code! {
     pub enum ShieldedProtocol {
@@ -68,6 +70,60 @@ impl Implementation<'_> {
             index if index < deposits_end => Some(ShieldedEntry::Deposit),
             _ => Some(ShieldedEntry::Withdrawal),
         })
+    }
+}
+
+/// The inputs of a shielded recipe that only its notes read, one bit for each input index. A
+/// note's asset and amount are hidden by the pool, so they never go onchain: `verify_intent` gets
+/// the intent with them blanked. An input that a deposit, a withdrawal, or an account reads is
+/// public anyway, and stays.
+impl Implementation<'_> {
+    pub fn private_inputs(&self) -> Result<u64, SpecError> {
+        if self.shielded()?.is_none() {
+            return Ok(0);
+        }
+
+        let mut noted = 0u64;
+        let mut public = 0u64;
+
+        for (index, instruction) in self.instructions()?.iter().enumerate() {
+            let read = inputs_of(self.instruction_segments(instruction)?)?;
+
+            match self.shielded_entry(index)? {
+                Some(ShieldedEntry::Note) => noted |= read,
+                _ => public |= read,
+            }
+        }
+
+        for account in self.accounts()? {
+            public |= match account.address()? {
+                AddressSource::Value(value) => bit(value)?,
+                AddressSource::Static { .. } | AddressSource::HasOne { .. } => 0,
+                AddressSource::Pda { program, seeds } => bit(program)? | inputs_of(self.seeds(seeds)?)?,
+                AddressSource::Ata { owner, mint, token_program } => bit(owner)? | bit(mint)? | bit(token_program)?,
+            };
+        }
+
+        Ok(noted & !public)
+    }
+}
+
+fn inputs_of(segments: &[SegmentV1]) -> Result<u64, SpecError> {
+    segments.iter().try_fold(0u64, |read, segment| {
+        Ok(read
+            | match segment.decode()? {
+                Segment::Reference { value, .. } => bit(value)?,
+                Segment::Literal(_) | Segment::AccountBytes { .. } => 0,
+            })
+    })
+}
+
+/// The input's bit. An interface with more than 64 inputs has no private input to track, so it
+/// fails rather than read as public.
+fn bit(value: ValueRef) -> Result<u64, SpecError> {
+    match value.source {
+        ValueSource::Input => 1u64.checked_shl(u32::from(value.index)).ok_or(SpecError::BadIndex),
+        _ => Ok(0),
     }
 }
 

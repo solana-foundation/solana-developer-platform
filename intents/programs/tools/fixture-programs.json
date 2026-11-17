@@ -20,6 +20,16 @@
     "sha256": "2bc227a7354f1182165ce2f0976fc7ebd20ac535a2dd946fa450054f35075a46"
   },
   {
+    "program": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv",
+    "file": "ore-builder/fixtures/ore.so",
+    "sha256": "31273d74e969811e2896c6c955ff813a5c1bbe970e5a56ef51e11d83ed0ff80a"
+  },
+  {
+    "program": "stakecNP3FpiExZPCgZfqRgumVzi6dNqnfrjwXyTgeH",
+    "file": "ore-builder/fixtures/stake.so",
+    "sha256": "1ea52a5d8954b39b6a1bf876c2a937344ad9f84574bd1dc3c4a89769effddd6a"
+  },
+  {
     "program": "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95",
     "file": "../crates/program-testing/fixtures/lighthouse.so",
     "sha256": "a89179ae024ac36aa5fc308251caa84cd0a3390ae66d8523514004a86d5148bb"

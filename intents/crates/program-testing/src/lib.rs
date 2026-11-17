@@ -87,9 +87,11 @@ impl Documents {
         intent: &str,
         fee_payer: &solana_address::Address,
     ) -> Result<Self, String> {
-        let publisher =
-            sdp_intents_registry_client::organization_address(ORGANIZATION).map_err(|error| error.to_string())?;
-        let mut catalog = Catalog::default().with_publisher(ORGANIZATION, publisher);
+        let mut catalog = ORGANIZATIONS.iter().try_fold(Catalog::default(), |catalog, name| {
+            sdp_intents_registry_client::organization_address(name)
+                .map(|publisher| catalog.with_publisher(name, publisher))
+                .map_err(|error| error.to_string())
+        })?;
 
         for text in interfaces {
             catalog.compile_interface(text).map_err(|report| report.render("interface.json", text))?;
@@ -174,12 +176,22 @@ fn prepare_request(svm: &LiteSVM, request: &PlanRequest<'_>, answers: Vec<Remote
     }
 }
 
-/// Verifies `transaction` as a signer does, answering each fetch from `svm`.
+/// Verifies `transaction` as a signer does, answering each fetch from `svm`. The signer knows no
+/// private intent and no flow's intent.
 pub fn verify(svm: &LiteSVM, transaction: &Transaction) -> Result<VerifiedTransaction, VerifyError> {
+    verify_known(svm, transaction, &[])
+}
+
+/// Verifies `transaction` as a signer that knows the whole intents in `known` does.
+pub fn verify_known(
+    svm: &LiteSVM,
+    transaction: &Transaction,
+    known: &[&[u8]],
+) -> Result<VerifiedTransaction, VerifyError> {
     let mut accounts = AccountMap::default();
 
     loop {
-        match verify_transaction(transaction, &accounts)? {
+        match verify_transaction(transaction, &accounts, known)? {
             VerifyStep::Fetch(addresses) => {
                 let fetched = addresses.iter().map(|address| fetch(svm, address)).collect();
                 accounts.insert_fetched(&addresses, fetched);
@@ -201,23 +213,26 @@ pub fn fetch(svm: &LiteSVM, address: &Address) -> Option<Account> {
     account.or_else(|| organization(address))
 }
 
-/// The organization that publishes every test document.
-const ORGANIZATION: &str = "solana.org";
+/// The organizations of `intents/definitions`, which publish the test documents.
+const ORGANIZATIONS: [&str; 2] = ["solana.org", "ore.com"];
 
-/// The account of `solana.org` as the registry lays it out: the discriminator, the authority, the
-/// name's hash, the name's length, and the name in 64 bytes.
+/// The account of an organization of `ORGANIZATIONS` as the registry lays it out: the
+/// discriminator, the authority, the name's hash, the name's length, and the name in 64 bytes.
 fn organization(address: &Address) -> Option<Account> {
-    let name = ORGANIZATION.as_bytes();
+    let organization = ORGANIZATIONS
+        .into_iter()
+        .find(|name| sdp_intents_registry_client::organization_address(name).is_ok_and(|found| found == *address))?;
+    let name = organization.as_bytes();
     let length = u8::try_from(name.len()).ok()?;
     let padding = 64usize.checked_sub(name.len())?;
 
-    (sdp_intents_registry_client::organization_address(ORGANIZATION).ok()? == *address).then(|| Account {
+    Some(Account {
         owner: sdp_intents_registry_client::REGISTRY_PROGRAM,
         lamports: 1,
         data: [
             &sdp_intents_registry_client::ORGANIZATION_DISCRIMINATOR[..],
             &[0; 32],
-            &sdp_intents_registry_client::name_hash(ORGANIZATION),
+            &sdp_intents_registry_client::name_hash(organization),
             &[length],
             name,
             &vec![0; padding],

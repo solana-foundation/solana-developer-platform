@@ -2,8 +2,8 @@ use anchor_lang::prelude::*;
 use sdp_intents_spec::wire::DocumentKind;
 
 use crate::error::RegistryError;
-use crate::state::index::{self, Index, VersionIndexV1};
-use crate::state::organization::OrganizationV1;
+use crate::state::index::{self, Index, VersionIndexV1, MAX_PACKAGE_NAME};
+use crate::state::organization::{check_name, OrganizationV1};
 use crate::state::wire::{PodBool, PodU64};
 use crate::state::{semver, INDEX_SEED};
 
@@ -228,6 +228,35 @@ impl SetDeprecation {
         header.deprecated = PodBool::from(deprecated);
         header.replaced_by = if deprecated { replaced_by } else { Address::default() };
         header.end_of_life = PodU64::from(if deprecated { end_of_life } else { 0 });
+
+        Ok(())
+    }
+}
+
+/// Lists a document in one of its organization's packages, or in none when `package` is empty.
+#[derive(Accounts)]
+pub struct SetPackage {
+    pub authority: Signer,
+    pub organization: Account<OrganizationV1>,
+    #[account(mut)]
+    pub index: UncheckedAccount,
+}
+
+impl SetPackage {
+    pub fn set(&mut self, package: &[u8]) -> Result<()> {
+        if !package.is_empty() {
+            check_name(package, MAX_PACKAGE_NAME)?;
+        }
+
+        let mut view = *self.index.account();
+        let mut header = index::header_mut(&mut view)?;
+        require!(header.organization == *self.organization.address(), RegistryError::WrongAccount);
+        self.organization.require_authority(&header.update_authority, &self.authority)?;
+
+        let mut stored = [0u8; MAX_PACKAGE_NAME];
+        stored.get_mut(..package.len()).ok_or(RegistryError::BadName)?.copy_from_slice(package);
+        header.package = stored;
+        header.package_len = u8::try_from(package.len()).map_err(|_| RegistryError::BadName)?;
 
         Ok(())
     }

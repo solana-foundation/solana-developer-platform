@@ -1,0 +1,18 @@
+[package]
+name = "sdp-intents-bunker-proof"
+workspace = "../../programs"
+description = "A bunker owner's registration and private spends, checked onchain: the text's commitment, the shared owner's identity, and the Groth16 proofs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+bunker-register-verifier = { path = "../../circuits/bunker-register/verifier" }
+bunker-spend-large-verifier = { path = "../../circuits/bunker-spend-large/verifier" }
+bunker-spend-small-verifier = { path = "../../circuits/bunker-spend-small/verifier" }
+solana-poseidon = "=4.0.0"
+
+[lints]
+workspace = true

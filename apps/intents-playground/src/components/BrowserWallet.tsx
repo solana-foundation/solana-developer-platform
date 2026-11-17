@@ -1,0 +1,200 @@
+import { useEffect, useState } from "react";
+
+import {
+  type Connected,
+  connect,
+  connectedWallet,
+  derivationMessage,
+  type StandardWallet,
+  signMessage,
+  verifySignature,
+  watchWallets,
+} from "@/browser-wallet";
+import { bunkerMode } from "@/bunker";
+import { MINTS } from "@/known";
+import { useBunker, useBunkerMode, useConnectedWallet } from "@/queries";
+
+const FUNDED_LAMPORTS = 10_000_000_000;
+const FUNDED_TOKEN_UNITS = 1_000_000_000;
+// biome-ignore lint/security/noSecrets: a public mainnet address.
+const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+const FUNDED_TOKENS = ["USDC", "USDT"];
+
+type Derivation =
+  | { state: "idle" | "signing" }
+  | { state: "done"; valid: boolean }
+  | { state: "failed"; message: string };
+
+/// A browser wallet such as Solflare, through the Wallet Standard. In bunker mode the wallet signs
+/// the text of each intent, and its bunker's vault holds the funds. Otherwise it signs transactions
+/// from its own account. The surfnet funds the account that spends with cheatcodes, so the wallet
+/// signs with a key that holds nothing on mainnet.
+export function BrowserWallet() {
+  const [wallets, setWallets] = useState<StandardWallet[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const [funded, setFunded] = useState(false);
+  const [derivation, setDerivation] = useState<Derivation>({ state: "idle" });
+  const connected = useConnectedWallet();
+  const mode = useBunkerMode();
+  const bunker = useBunker().data ?? null;
+  const spender = mode ? (bunker?.vault ?? null) : (connected?.account.address ?? null);
+
+  useEffect(() => watchWallets(setWallets), []);
+
+  const run = (action: () => Promise<void>) =>
+    action().catch((error: unknown) =>
+      setFailure(error instanceof Error ? error.message : String(error))
+    );
+
+  return (
+    <div className="card f-section">
+      <div>
+        <div className="section-title">Browser wallet</div>
+        <div className="section-sub">
+          {mode
+            ? "The wallet signs the text that it shows. The bunker runs only that text, and a local wallet pays the fees."
+            : "The wallet signs the transaction. The page shows the message, and the chain checks it."}
+        </div>
+      </div>
+
+      <label className="switch-row">
+        <span>
+          <span className="switch-label">Bunker mode</span>
+          <span className="section-sub">
+            The funds sit in a vault that only the wallet's signed text moves.
+          </span>
+        </span>
+        <span className="toggle">
+          <input
+            type="checkbox"
+            checked={mode}
+            onChange={(event) => {
+              bunkerMode.set(event.target.checked);
+              setFunded(false);
+            }}
+          />
+          <span className="toggle-track" />
+          <span className="toggle-thumb" />
+        </span>
+      </label>
+
+      {failure !== null && <div className="callout callout-red error-text">{failure}</div>}
+
+      {connected === null ? (
+        <div className="data-rows">
+          {wallets.length === 0 && (
+            <div className="section-sub">No wallet extension registered.</div>
+          )}
+          {wallets.map((wallet) => (
+            <button
+              type="button"
+              key={wallet.name}
+              className="btn btn-sec-sm"
+              onClick={() => run(async () => connectedWallet.set(await connect(wallet)))}
+            >
+              Connect {wallet.name}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <div className="data-rows">
+          <div className="data-row">
+            <span className="dr-label">{connected.wallet.name}</span>
+            <span className="dr-value ring-value">
+              <code>{connected.account.address}</code>
+              <button
+                type="button"
+                className="btn btn-sec-sm"
+                disabled={funded || spender === null}
+                onClick={() => run(async () => setFunded(await fund(spender ?? "")))}
+              >
+                {funded ? "Funded" : "Fund on the surfnet"}
+              </button>
+              <button
+                type="button"
+                className="btn btn-sec-sm"
+                disabled={derivation.state === "signing"}
+                onClick={() => run(() => derive(connected, setDerivation))}
+              >
+                Derive private keys
+              </button>
+            </span>
+          </div>
+          {mode && bunker !== null && (
+            <div className="data-row">
+              <span className="dr-label">Bunker vault</span>
+              <span className="dr-value">
+                <code>{bunker.vault}</code>
+              </span>
+            </div>
+          )}
+          <DerivationResult derivation={derivation} />
+        </div>
+      )}
+    </div>
+  );
+}
+
+function DerivationResult({ derivation }: { derivation: Derivation }) {
+  switch (derivation.state) {
+    case "idle":
+      return null;
+    case "signing":
+      return <div className="section-sub">Waiting for the wallet to sign…</div>;
+    case "done":
+      return derivation.valid ? (
+        <div className="callout">
+          The wallet signed the exact derivation bytes. Its private keys derive from them.
+        </div>
+      ) : (
+        <div className="callout callout-red">
+          The wallet signed other bytes, so no key derives from it.
+        </div>
+      );
+    case "failed":
+      return <div className="callout callout-red error-text">{derivation.message}</div>;
+  }
+}
+
+async function derive(connected: Connected, update: (derivation: Derivation) => void) {
+  update({ state: "signing" });
+
+  try {
+    const message = derivationMessage(connected.account.publicKey);
+    const signature = await signMessage(connected, message);
+
+    update({
+      state: "done",
+      valid: await verifySignature(connected.account.publicKey, message, signature),
+    });
+  } catch (error) {
+    update({ state: "failed", message: error instanceof Error ? error.message : String(error) });
+  }
+}
+
+async function fund(address: string): Promise<boolean> {
+  await cheat("surfnet_setAccount", [address, { lamports: FUNDED_LAMPORTS }]);
+
+  for (const mint of MINTS.filter((listed) => FUNDED_TOKENS.includes(listed.symbol))) {
+    await cheat("surfnet_setTokenAccount", [
+      address,
+      mint.address,
+      { amount: FUNDED_TOKEN_UNITS },
+      TOKEN_PROGRAM,
+    ]);
+  }
+
+  return true;
+}
+
+async function cheat(method: string, params: unknown[]) {
+  const response = await fetch("/rpc", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+  });
+  const body: unknown = await response.json();
+  const error = typeof body === "object" && body !== null ? Reflect.get(body, "error") : null;
+
+  if (error !== null && error !== undefined) throw new Error(`${method}: ${JSON.stringify(error)}`);
+}

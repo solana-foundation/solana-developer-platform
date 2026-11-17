@@ -1,0 +1,19 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "ore.com/stake.withdraw",
+  "version": "1.0.0",
+  "inputs": [
+    { "name": "owner", "type": "address", "signer": true },
+    { "name": "mint", "type": "mint" },
+    { "name": "amount", "type": "u64", "display": { "amount": { "mint": "{inputs.mint}" } } }
+  ],
+  "outputs": [],
+  "display": "Unstake {inputs.amount} {inputs.mint} from ORE staking",
+  "postConditions": [
+    { "inflow": { "to": "{inputs.owner}", "mint": "{inputs.mint}", "min": "{inputs.amount}" },
+      "message": "{inputs.owner} receives at least {inputs.amount} of {inputs.mint}" },
+    { "noOtherOutflows": { "from": "{inputs.owner}" },
+      "message": "nothing leaves {inputs.owner}" }
+  ]
+}

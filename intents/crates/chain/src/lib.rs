@@ -122,6 +122,10 @@ impl CachedRpc {
 
     /// Simulates on the RPC with signatures unchecked and the blockhash replaced, as the client does.
     async fn simulate_on_rpc(&self, simulation: &Simulation) -> Result<SimulationResult, ChainError> {
+        if !simulation.state.is_empty() {
+            return Err(ChainError::Decode("an RPC cannot simulate from a projected state".to_owned()));
+        }
+
         let transaction = rpc::simulation_transaction(simulation)?;
         self.inner.calls.count(Counter::SimulateTransaction);
         let response =

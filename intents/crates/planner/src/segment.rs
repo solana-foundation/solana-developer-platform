@@ -15,16 +15,15 @@ use sdp_intents_spec::builder::StagedResult;
 use sdp_intents_spec::{Address, RecipeKind};
 
 use crate::onchain::{OnchainChecks, OnchainInputs, PLACEHOLDER_RENT_CAP};
-use crate::plan::{builder_program, Built, MessagePart, PlannedIntent};
+use crate::plan::{builder_program, message_part, signatures, Built, PlannedIntent};
 use crate::remote::{self, RemoteAnswer, RemoteCall};
-use crate::render::Column;
 use crate::shielded::{self, ShieldedCall, ShieldedSpend};
-use crate::values::Values;
-use crate::verify::{rent_cap, Snapshot, Verification};
+use crate::verify::{Snapshot, Verification};
 use crate::{
     Account, Digests, FixedMessage, FrozenTransaction, Instruction, IntentDocuments, PlanError, RequiredSignature,
     Simulation, SimulationResult, Transaction,
 };
+use sdp_intents_render::{Column, MessagePart, Values};
 
 /// `SysvarC1ock11111111111111111111111111111111`.
 const CLOCK_SYSVAR: Address = Address([
@@ -41,6 +40,8 @@ pub(crate) struct Earlier<'e, C> {
     pub(crate) instructions: &'e [Instruction],
     pub(crate) fee: u64,
     pub(crate) chain: &'e C,
+    /// What a spend that runs with the intents leaves, which every simulation starts from.
+    pub(crate) state: &'e [(Address, Account)],
 }
 
 pub(crate) enum SegmentStep {
@@ -117,6 +118,8 @@ struct Checking {
     before: Vec<Account>,
     guarantees: Vec<String>,
     message: MessagePart,
+    /// The mints and the organization that the message names.
+    message_accounts: Vec<Address>,
     display: String,
     signatures: Vec<RequiredSignature>,
 }
@@ -277,7 +280,10 @@ impl<'a> SegmentPlanner<'a> {
 
         let call = self.recipe.builder_call(earlier.chain, &self.extra_accounts)?;
         let builder = *call.program;
-        let simulation = Simulation::staged(&call, earlier.instructions, self.funder, self.scratch)?;
+        let simulation = Simulation {
+            state: earlier.state.to_vec(),
+            ..Simulation::staged(&call, earlier.instructions, self.funder, self.scratch)?
+        };
 
         self.builder_simulations = self.builder_simulations.saturating_add(1);
         self.state = State::AwaitingBuilder { builder };
@@ -337,9 +343,10 @@ impl<'a> SegmentPlanner<'a> {
         }
 
         let guarantees = values.guarantees()?;
-        let message = values.message()?;
+        let message = message_part(&values)?;
+        let message_accounts = values.message_accounts()?;
         let display = values.render(self.recipe.interface().display()?, Column::Display)?;
-        let signatures = values.signatures(&segment, &built)?;
+        let signatures = signatures(&values, &segment, &built)?;
         let before: Vec<Account> = observe.iter().map(|address| snapshot_of(earlier.chain, address)).collect();
         let onchain = self.onchain_checks(&built, &observe, &before, PLACEHOLDER_RENT_CAP)?;
 
@@ -368,12 +375,13 @@ impl<'a> SegmentPlanner<'a> {
             before,
             guarantees,
             message,
+            message_accounts,
             display,
             signatures,
         };
         self.state = State::AwaitingChecks(Box::new(checking));
 
-        Ok(SegmentStep::Simulate(Simulation { transaction, observe, fixed }))
+        Ok(SegmentStep::Simulate(Simulation { transaction, observe, fixed, state: earlier.state.to_vec() }))
     }
 
     /// Checks the postconditions and the payer rules, then builds the onchain checks with the rent
@@ -381,18 +389,18 @@ impl<'a> SegmentPlanner<'a> {
     fn checked(&mut self, checking: Checking, result: SimulationResult) -> Result<(), PlanError> {
         let snapshots = snapshots(&checking, &result)?;
         let fee = result.fee.unwrap_or(checking.estimated_fee);
-
-        Verification::new(
+        let verification = Verification::new(
             &self.recipe,
             &checking.built.outputs,
             &snapshots,
             &checking.built.instructions,
             fee.saturating_sub(checking.earlier_fee),
-        )
-        .check(&checking.guarantees)?;
+        );
+
+        verification.check(&checking.guarantees)?;
         check_provider_signers(&self.recipe, &checking.built, &snapshots)?;
 
-        let rent_cap = rent_cap(&snapshots);
+        let rent_cap = verification.rent_cap();
         let message = checking.message.clone().with_rent_cap(rent_cap);
         let onchain = self.onchain_checks(&checking.built, &checking.observe, &checking.before, rent_cap)?;
 
@@ -440,6 +448,9 @@ impl<'a> SegmentPlanner<'a> {
         Ok(Segment {
             message,
             intent: PlannedIntent {
+                intent: self.intent.to_vec(),
+                text: checking.message.text(),
+                message_accounts: checking.message_accounts,
                 display: checking.display,
                 digests: self.digests,
                 builder: self.builder(),

@@ -70,14 +70,15 @@ fn lamports(svm: &LiteSVM, address: &Address) -> Option<u64> {
 }
 
 /// The sender's and the recipient's lamports are the guarded values: a snapshot and an assertion
-/// for each, and the close.
+/// for each, and the close. The sender's transfer funds the new recipient, so the message states
+/// no rent.
 #[test]
 fn verifies_a_sol_transfer_with_the_default_checks() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER).unwrap();
     let plan = plan(&setup, "system-transfer", &Address::default(), 2 * SOL, &setup.fee_payer.pubkey()).unwrap();
 
     assert_eq!(lighthouse_count(&plan), 5);
-    assert!(plan.message.ends_with(" | checked onchain: instructions and guarantees | rent up to 0.00089088 SOL"));
+    assert!(plan.message.ends_with(" | checked onchain: instructions and guarantees"), "{}", plan.message);
 
     let sent = send_plan(&mut setup.svm, &plan, &[&setup.fee_payer, &setup.from]).unwrap();
     let units = units_consumed(&sent.logs, &registry::ID).unwrap();

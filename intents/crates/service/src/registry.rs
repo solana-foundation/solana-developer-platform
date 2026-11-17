@@ -327,6 +327,7 @@ mod tests {
             &u32::try_from(versions.len()).unwrap().to_le_bytes(),
             &0u32.to_le_bytes(),
             &[0; 1 + 32 + 8],
+            &[0; 1 + 32],
         ]
         .concat();
         let entries = versions.iter().flat_map(|(version, removed)| {

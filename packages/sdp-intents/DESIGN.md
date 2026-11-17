@@ -498,6 +498,14 @@ segments first, so a builder reads the state that `verify_intent` reads onchain.
 simulates with a placeholder rent cap, and the planner then writes the measured cap, the only byte
 that differs from the landed transaction. The last simulation sets the budget.
 
+**Projected state.** A ring spend that runs in one program instruction with the intents after it
+cannot run first in a simulation, because its proof binds them (4.17). The planner then starts
+each simulation from the state that the spend's public legs leave, as the pool enforces them: each
+withdrawal adds its amount to the leg account's token account or lamports, and each deposit
+subtracts it. The planner derives nothing from the intents that follow. An RPC cannot set that
+state, so such a plan needs the service's simulator. `check_intent` rebuilds each intent against
+the real state, so a wrong projection fails the transaction and cannot change what it runs.
+
 **RPC.** Every read goes through the cache. Concurrent reads of one account share one fetch, and
 the cache never stores a failure.
 
@@ -550,8 +558,10 @@ postconditions onchain. `sdp-intents-lighthouse` builds its instructions, so the
    amount, or bytes 32 to 165 of a token account (owner, delegate, close authority).
 3. After them, `AssertAccountDelta` fails unless each value moved within its bound. A new ATA gets
    `AssertTokenAccount` on its amount. `MemoryClose` returns memory's rent.
-4. The rent cap is the rent-exempt minimum of each account that the simulation shows as new. It is
-   in `verify_intent`'s data and in the message.
+4. The rent cap is the rent-exempt minimum of each account that the simulation shows as new, and
+   no more than the rent payer loses in the simulation less its fee. Another signer, such as an
+   owner that a program charges, can fund a new account. The cap is in `verify_intent`'s data and
+   in the message.
 
 Lighthouse cannot sum several accounts, so a token flow is bounded on one account of its owner.
 
@@ -575,7 +585,8 @@ Each intent is one segment:
 - Data: the intent, the builder's roles, the outputs, the implementation's bumps, and the builder's
   bumps, each a borsh `Vec<u8>`. Then the layout: the rent cap, the counts of guarded accounts,
   snapshots, built instructions, and checks, and the expiry. Then a flow step's context, as a
-  borsh `Vec<u8>`: its position and the flow's intent.
+  borsh `Vec<u8>`: its position and the flow's intent, with each input that the step does not
+  show blanked (4.19).
 
 It refuses an output or a count that differs from what it derives, any call after the expiry, and
 a step that is not its flow's. It checks:
@@ -611,9 +622,9 @@ costs about one extra pair. A search costs 1,500 compute units for each bump tha
 
 **Cost.** `verify_intent` reads the registry's documents without the checks of `parse`, which
 `publish` already ran. It builds the implementation's instructions once, and each expected
-Lighthouse instruction on the stack. For an SPL Token transfer it costs about 27,000 to 29,000
-compute units, down from 34,000 to 44,000. The whole transaction costs about 62,600, of which
-18,000 creates the receiver's new ATA and 15,000 is Lighthouse.
+Lighthouse instruction on the stack. For an SPL Token transfer it costs about 32,600 compute
+units. The whole transaction to a receiver with an ATA costs about 62,300. Lighthouse uses
+20,100 of it, and the idempotent ATA create and the transfer use 9,000.
 
 **Signer.** A signer renders the message from the transaction and the registry, never from the
 service. The flow part comes from the flow implementation and the outer intent. The planner's
@@ -656,8 +667,34 @@ and cannot move more than the postconditions allow.
 
 The ring program of 4.17 must check an intent's instructions and then sign them for a PDA.
 `verify_intent` reads only top-level instructions, so the registry adds `check_intent`, which takes
-the instructions as data. The calling program invokes them after the check, because only it signs
-for its PDA.
+the built instructions as data, each account as an index into its own accounts. It takes the other
+arguments of `verify_intent` and rebuilds the instructions as `verify_intent` does. Lighthouse
+refuses to run under CPI. So the calling program reads each guarded account, runs the
+instructions, and calls `check_intent_after` with what it read. `check_intent_after` evaluates the
+same guards that the assertions encode, from that state to the state after. Static and program
+recipes are checked. The caller signs for a PDA, so a built signer must be a payer, a signer
+input, or an account that the builder creates.
+
+**Bunker.** A bunker (`programs/bunker`) is the simplest such wallet: one owner, who signs text,
+not transactions. A wallet such as Solflare shows the text as it signs it, so the owner reads
+what runs. The vault, a PDA with no data, holds the funds, and anyone sends and pays.
+
+```
+[Ed25519: the owner signs the text] [bunker.execute { check_intent_message's data }]
+```
+
+1. `execute` reads the owner's key and the text from the Ed25519 instruction right before it.
+2. The registry's `check_intent_message` checks the instructions as `check_intent` does, and
+   returns the intent's part of the message, which `sdp-intents-render` renders onchain and
+   offchain alike.
+3. The text must be that part, then ` || bunker on <cluster> | nonce <n> | expires <UTC time>`.
+   The nonce counts up, so a text runs once.
+4. The bunker runs the instructions as the vault, then `check_intent_after`. The vault pays no
+   fee and no rent.
+
+An SPL transfer costs about 121,500 compute units. Rendering is about 37,000 of them. The
+cluster in the text is a build feature, as the registry's is. The text is public, because the
+Ed25519 instruction holds it.
 
 ### 4.8 Versions and compatibility
 
@@ -813,6 +850,8 @@ pub struct VersionIndexV1 {
     pub deprecated: PodBool,
     pub replaced_by: Address,
     pub end_of_life: PodU64,
+    pub package_len: u8,
+    pub package: [u8; 32],
 }
 ```
 
@@ -837,6 +876,12 @@ pub struct VersionIndexV1 {
    implementation after the others in `matches`, and warns in the first answer of a request that
    pins one. An index file states it as
    `"deprecated": { "replacedBy": "solana.org/other", "endOfLife": "2027-06-30" }`.
+9. `set_package` lists a document in one of its organization's packages, such as `solana.org`'s
+   `earn`, or in none. A package groups the documents of one product, one program, or one
+   protocol, as the organization chooses. It is no part of an id or a message, so the update
+   authority can move a document to another package. Implementations usually have no package,
+   because a reader finds them under the interface that they implement. An index file states it as
+   `"package": "earn"`.
 
 | Instruction | Signer | Effect |
 | :-- | :-- | :-- |
@@ -849,9 +894,11 @@ pub struct VersionIndexV1 {
 | `write_buffer`, `close_buffer` | Any key, the buffer's writer | Uploads a document in parts |
 | `publish` | Update authority | Checks the buffer's SHA-256, `parse`, the limits, the ids, and the cluster, then creates the version account |
 | `set_head`, `remove` | Update authority | Moves the head, or removes a version that is not the head |
+| `set_package` | Update authority | Lists the document in a package of its organization, or in none |
 | `approve_*`, `unapprove_*`, `set_approval_policy` | Interface's approve authority | Approves implementations and versions |
 | `verify_intent` | None | Checks the transaction, and its flow step (4.6) |
 | `check_intent` | None | Checks an intent against instructions passed as data, for a program that signs them for a PDA (4.7) |
+| `check_intent_after` | None | Checks the intent's postconditions after that program ran the instructions (4.7) |
 
 ### 4.11 Token transfers
 
@@ -1156,9 +1203,9 @@ A circuit is a registry document (kind 4, spec 1.1), published and versioned as 
   "version": "1.0.0",
   "protocol": "privacy-rings",
   "proofSystem": "groth16-bn254",
-  "provingKeys": "affddbe0…",
+  "provingKeys": "e1969901…",
   "module": "<SHA-256 of the WebAssembly prover>",
-  "sources": ["https://…/proving-keys/8e234b5a589cfb79"]
+  "sources": ["https://…/proving-keys/78751f5d1c591777"]
 }
 ```
 
@@ -1197,30 +1244,61 @@ four proofs at once and answers 503 with `Retry-After` when all four run. The se
 witness, which is Restricted data (6). A prover in an attested enclave can later move the trust
 from SDP's operators to the enclave.
 
-**SDP's ring program (design only).** One envelope runs every action:
+**SDP's ring program.** The program runs any registry implementation for a shielded owner, and keeps
+no state for any owner. A user's position is a note of the vault's share mint, so the pool's note
+ownership decides whose shares are whose, and the shares stay hidden among every note of that
+mint. A buffer PDA holds the program's float of each mint and runs every inner intent:
 
 ```
-execute { action: u16, args: bytes, spend: SppTransact }
+execute { spend, check }
 ```
 
-The program requires `spend.ring_data_hash` to equal the hash of the action, its arguments, and its
-accounts. The owner's signature covers that hash, so the program runs only the action that the
-owner signed. It then calls the pool's `ring_transact` and runs the action as its PDA. The action
-`inner` runs any registry implementation as the PDA, with `check_intent` (4.7), so a new public
-protocol needs no program change. A private Kamino deposit is one transaction:
+1. The spend's withdrawal pays the asset to the buffer, and its deposit pays `minShares` from the
+   float into a new note of the owner. The pool settles both legs inside `ring_transact`, so the
+   float pays first.
+2. The inner intent of `check`, such as a vault deposit, runs as the buffer. `check_intent` and
+   `check_intent_after` check it (4.7). Its `minShares` postcondition refills what the note took.
+3. No token account of the buffer may end the call lower than it started.
 
-1. The spend pays the USDC out of the owner's notes to the program's token account.
-2. The program runs the Kamino deposit implementation as its PDA.
-3. The same spend takes `minShares` back into a note of the owner, from a share buffer that the
-   deposit refills. A receipt with no lower bound goes to a note that the PDA owns, tagged with a
-   salted hash of the owner, and the owner claims it in a second step.
+An exit is the same call in reverse: share notes in, a vault withdrawal, and a note of the asset
+out. The program requires `spend.ring_data_hash` to equal the hash of the call: its arguments,
+`check`, and every account but the pool's. The planner plans the inner intent from the spend's
+projected state (4.4), and the wallet quotes it by simulating that plan.
 
-One PDA acts for every owner, so the program holds every owner's position and is Critical. Four
-facts bound it. Protocol governance must activate the ring, unless the protocol sets
-`ring_activation_is_permissionless`. `ring_authority_transact`, which lets a ring authority spend
-notes with no owner signature, stays off, its default. The ring sets no auditor key unless
-compliance needs one, because the auditor reads every note. The size of a proof, a Kamino call, and
-the legs in one transaction is not measured.
+Three facts keep one owner from spending another's deposits. A share note is spent only with its
+owner's keys. A call takes from the float only what the vault refills, so a spend that asks for
+more, or an inner intent that moves the float elsewhere, fails the transaction. And a signed spend
+pays for no other call. A stuck float stops calls and loses nothing.
+
+**Privacy.** Each vault's share mint has its own notes, so a user hides among that vault's private
+holders. Each call shows its public legs: the asset and share amounts, and when. Wallets keep every
+public amount on a grid of 0.01 of its token and round what they ask for down, so the legs show
+round numbers and the float keeps the remainder. The remainder is a fee to SDP of at most one
+grid step for each leg, and the message shows it. Notes split and merge privately between calls,
+so an entry and an exit need not match. Hiding each user's amount entirely needs a batch with a ZK
+app circuit, not built.
+
+**What a protocol needs.** No program code: implementations of `vault.deposit` and
+`vault.withdraw` in the registry, a pool SPL interface for the share mint, and a float. The pool
+accepts Token and Token-2022 mints whose extensions are only interest-bearing, metadata, group,
+scaled UI amount, confidential transfer, or transfer fee. Transfer fees are not tested. A position
+that is not a fungible token, such as a lending obligation, a position NFT, or a stake account,
+cannot be a note. An async interface, such as `vault.requestDeposit`, cannot refill the float in
+the same call.
+
+A private deposit and its withdrawal on a mainnet fork, with every check on
+(`packages/sdp-intents/specs/private-earn-spike.md`). Only the request changes between protocols.
+
+| Call | Size as v0 with a lookup table | Compute units |
+| :-- | :-- | :-- |
+| Kamino USDC: enter / exit | 1,433 / 1,461 bytes, over 1,232, so v1 at 2,423 / 2,637 | About 400,000 / 441,000 |
+| Jupiter Lend USDT: enter / exit | 1,428 / 1,434 bytes, so v1 at 2,325 / 2,362 | About 322,000 / 340,000 |
+
+The program holds the float, so it is Critical. Protocol governance must activate the ring,
+unless the protocol sets `ring_activation_is_permissionless`. `ring_authority_transact`, which
+lets a ring authority spend notes with no owner signature, stays off, its default. The ring sets no
+auditor key unless compliance needs one, because the auditor reads every note. Any active ring can
+spend an owner's default-ring notes when the owner signs.
 
 **ZK apps (design only).** In Privacy Rings, a ZK app's program checks its own proof, which shares
 `private_tx_hash` with the pool's spend. Adding one is a circuit document and an implementation,
@@ -1235,9 +1313,67 @@ Solana signature of the owner's transaction is that signature, so the owner is v
 A Ledger shows the digest as 32 opaque bytes. A custody policy engine, or a Ledger app as Zcash
 has, recomputes it from the intent before it signs.
 
+**A bunker's private spends.** The Ed25519 instruction is public, so a text that names private
+amounts cannot go onchain. A circuit checks the owner's signature of the text instead. The circuits
+are in `intents/circuits`, and SDP's ring program runs them behind its `private` feature, which is
+off by default.
+
+1. One shared PDA of the ring program owns the notes of every bunker owner, in the default ring. The
+   pool checks only that the owner's account signs, and the program signs by CPI. So a spend shows
+   only that a bunker owner spent. Unused slots are the pool's dummies, so a spend hides its counts.
+2. `bunker-register` registers an owner once. The wallet signs the Privacy Rings derivation message,
+   Ed25519 signs deterministically, and the nullifier secret derives from that signature. The proof
+   shows that a user tree leaf holds the owner's key and that nullifier key, and the leaf hides both.
+3. `bunker-spend-small` and `-large` prove that a registered owner signed a text of up to 552 or
+   1,224 bytes, padded with spaces. They also prove that every note that the spend consumes or
+   creates is that owner's: the shared PDA's, in the default ring, under the registered nullifier
+   key, and marked with the owner's data. The one exception is a transfer's output (6). The proof
+   binds to the spend's `private_tx_hash`.
+4. Each output gets a recovery record: its asset, amount, and blinding, padded with a Poseidon of the
+   nullifier secret. The records are in the program's instruction, so the owner rebuilds every note
+   from the wallet and the chain alone, whatever ciphertext a page wrote.
+5. The program renders the text, recomputes its commitment with `sol_poseidon`, and binds each public
+   leg to it. `shield_private` allows one SPL deposit, from the signer that the text names. Its spend
+   opens with an address slot of the shared PDA, because the pool needs a real first slot.
+   `execute_private` allows legs only to and from the buffer. Each token account of the buffer ends
+   the call where it started, or at most one grid step above, which the text names. A proof fixes the
+   note's amount before the vault pays, so the note takes the quote rounded down.
+6. `transfer_private` pays another owner of the pool, who needs no bunker. The text names the
+   recipient, which the output shows anyway, and the amount in base units and the mint. The program
+   renders it with `*` in place of the amount and the mint, and commits to that. The circuit renders
+   both from the recipient's note into the text that the owner signed, so a text that names other
+   values gets no proof. The recipient's nullifier key comes from the pool's user registry.
+
+So a page that lies can neither take nor lock the owner's notes. A page that writes a bad
+ciphertext for a transfer's recipient delays the recipient: the owner rebuilds the note from its
+record and gives it to the recipient. The keys of the prototype come from a seeded setup, so anyone
+can forge their proofs, and Xark is unaudited.
+
+| Circuit | Constraints | Proving key | Browser, 8 workers | Native, 16 cores |
+| :-- | :-- | :-- | :-- | :-- |
+| `bunker-register` | 496,560 | 96 MB | 4.0 s | 1.7 s |
+| `bunker-spend-small` | 660,885 | 130 MB | 6.8 s | 2.3 s |
+| `bunker-spend-large` | 932,493 | 182 MB | 8.0 s | 2.8 s |
+
+The times are from a decoded key, before the transfer check, which adds about 1% of the
+constraints.
+
+| Call, on a mainnet fork | Size | Compute units |
+| :-- | :-- | :-- |
+| `register` | 548 bytes, as v0 | 100,000 |
+| `shield_private` of USDC | 2,020 bytes, as v1 | 310,000 |
+| `transfer_private` of USDC | 1,814 bytes, as v1 | 298,000 |
+| `execute_private`, into Kamino USDC | 3,260 bytes, as v1 | 599,000 |
+
 **Limits.** Deposits and public legs show amounts and times, so a large odd amount soon after a
-shield links the two. The indexer learns which owner tags a wallet asks for, and which notes it is
-about to spend.
+shield links the two. A transfer shows its recipient, as every default-ring output does. The indexer
+learns which owner tags a wallet asks for, and which notes it is about to spend.
+
+**The bunker's prototype.** The client is in `crates/private-earn-spike/src/bunker`, and
+`tests/bunker.rs` registers, shields, transfers, and enters Kamino on a surfnet (`just
+spike-bunker`). The service's `/v1/bunker/private/*` builds the spends for the playground, which
+signs in the browser wallet and proves in a worker with xark-wasm (`just build-prover`).
+`e2e/bunker-private.mjs` drives the same calls from Node.
 
 **The prototype.** It runs Privacy Rings v0.6.0-alpha on the surfnet, from the fork
 `ChewingGlass/privacy-rings`, which pins `solana-address`, `solana-hash`, and `wincode` to this
@@ -1260,7 +1396,13 @@ workspace's versions.
    plan with a shielded intent holds no other remote or shielded intent.
 4. The wallet proves through its own prover, or through `/v1/intents/prover`, as the caller
    chooses. It checks the circuit's key set and each key's SHA-256, and verifies the proof.
-5. The verifier reports the statement that each shielded intent requires. The wallet verifies every
+5. A shielded intent's private inputs never go onchain. They are the inputs that only its notes
+   read, such as a private transfer's mint and amount. `verify_intent` gets the intent with each
+   one blanked, and the planner and the registry skip each guarantee and `applies` hint that reads
+   one, so no assertion carries it either. The plan holds each whole intent, and a signer's
+   verifier renders the message from the one whose blanking gives the onchain bytes. A flow's own
+   intent shows only the inputs that the step shows (4.19), so it carries no private input either.
+6. The verifier reports the statement that each shielded intent requires. The wallet verifies every
    transaction before it signs. It refuses a pool instruction outside a shielded intent's built
    instructions, and an instruction in no segment unless the caller lists it. It signs a pool
    instruction once, and only when it built that whole instruction, accounts and data, from exactly
@@ -1366,6 +1508,14 @@ claim closes.
 earlier steps, and the conditions above. Anything more goes to a builder or an endpoint. A static
 flow keeps tier 1's proofs: each step's `verify_intent` proves the step and its place in the flow
 (4.6), and a wallet can run the whole flow onchain after one approval (4.7).
+
+**A step shows only its own inputs.** Each step's `verify_intent` carries the flow's intent, so
+that the registry can check the step against the flow. Every flow input is blanked there, except
+the inputs that the step binds to its own public inputs. A value that only a later step uses is
+not onchain before that step. A value that the steps keep private is never onchain. The plan
+holds the whole flow intent, and a signer's verifier renders the flow part from it. A blanked
+input must be of fixed size or absent, so the planner refuses a step when a flow input of variable
+size that the step does not show is present.
 
 | Flow | The next step comes from |
 | :-- | :-- |
@@ -1499,7 +1649,7 @@ the latest block height at which a planned step can land.
 2. After a lost `progress`, the caller waits until `pendingUntil` before it starts the same
    operation again, so that an old planned transaction cannot land beside a new one.
 3. Without `progress`, the caller can recover but cannot continue. The viewing key finds the
-   owner's notes again, and a receipt that waits for a claim (4.17).
+   owner's notes again, among them the share notes of SDP's ring program (4.17).
 
 The Rust client runs the same loop over RPC, with no service. `@sdp/intents` keeps `progress` in a
 store that the caller chooses: browser storage, a file, or a database.
@@ -1665,25 +1815,29 @@ Production is a separate project with its own design document.
 | Built | Measured |
 | :-- | :-- |
 | The registry, the service, the CLI, the playground, and four builders | Every flow of 4.14 lands on a mainnet fork |
-| `verify_intent` with static, program, and remote recipes | About 27,000 to 29,000 compute units for an SPL transfer |
+| `verify_intent` with static, program, and remote recipes | About 32,600 compute units for an SPL transfer, in a transaction of about 62,300 |
 | The warm cache and the first-fetch prefetch | One `getMultipleAccounts` for a cold SPL transfer |
 | Every transaction version | v0 with lookup tables and v1 land through the CLI, and legacy through the provider. A guarded SPL transfer is 1,276 bytes, over legacy's 1,232. |
 | Flows: spec 1.1, static flows, `POST /v1/intents` and `continue`, `progress`, the step list, `then`, the in-flight rule, the worst step tier, the `exists` and `spent` conditions, the guarantee check, step binding, the flow part of each step's message, and stopping with a recovery | `privacy-rings-shield-and-transfer` shields, waits, transfers, and is done, in the e2e and the playground. A one-step request needs no `continue`. |
 | The shielded statement, circuit documents, and proofs in the wallet or the service | Shield, transfer, and unshield of SOL and USDC land with both onchain checks on, from one wallet driver. The wallet verifies each transaction before it signs. |
 | The outcome-first message, its expiry, decimal amounts, and deprecation | `verify_intent` refuses an expired intent. The largest e2e message, a Hastra par redemption, is 897 bytes. |
+| SDP's ring program with share notes and a float, `check_intent`, `check_intent_after`, and projected state | Private Kamino and Jupiter Lend positions as share notes enter and exit on a mainnet fork, with no protocol code in the program (4.17). |
+| The bunker, `check_intent_message`, and the playground's bunker mode | A USDC and a SOL transfer land from a text signature. Other text, a replay, and another key fail (`e2e/bunker.mjs`). |
+| A bunker's private spends: registration, shield, transfer to another owner, and `execute_private`, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays part to another owner, and enters Kamino with the rest. A proof of other text fails, and so does a text that names another amount (`tests/bunker.rs`, `e2e/bunker-private.mjs`). |
 
 The prototype also serves `POST /v1/prepare`, which returns the plan of a request of one step,
 without `progress`. The service runs the loop. The Rust client does not run it yet.
 
 Not built:
 
-1. The wallet program of 4.7.
+1. The multisig wallet and the static flows of 4.7, and a ceremony for the bunker's circuits (4.17).
 2. A real Plume implementation, which needs a wallet that Plume approves, and WisdomTree implementations.
 3. Parity fixtures from SDP's builders, golden fixtures, and a compatibility corpus in CI.
 4. A fix for `RentPayerInRecipe`: mark each placeholder account in the builder roles.
 5. A LiteSVM feature set that matches the cluster.
 6. Of private intents (4.17): an implementation whose spend deposits and also consumes notes (the
-   wallet builds and proves one, and none lands yet), policy rings, `bind`, SDP's ring program, a
+   wallet builds and proves one, and none lands yet), policy rings, `bind`, a shielded implementation
+   whose spend runs in SDP's ring program, a
    circuit's `module` and a WebAssembly prover, an app circuit's verifying key, ZK apps, the
    anonymous rail, the browser verifier's check of a shielded statement, and a check at `publish`
    that a recipe's circuit exists.
@@ -1691,7 +1845,7 @@ Not built:
 8. Of flows (4.19): program and remote flows, `POST /v1/intents/recover`, which finds an owner's
    stopping points with no `progress`, step inputs from earlier steps' outputs, the `data`,
    `balance`, and `committed` conditions, named terminal outcomes, the recoverable check, packing
-   several intents into several transactions, Jito bundles, `check_intent`, and `execute_step`.
+   several intents into several transactions, Jito bundles, and `execute_step`.
 9. A limit on the spends that the local wallet records and never signs. It is a development
    wallet, and it keeps them in memory until it restarts.
 

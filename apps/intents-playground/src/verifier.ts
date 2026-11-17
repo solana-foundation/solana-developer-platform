@@ -3,12 +3,11 @@
 
 import { type VerifiedTransaction, Verifier } from "@sdp/intents-verifier";
 
-import type { Plan } from "@/api";
+import { knownIntents, type Plan } from "@/api";
 
-/// What the verifier compares: the message that the service says the transaction proves.
-interface Planned {
-  message: string;
-}
+/// What the verifier compares: the message that the service says the transaction proves, and the
+/// plan's whole intents, which a private intent's message and a flow's part render from.
+type Planned = Pick<Plan, "message" | "intents" | "flowIntent">;
 
 export interface Verified extends VerifiedTransaction {
   /// Whether the transaction proves the message that the plan shows.
@@ -37,7 +36,10 @@ export async function verifyPlan(plan: Planned, transaction: NonNullable<Plan["t
   const message = Uint8Array.from(atob(transaction.messageBytes), (character) =>
     character.charCodeAt(0)
   );
-  const verified = await (await verifier()).verifyMessage(message, RPC);
+  const intents = knownIntents(plan).map((intent) =>
+    Uint8Array.from(atob(intent), (character) => character.charCodeAt(0))
+  );
+  const verified = await (await verifier()).verifyMessage(message, RPC, intents);
 
   return { ...verified, matches: verified.message === plan.message } satisfies Verified;
 }

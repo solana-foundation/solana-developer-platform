@@ -200,7 +200,9 @@ fn verify_intent_checks_a_step_against_its_flow() {
     assert!(plan.message.starts_with("step 1 of 1: transfer 1 SOL from "), "{}", plan.message);
     assert!(plan.message.contains(" || flow solana.org/flow-transfer@1.0.0: transfer 1 of "), "{}", plan.message);
     assert!(plan.message.contains(" | 1 approval || intents on "), "{}", plan.message);
-    assert_eq!(verify(&setup.svm, &plan.transaction).unwrap().message, plan.message);
+    let known = [flow_intent.as_slice()];
+    let verified = sdp_intents_program_testing::verify_known(&setup.svm, &plan.transaction, &known).unwrap();
+    assert_eq!(verified.message, plan.message);
 
     let signers = [&setup.fee_payer, &setup.from];
     let mut another_step = plan.clone();

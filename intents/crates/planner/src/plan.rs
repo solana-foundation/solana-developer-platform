@@ -2,12 +2,11 @@ use core::ops::Range;
 
 use sdp_intents_engine::{Chain, Payers, Recipe};
 use sdp_intents_spec::builder::Ready;
-use sdp_intents_spec::{Address, Implementation, IntentOptions, RecipeKind, ValueRef, ValueSource};
+use sdp_intents_spec::{Address, ValueRef, ValueSource};
+
+use sdp_intents_render::{base58, sol, utc_time, MessagePart, Table, Values};
 
 use crate::flow_step::FlowPart;
-use crate::render::{base58, Column};
-use crate::time::utc_time;
-use crate::values::{Table, Values};
 use crate::{FrozenTransaction, Instruction, PlanError, RequiredSignature, SignerRole, Transaction};
 
 /// The plan of one or more intents: what the signers read, and the transaction they sign.
@@ -26,11 +25,22 @@ pub struct Plan {
     pub units_by_instruction: Vec<Option<u64>>,
     /// The provider's transaction, when the plan is one. A signer signs its message as it is.
     pub frozen: Option<FrozenTransaction>,
+    /// The flow's whole intent, when the plan is a step of a flow. `verify_intent` holds it with
+    /// the inputs that the step does not show blanked, so a signer's verifier reads it from here.
+    pub flow_intent: Option<Vec<u8>>,
 }
 
 /// One intent of a plan, and where its segment is in the transaction.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PlannedIntent {
+    /// The whole intent document. A private intent goes onchain with its private inputs blanked,
+    /// so a signer's verifier reads its message from this.
+    pub intent: Vec<u8>,
+    /// The intent's part of the message with no rent, `<outcome> || <details>`, as the registry's
+    /// `check_intent_message` renders it.
+    pub text: String,
+    /// The mints and the organization that the message names, which a renderer reads.
+    pub message_accounts: Vec<Address>,
     /// The interface's display, for people.
     pub display: String,
     /// The SHA-256 of the interface and the implementation documents.
@@ -49,30 +59,6 @@ pub struct PlannedIntent {
 pub struct Digests {
     pub interface: [u8; 32],
     pub implementation: [u8; 32],
-}
-
-/// Who built the instructions, when the registry did not, and what the chain checks, in words a
-/// signer reads without knowing the system: `checked onchain: instructions and guarantees` when
-/// `verify_intent` rebuilds the instructions and the assertions hold the guarantees. When a
-/// builder outside the registry builds them, `verify_intent` limits them to their programs.
-fn checks_text(implementation: Implementation<'_>, options: IntentOptions) -> Result<String, PlanError> {
-    let url = || printable(implementation.url()?);
-    let (built_by, rebuilt) = match implementation.recipe()? {
-        RecipeKind::Static | RecipeKind::Program => (String::new(), true),
-        RecipeKind::Remote => (format!("built by {}, ", url()?), false),
-        RecipeKind::RemoteTransaction => (format!("built and signed by {}, ", url()?), false),
-        RecipeKind::Shielded => ("a private spend, ".to_owned(), false),
-        RecipeKind::Flow => return Err(PlanError::FlowRecipe),
-    };
-    let instructions = if rebuilt { "instructions" } else { "programs" };
-    let checked = match (options.verify_intent, options.assertions) {
-        (true, true) => format!("checked onchain: {instructions} and guarantees"),
-        (true, false) => format!("checked onchain: {instructions}"),
-        (false, true) => "checked onchain: guarantees".to_owned(),
-        (false, false) => "not checked onchain, only simulated".to_owned(),
-    };
-
-    Ok(format!("{built_by}{checked}"))
 }
 
 /// The builder program of a program recipe.
@@ -131,28 +117,6 @@ pub(crate) fn plan_message(header: &MessageHeader<'_>, parts: &[MessagePart]) ->
     };
 
     format!("{outcomes} || intents{cluster}{expires} | {payers}{priority_fee} || {details}")
-}
-
-/// Lamports as SOL, such as `0.00148844`.
-fn sol(lamports: u64) -> String {
-    crate::render::with_decimals(lamports.to_string(), Some(9))
-}
-
-/// One intent's part of the plan message: what it does, then how it is built and checked.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct MessagePart {
-    pub(crate) outcome: String,
-    pub(crate) details: String,
-}
-
-impl MessagePart {
-    /// The most that the rent payer spends, in SOL. A segment that creates no account states none.
-    pub(crate) fn with_rent_cap(self, rent_cap: u64) -> Self {
-        match rent_cap {
-            0 => self,
-            _ => Self { details: format!("{} | rent up to {} SOL", self.details, sol(rent_cap)), ..self },
-        }
-    }
 }
 
 /// What the recipe built: the instructions, the new accounts a builder signs for, and the outputs.
@@ -226,88 +190,64 @@ impl Built {
     }
 }
 
-impl<C: Chain> Values<'_, '_, C> {
-    /// The message of each postcondition, the interface's first, in the order that verification
-    /// checks them.
-    pub(crate) fn guarantees(&self) -> Result<Vec<String>, PlanError> {
-        let interface = self.recipe.interface();
-        let implementation = self.recipe.implementation();
-        let interface_messages = interface.post_conditions()?.iter().map(|condition| interface.text(condition.message));
-        let implementation_messages =
-            implementation.post_conditions()?.iter().map(|condition| implementation.text(condition.message));
+/// The name of the organization at `publisher`. The registry owns the account, and the account's
+/// address derives from the name, so the name cannot belong to another organization.
+pub(crate) fn organization<C: Chain>(chain: &C, publisher: &Address) -> Result<String, PlanError> {
+    let account = chain.account(publisher).ok_or(PlanError::Unresolved)?;
+    let not_organization = || PlanError::NotAnOrganization(*publisher);
 
-        interface_messages
-            .chain(implementation_messages)
-            .map(|template| self.render(template?, Column::Message))
-            .collect()
+    if *account.owner != sdp_intents_registry_client::REGISTRY_PROGRAM {
+        return Err(not_organization());
     }
 
-    /// The intent's part of the plan message. The outcome is the implementation's message. The
-    /// details are `<implementation id> | <who built it, and what the chain checks>`. An id is the
-    /// organization, the name, and the version, such as `solana.org/spl-token-transfer@1.0.0`. The
-    /// implementation names its one interface and that interface's major version, and a later
-    /// minor version only tightens the guarantees, so the message leaves the interface out. The
-    /// segment adds the rent after its first simulation.
-    pub(crate) fn message(&self) -> Result<MessagePart, PlanError> {
-        let interface = self.recipe.interface();
-        let implementation = self.recipe.implementation();
-        let rendered = self.render(implementation.message()?, Column::Message)?;
-        let id = implementation.id();
-        let version = format!("{}.{}.{}", id.version.major.get(), id.version.minor.get(), id.version.patch.get());
-        let organization = self.organization(&id.publisher)?;
+    let view = sdp_intents_registry_client::OrganizationView::parse(account.data).map_err(|_| not_organization())?;
+    let name = view.name().map_err(|_| not_organization())?;
 
-        let checks = checks_text(*implementation, self.recipe.intent().options()?)?;
-        let settlement = if interface.settles_later() { " | settles later" } else { "" };
-
-        Ok(MessagePart {
-            outcome: format!("{rendered}{settlement}"),
-            details: format!("{organization}/{}@{version} | {checks}", printable(implementation.name()?)?),
-        })
-    }
-
-    /// Why each signer signs. A signer that is no payer, no signer input, and no builder account
-    /// has no reason to sign, so the plan refuses it.
-    pub(crate) fn signatures(
-        &self,
-        transaction: &Transaction,
-        built: &Built,
-    ) -> Result<Vec<RequiredSignature>, PlanError> {
-        let payers = self.recipe.payers();
-        let inputs = self.recipe.interface().inputs()?;
-
-        transaction
-            .signers()
-            .into_iter()
-            .map(|address| {
-                let input = (0u8..).zip(inputs).find(|(index, input)| {
-                    input.signer()
-                        && self.address(ValueRef { source: ValueSource::Input, index: *index }, Table::Interface).ok()
-                            == Some(address)
-                });
-
-                let role = match input {
-                    _ if address == *payers.fee => SignerRole::FeePayer,
-                    _ if address == *payers.rent => SignerRole::RentPayer,
-                    Some((_, input)) => SignerRole::Input(
-                        String::from_utf8_lossy(self.recipe.interface().text(input.name)?).into_owned(),
-                    ),
-                    None if built.signers.contains(&address) && built.frozen.is_some() => SignerRole::Provider,
-                    None if built.signers.contains(&address) => SignerRole::Builder,
-                    None => return Err(PlanError::UnknownSigner(address)),
-                };
-
-                Ok(RequiredSignature { address, role })
-            })
-            .collect()
+    match sdp_intents_registry_client::organization_address(name) {
+        Ok(address) if address == *publisher => Ok(name.to_owned()),
+        _ => Err(not_organization()),
     }
 }
 
-/// Text that the message can hold: printable ASCII only, so that no character looks like another.
-pub(crate) fn printable(bytes: &[u8]) -> Result<&str, PlanError> {
-    let text = core::str::from_utf8(bytes).map_err(|_| PlanError::UnsafeText)?;
+/// The intent's part of the plan message, with the publisher's name read from its account.
+pub(crate) fn message_part<C: Chain>(values: &Values<'_, '_, C>) -> Result<MessagePart, PlanError> {
+    let publisher = values.recipe.implementation().id().publisher;
 
-    match text.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
-        true => Ok(text),
-        false => Err(PlanError::UnsafeText),
-    }
+    Ok(values.message(&organization(values.chain, &publisher)?)?)
+}
+
+/// Why each signer signs. A signer that is no payer, no signer input, and no builder account
+/// has no reason to sign, so the plan refuses it.
+pub(crate) fn signatures<C: Chain>(
+    values: &Values<'_, '_, C>,
+    transaction: &Transaction,
+    built: &Built,
+) -> Result<Vec<RequiredSignature>, PlanError> {
+    let payers = values.recipe.payers();
+    let inputs = values.recipe.interface().inputs()?;
+
+    transaction
+        .signers()
+        .into_iter()
+        .map(|address| {
+            let input = (0u8..).zip(inputs).find(|(index, input)| {
+                input.signer()
+                    && values.address(ValueRef { source: ValueSource::Input, index: *index }, Table::Interface).ok()
+                        == Some(address)
+            });
+
+            let role = match input {
+                _ if address == *payers.fee => SignerRole::FeePayer,
+                _ if address == *payers.rent => SignerRole::RentPayer,
+                Some((_, input)) => {
+                    SignerRole::Input(String::from_utf8_lossy(values.recipe.interface().text(input.name)?).into_owned())
+                }
+                None if built.signers.contains(&address) && built.frozen.is_some() => SignerRole::Provider,
+                None if built.signers.contains(&address) => SignerRole::Builder,
+                None => return Err(PlanError::UnknownSigner(address)),
+            };
+
+            Ok(RequiredSignature { address, role })
+        })
+        .collect()
 }

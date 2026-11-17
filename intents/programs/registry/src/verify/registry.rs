@@ -12,18 +12,21 @@ use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
 use crate::error::RegistryError;
 use crate::state::index::{self, Index};
 use crate::state::{spec_address, stored_version};
-use crate::verify::VerifyIntent;
 
-pub fn check_indexes(accounts: &VerifyIntent, recipe: &Recipe<'_>) -> Result<()> {
-    let interface_data = index::load(accounts.interface_index.account())?;
+pub fn check_indexes(
+    interface_index: &AccountView,
+    implementation_index: &AccountView,
+    recipe: &Recipe<'_>,
+) -> Result<()> {
+    let interface_data = index::load(interface_index)?;
     let interface = Index::parse(&interface_data)?;
-    let implementation_data = index::load(accounts.implementation_index.account())?;
+    let implementation_data = index::load(implementation_index)?;
     let implementation = Index::parse(&implementation_data)?;
     let implementation_id = recipe.implementation().id();
 
     require_names(&interface, DocumentKind::Interface, recipe.interface().id())?;
     require_names(&implementation, DocumentKind::Implementation, implementation_id)?;
-    require!(implementation.header.interface == *accounts.interface_index.address(), RegistryError::WrongAccount);
+    require!(implementation.header.interface == *interface_index.address(), RegistryError::WrongAccount);
 
     if recipe.intent().options().map_err(|_| RegistryError::RecipeRefused)?.allow_unapproved {
         return Ok(());
@@ -31,10 +34,7 @@ pub fn check_indexes(accounts: &VerifyIntent, recipe: &Recipe<'_>) -> Result<()>
 
     let version_approved =
         implementation.entry(&stored_version(&implementation_id.version)).is_some_and(|entry| entry.approved.get());
-    require!(
-        version_approved && interface.approves(accounts.implementation_index.address()),
-        RegistryError::NotApproved
-    );
+    require!(version_approved && interface.approves(implementation_index.address()), RegistryError::NotApproved);
 
     Ok(())
 }
