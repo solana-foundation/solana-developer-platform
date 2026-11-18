@@ -10,7 +10,7 @@
 // nothing here touches a real key or a real cluster.
 
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 import { Verifier } from "../../packages/sdp-intents-verifier/src/index.ts";
 
@@ -203,6 +203,19 @@ async function tokenAmount(owner, mint) {
   return result.value.reduce((sum, account) => sum + BigInt(account.account.data.parsed.info.tokenAmount.amount), 0n);
 }
 
+/// The documents of each kind that the definitions tree holds, for every organization.
+function definitionCounts() {
+  const root = new URL("../definitions/", import.meta.url).pathname;
+  const organizations = readdirSync(root, { withFileTypes: true }).filter((entry) => entry.isDirectory());
+  const count = (kind) =>
+    organizations
+      .map((organization) => `${root}${organization.name}/${kind}`)
+      .filter((path) => existsSync(path))
+      .reduce((total, path) => total + readdirSync(path).length, 0);
+
+  return { interfaces: count("interfaces"), implementations: count("implementations"), circuits: count("circuits") };
+}
+
 function expect(condition, message) {
   if (!condition) throw new Error(message);
 
@@ -364,9 +377,10 @@ const provider = await startProvider();
 try {
   console.log("the service reads the registry");
   const listing = await service("/v1/registry");
+  const defined = definitionCounts();
   expect(
-    listing.interfaces.length === 13 && listing.implementations.length === 24 && listing.circuits.length === 1,
-    "it lists 13 interfaces, 24 implementations, and 1 circuit",
+    ["interfaces", "implementations", "circuits"].every((kind) => listing[kind].length === defined[kind]),
+    `it lists ${defined.interfaces} interfaces, ${defined.implementations} implementations, and ${defined.circuits} circuit`,
   );
 
   const transfer = await service("/v1/interfaces/solana.org/token.transfer");
