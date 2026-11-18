@@ -78,11 +78,20 @@ nothing on a real cluster.
   adds a wallet `build` for each private spend and a `continue` call after each step, and shows
   its steps as a bar. "Run every call" makes every call without a click. A run lives in memory: a
   change to the request starts a new run, and the Interface and Implementation tabs keep it.
-- Browser wallet: a Wallet Standard wallet, such as Solflare. Bunker mode is on by default: the
-  wallet's bunker vault (`programs/bunker`) holds the funds and shows as a wallet, the wallet signs
-  the text of each intent, and a local wallet sends the transaction and pays its fees. Try it then
-  calls `POST /v1/bunker/prepare` and shows the text byte for byte. With bunker mode off, the
-  wallet signs transactions from its own account. "Fund on the surfnet" funds whichever spends.
+- Browser wallet: a Wallet Standard wallet, such as Phantom or Solflare. Bunker mode is on by
+  default: the wallet's bunker vault (`programs/bunker`) holds the funds and shows as a wallet, the
+  wallet signs the text of each intent, and a local wallet sends the transaction and pays its fees.
+  Try it then calls `POST /v1/bunker/prepare` and shows the text byte for byte under "What the
+  owner signs". "Sign in Phantom and send" opens the wallet's `signMessage` prompt with that text,
+  checks the signature in the page, then calls `POST /v1/bunker/transaction` and the local wallet's
+  `POST /send`. With bunker mode off, the wallet signs transactions from its own account. "Fund on
+  the surfnet" funds whichever spends.
+
+  To use Phantom or Solflare, install the extension, open the playground, and click "Connect
+  Phantom". Pick "Phantom bunker" as the account that spends, and click "Fund on the surfnet". The
+  wallet signs text only, so its network setting does not matter, and its key holds nothing on
+  mainnet. Without an extension, "Use a test key" makes an Ed25519 key in the page. The test key
+  signs with no prompt and signs no transaction, so it acts only through a bunker.
 - Private bunker: in bunker mode, the wallet signs the Privacy Rings derivation message once, then
   registers, shields USDC from a local wallet, and sends it privately to another owner. The service
   builds each spend (`/v1/bunker/private/*`), the wallet signs its text, and the page proves the

@@ -13,6 +13,7 @@ import {
 import { bunkerMode } from "@/bunker";
 import { MINTS } from "@/known";
 import { useBunker, useBunkerMode, useConnectedWallet } from "@/queries";
+import { createTestWallet, isTestWallet } from "@/test-wallet";
 
 const FUNDED_LAMPORTS = 10_000_000_000;
 const FUNDED_TOKEN_UNITS = 1_000_000_000;
@@ -81,56 +82,105 @@ export function BrowserWallet() {
       {failure !== null && <div className="callout callout-red error-text">{failure}</div>}
 
       {connected === null ? (
-        <div className="data-rows">
-          {wallets.length === 0 && (
-            <div className="section-sub">No wallet extension registered.</div>
-          )}
-          {wallets.map((wallet) => (
-            <button
-              type="button"
-              key={wallet.name}
-              className="btn btn-sec-sm"
-              onClick={() => run(async () => connectedWallet.set(await connect(wallet)))}
-            >
-              Connect {wallet.name}
-            </button>
-          ))}
-        </div>
+        <WalletPicker
+          wallets={wallets}
+          onConnect={(load) => run(async () => connectedWallet.set(await connect(await load())))}
+        />
       ) : (
-        <div className="data-rows">
-          <div className="data-row">
-            <span className="dr-label">{connected.wallet.name}</span>
-            <span className="dr-value ring-value">
-              <code>{connected.account.address}</code>
-              <button
-                type="button"
-                className="btn btn-sec-sm"
-                disabled={funded || spender === null}
-                onClick={() => run(async () => setFunded(await fund(spender ?? "")))}
-              >
-                {funded ? "Funded" : "Fund on the surfnet"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sec-sm"
-                disabled={derivation.state === "signing"}
-                onClick={() => run(() => derive(connected, setDerivation))}
-              >
-                Derive private keys
-              </button>
-            </span>
-          </div>
-          {mode && bunker !== null && (
-            <div className="data-row">
-              <span className="dr-label">Bunker vault</span>
-              <span className="dr-value">
-                <code>{bunker.vault}</code>
-              </span>
+        <>
+          {isTestWallet(connected.wallet) && (
+            <div className="callout callout-amber">
+              Test key: the page holds this key and signs with no prompt. Install Phantom or
+              Solflare and reload to see the text in a real wallet.
             </div>
           )}
+          <div className="data-rows">
+            <div className="data-row">
+              <span className="dr-label">{connected.wallet.name}</span>
+              <span className="dr-value long-value">
+                <code>{connected.account.address}</code>
+              </span>
+            </div>
+            {mode && bunker !== null && (
+              <div className="data-row">
+                <span className="dr-label">Bunker vault</span>
+                <span className="dr-value long-value">
+                  <code>{bunker.vault}</code>
+                </span>
+              </div>
+            )}
+          </div>
+          <div className="wallet-actions">
+            <button
+              type="button"
+              className="btn btn-sec-sm"
+              onClick={() => {
+                connectedWallet.set(null);
+                setFunded(false);
+                setDerivation({ state: "idle" });
+              }}
+            >
+              Disconnect
+            </button>
+            <button
+              type="button"
+              className="btn btn-sec-sm"
+              disabled={funded || spender === null}
+              onClick={() => run(async () => setFunded(await fund(spender ?? "")))}
+            >
+              {funded ? "Funded" : "Fund on the surfnet"}
+            </button>
+            <button
+              type="button"
+              className="btn btn-sec-sm"
+              disabled={derivation.state === "signing"}
+              onClick={() => run(() => derive(connected, setDerivation))}
+            >
+              Derive private keys
+            </button>
+          </div>
           <DerivationResult derivation={derivation} />
-        </div>
+        </>
       )}
+    </div>
+  );
+}
+
+/// Each registered extension, or the test key when no extension registers.
+function WalletPicker(props: {
+  wallets: StandardWallet[];
+  onConnect: (load: () => Promise<StandardWallet>) => void;
+}) {
+  if (props.wallets.length === 0) {
+    return (
+      <div className="callout callout-gray">
+        <div>
+          No wallet extension registered. Phantom or Solflare shows the text of each intent as it
+          signs. Without one, a test key in the page signs with no prompt.
+        </div>
+        <button
+          type="button"
+          className="btn btn-sec-sm"
+          onClick={() => props.onConnect(createTestWallet)}
+        >
+          Use a test key
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="data-rows">
+      {props.wallets.map((wallet) => (
+        <button
+          type="button"
+          key={wallet.name}
+          className="btn btn-sec-sm"
+          onClick={() => props.onConnect(async () => wallet)}
+        >
+          Connect {wallet.name}
+        </button>
+      ))}
     </div>
   );
 }

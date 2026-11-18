@@ -634,8 +634,37 @@
   color: var(--emph-m);
 }
 
-/* The bunker's text is one line, which the card wraps so that every byte shows. */
-.code pre.bunker-text {
+/* The text that the bunker's owner signs. The card wraps it so that every byte shows. */
+.bunker-signs {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  background: var(--gray-50);
+  border: 2px solid var(--blue-tx);
+  border-radius: 12px;
+}
+
+.bunker-signs-head {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.bunker-signs pre.bunker-text {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 14px;
+  line-height: 21px;
   white-space: pre-wrap;
-  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.long-value {
+  overflow-wrap: anywhere;
+}
+
+.wallet-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
