@@ -157,6 +157,8 @@ export interface Published<Definition> extends VersionEntry {
 export interface Wallet {
   name: string;
   address: string;
+  /// The connected browser wallet's account, or its bunker's vault in bunker mode.
+  mine?: boolean;
 }
 
 /// Whether an implementation applies to the inputs: its `applies` checks hold, one fails, or the inputs do

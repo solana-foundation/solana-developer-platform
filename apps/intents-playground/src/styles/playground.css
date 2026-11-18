@@ -194,6 +194,21 @@
   padding: 32px 40px 20px;
 }
 
+.wallet-button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.wallet-chip {
+  padding: 6px 12px;
+  border: 1px solid var(--border, #e4e4e7);
+  border-radius: 999px;
+  color: inherit;
+  text-decoration: none;
+}
+
 .interface-body {
   padding: 24px 40px 40px;
 }

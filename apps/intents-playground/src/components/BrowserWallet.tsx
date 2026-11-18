@@ -11,15 +11,9 @@ import {
   watchWallets,
 } from "@/browser-wallet";
 import { bunkerMode } from "@/bunker";
-import { MINTS } from "@/known";
 import { useBunker, useBunkerMode, useConnectedWallet } from "@/queries";
+import { fundOnSurfnet, useFunded } from "@/surfnet-funding";
 import { createTestWallet, isTestWallet } from "@/test-wallet";
-
-const FUNDED_LAMPORTS = 10_000_000_000;
-const FUNDED_TOKEN_UNITS = 1_000_000_000;
-// biome-ignore lint/security/noSecrets: a public mainnet address.
-const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
-const FUNDED_TOKENS = ["USDC", "USDT"];
 
 type Derivation =
   | { state: "idle" | "signing" }
@@ -33,12 +27,12 @@ type Derivation =
 export function BrowserWallet() {
   const [wallets, setWallets] = useState<StandardWallet[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
-  const [funded, setFunded] = useState(false);
   const [derivation, setDerivation] = useState<Derivation>({ state: "idle" });
   const connected = useConnectedWallet();
   const mode = useBunkerMode();
   const bunker = useBunker().data ?? null;
   const spender = mode ? (bunker?.vault ?? null) : (connected?.account.address ?? null);
+  const funded = useFunded(spender);
 
   useEffect(() => watchWallets(setWallets), []);
 
@@ -48,7 +42,7 @@ export function BrowserWallet() {
     );
 
   return (
-    <div className="card f-section">
+    <div className="card f-section" id="browser-wallet">
       <div>
         <div className="section-title">Browser wallet</div>
         <div className="section-sub">
@@ -71,7 +65,6 @@ export function BrowserWallet() {
             checked={mode}
             onChange={(event) => {
               bunkerMode.set(event.target.checked);
-              setFunded(false);
             }}
           />
           <span className="toggle-track" />
@@ -116,7 +109,6 @@ export function BrowserWallet() {
               className="btn btn-sec-sm"
               onClick={() => {
                 connectedWallet.set(null);
-                setFunded(false);
                 setDerivation({ state: "idle" });
               }}
             >
@@ -126,7 +118,7 @@ export function BrowserWallet() {
               type="button"
               className="btn btn-sec-sm"
               disabled={funded || spender === null}
-              onClick={() => run(async () => setFunded(await fund(spender ?? "")))}
+              onClick={() => run(() => fundOnSurfnet(spender ?? ""))}
             >
               {funded ? "Funded" : "Fund on the surfnet"}
             </button>
@@ -222,29 +214,65 @@ async function derive(connected: Connected, update: (derivation: Derivation) => 
   }
 }
 
-async function fund(address: string): Promise<boolean> {
-  await cheat("surfnet_setAccount", [address, { lamports: FUNDED_LAMPORTS }]);
+/// The header's wallet control: a connect button for each extension, or the connected account. The
+/// surfnet funds the account that spends as soon as it is known. The Browser wallet card holds bunker
+/// mode, funding, and disconnect.
+export function WalletButton() {
+  const [wallets, setWallets] = useState<StandardWallet[]>([]);
+  const [failure, setFailure] = useState<string | null>(null);
+  const connected = useConnectedWallet();
+  const mode = useBunkerMode();
+  const bunker = useBunker().data ?? null;
+  const spender = mode ? (bunker?.vault ?? null) : (connected?.account.address ?? null);
+  const funded = useFunded(spender);
 
-  for (const mint of MINTS.filter((listed) => FUNDED_TOKENS.includes(listed.symbol))) {
-    await cheat("surfnet_setTokenAccount", [
-      address,
-      mint.address,
-      { amount: FUNDED_TOKEN_UNITS },
-      TOKEN_PROGRAM,
-    ]);
+  useEffect(() => watchWallets(setWallets), []);
+  useEffect(() => {
+    if (spender !== null && !funded) {
+      fundOnSurfnet(spender).catch((error: unknown) => setFailure(String(error)));
+    }
+  }, [spender, funded]);
+
+  const connectWith = (load: () => Promise<StandardWallet>) =>
+    load()
+      .then(connect)
+      .then(connectedWallet.set)
+      .catch((error: unknown) =>
+        setFailure(error instanceof Error ? error.message : String(error))
+      );
+
+  if (connected === null) {
+    const choices =
+      wallets.length === 0
+        ? [{ label: "Use a test key", load: createTestWallet }]
+        : wallets.map((wallet) => ({ label: `Connect ${wallet.name}`, load: async () => wallet }));
+
+    return (
+      <div className="wallet-button">
+        {choices.map((choice) => (
+          <button
+            type="button"
+            key={choice.label}
+            className="btn btn-pri"
+            onClick={() => connectWith(choice.load)}
+          >
+            {choice.label}
+          </button>
+        ))}
+        {failure !== null && <span className="error-text">{failure}</span>}
+      </div>
+    );
   }
 
-  return true;
-}
-
-async function cheat(method: string, params: unknown[]) {
-  const response = await fetch("/rpc", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-  const body: unknown = await response.json();
-  const error = typeof body === "object" && body !== null ? Reflect.get(body, "error") : null;
-
-  if (error !== null && error !== undefined) throw new Error(`${method}: ${JSON.stringify(error)}`);
+  return (
+    <a
+      className="wallet-button wallet-chip"
+      href="#browser-wallet"
+      title={`${connected.wallet.name}${mode ? " bunker" : ""}, ${funded ? "funded" : "funding"} on the surfnet`}
+    >
+      <strong>me</strong>
+      <code>{spender === null ? "…" : `${spender.slice(0, 4)}…${spender.slice(-4)}`}</code>
+      {mode && <span className="badge badge-gray">bunker</span>}
+    </a>
+  );
 }

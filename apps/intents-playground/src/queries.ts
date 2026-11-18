@@ -74,11 +74,14 @@ function browserWallets(
 ): Wallet[] {
   if (connected === null) return [];
 
-  if (!mode) return [{ name: connected.wallet.name, address: connected.account.address }];
+  if (!mode)
+    return [
+      { name: `me (${connected.wallet.name})`, address: connected.account.address, mine: true },
+    ];
 
   return bunker === null
     ? []
-    : [{ name: `${connected.wallet.name} bunker`, address: bunker.vault }];
+    : [{ name: `me (${connected.wallet.name} bunker)`, address: bunker.vault, mine: true }];
 }
 
 /// One published interface version, with its definition and the registry's bytes.

@@ -138,14 +138,17 @@ function walletNamed(wallets: Wallet[], name: string): string {
   return wallets.find((wallet) => wallet.name === name)?.address ?? wallets[0]?.address ?? "";
 }
 
-/// A first intent that works: the treasury sends one unit of USDC to bob, or deposits it in a vault.
-/// An integer starts at 1. A stated intent, bytes and text start empty.
+/// A first intent that works: the connected wallet, else the treasury, sends one unit of USDC to bob,
+/// or deposits it in a vault. An integer starts at 1. A stated intent, bytes and text start empty.
 function defaults(document: InterfaceDocument, wallets: Wallet[]): FormValues {
+  const mine = wallets.find((wallet) => wallet.mine === true);
   const value = (input: Input): string => {
     if (input.optional) return "";
     if (input.type === "mint") return MINTS[1]?.address ?? "";
     if (input.type === "address" && input.name === "vault") return VAULTS[0]?.address ?? "";
-    if (input.type === "address") return walletNamed(wallets, input.signer ? "treasury" : "bob");
+    if (input.type === "address" && input.signer)
+      return mine?.address ?? walletNamed(wallets, "treasury");
+    if (input.type === "address") return walletNamed(wallets, "bob");
     if (/^u\d+$/.test(input.type)) return "1";
 
     return "";

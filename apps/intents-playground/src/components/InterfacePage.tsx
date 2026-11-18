@@ -7,7 +7,7 @@ import {
   type ListedInterface,
   type Wallet,
 } from "@/api";
-import { BrowserWallet } from "@/components/BrowserWallet";
+import { BrowserWallet, WalletButton } from "@/components/BrowserWallet";
 import { InputField, IntentJsonField } from "@/components/InputField";
 import { PrivacyRing } from "@/components/PrivacyRing";
 import { PrivateBunker } from "@/components/PrivateBunker";
@@ -49,6 +49,7 @@ export function InterfacePage(props: Props) {
             </div>
             <h1 className="page-title">{renderTemplate(document.display, values, wallets)}</h1>
           </div>
+          <WalletButton />
         </div>
       </div>
 

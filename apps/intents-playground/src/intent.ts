@@ -143,7 +143,10 @@ function statedInterface(value: string): string | undefined {
 
   try {
     const parsed: unknown = JSON.parse(value);
-    const id = typeof parsed === "object" && parsed !== null && "interface" in parsed ? parsed.interface : undefined;
+    const id =
+      typeof parsed === "object" && parsed !== null && "interface" in parsed
+        ? parsed.interface
+        : undefined;
 
     return typeof id === "string" ? id.replace(/^[^/]*\//, "").replace(/@.*$/, "") : undefined;
   } catch {
