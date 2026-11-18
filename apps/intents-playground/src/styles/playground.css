@@ -775,3 +775,42 @@
   flex-wrap: wrap;
   gap: 8px;
 }
+
+.read-message {
+  font-size: 13px;
+  word-break: break-word;
+}
+
+.read-outputs {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.read-outputs th,
+.read-outputs td {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border-xl);
+  text-align: left;
+  vertical-align: top;
+}
+
+.read-outputs th {
+  width: 30%;
+  color: var(--emph-m);
+  font-weight: 500;
+}
+
+.read-outputs code,
+.read-list code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  word-break: break-all;
+}
+
+.read-list {
+  max-height: 240px;
+  overflow-y: auto;
+  margin: 6px 0 0;
+  padding-left: 28px;
+  font-size: 12px;
+}

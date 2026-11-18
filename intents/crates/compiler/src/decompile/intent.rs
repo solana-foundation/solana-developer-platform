@@ -70,7 +70,7 @@ fn options(options: IntentOptions) -> Value {
 }
 
 /// One input's borsh as the JSON that `borsh.rs` encodes, which must use every byte.
-fn input_value(bytes: &[u8], value_type: ValueType, optional: bool) -> Result<Value, DecompileError> {
+pub(super) fn input_value(bytes: &[u8], value_type: ValueType, optional: bool) -> Result<Value, DecompileError> {
     let mut reader = Reader(bytes);
     let value = match optional {
         true if reader.take(1)? == [0] => Value::Null,

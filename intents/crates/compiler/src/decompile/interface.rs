@@ -1,12 +1,12 @@
 use sdp_intents_spec::wire::{InputV1, OutputV1};
-use sdp_intents_spec::{Interface, ValueSource};
+use sdp_intents_spec::{Interface, ValueRef, ValueSource};
 use serde_json::Value;
 
 use super::json::{flag, object, sparse_object, value_type};
 use super::names::Names;
 use super::post_condition::post_condition;
 use super::{document_name, DecompileError, Organizations};
-use crate::envelope::SPEC;
+use crate::envelope::{SPEC, SPEC_1_1};
 use crate::id::format_version;
 
 pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Result<Value, DecompileError> {
@@ -28,8 +28,14 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
         .outputs()?
         .iter()
         .zip(&names.outputs)
-        .map(|(output, name)| output_entry(output, name))
+        .zip(0u8..)
+        .map(|((output, name), index)| output_entry(output, name, interface.output_amount_mint(index)?, &names))
         .collect::<Result<_, _>>()?;
+    let displays_outputs = (0u8..)
+        .take(outputs.len())
+        .map(|index| interface.output_amount_mint(index).map(|mint| mint.source != ValueSource::None))
+        .collect::<Result<Vec<_>, _>>()?
+        .contains(&true);
 
     let post_conditions: Vec<Value> = interface
         .post_conditions()?
@@ -38,10 +44,11 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
         .collect::<Result<_, _>>()?;
 
     Ok(sparse_object([
-        ("spec", Some(Value::from(SPEC))),
+        ("spec", Some(Value::from(if displays_outputs { SPEC_1_1 } else { SPEC }))),
         ("kind", Some(Value::from("interface"))),
         ("id", Some(Value::from(document_name(interface.id(), interface.name()?, organizations)?))),
         ("version", Some(Value::from(format_version(interface.id().version)))),
+        ("read", interface.is_read().then_some(Value::Bool(true))),
         ("settlement", interface.settles_later().then(|| Value::from("async"))),
         ("inputs", Some(Value::Array(inputs))),
         ("outputs", Some(Value::Array(outputs))),
@@ -51,11 +58,7 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
 }
 
 fn input_entry(input: &InputV1, name: &str, names: &Names<'_>) -> Result<Value, DecompileError> {
-    let mint = input.amount_mint()?;
-    let display = match mint.source {
-        ValueSource::None => None,
-        _ => Some(object([("amount", object([("mint", Value::from(names.reference(mint)?))]))])),
-    };
+    let display = amount_display(input.amount_mint()?, names)?;
 
     Ok(sparse_object([
         ("name", Some(Value::from(name))),
@@ -66,6 +69,18 @@ fn input_entry(input: &InputV1, name: &str, names: &Names<'_>) -> Result<Value, 
     ]))
 }
 
-fn output_entry(output: &OutputV1, name: &str) -> Result<Value, DecompileError> {
-    Ok(object([("name", Value::from(name)), ("type", value_type(output.value_type()?))]))
+fn output_entry(output: &OutputV1, name: &str, mint: ValueRef, names: &Names<'_>) -> Result<Value, DecompileError> {
+    Ok(sparse_object([
+        ("name", Some(Value::from(name))),
+        ("type", Some(value_type(output.value_type()?))),
+        ("display", amount_display(mint, names)?),
+    ]))
+}
+
+/// `{ "amount": { "mint": "{inputs.mint}" } }`, or `None` with no display.
+fn amount_display(mint: ValueRef, names: &Names<'_>) -> Result<Option<Value>, DecompileError> {
+    Ok(match mint.source {
+        ValueSource::None => None,
+        _ => Some(object([("amount", object([("mint", Value::from(names.reference(mint)?))]))])),
+    })
 }

@@ -51,7 +51,7 @@ impl Catalog {
             id,
             version: document_id.version,
             document_id,
-            schema: Schema { inputs, outputs },
+            schema: Schema { inputs, outputs, read: view.is_read() },
             bytes,
         };
 

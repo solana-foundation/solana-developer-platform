@@ -72,6 +72,13 @@ pub enum EngineError {
     /// A postcondition names a value of another type, an absent input, or an output that the
     /// builder did not write.
     BadCondition,
+    /// The recipe does not fit the interface. A read interface takes a static read, a builder, or
+    /// an endpoint that returns outputs, and only a read interface takes the first or the last.
+    ReadRecipe,
+    /// A static read names an account that does not exist, and states no value for that case.
+    AbsentAccount {
+        account: u8,
+    },
 }
 
 impl From<SpecError> for EngineError {
@@ -109,6 +116,10 @@ impl fmt::Display for EngineError {
             Self::UnboundOutput { output } => write!(f, "output {output} has no account"),
             Self::BadEncoding => f.write_str("the value has no form in this encoding"),
             Self::BadCondition => f.write_str("a postcondition names a value that it cannot read"),
+            Self::ReadRecipe => {
+                f.write_str("the recipe does not fit the interface: only a read interface takes a read")
+            }
+            Self::AbsentAccount { account } => write!(f, "account {account} does not exist"),
         }
     }
 }

@@ -25,6 +25,15 @@ export function startCurl(request: object): string {
   return `curl -s ${SERVICE}/v1/intents \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(request)}`;
 }
 
+export function readSnippets(body: object): Record<string, string> {
+  const json = JSON.stringify(body, null, 2);
+
+  return {
+    curl: `curl -s ${SERVICE}/v1/read \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`,
+    TypeScript: `const read = await fetch("${SERVICE}/v1/read", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify(${json.replace(/\n/g, "\n  ")}),\n}).then((response) => response.json());\n// read.outputs holds each output in base units.`,
+  };
+}
+
 /// `progress` is large, and the caller sends it back unchanged, so the shown call names it.
 export function continueSnippet(body: object): Snippet {
   const shown = { ...body, progress: "<progress from the last answer>" };

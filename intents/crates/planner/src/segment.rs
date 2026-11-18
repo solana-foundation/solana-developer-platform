@@ -152,6 +152,11 @@ impl<'a> SegmentPlanner<'a> {
         scratch: Address,
     ) -> Result<Self, PlanError> {
         let recipe = Recipe::parse(documents.interface, documents.implementation, documents.intent, payers)?;
+
+        if recipe.interface().is_read() {
+            return Err(PlanError::ReadInterface);
+        }
+
         let digests = Digests {
             interface: Sha256::digest(documents.interface).into(),
             implementation: Sha256::digest(documents.implementation).into(),
@@ -309,6 +314,7 @@ impl<'a> SegmentPlanner<'a> {
             RecipeKind::Remote | RecipeKind::RemoteTransaction => self.call_remote(),
             RecipeKind::Shielded => self.call_shielded(earlier),
             RecipeKind::Flow => Err(PlanError::FlowRecipe),
+            RecipeKind::Read | RecipeKind::RemoteOutputs => Err(PlanError::ReadInterface),
         }
     }
 

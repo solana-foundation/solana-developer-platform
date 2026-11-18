@@ -19,7 +19,41 @@ impl Document<'_, '_> {
             RecipeKind::RemoteTransaction => self.remote_recipe("transaction"),
             RecipeKind::Shielded => self.shielded_recipe(),
             RecipeKind::Flow => self.flow_recipe(),
+            RecipeKind::Read => self.read_recipe(),
+            RecipeKind::RemoteOutputs => self.remote_recipe("outputs"),
         }
+    }
+
+    /// Each output by name: its account, its owner, its offset, and its absent value.
+    fn read_recipe(&self) -> Result<Value, DecompileError> {
+        let interface_outputs = self.interface.outputs()?;
+        let outputs: Map<String, Value> = self
+            .view
+            .read_outputs()?
+            .iter()
+            .zip(interface_outputs)
+            .zip(0u8..)
+            .map(|((read, output), index)| {
+                let absent = match self.view.text(read.absent)? {
+                    [] => None,
+                    bytes => Some(super::intent::input_value(bytes, output.value_type()?, false)?),
+                };
+                let entry = sparse_object([
+                    ("account", Some(Value::from(self.names.account_reference(read.account)?))),
+                    ("owner", Some(Value::from(self.names.address(read.owner)?))),
+                    ("offset", Some(Value::from(read.offset.get().to_string()))),
+                    ("absent", absent),
+                ]);
+
+                Ok((self.names.output(index)?.to_owned(), entry))
+            })
+            .collect::<Result<_, DecompileError>>()?;
+
+        Ok(object([
+            ("kind", Value::from("read")),
+            ("accounts", Value::Array(self.accounts(self.view.accounts()?.len())?)),
+            ("outputs", Value::Object(outputs)),
+        ]))
     }
 
     fn static_recipe(&self) -> Result<Value, DecompileError> {

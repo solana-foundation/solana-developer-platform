@@ -104,6 +104,9 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
     let snapshots = position::span(sysvar, first, usize::from(layout.snapshots))?;
     let ends = SegmentEnds { options, recipe: &recipe, guarded, layout, snapshots };
 
+    // A read lands nothing, so no transaction verifies one.
+    require!(!recipe.interface().is_read(), RegistryError::WrongRecipeKind);
+
     let verified = match recipe.implementation().recipe().map_err(|error| refused(error.into()))? {
         RecipeKind::Static => {
             require!(args.builder_roles.is_empty(), RegistryError::WrongBuilderRoles);
@@ -144,7 +147,9 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
 
             program_recipe::check_roles(sysvar, &Segment { built, whole: first..end }, &roles)
         }
-        RecipeKind::RemoteTransaction | RecipeKind::Flow => Err(RegistryError::WrongRecipeKind.into()),
+        RecipeKind::RemoteTransaction | RecipeKind::Flow | RecipeKind::Read | RecipeKind::RemoteOutputs => {
+            Err(RegistryError::WrongRecipeKind.into())
+        }
     };
     verified?;
     witnesses.check_stated(&recipe, &[])?;

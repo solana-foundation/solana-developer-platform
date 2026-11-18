@@ -7,8 +7,12 @@
 // POST /jupiter answers a remote call. POST /mode with { "malicious": true } makes each answer
 // also approve a delegate on the owner's input token account, so that the planner refuses the plan
 // for its `noAuthorityChange` postcondition. The playground uses that switch.
+//
+// The process also serves POST /kamino/vaults, the remote read of `kamino-vaults` (kamino-vaults.mjs).
 
 import { createServer } from "node:http";
+
+import { kaminoVaults } from "./kamino-vaults.mjs";
 
 const PORT = Number(process.env.PORT ?? 8791);
 const JUPITER = process.env.JUPITER_API ?? "https://lite-api.jup.ag/swap/v1";
@@ -148,6 +152,9 @@ createServer(async (request, response) => {
 
       return reply(response, 200, answered);
     }
+
+    if (request.method === "POST" && request.url === "/kamino/vaults") return reply(response, 200, await kaminoVaults(body));
+
     if (request.method === "POST" && request.url === "/mode") {
       malicious = body.malicious === true;
       return reply(response, 200, { malicious });

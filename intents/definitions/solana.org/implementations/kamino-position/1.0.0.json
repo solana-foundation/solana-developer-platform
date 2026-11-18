@@ -1,0 +1,26 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/kamino-position",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/vault.position@^1",
+  "annotations": { "assets": "kamino-builder prices the shares as build_withdraw_v1 does, before the withdrawal penalty." },
+  "applies": [
+    { "account": "{inputs.vault}", "owner": "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd", "discriminator": "e4c452a562d2eb98" }
+  ],
+  "message": "{inputs.owner} holds {outputs.shares} shares of Kamino vault {inputs.vault}, worth about {outputs.assets} of {outputs.asset}",
+  "recipe": {
+    "kind": "program",
+    "program": "LNuhpDaM2bKkoaGPMDJ4aALq8CGKNz2Xq336bo6Tafy",
+    "accounts": [
+      { "name": "vault", "address": "{inputs.vault}" },
+      { "name": "shareMint", "address": { "hasOne": { "account": "{accounts.vault}", "owner": "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd", "offset": "184" } } },
+      { "name": "ownerShareAccount", "address": { "ata": { "owner": "{inputs.owner}", "mint": "{accounts.shareMint}", "tokenProgram": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" } } }
+    ],
+    "data": [
+      { "value": "3d099bf64da208b6", "encoding": "hex" },
+      { "value": "{builder.bumps}", "encoding": "borsh" }
+    ]
+  }
+}

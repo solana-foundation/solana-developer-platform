@@ -291,6 +291,11 @@ impl<'a> Recipe<'a> {
         Instructions::new(self.context(RecipeKind::Static, chain)?)
     }
 
+    /// The borsh value of output `output` of a static read, once `resolve` completes.
+    pub fn read_output<'r, C: Chain>(&'r self, chain: &'r C, output: u8) -> Result<&'r [u8], EngineError> {
+        self.context(RecipeKind::Read, chain)?.read_output(output)
+    }
+
     /// The notes of a shielded recipe. Each note resolves as a static recipe's instruction does.
     pub fn notes<'r, C: Chain>(&'r self, chain: &'r C) -> Result<Instructions<'r, C>, EngineError> {
         Instructions::new(self.context(RecipeKind::Shielded, chain)?)

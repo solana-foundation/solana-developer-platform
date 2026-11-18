@@ -11,6 +11,7 @@ mod flow;
 mod guarantees;
 mod names;
 mod payload;
+mod read;
 mod segment;
 mod shielded;
 mod validate;
@@ -27,6 +28,7 @@ pub use flow::{
 #[cfg(not(target_os = "solana"))]
 pub use guarantees::{check_flow_guarantees, FlowDocuments, GuaranteeError, StepDocuments};
 pub use names::{NameV1, NamesDocV1};
+pub use read::{ReadDocV1, ReadOutputV1};
 pub use segment::Segment;
 pub use shielded::{ShieldedDocV1, ShieldedEntry, ShieldedProtocol};
 pub use view::Implementation;

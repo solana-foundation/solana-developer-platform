@@ -6,6 +6,7 @@ import { Code, hexDump } from "@/components/Code";
 import { Console } from "@/components/Console";
 import { InterfaceTab } from "@/components/InterfaceTab";
 import { AddressRow, Row } from "@/components/Plan";
+import { ReadConsole } from "@/components/ReadConsole";
 import { describe } from "@/errors";
 import type { IntentOptions, Output } from "@/intent";
 import { useBunker, useConnectedWallet, useImplementationVersion } from "@/queries";
@@ -22,6 +23,8 @@ interface Props {
   implementation: ListedImplementation | null;
   /// The selected implementation's recipe, as the service matched it.
   recipe: Recipe | null;
+  /// The interface reads chain state, so the run reads and signs nothing.
+  read: boolean;
   organizations: Registry["organizations"];
   wallets: Wallet[];
   output: Output;
@@ -78,6 +81,13 @@ export function SidePanel(props: Props) {
 }
 
 function TryTab(props: Props) {
+  if (props.read)
+    return <ReadConsole key={props.requestKey} request={props.request} ready={props.ready} />;
+
+  return <WriteTab {...props} />;
+}
+
+function WriteTab(props: Props) {
   const connected = useConnectedWallet();
   const bunker = useBunker().data ?? null;
   const viaBunker =

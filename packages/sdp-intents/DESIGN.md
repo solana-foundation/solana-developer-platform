@@ -349,6 +349,7 @@ transaction with the message that it proves. The design calls a step's content a
 | `remote` | An HTTP endpoint (4.16) | Offchain search, such as a swap route, or a provider that must sign |
 | `shielded` | The statement of a spend in a named privacy protocol: its notes, deposits, and withdrawals (4.17) | A private transfer |
 | `flow` | Steps, each an intent of another interface (4.19) | An operation that takes more than one transaction |
+| `read` | Each output as bytes of an account (4.20) | A point read of a read interface, such as a token balance |
 
 **Preferred recipe.** A builder in the target program ships with the instruction that it builds,
 so a protocol upgrade cannot leave its implementations behind. SDP builders and static
@@ -475,6 +476,7 @@ account readonly and unsigned, so it changes nothing. A changed call is a new in
 | Remote | An operator (4.16) |
 | Shielded | The spender's client, which builds and proves the spend. `verify_intent` limits it to the pool, and the assertions bound its public effects (4.17). |
 | Flow | Each step as its own recipe. A program or remote flow also trusts its builder or endpoint to pick useful steps (4.19). |
+| Read | As its kind: a static read as data in the registry, a program read as code, and an endpoint as an operator (4.20) |
 
 The postconditions and the payer rules (4.5) bound the instructions of every recipe. Outputs and
 refusals trust the recipe. The message comes from the implementation, and the display from the
@@ -880,14 +882,17 @@ pub struct ImplementationDocV1 {
 #[repr(C)] pub struct LiteralV1 { pub value_type: u8, pub bytes: PoolRefV1 }
 ```
 
-`InterfaceDocV1` holds the id, name, display, inputs, outputs, postconditions, addresses, and a
-flag for async settlement (4.15). `IntentDocV1` holds both ids at exact versions, the option flags,
+`InterfaceDocV1` holds the id, name, display, inputs, outputs, postconditions, addresses, and
+flags for async settlement (4.15) and for a read (4.20). Spec 1.1 adds an interface extension,
+`InterfaceExtensionV1`, which holds the mint of each output's `amount` display. `IntentDocV1` holds both ids at exact versions, the option flags,
 and each input in borsh, and for a step, the flow implementation's id, the outer intent's SHA-256,
-and the step's index. Spec 1.1 adds an extension area to two recipes. A flow's holds `FlowDocV1`,
+and the step's index. Spec 1.1 adds an extension area to three recipes. A flow's holds `FlowDocV1`,
 which names a steps table, a step inputs table, and a conditions table in the body. A shielded
-recipe's holds `ShieldedDocV1`, its protocol. Spec 1.2 adds `NamesDocV1` after the recipe's
-fixed part, which names the names table (4.5). A document states the lowest minor version that
-holds its fields, so a document with no extension stays at 1.0, with the same bytes.
+recipe's holds `ShieldedDocV1`, its protocol. A static read's holds `ReadDocV1`, which names a
+table of `ReadOutputV1 { account, owner, offset: PodU32, absent: PoolRefV1 }`. Spec 1.2 adds
+`NamesDocV1` after the recipe's fixed part, which names the names table (4.5). A document states
+the lowest minor version that holds its fields, so a document with no extension stays at 1.0, with
+the same bytes.
 
 | Code | Values |
 | :-- | :-- |
@@ -895,7 +900,8 @@ holds its fields, so a document with no extension stays at 1.0, with the same by
 | Account source | `1` value, `2` static, `3` PDA, `4` ATA, `5` has one |
 | Segment source | `1` literal, `2` reference, `3` account bytes |
 | Check | `1` outflow, `2` inflow, `3` `noOtherOutflows`, `4` `noAuthorityChange`, `5` `invokesOnly`, `6` `delegates`, `7` `noDelegate`, `8` `noOutflow` (an outflow bounded at zero) |
-| Recipe | `1` static, `2` program, `3` remote instructions, `4` remote transaction, `5` shielded, `6` flow |
+| Recipe | `1` static, `2` program, `3` remote instructions, `4` remote transaction, `5` shielded, `6` flow, `7` read, `8` remote outputs |
+| Interface flag | `1` settles later, `2` read |
 | Value type | `1` to `10` integers, `11` bool, `12` address, `13` mint, `14` string, `15` bytes, `0x80` plus a code for an array |
 
 Only a program recipe's builder call can name source `7`. The compiler is deterministic: a
@@ -1104,7 +1110,7 @@ service.
 | `chain` | The account cache, its subscriptions, LiteSVM, and RPC counters |
 | `service` | The JSON API over `chain` |
 | `cli`, `registry-client` | The CLI, and the registry's instructions and views without Anchor |
-| `test-provider`, `adapters/jupiter.mjs` | A provider that signs its own transaction, and the Jupiter swap wrapper |
+| `test-provider`, `adapters/jupiter.mjs` | A provider that signs its own transaction, and the Jupiter swap wrapper, which also lists Kamino vaults (`adapters/kamino-vaults.mjs`) |
 | `programs/` | `registry`, `token-2022-builder`, `jupiter-lend-builder`, `kamino-builder`, `test-builder`, `test-transfer-hook` |
 
 **Flows.** Each lands in the e2e with every onchain check that its tier allows.
@@ -1118,6 +1124,7 @@ service.
 | `vault.requestDeposit` | `test-provider-deposit`, as legacy, v0 with a lookup table, and v1 | remote, tier 3 |
 | `token.transfer`, `private.shield`, `private.unshield` | `privacy-rings-transfer`, `privacy-rings-shield`, `privacy-rings-unshield`, through Privacy Rings on the surfnet | shielded, tier 2 |
 | `token.transfer` | `privacy-rings-shield-and-transfer`: shield, then transfer privately | flow |
+| `token.balance`, `vault.position`, `vault.list` | `spl-token-balance`, `token-2022-balance`, `kamino-position`, `kamino-vaults` | read: static, builder, remote (4.20) |
 
 The e2e also compiles a plan of instructions alone as legacy, v0, and v1, and refuses a remote
 endpoint that adds a token approval to an attacker.
@@ -1142,6 +1149,7 @@ addresses.
 | `POST /v1/intents`, `POST /v1/intents/continue` | A plan request, or `{ progress, signatures?, built?, stop? }` | `{ progress, steps, next, pendingUntil }`, with the RPC calls (4.19). The first answer adds `warnings`. |
 | `POST /v1/intents/recover` | `{ owner }` | The owner's stopping points (4.19). Not built. |
 | `POST /v1/verify` | A message or a transaction of any version, and the plan's message | What the transaction proves |
+| `POST /v1/read` | `{ interface, implementation, inputs, allowUnapproved?, funder? }` | The outputs of a read interface, rendered and in borsh, with the RPC calls (4.20) |
 | `/v1/intents/prover/*` | The Privacy Rings prover's API | The prover's answer, from the service's prover (4.17) |
 | `GET /metrics` | | Requests, RPC calls, and cache reads |
 
@@ -1159,7 +1167,9 @@ against a local surfnet and is never deployed (`apps/intents-playground/README.m
    alone. Each signature and address links to Solana Explorer.
 4. The Interface and Implementation tabs show each document as the service decompiles it, its
    authorities and versions, and the bytes that the registry holds.
-5. Two switches show the checks: a malicious remote endpoint, which the assertions refuse, and a
+5. A read interface shows a Read action in place of the plan. It calls `POST /v1/read` and shows
+   the outputs, with nothing to sign.
+6. Two switches show the checks: a malicious remote endpoint, which the assertions refuse, and a
    tampered plan, which `verify_intent` refuses onchain.
 
 ### 4.15 Async settlement
@@ -1791,6 +1801,51 @@ the latest block height at which a planned step can land.
 The Rust client runs the same loop over RPC, with no service. `@sdp/intents` keeps `progress` in a
 store that the caller chooses: browser storage, a file, or a database.
 
+### 4.20 Reads
+
+A caller reads chain state before it writes: the shares that it holds before a withdrawal, or the
+vaults that take an asset before a deposit. A read interface states inputs and outputs and builds
+no instructions. The registry holds point reads. A list comes from an endpoint, because a recipe
+never calls `getProgramAccounts`.
+
+```json
+{ "spec": "sdp-intents@1.1", "kind": "interface", "id": "solana.org/token.balance", "version": "1.0.0", "read": true,
+  "inputs": [{ "name": "owner", "type": "address" }, { "name": "mint", "type": "mint" }],
+  "outputs": [{ "name": "amount", "type": "u64", "display": { "amount": { "mint": "{inputs.mint}" } } }],
+  "display": "Balance of {inputs.mint} held by {inputs.owner}", "postConditions": [] }
+```
+
+1. A read interface has no postcondition, no signer input, no settlement, and at least one output.
+   An output can have an `amount` display, as an input can.
+2. Only a read interface takes a `read` recipe or an endpoint that returns `outputs`. It also takes a
+   `program` recipe whose builder returns outputs and no instruction or signer.
+3. A read implementation has no postcondition. Its `message` renders with the outputs.
+
+| Recipe | Form | Example |
+| :-- | :-- | :-- |
+| Static read | `{ "kind": "read", "accounts": [ … ], "outputs": { "amount": { "account": "{accounts.tokenAccount}", "owner": "Tokenkeg…", "offset": "64", "absent": "0" } } }` | `spl-token-balance` and `token-2022-balance` read the owner's ATA. The `applies` owner hint on the mint picks one. |
+| Program read | A builder instruction, such as `read_position_v1`, run in staged simulations over its `MoreAccounts` rounds | `kamino-position` returns the shares, their value in the asset, and both mints |
+| Remote read | `{ "kind": "remote", "url": "…", "returns": "outputs" }`. The endpoint answers `{ "kind": "outputs", "outputs": { … } }`. | `kamino-vaults` lists the vaults of an asset from Kamino's API |
+
+A static output reads as many bytes as its type holds, so its type has a fixed size. The account must
+be owned by `owner`. `absent` is the value when the account does not exist. Without it, a missing
+account fails the read. Anyone with the account data can compute a static read again, with
+`Recipe::read_output` in the `no_std` engine.
+
+A program read runs as a program recipe's builder does (4.2). The simulation needs a fee payer for
+the scratch account. The service's simulator gives a fresh address lamports. A service that
+simulates over RPC needs a funded `funder` in the request.
+
+**Trust.** A read lands nothing and proves nothing onchain. An endpoint's list is advisory: it is
+outside the trust boundary, as a remote recipe is (4.16), and the reader checks only that each
+output is a value of its type. A write that uses a read's output bounds its amount with its own
+postconditions, so a wrong read can make a plan fail and cannot make it move more. `prepare`
+refuses a read interface, and `verify_intent` and `check_intent` refuse one onchain. For the approval rule of 4.10, a static or program read is tier 1 and an endpoint is tier 3.
+
+**RPC.** A read takes one `getMultipleAccounts` for the version indexes. A static read then takes
+one more for the accounts and the input mints, so a cold `token.balance` is 2 calls. A program read
+adds the accounts of each builder round and the output mints: 6 calls for `kamino-position`.
+
 ## 5. Security
 
 _SDLC §2 · §3.1 · §11_
@@ -1963,6 +2018,7 @@ Production is a separate project with its own design document.
 | Squads v4 propose with a stated intent of a static or a program recipe, and approve and execute with a witness, for a keypair member and a bunker | In LiteSVM with the mainnet Squads v4 program, each one lands, and an approval of a proposal plans with the same witness. A witness, a stated intent, or a stored transaction that differs fails, and so does a bunker text that names another transfer (`programs/registry/tests/registry/squads`). |
 | Program upgrades and IDLs as intents | In LiteSVM, an upgrade lands with the buffer's executable hash and the verify record in its message, and an IDL lands in the mainnet program metadata program with its hash. The builder refuses an IDL buffer that another key controls (`programs/registry/tests/registry/upgrade.rs`). |
 | The registry's administration as intents (4.10) | Each change lands in LiteSVM and on a mainnet fork with its ids in the message. A Squads vault approves an implementation version through a proposal. A buffer that changes after the plan fails onchain (`programs/registry/tests/registry/administration.rs`). |
+| Reads: static, program, and remote, `POST /v1/read`, and the playground's Read action (4.20) | On a mainnet fork, `token.balance` reads 1,000 USDC in 2 RPC calls, and `kamino-position` reads 234.198313 shares worth 249.999993 USDC in 6. |
 | Packing a static flow's steps, `bpf-upgrade-and-idl` | One transaction upgrades a program and sets its IDL, with a `verify_intent` for each step, through `POST /v1/intents` on a mainnet fork (`e2e/squads.mjs`) and in LiteSVM. |
 | A stated flow and a witnessed flow in Squads v4, and `check_intent_digest` | In LiteSVM, a keypair member proposes, approves, and executes `bpf-upgrade-and-idl`, and a bunker proposes it four programs deep. Neither fits a cluster's transaction (4.7). |
 | A bunker's private spends: registration, shield, transfer to another owner, and `execute_private`, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays part to another owner, and enters Kamino with the rest. A proof of other text fails, and so does a text that names another amount (`tests/bunker.rs`, `e2e/bunker-private.mjs`). |

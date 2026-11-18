@@ -33,6 +33,7 @@ impl<'a> Documents<'a> {
         }
 
         documents.check_implements()?;
+        documents.check_read()?;
         documents.check_inputs()?;
 
         let private = match blanked {
@@ -77,6 +78,43 @@ impl<'a> Documents<'a> {
         }
 
         Ok(())
+    }
+
+    /// A read interface takes a read, a builder, or an endpoint that returns outputs, and no other
+    /// interface takes a read. A static read states one output for each output of the interface, each of a type with a
+    /// fixed size, and an absent value of that size or none.
+    fn check_read(&self) -> Result<(), EngineError> {
+        let recipe = self.implementation.recipe()?;
+        let read_recipe = matches!(recipe, RecipeKind::Read | RecipeKind::RemoteOutputs);
+        let fits = match self.interface.is_read() {
+            true => read_recipe || recipe == RecipeKind::Program,
+            false => !read_recipe,
+        };
+
+        if !fits {
+            return Err(EngineError::ReadRecipe);
+        }
+
+        if recipe != RecipeKind::Read {
+            return Ok(());
+        }
+
+        let outputs = self.interface.outputs()?;
+        let reads = self.implementation.read_outputs()?;
+
+        if outputs.len() != reads.len() {
+            return Err(EngineError::ReadRecipe);
+        }
+
+        outputs.iter().zip(reads).try_for_each(|(output, read)| {
+            let len = output.value_type()?.fixed_len().ok_or(EngineError::ReadRecipe)?;
+            let absent = self.implementation.text(read.absent)?.len();
+
+            match absent == 0 || absent == len {
+                true => Ok(()),
+                false => Err(EngineError::ReadRecipe),
+            }
+        })
     }
 
     fn check_inputs(&self) -> Result<(), EngineError> {
@@ -138,7 +176,12 @@ impl<'a> Documents<'a> {
     fn used_inputs(&self) -> Result<InputSet, EngineError> {
         let mut used = InputSet::default();
 
-        if matches!(self.implementation.recipe()?, RecipeKind::Remote | RecipeKind::RemoteTransaction) {
+        let remote = matches!(
+            self.implementation.recipe()?,
+            RecipeKind::Remote | RecipeKind::RemoteTransaction | RecipeKind::RemoteOutputs
+        );
+
+        if remote {
             return Ok(InputSet::ALL);
         }
 

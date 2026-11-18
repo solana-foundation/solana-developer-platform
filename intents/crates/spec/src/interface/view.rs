@@ -1,14 +1,15 @@
-use super::wire::{InputV1, InterfaceDocV1, OutputV1};
+use super::wire::{InputV1, InterfaceDocV1, InterfaceExtensionV1, OutputV1};
 use crate::region::Region;
 use crate::{
-    Address, DocumentHeaderV1, DocumentIdV1, DocumentKind, LiteralV1, PoolRefV1, PostConditionV1, SpecError, TableRefV1,
+    Address, DocumentHeaderV1, DocumentIdV1, DocumentKind, LiteralV1, PoolRefV1, PostConditionV1, SpecError,
+    TableRefV1, ValueRef, ValueRefV1, ValueSource,
 };
 
 /// An interface document that `parse` validated, borrowed from its bytes. It holds two references,
 /// and each accessor returns entries in place.
 #[derive(Clone, Copy)]
 pub struct Interface<'a> {
-    body: &'a [u8],
+    bytes: &'a [u8],
     fixed: &'a InterfaceDocV1,
 }
 
@@ -32,7 +33,43 @@ impl<'a> Interface<'a> {
             DocumentHeaderV1::LEN.checked_add(usize::from(header.body_len.get())).ok_or(SpecError::LengthMismatch)?;
         let body = bytes.get(..body_end).ok_or(SpecError::Truncated)?;
 
-        Ok(Self { body, fixed: Region::new(body).fixed(0)? })
+        Ok(Self { bytes, fixed: Region::new(body).fixed(0)? })
+    }
+
+    /// The header and the body. The view keeps the whole document, and finds the body from the
+    /// header.
+    fn body(&self) -> &'a [u8] {
+        let end = DocumentHeaderV1::LEN.saturating_add(usize::from(self.fixed.header.body_len.get()));
+
+        self.bytes.get(..end).unwrap_or_default()
+    }
+
+    /// The fields of later minor versions: the output displays (spec 1.1).
+    fn extension(&self) -> &'a [u8] {
+        let end = DocumentHeaderV1::LEN.saturating_add(usize::from(self.fixed.header.body_len.get()));
+
+        self.bytes.get(end..).unwrap_or_default()
+    }
+
+    pub(super) fn extension_fields(&self) -> Result<Option<&'a InterfaceExtensionV1>, SpecError> {
+        match self.extension() {
+            [] => Ok(None),
+            extension => Region::new(extension).fixed(0).map(Some),
+        }
+    }
+
+    /// The mint of output `index`'s `amount` display, or source `None` when it has none.
+    pub fn output_amount_mint(&self, index: u8) -> Result<ValueRef, SpecError> {
+        let Some(extension) = self.extension_fields()? else {
+            return Ok(ValueRef { source: ValueSource::None, index: 0 });
+        };
+        let mints: &[ValueRefV1] = self.table(extension.output_amount_mints)?;
+
+        ValueRef::try_from(*mints.get(usize::from(index)).ok_or(SpecError::BadIndex)?)
+    }
+
+    pub(super) fn fixed(&self) -> &'a InterfaceDocV1 {
+        self.fixed
     }
 
     pub fn id(&self) -> &'a DocumentIdV1 {
@@ -40,7 +77,7 @@ impl<'a> Interface<'a> {
     }
 
     pub fn text(&self, range: PoolRefV1) -> Result<&'a [u8], SpecError> {
-        Region::new(self.body).pool(self.fixed.pool)?.get(range)
+        Region::new(self.body()).pool(self.fixed.pool)?.get(range)
     }
 
     pub fn name(&self) -> Result<&'a [u8], SpecError> {
@@ -55,6 +92,11 @@ impl<'a> Interface<'a> {
     /// Whether the provider settles the operation after the transaction.
     pub fn settles_later(&self) -> bool {
         self.fixed.flags & super::wire::INTERFACE_SETTLES_LATER != 0
+    }
+
+    /// Whether the interface reads chain state and builds no instructions.
+    pub fn is_read(&self) -> bool {
+        self.fixed.flags & super::wire::INTERFACE_READ != 0
     }
 
     pub fn inputs(&self) -> Result<&'a [InputV1], SpecError> {
@@ -78,7 +120,7 @@ impl<'a> Interface<'a> {
     }
 
     fn table<T: bytemuck::Pod>(&self, table: TableRefV1) -> Result<&'a [T], SpecError> {
-        Region::new(self.body).table(table)
+        Region::new(self.body()).table(table)
     }
 }
 

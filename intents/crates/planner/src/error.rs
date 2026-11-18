@@ -127,6 +127,18 @@ pub enum PlanError {
     NoMemoryAddress,
     /// The postconditions cannot be asserted with Lighthouse.
     Guard(sdp_intents_lighthouse::GuardError),
+    /// A read interface plans no transaction. `Reader` reads it.
+    ReadInterface,
+    /// `Reader` reads only a read interface.
+    NotARead,
+    /// A read's builder returned an instruction or a signer.
+    ReadBuilt,
+    /// The read's output at this index is missing, or is not one value of its type.
+    ReadOutput(u8),
+    /// The read's outputs hold bytes after the last output.
+    ReadTrailing,
+    /// A program read runs its builder in a simulation, and no funder pays for it.
+    NoFunder,
 }
 
 impl Limit {
@@ -244,6 +256,12 @@ impl fmt::Display for PlanError {
             Self::NoRegistryAddress => f.write_str("no bump puts a registry address off the curve"),
             Self::NoMemoryAddress => f.write_str("no bump puts the Lighthouse memory address off the curve"),
             Self::Guard(error) => write!(f, "the assertions cannot guard the intent: {error}"),
+            Self::ReadInterface => f.write_str("a read interface plans no transaction. Read it with POST /v1/read"),
+            Self::NotARead => f.write_str("the interface is not a read interface"),
+            Self::ReadBuilt => f.write_str("the read's builder returned an instruction or a signer"),
+            Self::ReadOutput(output) => write!(f, "output {output} of the read is missing, or is not a value of its type"),
+            Self::ReadTrailing => f.write_str("the read's outputs hold bytes after the last output"),
+            Self::NoFunder => f.write_str("a program read needs a funded `funder` to simulate its builder over RPC"),
         }
     }
 }

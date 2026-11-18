@@ -1,8 +1,8 @@
 //! Compiles an interface: its inputs and outputs, its display, and its post conditions.
 
 use sdp_intents_spec::wire::{
-    DocumentIdV1, DocumentKind, InputV1, InterfaceDocV1, LiteralV1, OutputV1, PostConditionV1, SemverV1, ValueRefV1,
-    INTERFACE_SETTLES_LATER,
+    DocumentIdV1, DocumentKind, InputV1, InterfaceDocV1, InterfaceExtensionV1, LiteralV1, OutputV1, PostConditionV1,
+    SemverV1, ValueRefV1, INTERFACE_READ, INTERFACE_SETTLES_LATER,
 };
 use sdp_intents_spec::{BaseType, Interface, ValueType};
 use serde_json::Value;
@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic, Report};
 use crate::encoding::Shape;
-use crate::envelope::{parse_json, read_envelope, root, Envelope};
+use crate::envelope::{parse_json, read_envelope, root, Envelope, SPEC, SPEC_1_1};
 use crate::id::Id;
 use crate::limits;
 use crate::post_condition::{read_post_condition, Output};
@@ -54,6 +54,19 @@ struct InputDraft<'v> {
     failed: bool,
 }
 
+/// An output as JSON states it. The mint of its amount display is resolved once every input and
+/// output is known.
+struct OutputDraft<'v> {
+    field: Field,
+    display: Option<AmountDisplay<'v>>,
+}
+
+struct AmountDisplay<'v> {
+    /// Where the output's name is, for a finding about its type.
+    name_pointer: String,
+    mint: Node<'v>,
+}
+
 /// Stands in for the type of an input whose type has a finding. No document is written with it.
 const PLACEHOLDER: ValueType = ValueType { base: BaseType::Bytes, array: false };
 
@@ -70,8 +83,10 @@ impl Build {
         let envelope = read_envelope(&mut object, "interface", catalog, &mut self.sink);
 
         let drafts = self.inputs(&mut object);
-        let outputs = self.outputs(&mut object);
-        let schema = Schema { inputs: drafts.iter().map(|draft| draft.field.clone()).collect(), outputs };
+        let output_drafts = self.outputs(&mut object);
+        let outputs: Vec<Field> = output_drafts.iter().map(|draft| draft.field.clone()).collect();
+        let read = object.field("read").and_then(|read| read.bool(&mut self.sink)).unwrap_or(false);
+        let schema = Schema { inputs: drafts.iter().map(|draft| draft.field.clone()).collect(), outputs, read };
         let failed: Vec<String> =
             drafts.iter().filter(|draft| draft.failed).map(|draft| draft.field.name.clone()).collect();
         let names = Names {
@@ -83,14 +98,33 @@ impl Build {
             .required("display", &mut self.sink)
             .and_then(|display| compile_template(&display, &names, &mut self.sink));
         let inputs: Vec<InputV1> = drafts.iter().map(|draft| self.encode_input(draft, &names)).collect();
+        let output_mints: Vec<ValueRefV1> = output_drafts
+            .iter()
+            .map(|draft| {
+                let Some(display) = &draft.display else { return ValueRefV1::default() };
+                let value_type = draft.field.shape.value_type;
+                let resolved =
+                    resolve_amount_mint(value_type, &display.name_pointer, &display.mint, &names, &mut self.sink);
+
+                resolved.unwrap_or_default()
+            })
+            .collect();
         let post_conditions = self.post_conditions(&mut object, &names);
-        let flags = self.settlement(&mut object);
+        let flags = self.settlement(&mut object) | if read { INTERFACE_READ } else { 0 };
 
         let pointer = object.pointer().to_owned();
+
+        if read {
+            self.check_read(&pointer, &drafts, &schema, flags, post_conditions.len());
+        }
+
         object.finish(&mut self.sink);
         limits::check(&mut self.sink, &pointer, "inputs", inputs.len(), limits::INPUTS);
         limits::check(&mut self.sink, &pointer, "outputs", schema.outputs.len(), limits::OUTPUTS);
         limits::check(&mut self.sink, &pointer, "post conditions", post_conditions.len(), limits::POST_CONDITIONS);
+
+        let displays_outputs = output_mints.iter().any(|mint| *mint != ValueRefV1::default());
+        check_spec(envelope.as_ref(), displays_outputs, &pointer, &mut self.sink);
 
         let envelope = envelope?;
         let display = display?;
@@ -103,6 +137,7 @@ impl Build {
             display: &display,
             inputs: &inputs,
             outputs: &schema.outputs,
+            output_mints: &output_mints,
             post_conditions: &post_conditions,
             flags,
         };
@@ -126,11 +161,12 @@ impl Build {
         drafts
     }
 
-    fn outputs(&mut self, object: &mut Object<'_>) -> Vec<Field> {
+    fn outputs<'v>(&mut self, object: &mut Object<'v>) -> Vec<OutputDraft<'v>> {
         let nodes = object.field("outputs").and_then(|outputs| outputs.array(&mut self.sink)).unwrap_or_default();
-        let outputs: Vec<Field> = nodes.iter().filter_map(|output| read_output(output, &mut self.sink)).collect();
+        let outputs: Vec<OutputDraft<'v>> =
+            nodes.iter().filter_map(|output| read_output(output, &mut self.sink)).collect();
 
-        check_unique(outputs.iter().map(|output| output.name.as_str()).zip(nodes.iter()), &mut self.sink);
+        check_unique(outputs.iter().map(|output| output.field.name.as_str()).zip(nodes.iter()), &mut self.sink);
         outputs
     }
 
@@ -168,9 +204,29 @@ impl Build {
         }
     }
 
+    /// A read moves nothing and no one signs it. Its outputs are what it reads.
+    fn check_read(&mut self, pointer: &str, drafts: &[InputDraft<'_>], schema: &Schema, flags: u8, conditions: usize) {
+        let intent_output = schema.outputs.iter().any(|output| output.shape.value_type.base == BaseType::Intent);
+        let findings = [
+            (conditions > 0, "postConditions", "a read interface has no postconditions, because a read moves nothing"),
+            (flags & INTERFACE_SETTLES_LATER != 0, "settlement", "a read interface settles nothing"),
+            (drafts.iter().any(|draft| draft.signer), "inputs", "no one signs a read, so no input is a signer"),
+            (schema.outputs.is_empty(), "outputs", "a read interface needs at least one output: what it reads"),
+            (intent_output, "outputs", "a read interface has no intent output"),
+        ];
+
+        findings.into_iter().filter(|(fails, ..)| *fails).for_each(|(_, key, message)| {
+            self.sink.push(Diagnostic::new(Code::InvalidValue, &format!("{pointer}/{key}"), message));
+        });
+    }
+
     fn encode_input(&mut self, draft: &InputDraft<'_>, names: &Names<'_>) -> InputV1 {
-        let amount_mint =
-            draft.amount_mint.as_ref().and_then(|mint| resolve_amount_mint(draft, mint, names, &mut self.sink));
+        let value_type = draft.field.shape.value_type;
+        let pointer = &draft.name_node.pointer;
+        let amount_mint = draft
+            .amount_mint
+            .as_ref()
+            .and_then(|mint| resolve_amount_mint(value_type, pointer, mint, names, &mut self.sink));
 
         InputV1::new(
             self.pool.add(draft.field.name.as_bytes()),
@@ -195,6 +251,7 @@ impl Build {
         limits::check(&mut self.sink, "", "bytes in the pool", self.pool.len(), limits::POOL_BYTES);
 
         let mut writer = Writer::new::<InterfaceDocV1>();
+        let displays_outputs = document.output_mints.iter().any(|mint| *mint != ValueRefV1::default());
         let fixed = InterfaceDocV1 {
             id: envelope.document_id,
             name,
@@ -208,6 +265,12 @@ impl Build {
             flags: document.flags,
             ..InterfaceDocV1::default()
         };
+
+        if displays_outputs {
+            let extension = InterfaceExtensionV1 { output_amount_mints: writer.table(document.output_mints) };
+            writer.extension(&extension);
+        }
+
         let header = writer.header(DocumentKind::Interface);
         let bytes = writer.finish(&InterfaceDocV1 { header, ..fixed });
         limits::check(&mut self.sink, "", "bytes in the document", bytes.len(), limits::DOCUMENT_BYTES);
@@ -230,6 +293,8 @@ struct Document<'d> {
     display: &'d [u8],
     inputs: &'d [InputV1],
     outputs: &'d [Field],
+    /// The mint of each output's `amount` display, or the default for none.
+    output_mints: &'d [ValueRefV1],
     post_conditions: &'d [PostConditionV1],
     flags: u8,
 }
@@ -276,19 +341,25 @@ fn read_display<'v>(node: &Node<'v>, sink: &mut Sink) -> Option<Node<'v>> {
     mint
 }
 
-fn read_output(node: &Node<'_>, sink: &mut Sink) -> Option<Field> {
+fn read_output<'v>(node: &Node<'v>, sink: &mut Sink) -> Option<OutputDraft<'v>> {
     let mut object = node.object(sink)?;
-    let name = object.required("name", sink).and_then(|name| name.str(sink).map(str::to_owned));
+    let name_node = object.required("name", sink);
+    let name = name_node.as_ref().and_then(|name| name.str(sink).map(str::to_owned));
     let value_type = object.required("type", sink).and_then(|value_type| read_value_type(&value_type, sink));
+    let amount_mint = object.field("display").and_then(|display| read_display(&display, sink));
     object.finish(sink);
 
-    Some(Field { name: name?, shape: Shape { value_type: value_type?, optional: false } })
+    let display = amount_mint.zip(name_node).map(|(mint, name)| AmountDisplay { name_pointer: name.pointer, mint });
+    let field = Field { name: name?, shape: Shape { value_type: value_type?, optional: false } };
+
+    Some(OutputDraft { field, display })
 }
 
 /// The display places the decimal point with the mint's decimals, so the input must be an
 /// unsigned integer and the reference must name a mint.
 fn resolve_amount_mint(
-    draft: &InputDraft<'_>,
+    value_type: ValueType,
+    name_pointer: &str,
     mint: &Node<'_>,
     names: &Names<'_>,
     sink: &mut Sink,
@@ -309,7 +380,6 @@ fn resolve_amount_mint(
     };
 
     let resolved = names.resolve(reference, &mint.pointer, sink)?;
-    let input_type = draft.field.shape.value_type;
 
     if resolved.shape.value_type != (ValueType { base: BaseType::Mint, array: false }) {
         sink.push(Diagnostic::new(
@@ -321,18 +391,29 @@ fn resolve_amount_mint(
     }
 
     let unsigned =
-        matches!(input_type.base, BaseType::U8 | BaseType::U16 | BaseType::U32 | BaseType::U64 | BaseType::U128);
+        matches!(value_type.base, BaseType::U8 | BaseType::U16 | BaseType::U32 | BaseType::U64 | BaseType::U128);
 
-    if input_type.array || !unsigned {
-        sink.push(Diagnostic::new(
-            Code::InvalidValue,
-            &draft.name_node.pointer,
-            "an amount display needs an unsigned integer input",
-        ));
+    if value_type.array || !unsigned {
+        sink.push(Diagnostic::new(Code::InvalidValue, name_pointer, "an amount display needs an unsigned integer"));
         return None;
     }
 
     Some(resolved.value)
+}
+
+/// An interface with an output display states spec 1.1, which adds the extension, and every other
+/// interface states 1.0.
+fn check_spec(envelope: Option<&Envelope>, displays_outputs: bool, pointer: &str, sink: &mut Sink) {
+    let Some(spec) = envelope.and_then(|envelope| envelope.spec.as_deref()) else { return };
+    let wanted = if displays_outputs { SPEC_1_1 } else { SPEC };
+
+    if spec != wanted {
+        sink.push(Diagnostic::new(
+            Code::InvalidValue,
+            &format!("{pointer}/spec"),
+            format!("this interface states `{wanted}`"),
+        ));
+    }
 }
 
 /// Adds a finding for each name that an earlier entry already uses.

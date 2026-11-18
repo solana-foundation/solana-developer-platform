@@ -1,9 +1,9 @@
 //! The checks that `Interface::parse` runs. After them, every accessor of the view returns `Ok`.
 
 use super::view::Interface;
-use super::wire::{InputV1, OutputV1, INPUT_OPTIONAL, INPUT_SIGNER};
+use super::wire::{InputV1, OutputV1, INPUT_OPTIONAL, INPUT_SIGNER, INTERFACE_READ, INTERFACE_SETTLES_LATER};
 use crate::counts::Counts;
-use crate::{BaseType, CheckKind, PostConditionV1, SpecError, ValueSource, ValueType};
+use crate::{BaseType, CheckKind, PostConditionV1, SpecError, ValueRef, ValueSource, ValueType};
 
 impl Interface<'_> {
     pub(super) fn validate(&self) -> Result<(), SpecError> {
@@ -32,12 +32,57 @@ impl Interface<'_> {
         }
 
         self.post_conditions()?.iter().try_for_each(|condition| self.check_post_condition(counts, condition))?;
+        self.check_read()?;
+        self.check_output_displays(counts)?;
         self.literals()?.iter().try_for_each(|literal| {
             if matches!(ValueType::try_from(literal.value_type)?.base, BaseType::Intent | BaseType::StatedIntent) {
                 return Err(SpecError::BadCode);
             }
 
             self.text(literal.bytes).map(|_| ())
+        })
+    }
+
+    /// A read moves nothing and no one signs it, so it has no postcondition, no signer, and no
+    /// settlement. Its outputs are what it reads, so it has at least one, and no intent output.
+    fn check_read(&self) -> Result<(), SpecError> {
+        let flags = self.fixed().flags;
+
+        if flags & !(INTERFACE_SETTLES_LATER | INTERFACE_READ) != 0 {
+            return Err(SpecError::BadCode);
+        }
+
+        if !self.is_read() {
+            return Ok(());
+        }
+
+        let outputs = self.outputs()?;
+        let intent_output =
+            outputs.iter().any(|output| output.value_type().is_ok_and(|kind| kind.base == BaseType::Intent));
+        let fits = !self.settles_later()
+            && self.post_conditions()?.is_empty()
+            && !self.inputs()?.iter().any(InputV1::signer)
+            && !outputs.is_empty()
+            && !intent_output;
+
+        if !fits {
+            return Err(SpecError::BadCode);
+        }
+
+        Ok(())
+    }
+
+    /// The extension needs spec 1.1, and names one display for each output.
+    fn check_output_displays(&self, counts: Counts) -> Result<(), SpecError> {
+        let Some(extension) = self.extension_fields()? else { return Ok(()) };
+        let outputs = self.outputs()?;
+
+        if self.fixed().header.spec_minor < 1 || usize::from(extension.output_amount_mints.count) != outputs.len() {
+            return Err(SpecError::BadCode);
+        }
+
+        outputs.iter().zip(0u8..).try_for_each(|(output, index)| {
+            self.check_amount_mint(counts, output.value_type()?, self.output_amount_mint(index)?)
         })
     }
 
@@ -57,6 +102,10 @@ impl Interface<'_> {
             return Err(SpecError::BadCode);
         }
 
+        self.check_amount_mint(counts, value_type, amount_mint)
+    }
+
+    fn check_amount_mint(&self, counts: Counts, value_type: ValueType, amount_mint: ValueRef) -> Result<(), SpecError> {
         if amount_mint.source == ValueSource::None {
             return Ok(());
         }

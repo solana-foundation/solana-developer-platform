@@ -13,6 +13,7 @@ use crate::id::{caret_covers, format_version};
 /// recipe are methods in `recipe.rs`, `accounts.rs`, and `programs.rs`.
 pub(super) struct Document<'d, 'n> {
     pub(super) view: Implementation<'d>,
+    pub(super) interface: Interface<'d>,
     pub(super) names: &'n Names<'d>,
     pub(super) organizations: &'n Organizations,
 }
@@ -37,8 +38,9 @@ pub fn decompile_implementation(
         .collect::<Result<_, _>>()?;
 
     let names = Names::new(&interface, accounts, view.addresses()?)?;
-    let document = Document { view, names: &names, organizations };
-    let spec = match (view.names()?.is_empty(), matches!(view.recipe()?, RecipeKind::Flow | RecipeKind::Shielded)) {
+    let document = Document { view, interface, names: &names, organizations };
+    let extended = matches!(view.recipe()?, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
+    let spec = match (view.names()?.is_empty(), extended) {
         (false, _) => SPEC_1_2,
         (true, true) => SPEC_1_1,
         (true, false) => SPEC,

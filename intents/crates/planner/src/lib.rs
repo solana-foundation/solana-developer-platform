@@ -47,6 +47,8 @@ mod plan;
 mod planner;
 mod programs;
 mod projection;
+mod read;
+mod read_json;
 mod registry;
 mod remote;
 mod segment;
@@ -60,6 +62,8 @@ mod verify;
 mod witness;
 
 #[cfg(test)]
+mod read_tests;
+#[cfg(test)]
 mod test_support;
 
 pub use accounts::{Account, AccountMap};
@@ -69,6 +73,8 @@ pub use instruction::{AccountMeta, Instruction};
 pub use plan::{Digests, Plan, PlannedIntent};
 pub use planner::{PlanRequest, Planner, Step};
 pub use programs::{ASSOCIATED_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM};
+pub use read::{Funder, ReadRequest, ReadResult, ReadStep, Reader};
+pub use read_json::outputs_json;
 pub use registry::REGISTRY_PROGRAM;
 pub use remote::{
     FrozenTransaction, InputValue, ProviderSignature, RemoteAnswer, RemoteCall, RemoteInput, RemoteOutput,

@@ -16,6 +16,7 @@
 //! | `POST /v1/intents/continue` | `{ progress, signatures? }` | The same, for the next step (`DESIGN.md`, 4.19) |
 //! | `POST /v1/prepare` | A plan request | The plan of a request of one step, and the RPC calls that it made |
 //! | `POST /v1/verify` | `{ message, expected }` or `{ transaction, expected }`, of any version | What the message proves to its signer |
+//! | `POST /v1/read` | `{ interface, implementation, inputs }` | The outputs of a read interface, and the RPC calls that it made |
 //! | `/v1/intents/prover/*` | The Privacy Rings prover's API | The answer of the service's prover (`--prover`) |
 //! | `/v1/bunker/private/*` | A bunker owner's private spends | See [`private_bunker`] |
 //!
@@ -35,6 +36,7 @@ mod nested;
 pub mod private_bunker;
 mod proposals;
 pub mod prover;
+mod read;
 mod registry;
 mod resources;
 mod shielded;
@@ -96,6 +98,7 @@ pub fn router(service: Arc<Service>) -> Router {
         .route("/v1/intents", post(start))
         .route("/v1/intents/continue", post(resume))
         .route("/v1/verify", post(verify))
+        .route("/v1/read", post(read))
         .route("/v1/bunker/{owner}", get(bunker_of))
         .route("/v1/bunker/prepare", post(bunker_prepare))
         .route("/v1/bunker/transaction", post(bunker_transaction))
@@ -289,6 +292,12 @@ async fn private_transaction(State(service): Shared, Json(body): Json<Value>) ->
 
 async fn private_circuit_file(Path((circuit, file)): Path<(String, String)>) -> Response {
     private_bunker::circuit_file(&circuit, &file).await
+}
+
+async fn read(State(service): Shared, Json(body): Json<Value>) -> Response {
+    let counted = sdp_intents_chain::counted(read::read(&service, &body)).await;
+
+    observed(&service, "read", async { with_calls(counted) }).await
 }
 
 async fn verify(State(service): Shared, Json(body): Json<Value>) -> Response {

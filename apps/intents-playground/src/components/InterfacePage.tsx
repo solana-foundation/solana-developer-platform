@@ -45,6 +45,7 @@ export function InterfacePage(props: Props) {
               {document.settlement === "async" && (
                 <span className="badge badge-amber header-badge">settles later</span>
               )}
+              {document.read && <span className="badge badge-gray header-badge">read</span>}
             </div>
             <h1 className="page-title">{renderTemplate(document.display, values, wallets)}</h1>
           </div>
@@ -81,29 +82,19 @@ export function InterfacePage(props: Props) {
                 />
               </details>
             ))}
-          <div className="f-col">
-            <label className="input-lbl" htmlFor="fee-payer">
-              Fee payer
-            </label>
-            <select
-              id="fee-payer"
-              className="select"
-              value={props.feePayer}
-              onChange={(event) => props.onFeePayer(event.target.value)}
-            >
-              {wallets.map((wallet) => (
-                <option key={wallet.address} value={wallet.address}>
-                  {wallet.name}
-                </option>
-              ))}
-            </select>
-          </div>
+          {!document.read && (
+            <FeePayer feePayer={props.feePayer} wallets={wallets} onFeePayer={props.onFeePayer} />
+          )}
         </div>
 
-        <BrowserWallet />
-        <PrivateBunker />
+        {!document.read && (
+          <>
+            <BrowserWallet />
+            <PrivateBunker />
+          </>
+        )}
 
-        <Guarantees {...props} />
+        {document.read ? <ReadNote /> : <Guarantees {...props} />}
 
         <Implementations {...props} />
         {props.candidates?.some((candidate) => candidate.recipe === "shielded") === true && (
@@ -111,6 +102,46 @@ export function InterfacePage(props: Props) {
         )}
       </div>
     </section>
+  );
+}
+
+function FeePayer(props: {
+  feePayer: string;
+  wallets: Wallet[];
+  onFeePayer: (address: string) => void;
+}) {
+  return (
+    <div className="f-col">
+      <label className="input-lbl" htmlFor="fee-payer">
+        Fee payer
+      </label>
+      <select
+        id="fee-payer"
+        className="select"
+        value={props.feePayer}
+        onChange={(event) => props.onFeePayer(event.target.value)}
+      >
+        {props.wallets.map((wallet) => (
+          <option key={wallet.address} value={wallet.address}>
+            {wallet.name}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/// A read moves nothing, so it has no guarantees to show.
+function ReadNote() {
+  return (
+    <div className="card f-section">
+      <div className="section-title">Read</div>
+      <div className="section-sub">
+        This interface reads chain state and builds no transaction. Nothing signs it, and its
+        outputs prove nothing onchain. A transaction that uses them bounds its amounts with its own
+        guarantees.
+      </div>
+    </div>
   );
 }
 

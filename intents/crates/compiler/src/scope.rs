@@ -28,6 +28,8 @@ pub struct Field {
 pub struct Schema {
     pub inputs: Vec<Field>,
     pub outputs: Vec<Field>,
+    /// The interface reads chain state and builds no instructions.
+    pub read: bool,
 }
 
 /// Which scopes a reference at one place may name. Only a program recipe's builder call can name
@@ -204,7 +206,11 @@ mod tests {
             shape: Shape { value_type: ValueType { base, array: false }, optional: false },
         };
 
-        Schema { inputs: vec![field("from", BaseType::Address), field("amount", BaseType::U64)], outputs: Vec::new() }
+        Schema {
+            inputs: vec![field("from", BaseType::Address), field("amount", BaseType::U64)],
+            outputs: Vec::new(),
+            read: false,
+        }
     }
 
     #[test]

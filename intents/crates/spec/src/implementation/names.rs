@@ -76,6 +76,7 @@ impl<'a> Implementation<'a> {
         Ok(match self.recipe()? {
             RecipeKind::Flow => core::mem::size_of::<super::flow::FlowDocV1>(),
             RecipeKind::Shielded => core::mem::size_of::<super::shielded::ShieldedDocV1>(),
+            RecipeKind::Read => core::mem::size_of::<super::read::ReadDocV1>(),
             _ => 0,
         })
     }

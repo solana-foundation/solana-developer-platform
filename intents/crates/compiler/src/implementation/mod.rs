@@ -4,13 +4,14 @@ mod accounts;
 mod applies;
 mod flow;
 mod names;
+mod read;
 mod recipe;
 mod segments;
 mod write;
 
 use sdp_intents_spec::wire::{
     AccountV1, AppliesV1, ConditionV1, DocumentIdV1, InstructionV1, NameV1, OutputBindingV1, PostConditionV1,
-    SegmentV1, SemverV1, StepInputV1, StepV1,
+    ReadOutputV1, SegmentV1, SemverV1, StepInputV1, StepV1,
 };
 use sdp_intents_spec::{Address, CheckKind, RecipeKind};
 use serde_json::Value;
@@ -68,6 +69,7 @@ struct Build<'c, 's> {
     post_conditions: Vec<PostConditionV1>,
     output_bindings: Vec<OutputBindingV1>,
     names: Vec<NameV1>,
+    read_outputs: Vec<ReadOutputV1>,
     steps: Vec<StepV1>,
     step_inputs: Vec<StepInputV1>,
     conditions: Vec<ConditionV1>,
@@ -119,10 +121,12 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
 
     let pointer = object.pointer().to_owned();
     check_spec(envelope.as_ref(), recipe.as_ref(), !build.names.is_empty(), &pointer, build.sink);
+    build.check_read(recipe.as_ref(), &pointer);
 
-    let unbuilt = recipe.as_ref().is_some_and(|recipe| {
-        matches!(recipe.kind, RecipeKind::Remote | RecipeKind::RemoteTransaction | RecipeKind::Shielded)
-    });
+    let unbuilt = !build.schema.read
+        && recipe.as_ref().is_some_and(|recipe| {
+            matches!(recipe.kind, RecipeKind::Remote | RecipeKind::RemoteTransaction | RecipeKind::Shielded)
+        });
     let invokes_only =
         build.post_conditions.iter().any(|condition| condition.check == u8::from(CheckKind::InvokesOnly));
 
@@ -160,8 +164,8 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
     })
 }
 
-/// An implementation with names states spec 1.2, which adds them. A flow and a shielded recipe
-/// state spec 1.1, which adds their extension, and every other implementation states 1.0.
+/// An implementation with names states spec 1.2, which adds them. A flow, a shielded recipe, and a
+/// static read state spec 1.1, which adds their extension, and every other implementation states 1.0.
 fn check_spec(
     envelope: Option<&Envelope>,
     recipe: Option<&recipe::Recipe>,
@@ -172,7 +176,8 @@ fn check_spec(
     let (Some(spec), Some(recipe)) = (envelope.and_then(|envelope| envelope.spec.as_deref()), recipe) else {
         return;
     };
-    let wanted = match (named, matches!(recipe.kind, RecipeKind::Flow | RecipeKind::Shielded)) {
+    let extended = matches!(recipe.kind, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
+    let wanted = match (named, extended) {
         (true, _) => SPEC_1_2,
         (false, true) => SPEC_1_1,
         (false, false) => SPEC,
@@ -205,6 +210,7 @@ impl<'c, 's> Build<'c, 's> {
             post_conditions: Vec::new(),
             output_bindings: Vec::new(),
             names: Vec::new(),
+            read_outputs: Vec::new(),
             steps: Vec::new(),
             step_inputs: Vec::new(),
             conditions: Vec::new(),
@@ -232,6 +238,28 @@ impl<'c, 's> Build<'c, 's> {
             .collect();
 
         self.post_conditions.extend(conditions);
+    }
+
+    /// A read interface takes a static read, a builder, or an endpoint that returns outputs, and only
+    /// a read interface takes the first or the last. A read moves nothing, so it has no postcondition.
+    fn check_read(&mut self, recipe: Option<&recipe::Recipe>, pointer: &str) {
+        let Some(recipe) = recipe else { return };
+        let read_recipe = matches!(recipe.kind, RecipeKind::Read | RecipeKind::RemoteOutputs);
+        let finding = match self.schema.read {
+            true if !read_recipe && recipe.kind != RecipeKind::Program => Some((
+                "recipe",
+                "a read interface takes a `read` recipe, a builder, or an endpoint that returns `outputs`",
+            )),
+            true if !self.post_conditions.is_empty() => {
+                Some(("postConditions", "a read has no postconditions, because it moves nothing"))
+            }
+            false if read_recipe => Some(("recipe", "only a read interface takes this recipe")),
+            _ => None,
+        };
+
+        if let Some((key, message)) = finding {
+            self.sink.push(Diagnostic::new(Code::InvalidValue, &format!("{pointer}/{key}"), message));
+        }
     }
 
     fn check_limits(&mut self, pointer: &str) {

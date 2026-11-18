@@ -14,7 +14,7 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::reader::{list, Node, Object};
 use crate::suggest::closest;
 
-const KINDS: [&str; 5] = ["static", "program", "remote", "shielded", "flow"];
+const KINDS: [&str; 6] = ["static", "program", "remote", "shielded", "flow", "read"];
 
 pub(super) struct Recipe {
     pub(super) kind: RecipeKind,
@@ -35,6 +35,7 @@ impl Build<'_, '_> {
             "remote" => self.read_remote(&mut object),
             "shielded" => self.read_shielded(&mut object),
             "flow" => self.read_flow(&mut object),
+            "read" => self.read_static_read(&mut object),
             _ => {
                 let diagnostic =
                     Diagnostic::new(Code::InvalidValue, &kind_node.pointer, format!("`{kind}` is not a recipe kind"));
@@ -67,15 +68,17 @@ impl Build<'_, '_> {
         Some(Recipe { kind: RecipeKind::Static, url: Vec::new(), shielded: None })
     }
 
-    /// `{ "url": "…", "returns": "instructions" | "transaction", "accounts": { … }, "outputs": { … } }`.
+    /// `{ "url": "…", "returns": "instructions" | "transaction" | "outputs", "accounts": { … }, "outputs": { … } }`.
     /// The accounts and the output bindings are optional. They pin what the endpoint must not choose,
-    /// such as the share mint or a provider's receiving wallet.
+    /// such as the share mint or a provider's receiving wallet. An endpoint that returns `outputs`
+    /// answers a read interface.
     fn read_remote(&mut self, object: &mut Object<'_>) -> Option<Recipe> {
         let url =
             object.required("url", self.sink).and_then(|url| url.str(self.sink).map(|url| url.as_bytes().to_vec()));
         let returns = object.required("returns", self.sink).and_then(|returns| match returns.str(self.sink)? {
             "instructions" => Some(RecipeKind::Remote),
             "transaction" => Some(RecipeKind::RemoteTransaction),
+            "outputs" => Some(RecipeKind::RemoteOutputs),
             other => {
                 self.sink.push(
                     Diagnostic::new(
@@ -83,7 +86,7 @@ impl Build<'_, '_> {
                         &returns.pointer,
                         format!("`{other}` is not what an endpoint returns"),
                     )
-                    .help("an endpoint returns `instructions` or `transaction`"),
+                    .help("an endpoint returns `instructions`, `transaction`, or `outputs`"),
                 );
                 None
             }

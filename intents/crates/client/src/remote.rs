@@ -62,6 +62,35 @@ pub fn request_body(call: &RemoteCall) -> Value {
     })
 }
 
+/// The request of a remote read (`DESIGN.md`, 4.20). A read has no payer and no fee.
+pub fn read_request_body(call: &RemoteCall) -> Value {
+    let mut body = request_body(call);
+
+    if let Some(object) = body.as_object_mut() {
+        object.remove("payers");
+        object.remove("priorityFeeLamports");
+    }
+
+    body
+}
+
+/// The `outputs` of a remote read's answer, `{ "kind": "outputs", "outputs": { … } }`, or the
+/// endpoint's `error` when its status is not a success.
+pub fn read_outputs(status: u16, answer: &Value) -> Result<Map<String, Value>, ClientError> {
+    if !(200..300).contains(&status) {
+        let error = answer.get("error").and_then(Value::as_str).unwrap_or("no error message");
+
+        return Err(ClientError::Remote(format!("the endpoint answered {status}: {error}")));
+    }
+
+    match (answer.get("kind").and_then(Value::as_str), answer.get("outputs").and_then(Value::as_object)) {
+        (Some("outputs"), Some(outputs)) => Ok(outputs.clone()),
+        _ => {
+            Err(ClientError::Remote(r#"the endpoint's answer is not `{ "kind": "outputs", "outputs": { … } }`"#.into()))
+        }
+    }
+}
+
 pub fn read_answer(answer: &Value) -> Result<Answer, ClientError> {
     let error = |message: &str| ClientError::Remote(format!("the endpoint's answer {message}"));
     let outputs = outputs(answer)?;

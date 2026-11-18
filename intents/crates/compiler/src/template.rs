@@ -61,7 +61,7 @@ mod tests {
             name: name.to_owned(),
             shape: Shape { value_type: ValueType { base: BaseType::Address, array: false }, optional: false },
         };
-        let schema = Schema { inputs: vec![field("from"), field("to")], outputs: Vec::new() };
+        let schema = Schema { inputs: vec![field("from"), field("to")], outputs: Vec::new(), read: false };
         let names = Names::new(&schema, &[], Allowed { payers: false, accounts: false, builder: false });
         let mut sink = Sink::default();
 

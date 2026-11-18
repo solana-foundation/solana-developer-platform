@@ -74,7 +74,11 @@ impl OnchainInputs<'_, '_> {
     fn verify_instruction(&self, guarded: &[Address], counts: SegmentCounts) -> Result<Instruction, PlanError> {
         let builder_roles = match self.recipe.implementation().recipe()? {
             RecipeKind::Program | RecipeKind::Remote | RecipeKind::Shielded => self.built.roles(),
-            RecipeKind::Static | RecipeKind::RemoteTransaction | RecipeKind::Flow => Vec::new(),
+            RecipeKind::Static
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::Flow
+            | RecipeKind::Read
+            | RecipeKind::RemoteOutputs => Vec::new(),
         };
         let bumps = self.recipe.bumps()?;
         let mut onchain_intent = self.intent.to_vec();

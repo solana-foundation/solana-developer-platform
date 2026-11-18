@@ -32,6 +32,26 @@ wire_code! {
 
 const ARRAY_FLAG: u8 = 0x80;
 
+impl ValueType {
+    /// The bytes of one value of a scalar type that always has the same size: an integer, a bool,
+    /// an address, or a mint. `None` for any other type.
+    pub fn fixed_len(self) -> Option<usize> {
+        if self.array {
+            return None;
+        }
+
+        match self.base {
+            BaseType::U8 | BaseType::I8 | BaseType::Bool => Some(1),
+            BaseType::U16 | BaseType::I16 => Some(2),
+            BaseType::U32 | BaseType::I32 => Some(4),
+            BaseType::U64 | BaseType::I64 => Some(8),
+            BaseType::U128 | BaseType::I128 => Some(16),
+            BaseType::Address | BaseType::Mint => Some(32),
+            BaseType::String | BaseType::Bytes | BaseType::Intent | BaseType::StatedIntent => None,
+        }
+    }
+}
+
 /// The type of an input, an output, or a literal. Version 1 has scalar types and arrays of them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct ValueType {

@@ -775,7 +775,7 @@ export function SendResult({ outcome, wallets }: { outcome: Outcome<Landed>; wal
 }
 
 /// A refusal that names a program's error leads with it. The whole error follows, folded.
-function ErrorView({ error }: { error: CallError }) {
+export function ErrorView({ error }: { error: CallError }) {
   const whole = [error.message, ...error.logs].join("\n");
   const refused = programError(whole);
   const [headline = ""] = error.message.split("\n");

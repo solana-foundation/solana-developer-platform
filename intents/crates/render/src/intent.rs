@@ -141,6 +141,9 @@ pub fn checks_text(implementation: Implementation<'_>, options: IntentOptions) -
         RecipeKind::RemoteTransaction => (format!("built and signed by {}, ", url()?), false),
         RecipeKind::Shielded => ("a private spend, ".to_owned(), false),
         RecipeKind::Flow => return Err(RenderError::FlowRecipe),
+        RecipeKind::Read | RecipeKind::RemoteOutputs => {
+            return Err(RenderError::Engine(sdp_intents_engine::EngineError::ReadRecipe))
+        }
     };
     let instructions = if rebuilt { "instructions" } else { "programs" };
     let checked = match (options.verify_intent, options.assertions) {

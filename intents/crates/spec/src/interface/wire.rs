@@ -20,13 +20,26 @@ pub struct InterfaceDocV1 {
     pub addresses: TableRefV1,
     pub literals: TableRefV1,
     pub pool: PoolRefV1,
-    /// [`INTERFACE_SETTLES_LATER`], or zero.
+    /// [`INTERFACE_SETTLES_LATER`], [`INTERFACE_READ`], or zero.
     pub flags: u8,
 }
 
 /// The interface is a request: the transaction moves the money in, and the provider settles the
 /// rest later, outside the transaction (`DESIGN.md`, 4.15).
 pub const INTERFACE_SETTLES_LATER: u8 = 1;
+
+/// The interface reads chain state and builds no instructions (`DESIGN.md`, 4.20).
+pub const INTERFACE_READ: u8 = 2;
+
+/// Spec 1.1 adds it in the extension area, for an interface with an output that has an `amount`
+/// display.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct InterfaceExtensionV1 {
+    /// One `ValueRefV1` for each output, in order: the mint of its `amount` display, or source
+    /// `None`.
+    pub output_amount_mints: TableRefV1,
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -84,5 +97,6 @@ mod tests {
     fn layouts_are_pinned() {
         assert_eq!(size_of::<InputV1>(), 8);
         assert_eq!(size_of::<OutputV1>(), 5);
+        assert_eq!(size_of::<InterfaceExtensionV1>(), 3);
     }
 }

@@ -62,8 +62,10 @@ impl Implementation<'_> {
             RecipeKind::Static => instruction_count > 0 && !has_url,
             RecipeKind::Program => instruction_count == 1 && !has_url,
             RecipeKind::Remote | RecipeKind::RemoteTransaction => instruction_count == 0 && has_url,
+            RecipeKind::RemoteOutputs => instruction_count == 0 && has_url && self.reads_only()?,
             RecipeKind::Shielded => instruction_count > 0 && !has_url && self.shielded_outputs_fit()?,
             RecipeKind::Flow => instruction_count == 0 && !has_url && self.accounts()?.is_empty(),
+            RecipeKind::Read => instruction_count == 0 && !has_url && self.reads_only()?,
         };
 
         if !fits {
@@ -73,8 +75,15 @@ impl Implementation<'_> {
         Ok(())
     }
 
-    /// A flow's tables and a shielded recipe's protocol are in the extension area, which needs spec
-    /// 1.1, and the names' fixed part follows them from spec 1.2. The extension holds nothing else.
+    /// A read builds no instructions, so nothing binds an output to an account and no postcondition
+    /// bounds it.
+    fn reads_only(&self) -> Result<bool, SpecError> {
+        Ok(self.output_bindings()?.is_empty() && self.post_conditions()?.is_empty())
+    }
+
+    /// A flow's tables, a shielded recipe's protocol, and a static read's outputs are in the
+    /// extension area, which needs spec 1.1, and the names' fixed part follows them from spec 1.2.
+    /// The extension holds nothing else.
     fn validate_extension(&self) -> Result<(), SpecError> {
         let recipe_len = self.recipe_extension_len()?;
         let names_len = match self.spec_minor() >= NAMES_MINOR {
@@ -88,7 +97,12 @@ impl Implementation<'_> {
 
         match self.recipe()? {
             RecipeKind::Flow => self.validate_flow(self.literals()?.len()),
-            RecipeKind::Static | RecipeKind::Program | RecipeKind::Remote | RecipeKind::RemoteTransaction => Ok(()),
+            RecipeKind::Read => self.validate_read(),
+            RecipeKind::Static
+            | RecipeKind::Program
+            | RecipeKind::Remote
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::RemoteOutputs => Ok(()),
             RecipeKind::Shielded => {
                 self.shielded_protocol()?;
                 let circuit = self.shielded()?.ok_or(SpecError::BadRecipe)?.circuit;

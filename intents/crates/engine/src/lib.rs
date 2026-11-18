@@ -63,6 +63,7 @@ mod value;
 #[cfg(test)]
 mod test_support;
 
+pub use borsh::value_len;
 pub use chain::{AccountData, Chain};
 pub use conditions::Condition;
 pub use error::EngineError;

@@ -285,9 +285,9 @@ fn rank(left: &Evaluated, right: &Evaluated) -> Ordering {
         Fit::DoesNotApply(_) => 3,
     };
     let recipe = |evaluated: &Evaluated| match evaluated.recipe {
-        RecipeKind::Static => 0,
+        RecipeKind::Static | RecipeKind::Read => 0,
         RecipeKind::Program | RecipeKind::Shielded | RecipeKind::Flow => 1,
-        RecipeKind::Remote => 2,
+        RecipeKind::Remote | RecipeKind::RemoteOutputs => 2,
         RecipeKind::RemoteTransaction => 3,
     };
 

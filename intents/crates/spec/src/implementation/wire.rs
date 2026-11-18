@@ -21,6 +21,11 @@ wire_code! {
         /// Steps that each name an interface (`DESIGN.md`, 4.19). Its tables are in the extension
         /// area, from spec 1.1.
         Flow = 6,
+        /// A read interface's outputs as bytes of accounts (`DESIGN.md`, 4.20). Its table is in the
+        /// extension area, from spec 1.1.
+        Read = 7,
+        /// An endpoint that returns a read interface's outputs.
+        RemoteOutputs = 8,
     }
 }
 
@@ -28,12 +33,13 @@ impl RecipeKind {
     /// The trust tier of `DESIGN.md`, 4.16: 1 when `verify_intent` rebuilds the instructions, 2 when
     /// only the assertions bound them, and 3 when only a simulation checks them. A shielded spend is 2:
     /// `verify_intent` limits it to the pool, and the assertions bound its public effects. A flow has
-    /// no tier of its own. `Implementation::tier` reads the worst tier of its steps.
+    /// no tier of its own. `Implementation::tier` reads the worst tier of its steps. A read proves
+    /// nothing onchain, so its tier says only whom it trusts: the registry, or an operator.
     pub fn fixed_tier(self) -> Option<u8> {
         match self {
-            Self::Static | Self::Program => Some(1),
+            Self::Static | Self::Program | Self::Read => Some(1),
             Self::Remote | Self::Shielded => Some(2),
-            Self::RemoteTransaction => Some(3),
+            Self::RemoteTransaction | Self::RemoteOutputs => Some(3),
             Self::Flow => None,
         }
     }

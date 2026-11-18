@@ -76,11 +76,14 @@ pub mod wire {
     pub use crate::document::{DocumentHeaderV1, DocumentIdV1, DocumentKind, SemverV1, MAGIC, SPEC_MAJOR, SPEC_MINOR};
     pub use crate::implementation::{
         AccountV1, AppliesV1, ConditionV1, DocumentRefV1, FlowDocV1, ImplementationDocV1, InstructionV1,
-        OutputBindingV1, SegmentV1, ShieldedDocV1, StepInputV1, StepV1, NO_CONDITION, STEP_FACT_NULLIFIERS,
+        OutputBindingV1, ReadDocV1, ReadOutputV1, SegmentV1, ShieldedDocV1, StepInputV1, StepV1, NO_CONDITION,
+        STEP_FACT_NULLIFIERS,
     };
     pub use crate::implementation::{NameV1, NamesDocV1};
     pub use crate::intent::IntentDocV1;
-    pub use crate::interface::{InputV1, InterfaceDocV1, OutputV1, INTERFACE_SETTLES_LATER};
+    pub use crate::interface::{
+        InputV1, InterfaceDocV1, InterfaceExtensionV1, OutputV1, INTERFACE_READ, INTERFACE_SETTLES_LATER,
+    };
     pub use crate::literal::LiteralV1;
     pub use crate::pod::{PodBool, PodU16, PodU32, PodU64};
     pub use crate::post_condition::PostConditionV1;

@@ -4,7 +4,15 @@
 /// Where a build proves its spend. The service's prover sees the spend; it cannot sign it.
 export type Prover = "wallet" | "service";
 
-export type Recipe = "static" | "program" | "remote" | "remote transaction" | "shielded" | "flow";
+export type Recipe =
+  | "static"
+  | "program"
+  | "remote"
+  | "remote transaction"
+  | "shielded"
+  | "flow"
+  | "read"
+  | "remote outputs";
 
 /// An interface input as the form reads it. `amountMint` is the reference to the mint whose
 /// decimals an amount uses, such as `{inputs.mint}`. It is `null` for an amount of an output mint,
@@ -26,8 +34,10 @@ export interface RingBalance {
   tokens: Record<string, string>;
 }
 
-/// What the form needs of an interface, from its definition.
+/// What the form needs of an interface, from its definition. A read interface reads chain state
+/// and builds no instructions (`DESIGN.md`, 4.20).
 export interface InterfaceDocument {
+  read: boolean;
   settlement: "atomic" | "async";
   display: string;
   inputs: Input[];
@@ -39,6 +49,7 @@ export interface InterfaceDocument {
 export interface InterfaceDefinition {
   id: string;
   version: string;
+  read?: true;
   settlement?: "async";
   inputs: {
     name: string;
@@ -47,7 +58,7 @@ export interface InterfaceDefinition {
     optional?: boolean;
     display?: { amount?: { mint: string } };
   }[];
-  outputs: { name: string; type: string }[];
+  outputs: { name: string; type: string | { array: string } }[];
   display: string;
   postConditions: { message: string }[];
 }
@@ -58,8 +69,8 @@ export interface ImplementationDefinition {
   version: string;
   cluster: string;
   recipe: {
-    kind: "static" | "program" | "remote" | "shielded" | "flow";
-    returns?: "instructions" | "transaction";
+    kind: "static" | "program" | "remote" | "shielded" | "flow" | "read";
+    returns?: "instructions" | "transaction" | "outputs";
   };
   /// What the signer reads. A request's message says who settles it, by when, and how to cancel it.
   message: string;
@@ -97,8 +108,6 @@ export interface ListedIndex {
   id: string;
   organization: string;
   name: string;
-  /// The organization's package that lists it, such as `earn`.
-  package: string | null;
   address: string;
   head: string | null;
   updateAuthority: string;
@@ -252,6 +261,28 @@ export interface Answer {
   warnings?: string[];
   next: Next;
   pendingUntil: { blockHeight: string } | null;
+  rpcCalls: Record<string, number>;
+}
+
+/// The body of `POST /v1/read`: a read interface, its implementation, and the inputs.
+export interface ReadBody {
+  interface: string;
+  implementation: string;
+  inputs: Record<string, unknown>;
+  allowUnapproved?: boolean;
+}
+
+/// What a read returned. `outputs` holds each output in base units, and `message` and `display`
+/// render them. The outputs prove nothing onchain.
+export interface ReadAnswer {
+  interface: string;
+  implementation: string;
+  recipe: Recipe;
+  outputs: Record<string, unknown>;
+  /// The outputs in borsh, as hex.
+  rawOutputs: string;
+  message: string;
+  display: string;
   rpcCalls: Record<string, number>;
 }
 
@@ -417,6 +448,7 @@ export const api = {
   start: (request: unknown, tamper: boolean) =>
     post<Answer>("/v1/intents", request, tamper ? { "x-sdp-tamper": "1" } : {}),
   resume: (body: ContinueBody) => post<Answer>("/v1/intents/continue", body),
+  read: (body: ReadBody) => post<ReadAnswer>("/v1/read", body),
   /// The wallet builds the spend that a `build` names, and proves it with its own prover or the
   /// service's. Only the caller talks to its wallet.
   build: (spend: Record<string, unknown>, prover: Prover) =>
@@ -475,6 +507,7 @@ function inputMint(reference: string | undefined): string | null {
 /// The form's view of an interface definition.
 export function interfaceForm(definition: InterfaceDefinition): InterfaceDocument {
   return {
+    read: definition.read === true,
     settlement: definition.settlement ?? "atomic",
     display: definition.display,
     inputs: definition.inputs.map((input) => ({
@@ -484,13 +517,22 @@ export function interfaceForm(definition: InterfaceDefinition): InterfaceDocumen
       optional: input.optional ?? false,
       amountMint: inputMint(input.display?.amount?.mint),
     })),
-    outputs: definition.outputs,
+    outputs: definition.outputs.map((output) => ({
+      name: output.name,
+      type: typeof output.type === "string" ? output.type : `${output.type.array}[]`,
+    })),
     postConditions: definition.postConditions.map((condition) => condition.message),
   };
 }
 
+const REMOTE_RECIPES: Record<NonNullable<ImplementationDefinition["recipe"]["returns"]>, Recipe> = {
+  instructions: "remote",
+  transaction: "remote transaction",
+  outputs: "remote outputs",
+};
+
 export function recipeOf(definition: ImplementationDefinition): Recipe {
-  return definition.recipe.kind === "remote" && definition.recipe.returns === "transaction"
-    ? "remote transaction"
+  return definition.recipe.kind === "remote"
+    ? REMOTE_RECIPES[definition.recipe.returns ?? "instructions"]
     : definition.recipe.kind;
 }

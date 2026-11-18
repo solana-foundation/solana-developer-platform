@@ -94,7 +94,14 @@ impl<'r, C: Chain> Values<'r, '_, C> {
             }
         }
 
-        found.ok_or(RenderError::Spec(SpecError::BadIndex))
+        let mut typed = found.ok_or(RenderError::Spec(SpecError::BadIndex))?;
+        let mint = self.recipe.interface().output_amount_mint(index)?;
+
+        if mint.source != ValueSource::None {
+            typed.decimals = Some(self.decimals(&self.address(mint, Table::Interface)?)?);
+        }
+
+        Ok(typed)
     }
 
     pub fn address(&self, value: ValueRef, table: Table) -> Result<Address, RenderError> {
@@ -141,13 +148,19 @@ impl<'r, C: Chain> Values<'r, '_, C> {
         }
     }
 
-    /// The mints of the inputs with an `amount` display, which rendering reads the decimals of.
+    /// The mints of the inputs and outputs with an `amount` display, which rendering reads the
+    /// decimals of.
     pub fn amount_mints(&self) -> Result<Vec<Address>, RenderError> {
-        self.recipe
-            .interface()
-            .inputs()?
-            .iter()
-            .filter_map(|input| input.amount_mint().ok().filter(|mint| mint.source != ValueSource::None))
+        let interface = self.recipe.interface();
+        let input_mints = interface.inputs()?.iter().filter_map(|input| input.amount_mint().ok());
+        let output_mints = (0u8..)
+            .take(interface.outputs()?.len())
+            .map(|output| interface.output_amount_mint(output))
+            .collect::<Result<Vec<_>, _>>()?;
+
+        input_mints
+            .chain(output_mints)
+            .filter(|mint| mint.source != ValueSource::None)
             .map(|mint| self.address(mint, Table::Interface))
             .filter(|address| address.as_ref().map_or(true, |address| *address != Address::default()))
             .collect()

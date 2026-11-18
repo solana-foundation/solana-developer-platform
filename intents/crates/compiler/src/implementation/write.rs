@@ -1,4 +1,6 @@
-use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind, FlowDocV1, ImplementationDocV1, LiteralV1, NamesDocV1};
+use sdp_intents_spec::wire::{
+    DocumentIdV1, DocumentKind, FlowDocV1, ImplementationDocV1, LiteralV1, NamesDocV1, ReadDocV1,
+};
 use sdp_intents_spec::{
     check_flow_guarantees, FlowDocuments, GuaranteeError, Implementation, Interface, RecipeKind, SpecError,
     StepDocuments,
@@ -63,6 +65,11 @@ impl Build<'_, '_> {
 
         if let Some(shielded) = recipe.shielded {
             writer.extension(&shielded);
+        }
+
+        if recipe.kind == RecipeKind::Read {
+            let read = ReadDocV1 { outputs: writer.table(&self.read_outputs) };
+            writer.extension(&read);
         }
 
         if !self.names.is_empty() {

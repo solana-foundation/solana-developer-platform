@@ -76,6 +76,7 @@ export function App() {
             listed={listed}
             implementation={selectedImplementation}
             recipe={selected?.recipe ?? null}
+            read={form.document?.read === true}
             organizations={registry.data.organizations}
             wallets={wallets.data ?? []}
             output={output}

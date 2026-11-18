@@ -207,6 +207,12 @@ impl Documents<'_> {
             }
         }
 
+        for read in self.implementation.read_outputs()? {
+            if addresses.get(read.account).is_some_and(|address| chain.account(address).is_none()) {
+                missing.insert_address(read.account, addresses);
+            }
+        }
+
         Ok(())
     }
 }

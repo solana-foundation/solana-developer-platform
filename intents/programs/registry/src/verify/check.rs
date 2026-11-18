@@ -136,6 +136,8 @@ fn checked<'d>(
     let chain = PassedAccounts::borrow(parts.chain)?;
     resolve(&mut recipe, &chain)?;
 
+    require!(!recipe.interface().is_read(), RegistryError::WrongRecipeKind);
+
     let builder_signers = match recipe.implementation().recipe().map_err(|error| refused(error.into()))? {
         RecipeKind::Static => {
             compare_static(&recipe, &chain, &parts.built, passed)?;
