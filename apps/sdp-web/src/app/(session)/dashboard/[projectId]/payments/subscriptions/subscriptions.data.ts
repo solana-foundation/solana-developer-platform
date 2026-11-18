@@ -81,7 +81,12 @@ const subscriptionSchema = z.object({
   cancelAt: z.string().nullable(),
   canceledAt: z.string().nullable(),
   pausedReason: z
-    .enum(["failed_attempts", "custody_policy_refused", "destination_unavailable"])
+    .enum([
+      "failed_attempts",
+      "custody_policy_refused",
+      "custody_approval_required",
+      "destination_unavailable",
+    ])
     .nullable(),
   createdBy: z.string().nullable(),
   createdAt: z.string(),
@@ -371,6 +376,7 @@ export interface CreateSubscriptionPlanBody {
 
 export type SubscriptionPlanDraftError =
   | "ownerWallet"
+  | "pullerWallet"
   | "token"
   | "amount"
   | "periodHours"
@@ -381,7 +387,8 @@ const MAX_PERIOD_HOURS = 24 * 365;
 
 /**
  * The create body for the draft the form describes, or the first field it is missing. The
- * collector defaults to the owner wallet, so the plan can be collected once it is active.
+ * collecting wallet is required and must not be the owner: the owner stays approved by people,
+ * while the collecting wallet signs each period on a standing custody rule.
  */
 export function buildCreateSubscriptionPlanBody(
   fields: SubscriptionPlanDraftFields,
@@ -390,6 +397,9 @@ export function buildCreateSubscriptionPlanBody(
   | { ok: true; body: CreateSubscriptionPlanBody }
   | { ok: false; error: SubscriptionPlanDraftError } {
   if (!fields.ownerWalletId) return { ok: false, error: "ownerWallet" };
+  if (!fields.pullerWalletId || fields.pullerWalletId === fields.ownerWalletId) {
+    return { ok: false, error: "pullerWallet" };
+  }
   if (!fields.token) return { ok: false, error: "token" };
   const amount = fields.amount.trim();
   if (!AMOUNT_PATTERN.test(amount) || !/[1-9]/.test(amount)) return { ok: false, error: "amount" };
@@ -420,7 +430,7 @@ export function buildCreateSubscriptionPlanBody(
       amount: canonicalDecimalAmount(amount),
       periodHours,
       destination,
-      pullerWalletId: fields.pullerWalletId || fields.ownerWalletId,
+      pullerWalletId: fields.pullerWalletId,
     },
   };
 }

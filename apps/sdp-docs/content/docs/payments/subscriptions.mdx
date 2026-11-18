@@ -20,14 +20,34 @@ wallet at any time.
 
 ## Prerequisites
 
-- A custody wallet that owns the plan. By default it also collects; set `pullerWalletId` to collect
-  with another of your wallets.
+- Two custody wallets: one that owns the plan, and a different one that collects each period
+  (`pullerWalletId`). The collecting wallet needs no balance. See
+  [Set up the collecting wallet](#set-up-the-collecting-wallet).
 - A destination for the payments: one of your project's wallets, or a counterparty's Solana
   `crypto_wallet` account.
 - An API key holding `subscriptions.execute`, whose
   [wallet access](/docs/developing-with-sdp/manage-api-keys#wallet-access) includes the owner and
   collector wallets. Creating and editing plans and subscriptions needs only `subscriptions.manage`.
 - A wallet in your app that can sign a Solana transaction for your customer.
+
+## Set up the collecting wallet
+
+SDP collects every period without a person approving each collection. The approval happens once:
+when you activate the plan, and in a custody rule that lets the collecting wallet sign only
+Subscriptions program collections. The program caps what that wallet can do: one period's amount
+per period, only into the plan's destination, and nothing after the customer cancels.
+
+The owner wallet keeps your usual approvals. It activates the plan, can change its collecting
+wallet, and cancels subscriptions, so don't give it the same rule.
+
+- **Fireblocks:** add a policy rule for program calls from the collecting vault, initiated by SDP's
+  API user, allowing the Subscriptions program and the Associated Token and Compute Budget programs.
+- **Privy:** attach a wallet policy to the collecting wallet that allows Subscriptions program
+  collection instructions, plus the Associated Token and Compute Budget programs, and denies
+  everything else.
+
+If the collecting wallet's custody waits for a person instead, its collections time out. After five,
+SDP pauses the subscription with `pausedReason` `custody_approval_required`.
 
 ## How it works
 
@@ -136,8 +156,9 @@ Periods run back to back from the moment the customer subscribed. A period that 
 is skipped, not charged later: the program never pulls more than one period's amount, in the period
 it is in.
 
-If a period fails to collect five times, or your custody policy refuses the collection, SDP pauses
-the subscription and records why in `pausedReason`. Fix the cause, for example a customer with too
+If a period fails to collect five times, your custody policy refuses the collection, or the
+collecting wallet's custody keeps waiting for approval, SDP pauses the subscription and records why
+in `pausedReason`. Fix the cause, for example a customer with too
 little balance, then resume collections with `POST /v1/payments/subscriptions/{subscriptionId}/unpause`.
 
 </Step>

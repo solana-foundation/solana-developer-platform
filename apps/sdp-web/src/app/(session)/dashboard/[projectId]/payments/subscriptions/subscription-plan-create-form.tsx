@@ -25,6 +25,7 @@ import {
 
 const DRAFT_ERROR_KEYS = {
   ownerWallet: "DashboardPayments.subscriptions.form.ownerWalletRequired",
+  pullerWallet: "DashboardPayments.subscriptions.form.collectorRequired",
   token: "DashboardPayments.subscriptions.form.tokenRequired",
   amount: "DashboardPayments.subscriptions.form.amountInvalid",
   periodHours: "DashboardPayments.subscriptions.form.periodInvalid",
@@ -129,10 +130,10 @@ export function SubscriptionPlanCreateForm({
         />
         <Combobox
           label={t("DashboardPayments.subscriptions.form.collector")}
-          value={fields.pullerWalletId || fields.ownerWalletId || null}
+          value={fields.pullerWalletId || null}
           onChange={(value) => setField("pullerWalletId", value)}
-          options={walletOptions}
-          placeholder={t("DashboardPayments.subscriptions.form.sameAsOwner")}
+          options={walletOptions.filter((option) => option.value !== fields.ownerWalletId)}
+          placeholder={t("DashboardPayments.subscriptions.form.selectWallet")}
           searchPlaceholder={t("DashboardPayments.recurring.searchWallets")}
           disabled={saving || wallets.length === 0}
         />

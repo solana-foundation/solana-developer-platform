@@ -119,9 +119,11 @@ function statusBand({
             ? "DashboardPayments.subscriptions.band.pausedFailedAttempts"
             : subscription.pausedReason === "custody_policy_refused"
               ? "DashboardPayments.subscriptions.band.pausedCustodyPolicy"
-              : subscription.pausedReason === "destination_unavailable"
-                ? "DashboardPayments.subscriptions.band.pausedDestination"
-                : "DashboardPayments.subscriptions.band.paused"
+              : subscription.pausedReason === "custody_approval_required"
+                ? "DashboardPayments.subscriptions.band.pausedCustodyApproval"
+                : subscription.pausedReason === "destination_unavailable"
+                  ? "DashboardPayments.subscriptions.band.pausedDestination"
+                  : "DashboardPayments.subscriptions.band.paused"
         ),
         detail: lastFailure,
       };

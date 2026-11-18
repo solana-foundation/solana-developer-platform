@@ -230,7 +230,7 @@ describe("subscriptionPlanDestinationView", () => {
 describe("buildCreateSubscriptionPlanBody", () => {
   const fields: SubscriptionPlanDraftFields = {
     ownerWalletId: "w_owner",
-    pullerWalletId: "",
+    pullerWalletId: "w_collector",
     token: "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
     amount: "25.50",
     periodHours: "720",
@@ -239,7 +239,7 @@ describe("buildCreateSubscriptionPlanBody", () => {
     destinationCounterpartyAccountId: "",
   };
 
-  it("builds a wallet destination and defaults the collector to the owner", () => {
+  it("builds a wallet destination with its own collecting wallet", () => {
     expect(buildCreateSubscriptionPlanBody(fields, [])).toEqual({
       ok: true,
       body: {
@@ -248,7 +248,7 @@ describe("buildCreateSubscriptionPlanBody", () => {
         amount: "25.5",
         periodHours: 720,
         destination: { walletId: "w_dest" },
-        pullerWalletId: "w_owner",
+        pullerWalletId: "w_collector",
       },
     });
   });
@@ -274,6 +274,8 @@ describe("buildCreateSubscriptionPlanBody", () => {
 
   it.each([
     [{ ownerWalletId: "" }, "ownerWallet"],
+    [{ pullerWalletId: "" }, "pullerWallet"],
+    [{ pullerWalletId: "w_owner" }, "pullerWallet"],
     [{ token: "" }, "token"],
     [{ amount: "0" }, "amount"],
     [{ amount: "1.0000000001" }, "amount"],

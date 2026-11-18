@@ -1163,7 +1163,8 @@ export const createSubscriptionPlanRequestSchema = createSubscriptionPlanSchemaB
     }),
     destination: subscriptionPlanDestinationRequestSchema.optional(),
     pullerWalletId: withOpenApi(createSubscriptionPlanSchemaBase.shape.pullerWalletId, {
-      description: "Custody wallet that collects each period. Defaults to the owner wallet.",
+      description:
+        "Custody wallet that collects each period. Activation requires one, and it must be a different wallet from the owner: give it a custody rule that signs Subscriptions program collections without a person approving.",
       example: "wal_collector",
     }),
     metadataUri: withOpenApi(createSubscriptionPlanSchemaBase.shape.metadataUri, {
@@ -1180,7 +1181,8 @@ export const updateSubscriptionPlanRequestSchema = updateSubscriptionPlanSchemaB
   .safeExtend({
     destination: subscriptionPlanDestinationRequestSchema.nullable().optional(),
     pullerWalletId: withOpenApi(updateSubscriptionPlanSchemaBase.shape.pullerWalletId, {
-      description: "Collection wallet ID, or null for the owner wallet.",
+      description:
+        "Collecting wallet ID, or null to clear it. Activation requires one that is not the owner wallet.",
       example: "wal_collector",
     }),
     metadataUri: withOpenApi(updateSubscriptionPlanSchemaBase.shape.metadataUri, {
@@ -1320,11 +1322,16 @@ const paymentSubscriptionSchema = z
     cancelAt: isoDateTimeSchema.nullable(),
     canceledAt: isoDateTimeSchema.nullable(),
     pausedReason: z
-      .enum(["failed_attempts", "custody_policy_refused", "destination_unavailable"])
+      .enum([
+        "failed_attempts",
+        "custody_policy_refused",
+        "custody_approval_required",
+        "destination_unavailable",
+      ])
       .nullable()
       .openapi({
         description:
-          "Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.",
+          "Why SDP paused the subscription: `failed_attempts` after five failed collections of one period, `custody_policy_refused` when the collector wallet's custody policy refused, `custody_approval_required` after five collections the collector wallet's custody left waiting for a person to approve, `destination_unavailable` when the plan's destination left the address book. Null unless SDP paused it.",
       }),
     createdBy: z.string().nullable(),
     createdAt: isoDateTimeSchema,
