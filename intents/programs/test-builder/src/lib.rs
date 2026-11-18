@@ -30,11 +30,29 @@ pub mod test_builder {
         };
 
         let accounts = [Meta::writable_signer(ctx.accounts.from.address()), Meta::writable(ctx.accounts.to.address())];
-        let data = [&SYSTEM_TRANSFER.to_le_bytes()[..], &amount.to_le_bytes()].concat();
-        build.instruction(&System::id(), &accounts, &data)?;
+        build.instruction(&System::id(), &accounts, &transfer_data(amount))?;
 
         Ok(build.finish()?)
     }
+
+    /// One round: a System transfer of nothing from the rent payer, which names the rent payer as an
+    /// account creation does, then the transfer of `amount`.
+    pub fn build_paid_transfer_v1(ctx: &mut Context<BuildTransferV1>, amount: u64, bumps: &[u8]) -> Result<()> {
+        let remaining = ctx.remaining_accounts();
+        let mut build = Build::new(ctx.program_id, <BuildTransferV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
+        let to = ctx.accounts.to.address();
+
+        build.instruction(&System::id(), &[Meta::rent_payer(), Meta::writable(to)], &transfer_data(0))?;
+
+        let accounts = [Meta::writable_signer(ctx.accounts.from.address()), Meta::writable(to)];
+        build.instruction(&System::id(), &accounts, &transfer_data(amount))?;
+
+        Ok(build.finish()?)
+    }
+}
+
+fn transfer_data(lamports: u64) -> Vec<u8> {
+    [&SYSTEM_TRANSFER.to_le_bytes()[..], &lamports.to_le_bytes()].concat()
 }
 
 #[derive(Accounts)]

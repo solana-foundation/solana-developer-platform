@@ -1,0 +1,23 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/test-builder-paid-transfer",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/token.transfer@^1",
+  "applies": [{ "value": "{inputs.mint}", "equals": "11111111111111111111111111111111" }],
+  "message": "transfer {inputs.amount} SOL from {inputs.from} to {inputs.to}, and name the rent payer",
+  "recipe": {
+    "kind": "program",
+    "program": "4nYmBfPS3y66obVLJzRpXZvnj7TjsrLykNj5CWGu4MyS",
+    "accounts": [
+      { "name": "from", "address": "{inputs.from}" },
+      { "name": "to", "address": "{inputs.to}" }
+    ],
+    "data": [
+      { "value": "a711030b7a6f1019", "encoding": "hex" },
+      { "value": "{inputs.amount}", "encoding": "u64le" },
+      { "value": "{builder.bumps}", "encoding": "borsh" }
+    ]
+  }
+}

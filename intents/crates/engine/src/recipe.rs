@@ -51,6 +51,13 @@ pub struct Recipe<'a> {
     complete: bool,
 }
 
+/// An intent that the signer states as an input, such as a multisig proposal's transaction.
+#[derive(Clone, Copy, Debug)]
+pub struct StatedIntent<'a> {
+    pub document: &'a [u8],
+    pub versions: crate::stated::StatedVersions,
+}
+
 pub enum Resolution<'r> {
     /// Every address is derived, every owner hint holds, and the chain holds every account that
     /// the instructions read.
@@ -93,12 +100,23 @@ impl<'a> Recipe<'a> {
         payers: Payers<'a>,
         blanked: bool,
     ) -> Result<Self, EngineError> {
-        Ok(Self {
-            documents: Documents::bind(interface, implementation, intent, payers, blanked)?,
-            addresses: Addresses::default(),
-            missing_hints: HintAccounts::default(),
-            complete: false,
-        })
+        let documents = Documents::bind(interface, implementation, intent, payers, blanked)?;
+        let mut addresses = Addresses::default();
+        addresses.stated_intent = crate::stated::stated_versions(&documents)?;
+
+        Ok(Self { documents, addresses, missing_hints: HintAccounts::default(), complete: false })
+    }
+
+    /// The intent that the signer states as an input, and the version accounts that it names.
+    pub fn stated_intent(&self) -> Result<Option<StatedIntent<'a>>, EngineError> {
+        self.addresses
+            .stated_intent
+            .map(|versions| {
+                let document = crate::stated::stated_document(&self.documents, versions.input)?;
+
+                Ok(StatedIntent { document, versions })
+            })
+            .transpose()
     }
 
     /// Parses the intent, and reads the two documents that the registry published without its
@@ -198,8 +216,12 @@ impl<'a> Recipe<'a> {
 
     /// Each associated token account that the implementation names and resolved, with its owner and mint.
     pub fn associated_token_accounts(&self) -> impl Iterator<Item = NamedAta> + '_ {
-        let context =
-            Context { documents: self.documents, addresses: &self.addresses, chain: &crate::chain::NoAccounts };
+        let context = Context {
+            documents: self.documents,
+            addresses: &self.addresses,
+            chain: &crate::chain::NoAccounts,
+            stated_build: &[],
+        };
         let accounts = self.documents.implementation.accounts().unwrap_or_default();
 
         accounts.iter().zip(0u8..).filter_map(move |(account, index)| {
@@ -265,7 +287,17 @@ impl<'a> Recipe<'a> {
         chain: &'r C,
         extra_accounts: &'r [Address],
     ) -> Result<BuiltInstruction<'r, C>, EngineError> {
-        let context = self.context(RecipeKind::Program, chain)?;
+        self.stated_builder_call(chain, extra_accounts, &[])
+    }
+
+    /// `builder_call` with the stated intent's build, a borsh `Vec<u8>`, as `{builder.intent}`.
+    pub fn stated_builder_call<'r, C: Chain>(
+        &'r self,
+        chain: &'r C,
+        extra_accounts: &'r [Address],
+        stated_build: &'r [u8],
+    ) -> Result<BuiltInstruction<'r, C>, EngineError> {
+        let context = Context { stated_build, ..self.context(RecipeKind::Program, chain)? };
         let call = self
             .documents
             .implementation
@@ -298,7 +330,7 @@ impl<'a> Recipe<'a> {
             return Err(EngineError::WrongRecipe { expected: kind });
         }
 
-        Ok(Context { documents: self.documents, addresses: &self.addresses, chain })
+        Ok(Context { documents: self.documents, addresses: &self.addresses, chain, stated_build: &[] })
     }
 }
 
@@ -308,6 +340,6 @@ mod tests {
 
     #[test]
     fn a_recipe_fits_a_stack_frame() {
-        assert!(core::mem::size_of::<Recipe>() <= 1_344);
+        assert!(core::mem::size_of::<Recipe>() <= 1_408);
     }
 }

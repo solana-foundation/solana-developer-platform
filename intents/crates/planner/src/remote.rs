@@ -137,6 +137,7 @@ impl Built {
             outputs: outputs.concat(),
             builder_bumps: Vec::new(),
             frozen: None,
+            witnesses: Vec::new(),
         })
     }
 
@@ -186,6 +187,7 @@ impl Built {
             outputs,
             builder_bumps: Vec::new(),
             frozen: Some(frozen),
+            witnesses: Vec::new(),
         })
     }
 }

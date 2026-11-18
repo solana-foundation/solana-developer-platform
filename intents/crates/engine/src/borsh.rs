@@ -55,14 +55,14 @@ pub(crate) fn value_len(value_type: ValueType, bytes: &[u8]) -> Option<usize> {
 fn base_len(base: BaseType, bytes: &[u8]) -> Option<usize> {
     let fixed = match base {
         BaseType::Bool => return matches!(bytes.first(), Some(0 | 1)).then_some(1),
-        BaseType::Address | BaseType::Mint => 32,
+        BaseType::Address | BaseType::Mint | BaseType::Intent => 32,
         BaseType::String => {
             let text = bytes.get(LENGTH_PREFIX..)?.get(..length(bytes)?)?;
             core::str::from_utf8(text).ok()?;
 
             return LENGTH_PREFIX.checked_add(text.len());
         }
-        BaseType::Bytes => return LENGTH_PREFIX.checked_add(length(bytes)?),
+        BaseType::Bytes | BaseType::StatedIntent => return LENGTH_PREFIX.checked_add(length(bytes)?),
         integer => integer_width(integer)?,
     };
 

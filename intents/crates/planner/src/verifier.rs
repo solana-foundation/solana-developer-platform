@@ -19,8 +19,10 @@ use crate::flow_step::{FlowPart, FlowRender, FlowStep};
 use crate::plan::{message_part, plan_message, MessageHeader};
 use crate::registry::{verify_intent_discriminator, version_address, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 use crate::shielded::{self, ShieldedSpend};
+use crate::stated::{stated_message, StatedMessage};
+use crate::witness::{decode_witnesses, DecodedWitness, STATED_ACCOUNTS};
 use crate::{Instruction, PlanError, Transaction};
-use sdp_intents_render::{MessagePart, Values};
+use sdp_intents_render::{Column, MessagePart, Values};
 
 /// A version account holds the 8-byte discriminator, the version, and the publish slot, then the
 /// document.
@@ -142,6 +144,8 @@ struct DecodedVerify<'t> {
     expires_at: u64,
     /// A flow step's position and the flow's intent, or empty.
     flow: &'t [u8],
+    /// The witnesses of the intent outputs, whose accounts end the instruction's accounts.
+    nested: &'t [u8],
     segment: Range<usize>,
     built: Range<usize>,
 }
@@ -375,6 +379,7 @@ fn decode<'t>(
     let (snapshots, built, checks) = (*snapshots, *built, *checks);
     let mut flow_reader = Reader(rest);
     let flow = flow_reader.bytes().ok_or_else(bad)?;
+    let nested = flow_reader.bytes().ok_or_else(bad)?;
 
     if !flow_reader.0.is_empty() {
         return Err(bad());
@@ -402,6 +407,7 @@ fn decode<'t>(
         rent_cap,
         expires_at: u64::from_le_bytes(*expires_at),
         flow,
+        nested,
         segment: position..end,
         built: built_start..built_end,
     })
@@ -487,7 +493,21 @@ fn part<C: Chain>(
         return Err(VerifyError::NonCanonicalBump(verify.position));
     }
 
-    let values = Values { recipe: &recipe, chain, outputs: verify.outputs };
+    let intents = match witness_messages(verify, chain)? {
+        Witnessed::Missing(addresses) => return Ok(Part::Missing(addresses)),
+        Witnessed::Rendered(messages) => messages,
+    };
+    let stated_intent = match stated_message(&recipe, chain)? {
+        StatedMessage::Missing(addresses) => return Ok(Part::Missing(addresses)),
+        StatedMessage::Rendered(message) => message,
+    };
+    let values = Values {
+        recipe: &recipe,
+        chain,
+        outputs: verify.outputs,
+        intents: &intents,
+        stated_intent: stated_intent.as_deref(),
+    };
     let missing: Vec<Address> = values
         .message_accounts()
         .map_err(PlanError::from)?
@@ -518,6 +538,91 @@ fn part<C: Chain>(
         cluster: *recipe.implementation().cluster(),
         shielded,
     })))
+}
+
+/// The accounts that the witnesses' messages still need, or the messages in order.
+enum Witnessed {
+    Missing(Vec<Address>),
+    Rendered(Vec<String>),
+}
+
+/// Each witness's message. `verify_intent` checks each witness against its intent output, so the
+/// verifier only renders it, from the witness's documents and accounts.
+fn witness_messages<C: Chain>(verify: &DecodedVerify<'_>, chain: &C) -> Result<Witnessed, VerifyError> {
+    let bad = || VerifyError::BadVerifyIntent(verify.position);
+    let nested = decode_witnesses(verify.nested).ok_or_else(bad)?;
+    let witnesses = nested.witnesses;
+    let total: usize = witnesses.iter().map(|witness| witness.accounts_len).sum();
+    let stated_len = if nested.stated { STATED_ACCOUNTS } else { 0 };
+    let accounts = &verify.instruction.accounts;
+    let end = accounts.len().checked_sub(stated_len).ok_or_else(bad)?;
+    let mut rest = accounts.get(end.checked_sub(total).ok_or_else(bad)?..end).ok_or_else(bad)?;
+    let mut missing = Vec::new();
+    let mut messages = Vec::new();
+
+    for witness in &witnesses {
+        let (own, tail) = rest.split_at_checked(witness.accounts_len).ok_or_else(bad)?;
+        rest = tail;
+
+        match witness_message(witness, own, chain, verify.position)? {
+            Witnessed::Missing(addresses) => missing.extend(addresses),
+            Witnessed::Rendered(rendered) => messages.extend(rendered),
+        }
+    }
+
+    Ok(if missing.is_empty() { Witnessed::Rendered(messages) } else { Witnessed::Missing(missing) })
+}
+
+/// The two indexes and the two versions come before a witness's other accounts.
+const WITNESS_INTERFACE_VERSION: usize = 2;
+const WITNESS_IMPLEMENTATION_VERSION: usize = 3;
+const WITNESS_FIXED_ACCOUNTS: usize = 4;
+
+fn witness_message<C: Chain>(
+    witness: &DecodedWitness<'_>,
+    accounts: &[crate::AccountMeta],
+    chain: &C,
+    position: usize,
+) -> Result<Witnessed, VerifyError> {
+    let address =
+        |index: usize| accounts.get(index).map(|meta| meta.address).ok_or(VerifyError::BadVerifyIntent(position));
+    let intent = Intent::parse(witness.intent).map_err(|_| VerifyError::BadVerifyIntent(position))?;
+    let interface_version = address(WITNESS_INTERFACE_VERSION)?;
+    let implementation_version = address(WITNESS_IMPLEMENTATION_VERSION)?;
+    let rent_payer = address(WITNESS_FIXED_ACCOUNTS.saturating_add(witness.rent_payer))?;
+
+    let (Some(interface), Some(implementation)) =
+        (chain.account(&interface_version), chain.account(&implementation_version))
+    else {
+        return Ok(Witnessed::Missing(vec![interface_version, implementation_version]));
+    };
+
+    let interface = document(&interface_version, &interface, DocumentKind::Interface, intent.interface())?;
+    let implementation =
+        document(&implementation_version, &implementation, DocumentKind::Implementation, intent.implementation())?;
+    let payers = Payers { fee: &rent_payer, rent: &rent_payer };
+    let mut recipe = Recipe::parse(interface, implementation, witness.intent, payers).map_err(PlanError::from)?;
+
+    if let Resolution::Missing(missing) = recipe.resolve(chain).map_err(PlanError::from)? {
+        return Ok(Witnessed::Missing(missing.addresses().copied().collect()));
+    }
+
+    let values = Values { recipe: &recipe, chain, outputs: witness.outputs, intents: &[], stated_intent: None };
+    let missing: Vec<Address> = values
+        .message_accounts()
+        .map_err(PlanError::from)?
+        .into_iter()
+        .filter(|address| chain.account(address).is_none())
+        .collect();
+
+    if !missing.is_empty() {
+        return Ok(Witnessed::Missing(missing));
+    }
+
+    let template = recipe.implementation().message().map_err(PlanError::from)?;
+    let message = values.render(template, Column::Message).map_err(PlanError::from)?;
+
+    Ok(Witnessed::Rendered(vec![message]))
 }
 
 /// The document in a version account that the registry owns at the address of `id`.

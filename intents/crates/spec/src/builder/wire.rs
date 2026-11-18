@@ -66,7 +66,8 @@ pub struct AccountMetaV1 {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct HashedReadyV1 {
     pub kind: u8,
-    /// The SHA-256 of the instruction section, with the rent placeholder in place.
+    /// The SHA-256 of the instruction section, with the rent payer that the caller passes in place of
+    /// the placeholder.
     pub instructions_hash: [u8; 32],
     /// The number of instructions in the section. `verify_intent` takes the span's length from it.
     pub num_instructions: u8,

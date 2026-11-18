@@ -14,11 +14,13 @@
 //! that its endpoint stated, and [`remote_recipe`] checks what holds for any instructions.
 //!
 //! The outputs and the counts of the layout are what a signer reads to render the message and to
-//! find the segment, so `verify_intent` refuses any that differ from what it derives.
+//! find the segment, so `verify_intent` refuses any that differ from what it derives. An intent
+//! output also needs its witness ([`nested`]), whose accounts end the accounts.
 
 mod assertions;
 mod chain;
 mod check;
+mod nested;
 mod position;
 mod program_recipe;
 mod registry;
@@ -70,6 +72,8 @@ pub struct VerifyArgs<'a> {
     /// implementation version is the last account, and `verify_intent` checks that the segment is
     /// that step of that flow.
     pub flow: &'a [u8],
+    /// The witness of each intent output ([`nested`]).
+    pub nested: &'a [u8],
 }
 
 /// The rent cap, the counts of the accounts and the instructions of the segment, and the expiry.
@@ -89,6 +93,8 @@ pub struct SegmentLayout {
 }
 
 pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: VerifyArgs<'_>) -> Result<()> {
+    let witnesses = nested::Witnesses::split(passed, args.nested)?;
+    let passed = witnesses.own;
     let sysvar = &accounts.instructions;
     position::check_top_level(sysvar)?;
 
@@ -129,7 +135,7 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
     let snapshots = position::span(sysvar, first, usize::from(layout.snapshots))?;
     let ends = SegmentEnds { options, recipe: &recipe, guarded, layout, snapshots };
 
-    match recipe.implementation().recipe().map_err(|error| refused(error.into()))? {
+    let verified = match recipe.implementation().recipe().map_err(|error| refused(error.into()))? {
         RecipeKind::Static => {
             require!(args.builder_roles.is_empty(), RegistryError::WrongBuilderRoles);
 
@@ -142,7 +148,7 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
             static_recipe::check_roles(&compared, sysvar, &Segment { built, whole: first..end })
         }
         RecipeKind::Program => {
-            let hashed = program_recipe::call(&recipe, &chain)?;
+            let hashed = program_recipe::call(&recipe, &chain, accounts.rent_payer.account(), witnesses.stated_build)?;
             require!(hashed.outputs == args.outputs, RegistryError::WrongOutputs);
 
             let built = ends.built(sysvar, hashed.num_instructions)?;
@@ -170,7 +176,11 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
             program_recipe::check_roles(sysvar, &Segment { built, whole: first..end }, &roles)
         }
         RecipeKind::RemoteTransaction | RecipeKind::Flow => Err(RegistryError::WrongRecipeKind.into()),
-    }
+    };
+    verified?;
+    witnesses.check_stated(&recipe)?;
+
+    witnesses.check(&recipe, args.outputs).map(drop)
 }
 
 /// What the end of a segment depends on besides its built instructions.

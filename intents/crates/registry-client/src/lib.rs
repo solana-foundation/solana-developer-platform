@@ -23,11 +23,7 @@ pub use state::{
     ORGANIZATION_DISCRIMINATOR, VERSION_DOCUMENT_OFFSET,
 };
 
-/// `9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp`.
-pub const REGISTRY_PROGRAM: Address = Address([
-    131, 217, 165, 14, 242, 154, 37, 232, 205, 185, 77, 119, 196, 52, 155, 177, 116, 173, 206, 209, 58, 232, 41, 103,
-    187, 187, 37, 64, 150, 138, 246, 201,
-]);
+pub use sdp_intents_spec::REGISTRY_PROGRAM;
 
 /// An instruction of the registry program.
 #[derive(Clone, Debug, PartialEq, Eq)]

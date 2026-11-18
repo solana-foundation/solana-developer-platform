@@ -2,8 +2,9 @@ use pinocchio::address::Address;
 use sdp_intents_spec::builder::PAYER_RENT_PLACEHOLDER;
 use sdp_intents_spec::AccountRole;
 
-/// The rent payer in a built instruction. The service and `verify_intent` put the intent's rent payer
-/// in its place.
+/// The rent payer in a built instruction. In staged mode the result holds it, and the service puts
+/// the intent's rent payer in its place. In hashed mode the library writes the rent payer that the
+/// caller passes.
 pub const RENT_PAYER: Address = Address::new_from_array(PAYER_RENT_PLACEHOLDER.0);
 
 /// An account of a built instruction.

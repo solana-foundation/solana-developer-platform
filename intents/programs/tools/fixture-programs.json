@@ -33,5 +33,10 @@
     "program": "L2TExMFKdjpN9kozasaurPirfHy9P8sbXoAN1qA3S95",
     "file": "../crates/program-testing/fixtures/lighthouse.so",
     "sha256": "a89179ae024ac36aa5fc308251caa84cd0a3390ae66d8523514004a86d5148bb"
+  },
+  {
+    "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+    "file": "../crates/program-testing/fixtures/squads_v4.so",
+    "sha256": "ae9587376b1d5febf83f558b87ed876cdd4bdcc9ad877f257992287fb09d0b11"
   }
 ]

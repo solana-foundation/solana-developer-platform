@@ -23,13 +23,13 @@ impl Counts {
 
         let exists = match value.source {
             ValueSource::None => index == 0,
-            ValueSource::Input => below(self.inputs),
+            ValueSource::Input | ValueSource::IntentInterface | ValueSource::IntentImplementation => below(self.inputs),
             ValueSource::Output => below(self.outputs),
             ValueSource::Payer => index <= 1,
             ValueSource::Account => index < self.accounts,
             ValueSource::Address => index < self.addresses,
             ValueSource::Literal => index < self.literals,
-            ValueSource::Bumps => self.bumps && index == 0,
+            ValueSource::Bumps | ValueSource::StatedBuild => self.bumps && index == 0,
             ValueSource::StepOutput | ValueSource::StepFact => false,
         };
 

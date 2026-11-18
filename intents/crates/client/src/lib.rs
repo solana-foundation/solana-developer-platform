@@ -16,8 +16,6 @@
 //! # }
 //! ```
 
-pub mod bunker;
-pub mod check_call;
 pub mod json;
 pub mod remote;
 pub mod rpc;
@@ -37,6 +35,7 @@ use sdp_intents_planner::{
 };
 use sdp_intents_spec::Address;
 
+pub use sdp_intents_check_call::{bunker, check_call};
 pub use sdp_intents_message as message;
 pub use sdp_intents_message::{MessageError, MessageVersion, WireMessage};
 pub use send::{sign, sign_message};
@@ -302,6 +301,7 @@ mod tests {
                     interface: &intent.interface.bytes,
                     implementation: &intent.implementation.bytes,
                     intent: &intent.bytes,
+                    witnesses: &[],
                 })
                 .collect(),
             payers: Payers { fee: &plan.payers.fee, rent: &plan.payers.rent },

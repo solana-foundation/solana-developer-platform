@@ -4,7 +4,7 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::reader::{list, Node, Sink};
 use crate::suggest::closest;
 
-const NAMES: [(&str, BaseType); 15] = [
+const NAMES: [(&str, BaseType); 16] = [
     ("u8", BaseType::U8),
     ("u16", BaseType::U16),
     ("u32", BaseType::U32),
@@ -20,6 +20,7 @@ const NAMES: [(&str, BaseType); 15] = [
     ("mint", BaseType::Mint),
     ("string", BaseType::String),
     ("bytes", BaseType::Bytes),
+    ("intent", BaseType::Intent),
 ];
 
 /// Reads `"u64"` or `{ "array": "u64" }`.
@@ -35,7 +36,10 @@ pub fn read_value_type(node: &Node<'_>, sink: &mut Sink) -> Option<ValueType> {
     element.and_then(|element| read_base(&element, sink)).map(|base| ValueType { base, array: true })
 }
 
+/// JSON calls a stated intent input and an intent output both `intent`.
 pub fn name(base: BaseType) -> &'static str {
+    let base = if base == BaseType::StatedIntent { BaseType::Intent } else { base };
+
     NAMES.iter().find(|(_, known)| *known == base).map_or("unknown", |(name, _)| name)
 }
 

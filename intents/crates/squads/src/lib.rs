@@ -1,5 +1,6 @@
-//! The Squads v4 instructions that `apply --squads` uses: a vault transaction that holds the
-//! registry instructions, a proposal for it, and, on a local multisig, the vote and the execution.
+//! The Squads v4 instructions that SDP sends: a multisig, a vault transaction and its proposal, a
+//! vote, and an execution. `apply --squads` publishes definitions through them, and the tests of
+//! `solana.org/squads-v4-approve` set up a multisig with them.
 //! Squads is an Anchor program, so each instruction is the first 8 bytes of the SHA-256 of
 //! `global:<instruction>`, then the arguments in borsh.
 //!
@@ -19,7 +20,13 @@ pub const SQUADS_PROGRAM: Address = Address([
 ]);
 const SYSTEM_PROGRAM: Address = Address([0; 32]);
 /// A member who can initiate, vote, and execute.
-const ALL_PERMISSIONS: u8 = 0b111;
+pub const ALL_PERMISSIONS: u8 = 0b111;
+/// A member who can only vote.
+pub const VOTE: u8 = 0b010;
+/// A member who can only execute.
+pub const EXECUTE: u8 = 0b100;
+/// A member who can only propose.
+pub const INITIATE: u8 = 0b001;
 /// The multisig account holds its last transaction index after the discriminator, the create key,
 /// the config authority, the threshold, and the time lock.
 const TRANSACTION_INDEX_OFFSET: usize = 8 + 32 + 32 + 2 + 4;
@@ -38,11 +45,11 @@ pub fn program_config_address() -> Result<Address, String> {
     find(&[b"multisig", b"program_config"])
 }
 
-fn transaction_address(multisig: &Address, index: u64) -> Result<Address, String> {
+pub fn transaction_address(multisig: &Address, index: u64) -> Result<Address, String> {
     find(&[b"multisig", &multisig.0, b"transaction", &index.to_le_bytes()])
 }
 
-fn proposal_address(multisig: &Address, index: u64) -> Result<Address, String> {
+pub fn proposal_address(multisig: &Address, index: u64) -> Result<Address, String> {
     find(&[b"multisig", &multisig.0, b"transaction", &index.to_le_bytes(), b"proposal"])
 }
 
@@ -59,30 +66,47 @@ pub fn treasury(program_config_data: &[u8]) -> Result<Address, String> {
     bytes.map(|bytes| Address(*bytes)).ok_or_else(|| "the account is not the Squads program config".into())
 }
 
-/// A multisig whose only member is `member`, with a threshold of 1 and no time lock, for a local
-/// run. `create_key` signs, and seeds the multisig's address.
-pub fn create_multisig(member: &Address, create_key: &Address, treasury: &Address) -> Result<Instruction, String> {
-    let args = [
-        &[0][..],
-        &1u16.to_le_bytes(),
-        &1u32.to_le_bytes(),
-        &member.0,
-        &[ALL_PERMISSIONS],
-        &0u32.to_le_bytes(),
-        &[0],
-        &[0],
-    ]
-    .concat();
+/// A member's key and permissions.
+pub struct Member {
+    pub key: Address,
+    pub permissions: u8,
+}
+
+/// A multisig of `members` with no config authority and no time lock. `create_key` signs, and seeds
+/// the multisig's address. The first member pays its rent.
+pub fn create_multisig(
+    members: &[Member],
+    threshold: u16,
+    create_key: &Address,
+    treasury: &Address,
+) -> Result<Instruction, String> {
+    let creator = members.first().ok_or("a multisig needs a member")?.key;
+    let count = u32::try_from(members.len()).map_err(|_| "too many members".to_owned())?;
+    let entries: Vec<u8> =
+        members.iter().flat_map(|member| [&member.key.0[..], &[member.permissions]].concat()).collect();
+    let args =
+        [&[0][..], &threshold.to_le_bytes(), &count.to_le_bytes(), &entries, &0u32.to_le_bytes(), &[0], &[0]].concat();
     let accounts = vec![
         readonly(&program_config_address()?),
         writable(treasury),
         writable(&multisig_address(create_key)?),
         meta(create_key, AccountRole::ReadonlySigner),
-        meta(member, AccountRole::WritableSigner),
+        meta(&creator, AccountRole::WritableSigner),
         readonly(&SYSTEM_PROGRAM),
     ];
 
     Ok(instruction("multisig_create_v2", &args, accounts))
+}
+
+/// A vote for the proposal of the multisig's transaction at `index`.
+pub fn approve(multisig: &Address, index: u64, member: &Address) -> Result<Instruction, String> {
+    let accounts = vec![
+        readonly(multisig),
+        meta(member, AccountRole::WritableSigner),
+        writable(&proposal_address(multisig, index)?),
+    ];
+
+    Ok(instruction("proposal_approve", &[0], accounts))
 }
 
 /// A vault transaction that runs `instructions` with the vault as their signer.
@@ -128,11 +152,7 @@ impl VaultTransaction<'_> {
     /// threshold alone.
     pub fn approve_and_execute(&self) -> Result<Vec<Instruction>, String> {
         let proposal = proposal_address(self.multisig, self.index)?;
-        let approve = instruction(
-            "proposal_approve",
-            &[0],
-            vec![readonly(self.multisig), meta(self.proposer, AccountRole::WritableSigner), writable(&proposal)],
-        );
+        let approve = approve(self.multisig, self.index, self.proposer)?;
         let message = Message::compile(self.instructions, &vault_address(self.multisig)?)?;
         let fixed = [
             readonly(self.multisig),

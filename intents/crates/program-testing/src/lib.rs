@@ -29,7 +29,7 @@ use sdp_intents_compiler::Catalog;
 use sdp_intents_planner::{
     verify_transaction, Account, AccountMap, FlowStep, Instruction, IntentDocuments, Payers, Plan, PlanError,
     PlanRequest, Planner, RemoteAnswer, ReturnData, Simulation, SimulationResult, Step, Transaction,
-    VerifiedTransaction, VerifyError, VerifyStep,
+    VerifiedTransaction, VerifyError, VerifyStep, Witness,
 };
 use sdp_intents_spec::Address;
 
@@ -45,6 +45,18 @@ pub mod definitions {
         include_str!("../../../definitions/solana.org/implementations/spl-token-transfer/1.0.0.json");
     pub const TOKEN_2022_TRANSFER: &str =
         include_str!("../../../definitions/solana.org/implementations/token-2022-transfer/1.0.0.json");
+    pub const MULTISIG_APPROVE: &str =
+        include_str!("../../../definitions/solana.org/interfaces/multisig.approve/1.0.0.json");
+    pub const SQUADS_V4_APPROVE: &str =
+        include_str!("../../../definitions/solana.org/implementations/squads-v4-approve/1.0.0.json");
+    pub const MULTISIG_PROPOSE: &str =
+        include_str!("../../../definitions/solana.org/interfaces/multisig.propose/1.0.0.json");
+    pub const SQUADS_V4_PROPOSE: &str =
+        include_str!("../../../definitions/solana.org/implementations/squads-v4-propose/1.0.0.json");
+    pub const MULTISIG_EXECUTE: &str =
+        include_str!("../../../definitions/solana.org/interfaces/multisig.execute/1.0.0.json");
+    pub const SQUADS_V4_EXECUTE: &str =
+        include_str!("../../../definitions/solana.org/implementations/squads-v4-execute/1.0.0.json");
 }
 
 /// A mainnet program that a test runs, from `<crate_dir>/fixtures/<file>`. The binaries stay out of
@@ -123,8 +135,28 @@ impl Documents {
     }
 
     pub fn as_intent(&self) -> IntentDocuments<'_> {
-        IntentDocuments { interface: &self.interface, implementation: &self.implementation, intent: &self.intent }
+        IntentDocuments {
+            interface: &self.interface,
+            implementation: &self.implementation,
+            intent: &self.intent,
+            witnesses: &[],
+        }
     }
+}
+
+impl Documents {
+    /// This intent as the witness of another intent's output, with `rent_payer` paying its rent.
+    pub fn as_witness(&self, rent_payer: Address) -> Witness<'_> {
+        Witness { interface: &self.interface, implementation: &self.implementation, intent: &self.intent, rent_payer }
+    }
+}
+
+/// [`prepare`] for an intent whose interface has intent outputs, with the witness of each.
+pub fn prepare_witnessed(svm: &LiteSVM, documents: &Documents, witnesses: &[Witness<'_>]) -> Result<Plan, PlanError> {
+    let request =
+        PlanRequest { intents: vec![IntentDocuments { witnesses, ..documents.as_intent() }], ..documents.request() };
+
+    prepare_request(svm, &request, Vec::new())
 }
 
 /// The instructions that the implementation built for the plan's first intent, without `verify_intent` and
@@ -293,6 +325,30 @@ pub fn send(svm: &mut LiteSVM, plan: &Plan, signers: &[&Keypair]) -> Result<Tran
         &instructions(&plan.transaction),
         Some(&solana_address(&plan.transaction.fee_payer)),
         &blockhash,
+    );
+    let transaction = VersionedTransaction::try_new(VersionedMessage::Legacy(message), signers)
+        .map_err(|error| SendError::Sign(error.to_string()))?;
+
+    svm.send_transaction(transaction).map_err(|failed| SendError::Failed(Box::new(failed)))
+}
+
+/// Sends `instructions` in one transaction that `fee_payer` pays, signed by `signers`.
+pub fn send_instructions(
+    svm: &mut LiteSVM,
+    fee_payer: &Address,
+    instructions: &[Instruction],
+    signers: &[&Keypair],
+) -> Result<TransactionMetadata, SendError> {
+    let transaction = sdp_intents_planner::Transaction {
+        fee_payer: *fee_payer,
+        instructions: instructions.to_vec(),
+        budget: sdp_intents_planner::Budget::MAXIMUM,
+        priority_fee_lamports: 0,
+    };
+    let message = Message::new_with_blockhash(
+        &self::instructions(&transaction),
+        Some(&solana_address(fee_payer)),
+        &svm.latest_blockhash(),
     );
     let transaction = VersionedTransaction::try_new(VersionedMessage::Legacy(message), signers)
         .map_err(|error| SendError::Sign(error.to_string()))?;

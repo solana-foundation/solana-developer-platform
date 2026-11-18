@@ -56,14 +56,30 @@ pub enum PlanError {
     ShieldedNotAlone,
     /// A flow recipe plans through its steps (`DESIGN.md`, 4.19), never as one intent.
     FlowRecipe,
+    /// An intent output needs the intent that the recipe's accounts hold, as a witness.
+    NoWitness,
+    /// The witness of an intent output builds other instructions than the accounts hold.
+    WitnessDiffers,
+    /// A witness's recipe is not static or program, or its builder names a signer, so `verify_intent`
+    /// cannot check it or a multisig cannot sign it.
+    WitnessRecipe,
+    /// A witness holds an intent output of its own.
+    NestedIntent,
+    /// A stated intent's recipe is not static or program, or its builder names a signer, so a
+    /// multisig's builder cannot build it.
+    StatedRecipe,
+    /// The account at a stated intent's version address is not the registry's.
+    NotAVersion(sdp_intents_spec::Address),
+    /// The request holds another count of witnesses than the interface has intent outputs.
+    WitnessCount {
+        outputs: usize,
+        witnesses: usize,
+    },
     /// The provider's transaction breaks a rule of `DESIGN.md`, 4.16, which the text names.
     RemoteTransaction(&'static str),
     /// A provider signed for an account that the implementation does not list and the transaction does not
     /// create.
     ProviderSigner(sdp_intents_spec::Address),
-    /// A builder names the rent payer's address itself, such as an owner who pays the rent.
-    /// `verify_intent` cannot tell that account from the rent placeholder yet.
-    RentPayerInRecipe,
     /// `next` ran while a simulation has no answer, or `simulated` ran with no simulation asked.
     OutOfOrder,
     /// The intent asks for a check that prepare cannot build yet, by its option name.
@@ -138,6 +154,8 @@ impl From<RenderError> for PlanError {
             RenderError::Unresolved => Self::Unresolved,
             RenderError::NotAMint(address) => Self::NotAMint(address),
             RenderError::FlowRecipe => Self::FlowRecipe,
+            RenderError::NoWitness => Self::NoWitness,
+            RenderError::Engine(error) => Self::Engine(error),
         }
     }
 }
@@ -180,9 +198,21 @@ impl fmt::Display for PlanError {
                 f.write_str("the recipe's circuit is not a published circuit of its protocol in the registry")
             }
             Self::FlowRecipe => f.write_str("a flow recipe plans one step at a time, through `POST /v1/intents`"),
-            Self::RentPayerInRecipe => f.write_str(
-                "the builder names the rent payer as one of its own accounts, which verify_intent cannot check yet. Pay the rent from another wallet.",
-            ),
+            Self::NoWitness => f.write_str("an intent output needs the intent that the accounts hold, as a witness"),
+            Self::WitnessRecipe => f.write_str("a witness needs a static or program recipe whose builder names no signer"),
+            Self::NestedIntent => f.write_str("a witness holds an intent output of its own"),
+            Self::StatedRecipe => {
+                f.write_str("a stated intent needs a static or program recipe whose builder names no signer")
+            }
+            Self::NotAVersion(address) => {
+                write!(f, "{} is not a version account of the registry", bs58::encode(address.0).into_string())
+            }
+            Self::WitnessCount { outputs, witnesses } => {
+                write!(f, "the interface has {outputs} intent outputs, and the request holds {witnesses} witnesses")
+            }
+            Self::WitnessDiffers => {
+                f.write_str("the witness builds other instructions than the accounts hold, so it is not their intent")
+            }
             Self::OutOfOrder => f.write_str("the planner steps ran out of order"),
             Self::Unavailable(option) => write!(
                 f,

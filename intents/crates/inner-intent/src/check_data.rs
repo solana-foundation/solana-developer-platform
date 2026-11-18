@@ -16,7 +16,8 @@ pub struct CheckData<'a> {
 
 impl<'a> CheckData<'a> {
     /// The intent, the outputs, the bumps, and the builder's bumps, each a `Vec<u8>`, then the
-    /// layout, `chain_len`, and the instructions.
+    /// layout, `chain_len`, the instructions, and the witnesses of the intent outputs, which only
+    /// the registry reads.
     pub fn read(check: &'a [u8]) -> Result<Self, InnerError> {
         let mut reader = Reader { bytes: check, at: 8 };
 
@@ -30,6 +31,7 @@ impl<'a> CheckData<'a> {
         let expires_at = u64::from_le_bytes(*reader.take(8)?.first_chunk::<8>().ok_or(InnerError::BadData)?);
         let [chain_len] = *reader.take(1)?.first_chunk::<1>().ok_or(InnerError::BadData)?;
         let instructions = reader.vec()?;
+        reader.vec()?;
 
         if reader.at != check.len() {
             return Err(InnerError::BadData);

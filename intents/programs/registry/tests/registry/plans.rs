@@ -14,6 +14,7 @@ use crate::token::{associated_token_account, set_mint, set_token_account, token_
 const NO_RENT: u64 = 0;
 
 const TEST_BUILDER_TRANSFER: &str = include_str!("../../../test-builder/fixtures/test-builder-transfer.json");
+const TEST_BUILDER_PAID_TRANSFER: &str = include_str!("../../../test-builder/fixtures/test-builder-paid-transfer.json");
 
 struct Wallets {
     fee_payer: Keypair,
@@ -112,6 +113,26 @@ fn verifies_a_builder_that_the_planner_planned() {
     assert_eq!(verify_at(&plan, 0).unwrap(), &by_hand);
 
     send_plan(&mut svm, &plan, &[&wallets.fee_payer, &wallets.from]).unwrap();
+
+    assert_eq!(svm.get_account(&wallets.to.pubkey()).map(|account| account.lamports), Some(2 * SOL));
+}
+
+/// The builder hashes the rent payer's address in place of the placeholder, both when another
+/// wallet pays the rent and when the sender does, so its address also stands as an input.
+#[test]
+fn verifies_a_builder_that_names_the_rent_payer() {
+    let mut svm = svm().unwrap();
+    let published = publish_transfer(&mut svm, TEST_BUILDER_PAID_TRANSFER, true).unwrap();
+    let wallets = wallets(&mut svm).unwrap();
+    let intent = intent("test-builder-paid-transfer", &wallets, SOL);
+
+    let other_payer = published.compile(&intent, &wallets.fee_payer.pubkey()).unwrap();
+    let plan = prepare(&svm, &other_payer).unwrap();
+    send_plan(&mut svm, &plan, &[&wallets.fee_payer, &wallets.from]).unwrap();
+
+    let sender_pays = published.compile(&intent, &wallets.from.pubkey()).unwrap();
+    let plan = prepare(&svm, &sender_pays).unwrap();
+    send_plan(&mut svm, &plan, &[&wallets.from]).unwrap();
 
     assert_eq!(svm.get_account(&wallets.to.pubkey()).map(|account| account.lamports), Some(2 * SOL));
 }

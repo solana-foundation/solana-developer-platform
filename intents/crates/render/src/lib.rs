@@ -21,4 +21,4 @@ pub use intent::{
 };
 pub use template::{base58, with_decimals, Column};
 pub use time::utc_time;
-pub use values::{Reader, Table, Typed, Value, Values};
+pub use values::{intent_outputs, stated_intent_message, Reader, Table, Typed, Value, Values};

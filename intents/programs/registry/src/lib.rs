@@ -163,9 +163,10 @@ pub mod registry {
         builder_bumps: &[u8],
         layout: SegmentLayout,
         flow: &[u8],
+        nested: &[u8],
     ) -> Result<()> {
         let passed = ctx.remaining_accounts();
-        let args = verify::VerifyArgs { intent, builder_roles, outputs, bumps, builder_bumps, layout, flow };
+        let args = verify::VerifyArgs { intent, builder_roles, outputs, bumps, builder_bumps, layout, flow, nested };
 
         verify::verify_intent(&ctx.accounts, &passed, args)
     }
@@ -182,9 +183,10 @@ pub mod registry {
         layout: SegmentLayout,
         chain_len: u8,
         instructions: &[u8],
+        nested: &[u8],
     ) -> Result<()> {
         let passed = ctx.remaining_accounts();
-        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions };
+        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions, nested };
 
         verify::check_intent(&ctx.accounts, &passed, args)
     }
@@ -202,9 +204,10 @@ pub mod registry {
         layout: SegmentLayout,
         chain_len: u8,
         instructions: &[u8],
+        nested: &[u8],
     ) -> Result<()> {
         let passed = ctx.remaining_accounts();
-        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions };
+        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions, nested };
 
         verify::check_intent_message(&ctx.accounts, &passed, args)
     }
@@ -222,10 +225,11 @@ pub mod registry {
         layout: SegmentLayout,
         chain_len: u8,
         instructions: &[u8],
+        nested: &[u8],
         before: &[u8],
     ) -> Result<()> {
         let passed = ctx.remaining_accounts();
-        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions };
+        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions, nested };
 
         verify::check_intent_after(&ctx.accounts, &passed, args, before)
     }

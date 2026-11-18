@@ -24,7 +24,6 @@ use sdp_intents_engine::Condition;
 use sdp_intents_engine::{Payers, Recipe};
 use sdp_intents_lighthouse::{guarded_addresses, Guard, GuardedAccount, Memory, Meta};
 use sdp_intents_render::{printable, RenderError, Values};
-use sdp_intents_spec::builder::PAYER_RENT_PLACEHOLDER;
 use sdp_intents_spec::builder::{AccountMetaV1, IndexedInstruction, IndexedInstructions, InstructionHeaderV1};
 use sdp_intents_spec::wire::{DocumentKind, PodU16};
 use sdp_intents_spec::{Address as SpecAddress, RecipeKind};
@@ -33,6 +32,7 @@ use crate::error::RegistryError;
 use crate::state::organization::OrganizationV1;
 use crate::state::{owned_data, spec_address, version};
 use crate::verify::chain::PassedAccounts;
+use crate::verify::nested::Witnesses;
 use crate::verify::{check_options, program_recipe, refused, registry, resolve, static_recipe, SegmentLayout};
 
 #[derive(Accounts)]
@@ -53,6 +53,8 @@ pub struct CheckArgs<'a> {
     pub layout: SegmentLayout,
     pub chain_len: u8,
     pub instructions: &'a [u8],
+    /// The witness of each intent output (`nested.rs`), whose accounts end the accounts.
+    pub nested: &'a [u8],
 }
 
 /// The accounts and the built instructions of a check.
@@ -67,8 +69,12 @@ pub fn check_intent(accounts: &CheckIntent, passed: &[AccountView], args: CheckA
     let implementation_data = version::load(accounts.implementation_version.account(), DocumentKind::Implementation)?;
     let documents = [version::document(&interface_data)?, version::document(&implementation_data)?];
     let (fee_payer, rent_payer) = payers(accounts);
+    let witnesses = Witnesses::split(passed, args.nested)?;
+    let payers = Payers { fee: &fee_payer, rent: &rent_payer };
+    let recipe = checked(witnesses.own, witnesses.stated_build, &args, documents, payers, accounts)?;
+    witnesses.check_stated(&recipe)?;
 
-    checked(passed, &args, documents, Payers { fee: &fee_payer, rent: &rent_payer }, accounts).map(drop)
+    witnesses.check(&recipe, args.outputs).map(drop)
 }
 
 /// `check_intent`, then the intent's part of the message that a signer reads,
@@ -80,11 +86,22 @@ pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args
     let implementation_data = version::load(accounts.implementation_version.account(), DocumentKind::Implementation)?;
     let documents = [version::document(&interface_data)?, version::document(&implementation_data)?];
     let (fee_payer, rent_payer) = payers(accounts);
-    let recipe = checked(passed, &args, documents, Payers { fee: &fee_payer, rent: &rent_payer }, accounts)?;
+    let witnesses = Witnesses::split(passed, args.nested)?;
+    let own = witnesses.own;
+    let payers = Payers { fee: &fee_payer, rent: &rent_payer };
+    let recipe = checked(own, witnesses.stated_build, &args, documents, payers, accounts)?;
+    let intents = witnesses.check(&recipe, args.outputs)?;
+    let stated_intent = witnesses.check_stated(&recipe)?;
 
-    let chain = PassedAccounts::borrow(passed)?;
-    let organization = organization_name(passed, &recipe.implementation().id().publisher)?;
-    let values = Values { recipe: &recipe, chain: &chain, outputs: args.outputs };
+    let chain = PassedAccounts::borrow(own)?;
+    let organization = organization_name(own, &recipe.implementation().id().publisher)?;
+    let values = Values {
+        recipe: &recipe,
+        chain: &chain,
+        outputs: args.outputs,
+        intents: &intents,
+        stated_intent: stated_intent.as_deref(),
+    };
     let part = values.message(&organization).map_err(not_rendered)?;
     set_return_data(part.text().as_bytes());
 
@@ -94,6 +111,7 @@ pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args
 /// The checks of `check_intent`, and the recipe that they resolved.
 fn checked<'d>(
     passed: &[AccountView],
+    stated_build: &[u8],
     args: &CheckArgs<'d>,
     [interface, implementation]: [&'d [u8]; 2],
     payers: Payers<'d>,
@@ -120,11 +138,11 @@ fn checked<'d>(
             Vec::new()
         }
         RecipeKind::Program => {
-            let hashed = program_recipe::call(&recipe, &chain)?;
+            let hashed = program_recipe::call(&recipe, &chain, accounts.rent_payer.account(), stated_build)?;
             require!(hashed.outputs == args.outputs, RegistryError::WrongOutputs);
             require!(parts.built.len() == hashed.num_instructions, RegistryError::WrongSegmentLayout);
 
-            let section = section(&parts.built, passed, payers.rent)?;
+            let section = section(&parts.built, passed)?;
             require!(anchor_lang::sha256(&section) == hashed.instructions_hash, RegistryError::WrongInstructionsHash);
             require!(
                 hashed.signers.iter().all(|signer| signs(&parts.built, passed, signer)),
@@ -147,7 +165,7 @@ fn checked<'d>(
 
 /// Each instruction that the engine builds for a static recipe must equal the passed one: the
 /// program, each account with its role, and the data, byte for byte.
-fn compare_static(
+pub(super) fn compare_static(
     recipe: &Recipe<'_>,
     chain: &PassedAccounts<'_>,
     built: &[IndexedInstruction<'_>],
@@ -219,7 +237,7 @@ fn organization_name(passed: &[AccountView], publisher: &SpecAddress) -> Result<
 /// The discriminator, the authority, and the name's hash come before the name's length.
 const ORGANIZATION_NAME_LEN_OFFSET: usize = 8 + 32 + 32;
 
-fn not_rendered(error: RenderError) -> anchor_lang::Error {
+pub(super) fn not_rendered(error: RenderError) -> anchor_lang::Error {
     msg!("check_intent_message: {}", error);
 
     RegistryError::BadMessage.into()
@@ -355,9 +373,8 @@ fn address(passed: &[AccountView], index: u8) -> Result<SpecAddress> {
         .ok_or(RegistryError::WrongInstruction.into())
 }
 
-/// The instructions in the layout of the builder's instruction section, with the rent payer as the
-/// placeholder, as the builder writes it.
-fn section(built: &[IndexedInstruction<'_>], passed: &[AccountView], rent_payer: &SpecAddress) -> Result<Vec<u8>> {
+/// The instructions in the layout of the builder's instruction section.
+pub(super) fn section(built: &[IndexedInstruction<'_>], passed: &[AccountView]) -> Result<Vec<u8>> {
     let mut bytes = Vec::new();
 
     for instruction in built {
@@ -370,8 +387,7 @@ fn section(built: &[IndexedInstruction<'_>], passed: &[AccountView], rent_payer:
 
         for meta in instruction.accounts {
             let account = address(passed, meta.account)?;
-            let placed = if account == *rent_payer { PAYER_RENT_PLACEHOLDER } else { account };
-            bytes.extend_from_slice(bytemuck::bytes_of(&AccountMetaV1 { address: placed, role: meta.role }));
+            bytes.extend_from_slice(bytemuck::bytes_of(&AccountMetaV1 { address: account, role: meta.role }));
         }
 
         bytes.extend_from_slice(instruction.data);

@@ -54,7 +54,8 @@ fn blank_inputs(intent: &mut [u8], interface: &Interface<'_>, hidden: u64) -> Re
         let absent = input.optional() && *value == [0];
 
         let value_type = input.value_type()?;
-        let variable = value_type.array || matches!(value_type.base, BaseType::String | BaseType::Bytes);
+        let variable =
+            value_type.array || matches!(value_type.base, BaseType::String | BaseType::Bytes | BaseType::StatedIntent);
 
         if variable && !absent {
             return Err(EngineError::PrivateInput { input: index });

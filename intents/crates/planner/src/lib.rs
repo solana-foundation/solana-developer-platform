@@ -52,9 +52,12 @@ mod remote;
 mod segment;
 mod shielded;
 mod simulation;
+mod stated;
+mod stated_build;
 mod transaction;
 mod verifier;
 mod verify;
+mod witness;
 
 #[cfg(test)]
 mod test_support;
@@ -83,4 +86,16 @@ pub struct IntentDocuments<'a> {
     pub interface: &'a [u8],
     pub implementation: &'a [u8],
     pub intent: &'a [u8],
+    /// The intent that each intent output's accounts hold, in the order of the outputs.
+    pub witnesses: &'a [Witness<'a>],
+}
+
+/// An intent that a recipe's accounts hold, such as a multisig's stored transaction, and the
+/// account that pays its rent when it runs.
+#[derive(Clone, Copy, Debug)]
+pub struct Witness<'a> {
+    pub interface: &'a [u8],
+    pub implementation: &'a [u8],
+    pub intent: &'a [u8],
+    pub rent_payer: sdp_intents_spec::Address,
 }

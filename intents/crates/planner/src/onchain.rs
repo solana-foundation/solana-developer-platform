@@ -36,6 +36,8 @@ pub(crate) struct OnchainInputs<'o, 'a> {
     pub(crate) flow: &'o [u8],
     /// The segment's position in the plan, which names its Lighthouse memory.
     pub(crate) memory_id: u8,
+    /// The stated intent's build, which `verify_intent` passes to the builder.
+    pub(crate) stated_build: Option<&'o [u8]>,
 }
 
 impl OnchainInputs<'_, '_> {
@@ -87,6 +89,8 @@ impl OnchainInputs<'_, '_> {
             flow: self.flow,
             guarded,
             counts,
+            witnesses: &self.built.witnesses,
+            stated_build: self.stated_build.unwrap_or_default(),
         };
 
         verify.instruction(self.recipe)

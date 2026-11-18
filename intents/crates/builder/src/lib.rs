@@ -33,13 +33,15 @@
 //!
 //! - In staged mode, a top-level instruction that only a simulation sends, the last account is
 //!   scratch. `finish` writes the result there, and a `ResultPointerV1` in return data.
-//! - In hashed mode, under CPI, `finish` writes a `HashedReadyV1` in return data: the SHA-256 of the
-//!   instruction section, then the outputs.
+//! - In hashed mode, under CPI, the last account is the rent payer. `finish` writes a `HashedReadyV1`
+//!   in return data: the SHA-256 of the instruction section with the rent payer's address, then the
+//!   outputs.
 //! - `require_accounts` returns accounts that the static language cannot derive. In staged mode an
 //!   account that the caller did not pass ends the round with `MoreAccounts`, and the service calls
 //!   again with it. In hashed mode it is an error, because `verify_intent` passes the last round's.
-//! - A builder names the rent payer with [`Meta::rent_payer`]. It never sees a payer, and never
-//!   names the fee payer.
+//! - A builder names the rent payer with [`Meta::rent_payer`], and never names the fee payer. The
+//!   library writes the rent payer's address in hashed mode, so a builder can also name that
+//!   address as an input, such as an owner who pays the rent.
 //! - [`Build::program_address`] and [`Build::associated_token_address`] derive addresses. In staged
 //!   mode each searches for the canonical bump, and the result returns the bumps in order. In
 //!   hashed mode each takes the next bump that `verify_intent` passes as `{builder.bumps}`, and

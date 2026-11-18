@@ -2,9 +2,8 @@
 //! the built span and the outputs, and its hash must equal the SHA-256 of the built span in the
 //! layout of the instruction section.
 //!
-//! The section names the rent payer with the placeholder, as the builder does. Only the rent payer
-//! maps back, and the fee payer never appears, so the mapping is exact. A builder that names the
-//! rent payer's address as an input address also maps, and fails the check.
+//! The rent payer is the builder's last account, and the builder hashes its address in place of the
+//! placeholder. So the section holds each address as it is, and nothing maps back.
 //!
 //! The sysvar holds each account's role in the transaction, which can differ from its role in the
 //! builder's instruction. So the data of `verify_intent` holds the builder's roles, one byte for each
@@ -19,7 +18,7 @@ use pinocchio::cpi::{get_return_data, invoke_with_slice};
 use pinocchio::instruction::{InstructionAccount, InstructionView};
 use pinocchio::sysvars::instructions::IntrospectedInstruction;
 use sdp_intents_engine::{Payers, Recipe};
-use sdp_intents_spec::builder::{AccountMetaV1, HashedReady, InstructionHeaderV1, PAYER_RENT_PLACEHOLDER};
+use sdp_intents_spec::builder::{AccountMetaV1, HashedReady, InstructionHeaderV1};
 use sdp_intents_spec::wire::PodU16;
 use sdp_intents_spec::AccountRole;
 
@@ -47,9 +46,14 @@ pub struct Hashed {
 }
 
 /// Calls the builder. `chain` holds the implementation's accounts, then the accounts of the builder's last
-/// round.
-pub fn call(recipe: &Recipe<'_>, chain: &PassedAccounts<'_>) -> Result<Hashed> {
-    let call = builder_call(recipe, chain)?;
+/// round. `stated_build` is the stated intent's build, which the builder names as `{builder.intent}`.
+pub fn call<'a>(
+    recipe: &Recipe<'_>,
+    chain: &PassedAccounts<'a>,
+    rent_payer: &'a AccountView,
+    stated_build: &[u8],
+) -> Result<Hashed> {
+    let call = builder_call(recipe, chain, rent_payer, stated_build)?;
     call.invoke()?;
 
     let return_data = get_return_data().ok_or(RegistryError::BadBuilderResult)?;
@@ -74,7 +78,7 @@ pub fn verify(
     segment: &Segment,
 ) -> Result<()> {
     let built = &segment.built;
-    let section = instruction_section(sysvar, built.clone(), payers, builder_roles)?;
+    let section = instruction_section(sysvar, built.clone(), payers.fee, builder_roles)?;
     require!(anchor_lang::sha256(&section.bytes) == hashed.instructions_hash, RegistryError::WrongInstructionsHash);
     check_roles(sysvar, segment, &section.roles)?;
 
@@ -89,11 +93,16 @@ pub fn verify(
     Ok(())
 }
 
-fn builder_call<'a>(recipe: &Recipe<'_>, chain: &PassedAccounts<'a>) -> Result<BuilderCall<'a>> {
+fn builder_call<'a>(
+    recipe: &Recipe<'_>,
+    chain: &PassedAccounts<'a>,
+    rent_payer: &'a AccountView,
+    stated_build: &[u8],
+) -> Result<BuilderCall<'a>> {
     let table_len = recipe.implementation().accounts().map_err(|error| refused(error.into()))?.len();
     let extra_accounts: Vec<sdp_intents_spec::Address> =
         chain.views.get(table_len..).unwrap_or_default().iter().map(|view| spec_address(view.address())).collect();
-    let call = recipe.builder_call(chain, &extra_accounts).map_err(refused)?;
+    let call = recipe.stated_builder_call(chain, &extra_accounts, stated_build).map_err(refused)?;
 
     let data = call.data().try_fold(Vec::new(), |mut data, segment| {
         data.extend_from_slice(segment.map_err(refused)?.as_slice());
@@ -108,6 +117,7 @@ fn builder_call<'a>(recipe: &Recipe<'_>, chain: &PassedAccounts<'a>) -> Result<B
 
             chain.view(account.address).ok_or(RegistryError::WrongRecipeAccount.into())
         })
+        .chain(core::iter::once(Ok(rent_payer)))
         .collect::<Result<Vec<_>>>()?;
 
     Ok(BuilderCall { program: Address::new_from_array(call.program.0), data, accounts })
@@ -136,10 +146,10 @@ struct Section {
 fn instruction_section(
     sysvar: &SysvarInstructions,
     built: Range<usize>,
-    payers: Payers<'_>,
+    fee_payer: &sdp_intents_spec::Address,
     builder_roles: &[u8],
 ) -> Result<Section> {
-    let mut section = Section { bytes: Vec::new(), roles: TransactionRoles::new(payers.fee) };
+    let mut section = Section { bytes: Vec::new(), roles: TransactionRoles::new(fee_payer) };
     let mut roles = builder_roles.iter();
 
     for position in built {
@@ -156,10 +166,9 @@ fn instruction_section(
             let address = spec_address(&instruction.get_instruction_account_at(account)?.key);
             let role = roles.next().and_then(|role| AccountRole::try_from(*role).ok());
             let role = role.ok_or(RegistryError::WrongBuilderRoles)?;
-            let placed = if address == *payers.rent { PAYER_RENT_PLACEHOLDER } else { address };
 
             section.roles.add(&address, role);
-            section.bytes.extend_from_slice(bytemuck::bytes_of(&AccountMetaV1 { address: placed, role: role.into() }));
+            section.bytes.extend_from_slice(bytemuck::bytes_of(&AccountMetaV1 { address, role: role.into() }));
         }
 
         section.bytes.extend_from_slice(data);

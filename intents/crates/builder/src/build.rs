@@ -8,7 +8,7 @@ use sdp_intents_spec::builder::ResultKind;
 use solana_instruction::syscalls::get_stack_height;
 
 use crate::layout::{self, Section};
-use crate::{BuildError, Meta};
+use crate::{BuildError, Meta, RENT_PAYER};
 
 /// The stack height of a top-level instruction. A builder runs there only in a simulation.
 const TRANSACTION_LEVEL_STACK_HEIGHT: usize = 1;
@@ -35,19 +35,18 @@ enum Bumps<'a> {
 
 enum Mode {
     /// Scratch is account `scratch_index` of the instruction, its last.
-    Staged {
-        scratch: AccountView,
-        scratch_index: u8,
-    },
-    Hashed,
+    Staged { scratch: AccountView, scratch_index: u8 },
+    /// The rent payer is the last account. The hash covers its address in place of the placeholder,
+    /// so the caller compares real addresses and never maps one back.
+    Hashed { rent_payer: Address },
 }
 
 impl<'a> Build<'a> {
     /// Reads the mode from the stack height. `implementation_accounts` is the number of accounts that the
     /// implementation names, which in Anchor v2 is `<T as TryAccounts>::HEADER_SIZE`. `accounts` are the ones
-    /// after them: the extra accounts, then scratch in staged mode. `bumps` is the argument that the
-    /// implementation passes as `{builder.bumps}`: empty in a simulation, and the bumps that the simulation
-    /// found under `verify_intent`.
+    /// after them: the extra accounts, then scratch in staged mode or the rent payer in hashed mode. `bumps`
+    /// is the argument that the implementation passes as `{builder.bumps}`: empty in a simulation, and the
+    /// bumps that the simulation found under `verify_intent`.
     pub fn new(
         program_id: &Address,
         implementation_accounts: usize,
@@ -67,13 +66,15 @@ impl<'a> Build<'a> {
 
             (Mode::Staged { scratch: *scratch, scratch_index }, extra_accounts)
         } else {
-            (Mode::Hashed, accounts)
+            let (rent_payer, extra_accounts) = accounts.split_last().ok_or(BuildError::NoRentPayer)?;
+
+            (Mode::Hashed { rent_payer: *rent_payer.address() }, extra_accounts)
         };
 
         let bumps = match mode {
             Mode::Staged { .. } if !bumps.is_empty() => return Err(BuildError::WrongBumps),
             Mode::Staged { .. } => Bumps::Found(Vec::new()),
-            Mode::Hashed => Bumps::Stated { bumps, used: 0 },
+            Mode::Hashed { .. } => Bumps::Stated { bumps, used: 0 },
         };
 
         Ok(Self {
@@ -122,7 +123,7 @@ impl<'a> Build<'a> {
         }
 
         if rest.is_empty() {
-            if matches!(self.mode, Mode::Hashed) {
+            if matches!(self.mode, Mode::Hashed { .. }) {
                 return Err(BuildError::MissingAccounts);
             }
 
@@ -146,7 +147,12 @@ impl<'a> Build<'a> {
             return Err(BuildError::AfterRequest);
         }
 
-        self.section.push(program, accounts, data)
+        let rent_payer = match &self.mode {
+            Mode::Staged { .. } => RENT_PAYER,
+            Mode::Hashed { rent_payer } => *rent_payer,
+        };
+
+        self.section.push(program, accounts, data, &rent_payer)
     }
 
     /// Adds to the interface's outputs, which the builder writes in order, in borsh.
@@ -171,7 +177,7 @@ impl<'a> Build<'a> {
             Mode::Staged { scratch, scratch_index } => {
                 write_staged(scratch, scratch_index, ResultKind::MoreAccounts, &layout::more_accounts(&self.requested)?)
             }
-            Mode::Hashed => {
+            Mode::Hashed { .. } => {
                 set_return_data(&layout::hashed(&self.section, &self.outputs)?);
                 Ok(())
             }
@@ -185,7 +191,7 @@ impl<'a> Build<'a> {
             Mode::Staged { scratch, scratch_index } => {
                 write_staged(scratch, scratch_index, ResultKind::Refused, &layout::refused(code, message)?)
             }
-            Mode::Hashed => Err(BuildError::Refused),
+            Mode::Hashed { .. } => Err(BuildError::Refused),
         }
     }
 }

@@ -38,6 +38,12 @@ impl<'d> Names<'d> {
 
         match value.source {
             ValueSource::Input => scoped("inputs", &self.inputs, index),
+            ValueSource::IntentInterface | ValueSource::IntentImplementation => {
+                let part = if value.source == ValueSource::IntentInterface { "interface" } else { "implementation" };
+                let name = scoped("inputs", &self.inputs, index)?;
+
+                Ok(format!("{}.{part}}}", name.trim_end_matches('}')))
+            }
             ValueSource::Output => scoped("outputs", &self.outputs, index),
             ValueSource::Account => scoped("accounts", &self.accounts, index),
             ValueSource::Payer => PAYERS
@@ -45,6 +51,8 @@ impl<'d> Names<'d> {
                 .map(|payer| format!("{{payers.{payer}}}"))
                 .ok_or(DecompileError::Spec(SpecError::BadIndex)),
             ValueSource::Bumps if index == 0 => Ok("{builder.bumps}".to_owned()),
+            ValueSource::StatedBuild if index == 0 => Ok("{builder.intent}".to_owned()),
+            ValueSource::StatedBuild => Err(DecompileError::Spec(SpecError::BadIndex)),
             ValueSource::Bumps => Err(DecompileError::Spec(SpecError::BadIndex)),
             ValueSource::Address
             | ValueSource::Literal

@@ -1,6 +1,7 @@
 //! Reads the values that templates and postconditions name: the intent's inputs, the recipe's
 //! outputs, the payers, the accounts, and the static addresses. Inputs and outputs are borsh.
 
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use sdp_intents_engine::{Chain, Recipe};
@@ -44,6 +45,11 @@ pub struct Values<'r, 'a, C> {
     pub chain: &'r C,
     /// The interface's outputs, in order, in borsh.
     pub outputs: &'r [u8],
+    /// The message of each intent output's witness, in the order of the outputs. The caller
+    /// checked each witness against its output first.
+    pub intents: &'r [String],
+    /// The message of the stated intent input, which [`stated_intent_message`] renders.
+    pub stated_intent: Option<&'r str>,
 }
 
 impl<'r, C: Chain> Values<'r, '_, C> {
@@ -51,6 +57,13 @@ impl<'r, C: Chain> Values<'r, '_, C> {
         let inputs = self.recipe.interface().inputs()?;
         let input = inputs.get(usize::from(index)).ok_or(SpecError::BadIndex)?;
         let value_type = input.value_type()?;
+
+        if value_type.base == BaseType::StatedIntent {
+            let message = self.stated_intent.ok_or(RenderError::NoWitness)?;
+
+            return Ok(Typed { value: Value::Text(message), base: BaseType::String, decimals: None });
+        }
+
         let value = Reader(self.recipe.intent().input(index)?).read(value_type, input.optional())?;
         let mint = input.amount_mint()?;
         let decimals = match mint.source {
@@ -61,15 +74,21 @@ impl<'r, C: Chain> Values<'r, '_, C> {
         Ok(Typed { value, base: value_type.base, decimals })
     }
 
+    /// An intent output reads as its witness's message.
     pub fn output(&self, index: u8) -> Result<Typed<'r>, RenderError> {
         let mut reader = Reader(self.outputs);
+        let mut intents = self.intents.iter();
         let mut found = None;
 
         for (output, position) in self.recipe.interface().outputs()?.iter().zip(0u8..) {
-            let value = reader.read(output.value_type()?, false)?;
+            let base = output.value_type()?.base;
+            let value = match (reader.read(output.value_type()?, false)?, base) {
+                (_, BaseType::Intent) => Value::Text(intents.next().ok_or(RenderError::NoWitness)?),
+                (value, _) => value,
+            };
 
             if position == index {
-                found = Some(Typed { value, base: output.value_type()?.base, decimals: None });
+                found = Some(Typed { value, base, decimals: None });
             }
         }
 
@@ -85,9 +104,18 @@ impl<'r, C: Chain> Values<'r, '_, C> {
             ValueSource::Payer => Value::Address(*self.recipe.payers().rent),
             ValueSource::Account => Value::Address(*self.recipe.address(index).ok_or(RenderError::Unresolved)?),
             ValueSource::Address => Value::Address(self.static_address(index, table)?),
+            ValueSource::IntentInterface | ValueSource::IntentImplementation => {
+                let stated = self.recipe.stated_intent()?.ok_or(RenderError::NoWitness)?;
+
+                Value::Address(match value.source {
+                    ValueSource::IntentInterface => stated.versions.interface,
+                    _ => stated.versions.implementation,
+                })
+            }
             ValueSource::None
             | ValueSource::Literal
             | ValueSource::Bumps
+            | ValueSource::StatedBuild
             | ValueSource::StepOutput
             | ValueSource::StepFact => Value::Absent,
         };
@@ -172,6 +200,45 @@ impl<'r, C: Chain> Values<'r, '_, C> {
     }
 }
 
+/// The message of a stated intent: its implementation's message, with its inputs. The intent did
+/// not run, so a message that names an account, a payer, or an output does not render.
+pub fn stated_intent_message<C: Chain>(
+    interface: &[u8],
+    implementation: &[u8],
+    intent: &[u8],
+    chain: &C,
+) -> Result<String, RenderError> {
+    let nobody = Address::default();
+    let payers = sdp_intents_engine::Payers { fee: &nobody, rent: &nobody };
+    let recipe = Recipe::parse_published(interface, implementation, intent, payers)?;
+    let template = recipe.implementation().message()?;
+    let names_more = template.windows(2).any(|pair| matches!(pair, [b'{', b'a' | b'p' | b'o']));
+
+    if names_more || recipe.stated_intent()?.is_some() {
+        return Err(RenderError::BadTemplate);
+    }
+
+    let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None };
+
+    values.render(template, crate::Column::Message)
+}
+
+/// The value of each intent output, in order: the SHA-256 that its witness must match. The outputs
+/// are borsh, so the reader walks every output to find them.
+pub fn intent_outputs(recipe: &Recipe<'_>, outputs: &[u8]) -> Result<Vec<[u8; 32]>, RenderError> {
+    let mut reader = Reader(outputs);
+
+    recipe.interface().outputs()?.iter().try_fold(Vec::new(), |mut found, output| {
+        let value_type = output.value_type()?;
+
+        if let (BaseType::Intent, Value::Bytes(bytes)) = (value_type.base, reader.read(value_type, false)?) {
+            found.push(<[u8; 32]>::try_from(bytes).map_err(|_| SpecError::Truncated)?);
+        }
+
+        Ok(found)
+    })
+}
+
 /// Reads borsh values from the front of some bytes. `Recipe::bind` checked every input, so a read
 /// fails only on outputs that a builder wrote wrong.
 pub struct Reader<'v>(pub &'v [u8]);
@@ -196,11 +263,12 @@ impl<'v> Reader<'v> {
         let value = match base {
             BaseType::Bool => Value::Bool(self.take(1)? == [1]),
             BaseType::Address | BaseType::Mint => Value::Address(Address(self.array()?)),
+            BaseType::Intent => Value::Bytes(self.take(32)?),
             BaseType::String => {
                 let len = self.length()?;
                 Value::Text(core::str::from_utf8(self.take(len)?).map_err(|_| SpecError::BadCode)?)
             }
-            BaseType::Bytes => {
+            BaseType::Bytes | BaseType::StatedIntent => {
                 let len = self.length()?;
                 Value::Bytes(self.take(len)?)
             }

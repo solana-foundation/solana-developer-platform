@@ -41,7 +41,7 @@ impl Documents<'_> {
     /// Checks each owner hint whose account the chain holds, and returns the hint accounts that it
     /// does not hold. A hint on an account that is not resolved yet waits for a later pass.
     pub(crate) fn check_hints<C: Chain>(&self, addresses: &Addresses, chain: &C) -> Result<HintAccounts, EngineError> {
-        let context = Context { documents: *self, addresses, chain };
+        let context = Context { documents: *self, addresses, chain, stated_build: &[] };
         let mut missing = HintAccounts::default();
 
         for (applies, index) in self.implementation.applies()?.iter().zip(0u8..) {

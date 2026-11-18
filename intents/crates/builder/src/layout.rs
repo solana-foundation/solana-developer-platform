@@ -19,7 +19,14 @@ pub(crate) struct Section {
 }
 
 impl Section {
-    pub(crate) fn push(&mut self, program: &Address, metas: &[Meta], data: &[u8]) -> Result<(), BuildError> {
+    /// Writes `rent_payer` where a meta names [`crate::RENT_PAYER`].
+    pub(crate) fn push(
+        &mut self,
+        program: &Address,
+        metas: &[Meta],
+        data: &[u8],
+        rent_payer: &Address,
+    ) -> Result<(), BuildError> {
         let header = InstructionHeaderV1 {
             program: spec_address(program),
             num_accounts: u8::try_from(metas.len()).map_err(|_| BuildError::TooLarge)?,
@@ -30,7 +37,8 @@ impl Section {
         self.bytes.extend_from_slice(bytes_of(&header));
 
         for meta in metas {
-            let account = AccountMetaV1 { address: spec_address(&meta.address), role: meta.role.into() };
+            let address = if meta.address == crate::RENT_PAYER { rent_payer } else { &meta.address };
+            let account = AccountMetaV1 { address: spec_address(address), role: meta.role.into() };
             self.bytes.extend_from_slice(bytes_of(&account));
         }
 
@@ -67,8 +75,8 @@ pub(crate) fn refused(code: &str, message: &str) -> Result<Vec<u8>, BuildError> 
     Ok([&[code_len][..], &length(message.len())?.0, code.as_bytes(), message.as_bytes()].concat())
 }
 
-/// `HashedReadyV1`, then the outputs. The hash covers the instruction section, with the rent
-/// placeholder in place, so the caller compares it with the instructions that it rebuilds.
+/// `HashedReadyV1`, then the outputs. The hash covers the instruction section with the rent payer's
+/// address, so the caller compares it with the instructions as they are.
 pub(crate) fn hashed(section: &Section, outputs: &[u8]) -> Result<Vec<u8>, BuildError> {
     if outputs.len() > MAX_HASHED_TAIL {
         return Err(BuildError::TooLarge);
@@ -117,9 +125,25 @@ mod tests {
         let mut section = Section::default();
         let program = Address::new_from_array([1; 32]);
         let metas = [Meta::writable(&Address::new_from_array([2; 32])), Meta::rent_payer()];
-        section.push(&program, &metas, &[12, 0]).unwrap();
+        section.push(&program, &metas, &[12, 0], &RENT_PAYER).unwrap();
 
         section
+    }
+
+    #[test]
+    fn a_section_writes_the_rent_payer_for_the_placeholder() {
+        let mut section = Section::default();
+        let rent_payer = Address::new_from_array([9; 32]);
+        let owner = Address::new_from_array([2; 32]);
+        let metas = [Meta::writable_signer(&owner), Meta::rent_payer(), Meta::writable_signer(&rent_payer)];
+        section.push(&Address::new_from_array([1; 32]), &metas, &[], &rent_payer).unwrap();
+
+        let ready_bytes = ready(&section, &[], &[]).unwrap();
+        let ready = Ready::parse(&ready_bytes).unwrap();
+        let instruction = ready.instructions().unwrap().next().unwrap().unwrap();
+        let addresses: std::vec::Vec<[u8; 32]> = instruction.accounts.iter().map(|meta| meta.address.0).collect();
+
+        assert_eq!(addresses, [[2; 32], [9; 32], [9; 32]]);
     }
 
     #[test]

@@ -1,0 +1,19 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/multisig.execute",
+  "version": "1.0.0",
+  "inputs": [
+    { "name": "member", "type": "address", "signer": true },
+    { "name": "multisig", "type": "address" },
+    { "name": "transactionIndex", "type": "u64" }
+  ],
+  "outputs": [
+    { "name": "transaction", "type": "intent" }
+  ],
+  "display": "Execute transaction {inputs.transactionIndex} of {inputs.multisig}: {outputs.transaction}",
+  "postConditions": [
+    { "noOtherOutflows": { "from": "{inputs.member}" },
+      "message": "nothing leaves {inputs.member}" }
+  ]
+}

@@ -163,7 +163,7 @@ fn fitting(shape: Shape) -> &'static str {
         BaseType::Bool => "bool",
         BaseType::Address | BaseType::Mint => "address",
         BaseType::String => "utf8",
-        BaseType::Bytes => "borsh",
+        BaseType::Bytes | BaseType::Intent | BaseType::StatedIntent => "borsh",
     }
 }
 

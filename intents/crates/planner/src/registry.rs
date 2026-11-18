@@ -7,11 +7,11 @@ use sdp_intents_engine::Recipe;
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
 use sdp_intents_spec::{AccountRole, Address};
 
+use crate::witness::PlannedWitness;
 use crate::{AccountMeta, Instruction, Limit, PlanError};
 
 pub use sdp_intents_registry_client::REGISTRY_PROGRAM;
-/// The discriminator and the fixed part of a version account, which the document follows.
-pub(crate) const VERSION_HEADER_LEN: usize = 8 + 6 + 8;
+pub(crate) use sdp_intents_spec::VERSION_HEADER_LEN;
 /// `Sysvar1nstructions1111111111111111111111111`.
 const INSTRUCTIONS_SYSVAR: Address = Address([
     6, 167, 213, 23, 24, 123, 209, 102, 53, 218, 212, 4, 85, 253, 194, 192, 193, 36, 198, 143, 33, 86, 117, 165, 219,
@@ -42,6 +42,10 @@ pub(crate) struct VerifyIntent<'v> {
     /// The accounts that the span can change, which the assertions guard.
     pub(crate) guarded: &'v [Address],
     pub(crate) counts: SegmentCounts,
+    /// The witness of each intent output, whose accounts end the accounts.
+    pub(crate) witnesses: &'v [PlannedWitness],
+    /// The stated intent's build as a borsh `Vec<u8>`, or empty for a static recipe.
+    pub(crate) stated_build: &'v [u8],
 }
 
 /// The instructions of a segment after `verify_intent`, which `verify_intent` checks, so a signer
@@ -70,6 +74,7 @@ impl VerifyIntent<'_> {
             version_address(DocumentKind::Interface, interface)?,
             version_address(DocumentKind::Implementation, implementation)?,
         ];
+        let stated_indexes = stated_indexes(recipe)?;
         let table_len = recipe.implementation().accounts()?.len();
         let table = (0u8..)
             .take(table_len)
@@ -90,16 +95,19 @@ impl VerifyIntent<'_> {
             .chain(self.extra_accounts.iter().copied())
             .chain(self.guarded.iter().copied())
             .chain(flow_version)
+            .chain(self.witnesses.iter().flat_map(|witness| witness.accounts.iter().copied()))
+            .chain(stated_indexes.into_iter().flatten())
             .map(|address| AccountMeta { address, role: AccountRole::Readonly })
             .collect();
 
-        Ok(Instruction { program: REGISTRY_PROGRAM, accounts, data: self.data()? })
+        Ok(Instruction { program: REGISTRY_PROGRAM, accounts, data: self.data(stated_indexes.is_some())? })
     }
 
     /// The Anchor discriminator, then each argument in borsh: the intent, the builder roles, and the
     /// outputs as a `u32` length and the bytes, then the layout: the rent cap, the count of guarded
-    /// accounts, the counts of the segment, and the expiry, then the flow context as a `Vec<u8>`.
-    fn data(&self) -> Result<Vec<u8>, PlanError> {
+    /// accounts, the counts of the segment, and the expiry, then the flow context and the witnesses,
+    /// each as a `Vec<u8>`. The witnesses are their count, then each one, or nothing.
+    fn data(&self, stated: bool) -> Result<Vec<u8>, PlanError> {
         let length = |bytes: &[u8]| {
             u32::try_from(bytes.len()).map_err(|_| PlanError::DoesNotFit {
                 limit: Limit::Bytes,
@@ -113,6 +121,7 @@ impl VerifyIntent<'_> {
             used: self.guarded.len(),
             max: usize::from(u8::MAX),
         })?;
+        let nested = nested(self.witnesses, stated.then_some(self.stated_build))?;
 
         Ok([
             &discriminator[..],
@@ -131,9 +140,47 @@ impl VerifyIntent<'_> {
             &self.expires_at.to_le_bytes(),
             &length(self.flow)?.to_le_bytes(),
             self.flow,
+            &length(&nested)?.to_le_bytes(),
+            &nested,
         ]
         .concat())
     }
+}
+
+/// The nested intents as `verify_intent` takes them: the count of witnesses, each one, then the
+/// count of stated intents and the stated intent's build, or nothing.
+fn nested(witnesses: &[PlannedWitness], stated_build: Option<&[u8]>) -> Result<Vec<u8>, PlanError> {
+    if witnesses.is_empty() && stated_build.is_none() {
+        return Ok(Vec::new());
+    }
+
+    let count = u8::try_from(witnesses.len()).map_err(|_| PlanError::DoesNotFit {
+        limit: Limit::Accounts,
+        used: witnesses.len(),
+        max: usize::from(u8::MAX),
+    })?;
+    let witnesses = witnesses.iter().flat_map(|witness| witness.bytes.iter().copied());
+
+    let empty = [0u8; 4];
+    let stated = [u8::from(stated_build.is_some())].into_iter().chain(stated_build.unwrap_or(&empty).iter().copied());
+
+    Ok([count]
+        .into_iter()
+        .chain(witnesses)
+        .chain(stated.take(if stated_build.is_some() { usize::MAX } else { 1 }))
+        .collect())
+}
+
+/// The interface index and the implementation index of the stated intent, whose approval
+/// `verify_intent` checks.
+fn stated_indexes(recipe: &Recipe<'_>) -> Result<Option<[Address; 2]>, PlanError> {
+    let Some(stated) = recipe.stated_intent()? else { return Ok(None) };
+    let intent = sdp_intents_spec::Intent::parse(stated.document)?;
+
+    Ok(Some([
+        index_address(DocumentKind::Interface, intent.interface())?,
+        index_address(DocumentKind::Implementation, intent.implementation())?,
+    ]))
 }
 
 /// The Anchor discriminator of `verify_intent`: the first 8 bytes of the SHA-256 of
@@ -145,7 +192,7 @@ pub(crate) fn verify_intent_discriminator() -> [u8; 8] {
     *discriminator
 }
 
-fn index_address(kind: DocumentKind, id: &DocumentIdV1) -> Result<Address, PlanError> {
+pub(crate) fn index_address(kind: DocumentKind, id: &DocumentIdV1) -> Result<Address, PlanError> {
     sdp_intents_registry_client::index_address(kind, &id.publisher, &id.name_hash)
         .map_err(|_| PlanError::NoRegistryAddress)
 }

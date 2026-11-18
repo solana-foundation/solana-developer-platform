@@ -18,6 +18,15 @@ wire_code! {
         Mint = 13,
         String = 14,
         Bytes = 15,
+        /// Another intent that the recipe's accounts hold, such as a multisig's transaction. Only
+        /// an output has this type. Its value is the SHA-256 of the intent's instructions in
+        /// message form (`sdp_intents_engine::message_form`), and the registry checks a witness
+        /// against it.
+        Intent = 16,
+        /// An intent that the signer states, such as a multisig proposal's transaction. Only an
+        /// input has this type, and an interface has at most one. Its value is the intent's
+        /// document as a borsh `Vec<u8>`. JSON calls it `intent`, as it calls an intent output.
+        StatedIntent = 17,
     }
 }
 
@@ -60,6 +69,6 @@ mod tests {
 
         assert_eq!(u8::from(array), 0x84);
         assert_eq!(ValueType::try_from(0x84), Ok(array));
-        assert_eq!(ValueType::try_from(0x90), Err(SpecError::BadCode));
+        assert_eq!(ValueType::try_from(0x92), Err(SpecError::BadCode));
     }
 }

@@ -24,6 +24,7 @@ pub(crate) struct Addresses {
     /// builder call names as `{builder.bumps}`.
     builder_bumps: [u8; BUILDER_BUMPS_LEN],
     builder_bumps_len: usize,
+    pub(crate) stated_intent: Option<crate::stated::StatedVersions>,
 }
 
 /// A borsh `Vec<u8>` of at most 32 bumps.
@@ -38,6 +39,7 @@ impl Default for Addresses {
             stated: AccountSet::default(),
             builder_bumps: [0; BUILDER_BUMPS_LEN],
             builder_bumps_len: 4,
+            stated_intent: None,
         }
     }
 }
@@ -164,7 +166,7 @@ impl Documents<'_> {
                 continue;
             }
 
-            let derived = Context { documents: *self, addresses, chain }.derive(account, index);
+            let derived = Context { documents: *self, addresses, chain, stated_build: &[] }.derive(account, index);
 
             match derived {
                 Ok(derived) => addresses.set(index, derived),
@@ -365,6 +367,6 @@ mod tests {
 
     #[test]
     fn the_address_table_fits_a_stack_frame() {
-        assert!(core::mem::size_of::<Addresses>() <= 1_130);
+        assert!(core::mem::size_of::<Addresses>() <= 1_176);
     }
 }

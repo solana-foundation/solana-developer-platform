@@ -64,7 +64,12 @@ pub(crate) struct Compiled {
 
 impl Compiled {
     pub(crate) fn documents(&self) -> IntentDocuments<'_> {
-        IntentDocuments { interface: &self.interface, implementation: &self.implementation, intent: &self.intent }
+        IntentDocuments {
+            interface: &self.interface,
+            implementation: &self.implementation,
+            intent: &self.intent,
+            witnesses: &[],
+        }
     }
 
     pub(crate) fn compile(implementation: &str, intent: &str) -> Self {

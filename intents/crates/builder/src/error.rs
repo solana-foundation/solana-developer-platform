@@ -24,6 +24,8 @@ pub enum BuildError {
     /// In hashed mode, a stated bump is missing, is not canonical, or was not used. In staged mode,
     /// the caller stated bumps.
     WrongBumps,
+    /// In hashed mode the last account must be the rent payer, and there is no account.
+    NoRentPayer,
 }
 
 impl BuildError {
@@ -37,6 +39,7 @@ impl BuildError {
             Self::Refused => 5,
             Self::ScratchBorrowed => 6,
             Self::WrongBumps => 7,
+            Self::NoRentPayer => 8,
         }
     }
 }
@@ -58,6 +61,7 @@ impl fmt::Display for BuildError {
             Self::Refused => "the builder refused",
             Self::ScratchBorrowed => "scratch is borrowed",
             Self::WrongBumps => "the stated bumps are not the canonical bumps of the builder's program addresses",
+            Self::NoRentPayer => "the caller passed no rent payer after the builder's accounts",
         };
 
         f.write_str(text)

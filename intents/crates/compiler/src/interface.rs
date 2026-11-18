@@ -238,7 +238,8 @@ fn read_input<'v>(node: &Node<'v>, sink: &mut Sink) -> Option<InputDraft<'v>> {
     let mut object = node.object(sink)?;
     let name_node = object.required("name", sink);
     let name = name_node.as_ref().and_then(|name| name.str(sink)).map(str::to_owned);
-    let value_type = object.required("type", sink).and_then(|value_type| read_value_type(&value_type, sink));
+    let value_type =
+        object.required("type", sink).and_then(|value_type| read_value_type(&value_type, sink)).map(stated);
     let signer = object.field("signer").and_then(|signer| signer.bool(sink)).unwrap_or(false);
     let optional = object.field("optional").and_then(|optional| optional.bool(sink)).unwrap_or(false);
     let amount_mint = object.field("display").and_then(|display| read_display(&display, sink));
@@ -251,6 +252,15 @@ fn read_input<'v>(node: &Node<'v>, sink: &mut Sink) -> Option<InputDraft<'v>> {
         amount_mint,
         failed: value_type.is_none(),
     })
+}
+
+/// An `intent` input is an intent that the signer states, and an `intent` output one that the
+/// recipe's accounts hold.
+fn stated(value_type: ValueType) -> ValueType {
+    match value_type.base {
+        BaseType::Intent => ValueType { base: BaseType::StatedIntent, ..value_type },
+        _ => value_type,
+    }
 }
 
 /// `{ "amount": { "mint": "{inputs.mint}" } }`.

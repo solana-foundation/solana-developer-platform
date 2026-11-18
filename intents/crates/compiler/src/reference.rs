@@ -34,10 +34,19 @@ impl Scope {
     }
 }
 
+/// A part of a stated intent input: the version account of its interface or of its
+/// implementation, such as `{inputs.transaction.interface}`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntentPart {
+    Interface,
+    Implementation,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Reference<'t> {
     pub scope: Scope,
     pub name: &'t str,
+    pub part: Option<IntentPart>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -111,11 +120,20 @@ fn parse_reference(inner: &str) -> Result<Reference<'_>, String> {
         format!("`{scope}` is not a scope. The scopes are `inputs`, `outputs`, `payers`, `accounts`, and `builder`.")
     })?;
 
+    let (name, part) = match name.split_once('.') {
+        Some((name, "interface")) => (name, Some(IntentPart::Interface)),
+        Some((name, "implementation")) => (name, Some(IntentPart::Implementation)),
+        Some((_, part)) => {
+            return Err(format!("`{part}` is not a part of an intent. The parts are `interface` and `implementation`."))
+        }
+        None => (name, None),
+    };
+
     if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
         return Err(format!("`{name}` is not a name. A name has letters, digits, and `_`."));
     }
 
-    Ok(Reference { scope, name })
+    Ok(Reference { scope, name, part })
 }
 
 #[cfg(test)]
@@ -123,7 +141,7 @@ mod tests {
     use super::*;
 
     fn reference(scope: Scope, name: &str) -> Reference<'_> {
-        Reference { scope, name }
+        Reference { scope, name, part: None }
     }
 
     #[test]

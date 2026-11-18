@@ -11,7 +11,7 @@ use sdp_intents_spec::Address;
 
 use crate::lint::Outcome;
 use crate::registry::{instruction, parse_address, Sender};
-use crate::squads;
+use sdp_intents_squads as squads;
 
 #[derive(clap::Args)]
 pub struct InitArgs {

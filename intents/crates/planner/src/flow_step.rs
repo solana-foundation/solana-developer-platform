@@ -131,7 +131,7 @@ impl<'a> FlowStep<'a> {
     /// Renders the flow's outcome from the flow's documents and intent.
     pub(crate) fn render<C: Chain>(&self, payers: Payers<'_>, chain: &C) -> Result<FlowRender, PlanError> {
         let recipe = Recipe::parse(self.interface, self.implementation, self.intent, payers)?;
-        let values = Values { recipe: &recipe, chain, outputs: &[] };
+        let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None };
         let recover_publishers = recipe
             .implementation()
             .steps()?

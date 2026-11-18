@@ -100,4 +100,10 @@ pub enum RegistryError {
     UnexpectedSigner,
     #[msg("The intent's message does not render: an account is missing, or the text is not printable")]
     BadMessage,
+    #[msg("The witnesses of the intent outputs do not parse, or their count or accounts are wrong")]
+    WrongWitness,
+    #[msg("A witness builds other instructions than the accounts of its intent output hold")]
+    WitnessDiffers,
+    #[msg("A witness holds an intent output of its own")]
+    NestedIntent,
 }

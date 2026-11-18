@@ -128,6 +128,8 @@ pub(crate) struct Built {
     pub(crate) builder_bumps: Vec<u8>,
     /// The provider's transaction of a remote recipe that returns one.
     pub(crate) frozen: Option<FrozenTransaction>,
+    /// The witness of each intent output, in order.
+    pub(crate) witnesses: Vec<crate::witness::PlannedWitness>,
 }
 
 impl Built {
@@ -148,25 +150,12 @@ impl Built {
             outputs: outputs.concat(),
             builder_bumps: Vec::new(),
             frozen: None,
+            witnesses: Vec::new(),
         })
     }
 
-    /// `verify_intent` maps each account at the rent payer's address back to the placeholder, so a
-    /// builder that names that address itself fails the check onchain. The planner refuses it first.
     pub(crate) fn from_ready(recipe: &Recipe<'_>, ready: &Ready<'_>) -> Result<Self, PlanError> {
         let payers = recipe.payers();
-        let names_rent_payer = ready
-            .instructions()?
-            .map(|instruction| {
-                instruction.map(|instruction| instruction.accounts.iter().any(|meta| meta.address == *payers.rent))
-            })
-            .collect::<Result<Vec<_>, _>>()?
-            .contains(&true);
-
-        if names_rent_payer && recipe.intent().options()?.verify_intent {
-            return Err(PlanError::RentPayerInRecipe);
-        }
-
         let instructions = ready
             .instructions()?
             .map(|instruction| instruction.and_then(|instruction| Instruction::ready(&instruction, payers)))
@@ -178,6 +167,7 @@ impl Built {
             outputs: ready.outputs()?.to_vec(),
             builder_bumps: ready.bumps()?.to_vec(),
             frozen: None,
+            witnesses: Vec::new(),
         })
     }
 

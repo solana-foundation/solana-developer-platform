@@ -3,7 +3,7 @@
 
 use sha2::{Digest as _, Sha256};
 
-use sdp_intents_spec::wire::{DocumentKind, SemverV1};
+use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind, SemverV1};
 use sdp_intents_spec::Address;
 
 use crate::{RegistryError, REGISTRY_PROGRAM};
@@ -46,14 +46,10 @@ pub fn version_address(
     name_hash: &[u8; 32],
     version: &SemverV1,
 ) -> Result<Address, RegistryError> {
-    let seed: &[u8] = match kind {
-        DocumentKind::Interface => b"interface",
-        DocumentKind::Implementation => b"implementation",
-        DocumentKind::Circuit => b"circuit",
-        DocumentKind::Intent => return Err(RegistryError::NoAddress),
-    };
+    let id = DocumentIdV1 { publisher: *organization, name_hash: *name_hash, version: *version };
+    let seeds = sdp_intents_spec::version_seeds(kind, &id).ok_or(RegistryError::NoAddress)?;
 
-    find(&[seed, &organization.0, name_hash, &version.major.0, &version.minor.0, &version.patch.0])
+    find(&seeds)
 }
 
 pub fn buffer_address(writer: &Address, buffer_id: u32) -> Result<Address, RegistryError> {

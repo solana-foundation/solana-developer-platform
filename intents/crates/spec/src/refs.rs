@@ -52,6 +52,13 @@ wire_code! {
         StepOutput = 8,
         /// A fact that a step's plan fixed, such as the nullifiers that its spend consumes.
         StepFact = 9,
+        /// The version account of the interface of the stated intent at input `index`.
+        IntentInterface = 10,
+        /// The version account of the implementation of the stated intent at input `index`.
+        IntentImplementation = 11,
+        /// The stated intent's build, in borsh, which only a program recipe's builder call names,
+        /// at index `0` (`{builder.intent}`). The planner builds it, and the builder checks it.
+        StatedBuild = 12,
     }
 }
 
@@ -111,7 +118,7 @@ mod tests {
         let value = ValueRef::from_bytes([3, 1]).unwrap();
 
         assert_eq!(value, ValueRef { source: ValueSource::Payer, index: 1 });
-        assert_eq!(ValueRef::from_bytes([10, 0]), Err(SpecError::BadCode));
+        assert_eq!(ValueRef::from_bytes([13, 0]), Err(SpecError::BadCode));
     }
 
     #[test]

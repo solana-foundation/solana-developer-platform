@@ -192,6 +192,7 @@ async fn planned(
                 interface: &intent.interface.bytes,
                 implementation: &intent.implementation.bytes,
                 intent: &intent.bytes,
+                witnesses: &[],
             })
             .collect(),
         payers: Payers { fee: &compiled.payers.fee, rent: &compiled.payers.rent },

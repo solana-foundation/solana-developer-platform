@@ -15,9 +15,9 @@ use sdp_intents_spec::Address;
 use crate::lint::{compile_tree, Outcome};
 use crate::output::{self, Format};
 use crate::settings::read_settings;
-use crate::squads;
 use crate::sync::{Step, StepSigner, Sync};
 use crate::tree::Tree;
+use sdp_intents_squads as squads;
 
 /// The budget of each registry transaction. The largest, `publish`, hashes a document of at most
 /// 10,000 bytes.

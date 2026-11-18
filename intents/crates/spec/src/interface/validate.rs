@@ -22,11 +22,21 @@ impl Interface<'_> {
         };
 
         inputs.iter().try_for_each(|input| self.check_input(counts, input))?;
-        outputs.iter().try_for_each(|output| self.text(output.name).and(output.value_type()).map(|_| ()))?;
+        outputs.iter().try_for_each(|output| self.check_output(output))?;
+
+        let stated =
+            inputs.iter().filter(|input| input.value_type().is_ok_and(|kind| kind.base == BaseType::StatedIntent));
+
+        if stated.count() > 1 {
+            return Err(SpecError::BadCode);
+        }
 
         self.post_conditions()?.iter().try_for_each(|condition| self.check_post_condition(counts, condition))?;
         self.literals()?.iter().try_for_each(|literal| {
-            ValueType::try_from(literal.value_type)?;
+            if matches!(ValueType::try_from(literal.value_type)?.base, BaseType::Intent | BaseType::StatedIntent) {
+                return Err(SpecError::BadCode);
+            }
+
             self.text(literal.bytes).map(|_| ())
         })
     }
@@ -40,6 +50,12 @@ impl Interface<'_> {
         self.text(input.name)?;
         let value_type = input.value_type()?;
         let amount_mint = input.amount_mint()?;
+
+        let stated_intent = value_type.base == BaseType::StatedIntent;
+
+        if value_type.base == BaseType::Intent || (stated_intent && (value_type.array || input.optional())) {
+            return Err(SpecError::BadCode);
+        }
 
         if amount_mint.source == ValueSource::None {
             return Ok(());
@@ -59,6 +75,18 @@ impl Interface<'_> {
         }
 
         Ok(())
+    }
+
+    /// An intent output is one intent, never a list of them.
+    fn check_output(&self, output: &OutputV1) -> Result<(), SpecError> {
+        self.text(output.name)?;
+
+        match output.value_type()? {
+            ValueType { base: BaseType::Intent, array: true } | ValueType { base: BaseType::StatedIntent, .. } => {
+                Err(SpecError::BadCode)
+            }
+            _ => Ok(()),
+        }
     }
 
     fn check_post_condition(&self, counts: Counts, condition: &PostConditionV1) -> Result<(), SpecError> {

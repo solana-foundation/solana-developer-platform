@@ -8,7 +8,7 @@ use sdp_intents_planner::{Budget, Transaction};
 use sdp_intents_spec::Address;
 
 use crate::lint::Outcome;
-use crate::squads;
+use sdp_intents_squads as squads;
 
 #[derive(clap::Args)]
 pub struct SquadsCreateArgs {
@@ -34,7 +34,12 @@ pub fn run(args: &SquadsCreateArgs) -> Result<Outcome, String> {
     let create_address = Address(create_key.pubkey().to_bytes());
     let transaction = Transaction {
         fee_payer: member_address,
-        instructions: vec![squads::create_multisig(&member_address, &create_address, &treasury)?],
+        instructions: vec![squads::create_multisig(
+            &[squads::Member { key: member_address, permissions: squads::ALL_PERMISSIONS }],
+            1,
+            &create_address,
+            &treasury,
+        )?],
         budget: Budget {
             compute_unit_limit: 200_000,
             loaded_accounts_data_size_limit: 16 * 1024 * 1024,

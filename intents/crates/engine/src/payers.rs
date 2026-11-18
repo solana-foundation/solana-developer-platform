@@ -1,8 +1,8 @@
 use sdp_intents_spec::builder::PAYER_RENT_PLACEHOLDER;
 use sdp_intents_spec::Address;
 
-/// The fee payer and the rent payer of the plan that holds the intent. A builder never sees them. It names the rent payer
-/// with a placeholder, and never names the fee payer.
+/// The fee payer and the rent payer of the plan that holds the intent. A builder names the rent payer with a placeholder,
+/// and never names the fee payer. In hashed mode it hashes the rent payer's address in place of the placeholder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Payers<'a> {
     pub fee: &'a Address,

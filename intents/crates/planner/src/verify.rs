@@ -111,7 +111,12 @@ impl<'v, 'a> Verification<'v, 'a> {
         instructions: &'v [Instruction],
         fee: u64,
     ) -> Self {
-        Self { values: Values { recipe, chain: &NoAccounts, outputs }, snapshots, instructions, fee }
+        Self {
+            values: Values { recipe, chain: &NoAccounts, outputs, intents: &[], stated_intent: None },
+            snapshots,
+            instructions,
+            fee,
+        }
     }
 
     /// `guarantees` holds the message of each postcondition, in the order of `conditions`, for the

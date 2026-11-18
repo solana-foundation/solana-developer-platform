@@ -51,11 +51,13 @@ mod documents;
 mod error;
 mod hints;
 mod instructions;
+mod message_form;
 mod payers;
 mod pda;
 mod private;
 mod recipe;
 mod resolve;
+mod stated;
 mod value;
 
 #[cfg(test)]
@@ -65,10 +67,12 @@ pub use chain::{AccountData, Chain};
 pub use conditions::Condition;
 pub use error::EngineError;
 pub use instructions::{BuiltAccount, BuiltInstruction, Instructions};
+pub use message_form::{message_form, MessageInstruction};
 pub use payers::Payers;
 pub use pda::{program_address, ASSOCIATED_TOKEN_PROGRAM};
 pub use private::{blank_flow_intent, blank_private_inputs};
-pub use recipe::{Bumps, Missing, NamedAta, Recipe, Resolution};
+pub use recipe::{Bumps, Missing, NamedAta, Recipe, Resolution, StatedIntent};
+pub use stated::StatedVersions;
 pub use value::Bytes;
 
 /// The associated token account of `owner` for `mint`, under `token_program`.

@@ -20,6 +20,7 @@ sdp-intents-compiler.workspace = true
 sdp-intents-planner.workspace = true
 sdp-intents-registry-client.workspace = true
 sdp-intents-spec.workspace = true
+sdp-intents-squads.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 

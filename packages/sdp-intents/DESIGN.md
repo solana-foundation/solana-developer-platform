@@ -401,13 +401,14 @@ over pinocchio, writes the results. SDP builders use Anchor v2, which reads argu
    implementation derives every account that its sources express, so `MoreAccounts` is only for
    data that the static language cannot read, such as a TLV extension.
 2. Every account is readonly, and none is a payer. A built instruction names the rent payer with
-   `PAYER_RENT_PLACEHOLDER`. No instruction names the fee payer.
+   `PAYER_RENT_PLACEHOLDER`. No instruction names the fee payer. In hashed mode the rent payer
+   follows as the last account, and the library writes its address in place of the placeholder.
 3. Data: the implementation's segments. `{builder.bumps}` passes the builder's bumps as a borsh `Vec<u8>`.
 
 | Mode | When | Result |
 | :-- | :-- | :-- |
 | Staged | Stack height 1: only a simulation sends it | The full result in a scratch account, with a `ResultPointerV1` in return data |
-| Hashed | Under CPI from `verify_intent` or a wallet | A `HashedReadyV1` in return data: the SHA-256 of the instruction section, then the outputs |
+| Hashed | Under CPI from `verify_intent` or a wallet | A `HashedReadyV1` in return data: the SHA-256 of the instruction section with the rent payer's address, then the outputs |
 
 The simulation creates scratch first, 10,240 bytes owned by the builder. Nothing lands, so scratch
 needs no key and no one pays its rent.
@@ -596,13 +597,14 @@ a step that is not its flow's. It checks:
 2. Each account of the implementation resolves to the account at its place.
 3. Static recipe: it builds the instructions once and compares each with its place in the span,
    byte for byte.
-4. Program recipe: it calls the builder in hashed mode, serializes the span with the rent payer
-   mapped back to the placeholder, and compares the hash.
+4. Program recipe: it calls the builder in hashed mode with the rent payer, serializes the span as
+   it is, and compares the hash. Nothing maps back, so an owner can also pay the rent.
 5. Remote recipe: it checks the assertions and each built program against `invokesOnly` (4.16).
 6. It builds the Lighthouse instructions from the postconditions and the guarded accounts as they
    are now, and compares each with its place.
 7. Each account's role in the sysvar is the union of its roles in the span, or a role that an
    instruction outside the segment explains.
+8. Each intent output's witness builds the instructions that the output hashes (4.7).
 8. A step of a flow: the intent names the flow implementation, the outer intent's SHA-256, and the
    step. `verify_intent` gets the outer intent and checks its hash. With `check_step_binding` in
    `spec`, it checks that the flow names this step's interface and implementation at that
@@ -639,11 +641,8 @@ unverified. An intent with `verifyIntent` off has no onchain form (4.1, note 1).
 
 1. Without `verifyIntent`, the signer trusts the service for the instructions. Without
    `assertions`, the postconditions hold only in the simulation.
-2. A builder sees no payer, so the rent payer reaches a built instruction only as the placeholder.
-   A builder that names the rent payer's own address, such as an owner who also pays the rent,
-   fails the hash. `prepare` refuses it with `RentPayerInRecipe`.
-3. Outputs trust the builder.
-4. A step of a program or remote flow proves its own intent. Its flow part proves only which flow
+2. Outputs trust the builder.
+3. A step of a program or remote flow proves its own intent. Its flow part proves only which flow
    picked it (4.19).
 
 ### 4.7 Onchain execution
@@ -696,6 +695,43 @@ An SPL transfer costs about 121,500 compute units. Rendering is about 37,000 of 
 cluster in the text is a build feature, as the registry's is. The text is public, because the
 Ed25519 instruction holds it.
 
+**Multisig members.** A proposal states the transaction as an `intent` input. Its value is the
+inner intent's document. `{inputs.transaction.interface}` and `{inputs.transaction.implementation}`
+are the registry's version accounts of the documents that it names, so the implementation passes
+them to its builder, with the document as an argument. The builder reads both documents and resolves
+the inner intent over `MoreAccounts` rounds. It builds a static recipe with the engine. A builder
+under CPI returns only a hash, so for a program recipe the planner simulates the inner builder at
+the top level and passes its result as `{builder.intent}`. The multisig's builder calls the inner
+builder by CPI, with the vault as the rent payer, and uses the result only when its hash matches.
+It then compiles the instructions into the multisig's instructions. `verify_intent` checks that the
+inner implementation is approved, and the message shows the inner implementation's message.
+
+An approval or an execution names a transaction that the multisig already holds, so the transaction
+is its one `intent` output: the SHA-256 of its instructions in message form, where each account
+takes the union of its roles, because a stored message holds one role for each account. The builder
+reads the stored transaction. The transaction carries a witness: the intent that builds those
+instructions, and its accounts. `verify_intent` and `check_intent_message` build the witness as
+`check_intent` builds any intent, compare its message form with the output, and render its outcome
+where the message names the output. A member, or a bunker's owner, reads what the vote is for:
+
+```
+approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from <Squads vault> to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time>
+```
+
+`multisig.propose`, `multisig.approve`, and `multisig.execute` name no multisig. Squads v4
+implements each with `squads-builder`. Another multisig version is another builder and other
+implementations, and the bunker and the registry do not change, so one bunker vault can be a member
+of any version.
+
+1. A witness's postconditions are not checked. At approval nothing runs, and at execution only the
+   outer intent's guards hold. So the message shows only the witness's outcome.
+2. A witness or a stated intent has a static or a program recipe, holds no intent, and its builder
+   names no signer. A stated intent's message names only its inputs.
+3. The builder refuses a stored transaction that loads accounts from lookup tables, and a proposal
+   that does not fit one Squads transaction. Batches can be intents that create a batch and add one
+   stated intent to it each, and wait for a design of approvals across their transactions.
+4. An approval with its witness is about 1,560 bytes, so it needs a v1 transaction.
+
 ### 4.8 Versions and compatibility
 
 Interfaces and implementations use semver, and a version is published once. An intent can name a
@@ -713,7 +749,8 @@ the ids of the interface and the implementation fix it. A reader rejects an unkn
 because an ignored check is a loosened check.
 
 **Value types.** `u8` to `u128`, `i8` to `i128`, `bool`, `address`, `mint`, `string`, `bytes`, and
-arrays of them. In JSON an integer is a string, an address is base58, and an absent value is `null`.
+arrays of them, and `intent` (4.7). An `intent` input is an intent that the signer states, at most
+one for each interface, and an `intent` output is one that the recipe's accounts hold. In JSON an integer is a string, an address is base58, and an absent value is `null`.
 An input whose display names a mint is an amount: base units as a string, such as `"1626367"`, or
 a decimal as `{ "decimal": "1.626367" }`, so a decimal is never read as base units. Before the
 request compiles, the service converts each decimal to base units with the mint's decimals, and
@@ -1793,7 +1830,7 @@ on `verify` failures, payer rule failures, builder upgrades, refusal rates, and 
 | Toolchain (§3.2.3, §3.2.4) | `rust-toolchain.toml`, a `justfile`, and committed lockfiles in each workspace |
 | Rust (§3.2.8) | `rustfmt.toml`, Clippy with `-D warnings`, and workspace lints. No `unwrap`, `expect`, `panic!`, or `unsafe`. |
 | Programs (§3.2.1) | Checked arithmetic, and owner, PDA, and discriminator checks on every account read |
-| New dependencies (§3.2.2) | Anchor v2 (`otter-sec/anchor`, by git revision), the Squads v4 client, `wincode`, `bytemuck`, `spl-token-2022`, `spl-tlv-account-resolution`, `kvault-interface`, `klend-interface`, `litesvm`, `axum`, `vite`, and `react`. All pinned exactly. |
+| New dependencies (§3.2.2) | Anchor v2 (`otter-sec/anchor`, by git revision), the Squads v4 client, `wincode`, `bytemuck`, `spl-token-2022`, `spl-tlv-account-resolution`, `kvault-interface`, `klend-interface`, `litesvm` (with `precompiles` in tests), `axum`, `vite`, and `react`. All pinned exactly. |
 | Deployment (§3.5) | Local surfpool only |
 
 ## 9. Gates before production
@@ -1823,6 +1860,7 @@ Production is a separate project with its own design document.
 | The outcome-first message, its expiry, decimal amounts, and deprecation | `verify_intent` refuses an expired intent. The largest e2e message, a Hastra par redemption, is 897 bytes. |
 | SDP's ring program with share notes and a float, `check_intent`, `check_intent_after`, and projected state | Private Kamino and Jupiter Lend positions as share notes enter and exit on a mainnet fork, with no protocol code in the program (4.17). |
 | The bunker, `check_intent_message`, and the playground's bunker mode | A USDC and a SOL transfer land from a text signature. Other text, a replay, and another key fail (`e2e/bunker.mjs`). |
+| Squads v4 propose with a stated intent of a static or a program recipe, and approve and execute with a witness, for a keypair member and a bunker | In LiteSVM with the mainnet Squads v4 program, each one lands, and an approval of a proposal plans with the same witness. A witness, a stated intent, or a stored transaction that differs fails, and so does a bunker text that names another transfer (`programs/registry/tests/registry/squads`). |
 | A bunker's private spends: registration, shield, transfer to another owner, and `execute_private`, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays part to another owner, and enters Kamino with the rest. A proof of other text fails, and so does a text that names another amount (`tests/bunker.rs`, `e2e/bunker-private.mjs`). |
 
 The prototype also serves `POST /v1/prepare`, which returns the plan of a request of one step,
@@ -1831,22 +1869,23 @@ without `progress`. The service runs the loop. The Rust client does not run it y
 Not built:
 
 1. The multisig wallet and the static flows of 4.7, and a ceremony for the bunker's circuits (4.17).
+   Of multisig members: lookup tables, config transactions, batches, the guarantees of a witness or
+   a stated intent, nested intents in the service and the playground, and a surfnet e2e.
 2. A real Plume implementation, which needs a wallet that Plume approves, and WisdomTree implementations.
 3. Parity fixtures from SDP's builders, golden fixtures, and a compatibility corpus in CI.
-4. A fix for `RentPayerInRecipe`: mark each placeholder account in the builder roles.
-5. A LiteSVM feature set that matches the cluster.
-6. Of private intents (4.17): an implementation whose spend deposits and also consumes notes (the
+4. A LiteSVM feature set that matches the cluster.
+5. Of private intents (4.17): an implementation whose spend deposits and also consumes notes (the
    wallet builds and proves one, and none lands yet), policy rings, `bind`, a shielded implementation
    whose spend runs in SDP's ring program, a
    circuit's `module` and a WebAssembly prover, an app circuit's verifying key, ZK apps, the
    anonymous rail, the browser verifier's check of a shielded statement, and a check at `publish`
    that a recipe's circuit exists.
-7. The postconditions and clusters that SDP's other modules need (4.18).
-8. Of flows (4.19): program and remote flows, `POST /v1/intents/recover`, which finds an owner's
+6. The postconditions and clusters that SDP's other modules need (4.18).
+7. Of flows (4.19): program and remote flows, `POST /v1/intents/recover`, which finds an owner's
    stopping points with no `progress`, step inputs from earlier steps' outputs, the `data`,
    `balance`, and `committed` conditions, named terminal outcomes, the recoverable check, packing
    several intents into several transactions, Jito bundles, and `execute_step`.
-9. A limit on the spends that the local wallet records and never signs. It is a development
+8. A limit on the spends that the local wallet records and never signs. It is a development
    wallet, and it keeps them in memory until it restarts.
 
 ## 11. Cost

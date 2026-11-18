@@ -10,7 +10,6 @@ mod prepare;
 mod registry;
 mod settings;
 mod sign;
-mod squads;
 mod sync;
 mod tree;
 

@@ -41,11 +41,13 @@ impl<'r> Bytes<'r> {
     }
 }
 
-/// What a read needs: the documents, the addresses resolved so far, and the chain.
+/// What a read needs: the documents, the addresses resolved so far, the chain, and for a builder
+/// call the stated intent's build.
 pub(crate) struct Context<'r, C> {
     pub(crate) documents: Documents<'r>,
     pub(crate) addresses: &'r Addresses,
     pub(crate) chain: &'r C,
+    pub(crate) stated_build: &'r [u8],
 }
 
 impl<C> Clone for Context<'_, C> {
@@ -74,6 +76,15 @@ impl<'r, C: Chain> Context<'r, C> {
             ValueSource::Account => self.addresses.get(index).ok_or(EngineError::Unresolved { account: index }),
             ValueSource::Address => self.static_address(index),
             ValueSource::Output => self.output_address(index),
+            ValueSource::IntentInterface | ValueSource::IntentImplementation => {
+                let stated = self.addresses.stated_intent.as_ref().filter(|stated| stated.input == index);
+                let stated = stated.ok_or(EngineError::BadInput { input: index })?;
+
+                Ok(match value.source {
+                    ValueSource::IntentInterface => &stated.interface,
+                    _ => &stated.implementation,
+                })
+            }
             _ => Err(EngineError::BadEncoding),
         }
     }
@@ -121,7 +132,12 @@ impl<'r, C: Chain> Context<'r, C> {
     fn encoded(&self, value: ValueRef, encoding: Encoding) -> Result<Bytes<'r>, EngineError> {
         match value.source {
             ValueSource::Input => self.input(value.index, encoding),
-            ValueSource::Payer | ValueSource::Account | ValueSource::Address | ValueSource::Output => {
+            ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Address
+            | ValueSource::Output
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation => {
                 if !matches!(encoding, Encoding::Address | Encoding::Borsh) {
                     return Err(EngineError::BadEncoding);
                 }
@@ -129,9 +145,11 @@ impl<'r, C: Chain> Context<'r, C> {
                 self.address(value).map(|address| Bytes::borrowed(&address.0))
             }
             ValueSource::Bumps if encoding == Encoding::Borsh => Ok(Bytes::borrowed(self.addresses.builder_bumps())),
+            ValueSource::StatedBuild if encoding == Encoding::Borsh => Ok(Bytes::borrowed(self.stated_build)),
             ValueSource::None
             | ValueSource::Literal
             | ValueSource::Bumps
+            | ValueSource::StatedBuild
             | ValueSource::StepOutput
             | ValueSource::StepFact => Err(EngineError::BadEncoding),
         }

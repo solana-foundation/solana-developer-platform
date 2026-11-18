@@ -44,6 +44,7 @@ mod pod;
 mod post_condition;
 mod refs;
 mod region;
+pub mod registry;
 mod role;
 mod value_type;
 
@@ -63,6 +64,7 @@ pub use intent::{Intent, IntentOptions};
 pub use interface::Interface;
 pub use post_condition::CheckKind;
 pub use refs::{ValueRef, ValueSource};
+pub use registry::{version_seeds, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 pub use role::AccountRole;
 pub use value_type::{BaseType, ValueType};
 

@@ -12,10 +12,12 @@ members = [
     "crates/prover-wasm",
     "crates/registry-client",
     "crates/client",
+    "crates/check-call",
     "crates/chain",
     "crates/service",
     "crates/test-provider",
     "crates/cli",
+    "crates/squads",
     "crates/privacy-rings",
     "crates/local-wallet",
     "crates/private-earn-spike",
@@ -42,9 +44,11 @@ sdp-intents-client = { path = "crates/client" }
 sdp-intents-engine = { path = "crates/engine" }
 sdp-intents-lighthouse = { path = "crates/lighthouse" }
 sdp-intents-message = { path = "crates/message" }
+sdp-intents-check-call = { path = "crates/check-call" }
 sdp-intents-planner = { path = "crates/planner" }
 sdp-intents-privacy-rings = { path = "crates/privacy-rings" }
 sdp-intents-registry-client = { path = "crates/registry-client" }
+sdp-intents-squads = { path = "crates/squads" }
 sdp-intents-render = { path = "crates/render" }
 sdp-intents-spec = { path = "crates/spec" }
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }

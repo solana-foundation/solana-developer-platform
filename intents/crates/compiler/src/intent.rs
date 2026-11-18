@@ -3,7 +3,7 @@
 //! that holds it names the payers, the cluster, and the priority fee (`plan.rs`).
 
 use sdp_intents_spec::wire::{DocumentKind, IntentDocV1, PoolRefV1};
-use sdp_intents_spec::{Intent, IntentOptions};
+use sdp_intents_spec::{BaseType, Intent, IntentOptions};
 use serde_json::Value;
 
 use crate::borsh::encode;
@@ -64,8 +64,10 @@ pub(crate) fn read_intent<'c>(
     }
 
     let inputs = object.required("inputs", sink);
-    let inputs =
-        interface.as_ref().zip(inputs).and_then(|(found, node)| read_inputs(&node, &found.interface.schema, sink));
+    let inputs = interface
+        .as_ref()
+        .zip(inputs)
+        .and_then(|(found, node)| read_inputs(&node, &found.interface.schema, catalog, sink));
     let options = object.field("options").map_or(Some(IntentOptions::default()), |node| read_options(&node, sink));
 
     let interface = interface?.interface;
@@ -102,21 +104,30 @@ fn check_implements(
     }
 }
 
-fn read_inputs(node: &Node<'_>, schema: &Schema, sink: &mut Sink) -> Option<Vec<Vec<u8>>> {
+fn read_inputs(node: &Node<'_>, schema: &Schema, catalog: &Catalog, sink: &mut Sink) -> Option<Vec<Vec<u8>>> {
     let mut object = node.object(sink)?;
     let inputs: Vec<Option<Vec<u8>>> =
-        schema.inputs.iter().map(|field| read_input(&mut object, field, &node.pointer, sink)).collect();
+        schema.inputs.iter().map(|field| read_input(&mut object, field, &node.pointer, catalog, sink)).collect();
     object.finish(sink);
 
     inputs.into_iter().collect()
 }
 
 /// An optional input is `null` or left out when it is absent, and its borsh starts with the tag.
-fn read_input(object: &mut Object<'_>, field: &Field, pointer: &str, sink: &mut Sink) -> Option<Vec<u8>> {
+fn read_input(
+    object: &mut Object<'_>,
+    field: &Field,
+    pointer: &str,
+    catalog: &Catalog,
+    sink: &mut Sink,
+) -> Option<Vec<u8>> {
     let optional = field.shape.optional;
     let value = object.field(&field.name).filter(|value| !(optional && value.value.is_null()));
 
     match value {
+        Some(value) if field.shape.value_type.base == BaseType::StatedIntent => {
+            read_stated_intent(&value, catalog, sink)
+        }
         Some(value) if optional => {
             encode(&value, field.shape.value_type, sink).map(|bytes| [&[1], &bytes[..]].concat())
         }
@@ -128,6 +139,36 @@ fn read_input(object: &mut Object<'_>, field: &Field, pointer: &str, sink: &mut 
             None
         }
     }
+}
+
+/// A stated intent is an intent's `interface`, `implementation`, `inputs`, and `options`, which
+/// compile to its document. It cannot state or hold another intent.
+fn read_stated_intent(node: &Node<'_>, catalog: &Catalog, sink: &mut Sink) -> Option<Vec<u8>> {
+    let mut object = node.object(sink)?;
+    let compiled = read_intent(&mut object, catalog, sink);
+    object.finish(sink);
+    let compiled = compiled?;
+
+    let schema = &compiled.interface.schema;
+    let holds_intent = schema
+        .inputs
+        .iter()
+        .chain(&schema.outputs)
+        .any(|field| matches!(field.shape.value_type.base, BaseType::Intent | BaseType::StatedIntent));
+
+    if holds_intent {
+        sink.push(Diagnostic::new(
+            Code::InvalidValue,
+            &node.pointer,
+            "a stated intent cannot state or hold another intent",
+        ));
+
+        return None;
+    }
+
+    let len = u32::try_from(compiled.bytes.len()).ok()?;
+
+    Some([&len.to_le_bytes()[..], &compiled.bytes].concat())
 }
 
 fn read_options(node: &Node<'_>, sink: &mut Sink) -> Option<IntentOptions> {

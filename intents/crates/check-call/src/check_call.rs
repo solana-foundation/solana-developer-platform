@@ -12,6 +12,8 @@ use crate::bunker::{discriminator, meta, vec_bytes};
 /// `verify_intent`'s instructions sysvar, fee payer, rent payer, two indexes, and two versions.
 const VERIFY_FIXED_ACCOUNTS: usize = 7;
 const LAYOUT_LEN: usize = 8 + 4 + 8;
+/// A stated intent's interface index and implementation index.
+const STATED_ACCOUNTS: usize = 2;
 
 /// The registry instruction that checks the intent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -49,6 +51,8 @@ impl CheckCall {
 
         let fixed = verify.accounts.get(1..VERIFY_FIXED_ACCOUNTS).ok_or("verify_intent has too few accounts")?;
         let tail = verify.accounts.get(VERIFY_FIXED_ACCOUNTS..).ok_or("verify_intent has too few accounts")?;
+        let witness_start = tail.len().checked_sub(arguments.witness_accounts()?).ok_or("the witnesses are wrong")?;
+        let (tail, witness_accounts) = tail.split_at(witness_start);
         let chain_len = tail.len().checked_sub(usize::from(arguments.guarded)).ok_or("the guarded count is wrong")?;
         let built = arguments.built_span(position)?;
         let segment = instructions.get(built).ok_or("the segment is past the transaction")?;
@@ -68,6 +72,7 @@ impl CheckCall {
             &arguments.layout_without_lighthouse(),
             &[u8::try_from(chain_len).map_err(text)?],
             &vec_bytes(&indexed.bytes)?,
+            &vec_bytes(arguments.nested)?,
         ]
         .concat();
 
@@ -88,6 +93,7 @@ impl CheckCall {
                 meta(address, role)
             })
             .chain(extra.into_iter().map(|address| meta(address, AccountRole::Readonly)))
+            .chain(witness_accounts.iter().map(|witness| meta(witness.address, AccountRole::Readonly)))
             .collect::<Vec<_>>();
 
         if accounts.first().map(|meta| meta.address) != Some(fee_payer) {
@@ -107,6 +113,8 @@ struct VerifyArguments<'a> {
     layout: &'a [u8],
     guarded: u8,
     counts: [u8; 3],
+    /// The witnesses of the intent outputs (`programs/registry/src/verify/nested.rs`).
+    nested: &'a [u8],
 }
 
 impl<'a> VerifyArguments<'a> {
@@ -125,11 +133,49 @@ impl<'a> VerifyArguments<'a> {
         let outputs = vec()?;
         let bumps = vec()?;
         let builder_bumps = vec()?;
-        let layout = rest.get(..LAYOUT_LEN).ok_or("verify_intent's data is short")?;
+        let (layout, tail) = rest.split_at_checked(LAYOUT_LEN).ok_or("verify_intent's data is short")?;
+        rest = tail;
         let [guarded, snapshots, built, checks] =
             *layout.get(8..12).and_then(|bytes| bytes.first_chunk::<4>()).ok_or("no layout")?;
+        let mut vec = || -> Result<&'a [u8], String> {
+            let (len, tail) = rest.split_first_chunk::<4>().ok_or("verify_intent's data is short")?;
+            let len = usize::try_from(u32::from_le_bytes(*len)).map_err(text)?;
+            let (bytes, tail) = tail.split_at_checked(len).ok_or("verify_intent's data is short")?;
+            rest = tail;
 
-        Ok(Self { intent, outputs, bumps, builder_bumps, layout, guarded, counts: [snapshots, built, checks] })
+            Ok(bytes)
+        };
+        vec()?;
+        let nested = vec()?;
+
+        Ok(Self { intent, outputs, bumps, builder_bumps, layout, guarded, counts: [snapshots, built, checks], nested })
+    }
+
+    /// The accounts of the nested intents, which end `verify_intent`'s accounts: each witness's
+    /// header starts with its account count, and five `Vec<u8>` follow the header. A stated
+    /// intent's two indexes come last.
+    fn witness_accounts(&self) -> Result<usize, String> {
+        let Some((&count, mut rest)) = self.nested.split_first() else { return Ok(0) };
+
+        let witnesses = (0..count).try_fold(0usize, |total, _| {
+            let ([accounts, _, _], tail) =
+                rest.split_first_chunk::<3>().map(|(header, tail)| (*header, tail)).ok_or("the witnesses are short")?;
+            rest = (0..5).try_fold(tail, |tail, _| {
+                let (len, tail) = tail.split_first_chunk::<4>().ok_or("the witnesses are short")?;
+                let len = usize::try_from(u32::from_le_bytes(*len)).map_err(text)?;
+
+                tail.get(len..).ok_or_else(|| "the witnesses are short".to_owned())
+            })?;
+
+            total.checked_add(usize::from(accounts)).ok_or_else(|| "overflow".to_owned())
+        })?;
+        let stated = match rest {
+            [0] => 0,
+            [1, build @ ..] if build.len() >= 4 => STATED_ACCOUNTS,
+            _ => return Err("the nested intents do not parse".to_owned()),
+        };
+
+        witnesses.checked_add(stated).ok_or_else(|| "overflow".to_owned())
     }
 
     fn expires_at(&self) -> Result<u64, String> {

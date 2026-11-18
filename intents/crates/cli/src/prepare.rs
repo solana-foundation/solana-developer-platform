@@ -118,6 +118,7 @@ pub fn plan_request<'a>(request: &'a CompiledPlan<'_>) -> PlanRequest<'a> {
                 interface: &intent.interface.bytes,
                 implementation: &intent.implementation.bytes,
                 intent: &intent.bytes,
+                witnesses: &[],
             })
             .collect(),
         payers: Payers { fee: &request.payers.fee, rent: &request.payers.rent },
