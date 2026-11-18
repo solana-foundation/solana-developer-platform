@@ -129,8 +129,24 @@ export function renderTemplate(template: string, values: FormValues, wallets: Wa
     const known =
       wallets.find((wallet) => wallet.address === value)?.name ??
       MINTS.find((mint) => mint.address === value)?.symbol ??
-      VAULTS.find((vault) => vault.address === value)?.name;
+      VAULTS.find((vault) => vault.address === value)?.name ??
+      statedInterface(value);
 
     return known ?? (value.length > 30 ? shortAddress(value) : value);
   });
+}
+
+/// The interface of a stated intent's JSON, such as `token.transfer`, which the service renders in
+/// full once it plans.
+function statedInterface(value: string): string | undefined {
+  if (!value.startsWith("{")) return undefined;
+
+  try {
+    const parsed: unknown = JSON.parse(value);
+    const id = typeof parsed === "object" && parsed !== null && "interface" in parsed ? parsed.interface : undefined;
+
+    return typeof id === "string" ? id.replace(/^[^/]*\//, "").replace(/@.*$/, "") : undefined;
+  } catch {
+    return undefined;
+  }
 }
