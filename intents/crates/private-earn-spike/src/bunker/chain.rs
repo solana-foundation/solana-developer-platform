@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use sdp_intents_render::RecentSlot;
 use serde_json::{json, Value};
 use solana_address::Address;
 use solana_rpc_client::rpc_client::GetConfirmedSignaturesForAddress2Config;
@@ -185,4 +186,11 @@ fn vec_arg(bytes: &[u8]) -> Result<(&[u8], &[u8]), String> {
 
 fn text(cause: impl core::fmt::Display) -> String {
     cause.to_string()
+}
+
+/// The newest slot that the SlotHashes sysvar holds, which a private spend's text names.
+pub fn recent_slot(rpc: &Rpc) -> Result<RecentSlot, String> {
+    let data = rpc.data(&Address::from_str_const("SysvarS1otHashes111111111111111111111111111"))?;
+
+    RecentSlot::newest(&data).ok_or_else(|| "the SlotHashes sysvar holds no slot".to_owned())
 }

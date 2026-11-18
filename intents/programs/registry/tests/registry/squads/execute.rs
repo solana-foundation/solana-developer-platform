@@ -31,7 +31,7 @@ fn a_bunker_executes_a_transaction_that_its_owner_read() {
     approve_as_proposer(&mut setup).unwrap();
 
     let plan = vote_plan(&setup, Vote::Execute, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
-    let call = bunker_call(&plan, &owner).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let read = format!(
         "execute Squads transaction 1 of {} as {}: transfer 1 SOL from {} to {} || ",
         setup.multisig, setup.voter, setup.vault, setup.to

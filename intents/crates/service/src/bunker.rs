@@ -51,9 +51,21 @@ pub async fn prepare(service: &Service, body: &Value) -> Result<Value, ServiceEr
     let addresses = bunker::addresses(&owner).map_err(refused)?;
     let plan = plan_of(service, &request.to_string()).await?;
 
-    let nonce = nonce(service, &addresses.bunker).await?;
+    let [bunker_account, slot_hashes] = service
+        .chain
+        .accounts(&[addresses.bunker, bunker::SLOT_HASHES_SYSVAR], Freshness::Live)
+        .await?
+        .try_into()
+        .map_err(|_| refused("the RPC answered another number of accounts"))?;
+    let nonce = bunker_account
+        .map(|account| bunker::nonce(&account.data).ok_or_else(|| refused("the bunker's account is not a bunker")))
+        .transpose()?;
+    let recent = slot_hashes
+        .and_then(|account| bunker::RecentSlot::newest(&account.data))
+        .ok_or_else(|| refused("the SlotHashes sysvar holds no slot"))?;
     let cluster = request.get("cluster").and_then(Value::as_str).unwrap_or(DEFAULT_CLUSTER);
-    let call = BunkerCall::from_plan(&plan, &BunkerState { owner: &owner, nonce, cluster }).map_err(refused)?;
+    let state = BunkerState { owner: &owner, nonce, cluster, recent };
+    let call = BunkerCall::from_plan(&plan, &state).map_err(refused)?;
 
     Ok(json!({
         "owner": base58(&owner),

@@ -4,9 +4,10 @@
 use alloc::vec::Vec;
 
 use anchor_lang::prelude::*;
-use sdp_intents_render::bunker_suffix;
+use sdp_intents_render::{bunker_suffix, RecentSlot};
 
 use crate::error::BunkerError;
+use crate::recent::recent_slot;
 use crate::signed::signed_text;
 use crate::state::{BunkerV1, BUNKER_SEED, VAULT_SEED};
 use crate::CLUSTER;
@@ -19,16 +20,17 @@ pub struct Execute {
     pub vault: UncheckedAccount,
     pub instructions: Sysvar<SysvarInstructions>,
     pub registry: UncheckedAccount,
+    pub slot_hashes: UncheckedAccount,
 }
 
 /// The text that the owner signs: the intent's part, which the registry renders, then
-/// ` || bunker on <cluster> | nonce <nonce> | expires <UTC time>`.
-pub fn signed_text_for(intent_text: &[u8], nonce: u64, expires_at: u64) -> Vec<u8> {
-    [intent_text, bunker_suffix(CLUSTER, nonce, expires_at).as_bytes()].concat()
+/// ` || bunker on <cluster> | nonce <nonce> | expires <UTC time> | after slot <slot> <hash>`.
+pub fn signed_text_for(intent_text: &[u8], nonce: u64, expires_at: u64, recent: &RecentSlot) -> Vec<u8> {
+    [intent_text, bunker_suffix(CLUSTER, nonce, expires_at, recent).as_bytes()].concat()
 }
 
 impl Execute {
-    pub fn execute(&mut self, check: &[u8], remaining: &[AccountView]) -> Result<()> {
+    pub fn execute(&mut self, check: &[u8], recent: u64, remaining: &[AccountView]) -> Result<()> {
         require!(*self.registry.address() == REGISTRY, BunkerError::WrongAccount);
 
         let owner = self.bunker.owner;
@@ -52,7 +54,8 @@ impl Execute {
 
         let data = CheckData::read(check).map_err(ProgramError::from)?;
         let nonce = self.bunker.nonce();
-        let expected = signed_text_for(&inner.checked_text()?, nonce, data.expires_at);
+        let recent = recent_slot(self.slot_hashes.account(), recent)?;
+        let expected = signed_text_for(&inner.checked_text()?, nonce, data.expires_at, &recent);
         require!(signed.text == expected, BunkerError::WrongText);
 
         self.bunker.nonce = nonce.checked_add(1).ok_or(BunkerError::BadData)?.to_le_bytes();

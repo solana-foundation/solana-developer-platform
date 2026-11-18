@@ -17,7 +17,7 @@ mod values;
 pub use error::RenderError;
 pub use intent::{
     bunker_private_suffix, bunker_suffix, bunker_transfer_text, checks_text, nested_text, printable, sol, MessagePart,
-    TransferValues, BUNKER_FLOAT_NOTE,
+    RecentSlot, TransferValues, BUNKER_FLOAT_NOTE, RECENT_HASH_CHARS,
 };
 pub use template::{base58, with_decimals, Column};
 pub use time::utc_time;

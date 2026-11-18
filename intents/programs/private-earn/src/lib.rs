@@ -86,32 +86,39 @@ pub mod private_earn {
         ctx.accounts.register(leaf, proof)
     }
 
-    /// `private` is the spend's proof, the user tree's root, and the recovery records.
-    pub fn shield_private(ctx: &mut Context<ShieldPrivate>, spend: &[u8], private: &[u8]) -> Result<()> {
+    /// `private` is the spend's proof, the user tree's root, and the recovery records. `recent` is
+    /// the slot that the text names.
+    pub fn shield_private(ctx: &mut Context<ShieldPrivate>, spend: &[u8], private: &[u8], recent: u64) -> Result<()> {
         let remaining = ctx.remaining_accounts();
 
-        ctx.accounts.shield(spend, private, &remaining, &ctx.bumps)
+        ctx.accounts.shield(spend, private, recent, &remaining, &ctx.bumps)
     }
 
     /// A transfer to another owner of the pool. `private` is the spend's proof, the user tree's
-    /// root, and the recovery records.
-    pub fn transfer_private(ctx: &mut Context<TransferPrivate>, spend: &[u8], private: &[u8]) -> Result<()> {
+    /// root, and the recovery records. `recent` is the slot that the text names.
+    pub fn transfer_private(
+        ctx: &mut Context<TransferPrivate>,
+        spend: &[u8],
+        private: &[u8],
+        recent: u64,
+    ) -> Result<()> {
         let remaining = ctx.remaining_accounts();
 
-        ctx.accounts.transfer(spend, private, &remaining, &ctx.bumps)
+        ctx.accounts.transfer(spend, private, recent, &remaining, &ctx.bumps)
     }
 
     /// `check` is the data of the registry's `check_intent_message`, and `private` is the spend's
-    /// proof, the user tree's root, and the recovery records.
+    /// proof, the user tree's root, and the recovery records. `recent` is the slot that the text names.
     pub fn execute_private(
         ctx: &mut Context<ExecutePrivate>,
         pool_accounts: u8,
         spend: &[u8],
         check: &[u8],
         private: &[u8],
+        recent: u64,
     ) -> Result<()> {
         let remaining = ctx.remaining_accounts();
-        let args = ExecutePrivateArgs { pool_accounts, spend, check, private };
+        let args = ExecutePrivateArgs { pool_accounts, spend, check, private, recent };
 
         ctx.accounts.execute_private(&args, &remaining, &ctx.bumps)
     }

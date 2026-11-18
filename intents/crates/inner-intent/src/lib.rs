@@ -14,6 +14,7 @@ extern crate alloc;
 
 mod check_data;
 mod error;
+mod recent;
 
 use alloc::vec::Vec;
 
@@ -24,6 +25,7 @@ use sdp_intents_spec::builder::{IndexedInstruction, IndexedInstructions};
 
 pub use check_data::CheckData;
 pub use error::InnerError;
+pub use recent::{slot_hash, SLOT_HASHES};
 
 pub const REGISTRY: Address = Address::from_str_const("9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp");
 

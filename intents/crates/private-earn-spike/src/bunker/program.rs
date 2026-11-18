@@ -16,6 +16,7 @@ const ROOTS_OFFSET: usize = 8 + 4 + 1 + 32 * 20 * 2;
 const ROOTS: usize = 32;
 const USER_REGISTRY: Address = Address::from_str_const("regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ");
 const USER_RECORD_SEED: &[u8] = b"zolana/registry/v0";
+const SLOT_HASHES: Address = Address::from_str_const("SysvarS1otHashes111111111111111111111111111");
 
 /// The PDA that owns every bunker owner's notes.
 pub fn shared_owner() -> Address {
@@ -49,13 +50,15 @@ pub fn register(leaf: &[u8; 32], proof: &[u8; 256]) -> Option<Instruction> {
     Some(instruction("register", &[leaf, &vec_bytes(proof)?], vec![AccountMeta::new(users(), false)]))
 }
 
-/// `pool` holds the `ring_transact` accounts, and `private` the spend's proof, the user tree's
-/// root, and the recovery records.
-pub fn shield_private(pool: &[AccountMeta], spend: &[u8], private: &[u8]) -> Option<Instruction> {
-    let declared = [shared_owner(), ring_config(), users()].map(|address| AccountMeta::new_readonly(address, false));
+/// `pool` holds the `ring_transact` accounts, `private` the spend's proof, the user tree's root, and
+/// the recovery records, and `recent` the slot that the text names.
+pub fn shield_private(pool: &[AccountMeta], spend: &[u8], private: &[u8], recent: u64) -> Option<Instruction> {
+    let declared =
+        [shared_owner(), ring_config(), users(), SLOT_HASHES].map(|address| AccountMeta::new_readonly(address, false));
     let accounts = declared.into_iter().chain(program_signed(pool)).collect();
+    let args: [&[u8]; 3] = [&vec_bytes(spend)?, &vec_bytes(private)?, &recent.to_le_bytes()];
 
-    Some(instruction("shield_private", &[&vec_bytes(spend)?, &vec_bytes(private)?], accounts))
+    Some(instruction("shield_private", &args, accounts))
 }
 
 /// `recipient_record` is the recipient's record in the pool's user registry.
@@ -64,12 +67,14 @@ pub fn transfer_private(
     spend: &[u8],
     private: &[u8],
     recipient_record: &Address,
+    recent: u64,
 ) -> Option<Instruction> {
-    let declared = [shared_owner(), ring_config(), users(), *recipient_record]
+    let declared = [shared_owner(), ring_config(), users(), *recipient_record, SLOT_HASHES]
         .map(|address| AccountMeta::new_readonly(address, false));
     let accounts = declared.into_iter().chain(program_signed(pool)).collect();
+    let args: [&[u8]; 3] = [&vec_bytes(spend)?, &vec_bytes(private)?, &recent.to_le_bytes()];
 
-    Some(instruction("transfer_private", &[&vec_bytes(spend)?, &vec_bytes(private)?], accounts))
+    Some(instruction("transfer_private", &args, accounts))
 }
 
 /// The record of `owner` in the pool's user registry.
@@ -77,11 +82,20 @@ pub fn user_record(owner: &Address) -> Address {
     Address::find_program_address(&[USER_RECORD_SEED, owner.as_ref()], &USER_REGISTRY).0
 }
 
-pub fn execute_private(pool: &[AccountMeta], spend: &[u8], inner: &CheckCall, private: &[u8]) -> Option<Instruction> {
-    let declared = declared().map(|address| AccountMeta::new_readonly(address, false));
-    let accounts = declared.into_iter().chain(program_signed(pool)).chain(inner.accounts.iter().cloned()).collect();
+/// `recent` is the slot that the text names. The SlotHashes sysvar follows the declared accounts,
+/// and the action hash leaves it out, because the program checks its address.
+pub fn execute_private(
+    pool: &[AccountMeta],
+    spend: &[u8],
+    inner: &CheckCall,
+    private: &[u8],
+    recent: u64,
+) -> Option<Instruction> {
+    let declared = declared().into_iter().chain([SLOT_HASHES]).map(|address| AccountMeta::new_readonly(address, false));
+    let accounts = declared.chain(program_signed(pool)).chain(inner.accounts.iter().cloned()).collect();
     let pool_accounts = [u8::try_from(pool.len()).ok()?];
-    let args = [&pool_accounts[..], &vec_bytes(spend)?, &vec_bytes(&inner.data)?, &vec_bytes(private)?];
+    let args: [&[u8]; 5] =
+        [&pool_accounts, &vec_bytes(spend)?, &vec_bytes(&inner.data)?, &vec_bytes(private)?, &recent.to_le_bytes()];
 
     Some(instruction("execute_private", &args, accounts))
 }

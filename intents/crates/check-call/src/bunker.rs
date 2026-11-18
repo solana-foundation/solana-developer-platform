@@ -6,6 +6,7 @@
 use sdp_intents_planner::{AccountMeta, Budget, Instruction, Plan, Transaction, REGISTRY_PROGRAM};
 
 use crate::check_call::{CheckCall, CheckInstruction};
+pub use sdp_intents_render::RecentSlot;
 use sdp_intents_spec::{AccountRole, Address};
 use sha2::{Digest as _, Sha256};
 
@@ -15,6 +16,8 @@ const ED25519_PROGRAM: Address =
     spec(solana_address::Address::from_str_const("Ed25519SigVerify111111111111111111111111111"));
 const INSTRUCTIONS_SYSVAR: Address =
     spec(solana_address::Address::from_str_const("Sysvar1nstructions1111111111111111111111111"));
+pub const SLOT_HASHES_SYSVAR: Address =
+    spec(solana_address::Address::from_str_const("SysvarS1otHashes111111111111111111111111111"));
 const SYSTEM_PROGRAM: Address = Address([0; 32]);
 
 /// The nonce follows the discriminator and the owner in a bunker's account.
@@ -71,6 +74,8 @@ pub struct BunkerState<'a> {
     pub nonce: Option<u64>,
     /// The cluster that the bunker program names, such as `mainnet`.
     pub cluster: &'a str,
+    /// The slot that the text names, from [`RecentSlot::newest`].
+    pub recent: RecentSlot,
 }
 
 impl BunkerCall {
@@ -81,7 +86,7 @@ impl BunkerCall {
         let text = format!(
             "{}{}",
             intent.text,
-            sdp_intents_render::bunker_suffix(state.cluster, state.nonce.unwrap_or(0), check.expires_at)
+            sdp_intents_render::bunker_suffix(state.cluster, state.nonce.unwrap_or(0), check.expires_at, &state.recent)
         );
 
         let open = Instruction {
@@ -98,11 +103,13 @@ impl BunkerCall {
             meta(addresses.vault, AccountRole::Writable),
             meta(INSTRUCTIONS_SYSVAR, AccountRole::Readonly),
             meta(REGISTRY_PROGRAM, AccountRole::Readonly),
+            meta(SLOT_HASHES_SYSVAR, AccountRole::Readonly),
         ];
         let execute = Instruction {
             program: BUNKER_PROGRAM,
             accounts: fixed.into_iter().chain(check.accounts).collect(),
-            data: [&discriminator("global:execute")[..], &vec_bytes(&check.data)?].concat(),
+            data: [&discriminator("global:execute")[..], &vec_bytes(&check.data)?, &state.recent.slot.to_le_bytes()]
+                .concat(),
         };
 
         let budget = plan.transaction.budget;

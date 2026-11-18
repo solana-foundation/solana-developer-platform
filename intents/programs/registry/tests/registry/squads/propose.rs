@@ -54,7 +54,7 @@ fn a_bunker_proposes_a_transaction_that_its_owner_read() {
     let (mut setup, relayer) = bunker_setup(&owner, INITIATE).unwrap();
 
     let plan = propose_plan(&setup, &relayer.pubkey()).unwrap();
-    let call = bunker_call(&plan, &owner).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let read = format!(
         "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {} to {}, guaranteed onchain: ",
         setup.multisig, setup.voter, setup.vault, setup.to
@@ -89,7 +89,7 @@ fn a_bunker_proposes_an_intent_that_a_builder_builds() {
     let (mut setup, relayer) = bunker_setup(&owner, INITIATE).unwrap();
 
     let plan = propose_plan_of(&setup, &relayer.pubkey(), Transfer::Builder).unwrap();
-    let call = bunker_call(&plan, &owner).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     assert!(call.text.contains(&format!("transfer 1 SOL from {} to {}", setup.vault, setup.to)), "{}", call.text);
 
     send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();

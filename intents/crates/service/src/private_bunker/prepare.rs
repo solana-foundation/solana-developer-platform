@@ -7,8 +7,9 @@
 
 use serde_json::{json, Value};
 
+use sdp_intents_client::bunker::RecentSlot;
 use sdp_intents_client::json::base64;
-use sdp_intents_private_earn_spike::bunker::chain::{registered_leaves, unspent_notes};
+use sdp_intents_private_earn_spike::bunker::chain::{recent_slot, registered_leaves, unspent_notes};
 use sdp_intents_private_earn_spike::bunker::notes::{BunkerNote, RECOVERY_FIELDS};
 use sdp_intents_private_earn_spike::bunker::owner::BunkerOwner;
 use sdp_intents_private_earn_spike::bunker::program::{self as private, user_record};
@@ -81,7 +82,8 @@ impl Request {
 
     pub fn prepare(self, config: &PrivateBunker) -> Result<Value, String> {
         let rpc = Rpc::new(&config.rpc);
-        let built = self.build(config, &rpc)?;
+        let recent = recent_slot(&rpc)?;
+        let built = self.build(config, &rpc, &recent)?;
         let padded = padded_text(&built.signed)?;
         let public = padded_text(&built.public)?;
 
@@ -91,9 +93,10 @@ impl Request {
 
         let call = match (&self.action, &built.recipient) {
             (Action::Transfer { recipient, .. }, Some(_)) => {
-                private::transfer_private(&built.spend.accounts, &built.spend.data, &private, &user_record(recipient))
+                let record = user_record(recipient);
+                private::transfer_private(&built.spend.accounts, &built.spend.data, &private, &record, recent.slot)
             }
-            _ => private::shield_private(&built.spend.accounts, &built.spend.data, &private),
+            _ => private::shield_private(&built.spend.accounts, &built.spend.data, &private, recent.slot),
         };
         let call = call.ok_or("the call does not fit")?;
 
@@ -111,7 +114,7 @@ impl Request {
         }))
     }
 
-    fn build(&self, config: &PrivateBunker, rpc: &Rpc) -> Result<Built, String> {
+    fn build(&self, config: &PrivateBunker, rpc: &Rpc, recent: &RecentSlot) -> Result<Built, String> {
         let solana = SolanaRpc::new(config.rpc.clone());
         let indexer = SprIndexer::new(&config.indexer);
         let tree_id = tree_id(config)?;
@@ -137,6 +140,7 @@ impl Request {
                     depositor: &self.fee_payer,
                     cluster: &config.cluster,
                     expiry: draft.expiry(),
+                    recent: *recent,
                 };
                 let signed = shield.render();
                 let spend = plan.prove(draft, [0; 32], &indexer, &config.prover)?;
@@ -144,7 +148,7 @@ impl Request {
                 Ok(Built { spend, public: signed.clone(), signed, recipient: None })
             }
             Action::Transfer { mint, amount, recipient } => {
-                self.transfer(config, rpc, (mint, amount, recipient), expiry)
+                self.transfer(config, rpc, (mint, amount, recipient), expiry, recent)
             }
         }
     }
@@ -155,6 +159,7 @@ impl Request {
         rpc: &Rpc,
         (mint, amount, recipient): (solana_address::Address, u64, solana_address::Address),
         expiry: u64,
+        recent: &RecentSlot,
     ) -> Result<Built, String> {
         let solana = SolanaRpc::new(config.rpc.clone());
         let indexer = SprIndexer::new(&config.indexer);
@@ -170,7 +175,7 @@ impl Request {
         let payee = Payee { address, mint: token.mint, amount };
         let plan = self.plan(&notes, &[], &outputs, Some(&payee), tree_id, expiry);
         let draft = plan.draft(&indexer)?;
-        let texts = payee.texts(&config.cluster, draft.expiry())?;
+        let texts = payee.texts(&config.cluster, draft.expiry(), recent)?;
         let spend = plan.prove(draft, [0; 32], &indexer, &config.prover)?;
 
         Ok(Built { spend, signed: texts.signed, public: texts.public, recipient: Some(address) })

@@ -24,4 +24,6 @@ pub enum PrivateEarnError {
     TreeFull,
     #[msg("A transfer's outputs name no owner but the shared PDA, or more than one")]
     WrongRecipient,
+    #[msg("The text names a slot that the SlotHashes sysvar no longer holds")]
+    StaleText,
 }

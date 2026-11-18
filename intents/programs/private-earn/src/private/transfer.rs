@@ -1,0 +1,95 @@
+//! `transfer_private`: a bunker owner's private transfer to another owner of the pool. The text
+//! names the recipient, whom the spend's output shows anyway, and masks the amount and the mint,
+//! which stay private: the circuit renders both from the recipient's note into the text that the
+//! owner signs. The recipient's nullifier key comes from the pool's user registry, so a page cannot
+//! pay a note that the recipient cannot spend.
+
+use anchor_lang::prelude::*;
+use sdp_intents_bunker_proof::owner_hash;
+use sdp_intents_render::bunker_transfer_text;
+use sdp_intents_spec::Address as SpecAddress;
+
+use crate::error::PrivateEarnError;
+use crate::pool;
+use crate::private::proof::PrivateProof;
+use crate::private::users::{UsersV1, USERS_SEED};
+use crate::private::{recent_slot, CLUSTER, OWNER_SEED};
+use crate::RING_AUTH_SEED;
+
+const USER_REGISTRY: Address = Address::from_str_const("regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ");
+const USER_RECORD_SEED: &[u8] = b"zolana/registry/v0";
+/// A user record: a discriminator of 1, the owner, the bump, the nullifier key, the viewing key,
+/// and the merge scheme.
+const USER_RECORD_LEN: usize = 100;
+const USER_RECORD: u8 = 1;
+const RECORD_OWNER: core::ops::Range<usize> = 1..33;
+const RECORD_BUMP: usize = 33;
+const RECORD_NULLIFIER_KEY: core::ops::Range<usize> = 34..66;
+
+#[derive(Accounts)]
+pub struct TransferPrivate {
+    #[account(seeds = [OWNER_SEED], bump)]
+    pub owner: UncheckedAccount,
+    #[account(seeds = [RING_AUTH_SEED], bump)]
+    pub ring_config: UncheckedAccount,
+    #[account(seeds = [USERS_SEED], bump)]
+    pub users: Account<UsersV1>,
+    /// The recipient's record in the pool's user registry.
+    pub recipient_record: UncheckedAccount,
+    pub slot_hashes: UncheckedAccount,
+}
+
+impl TransferPrivate {
+    /// The remaining accounts are the pool's, in its order. The spend has no public leg.
+    pub fn transfer(
+        &mut self,
+        spend: &[u8],
+        private: &[u8],
+        recent: u64,
+        pool: &[AccountView],
+        bumps: &TransferPrivateBumps,
+    ) -> Result<()> {
+        let facts = pool::spend_facts(spend)?;
+        require!(facts.legs.iter().all(Option::is_none), PrivateEarnError::WrongLegs);
+
+        let recipient = recipient(&facts.output_owners, self.owner.address())?;
+        let nullifier_key = registered_nullifier_key(&self.recipient_record, &recipient)?;
+        let recipient_owner_hash = owner_hash(&recipient, &nullifier_key).map_err(|_| PrivateEarnError::BadData)?;
+
+        let recent = recent_slot(self.slot_hashes.account(), recent)?;
+        let text = bunker_transfer_text(None, &SpecAddress(recipient), CLUSTER, facts.expiry, &recent);
+        let proof = PrivateProof::read(private)?;
+        proof.check(text.as_bytes(), &facts, &self.users, self.owner.address(), &recipient_owner_hash)?;
+
+        let ring_seeds: [&[u8]; 2] = [RING_AUTH_SEED, &[bumps.ring_config]];
+        let owner_seeds: [&[u8]; 2] = [OWNER_SEED, &[bumps.owner]];
+
+        pool::ring_transact(pool, spend, &[&ring_seeds, &owner_seeds])
+    }
+}
+
+/// The one owner besides the shared PDA that the spend's outputs name.
+fn recipient(output_owners: &[[u8; 32]], shared: &Address) -> Result<[u8; 32]> {
+    let mut others = output_owners.iter().filter(|owner| *owner != shared.as_array());
+    let first = *others.next().ok_or(PrivateEarnError::WrongRecipient)?;
+    require!(others.all(|owner| *owner == first), PrivateEarnError::WrongRecipient);
+
+    Ok(first)
+}
+
+/// The nullifier key that `owner` registered with the pool, from its user record.
+fn registered_nullifier_key(record: &UncheckedAccount, owner: &[u8; 32]) -> Result<[u8; 32]> {
+    require!(record.owned_by(&USER_REGISTRY), PrivateEarnError::WrongAccount);
+
+    let data = record.try_borrow()?;
+    let fields = (data.first(), data.get(RECORD_OWNER), data.get(RECORD_BUMP), data.get(RECORD_NULLIFIER_KEY));
+    let (Some(&USER_RECORD), Some(record_owner), Some(&bump), Some(key)) = fields else {
+        return Err(PrivateEarnError::WrongAccount.into());
+    };
+    require!(data.len() == USER_RECORD_LEN && record_owner == owner.as_slice(), PrivateEarnError::WrongAccount);
+
+    let address = create_program_address(&[USER_RECORD_SEED, owner, &[bump]], &USER_REGISTRY)?;
+    require!(address == *record.address(), PrivateEarnError::WrongAccount);
+
+    Ok(*key.first_chunk::<32>().ok_or(PrivateEarnError::WrongAccount)?)
+}

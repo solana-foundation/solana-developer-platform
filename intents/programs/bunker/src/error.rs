@@ -14,4 +14,6 @@ pub enum BunkerError {
     WrongText,
     #[msg("The vault pays no fee and no rent")]
     VaultPays,
+    #[msg("The text names a slot that the SlotHashes sysvar no longer holds")]
+    StaleText,
 }

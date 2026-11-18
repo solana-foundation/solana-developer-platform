@@ -78,7 +78,7 @@ fn a_bunker_approves_a_transaction_that_its_owner_read() {
     let owner = Keypair::new();
     let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
-    let call = bunker_call(&plan, &owner).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
 
     let read = format!(
         "approve Squads transaction 1 of {} as {}: transfer 1 SOL from {} to {} || ",
@@ -91,13 +91,50 @@ fn a_bunker_approves_a_transaction_that_its_owner_read() {
     assert_eq!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }
 
+/// The owner signed the text when the SlotHashes sysvar held its slot. Once the sysvar no longer
+/// holds it, the bunker refuses the text, whatever its expiry says.
+#[test]
+fn a_bunker_refuses_a_text_whose_slot_is_no_longer_recent() {
+    let owner = Keypair::new();
+    let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
+    let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+    assert!(call.text.contains(&format!(" | after slot {RECENT_SLOT} ")), "{}", call.text);
+
+    hold_only_slot(&mut setup.svm, RECENT_SLOT + 512).unwrap();
+
+    let failed = send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap_err();
+    let stale = ERROR_CODE_OFFSET + bunker::BunkerError::StaleText as u32;
+    assert_eq!(failed.custom_code(), Some(stale), "{failed}");
+    assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
+}
+
+/// A text signed before its slot cannot know the slot's hash. The bunker refuses one whose hash is
+/// not the hash that the sysvar holds.
+#[test]
+fn a_bunker_refuses_a_text_that_names_another_hash_of_its_slot() {
+    let owner = Keypair::new();
+    let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
+    let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+    let guessed = RecentSlot { slot: RECENT_SLOT, hash: Keypair::new().pubkey().to_bytes() };
+    let guessed_text = sdp_intents_render::bunker_suffix("mainnet", 0, 0, &guessed);
+    let [guessed_hash, real_hash] = [&guessed_text, &call.text].map(|text| text.rsplit(' ').next().unwrap_or_default());
+    let other = format!("{}{guessed_hash}", call.text.strip_suffix(real_hash).unwrap_or_default());
+    assert_ne!(other, call.text);
+
+    let failed = send_signed(&mut setup, &owner, &relayer, &call, &other).unwrap_err();
+    let wrong_text = ERROR_CODE_OFFSET + bunker::BunkerError::WrongText as u32;
+    assert_eq!(failed.custom_code(), Some(wrong_text), "{failed}");
+}
+
 /// The owner signed a text that names another transaction, so the bunker refuses to vote.
 #[test]
 fn a_bunker_refuses_a_text_that_names_another_transaction() {
     let owner = Keypair::new();
     let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
-    let call = bunker_call(&plan, &owner).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let other = call.text.replacen("transfer 1 SOL", "transfer 2 SOL", 1);
     assert_ne!(other, call.text);
 

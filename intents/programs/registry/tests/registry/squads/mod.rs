@@ -17,6 +17,7 @@ use anchor_v2_testing::{Keypair, Signer};
 use sdp_intents_check_call::bunker::{self as bunker_call, BunkerCall, BunkerState};
 use sdp_intents_planner::{AccountMeta, Instruction, Plan};
 use sdp_intents_program_testing::{definitions, prepare_witnessed, send_instructions, Documents};
+use sdp_intents_render::RecentSlot;
 use sdp_intents_spec::AccountRole;
 use sdp_intents_squads::{self as squads, Member, VaultTransaction, ALL_PERMISSIONS};
 
@@ -40,6 +41,7 @@ const APPROVED: u8 = 3;
 /// The index of the vault transaction that the setup stores. A proposal takes the next one.
 const TRANSACTION_INDEX: u64 = 1;
 const NEXT_INDEX: u64 = 2;
+const RECENT_SLOT: u64 = 1_000;
 
 struct Setup {
     svm: LiteSVM,
@@ -387,12 +389,30 @@ fn bunker_setup(owner: &Keypair, permissions: u8) -> Result<(Setup, Keypair), Fa
     Ok((setup, relayer))
 }
 
-/// The bunker's call for `plan`, before the bunker has an account.
-fn bunker_call(plan: &Plan, owner: &Keypair) -> Result<BunkerCall, Failure> {
+/// The bunker's call for `plan`, before the bunker has an account. Its text names a slot that the
+/// SlotHashes sysvar holds.
+fn bunker_call(setup: &mut Setup, plan: &Plan, owner: &Keypair) -> Result<BunkerCall, Failure> {
     let owner = spec_address(&owner.pubkey());
-    let state = BunkerState { owner: &owner, nonce: None, cluster: "mainnet" };
+    let recent = hold_only_slot(&mut setup.svm, RECENT_SLOT)?;
+    let state = BunkerState { owner: &owner, nonce: None, cluster: "mainnet", recent };
 
     BunkerCall::from_plan(plan, &state).map_err(failure)
+}
+
+/// Makes `slot`, with a fresh hash, the only slot that the SlotHashes sysvar holds.
+fn hold_only_slot(svm: &mut LiteSVM, slot: u64) -> Result<RecentSlot, Failure> {
+    let recent = RecentSlot { slot, hash: Keypair::new().pubkey().to_bytes() };
+    let data = [&1u64.to_le_bytes()[..], &slot.to_le_bytes(), &recent.hash].concat();
+    let sysvar = solana_account::Account {
+        lamports: svm.minimum_balance_for_rent_exemption(data.len()),
+        data,
+        owner: Address::from_str_const("Sysvar1111111111111111111111111111111111111"),
+        executable: false,
+        rent_epoch: 0,
+    };
+    svm.set_account(solana(&bunker_call::SLOT_HASHES_SYSVAR), sysvar).map_err(|error| failure(format!("{error:?}")))?;
+
+    Ok(recent)
 }
 
 /// Sends the bunker's call with the owner's signature over `text`.

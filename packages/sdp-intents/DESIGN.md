@@ -686,9 +686,13 @@ what runs. The vault, a PDA with no data, holds the funds, and anyone sends and 
 2. The registry's `check_intent_message` checks the instructions as `check_intent` does, and
    returns the intent's part of the message, which `sdp-intents-render` renders onchain and
    offchain alike.
-3. The text must be that part, then ` || bunker on <cluster> | nonce <n> | expires <UTC time>`.
-   The nonce counts up, so a text runs once.
-4. The bunker runs the instructions as the vault, then `check_intent_after`. The vault pays no
+3. The text must be that part, then ` || bunker on <cluster> | nonce <n> | expires <UTC time> |
+   after slot <slot> <hash>`. The nonce counts up, so a text runs once.
+4. The slot must be one that the SlotHashes sysvar holds, and `<hash>` the first 12 base58
+   characters of its hash. Nobody knows a slot's hash before the slot, and the sysvar keeps 512
+   slots. So a text dies about 3.4 minutes after the slot that it names, whatever its expiry. A
+   check of the expiry alone cannot do this, because the chain cannot see when the owner signed.
+5. The bunker runs the instructions as the vault, then `check_intent_after`. The vault pays no
    fee and no rent.
 
 An SPL transfer costs about 121,500 compute units. Rendering is about 37,000 of them. The
@@ -715,7 +719,7 @@ instructions, and its accounts. `verify_intent` and `check_intent_message` build
 where the message names the output. A member, or a bunker's owner, reads what the vote is for:
 
 ```
-approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from <Squads vault> to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time>
+approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from <Squads vault> to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
 ```
 
 A config transaction changes the multisig itself. `multisig.proposeAddMember`,
@@ -1392,7 +1396,8 @@ off by default.
    nullifier secret. The records are in the program's instruction, so the owner rebuilds every note
    from the wallet and the chain alone, whatever ciphertext a page wrote.
 5. The program renders the text, recomputes its commitment with `sol_poseidon`, and binds each public
-   leg to it. `shield_private` allows one SPL deposit, from the signer that the text names. Its spend
+   leg to it. The text ends with a recent slot and its hash, as a bunker's does (4.7), and has no
+   nonce: the spend's nullifiers make it run once. `shield_private` allows one SPL deposit, from the signer that the text names. Its spend
    opens with an address slot of the shared PDA, because the pool needs a real first slot.
    `execute_private` allows legs only to and from the buffer. Each token account of the buffer ends
    the call where it started, or at most one grid step above, which the text names. A proof fixes the

@@ -18,7 +18,7 @@ use sdp_intents_chain::{CachedRpc, SimulateIn};
 use sdp_intents_compiler::Catalog;
 use sdp_intents_planner::{Plan, ShieldedLeg};
 use sdp_intents_privacy_rings::{Amount, Endpoints, Shielded, ShieldedWallet};
-use sdp_intents_private_earn_spike::bunker::chain::{registered_leaves, unspent_notes};
+use sdp_intents_private_earn_spike::bunker::chain::{recent_slot, registered_leaves, unspent_notes};
 use sdp_intents_private_earn_spike::bunker::notes::BunkerNote;
 use sdp_intents_private_earn_spike::bunker::owner::{derivation_message, BunkerOwner};
 use sdp_intents_private_earn_spike::bunker::program::{self as private, execute_private_hash, known_roots, users};
@@ -282,6 +282,7 @@ impl Bunker {
         let draft = plan.draft(&self.indexer)?;
         let expiry = draft.expiry();
         let spend = self.prove_pool(&plan, draft, [0; 32])?;
+        let recent = recent_slot(&self.rpc)?;
 
         let shield = ShieldText {
             amount: AMOUNT,
@@ -290,6 +291,7 @@ impl Bunker {
             depositor: &depositor.pubkey(),
             cluster: CLUSTER,
             expiry,
+            recent,
         };
         let text = shield.render();
         println!("   the owner signs: {text}");
@@ -298,7 +300,8 @@ impl Bunker {
         // own rendering refuses.
         let other = ShieldText { amount: AMOUNT / 2, ..shield }.render();
         let forged = self.sign(&spend, &Texts::plain(&other), self.owner_signs())?;
-        let refused = private::shield_private(&spend.accounts, &spend.data, &forged.private).ok_or("too large")?;
+        let refused =
+            private::shield_private(&spend.accounts, &spend.data, &forged.private, recent.slot).ok_or("too large")?;
         let failure = self
             .rpc
             .simulate_failure_with(&[refused], &self.relayer, &[&depositor])?
@@ -308,7 +311,8 @@ impl Bunker {
 
         let signed = self.sign(&spend, &Texts::plain(&text), self.owner_signs())?;
         assert_eq!(signed.padded.get(..text.len()), Some(text.as_bytes()));
-        let instruction = private::shield_private(&spend.accounts, &spend.data, &signed.private).ok_or("too large")?;
+        let instruction =
+            private::shield_private(&spend.accounts, &spend.data, &signed.private, recent.slot).ok_or("too large")?;
         report("shield", &self.rpc.send_with(&[instruction], &self.relayer, &[&depositor], &Keypair::new().pubkey())?);
 
         Ok(())
@@ -366,13 +370,14 @@ impl Bunker {
         let (notes, outputs) = ([note], [(usdc.pool_mint(), kept)]);
         let plan = self.plan(&notes, &[], &[], &outputs, Some(&payee));
         let draft = plan.draft(&self.indexer)?;
-        let texts = payee.texts(CLUSTER, draft.expiry())?;
+        let recent = recent_slot(&self.rpc)?;
+        let texts = payee.texts(CLUSTER, draft.expiry(), &recent)?;
         let spend = self.prove_pool(&plan, draft, [0; 32])?;
         let record = private::user_record(&recipient.address());
         println!("   the owner signs: {}", texts.signed);
         println!("   the program renders: {}", texts.public);
 
-        let other = Payee { amount: PAID / 4, ..payee }.texts(CLUSTER, 0)?.signed;
+        let other = Payee { amount: PAID / 4, ..payee }.texts(CLUSTER, 0, &recent)?.signed;
         let lying = Texts { signed: &other, public: &texts.public, recipient: Some(&payee.address) };
         assert!(self.sign(&spend, &lying, self.owner_signs()).is_err(), "a proof of a text that names another amount");
         println!("   refused: no proof holds for a text that names another amount");
@@ -380,7 +385,8 @@ impl Bunker {
         let honest = Texts { signed: &texts.signed, public: &texts.public, recipient: Some(&payee.address) };
         let signed = self.sign(&spend, &honest, self.owner_signs())?;
         let instruction =
-            private::transfer_private(&spend.accounts, &spend.data, &signed.private, &record).ok_or("too large")?;
+            private::transfer_private(&spend.accounts, &spend.data, &signed.private, &record, recent.slot)
+                .ok_or("too large")?;
         report("transfer", &self.rpc.send(&[instruction], &self.relayer, &Keypair::new().pubkey())?);
 
         let paid = Amount { asset: usdc.mint, amount: PAID };
@@ -434,11 +440,13 @@ impl Bunker {
         let hash = execute_private_hash(draft.pool_accounts()?, &check);
         let spend = self.prove_pool(&plan, draft, hash)?;
 
-        let text = execute_text(intent_text, CLUSTER, expires_at);
+        let recent = recent_slot(&self.rpc)?;
+        let text = execute_text(intent_text, CLUSTER, expires_at, &recent);
         println!("   the owner signs: {text}");
         let signed = self.sign(&spend, &Texts::plain(&text), self.owner_signs())?;
         let instruction: Instruction =
-            private::execute_private(&spend.accounts, &spend.data, &check, &signed.private).ok_or("too large")?;
+            private::execute_private(&spend.accounts, &spend.data, &check, &signed.private, recent.slot)
+                .ok_or("too large")?;
         report("enter", &self.rpc.send(&[instruction], &self.relayer, &Keypair::new().pubkey())?);
 
         let held = self.notes(&[*usdc, shares])?;

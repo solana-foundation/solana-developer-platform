@@ -4,7 +4,7 @@
 //! The owner's funds sit at the vault, a PDA that holds no data, so it can send SOL. `execute`
 //! takes an Ed25519 instruction right before it, in which the owner signs the text. The registry's
 //! `check_intent_message` checks the intent's instructions and renders its part of the text. The
-//! bunker adds the nonce and the expiry, and refuses any other text. It then runs the instructions
+//! bunker adds the nonce, the expiry, and a recent slot, and refuses any other text. It then runs the instructions
 //! as the vault, and `check_intent_after` checks the postconditions. Anyone can send the
 //! transaction and pay its fees and rent. The vault pays neither.
 
@@ -17,6 +17,7 @@ use anchor_lang::prelude::*;
 mod error;
 mod execute;
 mod open;
+mod recent;
 mod signed;
 mod state;
 
@@ -42,10 +43,11 @@ pub mod bunker {
         ctx.accounts.open(owner, ctx.bumps.bunker)
     }
 
-    /// `check` is the data of the registry's `check_intent_message` for the intent.
-    pub fn execute(ctx: &mut Context<Execute>, check: &[u8]) -> Result<()> {
+    /// `check` is the data of the registry's `check_intent_message` for the intent. `recent` is the
+    /// slot that the text names, which the SlotHashes sysvar must still hold.
+    pub fn execute(ctx: &mut Context<Execute>, check: &[u8], recent: u64) -> Result<()> {
         let remaining = ctx.remaining_accounts();
 
-        ctx.accounts.execute(check, &remaining)
+        ctx.accounts.execute(check, recent, &remaining)
     }
 }
