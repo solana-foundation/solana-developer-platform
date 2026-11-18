@@ -212,6 +212,35 @@ pub mod registry {
         verify::check_intent_message(&ctx.accounts, &passed, args)
     }
 
+    /// Writes the state of an intent's guarded accounts to the payer's memory account, before a stored
+    /// transaction runs the intent's instructions (`sdp_intents_lighthouse::HeldGuards`).
+    pub fn remember_guards(
+        ctx: &mut Context<HeldGuardAccounts>,
+        intent: &[u8],
+        outputs: &[u8],
+        bumps: &[u8],
+    ) -> Result<()> {
+        let passed = ctx.remaining_accounts();
+        verify::remember_guards(
+            &ctx.accounts,
+            ctx.bumps.memory,
+            &passed,
+            verify::HeldGuardArgs { intent, outputs, bumps },
+        )
+    }
+
+    /// The intent's guards from the remembered state, after the stored transaction ran its
+    /// instructions. It closes the memory account.
+    pub fn check_guards(
+        ctx: &mut Context<HeldGuardAccounts>,
+        intent: &[u8],
+        outputs: &[u8],
+        bumps: &[u8],
+    ) -> Result<()> {
+        let passed = ctx.remaining_accounts();
+        verify::check_guards(&ctx.accounts, &passed, verify::HeldGuardArgs { intent, outputs, bumps })
+    }
+
     /// The postconditions of an intent that `check_intent` checked, after the calling program ran
     /// its instructions. `before` holds each guarded account's state before it ran them.
     // The arguments are the instruction's data as clients encode it.

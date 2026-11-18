@@ -6,6 +6,7 @@
 
 pub mod buffer;
 pub mod config;
+pub mod held;
 pub mod index;
 pub mod organization;
 pub mod version;

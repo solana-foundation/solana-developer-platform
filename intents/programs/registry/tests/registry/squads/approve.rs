@@ -31,7 +31,7 @@ fn a_member_approves_a_transaction_that_the_message_names() {
 fn the_planner_refuses_a_witness_that_the_transaction_does_not_hold() {
     let (setup, voter) = keypair_setup(VOTE).unwrap();
     let approve = vote_documents(&setup, Vote::Approve, TRANSACTION_INDEX, &voter.pubkey()).unwrap();
-    let witness = witness_documents(&setup, Transfer::Static, 2 * SOL).unwrap();
+    let witness = witness_documents(&setup, Transfer::Static, 2 * SOL, Held::No).unwrap();
 
     let refused = prepare_witnessed(&setup.svm, &approve, &[witness.as_witness(spec_address(&setup.vault))]);
 

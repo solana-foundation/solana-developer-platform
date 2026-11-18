@@ -49,6 +49,15 @@ pub fn program_address(seeds: &[&[u8]], bump: u8, program: &Address) -> Option<A
     with_bump(parts, bump, program)
 }
 
+/// The address of `seeds` under `program` with the canonical bump, which a search finds.
+pub fn find_program_address(seeds: &[&[u8]], program: &Address) -> Option<Address> {
+    let mut storage = [Bytes::EMPTY; MAX_SEEDS];
+    let parts = storage.get_mut(..seeds.len())?;
+    parts.iter_mut().zip(seeds).for_each(|(part, seed)| *part = Bytes::borrowed(seed));
+
+    find(parts, program).map(|derived| derived.address)
+}
+
 /// The address of `seeds` with `bump` under `program`, when `bump` is the canonical bump. Each
 /// candidate is one SHA-256 and one curve check, which cost far less than the search's 1,500
 /// compute units for each bump.

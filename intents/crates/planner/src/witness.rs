@@ -14,7 +14,8 @@ use sdp_intents_spec::{AccountRole, Address, RecipeKind};
 use crate::plan::Built;
 use crate::registry::{index_address, version_address};
 use crate::segment::{Earlier, MAX_BUILDER_SIMULATIONS};
-use crate::{Instruction, PlanError, Simulation, SimulationResult, Witness};
+use crate::{AccountMeta, Instruction, PlanError, Simulation, SimulationResult, Witness};
+use sdp_intents_lighthouse::{GuardCall, HeldGuardInputs};
 
 /// A witness as `verify_intent` takes it.
 #[derive(Clone, Debug)]
@@ -137,7 +138,13 @@ impl<'a> WitnessPlanner<'a> {
             return Err(PlanError::WitnessRecipe);
         }
 
-        if message_form_hash(&built.instructions)? != self.expected {
+        let held = self.recipe.intent().options()?.assertions;
+        let stored = match held {
+            true => self.held(&built)?,
+            false => built.instructions.clone(),
+        };
+
+        if message_form_hash(&stored)? != self.expected {
             return Err(PlanError::WitnessDiffers);
         }
 
@@ -158,8 +165,10 @@ impl<'a> WitnessPlanner<'a> {
             return Ok(WitnessStep::Fetch(missing));
         }
 
-        let message = values.render(self.recipe.implementation().message()?, Column::Message)?;
-        let encoded = Encoded::new(&self.recipe, &self.extra_accounts, &built, &message_accounts)?;
+        let outcome = values.render(self.recipe.implementation().message()?, Column::Message)?;
+        let guarantees = if held { values.guarantees()? } else { Vec::new() };
+        let message = sdp_intents_render::nested_text(&outcome, &guarantees);
+        let encoded = Encoded::new(&self.recipe, &self.extra_accounts, &stored, &message_accounts)?;
 
         Ok(WitnessStep::Planned(PlannedWitness {
             bytes: encoded.bytes(self.intent, &built)?,
@@ -167,6 +176,28 @@ impl<'a> WitnessPlanner<'a> {
             message,
         }))
     }
+
+    /// The witness's instructions between the registry's held guards, as the stored transaction
+    /// holds them (`sdp_intents_lighthouse::HeldGuards`).
+    fn held(&self, built: &Built) -> Result<Vec<Instruction>, PlanError> {
+        let named = built.instructions.iter().flat_map(|instruction| instruction.accounts.iter());
+        let named = named.map(|meta| sdp_intents_lighthouse::Meta { address: meta.address, role: meta.role });
+        let inputs = HeldGuardInputs { recipe: &self.recipe, intent: self.intent, outputs: &built.outputs };
+        let calls = inputs.calls(named).map_err(PlanError::Guard)?;
+
+        Ok([guard_instruction(calls.remember)]
+            .into_iter()
+            .chain(built.instructions.iter().cloned())
+            .chain([guard_instruction(calls.check)])
+            .collect())
+    }
+}
+
+/// A held guard call as the planner's instruction.
+pub(crate) fn guard_instruction(call: GuardCall) -> Instruction {
+    let accounts = call.accounts.iter().map(|meta| AccountMeta { address: meta.address, role: meta.role }).collect();
+
+    Instruction { program: call.program, accounts, data: call.data }
 }
 
 /// A witness's accounts and indexed instructions. The accounts after the two indexes and the two
@@ -184,7 +215,7 @@ impl Encoded {
     fn new(
         recipe: &Recipe<'_>,
         extra_accounts: &[Address],
-        built: &Built,
+        instructions: &[Instruction],
         message_accounts: &[Address],
     ) -> Result<Self, PlanError> {
         let interface = recipe.interface().id();
@@ -197,11 +228,9 @@ impl Encoded {
         let chain: Vec<Address> = table.into_iter().chain(extra_accounts.iter().copied()).collect();
         let chain_len = u8::try_from(chain.len()).map_err(|_| too_many(chain.len()))?;
 
-        let mut indexed = Indexed {
-            addresses: chain,
-            bytes: vec![u8::try_from(built.instructions.len()).map_err(|_| too_many(built.instructions.len()))?],
-        };
-        built.instructions.iter().try_for_each(|instruction| indexed.push(instruction))?;
+        let count = u8::try_from(instructions.len()).map_err(|_| too_many(instructions.len()))?;
+        let mut indexed = Indexed { addresses: chain, bytes: vec![count] };
+        instructions.iter().try_for_each(|instruction| indexed.push(instruction))?;
         message_accounts.iter().try_for_each(|address| indexed.index(*address).map(drop))?;
         let rent_payer = indexed.index(*recipe.payers().rent)?;
 

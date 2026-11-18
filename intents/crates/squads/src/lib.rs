@@ -121,7 +121,14 @@ impl VaultTransaction<'_> {
     /// Creates the vault transaction and its proposal. The proposer pays their rent.
     pub fn create(&self) -> Result<Vec<Instruction>, String> {
         let message = Message::compile(self.instructions, &vault_address(self.multisig)?)?;
-        let args = [&[0u8, 0][..], &borsh_bytes(&message.encode()?)?, &[0]].concat();
+
+        self.create_encoded(&message.encode()?)
+    }
+
+    /// `create` for a message that the caller encoded in Squads' compact form, such as one that
+    /// loads keys from lookup tables. `instructions` is unused.
+    pub fn create_encoded(&self, message: &[u8]) -> Result<Vec<Instruction>, String> {
+        let args = [&[0u8, 0][..], &borsh_bytes(message)?, &[0]].concat();
         let create = instruction(
             "vault_transaction_create",
             &args,

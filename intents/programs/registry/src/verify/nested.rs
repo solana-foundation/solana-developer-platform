@@ -22,6 +22,7 @@ use alloc::vec::Vec;
 
 use anchor_lang::prelude::*;
 use sdp_intents_engine::{message_form, MessageInstruction, Payers, Recipe};
+use sdp_intents_lighthouse::{GuardCall, HeldGuardInputs};
 use sdp_intents_render::{intent_outputs, Column, Values};
 use sdp_intents_spec::builder::{IndexedInstruction, IndexedInstructions};
 use sdp_intents_spec::wire::DocumentKind;
@@ -166,7 +167,12 @@ impl Witness<'_> {
             .map_err(|_| RegistryError::WrongWitness)?
             .collect::<core::result::Result<Vec<_>, _>>()
             .map_err(|_| RegistryError::WrongWitness)?;
-        self.check_built(&recipe, &chain, &built, rest, rent_payer)?;
+        let held = recipe.intent().options().map_err(|error| refused(error.into()))?.assertions;
+        let inner = match held {
+            true => self.check_held(&recipe, &built, rest)?,
+            false => &built[..],
+        };
+        self.check_built(&recipe, &chain, inner, rest, rent_payer)?;
 
         let form = message_form_hash(&built, rest)?;
         require!(form == *output, RegistryError::WitnessDiffers);
@@ -179,8 +185,44 @@ impl Witness<'_> {
             stated_intent: None,
         };
         let template = recipe.implementation().message().map_err(|error| refused(error.into()))?;
+        let outcome = values.render(template, Column::Message).map_err(not_rendered)?;
+        let guarantees = if held { values.guarantees().map_err(not_rendered)? } else { Vec::new() };
 
-        values.render(template, Column::Message).map_err(not_rendered)
+        Ok(sdp_intents_render::nested_text(&outcome, &guarantees))
+    }
+
+    /// The intent's instructions between its held guards, once both guard calls are the ones that
+    /// the registry builds for them.
+    fn check_held<'b>(
+        &self,
+        recipe: &Recipe<'_>,
+        built: &'b [IndexedInstruction<'b>],
+        accounts: &[AccountView],
+    ) -> Result<&'b [IndexedInstruction<'b>]> {
+        let [remember, inner @ .., check] = built else { return Err(RegistryError::WrongWitness.into()) };
+        let resolved =
+            inner.iter().map(|instruction| Resolved::new(instruction, accounts)).collect::<Result<Vec<_>>>()?;
+        let named = resolved
+            .iter()
+            .flat_map(|instruction| instruction.accounts.iter())
+            .map(|(address, role)| sdp_intents_lighthouse::Meta { address: *address, role: *role });
+        let inputs = HeldGuardInputs { recipe, intent: self.intent, outputs: self.outputs };
+        let expected = inputs.calls(named).map_err(|_| RegistryError::WrongWitness)?;
+
+        let matches = |instruction: &IndexedInstruction<'_>, call: &GuardCall| {
+            Resolved::new(instruction, accounts).is_ok_and(|found| {
+                found.program == call.program
+                    && found.data == call.data.as_slice()
+                    && found
+                        .accounts
+                        .iter()
+                        .map(|(address, role)| (*address, *role))
+                        .eq(call.accounts.iter().map(|meta| (meta.address, meta.role)))
+            })
+        };
+        require!(matches(remember, &expected.remember) && matches(check, &expected.check), RegistryError::WrongWitness);
+
+        Ok(inner)
     }
 
     /// The instructions are what the implementation builds, as `check_intent` compares them. A

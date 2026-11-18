@@ -69,10 +69,10 @@ pub use error::EngineError;
 pub use instructions::{BuiltAccount, BuiltInstruction, Instructions};
 pub use message_form::{message_form, MessageInstruction};
 pub use payers::Payers;
-pub use pda::{program_address, ASSOCIATED_TOKEN_PROGRAM};
+pub use pda::{find_program_address, program_address, ASSOCIATED_TOKEN_PROGRAM};
 pub use private::{blank_flow_intent, blank_private_inputs};
 pub use recipe::{Bumps, Missing, NamedAta, Recipe, Resolution, StatedIntent};
-pub use stated::StatedVersions;
+pub use stated::{version_address, StatedVersions};
 pub use value::Bytes;
 
 /// The associated token account of `owner` for `mint`, under `token_program`.

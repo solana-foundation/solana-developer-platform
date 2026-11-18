@@ -30,18 +30,21 @@ pub(crate) fn stated_versions(documents: &Documents<'_>) -> Result<Option<Stated
     let Some(input) = position.and_then(|position| u8::try_from(position).ok()) else { return Ok(None) };
 
     let intent = Intent::parse(stated_document(documents, input)?).map_err(|_| EngineError::BadInput { input })?;
-    let version = |kind: DocumentKind, id: &DocumentIdV1| {
-        let seeds = version_seeds(kind, id).ok_or(EngineError::BadInput { input })?;
-        let parts = seeds.map(Bytes::borrowed);
-
-        find(&parts, &REGISTRY_PROGRAM).map(|derived| derived.address).ok_or(EngineError::BadInput { input })
-    };
+    let version =
+        |kind: DocumentKind, id: &DocumentIdV1| version_address(kind, id).ok_or(EngineError::BadInput { input });
 
     Ok(Some(StatedVersions {
         input,
         interface: version(DocumentKind::Interface, intent.interface())?,
         implementation: version(DocumentKind::Implementation, intent.implementation())?,
     }))
+}
+
+/// The registry's version account of `id`.
+pub fn version_address(kind: DocumentKind, id: &DocumentIdV1) -> Option<Address> {
+    let parts = version_seeds(kind, id)?.map(Bytes::borrowed);
+
+    find(&parts, &REGISTRY_PROGRAM).map(|derived| derived.address)
 }
 
 /// The document of the stated intent at `input`, without its length.

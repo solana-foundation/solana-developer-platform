@@ -80,6 +80,15 @@ pub fn bunker_transfer_text(
 /// text. The float keeps what the wallet's rounding leaves, at most one grid step of each token.
 pub const BUNKER_FLOAT_NOTE: &str = " || rounding leaves at most 0.01 of each token to the float";
 
+/// The text of a nested intent: its outcome, then the guarantees that its stored transaction holds,
+/// such as `transfer 1 SOL from A to B, guaranteed onchain: B receives at least 1 of SOL`.
+pub fn nested_text(outcome: &str, guarantees: &[String]) -> String {
+    match guarantees.is_empty() {
+        true => outcome.to_owned(),
+        false => format!("{outcome}, guaranteed onchain: {}", guarantees.join("; ")),
+    }
+}
+
 /// Lamports as SOL, such as `0.00148844`.
 pub fn sol(lamports: u64) -> String {
     with_decimals(lamports.to_string(), Some(9))

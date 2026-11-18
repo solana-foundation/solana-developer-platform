@@ -200,8 +200,9 @@ impl<'r, C: Chain> Values<'r, '_, C> {
     }
 }
 
-/// The message of a stated intent: its implementation's message, with its inputs. The intent did
-/// not run, so a message that names an account, a payer, or an output does not render.
+/// The message of a stated intent: its implementation's message, with its inputs, then the
+/// guarantees that its stored transaction holds when the intent asks for assertions. The intent did
+/// not run, so a template that names an account, a payer, or an output does not render.
 pub fn stated_intent_message<C: Chain>(
     interface: &[u8],
     implementation: &[u8],
@@ -211,16 +212,33 @@ pub fn stated_intent_message<C: Chain>(
     let nobody = Address::default();
     let payers = sdp_intents_engine::Payers { fee: &nobody, rent: &nobody };
     let recipe = Recipe::parse_published(interface, implementation, intent, payers)?;
-    let template = recipe.implementation().message()?;
-    let names_more = template.windows(2).any(|pair| matches!(pair, [b'{', b'a' | b'p' | b'o']));
 
-    if names_more || recipe.stated_intent()?.is_some() {
+    if recipe.stated_intent()?.is_some() {
         return Err(RenderError::BadTemplate);
     }
 
     let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None };
+    let render = |template: &[u8]| match template.windows(2).any(|pair| matches!(pair, [b'{', b'a' | b'p' | b'o'])) {
+        true => Err(RenderError::BadTemplate),
+        false => values.render(template, crate::Column::Message),
+    };
+    let outcome = render(recipe.implementation().message()?)?;
 
-    values.render(template, crate::Column::Message)
+    if !recipe.intent().options()?.assertions {
+        return Ok(outcome);
+    }
+
+    let interface = recipe.interface();
+    let implementation = recipe.implementation();
+    let interface_messages = interface.post_conditions()?.iter().map(|condition| interface.text(condition.message));
+    let implementation_messages =
+        implementation.post_conditions()?.iter().map(|condition| implementation.text(condition.message));
+    let guarantees = interface_messages
+        .chain(implementation_messages)
+        .map(|template| render(template?))
+        .collect::<Result<Vec<_>, RenderError>>()?;
+
+    Ok(crate::nested_text(&outcome, &guarantees))
 }
 
 /// The value of each intent output, in order: the SHA-256 that its witness must match. The outputs

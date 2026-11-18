@@ -16,7 +16,7 @@ use sdp_intents_engine::Recipe;
 use sdp_intents_spec::builder::{HashedReady, PAYER_RENT_PLACEHOLDER};
 use sdp_intents_spec::{AccountRole, Address};
 
-use crate::propose::{BuiltInstruction, ViewChain};
+use crate::propose::{BuiltInstruction, Inner, ViewChain};
 use crate::refusal::{Refusal, Stop};
 
 const HEADER_LEN: usize = 32 + 1 + 2;
@@ -60,13 +60,8 @@ impl<'d> StatedBuild<'d> {
     }
 
     /// Calls the intent's builder by CPI, and returns the planner's instructions with the vault in
-    /// place of the placeholder once their hash is the builder's.
-    pub fn checked(
-        &self,
-        recipe: &Recipe<'_>,
-        chain: &ViewChain<'_>,
-        vault: &AccountView,
-    ) -> Result<Vec<BuiltInstruction>, Stop> {
+    /// place of the placeholder once their hash is the builder's, with the builder's outputs.
+    pub fn checked(&self, recipe: &Recipe<'_>, chain: &ViewChain<'_>, vault: &AccountView) -> Result<Inner, Stop> {
         let vault_address = Address(vault.address().to_bytes());
         let section = with_rent_payer(self.section, &vault_address)?;
 
@@ -94,7 +89,7 @@ impl<'d> StatedBuild<'d> {
             && hashed.fixed.instructions_hash == solana_sha256_hasher::hashv(&[&section]).to_bytes();
 
         match matches {
-            true => read_section(&section),
+            true => Ok(Inner { instructions: read_section(&section)?, outputs: hashed.outputs.to_vec() }),
             false => Err(Refusal::BadBuild.into()),
         }
     }

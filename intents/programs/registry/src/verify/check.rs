@@ -293,7 +293,7 @@ pub fn check_intent_after(
 }
 
 /// No Lighthouse memory: the guards run in the registry.
-const NO_MEMORY: Memory = Memory { address: SpecAddress([0; 32]), id: 0, bump: 0 };
+pub(super) const NO_MEMORY: Memory = Memory { address: SpecAddress([0; 32]), id: 0, bump: 0 };
 
 fn payers(accounts: &CheckIntent) -> (SpecAddress, SpecAddress) {
     (spec_address(accounts.fee_payer.address()), spec_address(accounts.rent_payer.address()))
@@ -333,7 +333,7 @@ fn check_guarded(parts: &Parts<'_>, passed: &[AccountView], fee_payer: &SpecAddr
 }
 
 /// Each guarded account's owner, lamports, a `u16` data length, and its data, in order.
-fn snapshot<'b>(guarded: &[AccountView], mut bytes: &'b [u8]) -> Result<Vec<GuardedAccount<'b>>> {
+pub(super) fn snapshot<'b>(guarded: &[AccountView], mut bytes: &'b [u8]) -> Result<Vec<GuardedAccount<'b>>> {
     let accounts = guarded
         .iter()
         .map(|view| {
@@ -357,7 +357,7 @@ fn snapshot<'b>(guarded: &[AccountView], mut bytes: &'b [u8]) -> Result<Vec<Guar
     Ok(accounts)
 }
 
-fn guarded<'d>(view: &AccountView, data: &'d [u8]) -> GuardedAccount<'d> {
+pub(super) fn guarded<'d>(view: &AccountView, data: &'d [u8]) -> GuardedAccount<'d> {
     GuardedAccount {
         address: spec_address(view.address()),
         owner: spec_address(view.owner()),

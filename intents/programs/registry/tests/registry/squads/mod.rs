@@ -6,6 +6,8 @@
 
 mod approve;
 mod execute;
+mod held;
+mod lookup;
 mod propose;
 
 use anchor_lang::Address;
@@ -260,11 +262,17 @@ fn vote_documents(setup: &Setup, vote: Vote, index: u64, fee_payer: &Address) ->
     compile(&setup.organization, vote.interface(), vote.implementation(), &intent, fee_payer)
 }
 
-/// The plan of `vote` on the transaction at `index`, with the stored transfer of 1 SOL as its witness.
+/// The plan of `vote` on the transaction at `index`, which the Squads client stored with no held
+/// guards, with the transfer of 1 SOL as its witness.
 fn vote_plan(setup: &Setup, vote: Vote, index: u64, fee_payer: &Address) -> Result<Plan, Failure> {
-    vote_plan_of(setup, vote, index, fee_payer, Transfer::Static)
+    let documents = vote_documents(setup, vote, index, fee_payer)?;
+    let witness = witness_documents(setup, Transfer::Static, SOL, Held::No)?;
+
+    prepare_witnessed(&setup.svm, &documents, &[witness.as_witness(spec_address(&setup.vault))])
+        .map_err(|error| failure(error.to_string()))
 }
 
+/// The plan of `vote` on a transaction that a proposal intent stored with held guards.
 fn vote_plan_of(
     setup: &Setup,
     vote: Vote,
@@ -273,7 +281,7 @@ fn vote_plan_of(
     transfer: Transfer,
 ) -> Result<Plan, Failure> {
     let documents = vote_documents(setup, vote, index, fee_payer)?;
-    let witness = witness_documents(setup, transfer, SOL)?;
+    let witness = witness_documents(setup, transfer, SOL, Held::Yes)?;
 
     prepare_witnessed(&setup.svm, &documents, &[witness.as_witness(spec_address(&setup.vault))])
         .map_err(|error| failure(error.to_string()))
@@ -293,15 +301,24 @@ fn lamports(setup: &Setup, address: &Address) -> u64 {
     setup.svm.get_account(address).map_or(0, |account| account.lamports)
 }
 
+/// Whether the stored transaction holds the witness's guards, which its assertions option says.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Held {
+    Yes,
+    No,
+}
+
 /// A SOL transfer of `amount` from the vault, as the witness of the vote's output.
-fn witness_documents(setup: &Setup, transfer: Transfer, amount: u64) -> Result<Documents, Failure> {
+fn witness_documents(setup: &Setup, transfer: Transfer, amount: u64, held: Held) -> Result<Documents, Failure> {
+    let assertions = held == Held::Yes;
     let intent = format!(
         r#"{{
   "spec": "sdp-intents@1.0",
   "kind": "intent",
   "interface": "solana.org/token.transfer@^1",
   "implementation": "solana.org/{}@^1",
-  "inputs": {{ "from": "{}", "to": "{}", "mint": "11111111111111111111111111111111", "amount": "{amount}" }}
+  "inputs": {{ "from": "{}", "to": "{}", "mint": "11111111111111111111111111111111", "amount": "{amount}" }},
+  "options": {{ "assertions": {assertions} }}
 }}"#,
         transfer.name(),
         setup.vault,

@@ -620,9 +620,13 @@ fn witness_message<C: Chain>(
     }
 
     let template = recipe.implementation().message().map_err(PlanError::from)?;
-    let message = values.render(template, Column::Message).map_err(PlanError::from)?;
+    let outcome = values.render(template, Column::Message).map_err(PlanError::from)?;
+    let guarantees = match recipe.intent().options().map_err(PlanError::from)?.assertions {
+        true => values.guarantees().map_err(PlanError::from)?,
+        false => Vec::new(),
+    };
 
-    Ok(Witnessed::Rendered(vec![message]))
+    Ok(Witnessed::Rendered(vec![sdp_intents_render::nested_text(&outcome, &guarantees)]))
 }
 
 /// The document in a version account that the registry owns at the address of `id`.

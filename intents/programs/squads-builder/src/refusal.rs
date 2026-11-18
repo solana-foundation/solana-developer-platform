@@ -20,7 +20,6 @@ pub enum Refusal {
     BadBuild,
     TooLarge,
     NotVaultSigner,
-    LookupTables,
 }
 
 impl Refusal {
@@ -43,7 +42,6 @@ impl Refusal {
             Self::BadBuild => "badBuild",
             Self::TooLarge => "tooLarge",
             Self::NotVaultSigner => "notVaultSigner",
-            Self::LookupTables => "lookupTables",
         }
     }
 
@@ -66,7 +64,6 @@ impl Refusal {
             Self::BadBuild => "the planner's build of the stated intent is not what its builder builds",
             Self::TooLarge => "the stated intent's instructions do not fit one Squads message",
             Self::NotVaultSigner => "a proposed instruction needs a signer other than the multisig's first vault",
-            Self::LookupTables => "the transaction loads accounts from lookup tables, which the builder does not read",
         }
     }
 }

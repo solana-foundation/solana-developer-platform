@@ -21,7 +21,7 @@ fn a_member_proposes_a_transaction_that_the_message_names() {
     send_plan(&mut setup.svm, &plan, &[&proposer]).unwrap();
     assert_eq!(proposal_status(&setup, NEXT_INDEX), Some(ACTIVE));
 
-    let vote = vote_plan(&setup, Vote::Approve, NEXT_INDEX, &proposer.pubkey()).unwrap();
+    let vote = vote_plan_of(&setup, Vote::Approve, NEXT_INDEX, &proposer.pubkey(), Transfer::Static).unwrap();
     send_plan(&mut setup.svm, &vote, &[&proposer]).unwrap();
     assert_eq!(proposal_status(&setup, NEXT_INDEX), Some(APPROVED));
 }
@@ -56,7 +56,7 @@ fn a_bunker_proposes_a_transaction_that_its_owner_read() {
     let plan = propose_plan(&setup, &relayer.pubkey()).unwrap();
     let call = bunker_call(&plan, &owner).unwrap();
     let read = format!(
-        "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {} to {} || ",
+        "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {} to {}, guaranteed onchain: ",
         setup.multisig, setup.voter, setup.vault, setup.to
     );
     assert!(call.text.starts_with(&read), "{}", call.text);

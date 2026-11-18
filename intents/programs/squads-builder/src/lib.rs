@@ -5,8 +5,8 @@
 //! the intent that the signer reads against it (`DESIGN.md`, 4.7).
 //!
 //! The implementation derives the transaction and the proposal from the multisig and the index, so
-//! the builder only reads them. It refuses a vote or an execution that Squads would refuse, and a
-//! transaction whose accounts come from lookup tables.
+//! the builder only reads them. It refuses a vote or an execution that Squads would refuse. A stored
+//! transaction that loads keys from lookup tables takes a `MoreAccounts` round for the tables.
 
 use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
@@ -222,7 +222,8 @@ fn build_approve(
         return Err(Refusal::Stale.into());
     }
 
-    build.output(&read.message.instructions_hash()?);
+    let Some(message) = loaded(build, read.message)? else { return Ok(()) };
+    build.output(&message.instructions_hash()?);
 
     let metas = [
         Meta::readonly(accounts.multisig.address()),
@@ -254,7 +255,8 @@ fn build_execute(
         return Err(Refusal::TimeLocked.into());
     }
 
-    build.output(&read.message.instructions_hash()?);
+    let Some(message) = loaded(build, read.message)? else { return Ok(()) };
+    build.output(&message.instructions_hash()?);
 
     let fixed = [
         Meta::readonly(accounts.multisig.address()),
@@ -262,8 +264,26 @@ fn build_execute(
         Meta::readonly(accounts.transaction.address()),
         Meta::signer(accounts.member.address()),
     ];
-    let metas: alloc::vec::Vec<Meta> = fixed.into_iter().chain(read.message.execute_metas()).collect();
+    let metas: alloc::vec::Vec<Meta> = fixed.into_iter().chain(message.execute_metas()).collect();
     build.instruction(&SQUADS, &metas, &VAULT_TRANSACTION_EXECUTE).map_err(|error| Stop::Failed(error.into()))
+}
+
+/// The stored message with the keys that its tables load, or `None` once the build asked for the
+/// tables.
+fn loaded<'d>(
+    build: &mut Build<'_>,
+    message: StoredMessage<'d>,
+) -> core::result::Result<Option<StoredMessage<'d>>, Stop> {
+    let tables = message.lookup_tables();
+
+    if tables.is_empty() {
+        return Ok(Some(message));
+    }
+
+    match build.require_accounts(&tables).map_err(|error| Stop::Failed(error.into()))? {
+        Some(views) => Ok(Some(message.load(views)?)),
+        None => Ok(None),
+    }
 }
 
 /// The data of the multisig, the proposal, and the vault transaction, borrowed for one build.

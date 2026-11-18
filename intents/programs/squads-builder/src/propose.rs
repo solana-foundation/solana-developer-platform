@@ -14,6 +14,7 @@ use sdp_intents_spec::{AccountRole, Address, RecipeKind, REGISTRY_PROGRAM, VERSI
 
 use crate::refusal::{Refusal, Stop};
 use crate::stated_build::StatedBuild;
+use sdp_intents_lighthouse::{GuardCall, HeldGuardInputs, Meta};
 
 /// One instruction that the engine built, held whole for the compile.
 pub struct BuiltInstruction {
@@ -113,8 +114,10 @@ pub fn build_stated(
         return Ok(Resolved::MoreAccounts(missing.addresses().copied().collect()));
     }
 
-    match recipe.implementation().recipe().map_err(|_| Refusal::BadIntent)? {
-        RecipeKind::Static if stated_build.is_empty() => Ok(Resolved::Built(static_instructions(&recipe, chain)?)),
+    let inner = match recipe.implementation().recipe().map_err(|_| Refusal::BadIntent)? {
+        RecipeKind::Static if stated_build.is_empty() => {
+            Inner { instructions: static_instructions(&recipe, chain)?, outputs: static_outputs(&recipe)? }
+        }
         RecipeKind::Program => {
             let build = StatedBuild::read(stated_build)?;
             recipe.state_builder_bumps(build.bumps()).map_err(|_| Refusal::BadBuild)?;
@@ -140,10 +143,46 @@ pub fn build_stated(
 
             let vault_view = chain.view(vault).ok_or(Refusal::BadIntent)?;
 
-            Ok(Resolved::Built(build.checked(&recipe, chain, vault_view)?))
+            build.checked(&recipe, chain, vault_view)?
         }
-        _ => Err(Refusal::NotBuildable.into()),
+        _ => return Err(Refusal::NotBuildable.into()),
+    };
+
+    Ok(Resolved::Built(held(&recipe, intent, inner)?))
+}
+
+/// A stated intent's instructions and its outputs, in borsh.
+pub struct Inner {
+    pub instructions: Vec<BuiltInstruction>,
+    pub outputs: Vec<u8>,
+}
+
+/// The instructions between the registry's held guards when the intent asks for assertions, so the
+/// stored transaction checks the intent's postconditions whoever executes it.
+fn held(recipe: &Recipe<'_>, intent: &[u8], inner: Inner) -> Result<Vec<BuiltInstruction>, Refusal> {
+    if !recipe.intent().options().map_err(|_| Refusal::BadIntent)?.assertions {
+        return Ok(inner.instructions);
     }
+
+    let named = inner.instructions.iter().flat_map(|instruction| instruction.accounts.iter());
+    let named = named.map(|(address, role)| Meta { address: *address, role: *role });
+    let calls =
+        HeldGuardInputs { recipe, intent, outputs: &inner.outputs }.calls(named).map_err(|_| Refusal::BadIntent)?;
+    let instruction = |call: GuardCall| {
+        let accounts = call.accounts.iter().map(|meta| (meta.address, meta.role)).collect();
+
+        BuiltInstruction { program: call.program, accounts, data: call.data }
+    };
+
+    Ok([instruction(calls.remember)].into_iter().chain(inner.instructions).chain([instruction(calls.check)]).collect())
+}
+
+/// A static recipe binds each output to an account, and an address in borsh is its 32 bytes.
+fn static_outputs(recipe: &Recipe<'_>) -> Result<Vec<u8>, Refusal> {
+    let count = recipe.interface().outputs().map_err(|_| Refusal::BadIntent)?.len();
+    let outputs = (0u8..).take(count).map(|output| recipe.output_address(output).map(|address| address.0));
+
+    outputs.collect::<Result<Vec<_>, _>>().map(|outputs| outputs.concat()).map_err(|_| Refusal::BadIntent)
 }
 
 fn static_instructions(recipe: &Recipe<'_>, chain: &ViewChain<'_>) -> Result<Vec<BuiltInstruction>, Refusal> {

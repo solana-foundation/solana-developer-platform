@@ -20,6 +20,7 @@
 mod assertions;
 mod chain;
 mod check;
+mod held;
 mod nested;
 mod position;
 mod program_recipe;
@@ -43,6 +44,7 @@ use chain::PassedAccounts;
 use position::Segment;
 
 pub use check::*;
+pub use held::*;
 
 #[derive(Accounts)]
 pub struct VerifyIntent {

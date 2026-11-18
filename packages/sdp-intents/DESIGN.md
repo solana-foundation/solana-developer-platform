@@ -723,12 +723,16 @@ implements each with `squads-builder`. Another multisig version is another build
 implementations, and the bunker and the registry do not change, so one bunker vault can be a member
 of any version.
 
-1. A witness's postconditions are not checked. At approval nothing runs, and at execution only the
-   outer intent's guards hold. So the message shows only the witness's outcome.
+1. A stored transaction holds the inner intent's guards when the intent asks for assertions:
+   the registry's `remember_guards`, the intent's instructions, then `check_guards`. Squads runs them
+   by CPI, which Lighthouse refuses, so the registry evaluates the guards from a memory account of the
+   vault. They hold whoever executes the transaction. The vault's rent allowance is the rent of the
+   accounts that the instructions create. A witness or a proposal includes the guard calls, so the
+   comparison covers them, and the message shows the inner intent's guarantees.
 2. A witness or a stated intent has a static or a program recipe, holds no intent, and its builder
    names no signer. A stated intent's message names only its inputs.
-3. The builder refuses a stored transaction that loads accounts from lookup tables, and a proposal
-   that does not fit one Squads transaction. Batches can be intents that create a batch and add one
+3. A stored transaction that loads keys from lookup tables takes a `MoreAccounts` round for the
+   tables. The builder refuses a proposal that does not fit one Squads transaction. Batches can be intents that create a batch and add one
    stated intent to it each, and wait for a design of approvals across their transactions.
 4. An approval with its witness is about 1,560 bytes, so it needs a v1 transaction.
 
@@ -1869,8 +1873,8 @@ without `progress`. The service runs the loop. The Rust client does not run it y
 Not built:
 
 1. The multisig wallet and the static flows of 4.7, and a ceremony for the bunker's circuits (4.17).
-   Of multisig members: lookup tables, config transactions, batches, the guarantees of a witness or
-   a stated intent, nested intents in the service and the playground, and a surfnet e2e.
+   Of multisig members: config transactions, batches, nested intents in the service and the
+   playground, and a surfnet e2e.
 2. A real Plume implementation, which needs a wallet that Plume approves, and WisdomTree implementations.
 3. Parity fixtures from SDP's builders, golden fixtures, and a compatibility corpus in CI.
 4. A LiteSVM feature set that matches the cluster.
