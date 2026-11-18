@@ -57,8 +57,9 @@ pub use error::SpecError;
 #[cfg(not(target_os = "solana"))]
 pub use implementation::{check_flow_guarantees, FlowDocuments, GuaranteeError, StepDocuments};
 pub use implementation::{
-    check_step_binding, AddressSource, AppliesKind, BindingError, ConditionKind, Encoding, Implementation, RecipeKind,
-    Segment, ShieldedEntry, ShieldedProtocol, StepBinding, StepValue, Submitter, RECOVERY_BIT,
+    check_step_binding, AddressSource, AppliesKind, BindingError, ConditionKind, DerivedStepIntent, Encoding,
+    Implementation, RecipeKind, Segment, ShieldedEntry, ShieldedProtocol, StepBinding, StepValue, StepVersions,
+    Submitter, RECOVERY_BIT,
 };
 pub use intent::{Intent, IntentOptions};
 pub use interface::Interface;
@@ -77,6 +78,7 @@ pub mod wire {
         AccountV1, AppliesV1, ConditionV1, DocumentRefV1, FlowDocV1, ImplementationDocV1, InstructionV1,
         OutputBindingV1, SegmentV1, ShieldedDocV1, StepInputV1, StepV1, NO_CONDITION, STEP_FACT_NULLIFIERS,
     };
+    pub use crate::implementation::{NameV1, NamesDocV1};
     pub use crate::intent::IntentDocV1;
     pub use crate::interface::{InputV1, InterfaceDocV1, OutputV1, INTERFACE_SETTLES_LATER};
     pub use crate::literal::LiteralV1;

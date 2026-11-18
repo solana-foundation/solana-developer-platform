@@ -3,12 +3,15 @@
 //! simulates the stated intent's builder at the top level, over its `MoreAccounts` rounds, and passes
 //! its result. The recipe's builder checks it against the stated intent's builder
 //! (`programs/squads-builder`). A static recipe's build holds only its outputs. A stated flow's build
-//! holds each step's intent and build, in order.
+//! holds each step's intent and build, in order. A step whose inputs the flow binds holds its
+//! versions in place of its intent (`sdp_intents_spec::DerivedStepIntent`).
 
 use sdp_intents_engine::{Chain, Payers, Recipe, Resolution};
-use sdp_intents_spec::builder::StagedResult;
+use sdp_intents_spec::builder::{StagedResult, CARRIED, DERIVED, INLINE, PAYER_RENT_PLACEHOLDER};
 use sdp_intents_spec::wire::DocumentKind;
-use sdp_intents_spec::{Address, Intent, RecipeKind, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
+use sdp_intents_spec::{
+    Address, DerivedStepIntent, Implementation, Intent, RecipeKind, StepVersions, REGISTRY_PROGRAM, VERSION_HEADER_LEN,
+};
 
 use crate::plan::Built;
 use crate::registry::version_address;
@@ -39,6 +42,9 @@ struct Unit {
     versions: [Address; 2],
     documents: Option<[Vec<u8>; 2]>,
     extra_accounts: Vec<Address>,
+    /// The addresses that the build's compact section names by index: the builder call's accounts,
+    /// the rent payer, then the implementation's addresses (`sdp_intents_spec::builder::CompactSection`).
+    references: Vec<Address>,
     build: Option<Vec<u8>>,
 }
 
@@ -54,6 +60,7 @@ impl Unit {
             ],
             documents: None,
             extra_accounts: Vec::new(),
+            references: Vec::new(),
             build: None,
         })
     }
@@ -134,12 +141,8 @@ impl StatedBuildPlanner {
 
         match StagedResult::parse(&return_data.data, &scratch.data)? {
             StagedResult::Ready(ready) if ready.signers()?.is_empty() => {
-                unit.build = Some(build_bytes(
-                    ready.instruction_section()?,
-                    ready.bumps()?,
-                    &unit.extra_accounts,
-                    ready.outputs()?,
-                )?);
+                let section = compact_section(ready.instruction_section()?, &unit.references)?;
+                unit.build = Some(build_bytes(&section, ready.bumps()?, &unit.extra_accounts, ready.outputs()?)?);
                 self.builder_simulations = 0;
 
                 Ok(())
@@ -205,6 +208,7 @@ impl StatedBuildPlanner {
                 };
                 self.builder_simulations = self.builder_simulations.saturating_add(1);
                 self.awaiting = Some(*call.program);
+                unit.references = references(&recipe, call.accounts())?;
 
                 Ok(StatedBuildStep::Simulate(simulation))
             }
@@ -221,8 +225,10 @@ impl StatedBuildPlanner {
                 let count = u32::try_from(steps.len()).map_err(|_| too_long(steps.len()))?;
                 let listed = steps
                     .iter()
-                    .map(|step| {
-                        Ok([listed(&step.intent, 1)?, step.build.clone().ok_or(PlanError::OutOfOrder)?].concat())
+                    .zip(0u8..)
+                    .map(|(step, position)| {
+                        Ok([self.step_intent(step, position)?, step.build.clone().ok_or(PlanError::OutOfOrder)?]
+                            .concat())
                     })
                     .collect::<Result<Vec<_>, PlanError>>()?;
 
@@ -233,6 +239,89 @@ impl StatedBuildPlanner {
         listed(&bytes, 1)
     }
 }
+
+impl StatedBuildPlanner {
+    /// The step's versions when its intent derives from the flow, or else its whole intent.
+    fn step_intent(&self, step: &Unit, position: u8) -> Result<Vec<u8>, PlanError> {
+        let flow = self.units.first().ok_or(PlanError::OutOfOrder)?;
+        let [_, flow_implementation] = flow.documents.as_ref().ok_or(PlanError::OutOfOrder)?;
+        let intent = Intent::parse(&step.intent)?;
+        let versions =
+            StepVersions { interface: intent.interface().version, implementation: intent.implementation().version };
+        let derived = DerivedStepIntent {
+            flow: Implementation::parse(flow_implementation)?,
+            flow_intent: Intent::parse(&flow.intent)?,
+            step: position,
+            versions,
+        };
+        let mut bytes = vec![0; derived.byte_len().unwrap_or(0)];
+
+        match derived.write(&mut bytes).is_ok() && bytes == step.intent {
+            true => Ok([&[DERIVED][..], &versions.to_bytes()].concat()),
+            false => Ok([vec![CARRIED], listed(&step.intent, 1)?].concat()),
+        }
+    }
+}
+
+/// The builder call's accounts, the rent payer as the placeholder, then the implementation's
+/// addresses. The planner's recipe has no payers, so an account at the default address stays out:
+/// the builder that expands the section holds the vault there.
+fn references<'a>(
+    recipe: &Recipe<'_>,
+    accounts: impl Iterator<Item = Result<sdp_intents_engine::BuiltAccount<'a>, sdp_intents_engine::EngineError>>,
+) -> Result<Vec<Address>, PlanError> {
+    let called = accounts.map(|account| account.map(|account| *account.address)).collect::<Result<Vec<_>, _>>()?;
+
+    Ok(called
+        .into_iter()
+        .chain([PAYER_RENT_PLACEHOLDER])
+        .chain(recipe.implementation().addresses()?.iter().copied())
+        .collect())
+}
+
+/// The section with each address as a reference into `references`, or in full when they do not
+/// hold it (`sdp_intents_spec::builder::CompactSection`).
+fn compact_section(section: &[u8], references: &[Address]) -> Result<Vec<u8>, PlanError> {
+    let address = |address: &[u8; 32]| {
+        let found = references
+            .iter()
+            .take(usize::from(INLINE))
+            .position(|reference| reference.0 == *address && *reference != Address::default());
+
+        match found.and_then(|index| u8::try_from(index).ok()) {
+            Some(index) => vec![index],
+            None => [&[INLINE][..], address].concat(),
+        }
+    };
+    let mut rest = section;
+    let mut compact = Vec::new();
+
+    while !rest.is_empty() {
+        let (header, tail) = rest.split_first_chunk::<SECTION_HEADER_LEN>().ok_or(PlanError::NoBuilderResult)?;
+        let (program, [num_accounts, low, high]) = header.split_at(32) else { return Err(PlanError::NoBuilderResult) };
+        compact.extend(address(program.try_into().map_err(|_| PlanError::NoBuilderResult)?));
+        compact.extend([*num_accounts, *low, *high]);
+
+        let metas_len = usize::from(*num_accounts).saturating_mul(SECTION_META_LEN);
+        let (metas, tail) = tail.split_at_checked(metas_len).ok_or(PlanError::NoBuilderResult)?;
+        for meta in metas.as_chunks::<SECTION_META_LEN>().0 {
+            let (meta_address, [role]) = meta.split_at(32) else { return Err(PlanError::NoBuilderResult) };
+            compact.extend(address(meta_address.try_into().map_err(|_| PlanError::NoBuilderResult)?));
+            compact.push(*role);
+        }
+
+        let (data, tail) =
+            tail.split_at_checked(usize::from(u16::from_le_bytes([*low, *high]))).ok_or(PlanError::NoBuilderResult)?;
+        compact.extend_from_slice(data);
+        rest = tail;
+    }
+
+    Ok(compact)
+}
+
+/// An instruction header of a builder's section: the program, the account count, and the data length.
+const SECTION_HEADER_LEN: usize = 32 + 1 + 2;
+const SECTION_META_LEN: usize = 32 + 1;
 
 /// Copies both documents out of the registry's version accounts.
 fn documents_in<C: Chain>(chain: &C, versions: &[Address; 2]) -> Result<[Vec<u8>; 2], PlanError> {

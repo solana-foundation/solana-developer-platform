@@ -70,7 +70,15 @@ impl<C: Chain> Values<'_, '_, C> {
             _ => return Err(RenderError::BadTemplate),
         };
 
-        render_value(&typed.value, typed.base, typed.decimals, column)
+        let label = match (&typed.value, typed.base) {
+            (Value::Address(address), BaseType::Address) => self.label(address),
+            _ => None,
+        };
+
+        match label {
+            Some(label) => Ok(label.to_owned()),
+            None => render_value(&typed.value, typed.base, typed.decimals, column),
+        }
     }
 }
 

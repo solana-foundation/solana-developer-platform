@@ -51,7 +51,7 @@ impl Execute {
         let recent = recent_slot(accounts.slot_hashes.account(), args.recent)?;
         let suffix = bunker_suffix(CLUSTER, nonce, data.expires_at, &recent);
         let intent_text = signed.text.strip_suffix(suffix.as_bytes()).ok_or(BunkerError::WrongText)?;
-        require!(anchor_lang::sha256(intent_text) == inner.checked_digest()?, BunkerError::WrongText);
+        require!(anchor_lang::sha256(intent_text) == inner.checked_digest(Some(&owner))?, BunkerError::WrongText);
 
         accounts.bunker.nonce = nonce.checked_add(1).ok_or(BunkerError::BadData)?.to_le_bytes();
 

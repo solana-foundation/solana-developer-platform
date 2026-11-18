@@ -14,7 +14,7 @@ use alloc::vec::Vec;
 use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
 use sdp_intents_engine::{Payers, Recipe};
-use sdp_intents_render::StatedIntent;
+use sdp_intents_render::{stated_step_intent, Name, StatedIntent};
 use sdp_intents_spec::builder::{StatedBuild, StatedSteps};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{Address as SpecAddress, Intent, RecipeKind};
@@ -44,7 +44,7 @@ struct Loaded<'a> {
 impl Stated<'_> {
     /// The stated intent's message, once each implementation is approved for its interface. A
     /// stated intent cannot opt out of approval.
-    pub fn check(&self, recipe: &Recipe<'_>) -> Result<Option<String>> {
+    pub fn check(&self, recipe: &Recipe<'_>, names: &[Name]) -> Result<Option<String>> {
         let stated = recipe.stated_intent().map_err(refused)?;
         let Some(stated) = stated else {
             require!(self.indexes.is_empty(), RegistryError::WrongWitness);
@@ -68,7 +68,7 @@ impl Stated<'_> {
                 outputs,
             };
 
-            return sdp_intents_render::stated_intent_message(&stated, &chain).map(Some).map_err(not_rendered);
+            return sdp_intents_render::stated_intent_message(&stated, &chain, names).map(Some).map_err(not_rendered);
         }
 
         let steps = StatedSteps::read(build)
@@ -78,12 +78,19 @@ impl Stated<'_> {
         let expected = steps.len().checked_add(1).and_then(|intents| intents.checked_mul(2));
         require!(expected == Some(self.indexes.len()), RegistryError::WrongWitness);
 
-        let loaded = steps.iter().map(|step| self.load(&chain, step.intent)).collect::<Result<Vec<_>>>()?;
-        steps
+        let flow_implementation = own.document(1)?;
+        let step_intents = steps
+            .iter()
+            .zip(0u8..)
+            .map(|(step, position)| stated_step_intent(flow_implementation, stated.document, position, step.intent))
+            .collect::<core::result::Result<Vec<_>, _>>()
+            .map_err(not_rendered)?;
+        let loaded = step_intents.iter().map(|intent| self.load(&chain, intent)).collect::<Result<Vec<_>>>()?;
+        step_intents
             .iter()
             .zip(&loaded)
             .zip(1usize..)
-            .try_for_each(|((step, documents), position)| self.approved(documents, step.intent, position).map(drop))?;
+            .try_for_each(|((intent, documents), position)| self.approved(documents, intent, position).map(drop))?;
 
         let flow = StatedIntent {
             interface: own.document(0)?,
@@ -93,18 +100,19 @@ impl Stated<'_> {
         };
         let steps = steps
             .iter()
+            .zip(&step_intents)
             .zip(&loaded)
-            .map(|(step, documents)| {
+            .map(|((step, intent), documents)| {
                 Ok(StatedIntent {
                     interface: documents.document(0)?,
                     implementation: documents.document(1)?,
-                    intent: step.intent,
+                    intent,
                     outputs: step.build.outputs,
                 })
             })
             .collect::<Result<Vec<_>>>()?;
 
-        sdp_intents_render::stated_flow_message(&flow, &steps, &chain).map(Some).map_err(not_rendered)
+        sdp_intents_render::stated_flow_message(&flow, &steps, &chain, names).map(Some).map_err(not_rendered)
     }
 
     /// Both documents that `intent` names, from the version accounts among the passed accounts.

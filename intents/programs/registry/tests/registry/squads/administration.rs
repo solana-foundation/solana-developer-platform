@@ -81,15 +81,14 @@ fn propose_approval(setup: &Setup, fee_payer: &Address) -> Result<Plan, Failure>
         fee_payer: spec_address(fee_payer),
     };
 
-    sdp_intents_program_testing::prepare(&setup.svm, &documents).map_err(|error| failure(error.to_string()))
+    prepare_for_voter(setup, &documents, &[], &[])
 }
 
 fn vote_on_approval(setup: &Setup, vote: Vote, fee_payer: &Address) -> Result<Plan, Failure> {
     let documents = vote_documents(setup, vote, NEXT_INDEX, fee_payer)?;
     let witness = administration_documents(&setup.organization, OPERATIONS[0], &approval_inputs(setup), &setup.vault)?;
 
-    prepare_witnessed(&setup.svm, &documents, &[witness.as_witness(spec_address(&setup.vault))])
-        .map_err(|error| failure(error.to_string()))
+    prepare_for_voter(setup, &documents, &[witness.as_witness(spec_address(&setup.vault))], &[])
 }
 
 fn approves_next_version(setup: &Setup) -> bool {
@@ -104,9 +103,8 @@ fn a_member_proposes_approves_and_executes_a_registry_approval() {
     let (mut setup, member) = keypair_setup(INITIATE | VOTE | EXECUTE).unwrap();
     registry_setup(&mut setup).unwrap();
     let approval = format!(
-        "approve solana.org/bpf-upgrade@1.1.0 for solana.org/program.upgrade as {}; approved versions after: 1.0.0, \
-         1.1.0",
-        setup.vault
+        "approve solana.org/bpf-upgrade@1.1.0 for solana.org/program.upgrade as {VAULT_LABEL}; approved versions \
+         after: 1.0.0, 1.1.0"
     );
 
     let plan = propose_approval(&setup, &member.pubkey()).unwrap();

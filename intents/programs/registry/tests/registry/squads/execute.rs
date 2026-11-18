@@ -14,8 +14,8 @@ fn a_member_executes_a_transaction_that_the_message_names() {
 
     let plan = vote_plan(&setup, Vote::Execute, TRANSACTION_INDEX, &executor.pubkey()).unwrap();
     let expected = format!(
-        "execute Squads transaction 1 of {} as {}: transfer 1 SOL from {} to {}",
-        setup.multisig, setup.voter, setup.vault, setup.to
+        "execute Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {}",
+        setup.multisig, setup.voter, setup.to
     );
     assert!(plan.message.contains(&expected), "{}", plan.message);
 
@@ -33,8 +33,10 @@ fn a_bunker_executes_a_transaction_that_its_owner_read() {
     let plan = vote_plan(&setup, Vote::Execute, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let read = format!(
-        "execute Squads transaction 1 of {} as {}: transfer 1 SOL from {} to {} || ",
-        setup.multisig, setup.voter, setup.vault, setup.to
+        "execute Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {} || ",
+        setup.multisig,
+        setup.voter_label(),
+        setup.to
     );
     assert!(call.text.starts_with(&read), "{}", call.text);
 

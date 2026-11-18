@@ -153,7 +153,7 @@ impl<'a> FlowStep<'a> {
     pub(crate) fn render<C: Chain>(&self, payers: Payers<'_>, chain: &C, count: u8) -> Result<FlowRender, PlanError> {
         let last = self.at(count.saturating_sub(1))?.step;
         let recipe = Recipe::parse(self.interface, self.implementation, self.intent, payers)?;
-        let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None };
+        let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
         let recover_publishers = recipe
             .implementation()
             .steps()?

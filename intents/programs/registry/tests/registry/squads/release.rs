@@ -3,12 +3,10 @@
 //! message names the flow and each step's hash. A vote and the execution take the flow as their
 //! witness, with each step as a part of the stored transaction.
 //!
-//! LiteSVM does not limit a transaction's size. With held guards, the proposal is about 5.5 KB, and
-//! the bunker's about 6.7 KB, so neither lands on a cluster, whose limit is 4 KB.
 
 use anchor_v2_testing::{Keypair, Signer};
 use sdp_intents_planner::{Plan, Witness};
-use sdp_intents_program_testing::{prepare_stated, prepare_witnessed, Documents};
+use sdp_intents_program_testing::Documents;
 use sdp_intents_squads::{EXECUTE, INITIATE, VOTE};
 
 use super::*;
@@ -102,7 +100,7 @@ fn propose_release(setup: &Setup, intents: &ReleaseIntents, fee_payer: &Address)
         fee_payer: spec_address(fee_payer),
     };
 
-    prepare_stated(&setup.svm, &documents, &intents.steps).map_err(|error| failure(error.to_string()))
+    prepare_for_voter(setup, &documents, &[], &intents.steps)
 }
 
 fn vote_on_release(setup: &Setup, intents: &ReleaseIntents, vote: Vote, fee_payer: &Address) -> Result<Plan, Failure> {
@@ -115,17 +113,17 @@ fn vote_on_release(setup: &Setup, intents: &ReleaseIntents, vote: Vote, fee_paye
         steps: &intents.steps,
     };
 
-    prepare_witnessed(&setup.svm, &documents, &[witness]).map_err(|error| failure(error.to_string()))
+    prepare_for_voter(setup, &documents, &[witness], &[])
 }
 
-/// The flow's outcome, then each step's with its hash.
+/// The flow's outcome, then each step's with its hash, and the vault by its label.
 fn release_text(intents: &ReleaseIntents) -> [String; 3] {
     let release = &intents.release;
 
     [
         format!("release: 1: {}", release.upgrade_text()),
+        format!("; the verify record of {VAULT_LABEL} names "),
         format!(", then 2: {}", release.idl_text()),
-        "guaranteed onchain: ".to_owned(),
     ]
 }
 
@@ -164,4 +162,30 @@ fn a_bunker_proposes_a_release_that_its_owner_read() {
 
     send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
     assert_eq!(proposal_status(&setup, NEXT_INDEX), Some(ACTIVE));
+}
+
+/// Each send refuses a transaction over the 4,096 bytes of a v1 transaction. These budgets keep a
+/// margin under that limit. The bunker's proposal adds the text that its owner signs, the bunker's
+/// accounts, and the bunker's `open`.
+const PLAIN_PROPOSAL_BUDGET: usize = 3_000;
+const BUNKER_PROPOSAL_BUDGET: usize = 4_000;
+
+#[test]
+fn a_release_proposal_fits_a_v1_transaction_with_a_margin() {
+    let owner = Keypair::new();
+    let (mut setup, relayer) = bunker_setup(&owner, INITIATE).unwrap();
+    let intents = release_setup(&mut setup).unwrap();
+    let relayer_address = spec_address(&relayer.pubkey());
+
+    let plan = propose_release(&setup, &intents, &relayer.pubkey()).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+    let signed =
+        bunker_call::signed_transaction(&call, &spec_address(&owner.pubkey()), &[0; 64], &relayer_address).unwrap();
+    let bunker_size = sdp_intents_program_testing::v1_size(&signed).unwrap();
+    assert!(bunker_size <= BUNKER_PROPOSAL_BUDGET, "{bunker_size}");
+
+    setup.bunker_owner = None;
+    let plain = propose_release(&setup, &intents, &relayer.pubkey()).unwrap();
+    let plain_size = sdp_intents_program_testing::v1_size(&plain.transaction).unwrap();
+    assert!(plain_size <= PLAIN_PROPOSAL_BUDGET, "{plain_size}");
 }

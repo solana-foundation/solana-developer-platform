@@ -12,6 +12,8 @@ pub const SPEC: &str = "sdp-intents@1.0";
 /// Spec 1.1 adds the flow recipe (`DESIGN.md`, 4.19), the shielded recipe's extension, and the
 /// circuit document (4.17). A document that uses any of them states 1.1.
 pub const SPEC_1_1: &str = "sdp-intents@1.1";
+/// Spec 1.2 adds an implementation's names (`DESIGN.md`, 4.5).
+pub const SPEC_1_2: &str = "sdp-intents@1.2";
 
 pub struct Envelope {
     pub spec: Option<String>,
@@ -60,10 +62,10 @@ pub fn read_kind(object: &mut Object<'_>, kind: &str, sink: &mut Sink) -> Option
     let spec = object.required("spec", sink).and_then(|spec| {
         let text = spec.str(sink)?;
 
-        if text != SPEC && text != SPEC_1_1 {
+        if ![SPEC, SPEC_1_1, SPEC_1_2].contains(&text) {
             sink.push(
                 Diagnostic::new(Code::InvalidValue, &spec.pointer, format!("expected `{SPEC}`, found `{text}`"))
-                    .help("this compiler reads spec versions 1.0 and 1.1"),
+                    .help("this compiler reads spec versions 1.0, 1.1, and 1.2"),
             );
         }
 

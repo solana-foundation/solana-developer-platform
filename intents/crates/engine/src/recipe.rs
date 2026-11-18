@@ -243,6 +243,23 @@ impl<'a> Recipe<'a> {
         self.addresses.get(account)
     }
 
+    /// The address of a name of the implementation (`sdp_intents_spec::wire::NameV1`), once `resolve`
+    /// completes.
+    pub fn name_address(&self, name: &sdp_intents_spec::wire::NameV1) -> Result<Address, EngineError> {
+        if !self.complete {
+            return Err(EngineError::NotResolved);
+        }
+
+        let context = Context {
+            documents: self.documents,
+            addresses: &self.addresses,
+            chain: &crate::chain::NoAccounts,
+            stated_build: &[],
+        };
+
+        context.name_address(name)
+    }
+
     /// The address that a static recipe binds to output `output`. A builder returns its outputs
     /// in its result instead.
     pub fn output_address(&self, output: u8) -> Result<&Address, EngineError> {

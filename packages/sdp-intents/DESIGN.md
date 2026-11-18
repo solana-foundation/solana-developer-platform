@@ -570,6 +570,21 @@ Lighthouse cannot sum several accounts, so a token flow is bounded on one accoun
 It names a token by mint address, because anyone can name a token "USDC", and renders an amount in
 decimal units for its mint. The display can use token symbols.
 
+**Names.** An implementation can name addresses that it derives, so that the message prints a
+label in place of a base58 address. Each entry of `names` is an address, a `pda` or an
+`{accounts.<name>}`, and a label template that names only inputs:
+
+```json
+"names": [{ "address": { "pda": { "program": "SQDS4…", "seeds": ["multisig", "{inputs.multisig}", "vault", 0] } },
+            "label": "the multisig's vault 0" }]
+```
+
+Each renderer derives each address itself, and prints the label for an `address` value that
+equals it. The registry derives them onchain, so a label comes from the approved document and
+never from the caller. The outer message's names also apply to each nested message, so a
+proposal's transfer reads `transfer 1 SOL from the multisig's vault 0 to <recipient>`. A bunker
+adds one label of its own (4.7).
+
 ### 4.6 Verification in the transaction
 
 Each intent is one segment:
@@ -686,7 +701,10 @@ what runs. The vault, a PDA with no data, holds the funds, and anyone sends and 
 1. `execute` reads the owner's key and the text from the Ed25519 instruction right before it.
 2. The registry's `check_intent_digest` checks the instructions as `check_intent` does, and
    returns the SHA-256 of the intent's part of the message, which `sdp-intents-render` renders
-   onchain and offchain alike. A part can be longer than the 1,024 bytes of return data.
+   onchain and offchain alike. A part can be longer than the 1,024 bytes of return data. The
+   bunker passes its owner, and the registry derives the bunker's vault from the bunker program,
+   so the text calls the vault `your bunker vault`. A plan for a bunker names the owner too
+   (`PlanRequest::bunker_owner`).
 3. The text must end with ` || bunker on <cluster> | nonce <n> | expires <UTC time> | after slot
    <slot> <hash>`, and the rest must hash to the digest. The nonce counts up, so a text runs once.
 4. The slot must be one that the SlotHashes sysvar holds, and `<hash>` the first 12 base58
@@ -714,14 +732,18 @@ the outputs of the build, such as an upgrade's executable hash. The multisig's b
 build only when its outputs are the inner builder's.
 
 A stated intent can be a static flow whose steps fit one transaction, such as
-`bpf-upgrade-and-idl`. The build holds each step's intent and build. The multisig's builder checks
-that each step is the flow's step with the inputs that the flow binds and the flow's options,
-refuses a step with a `ready` condition, and builds each step with its own guards. `verify_intent`
-checks that the flow's and each step's implementations are approved. The message is the flow's
-outcome, then each step's, then each guarantee once:
+`bpf-upgrade-and-idl`. The build holds each step's intent and build. When the flow binds every
+input of a step to its own inputs or literals, the build holds the step's exact versions only,
+and the builder, the registry, and the planner derive the intent with one function
+(`DerivedStepIntent`). A build names each address of its instructions by one byte, an index into
+the step builder's call and the step implementation's addresses, and the builder expands them
+before it compares the hash. The multisig's builder checks that each step is the flow's step with
+the inputs that the flow binds and the flow's options, and refuses a step with a `ready`
+condition. `verify_intent` checks that the flow's and each step's implementations are approved.
+The message is the flow's outcome, then each step's:
 
 ```
-propose Squads transaction 2 of <multisig> as <member>: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; ..., then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, ..., guaranteed onchain: nothing leaves <vault>; ...
+propose Squads transaction 2 of <multisig> as your bunker vault: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; the verify record of the multisig's vault 0 names <repository> at commit <commit>, then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, from metadata buffer <buffer>
 ```
 
 An approval or an execution names a transaction that the multisig already holds, so the transaction
@@ -739,7 +761,7 @@ checks any witness. A transaction that no intent proposed needs the caller's wit
 a bunker's owner, reads what the vote is for:
 
 ```
-approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from <Squads vault> to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
+approve Squads transaction 1 of <multisig> as your bunker vault: transfer 1 SOL from the multisig's vault 0 to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
 ```
 
 A config transaction changes the multisig itself. `multisig.proposeAddMember`,
@@ -754,12 +776,10 @@ implements each with `squads-builder`. Another multisig version is another build
 implementations, and the bunker and the registry do not change, so one bunker vault can be a member
 of any version.
 
-1. A stored transaction holds the inner intent's guards when the intent asks for assertions:
-   the registry's `remember_guards`, the intent's instructions, then `check_guards`. Squads runs them
-   by CPI, which Lighthouse refuses, so the registry evaluates the guards from a memory account of the
-   vault. They hold whoever executes the transaction. The vault's rent allowance is the rent of the
-   accounts that the instructions create. A witness or a proposal includes the guard calls, so the
-   comparison covers them, and the message shows the inner intent's guarantees.
+1. A stored transaction holds the inner intent's instructions bare. Nothing checks the inner
+   intent's postconditions when the transaction runs, so a nested message states its outcome only,
+   and the multisig's members review the stored transaction. Guards that a stored transaction holds
+   are punted: they made most of a proposal's size.
 2. A witness or a stated intent has a static or a program recipe, or is a static flow of them,
    holds no intent, and its builder names no signer. A stated intent's message names no account
    and no payer.
@@ -767,10 +787,9 @@ of any version.
    tables. The builder refuses a proposal that does not fit one Squads transaction. Batches can be intents that create a batch and add one
    stated intent to it each, and wait for a design of approvals across their transactions.
 4. An approval with its witness is about 1,560 bytes, so it needs a v1 transaction.
-5. A proposal of `bpf-upgrade-and-idl` with its guards is about 5.5 KB, and a bunker's about
-   6.7 KB, over a v1 transaction's 4 KB. Each guard call repeats its step's intent and outputs, and
-   the bunker adds its text and 43 accounts. Without guards the proposal is about 3.6 KB and the
-   bunker's about 4.9 KB. LiteSVM does not limit the size, so the tests prove the logic only.
+5. A proposal of `bpf-upgrade-and-idl` is 2,760 bytes, and a bunker's 3,967 with its `open`
+   (3,920 without), under a v1 transaction's 4,096. The bunker adds its text and 43 accounts. The
+   tests' sends refuse a transaction over 4,096 bytes, because LiteSVM runs one of any size.
 
 **Program administration.** `program.upgrade` swaps a program's executable for a buffer's
 (`bpf-upgrade`, the upgradeable loader's `Upgrade`), and `program.setIdl` sets a program's IDL in
@@ -866,8 +885,9 @@ flag for async settlement (4.15). `IntentDocV1` holds both ids at exact versions
 and each input in borsh, and for a step, the flow implementation's id, the outer intent's SHA-256,
 and the step's index. Spec 1.1 adds an extension area to two recipes. A flow's holds `FlowDocV1`,
 which names a steps table, a step inputs table, and a conditions table in the body. A shielded
-recipe's holds `ShieldedDocV1`, its protocol. A document with no extension stays at 1.0, with the
-same bytes.
+recipe's holds `ShieldedDocV1`, its protocol. Spec 1.2 adds `NamesDocV1` after the recipe's
+fixed part, which names the names table (4.5). A document states the lowest minor version that
+holds its fields, so a document with no extension stays at 1.0, with the same bytes.
 
 | Code | Values |
 | :-- | :-- |

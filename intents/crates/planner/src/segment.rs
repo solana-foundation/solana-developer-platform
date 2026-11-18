@@ -26,7 +26,7 @@ use crate::{
     Account, Digests, FixedMessage, FrozenTransaction, Instruction, IntentDocuments, PlanError, RequiredSignature,
     Simulation, SimulationResult, Transaction, Witness,
 };
-use sdp_intents_render::{intent_outputs, Column, MessagePart, Values};
+use sdp_intents_render::{intent_outputs, Column, MessagePart, Name, Values};
 
 /// `SysvarC1ock11111111111111111111111111111111`.
 const CLOCK_SYSVAR: Address = Address([
@@ -95,6 +95,8 @@ pub(crate) struct SegmentPlanner<'a> {
     builder_simulations: usize,
     /// The stated intent's build, which the builder names as `{builder.intent}`, once planned.
     stated_build: Option<Vec<u8>>,
+    /// The labels that the program which acts for the signer prints, such as a bunker's vault.
+    pub(crate) signer_names: Vec<Name>,
     state: State<'a>,
 }
 
@@ -171,6 +173,7 @@ impl<'a> SegmentPlanner<'a> {
             extra_accounts: Vec::new(),
             builder_simulations: 0,
             stated_build: None,
+            signer_names: Vec::new(),
             state: State::Resolving,
         })
     }
@@ -368,18 +371,19 @@ impl<'a> SegmentPlanner<'a> {
         }
 
         let expected = intent_outputs(&self.recipe, &built.outputs)?;
+        let names = self.names(earlier.chain)?;
 
         if expected.len() != self.witnesses.len() {
             return Err(PlanError::WitnessCount { outputs: expected.len(), witnesses: self.witnesses.len() });
         }
 
         if let Some((witness, output)) = self.witnesses.iter().zip(&expected).nth(built.witnesses.len()) {
-            let current = WitnessPlanner::new(witness, *output)?;
+            let current = WitnessPlanner::new(witness, *output, names)?;
 
             return self.plan_witness(Witnessing { built, current }, earlier);
         }
 
-        let stated_intent = match stated_message(&self.recipe, self.stated_build.as_deref(), earlier.chain)? {
+        let stated_intent = match stated_message(&self.recipe, self.stated_build.as_deref(), earlier.chain, &names)? {
             StatedMessage::Missing(addresses) => {
                 self.state = State::Built(Box::new(built));
 
@@ -398,6 +402,7 @@ impl<'a> SegmentPlanner<'a> {
             outputs: &built.outputs,
             intents: &intents,
             stated_intent: stated_intent.as_deref(),
+            names: &names,
         };
 
         let missing = observe.iter().chain(&values.message_accounts()?).fold(Vec::new(), |mut missing, address| {
@@ -583,6 +588,7 @@ impl<'a> SegmentPlanner<'a> {
             outputs: &[],
             intents: &[],
             stated_intent: None,
+            names: &[],
         };
         let memory = sdp_intents_lighthouse::Memory::find(payers.fee, self.memory_id).map(|memory| memory.address);
 
@@ -599,6 +605,15 @@ impl<'a> SegmentPlanner<'a> {
     /// The genesis hash of the implementation's cluster.
     pub(crate) fn cluster(&self) -> &Address {
         self.recipe.implementation().cluster()
+    }
+
+    /// The signer's names, then the implementation's (`sdp_intents_render::Name`). They apply to the
+    /// segment's message and to each nested message.
+    fn names<C: Chain>(&self, chain: &C) -> Result<Vec<Name>, PlanError> {
+        let values =
+            Values { recipe: &self.recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
+
+        Ok(self.signer_names.iter().cloned().chain(values.own_names()?).collect())
     }
 
     /// The caller or an endpoint answers this recipe while it plans.

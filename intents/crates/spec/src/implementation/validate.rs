@@ -2,6 +2,7 @@
 //! `Ok`, and every index that an entry holds names an entry that exists.
 
 use super::account::AddressSource;
+use super::names::{NameV1, NamesDocV1, NAMES_MINOR};
 use super::segment::Segment;
 use super::shielded::ShieldedEntry;
 use super::view::Implementation;
@@ -36,7 +37,21 @@ impl Implementation<'_> {
         self.post_conditions()?.iter().try_for_each(|condition| self.check_post_condition(counts, condition))?;
 
         self.output_bindings()?.iter().try_for_each(|binding| check_index(binding.account, counts.accounts))?;
-        self.literals()?.iter().try_for_each(|literal| self.text(literal.bytes).map(|_| ()))
+        self.literals()?.iter().try_for_each(|literal| self.text(literal.bytes).map(|_| ()))?;
+        self.names()?.iter().try_for_each(|name| self.check_name(counts, name))
+    }
+
+    fn check_name(&self, counts: Counts, name: &NameV1) -> Result<(), SpecError> {
+        self.text(name.label)?;
+
+        match name.address()? {
+            AddressSource::Pda { program, seeds } => {
+                counts.check_value(program)?;
+                self.seeds(seeds)?.iter().try_for_each(|seed| self.check_segment(counts, seed))
+            }
+            AddressSource::Value(value) => counts.check_value(value),
+            _ => Err(SpecError::BadCode),
+        }
     }
 
     fn validate_recipe(&self) -> Result<(), SpecError> {
@@ -59,21 +74,22 @@ impl Implementation<'_> {
     }
 
     /// A flow's tables and a shielded recipe's protocol are in the extension area, which needs spec
-    /// 1.1. Every other recipe has no extension.
+    /// 1.1, and the names' fixed part follows them from spec 1.2. The extension holds nothing else.
     fn validate_extension(&self) -> Result<(), SpecError> {
-        let needs_extension = matches!(self.recipe()?, RecipeKind::Flow | RecipeKind::Shielded);
+        let recipe_len = self.recipe_extension_len()?;
+        let names_len = match self.spec_minor() >= NAMES_MINOR {
+            true => core::mem::size_of::<NamesDocV1>(),
+            false => 0,
+        };
 
-        if !needs_extension {
-            return if self.extension().is_empty() { Ok(()) } else { Err(SpecError::BadRecipe) };
-        }
-
-        if self.spec_minor() < 1 {
+        if self.extension().len() != recipe_len.saturating_add(names_len) || (recipe_len > 0 && self.spec_minor() < 1) {
             return Err(SpecError::BadRecipe);
         }
 
         match self.recipe()? {
             RecipeKind::Flow => self.validate_flow(self.literals()?.len()),
-            _ => {
+            RecipeKind::Static | RecipeKind::Program | RecipeKind::Remote | RecipeKind::RemoteTransaction => Ok(()),
+            RecipeKind::Shielded => {
                 self.shielded_protocol()?;
                 let circuit = self.shielded()?.ok_or(SpecError::BadRecipe)?.circuit;
 

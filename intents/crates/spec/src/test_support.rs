@@ -7,7 +7,7 @@ use crate::{
     AccountSourceKind, AccountV1, Address, AppliesV1, CheckKind, DocumentHeaderV1, DocumentKind, Encoding,
     ImplementationDocV1, InputV1, InstructionV1, IntentDocV1, InterfaceDocV1, LiteralV1, OutputBindingV1, OutputV1,
     PodU16, PoolRefV1, PostConditionV1, RangeV1, RecipeKind, SegmentSourceKind, SegmentV1, TableRefV1, ValueRefV1,
-    MAGIC, SPEC_MAJOR, SPEC_MINOR,
+    MAGIC, SPEC_MAJOR,
 };
 
 const WRITABLE: u8 = 1;
@@ -249,7 +249,7 @@ impl Writer {
         DocumentHeaderV1 {
             magic: MAGIC,
             spec_major: SPEC_MAJOR,
-            spec_minor: SPEC_MINOR,
+            spec_minor: 1,
             kind: kind.into(),
             body_len: pod_len(self.bytes.len().checked_sub(DocumentHeaderV1::LEN).unwrap()),
             extension_len: PodU16::new(0),

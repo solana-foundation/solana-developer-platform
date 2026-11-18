@@ -16,7 +16,7 @@ use alloc::vec::Vec;
 
 use anchor_lang::prelude::*;
 use sdp_intents_engine::{Payers, Recipe};
-use sdp_intents_render::{Column, Values};
+use sdp_intents_render::{Column, Name, Values};
 use sdp_intents_spec::builder::IndexedInstruction;
 use sdp_intents_spec::wire::{DocumentKind, NO_CONDITION};
 use sdp_intents_spec::RecipeKind;
@@ -34,6 +34,7 @@ pub(crate) fn check(
     built: &[IndexedInstruction<'_>],
     accounts: &[AccountView],
     rent_payer: &AccountView,
+    names: &[Name],
 ) -> Result<String> {
     let [interface_index, implementation_index, interface_version, implementation_version] = flow.fixed;
     let bare =
@@ -90,18 +91,13 @@ pub(crate) fn check(
             step: u8::try_from(position).map_err(|_| RegistryError::WrongWitness)?,
         };
 
-        messages.push(part.check(slice, accounts, rent_payer, Some(&step_of))?);
+        messages.push(part.check(slice, accounts, rent_payer, Some(&step_of), names)?);
     }
 
     require!(remaining.is_empty() && reader.0.is_empty(), RegistryError::WrongWitness);
 
-    let values = Values {
-        recipe: &recipe,
-        chain: &PassedAccounts::borrow(accounts)?,
-        outputs: &[],
-        intents: &[],
-        stated_intent: None,
-    };
+    let chain = PassedAccounts::borrow(accounts)?;
+    let values = Values { recipe: &recipe, chain: &chain, outputs: &[], intents: &[], stated_intent: None, names };
     let template = implementation.message().map_err(|error| refused(error.into()))?;
     let outcome = values.render(template, Column::Message).map_err(not_rendered)?;
 

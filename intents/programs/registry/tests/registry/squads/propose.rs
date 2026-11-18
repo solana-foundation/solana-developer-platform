@@ -13,8 +13,8 @@ fn a_member_proposes_a_transaction_that_the_message_names() {
 
     let plan = propose_plan(&setup, &proposer.pubkey()).unwrap();
     let expected = format!(
-        "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {} to {}",
-        setup.multisig, setup.voter, setup.vault, setup.to
+        "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {}",
+        setup.multisig, setup.voter, setup.to
     );
     assert!(plan.message.contains(&expected), "{}", plan.message);
 
@@ -36,7 +36,7 @@ fn a_member_proposes_an_intent_that_a_builder_builds() {
     let plan = propose_plan_of(&setup, &member.pubkey(), Transfer::Builder).unwrap();
     let expected = format!("propose Squads transaction 2 of {}", setup.multisig);
     assert!(plan.message.contains(&expected), "{}", plan.message);
-    assert!(plan.message.contains(&format!("transfer 1 SOL from {} to {}", setup.vault, setup.to)), "{}", plan.message);
+    assert!(plan.message.contains(&format!("transfer 1 SOL from {VAULT_LABEL} to {}", setup.to)), "{}", plan.message);
     send_plan(&mut setup.svm, &plan, &[&member]).unwrap();
 
     let vote = vote_plan_of(&setup, Vote::Approve, NEXT_INDEX, &member.pubkey(), Transfer::Builder).unwrap();
@@ -56,8 +56,10 @@ fn a_bunker_proposes_a_transaction_that_its_owner_read() {
     let plan = propose_plan(&setup, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let read = format!(
-        "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {} to {}, guaranteed onchain: ",
-        setup.multisig, setup.voter, setup.vault, setup.to
+        "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {} || ",
+        setup.multisig,
+        setup.voter_label(),
+        setup.to
     );
     assert!(call.text.starts_with(&read), "{}", call.text);
 
@@ -90,7 +92,7 @@ fn a_bunker_proposes_an_intent_that_a_builder_builds() {
 
     let plan = propose_plan_of(&setup, &relayer.pubkey(), Transfer::Builder).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
-    assert!(call.text.contains(&format!("transfer 1 SOL from {} to {}", setup.vault, setup.to)), "{}", call.text);
+    assert!(call.text.contains(&format!("transfer 1 SOL from {VAULT_LABEL} to {}", setup.to)), "{}", call.text);
 
     send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
     assert_eq!(proposal_status(&setup, NEXT_INDEX), Some(ACTIVE));

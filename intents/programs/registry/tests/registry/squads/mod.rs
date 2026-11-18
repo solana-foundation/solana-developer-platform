@@ -8,7 +8,6 @@ mod administration;
 mod approve;
 mod config;
 mod execute;
-mod held;
 mod lookup;
 mod propose;
 mod release;
@@ -18,7 +17,7 @@ use anchor_v2_testing::litesvm::LiteSVM;
 use anchor_v2_testing::{Keypair, Signer};
 use sdp_intents_check_call::bunker::{self as bunker_call, BunkerCall, BunkerState};
 use sdp_intents_planner::{AccountMeta, Instruction, Plan};
-use sdp_intents_program_testing::{definitions, prepare_witnessed, send_instructions, Documents};
+use sdp_intents_program_testing::{definitions, send_instructions, Documents};
 use sdp_intents_render::RecentSlot;
 use sdp_intents_spec::AccountRole;
 use sdp_intents_squads::{self as squads, Member, VaultTransaction, ALL_PERMISSIONS};
@@ -45,14 +44,47 @@ const TRANSACTION_INDEX: u64 = 1;
 const NEXT_INDEX: u64 = 2;
 const RECENT_SLOT: u64 = 1_000;
 
+/// How a message names the multisig's vault, from the Squads implementations' names.
+const VAULT_LABEL: &str = "the multisig's vault 0";
+
 struct Setup {
     svm: LiteSVM,
     organization: Organization,
     proposer: Keypair,
     voter: Address,
+    /// The owner of the voter's bunker, when a bunker votes.
+    bunker_owner: Option<sdp_intents_spec::Address>,
     multisig: Address,
     vault: Address,
     to: Address,
+}
+
+impl Setup {
+    /// How the voter's message names the voter.
+    fn voter_label(&self) -> String {
+        match self.bunker_owner {
+            Some(_) => sdp_intents_render::BUNKER_VAULT_LABEL.to_owned(),
+            None => self.voter.to_string(),
+        }
+    }
+}
+
+/// Plans `documents` for the voter, with each witness and the steps of a stated flow. A bunker's plan
+/// names its owner, so the text calls its vault as the registry does for the bunker.
+fn prepare_for_voter(
+    setup: &Setup,
+    documents: &Documents,
+    witnesses: &[sdp_intents_planner::Witness<'_>],
+    stated_steps: &[Vec<u8>],
+) -> Result<Plan, Failure> {
+    let request = sdp_intents_planner::PlanRequest {
+        intents: vec![sdp_intents_planner::IntentDocuments { witnesses, stated_steps, ..documents.as_intent() }],
+        bunker_owner: setup.bunker_owner,
+        ..documents.request()
+    };
+
+    sdp_intents_program_testing::prepare_request(&setup.svm, &request, Vec::new())
+        .map_err(|error| failure(error.to_string()))
 }
 
 /// A multisig of a proposer and `voter`, with a threshold of 1, and its first vault transaction.
@@ -97,7 +129,16 @@ fn setup(voter: &Address, permissions: u8) -> Result<Setup, Failure> {
     };
     send(&mut svm, &proposer, &stored.create().map_err(failure)?, &[&proposer])?;
 
-    Ok(Setup { svm, organization, proposer, voter: *voter, multisig: solana(&multisig), vault: solana(&vault), to })
+    Ok(Setup {
+        svm,
+        organization,
+        proposer,
+        voter: *voter,
+        bunker_owner: None,
+        multisig: solana(&multisig),
+        vault: solana(&vault),
+        to,
+    })
 }
 
 /// Publishes `token.transfer` with `system-transfer`, and each vote's interface with its Squads
@@ -278,7 +319,7 @@ fn propose_plan_of(setup: &Setup, fee_payer: &Address, transfer: Transfer) -> Re
         fee_payer: spec_address(fee_payer),
     };
 
-    sdp_intents_program_testing::prepare(&setup.svm, &documents).map_err(|error| failure(error.to_string()))
+    prepare_for_voter(setup, &documents, &[], &[])
 }
 
 /// `vote` by `setup.voter` on the transaction at `index`. `fee_payer` pays the fee and the rent.
@@ -298,17 +339,13 @@ fn vote_documents(setup: &Setup, vote: Vote, index: u64, fee_payer: &Address) ->
     compile(&setup.organization, vote.interface(), vote.implementation(), &intent, fee_payer)
 }
 
-/// The plan of `vote` on the transaction at `index`, which the Squads client stored with no held
-/// guards, with the transfer of 1 SOL as its witness.
+/// The plan of `vote` on the transaction at `index`, with the transfer of 1 SOL as its witness.
 fn vote_plan(setup: &Setup, vote: Vote, index: u64, fee_payer: &Address) -> Result<Plan, Failure> {
-    let documents = vote_documents(setup, vote, index, fee_payer)?;
-    let witness = witness_documents(setup, Transfer::Static, SOL, Held::No)?;
-
-    prepare_witnessed(&setup.svm, &documents, &[witness.as_witness(spec_address(&setup.vault))])
-        .map_err(|error| failure(error.to_string()))
+    vote_plan_of(setup, vote, index, fee_payer, Transfer::Static)
 }
 
-/// The plan of `vote` on a transaction that a proposal intent stored with held guards.
+/// The plan of `vote` on the transaction at `index`, with the transfer that `transfer` builds as its
+/// witness.
 fn vote_plan_of(
     setup: &Setup,
     vote: Vote,
@@ -317,10 +354,9 @@ fn vote_plan_of(
     transfer: Transfer,
 ) -> Result<Plan, Failure> {
     let documents = vote_documents(setup, vote, index, fee_payer)?;
-    let witness = witness_documents(setup, transfer, SOL, Held::Yes)?;
+    let witness = witness_documents(setup, transfer, SOL)?;
 
-    prepare_witnessed(&setup.svm, &documents, &[witness.as_witness(spec_address(&setup.vault))])
-        .map_err(|error| failure(error.to_string()))
+    prepare_for_voter(setup, &documents, &[witness.as_witness(spec_address(&setup.vault))], &[])
 }
 
 /// The proposer approves the proposal itself, which meets the threshold of 1.
@@ -337,24 +373,15 @@ fn lamports(setup: &Setup, address: &Address) -> u64 {
     setup.svm.get_account(address).map_or(0, |account| account.lamports)
 }
 
-/// Whether the stored transaction holds the witness's guards, which its assertions option says.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Held {
-    Yes,
-    No,
-}
-
 /// A SOL transfer of `amount` from the vault, as the witness of the vote's output.
-fn witness_documents(setup: &Setup, transfer: Transfer, amount: u64, held: Held) -> Result<Documents, Failure> {
-    let assertions = held == Held::Yes;
+fn witness_documents(setup: &Setup, transfer: Transfer, amount: u64) -> Result<Documents, Failure> {
     let intent = format!(
         r#"{{
   "spec": "sdp-intents@1.0",
   "kind": "intent",
   "interface": "solana.org/token.transfer@^1",
   "implementation": "solana.org/{}@^1",
-  "inputs": {{ "from": "{}", "to": "{}", "mint": "11111111111111111111111111111111", "amount": "{amount}" }},
-  "options": {{ "assertions": {assertions} }}
+  "inputs": {{ "from": "{}", "to": "{}", "mint": "11111111111111111111111111111111", "amount": "{amount}" }}
 }}"#,
         transfer.name(),
         setup.vault,
@@ -385,6 +412,7 @@ fn proposal_status(setup: &Setup, index: u64) -> Option<u8> {
 fn bunker_setup(owner: &Keypair, permissions: u8) -> Result<(Setup, Keypair), Failure> {
     let bunker = bunker_call::addresses(&spec_address(&owner.pubkey())).map_err(failure)?;
     let mut setup = setup(&solana(&bunker.vault), permissions)?;
+    setup.bunker_owner = Some(spec_address(&owner.pubkey()));
     setup.svm.add_program(bunker::ID, BUNKER).map_err(|error| failure(format!("{error:?}")))?;
     let relayer = funded(&mut setup.svm, SOL)?;
 

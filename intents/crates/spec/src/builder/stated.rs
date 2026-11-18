@@ -5,14 +5,20 @@
 //!
 //! allow-verbose: the planner writes these bytes, and a builder and the registry read them.
 //!
-//! A build is four lists, each behind a `u32` count of items: the instruction section with the rent
-//! payer as the placeholder, the builder's bumps, the accounts of its last `MoreAccounts` round in 32
-//! bytes each, and the outputs in borsh. A static recipe's build has only outputs.
+//! A build is four lists, each behind a `u32` count of items: the instruction section in compact form
+//! (`compact.rs`), the builder's bumps, the accounts of its last `MoreAccounts` round in 32 bytes
+//! each, and the outputs in borsh. A static recipe's build has only outputs.
 //!
-//! A flow's build is a `u32` count of steps, then for each step its intent behind a `u32` length,
-//! then its build.
+//! A flow's build is a `u32` count of steps, then for each step its intent, then its build. A step's
+//! intent is [`DERIVED`] and the exact versions of its documents (`StepVersions`), when the flow
+//! binds every input of the step, or [`CARRIED`] and the intent behind a `u32` length.
 
-use crate::SpecError;
+use crate::{SpecError, StepVersions};
+
+/// A step whose intent derives from the flow (`sdp_intents_spec::DerivedStepIntent`).
+pub const DERIVED: u8 = 0;
+/// A step that carries its whole intent.
+pub const CARRIED: u8 = 1;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatedBuild<'a> {
@@ -25,8 +31,15 @@ pub struct StatedBuild<'a> {
 /// One step of a stated flow: its intent, and its build.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StatedStep<'a> {
-    pub intent: &'a [u8],
+    pub intent: StepIntent<'a>,
     pub build: StatedBuild<'a>,
+}
+
+/// A step's intent as a stated flow holds it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepIntent<'a> {
+    Derived(StepVersions),
+    Carried(&'a [u8]),
 }
 
 impl<'a> StatedBuild<'a> {
@@ -77,7 +90,7 @@ impl<'a> Iterator for StatedSteps<'a> {
         };
         self.remaining = remaining;
 
-        let step = self.lists.list(1).and_then(|intent| Ok(StatedStep { intent, build: self.lists.build()? }));
+        let step = self.lists.step_intent().and_then(|intent| Ok(StatedStep { intent, build: self.lists.build()? }));
 
         if step.is_err() {
             self.remaining = 0;
@@ -102,6 +115,23 @@ impl<'a> Lists<'a> {
         self.0 = rest;
 
         Ok(items)
+    }
+
+    fn step_intent(&mut self) -> Result<StepIntent<'a>, SpecError> {
+        let (form, rest) = self.0.split_first().ok_or(SpecError::Truncated)?;
+        self.0 = rest;
+
+        match *form {
+            DERIVED => {
+                let (versions, rest) =
+                    self.0.split_first_chunk::<{ StepVersions::LEN }>().ok_or(SpecError::Truncated)?;
+                self.0 = rest;
+
+                Ok(StepIntent::Derived(StepVersions::from_bytes(versions)))
+            }
+            CARRIED => self.list(1).map(StepIntent::Carried),
+            _ => Err(SpecError::BadCode),
+        }
     }
 
     fn build(&mut self) -> Result<StatedBuild<'a>, SpecError> {
@@ -138,13 +168,17 @@ mod tests {
 
     #[test]
     fn reads_each_step_of_a_flow_and_refuses_trailing_bytes() {
-        let steps = [2u32.to_le_bytes().to_vec(), listed(&[1], 1), build(&[3]), listed(&[2], 1), build(&[4])].concat();
+        let versions = StepVersions::from_bytes(&[1, 0, 2, 0, 3, 0, 4, 0, 5, 0, 6, 0]);
+        let derived = [&[DERIVED][..], &versions.to_bytes()].concat();
+        let carried = [&[CARRIED][..], &listed(&[2], 1)].concat();
+        let steps = [2u32.to_le_bytes().to_vec(), derived, build(&[3]), carried, build(&[4])].concat();
         let read: Vec<StatedStep<'_>> = StatedSteps::read(&steps).unwrap().collect::<Result<_, _>>().unwrap();
 
         assert_eq!(
             read.iter().map(|step| (step.intent, step.build.outputs)).collect::<Vec<_>>(),
-            [(&[1][..], &[3][..]), (&[2], &[4])]
+            [(StepIntent::Derived(versions), &[3][..]), (StepIntent::Carried(&[2]), &[4])]
         );
+        assert_eq!(versions.interface.minor.get(), 2);
 
         let trailing = [steps.as_slice(), &[0]].concat();
         assert_eq!(StatedSteps::read(&trailing).unwrap().last(), Some(Err(SpecError::LengthMismatch)));

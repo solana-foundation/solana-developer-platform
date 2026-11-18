@@ -3,11 +3,13 @@
 
 mod account;
 mod binding;
+mod derived;
 mod flow;
 /// Offchain only: the compiler and the service prove a flow's guarantees. Its frame exceeds the SBF
 /// stack limit.
 #[cfg(not(target_os = "solana"))]
 mod guarantees;
+mod names;
 mod payload;
 mod segment;
 mod shielded;
@@ -17,12 +19,14 @@ mod wire;
 
 pub use account::AddressSource;
 pub use binding::{check_step_binding, BindingError, StepBinding, RECOVERY_BIT};
+pub use derived::{DerivedStepIntent, StepVersions};
 pub use flow::{
     ConditionKind, ConditionV1, DocumentRefV1, FlowDocV1, StepInputV1, StepV1, StepValue, Submitter, NO_CONDITION,
     STEP_FACT_NULLIFIERS,
 };
 #[cfg(not(target_os = "solana"))]
 pub use guarantees::{check_flow_guarantees, FlowDocuments, GuaranteeError, StepDocuments};
+pub use names::{NameV1, NamesDocV1};
 pub use segment::Segment;
 pub use shielded::{ShieldedDocV1, ShieldedEntry, ShieldedProtocol};
 pub use view::Implementation;

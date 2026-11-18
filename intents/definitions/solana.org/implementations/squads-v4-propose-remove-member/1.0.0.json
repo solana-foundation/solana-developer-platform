@@ -12,7 +12,7 @@
       "discriminator": "e07479ba44a14fec"
     }
   ],
-  "message": "propose removing {inputs.oldMember} from {inputs.multisig} as Squads config transaction {inputs.transactionIndex}",
+  "message": "propose Squads config transaction {inputs.transactionIndex} of {inputs.multisig} as {inputs.member}: remove {inputs.oldMember}",
   "recipe": {
     "kind": "static",
     "accounts": [

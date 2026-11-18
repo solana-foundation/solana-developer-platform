@@ -127,7 +127,7 @@ impl<'v, 'a> Verification<'v, 'a> {
         fee: u64,
     ) -> Self {
         Self {
-            values: Values { recipe, chain: &NoAccounts, outputs, intents: &[], stated_intent: None },
+            values: Values { recipe, chain: &NoAccounts, outputs, intents: &[], stated_intent: None, names: &[] },
             snapshots,
             instructions,
             fee,

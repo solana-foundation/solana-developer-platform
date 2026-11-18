@@ -137,27 +137,15 @@ pub mod registry {
 
     /// `check_intent`, then the intent's part of the message that a signer reads, as the return
     /// data, for a program that acts for a signed message.
-    pub fn check_intent_message(ctx: &mut Context<CheckIntent>, args: CheckArgs<'_>) -> Result<()> {
+    pub fn check_intent_message(ctx: &mut Context<CheckIntent>, args: MessageArgs<'_>) -> Result<()> {
         instructions::check_intent_message(ctx, args)
     }
 
     /// `check_intent`, then the SHA-256 of the intent's part of the message as the return data. A
     /// part may be longer than the return data holds, so a program that holds the signed message
     /// compares hashes.
-    pub fn check_intent_digest(ctx: &mut Context<CheckIntent>, args: CheckArgs<'_>) -> Result<()> {
+    pub fn check_intent_digest(ctx: &mut Context<CheckIntent>, args: MessageArgs<'_>) -> Result<()> {
         instructions::check_intent_digest(ctx, args)
-    }
-
-    /// Writes the state of an intent's guarded accounts to the payer's memory account, before a stored
-    /// transaction runs the intent's instructions (`sdp_intents_lighthouse::HeldGuards`).
-    pub fn remember_guards(ctx: &mut Context<HeldGuardAccounts>, args: HeldGuardArgs<'_>) -> Result<()> {
-        instructions::remember_guards(ctx, args)
-    }
-
-    /// The intent's guards from the remembered state, after the stored transaction ran its
-    /// instructions. It closes the memory account.
-    pub fn check_guards(ctx: &mut Context<HeldGuardAccounts>, args: HeldGuardArgs<'_>) -> Result<()> {
-        instructions::check_guards(ctx, args)
     }
 
     /// The postconditions of an intent that `check_intent` checked, after the calling program ran

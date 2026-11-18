@@ -49,7 +49,7 @@ pub async fn prepare(service: &Service, body: &Value) -> Result<Value, ServiceEr
     let owner = address(body.get("owner"), "owner")?;
     let request = body.get("request").ok_or_else(|| ServiceError::invalid_request("the body holds no request"))?;
     let addresses = bunker::addresses(&owner).map_err(refused)?;
-    let plan = plan_of(service, &request.to_string()).await?;
+    let plan = plan_of(service, &request.to_string(), Some(owner)).await?;
 
     let [bunker_account, slot_hashes] = service
         .chain

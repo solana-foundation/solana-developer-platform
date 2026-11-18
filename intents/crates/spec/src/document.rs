@@ -6,8 +6,9 @@ use crate::{Address, PodU16, SpecError};
 pub const MAGIC: [u8; 4] = *b"SDPI";
 pub const SPEC_MAJOR: u8 = 1;
 /// The latest minor version that a reader knows. 1 adds the flow recipe (`DESIGN.md`, 4.19), the
-/// shielded recipe's extension, and the circuit document (4.17).
-pub const SPEC_MINOR: u8 = 1;
+/// shielded recipe's extension, and the circuit document (4.17). 2 adds an implementation's names
+/// (4.5).
+pub const SPEC_MINOR: u8 = 2;
 
 wire_code! {
     pub enum DocumentKind {
@@ -108,7 +109,7 @@ mod tests {
 
     #[test]
     fn header_refuses_a_later_minor_version() {
-        let header = DocumentHeaderV1 { spec_minor: 2, ..header(DocumentKind::Implementation, 0) };
+        let header = DocumentHeaderV1 { spec_minor: SPEC_MINOR + 1, ..header(DocumentKind::Implementation, 0) };
 
         assert_eq!(header.check(DocumentKind::Implementation, 11), Err(SpecError::UnsupportedVersion));
     }

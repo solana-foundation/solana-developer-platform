@@ -4,7 +4,7 @@
 //! (`programs/registry/src/verify/nested.rs`).
 
 use sdp_intents_engine::{Chain, Payers, Recipe};
-use sdp_intents_render::{stated_flow_message, stated_intent_message, StatedIntent, Values};
+use sdp_intents_render::{stated_flow_message, stated_intent_message, stated_step_intent, Name, StatedIntent, Values};
 use sdp_intents_spec::builder::{StatedBuild, StatedSteps};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{Address, Intent, RecipeKind, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
@@ -20,11 +20,12 @@ pub(crate) enum StatedMessage {
 }
 
 /// `stated_build` is the build that the recipe's builder takes, as a borsh `Vec<u8>`, or `None`
-/// when the recipe takes none.
+/// when the recipe takes none. `names` are the outer message's.
 pub(crate) fn stated_message<C: Chain>(
     recipe: &Recipe<'_>,
     stated_build: Option<&[u8]>,
     chain: &C,
+    names: &[Name],
 ) -> Result<StatedMessage, PlanError> {
     let Some(stated) = recipe.stated_intent()? else { return Ok(StatedMessage::Rendered(None)) };
     let versions = [stated.versions.interface, stated.versions.implementation];
@@ -43,7 +44,12 @@ pub(crate) fn stated_message<C: Chain>(
         (true, None) => return Err(PlanError::StatedRecipe),
         (false, _) => Vec::new(),
     };
-    let step_versions = steps.iter().map(|step| intent_versions(step.intent)).collect::<Result<Vec<_>, _>>()?;
+    let step_intents = steps
+        .iter()
+        .zip(0u8..)
+        .map(|(step, position)| stated_step_intent(implementation, stated.document, position, step.intent))
+        .collect::<Result<Vec<_>, _>>()?;
+    let step_versions = step_intents.iter().map(|intent| intent_versions(intent)).collect::<Result<Vec<_>, _>>()?;
     let step_documents = match documents(chain, &step_versions.concat())? {
         Documents::Missing(missing) => return Ok(StatedMessage::Missing(missing)),
         Documents::Read(documents) => documents,
@@ -56,10 +62,10 @@ pub(crate) fn stated_message<C: Chain>(
     let own = StatedIntent { interface, implementation, intent: stated.document, outputs };
     let stated_steps: Vec<StatedIntent<'_>> = step_documents
         .chunks(2)
-        .zip(&steps)
-        .map(|(documents, step)| match documents {
+        .zip(steps.iter().zip(&step_intents))
+        .map(|(documents, (step, intent))| match documents {
             [interface, implementation] => {
-                Ok(StatedIntent { interface, implementation, intent: step.intent, outputs: step.build.outputs })
+                Ok(StatedIntent { interface, implementation, intent, outputs: step.build.outputs })
             }
             _ => Err(PlanError::StatedRecipe),
         })
@@ -73,8 +79,8 @@ pub(crate) fn stated_message<C: Chain>(
     }
 
     let message = match flow {
-        true => stated_flow_message(&own, &stated_steps, chain)?,
-        false => stated_intent_message(&own, chain)?,
+        true => stated_flow_message(&own, &stated_steps, chain, names)?,
+        false => stated_intent_message(&own, chain, names)?,
     };
 
     Ok(StatedMessage::Rendered(Some(message)))
@@ -120,7 +126,7 @@ fn input_mints<C: Chain>(intent: &StatedIntent<'_>, chain: &C) -> Result<Vec<Add
     let nobody = Address::default();
     let payers = Payers { fee: &nobody, rent: &nobody };
     let recipe = Recipe::parse_published(intent.interface, intent.implementation, intent.intent, payers)?;
-    let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None };
+    let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
 
     Ok(values.input_mints()?.into_iter().filter(|mint| chain.account(mint).is_none()).collect())
 }

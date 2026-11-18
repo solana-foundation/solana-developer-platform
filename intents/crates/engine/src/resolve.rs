@@ -1,7 +1,7 @@
 //! Derives the address of each account of a recipe. One pass derives every account that the chain's
 //! data allows, and names the accounts whose data the next pass needs.
 
-use sdp_intents_spec::wire::{AccountV1, RangeV1};
+use sdp_intents_spec::wire::{AccountV1, NameV1, RangeV1};
 use sdp_intents_spec::{Address, AddressSource, Segment, SpecError};
 
 use crate::documents::Documents;
@@ -230,6 +230,26 @@ impl<C: Chain> Context<'_, C> {
 
                 bytes.map(|bytes| Derived::plain(Address(*bytes))).ok_or(EngineError::ShortData { account })
             }
+        }
+    }
+
+    /// The address of a name. A program address costs a search for its canonical bump, because no
+    /// plan states the bump of a name.
+    pub(crate) fn name_address(&self, name: &NameV1) -> Result<Address, EngineError> {
+        match name.address()? {
+            AddressSource::Pda { program, seeds } => {
+                let seeds = self.documents.implementation.seeds(seeds)?;
+                let mut parts = [Bytes::EMPTY; MAX_SEEDS];
+                let parts = parts.get_mut(..seeds.len()).ok_or(EngineError::BadName)?;
+
+                for (part, seed) in parts.iter_mut().zip(seeds) {
+                    *part = self.segment(seed)?;
+                }
+
+                pda::find(parts, self.address(program)?).map(|found| found.address).ok_or(EngineError::BadName)
+            }
+            AddressSource::Value(value) => self.address(value).copied(),
+            _ => Err(EngineError::BadName),
         }
     }
 

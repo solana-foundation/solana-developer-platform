@@ -12,7 +12,7 @@
       "discriminator": "e07479ba44a14fec"
     }
   ],
-  "message": "propose a threshold of {inputs.threshold} for {inputs.multisig} as Squads config transaction {inputs.transactionIndex}",
+  "message": "propose Squads config transaction {inputs.transactionIndex} of {inputs.multisig} as {inputs.member}: set the threshold to {inputs.threshold}",
   "recipe": {
     "kind": "static",
     "accounts": [

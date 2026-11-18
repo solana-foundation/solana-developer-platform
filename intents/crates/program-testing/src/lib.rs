@@ -26,6 +26,7 @@ use anchor_v2_testing::{Keypair, Message, VersionedMessage, VersionedTransaction
 use solana_signature::Signature;
 
 use sdp_intents_compiler::Catalog;
+use sdp_intents_message::{MessageVersion, WireMessage};
 use sdp_intents_planner::{
     verify_transaction, Account, AccountMap, FlowStep, Instruction, IntentDocuments, Payers, Plan, PlanError,
     PlanRequest, Planner, RemoteAnswer, ReturnData, Simulation, SimulationResult, Step, Transaction,
@@ -131,6 +132,7 @@ impl Documents {
             priority_fee_lamports: 0,
             valid_for_seconds: sdp_intents_compiler::DEFAULT_VALID_FOR_SECONDS,
             flow: None,
+            bunker_owner: None,
         }
     }
 
@@ -213,7 +215,12 @@ pub fn prepare_flow_steps(svm: &LiteSVM, steps: &[&Documents], flow: FlowStep<'_
     prepare_request(svm, &PlanRequest { intents, flow: Some(flow), ..first.request() }, Vec::new())
 }
 
-fn prepare_request(svm: &LiteSVM, request: &PlanRequest<'_>, answers: Vec<RemoteAnswer>) -> Result<Plan, PlanError> {
+/// Runs the planner for `request`. Each call to an endpoint takes the next of `answers`.
+pub fn prepare_request(
+    svm: &LiteSVM,
+    request: &PlanRequest<'_>,
+    answers: Vec<RemoteAnswer>,
+) -> Result<Plan, PlanError> {
     let mut answers = answers.into_iter();
     let mut planner = Planner::new(request, SCRATCH)?;
     let mut accounts = AccountMap::default();
@@ -339,10 +346,14 @@ pub enum SendError {
     /// A signer is missing, or signs for no account of the transaction.
     Sign(String),
     Failed(Box<FailedTransactionMetadata>),
+    /// The transaction is over the 4,096 bytes of a signed v1 transaction. LiteSVM runs it anyway,
+    /// and a cluster refuses it.
+    TooLarge(String),
 }
 
 /// Sends the plan's transaction, signed by `signers`.
 pub fn send(svm: &mut LiteSVM, plan: &Plan, signers: &[&Keypair]) -> Result<TransactionMetadata, SendError> {
+    check_v1_size(&plan.transaction)?;
     let blockhash = svm.latest_blockhash();
     let message = Message::new_with_blockhash(
         &instructions(&plan.transaction),
@@ -368,6 +379,7 @@ pub fn send_instructions(
         budget: sdp_intents_planner::Budget::MAXIMUM,
         priority_fee_lamports: 0,
     };
+    check_v1_size(&transaction)?;
     let message = Message::new_with_blockhash(
         &self::instructions(&transaction),
         Some(&solana_address(fee_payer)),
@@ -377,6 +389,23 @@ pub fn send_instructions(
         .map_err(|error| SendError::Sign(error.to_string()))?;
 
     svm.send_transaction(transaction).map_err(|failed| SendError::Failed(Box::new(failed)))
+}
+
+/// The size of `transaction` as a signed v1 transaction.
+pub fn v1_size(transaction: &Transaction) -> Result<usize, String> {
+    let message = WireMessage::compile(transaction, solana_hash::Hash::default(), MessageVersion::V1, &[])
+        .map_err(|error| error.to_string())?;
+    let signers = transaction.signers().len();
+
+    message.signed(&vec![[0; 64]; signers]).map(|bytes| bytes.len()).map_err(|error| error.to_string())
+}
+
+/// LiteSVM runs a transaction of any size, so each send checks the limit that a cluster applies.
+fn check_v1_size(transaction: &Transaction) -> Result<(), SendError> {
+    let message = WireMessage::compile(transaction, solana_hash::Hash::default(), MessageVersion::V1, &[])
+        .map_err(|error| SendError::TooLarge(error.to_string()))?;
+
+    message.check_size().map_err(|error| SendError::TooLarge(error.to_string()))
 }
 
 fn unsigned(svm: &LiteSVM, transaction: &sdp_intents_planner::Transaction) -> VersionedTransaction {

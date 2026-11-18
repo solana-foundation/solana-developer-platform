@@ -115,43 +115,13 @@ pub fn bunker_transfer_text(
 /// text. The float keeps what the wallet's rounding leaves, at most one grid step of each token.
 pub const BUNKER_FLOAT_NOTE: &str = " || rounding leaves at most 0.01 of each token to the float";
 
-/// The text of a nested intent: its outcome, then the guarantees that its stored transaction holds,
-/// such as `transfer 1 SOL from A to B, guaranteed onchain: B receives at least 1 of SOL`.
-pub fn nested_text(outcome: &str, guarantees: &[String]) -> String {
-    match guarantees.is_empty() {
-        true => outcome.to_owned(),
-        false => format!("{outcome}, guaranteed onchain: {}", guarantees.join("; ")),
-    }
-}
-
-/// A nested intent's outcome, and the guarantees that its stored transaction holds.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct NestedText {
-    pub outcome: String,
-    pub guarantees: Vec<String>,
-}
-
-impl NestedText {
-    pub fn text(&self) -> String {
-        nested_text(&self.outcome, &self.guarantees)
-    }
-}
-
 /// The text of a flow whose steps one stored transaction holds: `<the flow's outcome>: 1: <a>, then
-/// 2: <b>, guaranteed onchain: <each guarantee of the steps, once>`. The guarantees hold for the
-/// stored transaction as a whole.
-pub fn flow_text(outcome: &str, steps: &[NestedText]) -> String {
-    let outcomes: Vec<String> =
-        (1usize..).zip(steps).map(|(number, step)| format!("{number}: {}", step.outcome)).collect();
-    let guarantees = steps.iter().flat_map(|step| step.guarantees.iter()).fold(Vec::new(), |mut once, guarantee| {
-        if !once.contains(guarantee) {
-            once.push(guarantee.clone());
-        }
+/// 2: <b>`. A nested intent states its outcome only, because nothing checks its postconditions when
+/// the stored transaction runs.
+pub fn flow_text(outcome: &str, steps: &[String]) -> String {
+    let outcomes: Vec<String> = (1usize..).zip(steps).map(|(number, step)| format!("{number}: {step}")).collect();
 
-        once
-    });
-
-    nested_text(&format!("{outcome}: {}", outcomes.join(", then ")), &guarantees)
+    format!("{outcome}: {}", outcomes.join(", then "))
 }
 
 /// Lamports as SOL, such as `0.00148844`.

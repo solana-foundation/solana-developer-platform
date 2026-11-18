@@ -26,7 +26,6 @@ extern crate alloc;
 mod assertions;
 mod evaluate;
 mod guards;
-mod held;
 mod wire;
 
 use core::fmt;
@@ -38,9 +37,6 @@ use sdp_intents_spec::Address;
 
 pub use assertions::{Assertions, Guard};
 pub use guards::GuardedAccount;
-pub use held::{
-    memory_address, GuardCall, HeldGuardInputs, HeldGuards, CHECK_GUARDS, HELD_GUARDS_SEED, REMEMBER_GUARDS,
-};
 pub use wire::{LighthouseInstruction, Memory, Meta, LIGHTHOUSE_PROGRAM};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -54,8 +50,6 @@ pub enum GuardError {
     Overflow,
     /// A guarded value changed by less than its bound allows, or an authority changed.
     Violated,
-    /// An account of held guards does not resolve.
-    Unresolved,
 }
 
 impl From<EngineError> for GuardError {
@@ -72,7 +66,6 @@ impl fmt::Display for GuardError {
             Self::NoInflowAccount => f.write_str("no account that the span changes can receive the inflow"),
             Self::Overflow => f.write_str("a bound does not fit in a Lighthouse assertion"),
             Self::Violated => f.write_str("a postcondition does not hold after the span"),
-            Self::Unresolved => f.write_str("an account of the held guards does not resolve"),
         }
     }
 }

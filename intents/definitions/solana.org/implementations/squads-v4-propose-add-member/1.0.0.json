@@ -12,7 +12,7 @@
       "discriminator": "e07479ba44a14fec"
     }
   ],
-  "message": "propose adding {inputs.newMember} to {inputs.multisig} with permission mask {inputs.permissions} (1 initiate, 2 vote, 4 execute) as Squads config transaction {inputs.transactionIndex}",
+  "message": "propose Squads config transaction {inputs.transactionIndex} of {inputs.multisig} as {inputs.member}: add {inputs.newMember} with permission mask {inputs.permissions} (1 initiate, 2 vote, 4 execute)",
   "recipe": {
     "kind": "static",
     "accounts": [

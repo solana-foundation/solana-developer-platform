@@ -21,8 +21,7 @@ use alloc::vec::Vec;
 
 use anchor_lang::prelude::*;
 use sdp_intents_engine::{message_form, MessageInstruction, Payers, Recipe};
-use sdp_intents_lighthouse::{GuardCall, HeldGuardInputs};
-use sdp_intents_render::{intent_outputs, Column, NestedText, Values};
+use sdp_intents_render::{intent_outputs, Column, Name, Values};
 use sdp_intents_spec::builder::{IndexedInstruction, IndexedInstructions};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{AccountRole, Address as SpecAddress, RecipeKind};
@@ -93,22 +92,24 @@ impl<'a> Witnesses<'a> {
         Ok(Self { own, witnesses, stated_indexes: rest, stated_build })
     }
 
-    /// The stated intent's message, once each implementation is approved (`stated.rs`).
-    pub fn check_stated(&self, recipe: &Recipe<'_>) -> Result<Option<String>> {
-        Stated { own: self.own, indexes: self.stated_indexes, build: self.stated_build }.check(recipe)
+    /// The stated intent's message with the outer message's `names`, once each implementation is
+    /// approved (`stated.rs`).
+    pub fn check_stated(&self, recipe: &Recipe<'_>, names: &[Name]) -> Result<Option<String>> {
+        Stated { own: self.own, indexes: self.stated_indexes, build: self.stated_build }.check(recipe, names)
     }
 
-    /// Checks each witness against its intent output, and returns each witness's message in order.
-    pub fn check(&self, recipe: &Recipe<'_>, outputs: &[u8]) -> Result<Vec<String>> {
+    /// Checks each witness against its intent output, and returns each witness's message in order,
+    /// with the outer message's `names`.
+    pub fn check(&self, recipe: &Recipe<'_>, outputs: &[u8], names: &[Name]) -> Result<Vec<String>> {
         let expected = intent_outputs(recipe, outputs).map_err(|_| RegistryError::WrongOutputs)?;
         require!(expected.len() == self.witnesses.len(), RegistryError::WrongWitness);
 
-        expected.iter().zip(&self.witnesses).map(|(output, witness)| witness.check(output)).collect()
+        expected.iter().zip(&self.witnesses).map(|(output, witness)| witness.check(output, names)).collect()
     }
 }
 
 impl Witness<'_> {
-    fn check(&self, output: &[u8; 32]) -> Result<String> {
+    fn check(&self, output: &[u8; 32], names: &[Name]) -> Result<String> {
         let [interface_index, implementation_index, interface_version, implementation_version, rest @ ..] =
             self.accounts
         else {
@@ -129,8 +130,8 @@ impl Witness<'_> {
         };
 
         let message = match self.steps.is_empty() {
-            true => part.check(&built, rest, rent_payer, None)?.text(),
-            false => crate::verify::witness_flow::check(&part, self.steps, &built, rest, rent_payer)?,
+            true => part.check(&built, rest, rent_payer, None, names)?,
+            false => crate::verify::witness_flow::check(&part, self.steps, &built, rest, rent_payer, names)?,
         };
 
         let form = message_form_hash(&built, rest)?;
@@ -159,7 +160,7 @@ pub(crate) struct StepOf<'f> {
 }
 
 impl Part<'_> {
-    /// Checks `built` against what the part builds, and renders the part's message. `accounts` are
+    /// Checks `built` against what the part builds, and renders the part's outcome. `accounts` are
     /// the accounts that the instructions index.
     pub(crate) fn check(
         &self,
@@ -167,7 +168,8 @@ impl Part<'_> {
         accounts: &[AccountView],
         rent_payer: &AccountView,
         step_of: Option<&StepOf<'_>>,
-    ) -> Result<NestedText> {
+        names: &[Name],
+    ) -> Result<String> {
         let [interface_index, implementation_index, interface_version, implementation_version] = self.fixed;
         let payer = spec_address(rent_payer.address());
 
@@ -207,12 +209,7 @@ impl Part<'_> {
         let chain = PassedAccounts::borrow(self.chain)?;
         resolve(&mut recipe, &chain)?;
 
-        let held = recipe.intent().options().map_err(|error| refused(error.into()))?.assertions;
-        let inner = match held {
-            true => self.check_held(&recipe, built, accounts)?,
-            false => built,
-        };
-        self.check_built(&recipe, &chain, inner, accounts, rent_payer)?;
+        self.check_built(&recipe, &chain, built, accounts, rent_payer)?;
 
         let values = Values {
             recipe: &recipe,
@@ -220,46 +217,11 @@ impl Part<'_> {
             outputs: self.outputs,
             intents: &[],
             stated_intent: None,
+            names,
         };
         let template = recipe.implementation().message().map_err(|error| refused(error.into()))?;
-        let outcome = values.render(template, Column::Message).map_err(not_rendered)?;
-        let guarantees = if held { values.guarantees().map_err(not_rendered)? } else { Vec::new() };
 
-        Ok(NestedText { outcome, guarantees })
-    }
-
-    /// The intent's instructions between its held guards, once both guard calls are the ones that
-    /// the registry builds for them.
-    fn check_held<'b>(
-        &self,
-        recipe: &Recipe<'_>,
-        built: &'b [IndexedInstruction<'b>],
-        accounts: &[AccountView],
-    ) -> Result<&'b [IndexedInstruction<'b>]> {
-        let [remember, inner @ .., check] = built else { return Err(RegistryError::WrongWitness.into()) };
-        let resolved =
-            inner.iter().map(|instruction| Resolved::new(instruction, accounts)).collect::<Result<Vec<_>>>()?;
-        let named = resolved
-            .iter()
-            .flat_map(|instruction| instruction.accounts.iter())
-            .map(|(address, role)| sdp_intents_lighthouse::Meta { address: *address, role: *role });
-        let inputs = HeldGuardInputs { recipe, intent: self.intent, outputs: self.outputs };
-        let expected = inputs.calls(named).map_err(|_| RegistryError::WrongWitness)?;
-
-        let matches = |instruction: &IndexedInstruction<'_>, call: &GuardCall| {
-            Resolved::new(instruction, accounts).is_ok_and(|found| {
-                found.program == call.program
-                    && found.data == call.data.as_slice()
-                    && found
-                        .accounts
-                        .iter()
-                        .map(|(address, role)| (*address, *role))
-                        .eq(call.accounts.iter().map(|meta| (meta.address, meta.role)))
-            })
-        };
-        require!(matches(remember, &expected.remember) && matches(check, &expected.check), RegistryError::WrongWitness);
-
-        Ok(inner)
+        values.render(template, Column::Message).map_err(not_rendered)
     }
 
     /// The instructions are what the implementation builds, as `check_intent` compares them. A

@@ -1,7 +1,9 @@
 //! A bunker (`programs/bunker`): a wallet that its owner controls by signing the text of an intent.
 //! A plan of one intent, whose signer input is the bunker's vault, becomes the bunker's `execute`.
-//! The owner signs [`BunkerCall::text`], and anyone sends [`signed_transaction`], which carries
-//! that signature in an Ed25519 instruction and pays the fees.
+//! The plan's request names the owner (`PlanRequest::bunker_owner`), so its text calls the vault
+//! `your bunker vault`, as the registry renders it for the bunker. The owner signs
+//! [`BunkerCall::text`], and anyone sends [`signed_transaction`], which carries that signature in an
+//! Ed25519 instruction and pays the fees.
 
 use sdp_intents_planner::{AccountMeta, Budget, Instruction, Plan, Transaction, REGISTRY_PROGRAM};
 
@@ -10,8 +12,7 @@ pub use sdp_intents_render::RecentSlot;
 use sdp_intents_spec::{AccountRole, Address};
 use sha2::{Digest as _, Sha256};
 
-pub const BUNKER_PROGRAM: Address =
-    spec(solana_address::Address::from_str_const("CED9qi4E1YkNpozk6bLnBiVYVNtwwJfXLqD7rN2EGTfe"));
+pub use sdp_intents_render::BUNKER_PROGRAM;
 const ED25519_PROGRAM: Address =
     spec(solana_address::Address::from_str_const("Ed25519SigVerify111111111111111111111111111"));
 const INSTRUCTIONS_SYSVAR: Address =
@@ -46,7 +47,7 @@ pub fn addresses(owner: &Address) -> Result<BunkerAddresses, String> {
             .ok_or_else(|| "the bunker has no program address".to_owned())
     };
 
-    Ok(BunkerAddresses { bunker: find(b"bunker")?, vault: find(b"vault")? })
+    Ok(BunkerAddresses { bunker: find(b"bunker")?, vault: find(sdp_intents_render::BUNKER_VAULT_SEED)? })
 }
 
 /// The nonce that a bunker's account holds, or `None` when the bytes are not a bunker's.

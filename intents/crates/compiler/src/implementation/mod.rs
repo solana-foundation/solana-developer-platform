@@ -3,13 +3,14 @@
 mod accounts;
 mod applies;
 mod flow;
+mod names;
 mod recipe;
 mod segments;
 mod write;
 
 use sdp_intents_spec::wire::{
-    AccountV1, AppliesV1, ConditionV1, DocumentIdV1, InstructionV1, OutputBindingV1, PostConditionV1, SegmentV1,
-    SemverV1, StepInputV1, StepV1,
+    AccountV1, AppliesV1, ConditionV1, DocumentIdV1, InstructionV1, NameV1, OutputBindingV1, PostConditionV1,
+    SegmentV1, SemverV1, StepInputV1, StepV1,
 };
 use sdp_intents_spec::{Address, CheckKind, RecipeKind};
 use serde_json::Value;
@@ -17,7 +18,7 @@ use serde_json::Value;
 use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic, Report};
 use crate::encoding::address;
-use crate::envelope::{parse_json, read_envelope, reported, root, Envelope, SPEC, SPEC_1_1};
+use crate::envelope::{parse_json, read_envelope, reported, root, Envelope, SPEC, SPEC_1_1, SPEC_1_2};
 use crate::id::Id;
 use crate::limits;
 use crate::post_condition::{read_post_condition, Output};
@@ -66,6 +67,7 @@ struct Build<'c, 's> {
     applies: Vec<AppliesV1>,
     post_conditions: Vec<PostConditionV1>,
     output_bindings: Vec<OutputBindingV1>,
+    names: Vec<NameV1>,
     steps: Vec<StepV1>,
     step_inputs: Vec<StepInputV1>,
     conditions: Vec<ConditionV1>,
@@ -104,8 +106,19 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
     let recipe = object.required("recipe", build.sink).and_then(|recipe| build.read_recipe(&recipe));
     build.read_post_conditions(&mut object);
 
+    if let Some(names) = object.field("names") {
+        build.read_names(&names);
+
+        if recipe.as_ref().is_some_and(|recipe| recipe.kind == RecipeKind::Flow) {
+            build.sink.push(
+                Diagnostic::new(Code::InvalidValue, &names.pointer, "a flow has no names")
+                    .help("name the address in the implementation of the step that derives it"),
+            );
+        }
+    }
+
     let pointer = object.pointer().to_owned();
-    check_spec(envelope.as_ref(), recipe.as_ref(), &pointer, build.sink);
+    check_spec(envelope.as_ref(), recipe.as_ref(), !build.names.is_empty(), &pointer, build.sink);
 
     let unbuilt = recipe.as_ref().is_some_and(|recipe| {
         matches!(recipe.kind, RecipeKind::Remote | RecipeKind::RemoteTransaction | RecipeKind::Shielded)
@@ -147,13 +160,23 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
     })
 }
 
-/// A flow and a shielded recipe state spec 1.1, which adds their extension, and every other
-/// implementation states 1.0.
-fn check_spec(envelope: Option<&Envelope>, recipe: Option<&recipe::Recipe>, pointer: &str, sink: &mut Sink) {
+/// An implementation with names states spec 1.2, which adds them. A flow and a shielded recipe
+/// state spec 1.1, which adds their extension, and every other implementation states 1.0.
+fn check_spec(
+    envelope: Option<&Envelope>,
+    recipe: Option<&recipe::Recipe>,
+    named: bool,
+    pointer: &str,
+    sink: &mut Sink,
+) {
     let (Some(spec), Some(recipe)) = (envelope.and_then(|envelope| envelope.spec.as_deref()), recipe) else {
         return;
     };
-    let wanted = if matches!(recipe.kind, RecipeKind::Flow | RecipeKind::Shielded) { SPEC_1_1 } else { SPEC };
+    let wanted = match (named, matches!(recipe.kind, RecipeKind::Flow | RecipeKind::Shielded)) {
+        (true, _) => SPEC_1_2,
+        (false, true) => SPEC_1_1,
+        (false, false) => SPEC,
+    };
 
     if spec != wanted {
         sink.push(Diagnostic::new(
@@ -181,6 +204,7 @@ impl<'c, 's> Build<'c, 's> {
             applies: Vec::new(),
             post_conditions: Vec::new(),
             output_bindings: Vec::new(),
+            names: Vec::new(),
             steps: Vec::new(),
             step_inputs: Vec::new(),
             conditions: Vec::new(),
@@ -234,6 +258,28 @@ mod tests {
     use super::compile_implementation;
     use crate::diagnostic::Code;
     use crate::test_support::{catalog, edit, publishers, SPL_TOKEN_TRANSFER, SYSTEM_TRANSFER, TOKEN_2022_TRANSFER};
+
+    #[test]
+    fn a_name_is_a_derived_address_with_a_label_of_inputs() {
+        let named = |names: &str| {
+            let text = edit(SYSTEM_TRANSFER, r#""spec": "sdp-intents@1.0""#, r#""spec": "sdp-intents@1.2""#);
+            let text = format!("{}, \"names\": {names} }}", text.trim_end().trim_end_matches('}'));
+
+            compile_implementation(&text, &catalog())
+        };
+        let compiled = named(r#"[{ "address": "{accounts.to}", "label": "the recipient {inputs.to}" }]"#).unwrap();
+        let implementation = Implementation::parse(&compiled.bytes).unwrap();
+        let [name] = implementation.names().unwrap() else { panic!("one name") };
+
+        assert_eq!(implementation.text(name.label).unwrap(), b"the recipient {i1}");
+        assert_eq!(name.address(), Ok(AddressSource::Value(ValueRef { source: ValueSource::Account, index: 1 })));
+
+        let literal = named(r#"[{ "address": "11111111111111111111111111111111", "label": "system" }]"#);
+        assert!(literal.unwrap_err().codes().contains(&Code::InvalidValue));
+
+        let account = named(r#"[{ "address": "{accounts.to}", "label": "{accounts.to}" }]"#);
+        assert!(account.is_err());
+    }
 
     #[test]
     fn compiles_the_system_transfer() {

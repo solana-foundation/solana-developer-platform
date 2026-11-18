@@ -50,6 +50,8 @@ pub struct Values<'r, 'a, C> {
     pub intents: &'r [String],
     /// The message of the stated intent input, which [`stated_intent_message`] renders.
     pub stated_intent: Option<&'r str>,
+    /// The labels that the message prints in place of their addresses (`names.rs`).
+    pub names: &'r [crate::Name],
 }
 
 impl<'r, C: Chain> Values<'r, '_, C> {

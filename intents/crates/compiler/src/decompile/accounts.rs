@@ -36,7 +36,7 @@ impl Document<'_, '_> {
         Ok(sparse_object([("name", name), ("address", Some(address)), ("writable", writable), ("signer", signer)]))
     }
 
-    fn address_source(&self, source: AddressSource) -> Result<Value, DecompileError> {
+    pub(super) fn address_source(&self, source: AddressSource) -> Result<Value, DecompileError> {
         let names = self.names;
 
         let address = match source {

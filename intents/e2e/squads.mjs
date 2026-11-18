@@ -1,9 +1,11 @@
 // A bunker as a member of a Squads v4 multisig on a surfnet that forks mainnet, through the service:
 // the owner signs the text of a proposal, an approval, and an execution of a SOL transfer from the
 // multisig's vault, and a local wallet pays. The proposal states the transfer as an intent. The vote
-// and the execution send no witness: the service reads the stated intent from the proposal. Then a keypair authority releases a program
-// through `POST /v1/intents`: a static flow that upgrades the program and sets its IDL, which the
-// service packs into one transaction.
+// and the execution send no witness: the service reads the stated intent from the proposal. A text
+// names the vault `the multisig's vault 0` and the bunker's vault `your bunker vault`. Then the
+// bunker proposes, approves, and executes a release of a program whose upgrade authority is the
+// vault: a static flow that upgrades the program and sets its IDL. Last, a keypair authority
+// releases a program through `POST /v1/intents`, which packs both steps into one transaction.
 // Run it on a surfnet with the programs placed:
 //
 //   just surfnet
@@ -173,20 +175,22 @@ const proposed = await send(
   plan({ interface: "solana.org/multisig.propose@^1", implementation: "solana.org/squads-v4-propose@^1", inputs: { ...member, transaction: transfer } }),
 );
 console.log(`  text: ${proposed.text}`);
-expect(proposed.text.includes(`transfer 0.1 SOL from ${vault} to ${bob.address}, guaranteed onchain: `), "the text shows the transfer and its guarantees");
+const VAULT_LABEL = "the multisig's vault 0";
+expect(proposed.text.startsWith(`propose Squads transaction ${index} of ${multisig} as your bunker vault: `), "the text names the bunker's vault by its label");
+expect(proposed.text.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address} || `), "the text shows the transfer, with the vault by its label");
 
-/// A vote names the stored transaction only. The service finds the transfer from the proposal.
-const vote = (verb) => ({
+/// A vote names the stored transaction only. The service finds the stored intent from the proposal.
+const vote = (verb, inputs = member) => ({
   interface: `solana.org/multisig.${verb}@^1`,
   implementation: `solana.org/squads-v4-${verb}@^1`,
-  inputs: member,
+  inputs,
 });
 
 const previewed = await call(SERVICE, "/v1/prepare", plan(vote("approve")));
 const [found] = previewed.intents[0].foundWitnesses ?? [];
 expect(found?.implementation === "solana.org/system-transfer@1.0.0" && found?.inputs.to === bob.address, "the service finds the transfer from the proposal");
 expect(found?.rentPayer === vault, "the multisig's vault pays the witness's rent");
-expect(previewed.message.includes(`transfer 0.1 SOL from ${vault} to ${bob.address}`), "the vote's message shows the transfer");
+expect(previewed.message.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address}`), "the vote's message shows the transfer");
 
 console.log("the bunker approves it");
 const approved = await send(plan(vote("approve")));
@@ -259,6 +263,28 @@ const releaseIntent = (release, authority) => ({
   implementation: "solana.org/bpf-upgrade-and-idl@^1",
   inputs: { authority, program: release.program, buffer: release.buffer, spill: authority, idlBuffer: release.idlBuffer },
 });
+
+console.log("the bunker proposes a release whose upgrade authority is the multisig's vault");
+const throughVault = await placeRelease(vault);
+const releaseIndex = ((await lastIndex(multisig)) + 1n).toString();
+const releaseMember = { ...member, transactionIndex: releaseIndex };
+const proposedRelease = await send(
+  plan({
+    interface: "solana.org/multisig.propose@^1",
+    implementation: "solana.org/squads-v4-propose@^1",
+    inputs: { ...releaseMember, transaction: releaseIntent(throughVault, vault) },
+  }),
+);
+console.log(`  text: ${proposedRelease.text}`);
+expect(proposedRelease.text.includes(`release: 1: upgrade program ${throughVault.program}`), "the text shows the release's steps");
+expect(proposedRelease.text.includes(`the verify record of ${VAULT_LABEL}`), "the text names the vault by its label");
+
+console.log("the bunker approves and executes the release");
+const approvedRelease = await send(plan(vote("approve", releaseMember)));
+console.log(`  text: ${approvedRelease.text}`);
+expect(approvedRelease.text.includes(`, then 2: set the IDL of program ${throughVault.program}`), "the approval shows both steps");
+await send(plan(vote("execute", releaseMember)));
+expect(await released(throughVault), "the vault's program runs the new build, with the new IDL");
 
 console.log("the treasury releases a program through POST /v1/intents");
 const direct = await placeRelease(treasury.address);

@@ -1,5 +1,5 @@
 {
-  "spec": "sdp-intents@1.0",
+  "spec": "sdp-intents@1.2",
   "kind": "implementation",
   "id": "solana.org/squads-v4-execute",
   "version": "1.0.0",
@@ -38,5 +38,14 @@
   "postConditions": [
     { "invokesOnly": ["SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"],
       "message": "only Squads instructions run" }
+  ],
+  "names": [
+    { "address": { "pda": { "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", "seeds": [
+        { "value": "multisig", "encoding": "utf8" },
+        { "value": "{inputs.multisig}", "encoding": "address" },
+        { "value": "vault", "encoding": "utf8" },
+        { "value": "00", "encoding": "hex" }
+      ] } },
+      "label": "the multisig's vault 0" }
   ]
 }

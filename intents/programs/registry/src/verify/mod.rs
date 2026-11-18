@@ -20,7 +20,6 @@
 mod assertions;
 mod chain;
 mod check;
-mod held;
 mod nested;
 mod position;
 mod program_recipe;
@@ -47,7 +46,6 @@ use chain::PassedAccounts;
 use position::Segment;
 
 pub use check::*;
-pub use held::*;
 
 /// The rent cap, the counts of the accounts and the instructions of the segment, and the expiry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, AnchorSerialize, AnchorDeserialize, IdlType)]
@@ -149,9 +147,9 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
         RecipeKind::RemoteTransaction | RecipeKind::Flow => Err(RegistryError::WrongRecipeKind.into()),
     };
     verified?;
-    witnesses.check_stated(&recipe)?;
+    witnesses.check_stated(&recipe, &[])?;
 
-    witnesses.check(&recipe, args.outputs).map(drop)
+    witnesses.check(&recipe, args.outputs, &[]).map(drop)
 }
 
 /// What the end of a segment depends on besides its built instructions.

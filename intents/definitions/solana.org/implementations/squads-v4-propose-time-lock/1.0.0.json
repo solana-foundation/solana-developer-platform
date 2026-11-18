@@ -12,7 +12,7 @@
       "discriminator": "e07479ba44a14fec"
     }
   ],
-  "message": "propose a time lock of {inputs.seconds} seconds for {inputs.multisig} as Squads config transaction {inputs.transactionIndex}",
+  "message": "propose Squads config transaction {inputs.transactionIndex} of {inputs.multisig} as {inputs.member}: set the time lock to {inputs.seconds} seconds",
   "recipe": {
     "kind": "static",
     "accounts": [

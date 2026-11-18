@@ -64,13 +64,14 @@ pub struct Writer {
     bytes: Vec<u8>,
     fixed_len: usize,
     extension: Vec<u8>,
+    named: bool,
 }
 
 impl Writer {
     pub fn new<Fixed: Pod>() -> Self {
         let fixed_len = core::mem::size_of::<Fixed>();
 
-        Self { bytes: vec![0; fixed_len], fixed_len, extension: Vec::new() }
+        Self { bytes: vec![0; fixed_len], fixed_len, extension: Vec::new(), named: false }
     }
 
     pub fn table<T: Pod>(&mut self, entries: &[T]) -> TableRefV1 {
@@ -93,12 +94,25 @@ impl Writer {
         self.extension = bytes_of(fixed).to_vec();
     }
 
-    /// A document with no extension stays at spec 1.0, so its bytes do not change.
+    /// The names' fixed part, after the recipe's in the extension area (spec 1.2).
+    pub fn names<Fixed: Pod>(&mut self, fixed: &Fixed) {
+        self.extension.extend_from_slice(bytes_of(fixed));
+        self.named = true;
+    }
+
+    /// A document states the lowest minor version that holds its fields, so the bytes of a document
+    /// that uses no later field do not change.
     pub fn header(&self, kind: DocumentKind) -> DocumentHeaderV1 {
+        let spec_minor = match (self.named, self.extension.is_empty()) {
+            (true, _) => SPEC_MINOR,
+            (false, true) => 0,
+            (false, false) => 1,
+        };
+
         DocumentHeaderV1 {
             magic: MAGIC,
             spec_major: SPEC_MAJOR,
-            spec_minor: if self.extension.is_empty() { 0 } else { SPEC_MINOR },
+            spec_minor,
             kind: kind.into(),
             body_len: clamp_u16(self.bytes.len().saturating_sub(DocumentHeaderV1::LEN)),
             extension_len: clamp_u16(self.extension.len()),

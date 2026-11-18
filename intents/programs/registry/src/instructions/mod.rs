@@ -6,7 +6,6 @@
 
 pub mod approve_implementation;
 pub mod approve_version;
-pub mod check_guards;
 pub mod check_intent;
 pub mod check_intent_after;
 pub mod check_intent_digest;
@@ -18,7 +17,6 @@ pub mod create_interface;
 pub mod create_organization;
 pub mod initialize_config;
 pub mod publish;
-pub mod remember_guards;
 pub mod remove;
 pub mod set_approval_policy;
 pub mod set_approve_authority;
@@ -35,7 +33,6 @@ pub mod write_buffer;
 
 pub use approve_implementation::*;
 pub use approve_version::*;
-pub use check_guards::*;
 pub use check_intent::*;
 pub use check_intent_after::*;
 pub use check_intent_digest::*;
@@ -47,7 +44,6 @@ pub use create_interface::*;
 pub use create_organization::*;
 pub use initialize_config::*;
 pub use publish::*;
-pub use remember_guards::*;
 pub use remove::*;
 pub use set_approval_policy::*;
 pub use set_approve_authority::*;

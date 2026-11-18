@@ -78,7 +78,7 @@ impl Build<'_, '_> {
         value
     }
 
-    fn read_address(&mut self, node: &Node<'_>, table: Table) -> Option<AddressSource> {
+    pub(super) fn read_address(&mut self, node: &Node<'_>, table: Table) -> Option<AddressSource> {
         let visible = self.accounts.len();
 
         if !node.is_object() {

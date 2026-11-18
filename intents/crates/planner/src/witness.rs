@@ -10,15 +10,14 @@
 use sha2::{Digest as _, Sha256};
 
 use sdp_intents_engine::{message_form, Chain, MessageInstruction, Payers, Recipe, Resolution};
-use sdp_intents_render::{intent_outputs, Column, NestedText, Values};
+use sdp_intents_render::{intent_outputs, Column, Name, Values};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{AccountRole, Address, Intent, RecipeKind, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 
 use crate::plan::Built;
 use crate::registry::{index_address, version_address};
 use crate::segment::{Earlier, MAX_BUILDER_SIMULATIONS};
-use crate::{AccountMeta, Instruction, PlanError, Simulation, SimulationResult, Witness};
-use sdp_intents_lighthouse::{GuardCall, HeldGuardInputs};
+use crate::{Instruction, PlanError, Simulation, SimulationResult, Witness};
 
 /// A witness as `verify_intent` takes it.
 #[derive(Clone, Debug)]
@@ -45,6 +44,8 @@ pub(crate) struct WitnessPlanner<'a> {
     flow: bool,
     /// The part whose builder runs.
     awaiting: Option<(usize, Address)>,
+    /// The outer message's names, which the witness's message prints.
+    names: Vec<Name>,
 }
 
 /// One intent whose instructions the stored transaction holds, and what its build found so far.
@@ -76,31 +77,14 @@ impl PartPlan {
         }
     }
 
-    /// The part's instructions between the registry's held guards when it asks for assertions, as
-    /// the stored transaction holds them (`sdp_intents_lighthouse::HeldGuards`).
-    fn stored<C: Chain>(&self, rent_payer: &Address, chain: &C) -> Result<Vec<Instruction>, PlanError> {
-        let built = self.built.as_ref().ok_or(PlanError::OutOfOrder)?;
-        let recipe = self.resolved(rent_payer, chain)?;
-
-        if !recipe.intent().options()?.assertions {
-            return Ok(built.instructions.clone());
-        }
-
-        let named = built.instructions.iter().flat_map(|instruction| instruction.accounts.iter());
-        let named = named.map(|meta| sdp_intents_lighthouse::Meta { address: meta.address, role: meta.role });
-        let inputs = HeldGuardInputs { recipe: &recipe, intent: &self.intent, outputs: &built.outputs };
-        let calls = inputs.calls(named).map_err(PlanError::Guard)?;
-
-        Ok([guard_instruction(calls.remember)]
-            .into_iter()
-            .chain(built.instructions.iter().cloned())
-            .chain([guard_instruction(calls.check)])
-            .collect())
+    /// The part's instructions, as the stored transaction holds them.
+    fn stored(&self) -> Result<&[Instruction], PlanError> {
+        Ok(&self.built.as_ref().ok_or(PlanError::OutOfOrder)?.instructions)
     }
 }
 
 impl<'a> WitnessPlanner<'a> {
-    pub(crate) fn new(witness: &'a Witness<'a>, expected: [u8; 32]) -> Result<Self, PlanError> {
+    pub(crate) fn new(witness: &'a Witness<'a>, expected: [u8; 32], names: Vec<Name>) -> Result<Self, PlanError> {
         let flow = sdp_intents_spec::Implementation::parse(witness.implementation)?.recipe()? == RecipeKind::Flow;
         let own = PartPlan {
             interface: witness.interface.to_vec(),
@@ -134,7 +118,7 @@ impl<'a> WitnessPlanner<'a> {
             false => return Err(PlanError::WitnessRecipe),
         };
 
-        Ok(Self { witness, expected, parts, flow, awaiting: None })
+        Ok(Self { witness, expected, parts, flow, awaiting: None, names })
     }
 
     pub(crate) fn next<C: Chain>(
@@ -229,7 +213,7 @@ impl<'a> WitnessPlanner<'a> {
     fn planned<C: Chain>(&mut self, earlier: &Earlier<'_, C>) -> Result<WitnessStep, PlanError> {
         let rent_payer = self.witness.rent_payer;
         let chain = earlier.chain;
-        let stored = self.parts.iter().map(|part| part.stored(&rent_payer, chain)).collect::<Result<Vec<_>, _>>()?;
+        let stored = self.parts.iter().map(PartPlan::stored).collect::<Result<Vec<_>, _>>()?;
 
         for part in &self.parts {
             let built = part.built.as_ref().ok_or(PlanError::OutOfOrder)?;
@@ -259,6 +243,7 @@ impl<'a> WitnessPlanner<'a> {
                 outputs: &built.outputs,
                 intents: &[],
                 stated_intent: None,
+                names: &self.names,
             };
             let accounts = values.message_accounts()?;
             let missing: Vec<Address> =
@@ -268,14 +253,12 @@ impl<'a> WitnessPlanner<'a> {
                 return Ok(WitnessStep::Fetch(missing));
             }
 
-            let outcome = values.render(recipe.implementation().message()?, Column::Message)?;
-            let guarantees = if recipe.intent().options()?.assertions { values.guarantees()? } else { Vec::new() };
-            messages.push(NestedText { outcome, guarantees });
+            messages.push(values.render(recipe.implementation().message()?, Column::Message)?);
             message_accounts.extend(accounts);
         }
 
         let message = match self.flow {
-            false => messages.iter().map(NestedText::text).collect(),
+            false => messages.concat(),
             true => sdp_intents_render::flow_text(&self.flow_outcome(earlier)?, &messages),
         };
         let encoded = Encoded::new(self, &stored, &message_accounts, chain)?;
@@ -291,17 +274,17 @@ impl<'a> WitnessPlanner<'a> {
     fn flow_outcome<C: Chain>(&self, earlier: &Earlier<'_, C>) -> Result<String, PlanError> {
         let payers = Payers { fee: &self.witness.rent_payer, rent: &self.witness.rent_payer };
         let recipe = Recipe::parse(self.witness.interface, self.witness.implementation, self.witness.intent, payers)?;
-        let values = Values { recipe: &recipe, chain: earlier.chain, outputs: &[], intents: &[], stated_intent: None };
+        let values = Values {
+            recipe: &recipe,
+            chain: earlier.chain,
+            outputs: &[],
+            intents: &[],
+            stated_intent: None,
+            names: &self.names,
+        };
 
         Ok(values.render(recipe.implementation().message()?, Column::Message)?)
     }
-}
-
-/// A held guard call as the planner's instruction.
-pub(crate) fn guard_instruction(call: GuardCall) -> Instruction {
-    let accounts = call.accounts.iter().map(|meta| AccountMeta { address: meta.address, role: meta.role }).collect();
-
-    Instruction { program: call.program, accounts, data: call.data }
 }
 
 /// The document in a version account that the registry owns.
@@ -335,7 +318,7 @@ struct PartPlace {
 impl Encoded {
     fn new<C: Chain>(
         planner: &WitnessPlanner<'_>,
-        stored: &[Vec<Instruction>],
+        stored: &[&[Instruction]],
         message_accounts: &[Address],
         chain: &C,
     ) -> Result<Self, PlanError> {
@@ -370,7 +353,7 @@ impl Encoded {
             true => 0,
             false => places.first().map_or(0, |place| place.chain_len),
         };
-        let stored: Vec<&Instruction> = stored.iter().flatten().collect();
+        let stored: Vec<&Instruction> = stored.iter().flat_map(|part| part.iter()).collect();
         let count = u8::try_from(stored.len()).map_err(|_| too_many(stored.len()))?;
         let mut indexed = Indexed { addresses, bytes: vec![count] };
         stored.iter().try_for_each(|instruction| indexed.push(instruction))?;
@@ -417,7 +400,7 @@ impl Encoded {
                     .zip(&self.places)
                     .zip(&planner.parts)
                     .map(|((vecs, place), part)| {
-                        let count = part.stored(&rent_payer, chain)?.len();
+                        let count = part.stored()?.len();
                         let header = [
                             place.fixed,
                             place.chain_start,

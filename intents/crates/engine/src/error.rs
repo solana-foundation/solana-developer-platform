@@ -53,6 +53,8 @@ pub enum EngineError {
     BadSeeds {
         account: u8,
     },
+    /// A name's address does not derive: its seeds break a limit, or read an account.
+    BadName,
     /// The caller stated another count of bumps than the implementation has program addresses.
     WrongBumps,
     /// `instructions` runs only after `resolve` returns `Complete`.
@@ -102,6 +104,7 @@ impl fmt::Display for EngineError {
             Self::BadSeeds { account } => write!(f, "the seeds of account {account} give no address"),
             Self::WrongBumps => f.write_str("the bumps are not one for each program address of the implementation"),
             Self::NotResolved => f.write_str("the recipe is not resolved"),
+            Self::BadName => f.write_str("a name's address does not derive"),
             Self::Unresolved { account } => write!(f, "account {account} is not resolved"),
             Self::UnboundOutput { output } => write!(f, "output {output} has no account"),
             Self::BadEncoding => f.write_str("the value has no form in this encoding"),

@@ -129,6 +129,6 @@ pub fn send_plan(svm: &mut LiteSVM, plan: &Plan, signers: &[&Keypair]) -> Result
 
     sent.map_err(|error| match error {
         SendError::Failed(failed) => Failure { error: format!("{:?}", failed.err), logs: failed.meta.logs },
-        SendError::Sign(error) => failure(error),
+        SendError::Sign(error) | SendError::TooLarge(error) => failure(error),
     })
 }

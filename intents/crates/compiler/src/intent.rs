@@ -235,6 +235,77 @@ mod tests {
         assert_eq!(Intent::parse(&bytes).unwrap().input(4).unwrap(), [1, 2, 0, 0, 0, b'h', b'i']);
     }
 
+    /// A stated flow carries a step's versions in place of its intent, and the registry derives the
+    /// intent. The derived bytes must be the ones that this compiler writes.
+    #[test]
+    fn a_derived_step_intent_is_the_compiled_intent() {
+        let definition = |path: &str| {
+            std::fs::read_to_string(format!(
+                "{}/../../definitions/solana.org/{path}/1.0.0.json",
+                env!("CARGO_MANIFEST_DIR")
+            ))
+            .unwrap()
+        };
+        let mut catalog = crate::test_support::publishers();
+        for interface in ["program.release", "program.upgrade", "program.setIdl"] {
+            catalog.compile_interface(&definition(&format!("interfaces/{interface}"))).unwrap();
+        }
+        for implementation in ["bpf-upgrade", "program-metadata-idl", "bpf-upgrade-and-idl"] {
+            catalog.compile_implementation(&definition(&format!("implementations/{implementation}"))).unwrap();
+        }
+
+        let [authority, program, buffer, idl_buffer] =
+            [1u8, 2, 3, 4].map(|byte| bs58::encode([byte; 32]).into_string());
+        let intent = |interface: &str, implementation: &str, inputs: String| {
+            let text = format!(
+                r#"{{ "spec": "sdp-intents@1.0", "kind": "intent", "interface": "solana.org/{interface}@^1",
+                    "implementation": "solana.org/{implementation}@^1", "inputs": {{ {inputs} }},
+                    "options": {{ "assertions": false }} }}"#
+            );
+
+            compile_intent(&text, &catalog).unwrap()
+        };
+        let flow = intent(
+            "program.release",
+            "bpf-upgrade-and-idl",
+            format!(
+                r#""authority": "{authority}", "program": "{program}", "buffer": "{buffer}", "spill": "{authority}",
+                   "idlBuffer": "{idl_buffer}""#
+            ),
+        );
+        let steps = [
+            intent(
+                "program.upgrade",
+                "bpf-upgrade",
+                format!(
+                    r#""authority": "{authority}", "program": "{program}", "buffer": "{buffer}", "spill": "{authority}""#
+                ),
+            ),
+            intent(
+                "program.setIdl",
+                "program-metadata-idl",
+                format!(r#""authority": "{authority}", "program": "{program}", "buffer": "{idl_buffer}""#),
+            ),
+        ];
+
+        for (step, position) in steps.iter().map(|step| &step.bytes).zip(0u8..) {
+            let parsed = Intent::parse(step).unwrap();
+            let derived = sdp_intents_spec::DerivedStepIntent {
+                flow: sdp_intents_spec::Implementation::parse(&flow.implementation.bytes).unwrap(),
+                flow_intent: Intent::parse(&flow.bytes).unwrap(),
+                step: position,
+                versions: sdp_intents_spec::StepVersions {
+                    interface: parsed.interface().version,
+                    implementation: parsed.implementation().version,
+                },
+            };
+            let mut bytes = vec![0; derived.byte_len().unwrap()];
+            derived.write(&mut bytes).unwrap();
+
+            assert_eq!(&bytes, step);
+        }
+    }
+
     #[test]
     fn refuses_an_implementation_of_another_interface_version() {
         let text = edit(INTENT_SPL_TRANSFER, "solana.org/spl-token-transfer@^1", "solana.org/spl-token-transfer@^2");

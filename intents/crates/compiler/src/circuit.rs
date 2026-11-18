@@ -1,7 +1,7 @@
 //! The circuit document (`DESIGN.md`, 4.17): `{ "protocol", "proofSystem", "provingKeys", "module",
 //! "sources" }`. A shielded recipe names one at its exact version.
 
-use sdp_intents_spec::wire::{CircuitDocV1, DocumentIdV1, DocumentKind, SemverV1, SPEC_MINOR};
+use sdp_intents_spec::wire::{CircuitDocV1, DocumentIdV1, DocumentKind, SemverV1};
 use sdp_intents_spec::{Circuit, ProofSystem, ShieldedProtocol};
 use serde_json::Value;
 
@@ -74,8 +74,7 @@ fn read_circuit(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Com
         pool: writer.pool(&pool),
         ..CircuitDocV1::default()
     };
-    let header =
-        sdp_intents_spec::wire::DocumentHeaderV1 { spec_minor: SPEC_MINOR, ..writer.header(DocumentKind::Circuit) };
+    let header = sdp_intents_spec::wire::DocumentHeaderV1 { spec_minor: 1, ..writer.header(DocumentKind::Circuit) };
     let bytes = writer.finish(&CircuitDocV1 { header, ..fixed });
 
     if let Err(error) = Circuit::parse(&bytes) {

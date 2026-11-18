@@ -1,8 +1,8 @@
 //! A stated flow: a static flow whose steps all fit one Squads message (`DESIGN.md`, 4.19). The
-//! planner's build holds each step's intent and build. Each step must be the flow's step at its
-//! position, with the inputs that the flow binds and the flow's options, so the steps are the
-//! flow that the signer states. A step that waits for a condition cannot run in the same
-//! transaction as the steps before it, so the builder refuses such a flow.
+//! planner's build holds each step's intent, whole or derived from the flow, and its build. Each
+//! step must be the flow's step at its position, with the inputs that the flow binds and the flow's
+//! options, so the steps are the flow that the signer states. A step that waits for a condition
+//! cannot run in the same transaction as the steps before it, so the builder refuses such a flow.
 
 use alloc::vec::Vec;
 
@@ -10,6 +10,8 @@ use sdp_intents_spec::builder::StatedSteps;
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::wire::NO_CONDITION;
 use sdp_intents_spec::{check_step_binding, Address, Implementation, Intent, StepBinding};
+
+use sdp_intents_render::stated_step_intent;
 
 use crate::refusal::{Refusal, Stop};
 use crate::stated_intent::{build_one, Resolved};
@@ -34,8 +36,12 @@ pub fn build_flow(
     }
 
     let options = flow_intent.options().map_err(|_| Refusal::BadIntent)?;
-    let versions = steps.iter().zip(0u8..).map(|(step, position)| {
-        let step_intent = Intent::parse(step.intent).map_err(|_| Refusal::BadIntent)?;
+    let intents = steps.iter().zip(0u8..).map(|(step, position)| {
+        stated_step_intent(implementation, intent, position, step.intent).map_err(|_| Refusal::BadIntent)
+    });
+    let intents = intents.collect::<Result<Vec<_>, _>>()?;
+    let versions = intents.iter().zip(0u8..).map(|(step_intent, position)| {
+        let step_intent = Intent::parse(step_intent).map_err(|_| Refusal::BadIntent)?;
         let binding = StepBinding {
             flow,
             flow_intent,
@@ -65,11 +71,11 @@ pub fn build_flow(
     let mut instructions = Vec::new();
     let mut more = Vec::new();
 
-    for (step, [interface, implementation]) in steps.iter().zip(&versions) {
+    for ((step, step_intent), [interface, implementation]) in steps.iter().zip(&intents).zip(&versions) {
         let version = |address: &Address| chain.version(&pinocchio::address::Address::new_from_array(address.0));
         let documents = [version(interface)?, version(implementation)?];
 
-        match build_one(chain, documents, step.intent, vault, &step.build)? {
+        match build_one(chain, documents, step_intent, vault, &step.build)? {
             Resolved::Built(built) => instructions.extend(built),
             Resolved::MoreAccounts(addresses) => {
                 for address in addresses {

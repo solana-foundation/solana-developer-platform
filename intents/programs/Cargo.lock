@@ -2957,6 +2957,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdp-intents-message"
+version = "0.1.0"
+dependencies = [
+ "bs58",
+ "sdp-intents-planner",
+ "sdp-intents-spec",
+ "serde_json",
+ "solana-address 2.7.0",
+ "solana-hash 4.6.0",
+ "solana-instruction 3.5.1",
+ "solana-message",
+ "solana-signature",
+ "solana-transaction",
+ "wincode",
+]
+
+[[package]]
 name = "sdp-intents-planner"
 version = "0.1.0"
 dependencies = [
@@ -2978,11 +2995,13 @@ dependencies = [
  "litesvm",
  "sdp-intents-compiler",
  "sdp-intents-lighthouse",
+ "sdp-intents-message",
  "sdp-intents-planner",
  "sdp-intents-registry-client",
  "sdp-intents-spec",
  "solana-account",
  "solana-address 2.7.0",
+ "solana-hash 4.6.0",
  "solana-instruction 3.5.1",
  "solana-signature",
 ]
@@ -5088,7 +5107,6 @@ dependencies = [
  "pinocchio",
  "sdp-intents-builder",
  "sdp-intents-engine",
- "sdp-intents-lighthouse",
  "sdp-intents-render",
  "sdp-intents-spec",
  "solana-sha256-hasher 3.1.0",

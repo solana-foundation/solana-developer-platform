@@ -15,8 +15,8 @@ fn a_member_approves_a_transaction_that_the_message_names() {
     let (mut setup, voter) = keypair_setup(VOTE).unwrap();
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &voter.pubkey()).unwrap();
     let expected = format!(
-        "approve Squads transaction 1 of {} as {}: transfer 1 SOL from {} to {}",
-        setup.multisig, setup.voter, setup.vault, setup.to
+        "approve Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {}",
+        setup.multisig, setup.voter, setup.to
     );
     assert!(plan.message.contains(&expected), "{}", plan.message);
 
@@ -31,7 +31,7 @@ fn a_member_approves_a_transaction_that_the_message_names() {
 fn the_planner_refuses_a_witness_that_the_transaction_does_not_hold() {
     let (setup, voter) = keypair_setup(VOTE).unwrap();
     let approve = vote_documents(&setup, Vote::Approve, TRANSACTION_INDEX, &voter.pubkey()).unwrap();
-    let witness = witness_documents(&setup, Transfer::Static, 2 * SOL, Held::No).unwrap();
+    let witness = witness_documents(&setup, Transfer::Static, 2 * SOL).unwrap();
 
     let refused = prepare_witnessed(&setup.svm, &approve, &[witness.as_witness(spec_address(&setup.vault))]);
 
@@ -81,8 +81,10 @@ fn a_bunker_approves_a_transaction_that_its_owner_read() {
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
 
     let read = format!(
-        "approve Squads transaction 1 of {} as {}: transfer 1 SOL from {} to {} || ",
-        setup.multisig, setup.voter, setup.vault, setup.to
+        "approve Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {} || ",
+        setup.multisig,
+        setup.voter_label(),
+        setup.to
     );
     assert!(call.text.starts_with(&read), "{}", call.text);
     assert!(call.text.contains(" || bunker on mainnet | nonce 0 | expires "), "{}", call.text);
