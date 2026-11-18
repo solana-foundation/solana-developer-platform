@@ -1425,6 +1425,13 @@ off by default.
    both from the recipient's note into the text that the owner signed, so a text that names other
    values gets no proof. The recipient's nullifier key comes from the pool's user registry.
 
+**The user tree's roots.** A spend's proof names a root of the user tree, and the program accepts
+only a root that its account still keeps. The account keeps the last 1,024 roots in a ring, so a
+proof stays valid until 1,024 registrations land after it. The ring grows by one root for each
+registration, and `init_users` pays the rent of the full 34 KB account. A check scans every root
+for about 5,100 compute units. Every registration writes the one tree account, so registrations run
+one at a time. If registration throughput matters, the next step is to shard the tree.
+
 So a page that lies can neither take nor lock the owner's notes. A page that writes a bad
 ciphertext for a transfer's recipient delays the recipient: the owner rebuilds the note from its
 record and gives it to the recipient. The keys of the prototype come from a seeded setup, so anyone

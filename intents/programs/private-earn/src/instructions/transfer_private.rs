@@ -16,7 +16,7 @@ use crate::error::PrivateEarnError;
 use crate::pool;
 use crate::private::proof::PrivateProof;
 use crate::private::{recent_slot, CLUSTER, OWNER_SEED};
-use crate::state::{UsersV1, USERS_SEED};
+use crate::state::{Users, USERS_SEED};
 use crate::RING_AUTH_SEED;
 
 const USER_REGISTRY: Address = Address::from_str_const("regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ");
@@ -36,7 +36,7 @@ pub struct TransferPrivate {
     #[account(seeds = [RING_AUTH_SEED], bump)]
     pub ring_config: UncheckedAccount,
     #[account(seeds = [USERS_SEED], bump)]
-    pub users: Account<UsersV1>,
+    pub users: Users,
     /// The recipient's record in the pool's user registry.
     #[account(owner = USER_REGISTRY @ PrivateEarnError::WrongAccount)]
     pub recipient_record: UncheckedAccount,

@@ -2523,12 +2523,14 @@ name = "private-earn"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "anchor-v2-testing",
  "bytemuck",
  "pinocchio",
  "sdp-intents-bunker-proof",
  "sdp-intents-inner-intent",
  "sdp-intents-render",
  "sdp-intents-spec",
+ "solana-account",
  "solana-sha256-hasher 3.1.0",
 ]
 

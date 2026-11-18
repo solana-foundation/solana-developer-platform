@@ -5,7 +5,7 @@ use sdp_intents_bunker_proof::{identity, recovery_hash, verify_spend, SpendState
 
 use crate::error::PrivateEarnError;
 use crate::pool::SpendFacts;
-use crate::state::UsersV1;
+use crate::state::{UserTree, Users};
 
 const PROOF_LEN: usize = 256;
 
@@ -38,7 +38,7 @@ impl<'a> PrivateProof<'a> {
         &self,
         text: &[u8],
         facts: &SpendFacts,
-        users: &UsersV1,
+        users: &Users,
         owner: &Address,
         recipient_owner_hash: &[u8; 32],
     ) -> Result<()> {

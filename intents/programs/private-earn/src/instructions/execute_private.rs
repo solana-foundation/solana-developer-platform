@@ -17,7 +17,7 @@ use crate::error::PrivateEarnError;
 use crate::pool::{self, LegWithAccounts};
 use crate::private::proof::{PrivateProof, NO_RECIPIENT};
 use crate::private::{recent_slot, CLUSTER, OWNER_SEED};
-use crate::state::{UsersV1, USERS_SEED};
+use crate::state::{Users, USERS_SEED};
 use crate::RING_AUTH_SEED;
 
 /// The token account's owner, in an SPL token account's data.
@@ -34,7 +34,7 @@ pub struct ExecutePrivate {
     #[account(seeds = [OWNER_SEED], bump)]
     pub owner: UncheckedAccount,
     #[account(seeds = [USERS_SEED], bump)]
-    pub users: Account<UsersV1>,
+    pub users: Users,
     #[account(address = SLOT_HASHES @ PrivateEarnError::WrongAccount)]
     pub slot_hashes: UncheckedAccount,
 }

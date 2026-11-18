@@ -33,5 +33,10 @@ pinocchio.workspace = true
 sdp-intents-inner-intent = { path = "../../crates/inner-intent" }
 solana-sha256-hasher.workspace = true
 
+[dev-dependencies]
+anchor-v2-testing.workspace = true
+sdp-intents-bunker-proof = { path = "../../crates/bunker-proof" }
+solana-account = "=4.7.0"
+
 [lints]
 workspace = true

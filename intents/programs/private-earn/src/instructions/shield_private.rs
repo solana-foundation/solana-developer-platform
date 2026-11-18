@@ -16,7 +16,7 @@ use crate::error::PrivateEarnError;
 use crate::pool::{self, Leg, LegWithAccounts};
 use crate::private::proof::{PrivateProof, NO_RECIPIENT};
 use crate::private::{recent_slot, CLUSTER, OWNER_SEED};
-use crate::state::{UsersV1, USERS_SEED};
+use crate::state::{Users, USERS_SEED};
 use crate::RING_AUTH_SEED;
 
 /// A mint's decimals are byte 44 of its data, for SPL Token and Token-2022.
@@ -29,7 +29,7 @@ pub struct ShieldPrivate {
     #[account(seeds = [RING_AUTH_SEED], bump)]
     pub ring_config: UncheckedAccount,
     #[account(seeds = [USERS_SEED], bump)]
-    pub users: Account<UsersV1>,
+    pub users: Users,
     #[account(address = SLOT_HASHES @ PrivateEarnError::WrongAccount)]
     pub slot_hashes: UncheckedAccount,
 }

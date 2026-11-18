@@ -10,10 +10,9 @@ use crate::program::{buffer, ring_config, PROGRAM, REGISTRY, SYSTEM};
 
 /// The domain of `execute`'s hash, which `execute_private` shares.
 const EXECUTE_ACTION: &[u8] = b"sdp-ring/execute/v1";
-/// The account of the user tree: its discriminator, the next index, the newest root, the empty
-/// subtrees, and the frontier, then the last 32 roots.
-const ROOTS_OFFSET: usize = 8 + 4 + 1 + 32 * 20 * 2;
-const ROOTS: usize = 32;
+/// The account of the user tree: its discriminator, the next index, the next root's slot, the empty
+/// subtrees, and the frontier, then the kept roots as a `u32` count and the roots.
+const ROOTS_LEN_OFFSET: usize = 8 + 4 + 2 + 32 * 20 * 2;
 const USER_REGISTRY: Address = Address::from_str_const("regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ");
 const USER_RECORD_SEED: &[u8] = b"zolana/registry/v0";
 const SLOT_HASHES: Address = Address::from_str_const("SysvarS1otHashes111111111111111111111111111");
@@ -28,12 +27,14 @@ pub fn users() -> Address {
     Address::find_program_address(&[b"users"], &PROGRAM).0
 }
 
-/// The roots that the user tree's account keeps.
+/// The roots that the user tree's account keeps, in no order.
 pub fn known_roots(users_data: &[u8]) -> Result<Vec<[u8; 32]>, String> {
-    let roots = users_data.get(ROOTS_OFFSET..).ok_or("the user tree's account is too short")?;
-    let (roots, _) = roots.as_chunks::<32>();
+    let too_short = || "the user tree's account is too short".to_owned();
+    let tail = users_data.get(ROOTS_LEN_OFFSET..).ok_or_else(too_short)?;
+    let (len, roots) = tail.split_first_chunk::<4>().ok_or_else(too_short)?;
+    let len = usize::try_from(u32::from_le_bytes(*len)).map_err(|_| too_short())?;
 
-    roots.get(..ROOTS).map(<[[u8; 32]]>::to_vec).ok_or_else(|| "the user tree's account is too short".to_owned())
+    roots.as_chunks::<32>().0.get(..len).map(<[[u8; 32]]>::to_vec).ok_or_else(too_short)
 }
 
 pub fn init_users(payer: &Address) -> Instruction {

@@ -7,12 +7,12 @@ use anchor_lang::prelude::*;
 use sdp_intents_bunker_proof::verify_registration;
 
 use crate::error::PrivateEarnError;
-use crate::state::{UsersV1, USERS_SEED};
+use crate::state::{UserTree, Users, USERS_SEED};
 
 #[derive(Accounts)]
 pub struct Register {
     #[account(mut, seeds = [USERS_SEED], bump)]
-    pub users: Account<UsersV1>,
+    pub users: Users,
 }
 
 #[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
