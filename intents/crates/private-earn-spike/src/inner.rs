@@ -108,7 +108,6 @@ pub async fn plan(chain: &CachedRpc, catalog: &Catalog, request: &str, legs: &Le
         priority_fee_lamports: compiled.priority_fee_lamports,
         valid_for_seconds: compiled.valid_for_seconds,
         flow: None,
-        bunker_owner: None,
     };
     let scratch = SpecAddress(solana_signer::Signer::pubkey(&solana_keypair::Keypair::new()).to_bytes());
     let mut planner = Planner::new(&request, scratch).map_err(text)?.after_spend(&legs.withdrawals, &legs.deposits);

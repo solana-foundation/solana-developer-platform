@@ -7,6 +7,7 @@ members = [
     "crates/lighthouse",
     "crates/planner",
     "crates/render",
+    "crates/bunker-text",
     "crates/message",
     "crates/verifier-wasm",
     "crates/prover-wasm",
@@ -50,6 +51,7 @@ sdp-intents-privacy-rings = { path = "crates/privacy-rings" }
 sdp-intents-registry-client = { path = "crates/registry-client" }
 sdp-intents-squads = { path = "crates/squads" }
 sdp-intents-render = { path = "crates/render" }
+sdp-intents-bunker-text = { path = "crates/bunker-text" }
 sdp-intents-spec = { path = "crates/spec" }
 serde_json = { version = "=1.0.154", features = ["preserve_order"] }
 sha2 = "=0.11.1"

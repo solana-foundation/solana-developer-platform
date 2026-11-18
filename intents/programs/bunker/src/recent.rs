@@ -1,8 +1,8 @@
 //! The recent slot that a signed text names (`sdp_intents_inner_intent::slot_hash`).
 
 use anchor_lang::prelude::*;
+use sdp_intents_bunker_text::RecentSlot;
 use sdp_intents_inner_intent::slot_hash;
-use sdp_intents_render::RecentSlot;
 
 use crate::error::BunkerError;
 

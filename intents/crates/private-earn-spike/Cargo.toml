@@ -14,6 +14,7 @@ sdp-intents-client.workspace = true
 sdp-intents-compiler.workspace = true
 sdp-intents-planner.workspace = true
 sdp-intents-registry-client.workspace = true
+sdp-intents-bunker-text.workspace = true
 sdp-intents-render.workspace = true
 sdp-intents-spec.workspace = true
 tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }

@@ -309,7 +309,6 @@ mod tests {
             priority_fee_lamports: plan.priority_fee_lamports,
             valid_for_seconds: plan.valid_for_seconds,
             flow: None,
-            bunker_owner: None,
         };
 
         let prepared = Client::new(url).prepare(&request).unwrap();

@@ -126,7 +126,6 @@ pub fn plan_request<'a>(request: &'a CompiledPlan<'_>) -> PlanRequest<'a> {
         priority_fee_lamports: request.priority_fee_lamports,
         valid_for_seconds: request.valid_for_seconds,
         flow: None,
-        bunker_owner: None,
     }
 }
 

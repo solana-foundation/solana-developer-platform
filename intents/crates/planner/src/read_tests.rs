@@ -256,7 +256,6 @@ fn a_plan_refuses_a_read_interface() {
         payers: crate::Payers { fee: &payer, rent: &payer },
         priority_fee_lamports: 0,
         valid_for_seconds: 60,
-        bunker_owner: None,
         flow: None,
     };
 

@@ -34,9 +34,7 @@ fn a_bunker_executes_a_transaction_that_its_owner_read() {
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let read = format!(
         "execute Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {} || ",
-        setup.multisig,
-        setup.voter_label(),
-        setup.to
+        setup.multisig, setup.voter, setup.to
     );
     assert!(call.text.starts_with(&read), "{}", call.text);
 

@@ -63,7 +63,7 @@ pub(crate) async fn prepare_step(
     built: Option<RemoteAnswer>,
 ) -> Result<Prepared, ServiceError> {
     let request: Value = serde_json::from_str(text)?;
-    let Planned { mut plan, output, found_witnesses } = match planned(service, text, flow, built, None).await? {
+    let Planned { mut plan, output, found_witnesses } = match planned(service, text, flow, built).await? {
         Planning::Planned(planned) => *planned,
         Planning::Build(call) => return Ok(Prepared::Build(call)),
     };
@@ -100,13 +100,8 @@ fn with_found_witnesses(plan: &mut Value, found_witnesses: Vec<Option<FoundWitne
 }
 
 /// The plan of `text`, a plan request, with no transaction. A shielded step has none here.
-/// The plan of `text`. `bunker_owner` is the owner of the bunker that acts for the signer.
-pub(crate) async fn plan_of(
-    service: &Service,
-    text: &str,
-    bunker_owner: Option<Address>,
-) -> Result<Plan, ServiceError> {
-    match planned(service, text, None, None, bunker_owner).await? {
+pub(crate) async fn plan_of(service: &Service, text: &str) -> Result<Plan, ServiceError> {
+    match planned(service, text, None, None).await? {
         Planning::Planned(planned) => Ok(planned.plan),
         Planning::Build(_) => Err(needs_build()),
     }
@@ -172,7 +167,6 @@ async fn planned(
     text: &str,
     flow: Option<FlowRequest<'_>>,
     answer: Option<RemoteAnswer>,
-    bunker_owner: Option<Address>,
 ) -> Result<Planning, ServiceError> {
     let mut request: Value = serde_json::from_str(text)?;
     let found_witnesses = crate::proposals::add_found_witnesses(service, &mut request).await?;
@@ -257,7 +251,6 @@ async fn planned(
         priority_fee_lamports: compiled.priority_fee_lamports,
         valid_for_seconds: compiled.valid_for_seconds,
         flow: flow_step,
-        bunker_owner,
     };
 
     Ok(match plan(service, &plan_request, answer).await? {
@@ -293,7 +286,7 @@ pub async fn verify(service: &Service, body: &Value) -> Result<Value, ServiceErr
         .ok_or_else(|| ServiceError::invalid_request("a provider's transaction needs its `request`"))?;
     let frozen = remote::frozen_from_parts(&message, presigned, &tables)?;
     let answer = RemoteAnswer { frozen: Some(frozen), ..RemoteAnswer::default() };
-    let replanned = match planned(service, &request.to_string(), None, Some(answer), None).await? {
+    let replanned = match planned(service, &request.to_string(), None, Some(answer)).await? {
         Planning::Planned(planned) => planned.plan,
         Planning::Build(_) => return Err(needs_build()),
     };

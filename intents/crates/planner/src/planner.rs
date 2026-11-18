@@ -26,10 +26,6 @@ pub struct PlanRequest<'a> {
     /// The flow that this plan's intents are consecutive steps of, from `flow.step`. A recovery is
     /// the plan's only intent.
     pub flow: Option<FlowStep<'a>>,
-    /// The owner of the bunker (`programs/bunker`) that acts for the signer. Each text then calls the
-    /// bunker's vault `your bunker vault`, as the registry's `check_intent_digest` renders it for the
-    /// bunker.
-    pub bunker_owner: Option<Address>,
 }
 use crate::{FrozenTransaction, RemoteAnswer, RemoteCall, ShieldedCall, SimulationResult, Transaction};
 
@@ -105,11 +101,6 @@ impl<'a> Planner<'a> {
                 SegmentPlanner::new(*documents, request.payers, request.priority_fee_lamports, memory_id, scratch)
             })
             .collect::<Result<Vec<_>, _>>()?;
-
-        if let Some(owner) = &request.bunker_owner {
-            let name = sdp_intents_render::bunker_vault_name(owner).ok_or(PlanError::Unresolved)?;
-            segments.iter_mut().for_each(|segment| segment.signer_names = vec![name.clone()]);
-        }
 
         let cluster = *segments.first().ok_or(PlanError::NoIntents)?.cluster();
 

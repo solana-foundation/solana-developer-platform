@@ -1,0 +1,15 @@
+[package]
+name = "sdp-intents-bunker-text"
+description = "The text that a bunker's owner signs: the intent's part of the message, then the bunker's nonce, expiry, and recent slot"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sdp-intents-render = { path = "../render" }
+sdp-intents-spec = { path = "../spec" }
+
+[lints]
+workspace = true

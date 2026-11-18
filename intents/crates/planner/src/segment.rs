@@ -95,8 +95,6 @@ pub(crate) struct SegmentPlanner<'a> {
     builder_simulations: usize,
     /// The stated intent's build, which the builder names as `{builder.intent}`, once planned.
     stated_build: Option<Vec<u8>>,
-    /// The labels that the program which acts for the signer prints, such as a bunker's vault.
-    pub(crate) signer_names: Vec<Name>,
     state: State<'a>,
 }
 
@@ -178,7 +176,6 @@ impl<'a> SegmentPlanner<'a> {
             extra_accounts: Vec::new(),
             builder_simulations: 0,
             stated_build: None,
-            signer_names: Vec::new(),
             state: State::Resolving,
         })
     }
@@ -613,13 +610,13 @@ impl<'a> SegmentPlanner<'a> {
         self.recipe.implementation().cluster()
     }
 
-    /// The signer's names, then the implementation's (`sdp_intents_render::Name`). They apply to the
-    /// segment's message and to each nested message.
+    /// The implementation's names (`sdp_intents_render::Name`). They apply to the segment's message
+    /// and to each nested message.
     fn names<C: Chain>(&self, chain: &C) -> Result<Vec<Name>, PlanError> {
         let values =
             Values { recipe: &self.recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
 
-        Ok(self.signer_names.iter().cloned().chain(values.own_names()?).collect())
+        Ok(values.own_names()?)
     }
 
     /// The caller or an endpoint answers this recipe while it plans.

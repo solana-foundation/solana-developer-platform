@@ -82,9 +82,7 @@ fn a_bunker_approves_a_transaction_that_its_owner_read() {
 
     let read = format!(
         "approve Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {} || ",
-        setup.multisig,
-        setup.voter_label(),
-        setup.to
+        setup.multisig, setup.voter, setup.to
     );
     assert!(call.text.starts_with(&read), "{}", call.text);
     assert!(call.text.contains(" || bunker on mainnet | nonce 0 | expires "), "{}", call.text);
@@ -120,7 +118,7 @@ fn a_bunker_refuses_a_text_that_names_another_hash_of_its_slot() {
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let guessed = RecentSlot { slot: RECENT_SLOT, hash: Keypair::new().pubkey().to_bytes() };
-    let guessed_text = sdp_intents_render::bunker_suffix("mainnet", 0, 0, &guessed);
+    let guessed_text = sdp_intents_bunker_text::bunker_suffix("mainnet", 0, 0, &guessed);
     let [guessed_hash, real_hash] = [&guessed_text, &call.text].map(|text| text.rsplit(' ').next().unwrap_or_default());
     let other = format!("{}{guessed_hash}", call.text.strip_suffix(real_hash).unwrap_or_default());
     assert_ne!(other, call.text);

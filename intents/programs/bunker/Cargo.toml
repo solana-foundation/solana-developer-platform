@@ -23,6 +23,7 @@ testnet = []
 [dependencies]
 anchor-lang.workspace = true
 sdp-intents-inner-intent = { path = "../../crates/inner-intent" }
+sdp-intents-bunker-text = { path = "../../crates/bunker-text" }
 sdp-intents-render = { path = "../../crates/render" }
 sdp-intents-spec.workspace = true
 

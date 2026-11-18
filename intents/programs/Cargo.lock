@@ -819,6 +819,7 @@ name = "bunker"
 version = "0.1.0"
 dependencies = [
  "anchor-lang",
+ "sdp-intents-bunker-text",
  "sdp-intents-inner-intent",
  "sdp-intents-render",
  "sdp-intents-spec",
@@ -2527,6 +2528,7 @@ dependencies = [
  "bytemuck",
  "pinocchio",
  "sdp-intents-bunker-proof",
+ "sdp-intents-bunker-text",
  "sdp-intents-inner-intent",
  "sdp-intents-render",
  "sdp-intents-spec",
@@ -2796,6 +2798,7 @@ dependencies = [
  "pinocchio",
  "program-builder",
  "sdp-intents-builder",
+ "sdp-intents-bunker-text",
  "sdp-intents-check-call",
  "sdp-intents-compiler",
  "sdp-intents-engine",
@@ -2884,9 +2887,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdp-intents-bunker-text"
+version = "0.1.0"
+dependencies = [
+ "sdp-intents-render",
+ "sdp-intents-spec",
+]
+
+[[package]]
 name = "sdp-intents-check-call"
 version = "0.1.0"
 dependencies = [
+ "sdp-intents-bunker-text",
  "sdp-intents-planner",
  "sdp-intents-render",
  "sdp-intents-spec",

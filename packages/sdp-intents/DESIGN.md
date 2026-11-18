@@ -653,9 +653,8 @@ with no data, holds the funds, and anyone sends and pays.
 1. `execute` reads the owner's key and the text from the Ed25519 instruction right before it.
 2. The registry's `check_intent_digest` checks the instructions as `check_intent` does, and returns
    the SHA-256 of the intent's part of the message, which `sdp-intents-render` renders onchain and
-   offchain alike. The part can exceed the 1,024 bytes of return data. The bunker passes its owner,
-   and the registry derives the vault from the bunker program, so the text calls it
-   `your bunker vault`. A plan for a bunker names the owner (`PlanRequest::bunker_owner`).
+   offchain alike. The part can exceed the 1,024 bytes of return data. The text names the vault by
+   its address: the registry and the planner know nothing of bunkers.
 3. The text must end with ` || bunker on <cluster> | nonce <n> | expires <UTC time> | after slot
    <slot> <hash>`, and the rest must hash to the digest. The nonce counts up, so a text runs once.
 4. The slot must be in the SlotHashes sysvar, and `<hash>` must be the first 12 base58 characters
@@ -698,7 +697,7 @@ that the flow binds and the flow's options, and refuses a step with a `ready` co
 the flow's outcome, then each step's:
 
 ```
-propose Squads transaction 2 of <multisig> as your bunker vault: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; the verify record of the multisig's vault 0 names <repository> at commit <commit>, then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, from metadata buffer <buffer>
+propose Squads transaction 2 of <multisig> as <bunker vault>: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; the verify record of the multisig's vault 0 names <repository> at commit <commit>, then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, from metadata buffer <buffer>
 ```
 
 An approval or an execution names a stored transaction. Its one `intent` output is the SHA-256 of
@@ -716,7 +715,7 @@ Any other transaction needs the caller's witness. A member, or a bunker's owner,
 is for:
 
 ```
-approve Squads transaction 1 of <multisig> as your bunker vault: transfer 1 SOL from the multisig's vault 0 to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
+approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from the multisig's vault 0 to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
 ```
 
 A config transaction changes the multisig itself. `multisig.proposeAddMember`,

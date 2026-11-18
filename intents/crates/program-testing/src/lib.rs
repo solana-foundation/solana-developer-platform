@@ -132,7 +132,6 @@ impl Documents {
             priority_fee_lamports: 0,
             valid_for_seconds: sdp_intents_compiler::DEFAULT_VALID_FOR_SECONDS,
             flow: None,
-            bunker_owner: None,
         }
     }
 

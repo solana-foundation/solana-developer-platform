@@ -61,14 +61,13 @@ impl InnerIntent<'_> {
     }
 
     /// Calls `check_intent_message` with the check's data, and returns the intent's part of the
-    /// message that the registry rendered. `bunker_owner` is the owner of the bunker that acts for
-    /// the signer, whose vault the message then names as `your bunker vault`.
-    pub fn checked_text(&self, bunker_owner: Option<&Address>) -> Result<Vec<u8>, pinocchio::error::ProgramError> {
+    /// message that the registry rendered.
+    pub fn checked_text(&self) -> Result<Vec<u8>, pinocchio::error::ProgramError> {
         if self.check.get(..8) != Some(&discriminator(b"global:check_intent_message")[..]) {
             return Err(InnerError::WrongCheck.into());
         }
 
-        self.call_registry(&message_data(self.check, bunker_owner))?;
+        self.call_registry(self.check)?;
 
         match get_return_data() {
             Some(returned) if *returned.program_id() == REGISTRY => Ok(returned.as_slice().to_vec()),
@@ -78,12 +77,12 @@ impl InnerIntent<'_> {
 
     /// Calls `check_intent_digest` with the check's data, and returns the SHA-256 of the intent's
     /// part of the message that the registry rendered, as [`Self::checked_text`] renders it.
-    pub fn checked_digest(&self, bunker_owner: Option<&Address>) -> Result<[u8; 32], pinocchio::error::ProgramError> {
+    pub fn checked_digest(&self) -> Result<[u8; 32], pinocchio::error::ProgramError> {
         if self.check.get(..8) != Some(&discriminator(b"global:check_intent_digest")[..]) {
             return Err(InnerError::WrongCheck.into());
         }
 
-        self.call_registry(&message_data(self.check, bunker_owner))?;
+        self.call_registry(self.check)?;
 
         match get_return_data() {
             Some(returned) if *returned.program_id() == REGISTRY => {
@@ -158,15 +157,6 @@ impl InnerIntent<'_> {
 
 /// Each guarded account's owner, lamports, a `u16` data length, and the first [`GUARDED_PREFIX`]
 /// bytes of its data, as `check_intent_after` reads them.
-/// The check's data, then the bunker's owner as a borsh `Option`, as the registry's message calls take
-/// them. The caller checked that the check's data holds nothing after its arguments.
-fn message_data(check: &[u8], bunker_owner: Option<&Address>) -> Vec<u8> {
-    match bunker_owner {
-        Some(owner) => [check, &[1], owner.as_ref()].concat(),
-        None => [check, &[0]].concat(),
-    }
-}
-
 fn snapshot(guarded: &[AccountView]) -> Result<Vec<u8>, pinocchio::error::ProgramError> {
     guarded.iter().try_fold(Vec::new(), |mut bytes, view| {
         let data = view.try_borrow()?;

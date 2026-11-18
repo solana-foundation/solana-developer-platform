@@ -23,13 +23,13 @@ use pinocchio::cpi::set_return_data;
 use sdp_intents_engine::Condition;
 use sdp_intents_engine::{Payers, Recipe};
 use sdp_intents_lighthouse::{guarded_addresses, Guard, GuardedAccount, Memory, Meta};
-use sdp_intents_render::{bunker_vault_name, printable, Name, RenderError, Values};
+use sdp_intents_render::{printable, Name, RenderError, Values};
 use sdp_intents_spec::builder::{AccountMetaV1, IndexedInstruction, IndexedInstructions, InstructionHeaderV1};
 use sdp_intents_spec::wire::PodU16;
 use sdp_intents_spec::{Address as SpecAddress, RecipeKind};
 
 use crate::error::RegistryError;
-use crate::instructions::{CheckArgs, CheckIntent, MessageArgs};
+use crate::instructions::{CheckArgs, CheckIntent};
 use crate::state::organization::OrganizationV1;
 use crate::state::{owned_data, spec_address};
 use crate::verify::chain::PassedAccounts;
@@ -60,7 +60,7 @@ pub fn check_intent(accounts: &CheckIntent, passed: &[AccountView], args: CheckA
 /// `<outcome> || <details>`, as the return data. A program that acts for a signed message compares
 /// it with the message. The accounts after the instructions' must hold the mint of each amount
 /// and the implementation's organization.
-pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args: MessageArgs<'_>) -> Result<()> {
+pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<()> {
     set_return_data(checked_part(accounts, passed, args)?.as_bytes());
 
     Ok(())
@@ -68,25 +68,24 @@ pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args
 
 /// [`check_intent_message`] with the SHA-256 of the part as the return data, which holds at most
 /// 1,024 bytes.
-pub fn check_intent_digest(accounts: &CheckIntent, passed: &[AccountView], args: MessageArgs<'_>) -> Result<()> {
+pub fn check_intent_digest(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<()> {
     set_return_data(&anchor_lang::sha256(checked_part(accounts, passed, args)?.as_bytes()));
 
     Ok(())
 }
 
-fn checked_part(accounts: &CheckIntent, passed: &[AccountView], args: MessageArgs<'_>) -> Result<String> {
+fn checked_part(accounts: &CheckIntent, passed: &[AccountView], check: CheckArgs<'_>) -> Result<String> {
     let interface = accounts.interface_version.document()?;
     let implementation = accounts.implementation_version.document()?;
     let documents = [&*interface, &*implementation];
     let (fee_payer, rent_payer) = payers(accounts);
-    let check = args.check;
     let witnesses = Witnesses::split(passed, check.nested)?;
     let own = witnesses.own;
     let payers = Payers { fee: &fee_payer, rent: &rent_payer };
     let recipe = checked(own, witnesses.stated_build, &check, documents, payers, accounts)?;
 
     let chain = PassedAccounts::borrow(own)?;
-    let names = names(&recipe, &chain, args.bunker_owner.as_ref())?;
+    let names = names(&recipe, &chain)?;
     let intents = witnesses.check(&recipe, check.outputs, &names)?;
     let stated_intent = witnesses.check_stated(&recipe, &names)?;
     let organization = organization_name(own, &recipe.implementation().id().publisher)?;
@@ -103,15 +102,12 @@ fn checked_part(accounts: &CheckIntent, passed: &[AccountView], args: MessageArg
     Ok(part.text())
 }
 
-/// The bunker's vault when a bunker acts for the signer, then the implementation's names. Each
-/// address derives here, so each label comes from the approved document or from the bunker program.
-fn names(recipe: &Recipe<'_>, chain: &PassedAccounts<'_>, bunker_owner: Option<&Address>) -> Result<Vec<Name>> {
-    let bunker = bunker_owner
-        .map(|owner| bunker_vault_name(&spec_address(owner)).ok_or(RegistryError::BadMessage))
-        .transpose()?;
+/// The implementation's names. Each address derives here, so each label comes from the approved
+/// document.
+fn names(recipe: &Recipe<'_>, chain: &PassedAccounts<'_>) -> Result<Vec<Name>> {
     let values = Values { recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
 
-    Ok(bunker.into_iter().chain(values.own_names().map_err(not_rendered)?).collect())
+    values.own_names().map_err(not_rendered)
 }
 
 /// The checks of `check_intent`, and the recipe that they resolved.

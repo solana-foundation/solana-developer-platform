@@ -2,7 +2,7 @@
 // the owner signs the text of a proposal, an approval, and an execution of a SOL transfer from the
 // multisig's vault, and a local wallet pays. The proposal states the transfer as an intent. The vote
 // and the execution send no witness: the service reads the stated intent from the proposal. A text
-// names the vault `the multisig's vault 0` and the bunker's vault `your bunker vault`. Then the
+// names the vault `the multisig's vault 0`, and the bunker's vault by its address. Then the
 // bunker proposes, approves, and executes a release of a program whose upgrade authority is the
 // vault: a static flow that upgrades the program and sets its IDL. Last, a keypair authority
 // releases a program through `POST /v1/intents`, which packs both steps into one transaction.
@@ -176,7 +176,7 @@ const proposed = await send(
 );
 console.log(`  text: ${proposed.text}`);
 const VAULT_LABEL = "the multisig's vault 0";
-expect(proposed.text.startsWith(`propose Squads transaction ${index} of ${multisig} as your bunker vault: `), "the text names the bunker's vault by its label");
+expect(proposed.text.startsWith(`propose Squads transaction ${index} of ${multisig} as ${bunker.vault}: `), "the text names the bunker's vault by its address");
 expect(proposed.text.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address} || `), "the text shows the transfer, with the vault by its label");
 
 /// A vote names the stored transaction only. The service finds the stored intent from the proposal.

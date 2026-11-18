@@ -34,6 +34,7 @@ solana-instruction.workspace = true
 [dev-dependencies]
 anchor-v2-testing.workspace = true
 bunker = { path = "../bunker", features = ["no-entrypoint"] }
+sdp-intents-bunker-text = { path = "../../crates/bunker-text" }
 sdp-intents-check-call = { path = "../../crates/check-call" }
 sdp-intents-compiler = { path = "../../crates/compiler" }
 sdp-intents-planner = { path = "../../crates/planner" }

@@ -8,8 +8,8 @@
 //! The remaining accounts are the call's (`crate::call`).
 
 use anchor_lang::prelude::*;
+use sdp_intents_bunker_text::{bunker_private_suffix, BUNKER_FLOAT_NOTE};
 use sdp_intents_inner_intent::{CheckData, InnerIntent, REGISTRY, SLOT_HASHES};
-use sdp_intents_render::{bunker_private_suffix, BUNKER_FLOAT_NOTE};
 
 use crate::buffer::{Float, BUFFER_SEED};
 use crate::call::Call;
@@ -68,7 +68,7 @@ impl ExecutePrivate {
         let data = CheckData::read(args.check).map_err(ProgramError::from)?;
         let recent = recent_slot(accounts.slot_hashes.account(), args.recent)?;
         let suffix = bunker_private_suffix(CLUSTER, data.expires_at, &recent);
-        let text = [&inner.checked_text(None)?[..], BUNKER_FLOAT_NOTE.as_bytes(), suffix.as_bytes()].concat();
+        let text = [&inner.checked_text()?[..], BUNKER_FLOAT_NOTE.as_bytes(), suffix.as_bytes()].concat();
         let proof = PrivateProof::read(args.private)?;
         proof.check(&text, &facts, &accounts.users, accounts.owner.address(), &NO_RECIPIENT)?;
 

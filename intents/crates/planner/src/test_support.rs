@@ -150,7 +150,6 @@ pub(crate) fn request<'a>(intents: &[&'a Compiled], priority_fee_lamports: u64) 
         priority_fee_lamports,
         valid_for_seconds: sdp_intents_compiler::DEFAULT_VALID_FOR_SECONDS,
         flow: None,
-        bunker_owner: None,
     }
 }
 

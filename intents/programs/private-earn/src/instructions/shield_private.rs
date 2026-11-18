@@ -8,8 +8,9 @@ use alloc::format;
 use alloc::string::{String, ToString};
 
 use anchor_lang::prelude::*;
+use sdp_intents_bunker_text::{bunker_private_suffix, RecentSlot};
 use sdp_intents_inner_intent::SLOT_HASHES;
-use sdp_intents_render::{base58, bunker_private_suffix, with_decimals, RecentSlot};
+use sdp_intents_render::{base58, with_decimals};
 use sdp_intents_spec::Address as SpecAddress;
 
 use crate::error::PrivateEarnError;

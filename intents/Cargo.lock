@@ -4047,6 +4047,14 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "94143f37725109f92c262ed2cf5e59bce7498c01bcc1502d7b9afe439a4e9f49"
 
 [[package]]
+name = "sdp-intents-bunker-text"
+version = "0.1.0"
+dependencies = [
+ "sdp-intents-render",
+ "sdp-intents-spec",
+]
+
+[[package]]
 name = "sdp-intents-chain"
 version = "0.1.0"
 dependencies = [
@@ -4076,6 +4084,7 @@ dependencies = [
 name = "sdp-intents-check-call"
 version = "0.1.0"
 dependencies = [
+ "sdp-intents-bunker-text",
  "sdp-intents-planner",
  "sdp-intents-render",
  "sdp-intents-spec",
@@ -4242,6 +4251,7 @@ dependencies = [
  "bunker-testing",
  "curve25519-dalek",
  "kvault-interface",
+ "sdp-intents-bunker-text",
  "sdp-intents-chain",
  "sdp-intents-client",
  "sdp-intents-compiler",

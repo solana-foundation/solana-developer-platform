@@ -18,7 +18,7 @@ idl-build = []
 no-log-ix-name = []
 # Bunker owners' private spends (`src/private` and their instructions). Off by default, so a
 # release can leave them out.
-private = ["dep:sdp-intents-bunker-proof", "dep:sdp-intents-render"]
+private = ["dep:sdp-intents-bunker-proof", "dep:sdp-intents-bunker-text", "dep:sdp-intents-render"]
 # The cluster that a private text names. A build with neither names mainnet.
 devnet = []
 testnet = []
@@ -27,6 +27,7 @@ testnet = []
 anchor-lang.workspace = true
 bytemuck.workspace = true
 sdp-intents-bunker-proof = { path = "../../crates/bunker-proof", optional = true }
+sdp-intents-bunker-text = { path = "../../crates/bunker-text", optional = true }
 sdp-intents-render = { path = "../../crates/render", optional = true }
 sdp-intents-spec.workspace = true
 pinocchio.workspace = true

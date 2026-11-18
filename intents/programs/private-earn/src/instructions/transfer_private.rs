@@ -8,8 +8,8 @@
 
 use anchor_lang::prelude::*;
 use sdp_intents_bunker_proof::owner_hash;
+use sdp_intents_bunker_text::bunker_transfer_text;
 use sdp_intents_inner_intent::SLOT_HASHES;
-use sdp_intents_render::bunker_transfer_text;
 use sdp_intents_spec::Address as SpecAddress;
 
 use crate::error::PrivateEarnError;
