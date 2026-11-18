@@ -937,8 +937,6 @@ pub struct VersionIndexV1 {
     pub deprecated: PodBool,
     pub replaced_by: Address,
     pub end_of_life: PodU64,
-    pub package_len: u8,
-    pub package: [u8; 32],
 }
 ```
 
@@ -963,12 +961,8 @@ pub struct VersionIndexV1 {
    implementation after the others in `matches`, and warns in the first answer of a request that
    pins one. An index file states it as
    `"deprecated": { "replacedBy": "solana.org/other", "endOfLife": "2027-06-30" }`.
-9. `set_package` lists a document in one of its organization's packages, such as `solana.org`'s
-   `earn`, or in none. A package groups the documents of one product, one program, or one
-   protocol, as the organization chooses. It is no part of an id or a message, so the update
-   authority can move a document to another package. Implementations usually have no package,
-   because a reader finds them under the interface that they implement. An index file states it as
-   `"package": "earn"`.
+9. An index holds no grouping. A reader groups an organization's documents by the parts of the
+   name before each `.`, so `vault.deposit` is under `vault`.
 
 | Instruction | Signer | Effect |
 | :-- | :-- | :-- |
@@ -981,7 +975,6 @@ pub struct VersionIndexV1 {
 | `write_buffer`, `close_buffer` | Any key, the buffer's writer | Uploads a document in parts |
 | `publish` | Update authority | Checks the buffer's SHA-256, `parse`, the limits, the ids, and the cluster, then creates the version account |
 | `set_head`, `remove` | Update authority | Moves the head, or removes a version that is not the head |
-| `set_package` | Update authority | Lists the document in a package of its organization, or in none |
 | `approve_*`, `unapprove_*`, `set_approval_policy` | Interface's approve authority | Approves implementations and versions |
 | `verify_intent` | None | Checks the transaction, and its flow step (4.6) |
 | `check_intent` | None | Checks an intent against instructions passed as data, for a program that signs them for a PDA (4.7) |

@@ -3,6 +3,10 @@
 use anchor_lang::solana_program::instruction::Instruction;
 use anchor_lang::{Address, Id, InstructionData, ToAccountMetas};
 use registry::{accounts, instruction};
+use registry::{
+    CreateImplementationArgs, CreateInterfaceArgs, CreateOrganizationArgs, SetDeprecationArgs, VersionArgs,
+    WriteBufferArgs,
+};
 use sdp_intents_spec::wire::{DocumentKind, SemverV1};
 
 pub fn system_program() -> Address {
@@ -78,8 +82,8 @@ pub fn set_organizations_gated(admin: &Address, gated: bool) -> Instruction {
 
 pub fn create_organization(payer: &Address, creator: &Address, name: &str, authority: &Address) -> Instruction {
     let organization = organization_address(name);
-    let data =
-        instruction::CreateOrganization { name_hash: name_hash(name), name: name.as_bytes(), authority: *authority };
+    let args = CreateOrganizationArgs { name_hash: name_hash(name), name: name.as_bytes(), authority: *authority };
+    let data = instruction::CreateOrganization { args };
 
     registry_instruction(
         data.data(),
@@ -103,11 +107,12 @@ pub fn set_organization_authority(organization: &Address, authority: &Address, n
 /// The update authority and the approve authority are `Address::default()`, so they follow the
 /// organization authority.
 pub fn create_interface(payer: &Address, authority: &Address, organization: &Address, name: &str) -> Instruction {
-    let data = instruction::CreateInterface {
+    let args = CreateInterfaceArgs {
         name_hash: name_hash(name),
         update_authority: Address::default(),
         approve_authority: Address::default(),
     };
+    let data = instruction::CreateInterface { args };
     let accounts = accounts::CreateInterface {
         payer: *payer,
         organization: *organization,
@@ -126,7 +131,8 @@ pub fn create_implementation(
     interface_index: &Address,
     name: &str,
 ) -> Instruction {
-    let data = instruction::CreateImplementation { name_hash: name_hash(name), update_authority: Address::default() };
+    let args = CreateImplementationArgs { name_hash: name_hash(name), update_authority: Address::default() };
+    let data = instruction::CreateImplementation { args };
     let accounts = accounts::CreateImplementation {
         payer: *payer,
         organization: *organization,
@@ -147,27 +153,43 @@ pub struct IndexChange {
 }
 
 impl IndexChange {
-    fn accounts(&self) -> accounts::ChangeIndex {
-        accounts::ChangeIndex { authority: self.authority, organization: self.organization, index: self.index }
+    fn by_update_authority(&self) -> accounts::UpdateAuthorityChange {
+        accounts::UpdateAuthorityChange {
+            authority: self.authority,
+            organization: self.organization,
+            index: self.index,
+        }
+    }
+
+    fn by_approve_authority(&self) -> accounts::ApproveAuthorityChange {
+        accounts::ApproveAuthorityChange {
+            authority: self.authority,
+            organization: self.organization,
+            index: self.index,
+        }
     }
 
     pub fn set_update_authority(&self, new_authority: &Address) -> Instruction {
-        registry_instruction(instruction::SetUpdateAuthority { new_authority: *new_authority }.data(), self.accounts())
+        let data = instruction::SetUpdateAuthority { new_authority: *new_authority }.data();
+
+        registry_instruction(data, self.by_update_authority())
     }
 
     pub fn set_approve_authority(&self, new_authority: &Address) -> Instruction {
-        registry_instruction(instruction::SetApproveAuthority { new_authority: *new_authority }.data(), self.accounts())
+        let data = instruction::SetApproveAuthority { new_authority: *new_authority }.data();
+
+        registry_instruction(data, self.by_approve_authority())
     }
 
     pub fn set_approval_policy(&self, approve_new_versions: bool) -> Instruction {
-        registry_instruction(instruction::SetApprovalPolicy { approve_new_versions }.data(), self.accounts())
+        registry_instruction(
+            instruction::SetApprovalPolicy { approve_new_versions }.data(),
+            self.by_approve_authority(),
+        )
     }
 
     pub fn set_head(&self, version: &SemverV1) -> Instruction {
-        let data =
-            instruction::SetHead { major: version.major.get(), minor: version.minor.get(), patch: version.patch.get() };
-
-        registry_instruction(data.data(), self.accounts())
+        registry_instruction(instruction::SetHead { args: version_args(version) }.data(), self.by_update_authority())
     }
 
     pub fn set_deprecation(&self, deprecated: bool, replacement: Option<Address>, end_of_life: u64) -> Instruction {
@@ -178,16 +200,18 @@ impl IndexChange {
             replacement,
         };
 
-        registry_instruction(instruction::SetDeprecation { deprecated, end_of_life }.data(), accounts)
-    }
+        let args = SetDeprecationArgs { deprecated, end_of_life };
 
-    pub fn set_package(&self, package: &str) -> Instruction {
-        registry_instruction(instruction::SetPackage { package: package.as_bytes() }.data(), self.accounts())
+        registry_instruction(instruction::SetDeprecation { args }.data(), accounts)
     }
 }
 
+fn version_args(version: &SemverV1) -> VersionArgs {
+    VersionArgs { major: version.major.get(), minor: version.minor.get(), patch: version.patch.get() }
+}
+
 pub fn write_buffer(writer: &Address, buffer_id: u32, document_len: u16, offset: u16, bytes: &[u8]) -> Instruction {
-    let data = instruction::WriteBuffer { buffer_id, document_len, offset, bytes };
+    let data = instruction::WriteBuffer { args: WriteBufferArgs { buffer_id, document_len, offset, bytes } };
     let accounts = accounts::WriteBuffer {
         writer: *writer,
         buffer: buffer_address(writer, buffer_id),
@@ -239,8 +263,7 @@ pub struct Removal {
 }
 
 pub fn remove(removal: &Removal, version: &SemverV1) -> Instruction {
-    let data =
-        instruction::Remove { major: version.major.get(), minor: version.minor.get(), patch: version.patch.get() };
+    let data = instruction::Remove { args: version_args(version) };
     let accounts = accounts::Remove {
         authority: removal.authority,
         organization: removal.organization,
@@ -293,11 +316,10 @@ impl Approval {
             interface_index: self.interface_index,
             implementation_index: self.implementation_index,
         };
-        let (major, minor, patch) = (version.major.get(), version.minor.get(), version.patch.get());
         let data = if approved {
-            instruction::ApproveVersion { major, minor, patch }.data()
+            instruction::ApproveVersion { args: version_args(version) }.data()
         } else {
-            instruction::UnapproveVersion { major, minor, patch }.data()
+            instruction::UnapproveVersion { args: version_args(version) }.data()
         };
 
         registry_instruction(data, accounts)

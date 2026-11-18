@@ -11,6 +11,8 @@ use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
 use sdp_intents_engine::{Payers, Recipe};
 use sdp_intents_lighthouse::{Guard, GuardedAccount, HELD_GUARDS_SEED};
+
+use crate::instructions::{HeldGuardAccounts, HeldGuardArgs};
 use sdp_intents_spec::wire::DocumentKind;
 
 use crate::error::RegistryError;
@@ -23,24 +25,6 @@ use crate::verify::{refused, resolve};
 /// The guards read no byte past a token account's Token-2022 account type, at 165
 /// (`crates/lighthouse/src/guards.rs`). A guarded account can be far larger.
 const GUARDED_PREFIX: usize = 166;
-
-#[derive(Accounts)]
-pub struct HeldGuardAccounts {
-    #[account(mut)]
-    pub payer: Signer,
-    #[account(mut, seeds = [HELD_GUARDS_SEED, payer.address().as_ref()], bump)]
-    pub memory: UncheckedAccount,
-    pub system_program: Program<System>,
-    pub interface_version: UncheckedAccount,
-    pub implementation_version: UncheckedAccount,
-}
-
-/// The arguments of both calls.
-pub struct HeldGuardArgs<'a> {
-    pub intent: &'a [u8],
-    pub outputs: &'a [u8],
-    pub bumps: &'a [u8],
-}
 
 /// Creates the payer's memory account, then writes each guarded account's state to it. The payer's
 /// own state is the one after it funds the memory account.

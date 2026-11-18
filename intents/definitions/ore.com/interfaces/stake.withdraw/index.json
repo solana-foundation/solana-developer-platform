@@ -1,6 +1,5 @@
 {
   "head": "1.0.0",
-  "package": "staking",
   "approveNewVersions": false,
   "approvals": {
     "ore.com/ore-stake-withdraw": ["1.0.0"]

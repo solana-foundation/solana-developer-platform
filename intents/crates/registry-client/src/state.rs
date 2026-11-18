@@ -57,12 +57,7 @@ struct VersionIndexV1 {
     deprecated: PodBool,
     replaced_by: Address,
     end_of_life: PodU64,
-    package_len: u8,
-    package: [u8; MAX_PACKAGE_NAME],
 }
-
-/// The longest package name that an index stores.
-pub const MAX_PACKAGE_NAME: usize = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
@@ -217,13 +212,6 @@ impl<'a> IndexView<'a> {
         })
     }
 
-    /// The organization's package that lists the document, when one does.
-    pub fn package(&self) -> Option<&str> {
-        let name = self.fixed.package.get(..usize::from(self.fixed.package_len))?;
-
-        core::str::from_utf8(name).ok().filter(|name| !name.is_empty())
-    }
-
     pub fn head(&self) -> Option<SemverV1> {
         self.fixed.has_head.get().then_some(self.fixed.head)
     }
@@ -261,7 +249,7 @@ mod tests {
     fn layouts_are_pinned() {
         assert_eq!(size_of::<RegistryConfigV1>(), 33);
         assert_eq!(size_of::<OrganizationV1>(), 129);
-        assert_eq!(size_of::<VersionIndexV1>(), 251);
+        assert_eq!(size_of::<VersionIndexV1>(), 218);
         assert_eq!(size_of::<VersionEntryV1>(), 17);
     }
 }

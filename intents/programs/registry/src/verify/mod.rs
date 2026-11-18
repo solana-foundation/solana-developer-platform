@@ -40,6 +40,7 @@ use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{AccountRole, Intent, IntentOptions, RecipeKind};
 
 use crate::error::RegistryError;
+use crate::instructions::{VerifyArgs, VerifyIntent};
 use crate::state::{spec_address, version};
 use assertions::SegmentAssertions;
 use chain::PassedAccounts;
@@ -47,38 +48,6 @@ use position::Segment;
 
 pub use check::*;
 pub use held::*;
-
-#[derive(Accounts)]
-pub struct VerifyIntent {
-    pub instructions: Sysvar<SysvarInstructions>,
-    pub fee_payer: UncheckedAccount,
-    pub rent_payer: UncheckedAccount,
-    pub interface_index: UncheckedAccount,
-    pub implementation_index: UncheckedAccount,
-    pub interface_version: UncheckedAccount,
-    pub implementation_version: UncheckedAccount,
-}
-
-/// The instruction's arguments.
-pub struct VerifyArgs<'a> {
-    pub intent: &'a [u8],
-    pub builder_roles: &'a [u8],
-    /// The interface's outputs, in borsh.
-    pub outputs: &'a [u8],
-    /// The canonical bump of each program address of the implementation, in implementation order, so that each
-    /// derives with one hash. The signer's verifier checks offchain that each bump is canonical.
-    pub bumps: &'a [u8],
-    /// The canonical bumps of a builder's program addresses, which `verify_intent` passes to the
-    /// builder as `{builder.bumps}`. The builder refuses any bump that is not canonical.
-    pub builder_bumps: &'a [u8],
-    pub layout: SegmentLayout,
-    /// A flow step's position, then the flow's intent, or empty. When it is set, the flow's
-    /// implementation version is the last account, and `verify_intent` checks that the segment is
-    /// that step of that flow.
-    pub flow: &'a [u8],
-    /// The witness of each intent output ([`nested`]).
-    pub nested: &'a [u8],
-}
 
 /// The rent cap, the counts of the accounts and the instructions of the segment, and the expiry.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, AnchorSerialize, AnchorDeserialize, IdlType)]
@@ -107,19 +76,17 @@ pub fn verify_intent(accounts: &VerifyIntent, passed: &[AccountView], args: Veri
 
     let options = check_options(args.intent)?;
 
-    let interface_data = version::load(accounts.interface_version.account(), DocumentKind::Interface)?;
-    let implementation_data = version::load(accounts.implementation_version.account(), DocumentKind::Implementation)?;
-    let interface = version::document(&interface_data)?;
-    let implementation = version::document(&implementation_data)?;
+    let interface = accounts.interface_version.document()?;
+    let implementation = accounts.implementation_version.document()?;
 
-    let fee_payer = fee_payer(accounts)?;
+    let fee_payer = spec_address(accounts.fee_payer.address());
     let rent_payer = spec_address(accounts.rent_payer.address());
     let payers = Payers { fee: &fee_payer, rent: &rent_payer };
 
-    let mut recipe = Recipe::parse_published(interface, implementation, args.intent, payers).map_err(refused)?;
+    let mut recipe = Recipe::parse_published(&interface, &implementation, args.intent, payers).map_err(refused)?;
     recipe.state_bumps(args.bumps).map_err(refused)?;
     recipe.state_builder_bumps(args.builder_bumps).map_err(refused)?;
-    registry::check_indexes(accounts.interface_index.account(), accounts.implementation_index.account(), &recipe)?;
+    registry::check_indexes(&accounts.interface_index, &accounts.implementation_index, &recipe)?;
 
     let layout = args.layout;
     let flow_accounts = usize::from(!args.flow.is_empty());
@@ -243,15 +210,6 @@ impl SegmentEnds<'_, '_> {
 
 fn builder_roles(roles: &[u8]) -> Result<Vec<AccountRole>> {
     roles.iter().map(|role| AccountRole::try_from(*role).map_err(|_| RegistryError::WrongBuilderRoles.into())).collect()
-}
-
-/// The role check lets the fee payer be a writable signer. Only a writable signer can be the fee
-/// payer, so any other account fails.
-fn fee_payer(accounts: &VerifyIntent) -> Result<sdp_intents_spec::Address> {
-    let fee_payer = accounts.fee_payer.account();
-    require!(fee_payer.is_signer() && fee_payer.is_writable(), RegistryError::FeePayerNotSigner);
-
-    Ok(spec_address(fee_payer.address()))
 }
 
 fn check_options(intent: &[u8]) -> Result<IntentOptions> {

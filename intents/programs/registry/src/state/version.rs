@@ -8,6 +8,7 @@ use sdp_intents_spec::{Circuit, Implementation, Interface};
 
 use crate::error::RegistryError;
 use crate::state::owned_data;
+use crate::state::validated::{Layout, Validated};
 use crate::state::wire::{PodU64, SemverV1};
 
 #[account]
@@ -33,6 +34,32 @@ pub const FIXED_LEN: usize = 8 + core::mem::size_of::<InterfaceV1>();
 
 const _: () = assert!(core::mem::size_of::<InterfaceV1>() == core::mem::size_of::<ImplementationV1>());
 const _: () = assert!(core::mem::size_of::<InterfaceV1>() == core::mem::size_of::<CircuitV1>());
+
+/// A version account of each kind holds at least the fixed part. `publish` validated the document.
+macro_rules! version_layout {
+    ($($kind:ty),*) => {$(
+        impl Layout for $kind {
+            fn check(data: &[u8]) -> Result<()> {
+                require!(data.len() >= FIXED_LEN, RegistryError::WrongAccount);
+
+                Ok(())
+            }
+        }
+
+        impl Validated<$kind> {
+            /// The document, for one read.
+            pub fn document(&self) -> Result<Ref<'_, [u8]>> {
+                Ref::try_map(self.data()?, |data| data.get(FIXED_LEN..).ok_or(()))
+                    .map_err(|_| RegistryError::WrongAccount.into())
+            }
+        }
+    )*};
+}
+
+version_layout!(InterfaceV1, ImplementationV1, CircuitV1);
+
+pub type InterfaceVersion = Validated<InterfaceV1>;
+pub type ImplementationVersion = Validated<ImplementationV1>;
 
 pub fn discriminator(kind: DocumentKind) -> Result<&'static [u8]> {
     match kind {

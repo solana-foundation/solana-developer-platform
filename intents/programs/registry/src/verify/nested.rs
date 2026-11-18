@@ -183,7 +183,7 @@ impl Part<'_> {
         .map_err(refused)?;
         recipe.state_bumps(self.bumps).map_err(refused)?;
         recipe.state_builder_bumps(self.builder_bumps).map_err(refused)?;
-        registry::check_indexes(interface_index, implementation_index, &recipe)?;
+        registry::check_passed_indexes(interface_index, implementation_index, &recipe)?;
         let nested = intent_outputs(&recipe, self.outputs).map_err(|_| RegistryError::WrongOutputs)?;
         require!(nested.is_empty(), RegistryError::NestedIntent);
 

@@ -134,7 +134,7 @@ impl Stated<'_> {
         let first = position.checked_mul(2).ok_or(RegistryError::WrongWitness)?;
         let [interface_index, implementation_index] =
             self.indexes.get(first..).and_then(|rest| rest.first_chunk::<2>()).ok_or(RegistryError::WrongWitness)?;
-        registry::check_indexes(interface_index, implementation_index, &recipe)?;
+        registry::check_passed_indexes(interface_index, implementation_index, &recipe)?;
 
         recipe.implementation().recipe().map_err(refused_spec)
     }

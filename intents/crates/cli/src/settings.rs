@@ -8,7 +8,6 @@ use serde_json::{Map, Value};
 
 use sdp_intents_compiler::diagnostic::{Code, Diagnostic, Report};
 use sdp_intents_compiler::{parse_version, Catalog, Id};
-use sdp_intents_registry_client::MAX_PACKAGE_NAME;
 use sdp_intents_spec::wire::SemverV1;
 use sdp_intents_spec::Address;
 
@@ -30,8 +29,6 @@ pub struct IndexSettings {
     pub approve_new_versions: bool,
     pub approvals: Vec<ApprovedImplementation>,
     pub deprecated: Option<DeprecationSettings>,
-    /// The organization's package that lists the document, such as `earn`.
-    pub package: Option<String>,
 }
 
 /// `{ "replacedBy": "solana.org/other", "endOfLife": "2027-06-30" }`, both optional.
@@ -82,10 +79,10 @@ pub fn read_index(file: &IndexFile) -> Result<IndexSettings, Report> {
     let object = object(&file.text)?;
     let allowed: &[&str] = match file.kind {
         Kind::Interface => {
-            &["updateAuthority", "approveAuthority", "head", "approveNewVersions", "approvals", "deprecated", "package"]
+            &["updateAuthority", "approveAuthority", "head", "approveNewVersions", "approvals", "deprecated"]
         }
-        Kind::Implementation => &["updateAuthority", "head", "deprecated", "package"],
-        Kind::Circuit => &["updateAuthority", "head", "package"],
+        Kind::Implementation => &["updateAuthority", "head", "deprecated"],
+        Kind::Circuit => &["updateAuthority", "head"],
     };
     let mut findings = unknown_keys(&object, allowed);
 
@@ -102,7 +99,6 @@ pub fn read_index(file: &IndexFile) -> Result<IndexSettings, Report> {
     };
     let approvals = object.get("approvals").map(|value| approvals(value, &mut findings)).unwrap_or_default();
     let deprecated = object.get("deprecated").and_then(|value| deprecation(value, &mut findings));
-    let package = object.get("package").and_then(|value| package(value, &mut findings));
 
     let settings = IndexSettings {
         id: Id { organization: file.organization.clone(), name: file.name.clone() },
@@ -113,7 +109,6 @@ pub fn read_index(file: &IndexFile) -> Result<IndexSettings, Report> {
         approve_new_versions,
         approvals,
         deprecated,
-        package,
     };
 
     finish(findings, settings)
@@ -226,23 +221,6 @@ fn optional_address(object: &Map<String, Value>, key: &str, findings: &mut Vec<D
     }
 
     decoded.map(Address)
-}
-
-/// A package name holds 1 to 32 letters, digits, `.`, `-`, and `_`, as the registry requires.
-fn package(value: &Value, findings: &mut Vec<Diagnostic>) -> Option<String> {
-    let valid = |name: &str| {
-        let valid_character = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_');
-
-        !name.is_empty() && name.len() <= MAX_PACKAGE_NAME && name.bytes().all(valid_character)
-    };
-    let name = value.as_str().filter(|name| valid(name));
-
-    if name.is_none() {
-        let reason = format!("`package` is 1 to {MAX_PACKAGE_NAME} letters, digits, `.`, `-`, and `_`");
-        findings.push(Diagnostic::new(Code::InvalidValue, "/package", reason));
-    }
-
-    name.map(str::to_owned)
 }
 
 fn version(value: &Value, pointer: &str, findings: &mut Vec<Diagnostic>) -> Option<SemverV1> {

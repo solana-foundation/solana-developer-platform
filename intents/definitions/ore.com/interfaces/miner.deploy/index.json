@@ -1,6 +1,5 @@
 {
   "head": "1.0.0",
-  "package": "mining",
   "approveNewVersions": false,
   "approvals": {
     "ore.com/ore-deploy": ["1.0.0"]

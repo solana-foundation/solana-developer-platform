@@ -25,10 +25,9 @@ impl OrganizationV1 {
         stored
     }
 
-    pub fn require_authority(&self, stored: &Address, signer: &Signer) -> Result<()> {
-        require!(signer.address() == self.resolve(stored), RegistryError::WrongAuthority);
-
-        Ok(())
+    /// Whether `signer` is the authority that `stored` names.
+    pub fn authorizes(&self, stored: &Address, signer: &Address) -> bool {
+        signer == self.resolve(stored)
     }
 }
 

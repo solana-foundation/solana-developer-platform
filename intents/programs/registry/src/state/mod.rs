@@ -9,6 +9,7 @@ pub mod config;
 pub mod held;
 pub mod index;
 pub mod organization;
+pub mod validated;
 pub mod version;
 pub mod wire;
 

@@ -98,7 +98,7 @@ impl Published {
         let bumps = implementation.bumps;
         let implementation = implementation.addresses;
         let readonly = |address: &Address| AccountMeta { address: spec_address(address), role: AccountRole::Readonly };
-        let data = anchor_lang::InstructionData::data(&registry::instruction::VerifyIntent {
+        let args = registry::VerifyArgs {
             intent: &documents.intent,
             builder_roles,
             outputs: &[],
@@ -107,7 +107,8 @@ impl Published {
             layout,
             flow: &[],
             nested: &[],
-        });
+        };
+        let data = anchor_lang::InstructionData::data(&registry::instruction::VerifyIntent { args });
 
         Ok(Instruction {
             program: spec_address(&registry::ID),

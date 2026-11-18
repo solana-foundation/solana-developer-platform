@@ -11,6 +11,7 @@ use pinocchio::account::{Ref, RefMut};
 use sdp_intents_spec::wire::DocumentKind;
 
 use crate::error::RegistryError;
+use crate::state::validated::{Layout, Validated};
 use crate::state::wire::{PodBool, PodU32, PodU64, SemverV1};
 use crate::state::{compare_versions, owned_data, owned_data_mut};
 
@@ -37,14 +38,7 @@ pub struct VersionIndexV1 {
     pub replaced_by: Address,
     /// The Unix time after which the publisher stops supporting the document, or zero.
     pub end_of_life: PodU64,
-    /// The length of `package`. Zero when no package lists the document.
-    pub package_len: u8,
-    /// The organization's package that lists the document, such as `earn`. A package groups
-    /// documents and is no part of their id, so the update authority can change it.
-    pub package: [u8; MAX_PACKAGE_NAME],
 }
-
-pub const MAX_PACKAGE_NAME: usize = 32;
 
 #[repr(C)]
 #[derive(Clone, Copy, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -126,6 +120,28 @@ impl<'a> Index<'a> {
 
 pub fn load(view: &AccountView) -> Result<Ref<'_, [u8]>> {
     owned_data(view, VersionIndexV1::DISCRIMINATOR)
+}
+
+impl Layout for VersionIndexV1 {
+    fn check(data: &[u8]) -> Result<()> {
+        Index::parse(data).map(drop)
+    }
+}
+
+pub type IndexAccount = Validated<VersionIndexV1>;
+
+impl Validated<VersionIndexV1> {
+    /// The fixed part, for one read.
+    pub fn header(&self) -> Result<Ref<'_, VersionIndexV1>> {
+        Ref::try_map(self.data()?, |data| {
+            data.get(8..FIXED_LEN).and_then(|bytes| bytemuck::try_from_bytes(bytes).ok()).ok_or(())
+        })
+        .map_err(|_| RegistryError::WrongAccount.into())
+    }
+
+    pub fn kind(&self) -> Result<DocumentKind> {
+        DocumentKind::try_from(self.header()?.kind).map_err(|_| RegistryError::WrongAccount.into())
+    }
 }
 
 /// The fixed part, after the same checks as `Index::parse`.
@@ -310,9 +326,9 @@ mod tests {
 
     #[test]
     fn layouts_are_pinned() {
-        assert_eq!(core::mem::size_of::<VersionIndexV1>(), 251);
+        assert_eq!(core::mem::size_of::<VersionIndexV1>(), 218);
         assert_eq!(ENTRY_LEN, 17);
-        assert_eq!(FIXED_LEN, 259);
+        assert_eq!(FIXED_LEN, 226);
     }
 
     fn entry(minor: u16, approved: bool) -> VersionEntryV1 {

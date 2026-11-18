@@ -23,33 +23,34 @@ pub struct InitializeConfig {
     #[account(mut)]
     pub payer: Signer,
     pub upgrade_authority: Signer,
+    #[account(
+        address = program_data_address() @ RegistryError::NotUpgradeAuthority,
+        owner = UPGRADEABLE_LOADER @ RegistryError::NotUpgradeAuthority,
+        constraint = stored_upgrade_authority(&program_data)? == *upgrade_authority.address()
+            @ RegistryError::NotUpgradeAuthority
+    )]
     pub program_data: UncheckedAccount,
     #[account(init, payer = payer, seeds = [CONFIG_SEED], bump)]
     pub config: Account<RegistryConfigV1>,
     pub system_program: Program<System>,
 }
 
-impl InitializeConfig {
-    pub fn initialize(&mut self, admin: Address) -> Result<()> {
-        require!(
-            upgrade_authority(self.program_data.account())? == *self.upgrade_authority.address(),
-            RegistryError::NotUpgradeAuthority
-        );
+pub fn initialize_config(ctx: &mut Context<InitializeConfig>, admin: Address) -> Result<()> {
+    let config = &mut ctx.accounts.config;
+    config.admin = admin;
+    config.organizations_gated = PodBool::from(true);
 
-        self.config.admin = admin;
-        self.config.organizations_gated = PodBool::from(true);
+    Ok(())
+}
 
-        Ok(())
-    }
+fn program_data_address() -> Address {
+    anchor_lang::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER).0
 }
 
 /// The upgrade authority in the registry's program data. A program with no upgrade authority
 /// has none, so its config cannot be created.
-fn upgrade_authority(view: &AccountView) -> Result<Address> {
-    let (expected, _bump) = anchor_lang::find_program_address(&[crate::ID.as_ref()], &UPGRADEABLE_LOADER);
-    require!(*view.address() == expected && view.owned_by(&UPGRADEABLE_LOADER), RegistryError::NotUpgradeAuthority);
-
-    let data = view.try_borrow()?;
+fn stored_upgrade_authority(program_data: &UncheckedAccount) -> Result<Address> {
+    let data = program_data.try_borrow()?;
     let authority_end = AUTHORITY_OFFSET.checked_add(32).ok_or(ProgramError::ArithmeticOverflow)?;
     require!(
         data.get(..4) == Some(PROGRAM_DATA_TAG.as_slice()) && data.get(AUTHORITY_TAG_OFFSET) == Some(&1),
@@ -62,26 +63,4 @@ fn upgrade_authority(view: &AccountView) -> Result<Address> {
         .ok_or(RegistryError::NotUpgradeAuthority)?;
 
     Ok(Address::new_from_array(authority))
-}
-
-#[derive(Accounts)]
-pub struct ChangeConfig {
-    #[account(mut, seeds = [CONFIG_SEED], bump)]
-    pub config: Account<RegistryConfigV1>,
-    #[account(address = config.admin @ RegistryError::WrongAuthority)]
-    pub admin: Signer,
-}
-
-impl ChangeConfig {
-    pub fn set_admin(&mut self, new_admin: Address) -> Result<()> {
-        self.config.admin = new_admin;
-
-        Ok(())
-    }
-
-    pub fn set_organizations_gated(&mut self, gated: bool) -> Result<()> {
-        self.config.organizations_gated = PodBool::from(gated);
-
-        Ok(())
-    }
 }

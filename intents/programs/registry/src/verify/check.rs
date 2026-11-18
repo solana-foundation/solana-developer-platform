@@ -25,37 +25,16 @@ use sdp_intents_engine::{Payers, Recipe};
 use sdp_intents_lighthouse::{guarded_addresses, Guard, GuardedAccount, Memory, Meta};
 use sdp_intents_render::{printable, RenderError, Values};
 use sdp_intents_spec::builder::{AccountMetaV1, IndexedInstruction, IndexedInstructions, InstructionHeaderV1};
-use sdp_intents_spec::wire::{DocumentKind, PodU16};
+use sdp_intents_spec::wire::PodU16;
 use sdp_intents_spec::{Address as SpecAddress, RecipeKind};
 
 use crate::error::RegistryError;
+use crate::instructions::{CheckArgs, CheckIntent};
 use crate::state::organization::OrganizationV1;
-use crate::state::{owned_data, spec_address, version};
+use crate::state::{owned_data, spec_address};
 use crate::verify::chain::PassedAccounts;
 use crate::verify::nested::Witnesses;
-use crate::verify::{check_options, program_recipe, refused, registry, resolve, static_recipe, SegmentLayout};
-
-#[derive(Accounts)]
-pub struct CheckIntent {
-    pub fee_payer: Signer,
-    pub rent_payer: UncheckedAccount,
-    pub interface_index: UncheckedAccount,
-    pub implementation_index: UncheckedAccount,
-    pub interface_version: UncheckedAccount,
-    pub implementation_version: UncheckedAccount,
-}
-
-pub struct CheckArgs<'a> {
-    pub intent: &'a [u8],
-    pub outputs: &'a [u8],
-    pub bumps: &'a [u8],
-    pub builder_bumps: &'a [u8],
-    pub layout: SegmentLayout,
-    pub chain_len: u8,
-    pub instructions: &'a [u8],
-    /// The witness of each intent output (`nested.rs`), whose accounts end the accounts.
-    pub nested: &'a [u8],
-}
+use crate::verify::{check_options, program_recipe, refused, registry, resolve, static_recipe};
 
 /// The accounts and the built instructions of a check.
 struct Parts<'v> {
@@ -65,9 +44,9 @@ struct Parts<'v> {
 }
 
 pub fn check_intent(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<()> {
-    let interface_data = version::load(accounts.interface_version.account(), DocumentKind::Interface)?;
-    let implementation_data = version::load(accounts.implementation_version.account(), DocumentKind::Implementation)?;
-    let documents = [version::document(&interface_data)?, version::document(&implementation_data)?];
+    let interface = accounts.interface_version.document()?;
+    let implementation = accounts.implementation_version.document()?;
+    let documents = [&*interface, &*implementation];
     let (fee_payer, rent_payer) = payers(accounts);
     let witnesses = Witnesses::split(passed, args.nested)?;
     let payers = Payers { fee: &fee_payer, rent: &rent_payer };
@@ -96,9 +75,9 @@ pub fn check_intent_digest(accounts: &CheckIntent, passed: &[AccountView], args:
 }
 
 fn checked_part(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<String> {
-    let interface_data = version::load(accounts.interface_version.account(), DocumentKind::Interface)?;
-    let implementation_data = version::load(accounts.implementation_version.account(), DocumentKind::Implementation)?;
-    let documents = [version::document(&interface_data)?, version::document(&implementation_data)?];
+    let interface = accounts.interface_version.document()?;
+    let implementation = accounts.implementation_version.document()?;
+    let documents = [&*interface, &*implementation];
     let (fee_payer, rent_payer) = payers(accounts);
     let witnesses = Witnesses::split(passed, args.nested)?;
     let own = witnesses.own;
@@ -137,7 +116,7 @@ fn checked<'d>(
     let mut recipe = Recipe::parse_published(interface, implementation, args.intent, payers).map_err(refused)?;
     recipe.state_bumps(args.bumps).map_err(refused)?;
     recipe.state_builder_bumps(args.builder_bumps).map_err(refused)?;
-    registry::check_indexes(accounts.interface_index.account(), accounts.implementation_index.account(), &recipe)?;
+    registry::check_indexes(&accounts.interface_index, &accounts.implementation_index, &recipe)?;
 
     let parts = parts(passed, args)?;
     let chain = PassedAccounts::borrow(parts.chain)?;
@@ -273,16 +252,10 @@ pub fn check_intent_after(
         return Ok(());
     }
 
-    let interface_data = version::load(accounts.interface_version.account(), DocumentKind::Interface)?;
-    let implementation_data = version::load(accounts.implementation_version.account(), DocumentKind::Implementation)?;
+    let interface = accounts.interface_version.document()?;
+    let implementation = accounts.implementation_version.document()?;
     let payers = Payers { fee: &fee_payer, rent: &rent_payer };
-    let mut recipe = Recipe::parse_published(
-        version::document(&interface_data)?,
-        version::document(&implementation_data)?,
-        args.intent,
-        payers,
-    )
-    .map_err(refused)?;
+    let mut recipe = Recipe::parse_published(&interface, &implementation, args.intent, payers).map_err(refused)?;
     recipe.state_bumps(args.bumps).map_err(refused)?;
     resolve(&mut recipe, &PassedAccounts::borrow(parts.chain)?)?;
 

@@ -50,7 +50,7 @@ pub(crate) fn check(
         Payers { fee: &payer, rent: &payer },
     )
     .map_err(refused)?;
-    registry::check_indexes(interface_index, implementation_index, &recipe)?;
+    registry::check_passed_indexes(interface_index, implementation_index, &recipe)?;
 
     let implementation = recipe.implementation();
     let kind = implementation.recipe().map_err(|error| refused(error.into()))?;

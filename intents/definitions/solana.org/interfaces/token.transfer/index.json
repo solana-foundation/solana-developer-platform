@@ -1,6 +1,5 @@
 {
   "head": "1.0.0",
-  "package": "token",
   "approveNewVersions": false,
   "approvals": {
     "solana.org/system-transfer": ["1.0.0"],

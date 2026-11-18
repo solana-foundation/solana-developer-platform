@@ -217,13 +217,6 @@ impl IndexChange {
         instruction("set_deprecation", &args, [self.accounts(), vec![readonly(&replacement)]].concat())
     }
 
-    /// `None` lists the document in no package.
-    pub fn set_package(&self, package: Option<&str>) -> Result<RegistryInstruction, RegistryError> {
-        let name = package.unwrap_or_default();
-
-        Ok(instruction("set_package", &[&borsh_bytes(name.as_bytes())?], self.accounts()))
-    }
-
     fn accounts(&self) -> Vec<Meta> {
         vec![signer(&self.authority), readonly(&self.organization), writable(&self.index)]
     }
