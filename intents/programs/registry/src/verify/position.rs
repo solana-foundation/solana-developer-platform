@@ -13,6 +13,7 @@
 use core::ops::Range;
 
 use anchor_lang::prelude::*;
+use pinocchio::sysvars::instructions::IntrospectedInstruction;
 use solana_instruction::syscalls::get_stack_height;
 
 use crate::error::RegistryError;
@@ -41,27 +42,26 @@ pub fn first_after(sysvar: &SysvarInstructions) -> Result<usize> {
     current(sysvar).checked_add(1).ok_or(ProgramError::ArithmeticOverflow)
 }
 
-/// The positions of `len` instructions from `first`. A registry instruction among them would put
-/// one intent's instructions inside another's segment, so it fails.
+/// The positions of `len` instructions from `first`. A registry instruction that checks intents
+/// among them would put one intent's instructions inside another's segment, so it fails.
 pub fn span(sysvar: &SysvarInstructions, first: usize, len: usize) -> Result<Range<usize>> {
     let end = first.checked_add(len).ok_or(ProgramError::ArithmeticOverflow)?;
     require!(end <= sysvar.num_instructions(), RegistryError::SpanPastEnd);
 
-    let registry_inside = (first..end).any(|position| {
-        sysvar.load_instruction_at(position).is_ok_and(|instruction| *instruction.get_program_id() == crate::ID)
-    });
+    let registry_inside = (first..end)
+        .any(|position| sysvar.load_instruction_at(position).is_ok_and(|instruction| checks_intents(&instruction)));
 
     require!(!registry_inside, RegistryError::RegistryInstructionInSpan);
 
     Ok(first..end)
 }
 
-/// True when an instruction outside `segment` names `address`. `verify_intent` instructions do not
-/// count, because each one names its implementation's accounts readonly.
+/// True when an instruction outside `segment` names `address`. A registry instruction that checks
+/// intents does not count, because it names its implementation's accounts readonly.
 pub fn named_outside(sysvar: &SysvarInstructions, segment: &Range<usize>, address: &Address) -> bool {
     (0..sysvar.num_instructions()).filter(|position| !segment.contains(position)).any(|position| {
         sysvar.load_instruction_at(position).is_ok_and(|instruction| {
-            *instruction.get_program_id() != crate::ID
+            !checks_intents(&instruction)
                 && (0..instruction.num_account_metas()).any(|account| {
                     instruction.get_instruction_account_at(account).is_ok_and(|meta| meta.key == *address)
                 })
@@ -94,4 +94,31 @@ pub fn named(
 
 fn current(sysvar: &SysvarInstructions) -> usize {
     usize::from(sysvar.load_current_index())
+}
+
+/// A registry instruction other than an administration instruction. The registry builder builds
+/// administration instructions, such as an approval, so they can be an intent's instructions.
+fn checks_intents(instruction: &IntrospectedInstruction<'_>) -> bool {
+    use crate::instruction as registry;
+
+    const ADMINISTRATION: [&[u8]; 15] = [
+        registry::ApproveImplementation::DISCRIMINATOR,
+        registry::UnapproveImplementation::DISCRIMINATOR,
+        registry::ApproveVersion::DISCRIMINATOR,
+        registry::UnapproveVersion::DISCRIMINATOR,
+        registry::SetHead::DISCRIMINATOR,
+        registry::Remove::DISCRIMINATOR,
+        registry::SetDeprecation::DISCRIMINATOR,
+        registry::SetUpdateAuthority::DISCRIMINATOR,
+        registry::SetApproveAuthority::DISCRIMINATOR,
+        registry::SetApprovalPolicy::DISCRIMINATOR,
+        registry::SetOrganizationAuthority::DISCRIMINATOR,
+        registry::Publish::DISCRIMINATOR,
+        registry::CreateInterface::DISCRIMINATOR,
+        registry::CreateImplementation::DISCRIMINATOR,
+        registry::CreateCircuit::DISCRIMINATOR,
+    ];
+
+    *instruction.get_program_id() == crate::ID
+        && !ADMINISTRATION.iter().any(|discriminator| instruction.get_instruction_data().starts_with(discriminator))
 }

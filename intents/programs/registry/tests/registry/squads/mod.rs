@@ -4,6 +4,7 @@
 //! witness is `solana.org/system-transfer`. The member is a keypair, or a bunker whose owner signs the
 //! message.
 
+mod administration;
 mod approve;
 mod config;
 mod execute;

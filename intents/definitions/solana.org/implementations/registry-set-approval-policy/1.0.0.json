@@ -1,0 +1,45 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/registry-set-approval-policy",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/registry.setApprovalPolicy@^1",
+  "message": "set the approval policy of interface {inputs.interface} as {inputs.authority} to: {outputs.policy}; in place of: {outputs.previous}",
+  "recipe": {
+    "kind": "program",
+    "program": "CaQ2UT8gvUNEHjGHPoMaeG8unD2ZMUGQDzZWi3mfB1MJ",
+    "accounts": [
+      {
+        "name": "authority",
+        "address": "{inputs.authority}"
+      }
+    ],
+    "data": [
+      {
+        "value": "c26c97d03dcb6707",
+        "encoding": "hex"
+      },
+      {
+        "value": "{inputs.interface}",
+        "encoding": "borsh"
+      },
+      {
+        "value": "{inputs.approveNewVersions}",
+        "encoding": "borsh"
+      },
+      {
+        "value": "{builder.bumps}",
+        "encoding": "borsh"
+      }
+    ]
+  },
+  "postConditions": [
+    {
+      "invokesOnly": [
+        "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp"
+      ],
+      "message": "only registry instructions run"
+    }
+  ]
+}

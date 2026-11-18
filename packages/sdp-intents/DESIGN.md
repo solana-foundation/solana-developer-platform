@@ -613,7 +613,8 @@ a step that is not its flow's. It checks:
    A value from an earlier step's output is derived again when a static recipe binds it, and taken
    as the step states it when a builder returned it. That binding is not built (10).
 
-A span that runs past the transaction or holds a registry instruction fails. A state change between
+A span that runs past the transaction or holds a registry instruction that checks intents fails
+(4.10, "Administration as intents"). A state change between
 `prepare` and landing changes the built instructions, and the transaction fails.
 
 **Bumps.** Only the canonical bump is supported, and the plan states each PDA's and ATA's bump.
@@ -979,6 +980,27 @@ pub struct VersionIndexV1 {
 | `verify_intent` | None | Checks the transaction, and its flow step (4.6) |
 | `check_intent` | None | Checks an intent against instructions passed as data, for a program that signs them for a PDA (4.7) |
 | `check_intent_after` | None | Checks the intent's postconditions after that program ran the instructions (4.7) |
+
+**Administration as intents.** The `registry.*` interfaces of `solana.org` make each change that
+an authority signs an intent: approve, unapprove, set the head, remove, deprecate, clear the
+deprecation, set an authority, set the approval policy, and publish. A multisig whose vault holds an
+authority proposes the change as a stated intent (4.7). The builder `programs/registry-builder`
+takes each document as its id, such as `solana.org/bpf-upgrade@1.1.0`, and derives the accounts
+from the SHA-256 of that text, so the id in the message is the document that the change touches.
+Its outputs name what changes: the approved versions after the change, the head that it replaces,
+or the authority that it replaces.
+
+1. The builder is a separate program. A Squads proposal's builder calls the stated intent's builder
+   under `verify_intent`, and the runtime refuses a registry builder that runs under the registry
+   and the Squads builder.
+2. Only `publish` is an intent of an upload. A writer fills the buffer, and the registry checks no
+   authority there. The message names the document's id and SHA-256 from the buffer, so a buffer
+   that changes after the plan fails `verify_intent`. A missing index is created, with the
+   organization authority as its authorities.
+3. A span can hold the registry's administration instructions. It cannot hold an instruction that
+   checks intents, such as `verify_intent`.
+4. Not intents: the config's instructions and `create_organization`, which the registry admin signs
+   through `apply --squads`.
 
 ### 4.11 Token transfers
 
@@ -1920,6 +1942,7 @@ Production is a separate project with its own design document.
 | The bunker, `check_intent_message`, and the playground's bunker mode | A USDC and a SOL transfer land from a text signature. Other text, a replay, and another key fail (`e2e/bunker.mjs`). |
 | Squads v4 propose with a stated intent of a static or a program recipe, and approve and execute with a witness, for a keypair member and a bunker | In LiteSVM with the mainnet Squads v4 program, each one lands, and an approval of a proposal plans with the same witness. A witness, a stated intent, or a stored transaction that differs fails, and so does a bunker text that names another transfer (`programs/registry/tests/registry/squads`). |
 | Program upgrades and IDLs as intents | In LiteSVM, an upgrade lands with the buffer's executable hash and the verify record in its message, and an IDL lands in the mainnet program metadata program with its hash. The builder refuses an IDL buffer that another key controls (`programs/registry/tests/registry/upgrade.rs`). |
+| The registry's administration as intents (4.10) | Each change lands in LiteSVM and on a mainnet fork with its ids in the message. A Squads vault approves an implementation version through a proposal. A buffer that changes after the plan fails onchain (`programs/registry/tests/registry/administration.rs`). |
 | Packing a static flow's steps, `bpf-upgrade-and-idl` | One transaction upgrades a program and sets its IDL, with a `verify_intent` for each step, through `POST /v1/intents` on a mainnet fork (`e2e/squads.mjs`) and in LiteSVM. |
 | A stated flow and a witnessed flow in Squads v4, and `check_intent_digest` | In LiteSVM, a keypair member proposes, approves, and executes `bpf-upgrade-and-idl`, and a bunker proposes it four programs deep. Neither fits a cluster's transaction (4.7). |
 | A bunker's private spends: registration, shield, transfer to another owner, and `execute_private`, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays part to another owner, and enters Kamino with the rest. A proof of other text fails, and so does a text that names another amount (`tests/bunker.rs`, `e2e/bunker-private.mjs`). |

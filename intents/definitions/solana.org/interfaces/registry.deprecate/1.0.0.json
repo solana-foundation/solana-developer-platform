@@ -1,0 +1,46 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/registry.deprecate",
+  "version": "1.0.0",
+  "inputs": [
+    {
+      "name": "authority",
+      "type": "address",
+      "signer": true
+    },
+    {
+      "name": "document",
+      "type": "string"
+    },
+    {
+      "name": "replacement",
+      "type": "string",
+      "optional": true
+    },
+    {
+      "name": "endOfLife",
+      "type": "u64",
+      "optional": true
+    }
+  ],
+  "outputs": [
+    {
+      "name": "kind",
+      "type": "string"
+    },
+    {
+      "name": "endOfLife",
+      "type": "string"
+    }
+  ],
+  "display": "Deprecate {inputs.document}",
+  "postConditions": [
+    {
+      "noOtherOutflows": {
+        "from": "{inputs.authority}"
+      },
+      "message": "nothing leaves {inputs.authority}"
+    }
+  ]
+}

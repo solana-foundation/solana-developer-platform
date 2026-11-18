@@ -48,7 +48,7 @@ pub enum RegistryError {
     RecipeRefused,
     #[msg("An account differs from the one that the implementation derives at its place")]
     WrongRecipeAccount,
-    #[msg("A registry instruction is in the span of verify_intent")]
+    #[msg("A registry instruction that checks intents is in the span of verify_intent")]
     RegistryInstructionInSpan,
     #[msg("An instruction differs from what the implementation builds")]
     WrongInstruction,

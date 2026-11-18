@@ -1,0 +1,9 @@
+{
+  "head": "1.0.0",
+  "approveNewVersions": false,
+  "approvals": {
+    "solana.org/registry-remove": [
+      "1.0.0"
+    ]
+  }
+}

@@ -1,0 +1,36 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/registry.unapprove",
+  "version": "1.0.0",
+  "inputs": [
+    {
+      "name": "authority",
+      "type": "address",
+      "signer": true
+    },
+    {
+      "name": "interface",
+      "type": "string"
+    },
+    {
+      "name": "implementation",
+      "type": "string"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "approved",
+      "type": "string"
+    }
+  ],
+  "display": "Unapprove {inputs.implementation} for {inputs.interface}",
+  "postConditions": [
+    {
+      "noOtherOutflows": {
+        "from": "{inputs.authority}"
+      },
+      "message": "nothing leaves {inputs.authority}"
+    }
+  ]
+}

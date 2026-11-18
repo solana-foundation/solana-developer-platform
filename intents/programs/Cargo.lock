@@ -2813,6 +2813,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "registry-builder"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "anchor-v2-testing",
+ "bytemuck",
+ "pinocchio",
+ "registry",
+ "sdp-intents-builder",
+ "sdp-intents-render",
+ "sdp-intents-spec",
+]
+
+[[package]]
 name = "rfc6979"
 version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
