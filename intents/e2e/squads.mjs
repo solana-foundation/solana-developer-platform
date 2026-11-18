@@ -135,16 +135,18 @@ const plan = (intent) => ({
   intents: [intent],
 });
 
-/// Prepares `request` for the bunker, has the owner sign its text, and has the wallet send it.
+/// Runs the loop for `request` with the bunker as its signer: the owner signs the step's text, and
+/// the wallet sends the transaction that carries the signature.
 async function send(request) {
-  const prepared = await call(SERVICE, "/v1/bunker/prepare", { owner, request });
-  const signature = await sign(prepared.text);
-  const built = await call(SERVICE, "/v1/bunker/transaction", { owner, call: prepared.call, signature, feePayer: treasury.address });
-  const unverified = [...Array(built.instructions).keys()];
-  const sent = await call(WALLET, "/send", { message: built.transaction.messageBytes, presigned: [], unverified });
+  const started = await call(SERVICE, "/v1/intents", { ...request, signer: { bunker: owner } });
+  const [step] = started.next.steps;
+  const signature = await sign(step.text);
+  const answer = await call(SERVICE, "/v1/intents/continue", { progress: started.progress, signatures: [signature] });
+  const [built] = answer.next.steps;
+  const sent = await call(WALLET, "/send", { message: built.transaction.messageBytes, presigned: [], unverified: built.unverified });
   await confirmed(sent.signature);
 
-  return { text: prepared.text, signature: sent.signature };
+  return { text: step.text, signature: sent.signature };
 }
 
 /// Waits until the cluster confirms `signature`, so that the next step plans on its result. The

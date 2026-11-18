@@ -667,6 +667,19 @@ with no data, holds the funds, and anyone sends and pays.
 An SPL transfer costs about 121,500 compute units, of which rendering is about 37,000. The text's
 cluster is a build feature, as the registry's is. The Ed25519 instruction makes the text public.
 
+A bunker runs the same loop as any signer (4.1). The request adds `"signer": { "bunker": <owner> }`,
+and its signer input is the vault. Each step then signs twice:
+
+1. A `sign` step with `signs: "text"` holds the text. The owner's wallet signs it, and the caller
+   sends the signature in `continue`, as it sends a transaction's.
+2. The next `sign` step holds the transaction that carries that signature, which the fee payer signs
+   and sends. It has `checkedBy: "bunker"` and lists every instruction as unverified: the bunker
+   checks the signed text onchain, so no segment holds the instructions.
+
+The service checks the owner's signature before it builds the transaction. The text's nonce and
+recent slot come from the chain when the step plans. `progress` holds the bunker's call between the
+two steps, and a caller that changes it gets a transaction that the bunker refuses.
+
 **Multisig members.** A proposal states the transaction as an `intent` input, whose value is the
 inner intent's document. `{inputs.transaction.interface}` and `{inputs.transaction.implementation}`
 are the registry's version accounts of the documents that it names. The implementation passes them

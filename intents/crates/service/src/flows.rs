@@ -15,6 +15,7 @@ use sdp_intents_planner::{
 use sdp_intents_spec::Address;
 
 use crate::error::ServiceError;
+use crate::intents::progress::{Signer, TextStep};
 use crate::proposals::FoundWitness;
 use crate::registry::{catalog, IntentReference, Registry};
 use crate::Service;
@@ -27,9 +28,12 @@ const MAX_VERIFY_ROUNDS: usize = 8;
 /// With `tamper`, the transaction differs from the plan, as `tamper` says. A request for the
 /// instructions alone reads no blockhash.
 pub async fn prepare(service: &Service, text: &str, tamper: bool) -> Result<Value, ServiceError> {
-    match prepare_step(service, text, None, tamper, None).await? {
+    match prepare_step(service, text, None, tamper, None, None).await? {
         Prepared::Step(step) => Ok(step.json),
         Prepared::Build(_) => Err(needs_build()),
+        Prepared::Text(_) => {
+            Err(ServiceError::invalid_request("a bunker's request runs the loop of `POST /v1/intents`"))
+        }
     }
 }
 
@@ -37,6 +41,8 @@ pub async fn prepare(service: &Service, text: &str, tamper: bool) -> Result<Valu
 pub(crate) enum Prepared {
     Step(PreparedStep),
     Build(Box<ShieldedCall>),
+    /// The text that the owner of the request's bunker signs, before the step has a transaction.
+    Text(TextStep),
 }
 
 /// A plan as JSON, and what planning it fixed.
@@ -61,6 +67,7 @@ pub(crate) async fn prepare_step(
     flow: Option<FlowRequest<'_>>,
     tamper: bool,
     built: Option<RemoteAnswer>,
+    signer: Option<&Signer>,
 ) -> Result<Prepared, ServiceError> {
     let request: Value = serde_json::from_str(text)?;
     let Planned { mut plan, output, found_witnesses } = match planned(service, text, flow, built).await? {
@@ -70,6 +77,16 @@ pub(crate) async fn prepare_step(
 
     if tamper {
         tamper_with(&mut plan);
+    }
+
+    if let Some(signer) = signer {
+        if output == PlanOutput::Instructions {
+            return Err(ServiceError::invalid_request(
+                "a bunker's step builds its own transaction, so `output` is `transaction`",
+            ));
+        }
+
+        return crate::bunker::text_step(service, &plan, &signer.bunker, &request).await.map(Prepared::Text);
     }
 
     let (prepared, expiry) = match output {
@@ -97,14 +114,6 @@ fn with_found_witnesses(plan: &mut Value, found_witnesses: Vec<Option<FoundWitne
             intent.insert("foundWitnesses".to_owned(), json!([found.witness]));
         }
     });
-}
-
-/// The plan of `text`, a plan request, with no transaction. A shielded step has none here.
-pub(crate) async fn plan_of(service: &Service, text: &str) -> Result<Plan, ServiceError> {
-    match planned(service, text, None, None).await? {
-        Planning::Planned(planned) => Ok(planned.plan),
-        Planning::Build(_) => Err(needs_build()),
-    }
 }
 
 struct Planned {

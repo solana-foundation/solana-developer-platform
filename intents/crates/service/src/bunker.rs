@@ -1,8 +1,8 @@
-//! `POST /v1/bunker/prepare` and `POST /v1/bunker/transaction`: an intent that a bunker's owner
-//! signs as text (`programs/bunker`). `prepare` plans the intent with the bunker's vault as its
-//! signer, and answers the text and the call. The owner signs the text in its own wallet. Then
-//! `transaction` compiles the call with that signature, for a fee payer to sign and send. The
-//! service holds no key, and the bunker refuses any text but the one that its call renders.
+//! A request whose `signer` is a bunker (`programs/bunker`): the loop of `intents` plans each step
+//! with the bunker's vault as its signer, and asks the owner to sign the step's text. Then it builds
+//! the transaction that carries that signature, for the fee payer to sign and send. The service
+//! holds no key, and the bunker refuses any text but the one that its call renders.
+//! `GET /v1/bunker/{owner}` names the owner's bunker and vault.
 
 use base64::Engine as _;
 use serde_json::{json, Value};
@@ -12,11 +12,11 @@ use sdp_intents_client::bunker::{self, BunkerCall, BunkerState};
 use sdp_intents_client::json::{base58, base64, instruction};
 use sdp_intents_client::message::WireMessage;
 use sdp_intents_client::MessageVersion;
-use sdp_intents_planner::{AccountMeta, Instruction};
+use sdp_intents_planner::{AccountMeta, Instruction, Plan};
 use sdp_intents_spec::{AccountRole, Address};
 
 use crate::error::ServiceError;
-use crate::flows::plan_of;
+use crate::intents::progress::TextStep;
 use crate::Service;
 
 const DEFAULT_CLUSTER: &str = "mainnet";
@@ -43,14 +43,16 @@ async fn nonce(service: &Service, bunker_account: &Address) -> Result<Option<u64
         .transpose()
 }
 
-/// The body is `{ "owner": <address>, "request": <plan request> }`. The request's signer input must
-/// be the vault of the owner's bunker, which the answer names.
-pub async fn prepare(service: &Service, body: &Value) -> Result<Value, ServiceError> {
-    let owner = address(body.get("owner"), "owner")?;
-    let request = body.get("request").ok_or_else(|| ServiceError::invalid_request("the body holds no request"))?;
+/// The text that the owner signs for `plan`, whose signer input is the vault of the owner's bunker,
+/// and the bunker's call that runs it. `request` names the cluster, which the text states.
+pub(crate) async fn text_step(
+    service: &Service,
+    plan: &Plan,
+    owner: &str,
+    request: &Value,
+) -> Result<TextStep, ServiceError> {
+    let owner = address(Some(&json!(owner)), "signer.bunker")?;
     let addresses = bunker::addresses(&owner).map_err(refused)?;
-    let plan = plan_of(service, &request.to_string()).await?;
-
     let [bunker_account, slot_hashes] = service
         .chain
         .accounts(&[addresses.bunker, bunker::SLOT_HASHES_SYSVAR], Freshness::Live)
@@ -65,46 +67,69 @@ pub async fn prepare(service: &Service, body: &Value) -> Result<Value, ServiceEr
         .ok_or_else(|| refused("the SlotHashes sysvar holds no slot"))?;
     let cluster = request.get("cluster").and_then(Value::as_str).unwrap_or(DEFAULT_CLUSTER);
     let state = BunkerState { owner: &owner, nonce, cluster, recent };
-    let call = BunkerCall::from_plan(&plan, &state).map_err(refused)?;
+    let call = BunkerCall::from_plan(plan, &state).map_err(refused)?;
 
-    Ok(json!({
-        "owner": base58(&owner),
-        "bunker": base58(&addresses.bunker),
-        "vault": base58(&addresses.vault),
-        "nonce": nonce.unwrap_or(0).to_string(),
-        "text": call.text,
-        "display": plan.intents.iter().map(|intent| intent.display.clone()).collect::<Vec<_>>(),
-        "call": call_json(&call),
-    }))
+    Ok(TextStep {
+        step: json!({
+            "signer": base58(&owner),
+            "text": call.text,
+            "bunker": { "account": base58(&addresses.bunker), "vault": base58(&addresses.vault), "nonce": nonce.unwrap_or(0).to_string() },
+            "display": plan.intents.iter().map(|intent| intent.display.clone()).collect::<Vec<_>>(),
+        }),
+        call: call_json(&call),
+        expires_at: call.expires_at,
+    })
 }
 
-/// The body is `{ "owner", "call", "signature", "feePayer" }`: the owner's base58 signature of the
-/// call's text. The answer is the transaction for the fee payer to sign, in `messageBytes`.
-pub async fn transaction(service: &Service, body: &Value) -> Result<Value, ServiceError> {
-    let owner = address(body.get("owner"), "owner")?;
-    let fee_payer = address(body.get("feePayer"), "feePayer")?;
-    let call = call_of(body.get("call").ok_or_else(|| ServiceError::invalid_request("the body holds no call"))?)?;
-    let signature: [u8; 64] = body
-        .get("signature")
-        .and_then(Value::as_str)
-        .and_then(|text| bs58::decode(text).into_vec().ok())
+/// The transaction that runs a signed text, for the fee payer to sign and send.
+pub(crate) struct SignedStep {
+    pub json: Value,
+    pub last_valid_block_height: u64,
+}
+
+/// The transaction that carries the owner's signature of the text in an Ed25519 instruction, then
+/// the bunker's call. The bunker checks the text against the intent onchain, so no instruction is
+/// in a segment that a verifier checks.
+pub(crate) async fn signed_step(
+    service: &Service,
+    text: &TextStep,
+    owner: &str,
+    signature: &str,
+    fee_payer: &str,
+) -> Result<SignedStep, ServiceError> {
+    let owner = address(Some(&json!(owner)), "signer.bunker")?;
+    let fee_payer = address(Some(&json!(fee_payer)), "payers.fee")?;
+    let call = call_of(&text.call)?;
+    let signature: [u8; 64] = bs58::decode(signature)
+        .into_vec()
+        .ok()
         .and_then(|bytes| bytes.try_into().ok())
-        .ok_or_else(|| ServiceError::invalid_request("`signature` is not a base58 Ed25519 signature"))?;
+        .ok_or_else(|| ServiceError::invalid_request("the text's signature is not a base58 Ed25519 signature"))?;
+
+    if !solana_signature::Signature::from(signature).verify(&owner.0, call.text.as_bytes()) {
+        return Err(refused("the signature is not the owner's signature of the text"));
+    }
 
     let transaction = bunker::signed_transaction(&call, &owner, &signature, &fee_payer).map_err(refused)?;
     let recent = service.chain.latest_blockhash().await?;
     let message = WireMessage::compile(&transaction, recent.blockhash, MessageVersion::V1, &[])
         .map_err(|error| refused(error.to_string()))?;
+    let instructions: Vec<usize> = (0..transaction.instructions.len()).collect();
 
-    Ok(json!({
-        "transaction": {
-            "version": message.version().json(),
-            "messageBytes": base64(message.bytes()),
-            "lastValidBlockHeight": recent.last_valid_block_height.to_string(),
-            "presigned": [],
-        },
-        "instructions": transaction.instructions.len(),
-    }))
+    Ok(SignedStep {
+        json: json!({
+            "message": call.text,
+            "transaction": {
+                "version": message.version().json(),
+                "messageBytes": base64(message.bytes()),
+                "lastValidBlockHeight": recent.last_valid_block_height.to_string(),
+                "presigned": [],
+            },
+            "checkedBy": "bunker",
+            "unverified": instructions,
+        }),
+        last_valid_block_height: recent.last_valid_block_height,
+    })
 }
 
 fn call_json(call: &BunkerCall) -> Value {

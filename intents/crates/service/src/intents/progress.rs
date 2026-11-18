@@ -24,6 +24,17 @@ pub struct Progress {
     /// How many steps had landed when the flow stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<usize>,
+    /// The wallet that signs for the request's signer, from the request's `signer`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub signer: Option<Signer>,
+}
+
+/// A bunker (`programs/bunker`): its owner signs each step's text, and the bunker's vault is the
+/// intent's signer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Signer {
+    /// The owner's address in base58.
+    pub bunker: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -32,6 +43,26 @@ pub struct StepRecord {
     pub plan: StepFacts,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub planned: Option<PlannedStep>,
+    /// A bunker's text until its owner signs it. The step's transaction plans from the signature.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<TextStep>,
+}
+
+/// A text that waits for its owner's signature, and the steps that one transaction packs with it.
+pub struct UnsignedText {
+    pub text: TextStep,
+    pub steps: Vec<String>,
+}
+
+/// The text that a bunker's owner signs, and the bunker's call that runs it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextStep {
+    pub step: Value,
+    /// `crate::bunker::call_json`.
+    pub call: Value,
+    /// The Unix time after which the bunker refuses the text.
+    pub expires_at: u64,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -110,6 +141,24 @@ impl Progress {
             .values_mut()
             .filter(|record| record.planned.as_ref().is_some_and(|planned| planned.step == step))
             .for_each(|record| record.planned = None);
+    }
+
+    /// The text that the owner of the step's bunker has not signed yet, and the steps that share it.
+    pub fn unsigned_text(&self, name: &str) -> Option<UnsignedText> {
+        let text = self.steps.get(name)?.text.clone()?;
+        let steps = self
+            .steps
+            .iter()
+            .filter(|(_, record)| record.text.as_ref() == Some(&text))
+            .map(|(other, _)| other.clone())
+            .collect();
+
+        Some(UnsignedText { text, steps })
+    }
+
+    /// Whether some step's text waits for its owner's signature, so that the last `sign` signed text.
+    pub fn awaits_text(&self) -> bool {
+        self.steps.values().any(|record| record.text.is_some())
     }
 
     pub fn step(&mut self, name: &str) -> &mut StepRecord {

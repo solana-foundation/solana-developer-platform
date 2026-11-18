@@ -58,13 +58,12 @@ async function tokenAmount(owner, mint) {
 
 const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const owner = base58(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
-const sign = async (text) =>
-  base58(new Uint8Array(await crypto.subtle.sign("Ed25519", keys.privateKey, new TextEncoder().encode(text))));
+const signWith = async (key, text) =>
+  base58(new Uint8Array(await crypto.subtle.sign("Ed25519", key, new TextEncoder().encode(text))));
 
 const wallets = (await call(WALLET, "/wallets")).wallets;
 const payer = wallets.find((wallet) => wallet.name === "treasury").address;
 const bob = wallets.find((wallet) => wallet.name === "bob").address;
-const alice = wallets.find((wallet) => wallet.name === "alice").address;
 const bunker = await call(SERVICE, `/v1/bunker/${owner}`);
 console.log(`owner ${owner}, vault ${bunker.vault}, nonce ${bunker.nonce}`);
 
@@ -85,23 +84,23 @@ const transfer = {
   ],
 };
 
-/// Prepares the transfer, has the owner sign `text(prepared)`, and sends it with `feePayer`. The
-/// Ed25519 instruction carries the signed text, so the runtime accepts the signature and only the
-/// bunker can refuse it.
-async function send(text = (prepared) => prepared.text, feePayer = payer, prepared = null) {
-  prepared ??= await call(SERVICE, "/v1/bunker/prepare", { owner, request: transfer });
-  const signed = text(prepared);
-  const signature = await sign(signed);
-  const built = await call(SERVICE, "/v1/bunker/transaction", {
-    owner,
-    call: { ...prepared.call, text: signed },
-    signature,
-    feePayer,
-  });
-  const unverified = [...Array(built.instructions).keys()];
-  const sent = await call(WALLET, "/send", { message: built.transaction.messageBytes, presigned: [], unverified });
+/// Runs the loop for `request` with the bunker as its signer: the owner signs the step's text, and
+/// the payer's wallet sends the transaction that carries the signature. A test changes what reaches
+/// the bunker by editing `progress`, as a lying service or caller could: `edit` rewrites the call's
+/// text, `signer` signs in place of the owner, and `started` replays an earlier answer.
+async function send({ request = transfer, edit = (call) => call, signer = { key: keys.privateKey, address: owner }, started = null } = {}) {
+  started ??= await call(SERVICE, "/v1/intents", { ...request, signer: { bunker: owner } });
+  const [step] = started.next.steps;
+  const progress = structuredClone(started.progress);
+  const text = progress.steps[step.name].text;
+  text.call = edit(text.call);
+  progress.signer = { bunker: signer.address };
+  const signature = await signWith(signer.key, text.call.text);
+  const answer = await call(SERVICE, "/v1/intents/continue", { progress, signatures: [signature] });
+  const [built] = answer.next.steps;
+  const sent = await call(WALLET, "/send", { message: built.transaction.messageBytes, presigned: [], unverified: built.unverified });
 
-  return { prepared, sent };
+  return { started, text: step.text, sent };
 }
 
 /// The bunker's error code of a failed send: 6000 plus the variant's index in `BunkerError`.
@@ -110,27 +109,25 @@ const WRONG_TEXT = "0x1774";
 console.log("the owner signs the text, and the payer sends it");
 const bobBefore = await tokenAmount(bob, USDC);
 const first = await send();
-console.log(`  text: ${first.prepared.text}`);
+console.log(`  text: ${first.text}`);
 console.log(`  landed: ${first.sent.signature}`);
 expect((await tokenAmount(bob, USDC)) - bobBefore === 1_000_000n, "bob holds 1 USDC more");
 expect((await tokenAmount(bunker.vault, USDC)) === 9_000_000n, "the vault holds 9 USDC");
 expect((await call(SERVICE, `/v1/bunker/${owner}`)).nonce === "1", "the nonce counts up");
 
 console.log("the bunker refuses other text");
-const other = await send((prepared) => prepared.text.replace("transfer 1 of", "transfer 2 of")).then(
+const other = await send({ edit: (call) => ({ ...call, text: call.text.replace("transfer 1 of", "transfer 2 of") }) }).then(
   () => "",
   (error) => error.message,
 );
 expect(other.includes(WRONG_TEXT), "text that the registry did not render fails with WrongText");
 
 console.log("the bunker refuses a replay");
-const firstExecute = first.prepared.call.instructions.slice(-1);
-const replay = { ...first.prepared, call: { ...first.prepared.call, instructions: firstExecute } };
-const replayed = await send(undefined, alice, replay).then(
+const replayed = await send({ started: first.started, edit: (call) => ({ ...call, instructions: call.instructions.slice(-1) }) }).then(
   () => "",
   (error) => error.message,
 );
-expect(replayed.includes(WRONG_TEXT), "the first text, sent again by another payer, names a used nonce");
+expect(replayed.includes(WRONG_TEXT), "the first text, sent again, names a used nonce");
 expect((await tokenAmount(bunker.vault, USDC)) === 9_000_000n, "the vault still holds 9 USDC");
 
 console.log("the vault sends SOL, as a system account");
@@ -145,29 +142,14 @@ const solTransfer = {
   ],
 };
 const bobLamports = (await rpc("getBalance", [bob])).value;
-const preparedSol = await call(SERVICE, "/v1/bunker/prepare", { owner, request: solTransfer });
-console.log(`  text: ${preparedSol.text}`);
-await send(undefined, payer, preparedSol);
+const sentSol = await send({ request: solTransfer });
+console.log(`  text: ${sentSol.text}`);
 expect((await rpc("getBalance", [bob])).value - bobLamports === 100_000_000, "bob holds 0.1 SOL more");
 
 console.log("the bunker refuses another key's signature");
 const intruder = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
 const intruderKey = base58(new Uint8Array(await crypto.subtle.exportKey("raw", intruder.publicKey)));
-const preparedOther = await call(SERVICE, "/v1/bunker/prepare", { owner, request: transfer });
-const intruderSignature = base58(
-  new Uint8Array(await crypto.subtle.sign("Ed25519", intruder.privateKey, new TextEncoder().encode(preparedOther.text))),
-);
-const intruderBuilt = await call(SERVICE, "/v1/bunker/transaction", {
-  owner: intruderKey,
-  call: preparedOther.call,
-  signature: intruderSignature,
-  feePayer: payer,
-});
-const intruded = await call(WALLET, "/send", {
-  message: intruderBuilt.transaction.messageBytes,
-  presigned: [],
-  unverified: [...Array(intruderBuilt.instructions).keys()],
-}).then(
+const intruded = await send({ signer: { key: intruder.privateKey, address: intruderKey } }).then(
   () => "",
   (error) => error.message,
 );

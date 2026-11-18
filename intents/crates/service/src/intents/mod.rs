@@ -6,7 +6,7 @@
 mod conditions;
 mod flow;
 mod guarantees;
-mod progress;
+pub(crate) mod progress;
 mod stop;
 
 use std::collections::BTreeMap;
@@ -24,18 +24,26 @@ use crate::registry::{pick, IndexKey, Registry};
 use crate::Service;
 use conditions::Bound;
 use flow::{Bindings, FlowStep, StepIntent, Steps, Which};
-use progress::{Expiry, PlannedStep, Progress, VERSION};
+use progress::{Expiry, PlannedStep, Progress, Signer, TextStep, UnsignedText, VERSION};
 
 /// How long a caller waits before it asks again, when nothing tells it sooner.
 const CHECK_AFTER: Duration = Duration::from_secs(2);
 
 /// With `tamper`, the first step's transaction differs from its plan, as `flows::prepare` says.
 pub async fn start(service: &Service, text: &str, tamper: bool) -> Result<Value, ServiceError> {
-    let request: Value = serde_json::from_str(text)?;
+    let mut request: Value = serde_json::from_str(text)?;
+    let signer = take_signer(&mut request)?;
     crate::flows::check_request(service, &request).await?;
 
-    let unpinned =
-        Progress { v: VERSION, request, pins: Vec::new(), steps: BTreeMap::new(), stopping: false, stopped: None };
+    let unpinned = Progress {
+        v: VERSION,
+        request,
+        pins: Vec::new(),
+        steps: BTreeMap::new(),
+        stopping: false,
+        stopped: None,
+        signer,
+    };
     let pinned = pins(service, &unpinned).await?;
     let warnings = deprecation_warnings(service, &pinned).await?;
     let pins = pinned.into_iter().map(|pin| pin.id).collect();
@@ -53,8 +61,20 @@ pub async fn start(service: &Service, text: &str, tamper: bool) -> Result<Value,
     Ok(answered)
 }
 
+/// The request's `signer`, which the plan itself does not hold: `{ "bunker": <owner> }` when a
+/// bunker's owner signs each step's text (`programs/bunker`).
+fn take_signer(request: &mut Value) -> Result<Option<Signer>, ServiceError> {
+    let Some(signer) = request.as_object_mut().and_then(|fields| fields.shift_remove("signer")) else {
+        return Ok(None);
+    };
+
+    serde_json::from_value(signer)
+        .map(Some)
+        .map_err(|_| ServiceError::invalid_request("`signer` is `{ \"bunker\": <the owner's address> }`"))
+}
+
 /// A body of `{ progress, signatures?, built? }`. `signatures` holds one entry for each step of the
-/// last `sign`, in order. `built` is the spend that the caller's wallet built for the last `build`.
+/// last `sign`, in order: a transaction's signature, or the signature of a bunker's text. `built` is the spend that the caller's wallet built for the last `build`.
 pub async fn resume(service: &Service, body: &Value, tamper: bool) -> Result<Value, ServiceError> {
     let progress = Progress::read(body.get("progress"))?;
     let signatures = strings(body.get("signatures"), "signatures")?;
@@ -115,7 +135,11 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
     let names: Vec<String> = steps.names().into_iter().map(str::to_owned).collect();
     let recording: Vec<String> =
         names.iter().cloned().chain(names.iter().map(|name| stop::recovery_name(name))).collect();
-    record_signatures(&mut progress, &recording, call.signatures);
+    let (text_signature, signatures) = match progress.awaits_text() {
+        true => (call.signatures.into_iter().next(), Vec::new()),
+        false => (None, call.signatures),
+    };
+    record_signatures(&mut progress, &recording, signatures);
 
     let outcomes = Outcomes::read(service, &progress).await?;
     let current = match position(service, &steps, &progress, &outcomes).await? {
@@ -135,6 +159,20 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
     let Some(name) = names.get(current) else {
         return answer(&progress, &list(&progress), done(&steps, &progress));
     };
+
+    if let Some(unsigned) = progress.unsigned_text(name) {
+        match text_signature {
+            Some(signature) => {
+                let step = signed_text(service, &mut progress, unsigned, &signature).await?;
+
+                return answer(&progress, &list(&progress), sign(step));
+            }
+            None if now_seconds() <= unsigned.text.expires_at => {
+                return answer(&progress, &list(&progress), sign(unsigned.text.step));
+            }
+            None => unsigned.steps.iter().for_each(|step| progress.step(step).text = None),
+        }
+    }
 
     match in_flight(service, &progress, name, &outcomes).await? {
         Flight::Pending(step) => return answer(&progress, &list(&progress), sign(step)),
@@ -490,9 +528,18 @@ async fn plan_intent(
         Some(Built { answer, nullifier_accounts }) => (Some(answer), nullifier_accounts),
         None => (None, Vec::new()),
     };
-    let prepared = match prepare_step(service, &text, flow, tamper, built).await? {
+    let signer = progress.signer.clone();
+    let prepared = match prepare_step(service, &text, flow, tamper, built, signer.as_ref()).await? {
         Prepared::Step(prepared) => prepared,
         Prepared::Build(spend) => return Ok(build(name, &spend)),
+        Prepared::Text(text) => {
+            let step = text_step(text.step, names);
+            let text = TextStep { step: step.clone(), ..text };
+            progress.step(name).plan.nullifier_accounts = nullifier_accounts;
+            names.iter().for_each(|packed| progress.step(packed).text = Some(text.clone()));
+
+            return Ok(sign(step));
+        }
     };
     let step = sign_step(prepared.json, names);
     let planned = PlannedStep {
@@ -505,6 +552,51 @@ async fn plan_intent(
     names.iter().for_each(|packed| progress.step(packed).planned = Some(planned.clone()));
 
     Ok(sign(step))
+}
+
+/// The transaction that runs a bunker's text, once its owner signed it. The fee payer of the
+/// request signs and sends it, as any step's.
+async fn signed_text(
+    service: &Service,
+    progress: &mut Progress,
+    unsigned: UnsignedText,
+    signature: &str,
+) -> Result<Value, ServiceError> {
+    let fee_payer = progress.request.pointer("/payers/fee").and_then(Value::as_str).unwrap_or_default().to_owned();
+    let owner = progress.signer.as_ref().map(|signer| signer.bunker.clone()).unwrap_or_default();
+    let signed = crate::bunker::signed_step(service, &unsigned.text, &owner, signature, &fee_payer).await?;
+    let step = sign_step(signed.json, &unsigned.steps);
+    let planned = PlannedStep {
+        step: step.clone(),
+        expires: Some(Expiry { block_height: signed.last_valid_block_height }),
+        signatures: Vec::new(),
+    };
+
+    unsigned.steps.iter().for_each(|name| {
+        let record = progress.step(name);
+        record.text = None;
+        record.planned = Some(planned.clone());
+    });
+
+    Ok(step)
+}
+
+/// A bunker's text as a step of a `sign`: the wallet signs the text, not a transaction, and the
+/// caller sends its signature back in `continue`.
+fn text_step(text: Value, names: &[String]) -> Value {
+    let name = names.first().cloned().unwrap_or_default();
+    let packed = (names.len() > 1).then(|| ("steps".to_owned(), json!(names)));
+    let named = [("name".to_owned(), Value::from(name)), ("signs".to_owned(), Value::from("text"))];
+    let fields = match text {
+        Value::Object(fields) => fields,
+        _ => serde_json::Map::new(),
+    };
+
+    Value::Object(named.into_iter().chain(packed).chain(fields).collect())
+}
+
+fn now_seconds() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
 }
 
 /// Asks the caller to have its wallet build `spend`, and to call `continue` with what it built.
@@ -579,7 +671,10 @@ fn answer(progress: &Progress, list: &StepList<'_>, mut next: Value) -> Result<V
         .max();
 
     if let Some(sign) = next.as_object_mut().filter(|next| next.get("kind").and_then(Value::as_str) == Some("sign")) {
-        sign.insert("then".to_owned(), Value::from(list.then()));
+        let first_step = sign.get("steps").and_then(Value::as_array).and_then(|steps| steps.first());
+        let signs_text = first_step.and_then(|step| step.get("signs")).and_then(Value::as_str) == Some("text");
+        let then = if signs_text { "continue" } else { list.then() };
+        sign.insert("then".to_owned(), Value::from(then));
     }
 
     Ok(json!({
@@ -796,6 +891,37 @@ mod tests {
         assert_eq!(stopped.then(), "done");
     }
 
+    /// A bunker's text is never the last call: the caller sends its signature back for the
+    /// transaction, even when that transaction ends the request.
+    #[test]
+    fn a_bunker_text_asks_the_caller_to_continue() {
+        let names = ["1".to_owned()];
+        let progress = Progress {
+            v: VERSION,
+            request: json!({}),
+            pins: Vec::new(),
+            steps: BTreeMap::new(),
+            stopping: false,
+            stopped: None,
+            signer: Some(Signer { bunker: "owner".to_owned() }),
+        };
+        let list = StepList::new(&progress, &names, 0);
+        let answered = answer(&progress, &list, sign(text_step(json!({ "text": "transfer" }), &names))).unwrap();
+
+        assert_eq!(answered.pointer("/next/then"), Some(&json!("continue")));
+        assert_eq!(answered.pointer("/next/steps/0/signs"), Some(&json!("text")));
+        assert_eq!(list.then(), "done");
+    }
+
+    #[test]
+    fn the_request_names_a_bunker_as_its_signer() {
+        let mut request = json!({ "kind": "plan", "signer": { "bunker": "owner" } });
+
+        assert_eq!(take_signer(&mut request).unwrap(), Some(Signer { bunker: "owner".to_owned() }));
+        assert_eq!(request, json!({ "kind": "plan" }));
+        assert!(take_signer(&mut json!({ "signer": { "multisig": "x" } })).is_err());
+    }
+
     /// One transaction packs both steps, so both are current, and the request ends when it lands.
     #[test]
     fn a_transaction_that_packs_the_last_step_ends_the_request() {
@@ -808,6 +934,7 @@ mod tests {
             steps: BTreeMap::new(),
             stopping: false,
             stopped: None,
+            signer: None,
         };
         names.iter().for_each(|name| progress.step(name).planned = Some(planned.clone()));
         let packed = StepList::new(&progress, &names, 0);
