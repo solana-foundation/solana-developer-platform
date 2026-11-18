@@ -24,6 +24,7 @@ pinocchio.workspace = true
 sdp-intents-builder = { path = "../../crates/builder" }
 sdp-intents-engine = { path = "../../crates/engine" }
 sdp-intents-lighthouse = { path = "../../crates/lighthouse" }
+sdp-intents-render = { path = "../../crates/render" }
 sdp-intents-spec.workspace = true
 solana-sha256-hasher.workspace = true
 

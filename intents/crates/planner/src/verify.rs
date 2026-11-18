@@ -22,19 +22,18 @@ fn funds_only(instruction: &Instruction) -> bool {
     instruction.program == ASSOCIATED_TOKEN_PROGRAM && matches!(instruction.data.as_slice(), [] | [0] | [1])
 }
 
-/// The rent of the accounts that the snapshots show as new: the rent-exempt minimum of each one's
-/// data, or its lamports when they are fewer. Lamports above that minimum are a transfer, not rent.
-fn created_rent(snapshots: &[Snapshot]) -> u64 {
-    snapshots
-        .iter()
-        .filter(|snapshot| snapshot.before.lamports == 0 && snapshot.after.lamports > 0)
-        .map(|snapshot| {
-            let len = u64::try_from(snapshot.after.data.len()).unwrap_or(u64::MAX);
-            let minimum = len.saturating_add(ACCOUNT_STORAGE_OVERHEAD).saturating_mul(RENT_LAMPORTS_PER_BYTE);
+/// The rent of the accounts that the snapshots show as new, and of the growth of accounts whose data
+/// grew, such as a multisig that adds a member. Each is the rise in the rent-exempt minimum, or the
+/// lamports that the account gained when they are fewer. Lamports above that minimum are a transfer,
+/// not rent.
+fn funded_rent(snapshots: &[Snapshot]) -> u64 {
+    snapshots.iter().map(Snapshot::funded_rent).fold(0u64, u64::saturating_add)
+}
 
-            snapshot.after.lamports.min(minimum)
-        })
-        .fold(0u64, u64::saturating_add)
+fn rent_exempt_minimum(len: usize) -> u64 {
+    let len = u64::try_from(len).unwrap_or(u64::MAX);
+
+    len.saturating_add(ACCOUNT_STORAGE_OVERHEAD).saturating_mul(RENT_LAMPORTS_PER_BYTE)
 }
 
 /// An account of the transaction before and after it. An account that does not exist has no
@@ -44,6 +43,22 @@ pub(crate) struct Snapshot {
     pub(crate) address: Address,
     pub(crate) before: Account,
     pub(crate) after: Account,
+}
+
+impl Snapshot {
+    /// The rent that the account's creation or growth took.
+    fn funded_rent(&self) -> u64 {
+        let gained = self.after.lamports.saturating_sub(self.before.lamports);
+        let minimum = match self.before.lamports {
+            0 => rent_exempt_minimum(self.after.data.len()),
+            _ if self.after.data.len() > self.before.data.len() => {
+                rent_exempt_minimum(self.after.data.len()).saturating_sub(rent_exempt_minimum(self.before.data.len()))
+            }
+            _ => 0,
+        };
+
+        gained.min(minimum)
+    }
 }
 
 /// The fields of a token account that the checks read, at the offsets of SPL Token. Token-2022
@@ -169,7 +184,7 @@ impl<'v, 'a> Verification<'v, 'a> {
         let names_payer =
             |instruction: &Instruction| instruction.accounts.iter().any(|meta| guarded_payers.contains(&meta.address));
         let creates = |instruction: &Instruction| {
-            funds_only(instruction) || instruction.accounts.iter().any(|meta| self.created(&meta.address))
+            funds_only(instruction) || instruction.accounts.iter().any(|meta| self.funded(&meta.address))
         };
 
         if self.instructions.iter().any(|instruction| names_payer(instruction) && !creates(instruction)) {
@@ -397,13 +412,13 @@ impl<'v, 'a> Verification<'v, 'a> {
     fn payer_allowance(&self, address: &Address) -> u64 {
         let payers = self.values.recipe.payers();
         let fee = if address == payers.fee { self.fee } else { 0 };
-        let rent = if address == payers.rent { self.created_rent() } else { 0 };
+        let rent = if address == payers.rent { self.funded_rent() } else { 0 };
 
         fee.saturating_add(rent)
     }
 
-    fn created_rent(&self) -> u64 {
-        created_rent(self.snapshots)
+    fn funded_rent(&self) -> u64 {
+        funded_rent(self.snapshots)
     }
 
     /// What the rent payer can spend on rent onchain: the new accounts' rent, but no more than the
@@ -414,11 +429,12 @@ impl<'v, 'a> Verification<'v, 'a> {
         let fee = if rent_payer == self.values.recipe.payers().fee { self.fee } else { 0 };
         let rent_payer_spend = self.lamport_loss(rent_payer).saturating_sub(fee);
 
-        self.created_rent().min(rent_payer_spend)
+        self.funded_rent().min(rent_payer_spend)
     }
 
-    fn created(&self, address: &Address) -> bool {
-        self.snapshot(address).is_some_and(|snapshot| snapshot.before.lamports == 0 && snapshot.after.lamports > 0)
+    /// The account is new, or its data grew, so a payer funded its rent.
+    fn funded(&self, address: &Address) -> bool {
+        self.snapshot(address).is_some_and(|snapshot| snapshot.funded_rent() > 0)
     }
 
     fn lamport_loss(&self, address: &Address) -> u64 {

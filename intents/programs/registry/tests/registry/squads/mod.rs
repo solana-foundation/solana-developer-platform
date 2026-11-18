@@ -5,6 +5,7 @@
 //! message.
 
 mod approve;
+mod config;
 mod execute;
 mod held;
 mod lookup;
@@ -23,6 +24,7 @@ use crate::fixture::{DocumentTarget, Organization};
 use crate::intents::{catalog, report, spec_address};
 use crate::svm::{failure, funded, svm, Failure, SOL};
 
+const DEFINITIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../definitions/solana.org");
 const TEST_BUILDER_TRANSFER: &str = include_str!("../../../../test-builder/fixtures/test-builder-transfer.json");
 const SQUADS_BUILDER: &[u8] = include_bytes!("../../../../target/deploy/squads_builder.so");
 const BUNKER: &[u8] = include_bytes!("../../../../target/deploy/bunker.so");
@@ -104,8 +106,28 @@ fn publish(svm: &mut LiteSVM) -> Result<Organization, Failure> {
         ("multisig.execute", definitions::MULTISIG_EXECUTE, &[definitions::SQUADS_V4_EXECUTE]),
         ("multisig.propose", definitions::MULTISIG_PROPOSE, &[definitions::SQUADS_V4_PROPOSE]),
     ];
+    let config: Vec<(String, String, String)> = CONFIG_PAIRS
+        .iter()
+        .map(|(interface, implementation)| {
+            let read = |path: String| std::fs::read_to_string(path).map_err(|error| failure(error.to_string()));
 
-    for (interface_name, interface, implementations) in interfaces {
+            Ok((
+                (*interface).to_owned(),
+                read(format!("{DEFINITIONS}/interfaces/{interface}/1.0.0.json"))?,
+                read(format!("{DEFINITIONS}/implementations/{implementation}/1.0.0.json"))?,
+            ))
+        })
+        .collect::<Result<_, Failure>>()?;
+    let config_interfaces: Vec<(&str, &str, Vec<&str>)> = config
+        .iter()
+        .map(|(name, interface, implementation)| (name.as_str(), interface.as_str(), vec![implementation.as_str()]))
+        .collect();
+    let all = interfaces
+        .iter()
+        .map(|(name, interface, implementations)| (*name, *interface, implementations.to_vec()))
+        .chain(config_interfaces);
+
+    for (interface_name, interface, implementations) in all {
         let mut catalog = catalog(&organization);
         let interface_document = catalog.compile_interface(interface).map_err(report)?.bytes.clone();
         let interface_index = organization.create_interface(svm, interface_name)?;
@@ -125,6 +147,16 @@ fn publish(svm: &mut LiteSVM) -> Result<Organization, Failure> {
 
     Ok(organization)
 }
+
+/// The config change interfaces and their Squads implementations.
+const CONFIG_PAIRS: [(&str, &str); 6] = [
+    ("multisig.approveConfig", "squads-v4-approve-config"),
+    ("multisig.executeConfig", "squads-v4-execute-config"),
+    ("multisig.proposeAddMember", "squads-v4-propose-add-member"),
+    ("multisig.proposeRemoveMember", "squads-v4-propose-remove-member"),
+    ("multisig.proposeThreshold", "squads-v4-propose-threshold"),
+    ("multisig.proposeTimeLock", "squads-v4-propose-time-lock"),
+];
 
 /// How the vault's transfer is built: by the static `system-transfer`, or by the test builder,
 /// whose first round asks for an extra account.

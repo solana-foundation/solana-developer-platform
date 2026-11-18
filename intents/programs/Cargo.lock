@@ -5056,6 +5056,7 @@ dependencies = [
  "sdp-intents-builder",
  "sdp-intents-engine",
  "sdp-intents-lighthouse",
+ "sdp-intents-render",
  "sdp-intents-spec",
  "solana-sha256-hasher 3.1.0",
 ]

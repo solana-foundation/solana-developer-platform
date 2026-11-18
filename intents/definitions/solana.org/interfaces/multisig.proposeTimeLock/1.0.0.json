@@ -1,0 +1,35 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/multisig.proposeTimeLock",
+  "version": "1.0.0",
+  "inputs": [
+    {
+      "name": "member",
+      "type": "address",
+      "signer": true
+    },
+    {
+      "name": "multisig",
+      "type": "address"
+    },
+    {
+      "name": "transactionIndex",
+      "type": "u64"
+    },
+    {
+      "name": "seconds",
+      "type": "u32"
+    }
+  ],
+  "outputs": [],
+  "display": "Propose a time lock of {inputs.seconds} seconds for {inputs.multisig}",
+  "postConditions": [
+    {
+      "noOtherOutflows": {
+        "from": "{inputs.member}"
+      },
+      "message": "nothing leaves {inputs.member}"
+    }
+  ]
+}

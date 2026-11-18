@@ -718,6 +718,13 @@ where the message names the output. A member, or a bunker's owner, reads what th
 approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from <Squads vault> to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time>
 ```
 
+A config transaction changes the multisig itself. `multisig.proposeAddMember`,
+`proposeRemoveMember`, `proposeThreshold`, and `proposeTimeLock` are static recipes, and
+`multisig.approveConfig` and `executeConfig` output the change in words, which the builder reads
+from the stored transaction. The builder refuses a spending limit, whose execution needs the
+limit's accounts. A rent payer may fund an account's growth as well as a new account, such as the
+multisig's when it adds a member.
+
 `multisig.propose`, `multisig.approve`, and `multisig.execute` name no multisig. Squads v4
 implements each with `squads-builder`. Another multisig version is another builder and other
 implementations, and the bunker and the registry do not change, so one bunker vault can be a member
@@ -1873,8 +1880,8 @@ without `progress`. The service runs the loop. The Rust client does not run it y
 Not built:
 
 1. The multisig wallet and the static flows of 4.7, and a ceremony for the bunker's circuits (4.17).
-   Of multisig members: config transactions, batches, nested intents in the service and the
-   playground, and a surfnet e2e.
+   Of multisig members: spending limits, batches, nested intents in the service and the playground,
+   and a surfnet e2e.
 2. A real Plume implementation, which needs a wallet that Plume approves, and WisdomTree implementations.
 3. Parity fixtures from SDP's builders, golden fixtures, and a compatibility corpus in CI.
 4. A LiteSVM feature set that matches the cluster.
