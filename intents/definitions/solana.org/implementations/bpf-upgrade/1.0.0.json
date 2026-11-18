@@ -1,0 +1,91 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/bpf-upgrade",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/program.upgrade@^1",
+  "applies": [
+    {
+      "account": "{inputs.program}",
+      "owner": "BPFLoaderUpgradeab1e11111111111111111111111"
+    }
+  ],
+  "message": "upgrade program {inputs.program} to the executable whose SHA-256 is {outputs.executableHash}, from buffer {inputs.buffer}; the verify record of {inputs.authority} names {outputs.repository} at commit {outputs.commit}",
+  "recipe": {
+    "kind": "program",
+    "program": "Ecgr4K3WxTw2DCXZ592LjkHTS9vuU2vVqW4QNEoeMSwq",
+    "accounts": [
+      {
+        "name": "authority",
+        "address": "{inputs.authority}"
+      },
+      {
+        "name": "program",
+        "address": "{inputs.program}"
+      },
+      {
+        "name": "buffer",
+        "address": "{inputs.buffer}"
+      },
+      {
+        "name": "spill",
+        "address": "{inputs.spill}"
+      },
+      {
+        "name": "programData",
+        "address": {
+          "pda": {
+            "program": "BPFLoaderUpgradeab1e11111111111111111111111",
+            "seeds": [
+              {
+                "value": "{inputs.program}",
+                "encoding": "address"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "verifyRecord",
+        "address": {
+          "pda": {
+            "program": "verifycLy8mB96wd9wqq3WDXQwM4oU6r42Th37Db9fC",
+            "seeds": [
+              {
+                "value": "otter_verify",
+                "encoding": "utf8"
+              },
+              {
+                "value": "{inputs.authority}",
+                "encoding": "address"
+              },
+              {
+                "value": "{inputs.program}",
+                "encoding": "address"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "data": [
+      {
+        "value": "d0a304c328ed4fbe",
+        "encoding": "hex"
+      },
+      {
+        "value": "{builder.bumps}",
+        "encoding": "borsh"
+      }
+    ]
+  },
+  "postConditions": [
+    {
+      "invokesOnly": [
+        "BPFLoaderUpgradeab1e11111111111111111111111"
+      ],
+      "message": "only the upgradeable loader runs"
+    }
+  ]
+}

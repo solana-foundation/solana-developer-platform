@@ -2559,6 +2559,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "program-builder"
+version = "0.1.0"
+dependencies = [
+ "anchor-lang",
+ "anchor-v2-testing",
+ "bytemuck",
+ "pinocchio",
+ "sdp-intents-builder",
+ "sdp-intents-render",
+ "sdp-intents-spec",
+ "solana-sha256-hasher 3.1.0",
+]
+
+[[package]]
 name = "qstring"
 version = "0.7.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2777,6 +2791,7 @@ dependencies = [
  "bunker",
  "bytemuck",
  "pinocchio",
+ "program-builder",
  "sdp-intents-check-call",
  "sdp-intents-compiler",
  "sdp-intents-engine",
@@ -2789,6 +2804,7 @@ dependencies = [
  "sdp-intents-squads",
  "solana-account",
  "solana-instruction 4.0.0",
+ "solana-sha256-hasher 3.1.0",
  "squads-builder",
  "test-builder",
 ]

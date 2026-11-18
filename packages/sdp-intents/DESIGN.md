@@ -743,6 +743,17 @@ of any version.
    stated intent to it each, and wait for a design of approvals across their transactions.
 4. An approval with its witness is about 1,560 bytes, so it needs a v1 transaction.
 
+**Program administration.** `program.upgrade` swaps a program's executable for a buffer's
+(`bpf-upgrade`, the upgradeable loader's `Upgrade`), and `program.setIdl` sets a program's IDL in
+the program metadata program from a buffer (`program-metadata-idl`, `SetData` on the canonical
+account of the seed `idl`). Both builders read the buffer, so the message names what lands: the
+SHA-256 of the executable with its trailing zeros trimmed, as `solana-verify get-program-hash`
+computes it, or the SHA-256 of the IDL's stored bytes with their format. The upgrade's message also
+names the repository and the commit of the authority's verify record (`otter_verify`). The record
+is the authority's claim, and a verified build service rebuilds the commit and compares its hash
+with the one in the message. Hashing a large executable costs about one compute unit for every two
+bytes.
+
 ### 4.8 Versions and compatibility
 
 Interfaces and implementations use semver, and a version is published once. An intent can name a
@@ -1872,6 +1883,7 @@ Production is a separate project with its own design document.
 | SDP's ring program with share notes and a float, `check_intent`, `check_intent_after`, and projected state | Private Kamino and Jupiter Lend positions as share notes enter and exit on a mainnet fork, with no protocol code in the program (4.17). |
 | The bunker, `check_intent_message`, and the playground's bunker mode | A USDC and a SOL transfer land from a text signature. Other text, a replay, and another key fail (`e2e/bunker.mjs`). |
 | Squads v4 propose with a stated intent of a static or a program recipe, and approve and execute with a witness, for a keypair member and a bunker | In LiteSVM with the mainnet Squads v4 program, each one lands, and an approval of a proposal plans with the same witness. A witness, a stated intent, or a stored transaction that differs fails, and so does a bunker text that names another transfer (`programs/registry/tests/registry/squads`). |
+| Program upgrades and IDLs as intents | In LiteSVM, an upgrade lands with the buffer's executable hash and the verify record in its message, and an IDL lands in the mainnet program metadata program with its hash (`programs/registry/tests/registry/upgrade.rs`). |
 | A bunker's private spends: registration, shield, transfer to another owner, and `execute_private`, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays part to another owner, and enters Kamino with the rest. A proof of other text fails, and so does a text that names another amount (`tests/bunker.rs`, `e2e/bunker-private.mjs`). |
 
 The prototype also serves `POST /v1/prepare`, which returns the plan of a request of one step,

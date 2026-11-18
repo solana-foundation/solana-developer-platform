@@ -38,5 +38,10 @@
     "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
     "file": "../crates/program-testing/fixtures/squads_v4.so",
     "sha256": "ae9587376b1d5febf83f558b87ed876cdd4bdcc9ad877f257992287fb09d0b11"
+  },
+  {
+    "program": "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S",
+    "file": "../crates/program-testing/fixtures/program_metadata.so",
+    "sha256": "30113924c78ebf7f64b4430cf16f3c0c5d80567dc5e45f4e73ca051727ca3f74"
   }
 ]

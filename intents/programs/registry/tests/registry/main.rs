@@ -11,6 +11,7 @@ mod registry_client;
 mod squads;
 mod svm;
 mod token;
+mod upgrade;
 mod verifier;
 mod verify_program;
 mod verify_remote;
