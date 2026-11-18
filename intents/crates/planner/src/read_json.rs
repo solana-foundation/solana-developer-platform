@@ -7,6 +7,7 @@ use sdp_intents_render::{Reader, Value as Read};
 use sdp_intents_spec::{BaseType, Interface, ValueType};
 
 use crate::json::{base58, hex};
+use crate::read::ReadAmount;
 use crate::PlanError;
 
 const LENGTH_PREFIX: usize = 4;
@@ -36,6 +37,35 @@ pub fn outputs_json(interface: &Interface<'_>, outputs: &[u8]) -> Result<Map<Str
             Ok((name, value_json(&reader.read(output.value_type()?, false)?)))
         })
         .collect()
+}
+
+/// `outputs_json`, with each amount as Solana RPC gives a token amount: the base units, the mint's
+/// decimals, and the decimal text.
+pub fn outputs_with_amounts_json(
+    interface: &Interface<'_>,
+    outputs: &[u8],
+    amounts: &[ReadAmount],
+) -> Result<Map<String, Value>, PlanError> {
+    let mut json = outputs_json(interface, outputs)?;
+    let output_names = interface.outputs()?;
+
+    for amount in amounts {
+        let output = output_names.get(usize::from(amount.output)).ok_or(PlanError::ReadOutput(amount.output))?;
+        let name = String::from_utf8_lossy(interface.text(output.name)?).into_owned();
+
+        if let Some(Value::String(base_units)) = json.get(&name).cloned() {
+            let decimal = sdp_intents_render::with_decimals(base_units.clone(), Some(amount.decimals));
+            let rpc_form = serde_json::json!({
+                "amount": base_units,
+                "decimals": amount.decimals,
+                "uiAmountString": decimal,
+                "mint": base58(&amount.mint),
+            });
+            json.insert(name, rpc_form);
+        }
+    }
+
+    Ok(json)
 }
 
 fn value_json(value: &Read<'_>) -> Value {

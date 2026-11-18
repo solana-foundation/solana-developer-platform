@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 
-import { api, type ReadAnswer, type ReadBody } from "@/api";
+import { api, isReadAmount, type ReadAnswer, type ReadBody } from "@/api";
 import { Snippets } from "@/components/Code";
 import { Card, ErrorView, OutcomeHead, RunButton, timed } from "@/components/Console";
 import { JsonView } from "@/components/JsonView";
@@ -86,6 +86,17 @@ function ReadResult({ outcome }: { outcome: Outcome<ReadAnswer> }) {
 }
 
 function OutputValue({ value }: { value: unknown }) {
+  if (isReadAmount(value)) {
+    return (
+      <span>
+        <code>{value.uiAmountString}</code>{" "}
+        <span className="section-sub">
+          {value.amount} base units, {value.decimals} decimals of {value.mint}
+        </span>
+      </span>
+    );
+  }
+
   if (!Array.isArray(value)) return <code>{String(value)}</code>;
 
   return (

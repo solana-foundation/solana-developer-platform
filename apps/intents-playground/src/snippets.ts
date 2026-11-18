@@ -30,7 +30,7 @@ export function readSnippets(body: object): Record<string, string> {
 
   return {
     curl: `curl -s ${SERVICE}/v1/read \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`,
-    TypeScript: `const read = await fetch("${SERVICE}/v1/read", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify(${json.replace(/\n/g, "\n  ")}),\n}).then((response) => response.json());\n// read.outputs holds each output in base units.`,
+    TypeScript: `const read = await fetch("${SERVICE}/v1/read", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify(${json.replace(/\n/g, "\n  ")}),\n}).then((response) => response.json());\n// read.outputs holds each output in base units, and an amount as { amount, decimals, uiAmountString, mint }.`,
   };
 }
 

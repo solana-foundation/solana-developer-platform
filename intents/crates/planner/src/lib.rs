@@ -73,8 +73,8 @@ pub use instruction::{AccountMeta, Instruction};
 pub use plan::{Digests, Plan, PlannedIntent};
 pub use planner::{PlanRequest, Planner, Step};
 pub use programs::{ASSOCIATED_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM};
-pub use read::{Funder, ReadRequest, ReadResult, ReadStep, Reader};
-pub use read_json::outputs_json;
+pub use read::{Funder, ReadAmount, ReadRequest, ReadResult, ReadStep, Reader};
+pub use read_json::{outputs_json, outputs_with_amounts_json};
 pub use registry::REGISTRY_PROGRAM;
 pub use remote::{
     FrozenTransaction, InputValue, ProviderSignature, RemoteAnswer, RemoteCall, RemoteInput, RemoteOutput,

@@ -78,6 +78,16 @@ pub struct ReadResult {
     pub message: String,
     /// The interface's display, rendered with the outputs.
     pub display: String,
+    /// The mint and its decimals of each output with an `amount` display.
+    pub amounts: Vec<ReadAmount>,
+}
+
+/// An output that is an amount of a mint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ReadAmount {
+    pub output: u8,
+    pub mint: Address,
+    pub decimals: u8,
 }
 
 pub struct Reader<'a> {
@@ -263,8 +273,17 @@ impl<'a> Reader<'a> {
 
         let message = values.render(self.recipe.implementation().message()?, Column::Message)?;
         let display = values.render(self.recipe.interface().display()?, Column::Display)?;
+        let amounts = (0u8..)
+            .take(self.recipe.interface().outputs()?.len())
+            .filter_map(|output| values.output_amount_mint(output).transpose().map(|mint| (output, mint)))
+            .map(|(output, mint)| {
+                let mint = mint?;
 
-        Ok(ReadStep::Done(Box::new(ReadResult { outputs, message, display })))
+                Ok(ReadAmount { output, mint, decimals: values.decimals(&mint)? })
+            })
+            .collect::<Result<Vec<_>, PlanError>>()?;
+
+        Ok(ReadStep::Done(Box::new(ReadResult { outputs, message, display, amounts })))
     }
 }
 

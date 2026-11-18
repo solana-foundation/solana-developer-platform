@@ -1667,6 +1667,11 @@ A program read's simulation needs a fee payer for the scratch account (4.2). The
 simulator funds a fresh address. A service that simulates over RPC needs a funded `funder` in the
 request.
 
+`POST /v1/read` returns each output in base units. An output with an `amount` display returns as
+Solana RPC returns a token amount: `{ "amount": "1500000", "decimals": 6, "uiAmountString": "1.5",
+"mint": "EPjF…" }`. The decimals come from the mint that the display names, which the read fetches
+to render its message.
+
 **Trust.** A read proves nothing onchain, and the reader checks only that each output is a value of
 its type. An endpoint's list is advisory. A write bounds what it moves with its own postconditions,
 so a wrong read can make a plan fail, and cannot make it move more. `prepare`, `verify_intent`, and

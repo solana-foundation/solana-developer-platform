@@ -166,6 +166,16 @@ impl<'r, C: Chain> Values<'r, '_, C> {
             .collect()
     }
 
+    /// The mint of output `output` when it has an `amount` display.
+    pub fn output_amount_mint(&self, output: u8) -> Result<Option<Address>, RenderError> {
+        let mint = self.recipe.interface().output_amount_mint(output)?;
+
+        match mint.source {
+            ValueSource::None => Ok(None),
+            _ => self.address(mint, Table::Interface).map(Some),
+        }
+    }
+
     /// The mints of the amounts that an input names. A mint that an output names is not known
     /// before the recipe runs.
     pub fn input_mints(&self) -> Result<Vec<Address>, RenderError> {

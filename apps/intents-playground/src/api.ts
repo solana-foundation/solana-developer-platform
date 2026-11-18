@@ -272,8 +272,18 @@ export interface ReadBody {
   allowUnapproved?: boolean;
 }
 
-/// What a read returned. `outputs` holds each output in base units, and `message` and `display`
-/// render them. The outputs prove nothing onchain.
+/// An output with an `amount` display, as Solana RPC gives a token amount.
+export interface ReadAmount {
+  /// The base units.
+  amount: string;
+  decimals: number;
+  /// The amount with its decimals, such as `1.5`.
+  uiAmountString: string;
+  mint: string;
+}
+
+/// What a read returned. `outputs` holds each output in base units, and an amount also with its
+/// mint's decimals. `message` and `display` render them. The outputs prove nothing onchain.
 export interface ReadAnswer {
   interface: string;
   implementation: string;
@@ -535,4 +545,10 @@ export function recipeOf(definition: ImplementationDefinition): Recipe {
   return definition.recipe.kind === "remote"
     ? REMOTE_RECIPES[definition.recipe.returns ?? "instructions"]
     : definition.recipe.kind;
+}
+
+export function isReadAmount(value: unknown): value is ReadAmount {
+  return (
+    typeof value === "object" && value !== null && "uiAmountString" in value && "amount" in value
+  );
 }

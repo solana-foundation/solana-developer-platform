@@ -9,8 +9,8 @@ use sdp_intents_spec::Address;
 
 use crate::test_support::{account, chain, more_accounts, organization_address, staged, BUILDER, SCRATCH};
 use crate::{
-    outputs_json, Account, AccountMap, Funder, PlanError, Planner, ReadRequest, ReadResult, ReadStep, Reader,
-    SimulationResult,
+    outputs_json, outputs_with_amounts_json, Account, AccountMap, Funder, PlanError, Planner, ReadRequest, ReadResult,
+    ReadStep, Reader, SimulationResult,
 };
 
 const OWNER: &str = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
@@ -148,6 +148,12 @@ fn a_static_read_takes_the_amount_from_the_token_account_in_one_fetch() {
         *json!({ "amount": "1500000" }).as_object().unwrap()
     );
     assert_eq!(result.message, format!("{OWNER} holds 1.5 of {USDC} in its associated token account"));
+    assert_eq!(
+        outputs_with_amounts_json(&interface, &result.outputs, &result.amounts).unwrap(),
+        *json!({ "amount": { "amount": "1500000", "decimals": 6, "uiAmountString": "1.5", "mint": USDC } })
+            .as_object()
+            .unwrap()
+    );
 }
 
 #[test]

@@ -8,7 +8,7 @@ use sdp_intents_chain::{CachedRpc, Freshness};
 use sdp_intents_client::{fresh_address, remote};
 use sdp_intents_compiler::{format_version, IdRange};
 use sdp_intents_planner::{
-    outputs_json, AccountMap, Funder, PlanError, ReadRequest, ReadResult, ReadStep, Reader, RemoteCall,
+    outputs_with_amounts_json, AccountMap, Funder, PlanError, ReadRequest, ReadResult, ReadStep, Reader, RemoteCall,
 };
 use sdp_intents_spec::{Address, Implementation, Interface};
 
@@ -62,7 +62,7 @@ pub async fn read(service: &Service, body: &Value) -> Result<Value, ServiceError
         "interface": id(&documents.interface.organization, interface_name, interface.id().version),
         "implementation": id(&documents.implementation.organization, implementation_name, implementation.id().version),
         "recipe": recipe_name(implementation.recipe().map_err(PlanError::from)?),
-        "outputs": Value::Object(outputs_json(&interface, &result.outputs)?),
+        "outputs": Value::Object(outputs_with_amounts_json(&interface, &result.outputs, &result.amounts)?),
         "rawOutputs": sdp_intents_planner::json::hex(&result.outputs),
         "message": result.message,
         "display": result.display,
