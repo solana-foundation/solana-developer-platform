@@ -83,8 +83,30 @@ fn verify_intent_refuses_a_proposal_of_another_intent() {
     assert_eq!(proposal_status(&setup, NEXT_INDEX), None);
 }
 
-/// A bunker's proposal of a transfer that the test builder builds runs four programs deep: the
-/// bunker, the registry, the Squads builder, and the test builder.
+/// The planner's build of the stated intent and the stored transaction both state 2 SOL. The registry
+/// calls the stated intent's builder, which builds 1 SOL.
+#[test]
+fn verify_intent_refuses_a_stated_build_that_its_builder_does_not_build() {
+    let (mut setup, proposer) = keypair_setup(INITIATE).unwrap();
+    let plan = propose_plan_of(&setup, &proposer.pubkey(), Transfer::Builder).unwrap();
+    let transfer_data = |lamports: u64| [&[2, 0, 0, 0][..], &lamports.to_le_bytes()].concat();
+
+    let mut lying = plan.clone();
+    let replaced: usize = lying
+        .transaction
+        .instructions
+        .iter_mut()
+        .map(|instruction| replace_all(&mut instruction.data, &transfer_data(SOL), &transfer_data(2 * SOL)))
+        .sum();
+    assert_eq!(replaced, 2);
+
+    let failed = send_plan(&mut setup.svm, &lying, &[&proposer]).unwrap_err();
+    assert!(failed.is(registry::RegistryError::WrongStatedBuild), "{failed}");
+    assert_eq!(proposal_status(&setup, NEXT_INDEX), None);
+}
+
+/// A bunker's proposal of a transfer that the test builder builds runs three programs deep: the
+/// bunker, the registry, and the Squads builder or the test builder.
 #[test]
 fn a_bunker_proposes_an_intent_that_a_builder_builds() {
     let owner = Keypair::new();

@@ -7,14 +7,15 @@ use anchor_lang::prelude::*;
 use anchor_lang::InstructionData;
 use sdp_intents_builder::Build;
 
+use super::build_approve_v1::BuildRegistryChangeV1;
 use super::build_approve_v1::{Approval, BuildApprovalV1Args};
-use super::{version_args, BuildRegistryChangeV1};
-use crate::document_id::DocumentId;
-use crate::refusal::{finish, Refusal, Stop};
-use crate::state::push_instruction;
-use crate::text::{approved_text, output_text};
+use crate::builder::accounts::push_instruction;
+use crate::builder::document_id::DocumentId;
+use crate::builder::refusal::{finish, Refusal, Stop};
+use crate::builder::text::{approved_text, output_text};
+use crate::builder::version_args;
 
-pub(crate) fn handler(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildApprovalV1Args<'_>) -> Result<()> {
+pub fn build_unapprove_v1(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildApprovalV1Args<'_>) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let header_size = <BuildRegistryChangeV1 as TryAccounts>::HEADER_SIZE;
     let mut build = Build::new(ctx.program_id, header_size, &remaining, args.bumps)?;
@@ -40,7 +41,7 @@ fn unapprove(
         }
 
         output_text(build, &approved_text(&implementation, false, |_, approved| approved))?;
-        let accounts = registry::accounts::UnapproveImplementation {
+        let accounts = crate::accounts::UnapproveImplementation {
             authority: *authority,
             organization: *approval.organization.address(),
             interface_index: *approval.interface.address(),
@@ -48,7 +49,7 @@ fn unapprove(
             recipient: *authority,
         };
 
-        return push_instruction(build, &accounts, &registry::instruction::UnapproveImplementation {}.data());
+        return push_instruction(build, &accounts, &crate::instruction::UnapproveImplementation {}.data());
     };
 
     let entry = implementation.live_entry(&version).map_err(|_| Refusal::VersionNotLive)?;
@@ -60,7 +61,7 @@ fn unapprove(
     let approved =
         approved_text(&implementation, true, |entry_version, approved| approved && *entry_version != version);
     output_text(build, &approved)?;
-    let data = registry::instruction::UnapproveVersion { args: version_args(&version) }.data();
+    let data = crate::instruction::UnapproveVersion { args: version_args(&version) }.data();
 
     push_instruction(build, &approval.version_accounts(authority), &data)
 }

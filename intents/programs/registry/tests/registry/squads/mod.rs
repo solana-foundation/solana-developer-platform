@@ -84,7 +84,7 @@ fn prepare_for_voter(
     };
 
     sdp_intents_program_testing::prepare_request(&setup.svm, &request, Vec::new())
-        .map_err(|error| failure(error.to_string()))
+        .map_err(|error| failure(format!("{error:?}")))
 }
 
 /// A multisig of a proposer and `voter`, with a threshold of 1, and its first vault transaction.
@@ -464,12 +464,12 @@ fn send_signed(
 }
 
 /// Replaces each occurrence of `from` with `to`, which has the same length, and counts them.
-fn replace_all(bytes: &mut [u8], from: &[u8; 8], to: &[u8; 8]) -> usize {
+fn replace_all(bytes: &mut [u8], from: &[u8], to: &[u8]) -> usize {
     let positions: Vec<usize> =
         bytes.windows(from.len()).enumerate().filter(|(_, window)| *window == from).map(|(at, _)| at).collect();
     positions.iter().for_each(|at| {
-        if let Some(window) = bytes.get_mut(*at..).and_then(<[u8]>::first_chunk_mut::<8>) {
-            *window = *to;
+        if let Some(window) = bytes.get_mut(*at..at.saturating_add(to.len())) {
+            window.copy_from_slice(to);
         }
     });
 

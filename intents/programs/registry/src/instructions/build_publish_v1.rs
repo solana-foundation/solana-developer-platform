@@ -12,24 +12,24 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::state::buffer::{self, BufferV1, MAX_DOCUMENT_LEN};
+use crate::state::stored_version;
+use crate::state::version::{self as version_account, InterfaceV1};
+use crate::state::wire::SemverV1;
+use crate::{CreateCircuitArgs, CreateImplementationArgs, CreateInterfaceArgs};
 use anchor_lang::prelude::*;
 use anchor_lang::{Discriminator, InstructionData};
 use pinocchio::account::AccountView;
-use registry::state::buffer::{self, BufferV1, MAX_DOCUMENT_LEN};
-use registry::state::stored_version;
-use registry::state::version::{self as version_account, InterfaceV1};
-use registry::state::wire::SemverV1;
-use registry::{CreateCircuitArgs, CreateImplementationArgs, CreateInterfaceArgs};
 use sdp_intents_builder::programs::SYSTEM;
 use sdp_intents_builder::{Build, RENT_PAYER};
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
 use sdp_intents_spec::{Circuit, Implementation, Interface};
 
-use crate::refusal::{finish, Refusal, Stop};
-use crate::state::{
+use crate::builder::accounts::{
     index_address, owned_data, push_instruction, require_authority, version_address, IndexAccount, Organization,
 };
-use crate::text::{id_text, kind_text, output_bytes, output_text, version_text};
+use crate::builder::refusal::{finish, Refusal, Stop};
+use crate::builder::text::{id_text, kind_text, output_bytes, output_text, version_text};
 
 #[derive(Accounts)]
 pub struct BuildPublishV1 {
@@ -42,7 +42,7 @@ pub struct BuildPublishV1Args<'a> {
     pub bumps: &'a [u8],
 }
 
-pub(crate) fn handler(ctx: &mut Context<BuildPublishV1>, args: BuildPublishV1Args<'_>) -> Result<()> {
+pub fn build_publish_v1(ctx: &mut Context<BuildPublishV1>, args: BuildPublishV1Args<'_>) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let mut build = Build::new(ctx.program_id, <BuildPublishV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
 
@@ -70,7 +70,7 @@ fn publish(build: &mut Build<'_>, accounts: &BuildPublishV1) -> core::result::Re
         target.push_create(build, &document, authority)?;
     }
 
-    let publication = registry::accounts::Publish {
+    let publication = crate::accounts::Publish {
         payer: RENT_PAYER,
         authority: *authority,
         organization: *target.organization.address(),
@@ -82,7 +82,7 @@ fn publish(build: &mut Build<'_>, accounts: &BuildPublishV1) -> core::result::Re
         system_program: SYSTEM,
     };
 
-    push_instruction(build, &publication, &registry::instruction::Publish { document_hash }.data())
+    push_instruction(build, &publication, &crate::instruction::Publish { document_hash }.data())
 }
 
 /// The document in a buffer, read in place.
@@ -267,7 +267,7 @@ impl<'a> Target<'a> {
 
         match (document.kind, &self.interface) {
             (DocumentKind::Interface, _) => {
-                let accounts = registry::accounts::CreateInterface {
+                let accounts = crate::accounts::CreateInterface {
                     payer: RENT_PAYER,
                     organization,
                     authority: *authority,
@@ -279,10 +279,10 @@ impl<'a> Target<'a> {
                     update_authority: organization_authority,
                     approve_authority: organization_authority,
                 };
-                push_instruction(build, &accounts, &registry::instruction::CreateInterface { args }.data())
+                push_instruction(build, &accounts, &crate::instruction::CreateInterface { args }.data())
             }
             (DocumentKind::Implementation, Some(interface)) => {
-                let accounts = registry::accounts::CreateImplementation {
+                let accounts = crate::accounts::CreateImplementation {
                     payer: RENT_PAYER,
                     organization,
                     authority: *authority,
@@ -291,10 +291,10 @@ impl<'a> Target<'a> {
                     system_program: SYSTEM,
                 };
                 let args = CreateImplementationArgs { name_hash, update_authority: organization_authority };
-                push_instruction(build, &accounts, &registry::instruction::CreateImplementation { args }.data())
+                push_instruction(build, &accounts, &crate::instruction::CreateImplementation { args }.data())
             }
             (DocumentKind::Circuit, _) => {
-                let accounts = registry::accounts::CreateCircuit {
+                let accounts = crate::accounts::CreateCircuit {
                     payer: RENT_PAYER,
                     organization,
                     authority: *authority,
@@ -302,7 +302,7 @@ impl<'a> Target<'a> {
                     system_program: SYSTEM,
                 };
                 let args = CreateCircuitArgs { name_hash, update_authority: organization_authority };
-                push_instruction(build, &accounts, &registry::instruction::CreateCircuit { args }.data())
+                push_instruction(build, &accounts, &crate::instruction::CreateCircuit { args }.data())
             }
             _ => Err(Refusal::BadDocument.into()),
         }

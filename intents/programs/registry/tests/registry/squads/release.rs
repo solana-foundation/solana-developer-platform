@@ -148,8 +148,8 @@ fn a_member_proposes_approves_and_executes_a_release() {
     assert!(intents.release.landed(&setup.svm));
 }
 
-/// The bunker's owner reads the flow and both hashes in the text that they sign. The proposal runs
-/// four programs deep, and the release's two builders run under the Squads builder.
+/// The bunker's owner reads the flow and both hashes in the text that they sign. Under the bunker,
+/// the registry calls the Squads builder and the release's two builders.
 #[test]
 fn a_bunker_proposes_a_release_that_its_owner_read() {
     let owner = Keypair::new();

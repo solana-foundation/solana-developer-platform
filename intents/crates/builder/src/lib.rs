@@ -59,6 +59,7 @@ mod meta;
 #[cfg(not(target_os = "solana"))]
 pub mod offchain;
 pub mod programs;
+pub mod stated;
 pub mod token;
 
 pub use build::Build;

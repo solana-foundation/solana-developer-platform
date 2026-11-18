@@ -7,13 +7,13 @@ use anchor_lang::InstructionData;
 use sdp_intents_builder::Build;
 use sdp_intents_spec::wire::DocumentKind;
 
-use super::BuildRegistryChangeV1;
-use crate::document_id::DocumentId;
-use crate::refusal::{finish, Refusal, Stop};
-use crate::state::{
+use super::build_approve_v1::BuildRegistryChangeV1;
+use crate::builder::accounts::{
     index_address, organization_address, push_instruction, require_authority, IndexAccount, Organization,
 };
-use crate::text::{output_text, policy_text};
+use crate::builder::document_id::DocumentId;
+use crate::builder::refusal::{finish, Refusal, Stop};
+use crate::builder::text::{output_text, policy_text};
 
 #[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
 pub struct BuildSetApprovalPolicyV1Args<'a> {
@@ -22,7 +22,10 @@ pub struct BuildSetApprovalPolicyV1Args<'a> {
     pub bumps: &'a [u8],
 }
 
-pub(crate) fn handler(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildSetApprovalPolicyV1Args<'_>) -> Result<()> {
+pub fn build_set_approval_policy_v1(
+    ctx: &mut Context<BuildRegistryChangeV1>,
+    args: BuildSetApprovalPolicyV1Args<'_>,
+) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let header_size = <BuildRegistryChangeV1 as TryAccounts>::HEADER_SIZE;
     let mut build = Build::new(ctx.program_id, header_size, &remaining, args.bumps)?;
@@ -48,12 +51,12 @@ fn set_policy(
 
     output_text(build, policy_text(args.approve_new_versions))?;
     output_text(build, policy_text(header.approve_new_versions.get()))?;
-    let accounts = registry::accounts::ApproveAuthorityChange {
+    let accounts = crate::accounts::ApproveAuthorityChange {
         authority: *authority,
         organization: *organization.address(),
         index: *index.address(),
     };
-    let data = registry::instruction::SetApprovalPolicy { approve_new_versions: args.approve_new_versions }.data();
+    let data = crate::instruction::SetApprovalPolicy { approve_new_versions: args.approve_new_versions }.data();
 
     push_instruction(build, &accounts, &data)
 }

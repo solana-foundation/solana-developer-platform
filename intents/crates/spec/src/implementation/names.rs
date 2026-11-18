@@ -48,7 +48,7 @@ impl NameV1 {
     }
 }
 
-/// The spec minor version that adds names.
+/// The spec minor version that adds names and the stated payer.
 pub(super) const NAMES_MINOR: u8 = 2;
 
 impl<'a> Implementation<'a> {

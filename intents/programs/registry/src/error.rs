@@ -106,4 +106,8 @@ pub enum RegistryError {
     WitnessDiffers,
     #[msg("A witness holds an intent output of its own")]
     NestedIntent,
+    #[msg("A stated intent needs its builder, and the implementation names no stated payer")]
+    NoStatedPayer,
+    #[msg("The stated build differs from what the stated intent's own recipe builds")]
+    WrongStatedBuild,
 }

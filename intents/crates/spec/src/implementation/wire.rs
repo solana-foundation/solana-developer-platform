@@ -96,6 +96,8 @@ wire_code! {
 
 pub(crate) const ACCOUNT_WRITABLE: u8 = 1;
 pub(crate) const ACCOUNT_SIGNER: u8 = 2;
+/// The account that pays for the stated intent, which a program recipe's builder states.
+pub(crate) const ACCOUNT_STATED_PAYER: u8 = 4;
 pub(crate) const MAX_ACCOUNT_BYTES: u8 = 32;
 pub(crate) const MAX_DISCRIMINATOR: u8 = 8;
 

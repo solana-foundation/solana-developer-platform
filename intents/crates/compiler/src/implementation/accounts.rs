@@ -39,6 +39,7 @@ impl Build<'_, '_> {
         let name = name_node.as_ref().and_then(|name| name.str(self.sink)).unwrap_or_default().to_owned();
         let writable = self.read_flag(object.field("writable"), table, Code::BuilderAccountWritable);
         let signer = self.read_flag(object.field("signer"), table, Code::BuilderAccountSigner);
+        let stated_payer = object.field("statedPayer").is_some_and(|node| self.read_stated_payer(&node, table));
         let address = object.required("address", self.sink).and_then(|address| self.read_address(&address, table));
         object.finish(self.sink);
 
@@ -51,6 +52,7 @@ impl Build<'_, '_> {
         }
 
         let account = address.map(|address| AccountV1::new(self.pool.add(name.as_bytes()), writable, signer, address));
+        let account = account.map(|account| if stated_payer { account.with_stated_payer() } else { account });
         self.push_account(name, account.unwrap_or_default());
     }
 
@@ -72,6 +74,25 @@ impl Build<'_, '_> {
                 Diagnostic::new(builder_code, &node.pointer, format!("a builder account cannot be `{flag}`")).help(
                     "a builder only reads accounts. Name the account in the instructions that the builder returns.",
                 ),
+            );
+        }
+
+        value
+    }
+
+    /// Only a builder's call names the account that pays for the stated intent, and only one does.
+    fn read_stated_payer(&mut self, node: &Node<'_>, table: Table) -> bool {
+        let value = node.bool(self.sink).unwrap_or(false);
+        let earlier = self.accounts.iter().any(AccountV1::stated_payer);
+
+        if value && (table != Table::Builder || earlier) {
+            self.sink.push(
+                Diagnostic::new(
+                    Code::StatedPayer,
+                    &node.pointer,
+                    "only one account of a builder's call can be `statedPayer`",
+                )
+                .help("the stated payer is the account that pays for the stated intent, such as a multisig's vault."),
             );
         }
 

@@ -3,12 +3,12 @@
 //! form. The SHA-256 of these exact bytes derives each account, so the text that the signer reads is
 //! the document that the change touches.
 
-use registry::state::semver;
-use registry::state::wire::SemverV1;
+use crate::state::semver;
+use crate::state::wire::SemverV1;
 
-use crate::refusal::Refusal;
+use crate::builder::refusal::Refusal;
 
-/// `registry::state::organization::MAX_ORGANIZATION_NAME`.
+/// `crate::state::organization::MAX_ORGANIZATION_NAME`.
 const MAX_ORGANIZATION_NAME: usize = 64;
 const MAX_NAME: usize = 128;
 

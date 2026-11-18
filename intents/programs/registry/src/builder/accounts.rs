@@ -4,20 +4,20 @@
 
 use alloc::vec::Vec;
 
+use crate::state::index::{Index, VersionIndexV1};
+use crate::state::organization::OrganizationV1;
+use crate::state::wire::SemverV1;
+use crate::state::{spec_address, INDEX_SEED, ORGANIZATION_SEED};
 use anchor_lang::prelude::Address;
 use anchor_lang::{Discriminator, ToAccountMetas};
 use pinocchio::account::{AccountView, Ref};
-use registry::state::index::{Index, VersionIndexV1};
-use registry::state::organization::OrganizationV1;
-use registry::state::wire::SemverV1;
-use registry::state::{spec_address, INDEX_SEED, ORGANIZATION_SEED};
 use sdp_intents_builder::{Build, Meta};
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
 
-use crate::document_id::DocumentId;
-use crate::refusal::{Refusal, Stop};
+use crate::builder::document_id::DocumentId;
+use crate::builder::refusal::{Refusal, Stop};
 
-pub const REGISTRY: Address = registry::ID;
+pub const REGISTRY: Address = crate::ID;
 
 /// The kinds of document that an organization can hold under one name.
 const KINDS: [DocumentKind; 3] = [DocumentKind::Interface, DocumentKind::Implementation, DocumentKind::Circuit];

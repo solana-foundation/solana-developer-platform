@@ -1,7 +1,8 @@
 //! The instructions of the intent that the signer states. The builder reads the intent's interface
 //! and implementation from the registry's version accounts, resolves its accounts over
 //! `MoreAccounts` rounds, and builds its instructions with the engine. A static recipe builds here,
-//! and a program recipe's build comes from the planner (`stated_build.rs`).
+//! and a program recipe's build comes from the planner (`stated_build.rs`). The registry checks the
+//! planner's build, the outputs of a static recipe included.
 
 use alloc::vec::Vec;
 
@@ -10,7 +11,7 @@ use sdp_intents_spec::{Address, RecipeKind};
 
 use crate::compile::BuiltInstruction;
 use crate::refusal::{Refusal, Stop};
-use crate::stated_build::{checked, extra_accounts};
+use crate::stated_build::{extra_accounts, instructions};
 use crate::view_chain::ViewChain;
 use sdp_intents_spec::builder::StatedBuild;
 
@@ -40,8 +41,7 @@ pub fn build_stated(
     }
 }
 
-/// Builds one stated intent, or a step of a stated flow. A static recipe builds here, and its build
-/// holds only its outputs.
+/// Builds one stated intent, or a step of a stated flow. A static recipe builds here.
 pub fn build_one(
     chain: &ViewChain<'_>,
     documents: [&[u8]; 2],
@@ -59,16 +59,7 @@ pub fn build_one(
     }
 
     let instructions = match recipe.implementation().recipe().map_err(|_| Refusal::BadIntent)? {
-        RecipeKind::Static => {
-            let only_outputs = build.section.is_empty() && build.bumps.is_empty() && build.extra_accounts.is_empty();
-            let outputs = static_outputs(&recipe)?;
-
-            if !only_outputs || outputs != build.outputs {
-                return Err(Refusal::BadBuild.into());
-            }
-
-            static_instructions(&recipe, chain)?
-        }
+        RecipeKind::Static => static_instructions(&recipe, chain)?,
         RecipeKind::Program => {
             recipe.state_builder_bumps(build.bumps).map_err(|_| Refusal::BadBuild)?;
 
@@ -76,9 +67,10 @@ pub fn build_one(
             let call = recipe.builder_call(chain, &extra).map_err(|_| Refusal::BadIntent)?;
             let named = call.accounts().map(|account| account.map(|account| *account.address));
             let named = named.collect::<Result<Vec<_>, _>>().map_err(|_| Refusal::BadIntent)?;
+            // The registry calls the stated intent's builder, so the transaction must hold its accounts.
             let needed: Vec<Address> = named
                 .iter()
-                .chain([call.program, vault])
+                .chain([call.program])
                 .filter(|address| chain.view(address).is_none())
                 .fold(Vec::new(), |mut needed, address| {
                     if !needed.contains(address) {
@@ -92,22 +84,12 @@ pub fn build_one(
                 return Ok(Resolved::MoreAccounts(needed));
             }
 
-            let vault_view = chain.view(vault).ok_or(Refusal::BadIntent)?;
-
-            checked(build, &recipe, chain, vault_view)?
+            instructions(build, &recipe, chain, vault)?
         }
         _ => return Err(Refusal::NotBuildable.into()),
     };
 
     Ok(Resolved::Built(instructions))
-}
-
-/// A static recipe binds each output to an account, and an address in borsh is its 32 bytes.
-fn static_outputs(recipe: &Recipe<'_>) -> Result<Vec<u8>, Refusal> {
-    let count = recipe.interface().outputs().map_err(|_| Refusal::BadIntent)?.len();
-    let outputs = (0u8..).take(count).map(|output| recipe.output_address(output).map(|address| address.0));
-
-    outputs.collect::<Result<Vec<_>, _>>().map(|outputs| outputs.concat()).map_err(|_| Refusal::BadIntent)
 }
 
 fn static_instructions(recipe: &Recipe<'_>, chain: &ViewChain<'_>) -> Result<Vec<BuiltInstruction>, Refusal> {

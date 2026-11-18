@@ -23,6 +23,7 @@ pub enum Refusal {
     TooLarge,
     NotVaultSigner,
     UnsupportedAction,
+    NotTheVault,
 }
 
 impl Refusal {
@@ -46,6 +47,7 @@ impl Refusal {
             Self::TooLarge => "tooLarge",
             Self::NotVaultSigner => "notVaultSigner",
             Self::UnsupportedAction => "unsupportedAction",
+            Self::NotTheVault => "notTheVault",
         }
     }
 
@@ -65,12 +67,13 @@ impl Refusal {
             Self::NotAVersion => "the interface or the implementation is not a version account of the registry",
             Self::BadIntent => "the stated intent does not bind to its documents, or does not build",
             Self::NotBuildable => "the stated intent's recipe is not static or program, so the builder cannot build it",
-            Self::BadBuild => "the planner's build of the stated intent is not what its builder builds",
+            Self::BadBuild => "the planner's build of the stated intent does not parse",
             Self::TooLarge => "the stated intent's instructions do not fit one Squads message",
             Self::NotVaultSigner => "a proposed instruction needs a signer other than the multisig's first vault",
             Self::UnsupportedAction => {
                 "the config transaction changes a spending limit, which the builder does not support"
             }
+            Self::NotTheVault => "the stated payer is not the multisig's first vault",
         }
     }
 }

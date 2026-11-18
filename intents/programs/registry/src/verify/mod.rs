@@ -27,6 +27,7 @@ mod registry;
 mod remote_recipe;
 mod roles;
 mod stated;
+mod stated_build;
 mod static_recipe;
 mod witness_flow;
 

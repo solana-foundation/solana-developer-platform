@@ -3,10 +3,11 @@
 //! outputs of its build. A stated flow's message holds each step's, and each step's implementation
 //! must be approved too.
 //!
-//! The registry renders from the build that the planner passes, and the recipe's builder checks
-//! that build against the stated intent's own builder, by `{builder.intent}`
-//! (`sdp_intents_spec::builder::StatedBuild`). The interface index and the implementation index of
-//! the stated intent, then of each step, end the instruction's accounts.
+//! The registry checks the build that the planner passes as `{builder.intent}` ([`stated_build`]),
+//! and renders from it. The interface index and the implementation index of the stated intent,
+//! then of each step, end the instruction's accounts.
+//!
+//! [`stated_build`]: crate::verify::stated_build
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,6 +24,7 @@ use crate::error::RegistryError;
 use crate::state::version;
 use crate::verify::chain::PassedAccounts;
 use crate::verify::check::not_rendered;
+use crate::verify::stated_build::StatedBuilds;
 use crate::verify::{refused, registry};
 
 /// What `verify_intent` passes for the stated intent.
@@ -42,8 +44,8 @@ struct Loaded<'a> {
 }
 
 impl Stated<'_> {
-    /// The stated intent's message, once each implementation is approved for its interface. A
-    /// stated intent cannot opt out of approval.
+    /// The stated intent's message, once each implementation is approved for its interface and each
+    /// build is checked. A stated intent cannot opt out of approval.
     pub fn check(&self, recipe: &Recipe<'_>, names: &[Name]) -> Result<Option<String>> {
         let stated = recipe.stated_intent().map_err(refused)?;
         let Some(stated) = stated else {
@@ -53,19 +55,24 @@ impl Stated<'_> {
         };
 
         let chain = PassedAccounts::borrow(self.own)?;
+        let payer = recipe.stated_payer().map_err(refused)?;
+        let builds = StatedBuilds {
+            chain: &chain,
+            payer: payer.map(|payer| chain.view(payer).ok_or(RegistryError::NoStatedPayer)).transpose()?,
+        };
         let own = self.load(&chain, stated.document)?;
         let flow = self.approved(&own, stated.document, 0)? == RecipeKind::Flow;
         let build = self.build.get(4..).ok_or(RegistryError::WrongWitness)?;
 
         if !flow {
             require!(self.indexes.len() == 2, RegistryError::WrongWitness);
-            let outputs =
-                if build.is_empty() { &[][..] } else { StatedBuild::read(build).map_err(refused_spec)?.outputs };
+            let build = StatedBuild::read(build).map_err(refused_spec)?;
+            builds.check([own.document(0)?, own.document(1)?], stated.document, &build)?;
             let stated = StatedIntent {
                 interface: own.document(0)?,
                 implementation: own.document(1)?,
                 intent: stated.document,
-                outputs,
+                outputs: build.outputs,
             };
 
             return sdp_intents_render::stated_intent_message(&stated, &chain, names).map(Some).map_err(not_rendered);
@@ -91,6 +98,9 @@ impl Stated<'_> {
             .zip(&loaded)
             .zip(1usize..)
             .try_for_each(|((intent, documents), position)| self.approved(documents, intent, position).map(drop))?;
+        steps.iter().zip(&step_intents).zip(&loaded).try_for_each(|((step, intent), documents)| {
+            builds.check([documents.document(0)?, documents.document(1)?], intent, &step.build)
+        })?;
 
         let flow = StatedIntent {
             interface: own.document(0)?,

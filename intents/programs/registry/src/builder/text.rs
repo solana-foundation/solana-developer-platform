@@ -4,15 +4,15 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::state::index::Index;
+use crate::state::wire::SemverV1;
 use anchor_lang::prelude::*;
-use registry::state::index::Index;
-use registry::state::wire::SemverV1;
 use sdp_intents_builder::Build;
 use sdp_intents_render::base58;
 use sdp_intents_spec::wire::DocumentKind;
 
-use crate::refusal::Stop;
-use crate::state::Organization;
+use crate::builder::accounts::Organization;
+use crate::builder::refusal::Stop;
 
 /// Adds a string output in borsh: a `u32` length, then the bytes.
 pub fn output_text(build: &mut Build<'_>, text: &str) -> core::result::Result<(), Stop> {

@@ -30,6 +30,7 @@ impl Implementation<'_> {
             .iter()
             .enumerate()
             .try_for_each(|(position, account)| self.check_account(counts, position, account))?;
+        self.check_stated_payer()?;
         let call = Counts { bumps: self.recipe()? == RecipeKind::Program, ..counts };
         self.instructions()?.iter().try_for_each(|instruction| self.check_instruction(call, instruction))?;
 
@@ -39,6 +40,22 @@ impl Implementation<'_> {
         self.output_bindings()?.iter().try_for_each(|binding| check_index(binding.account, counts.accounts))?;
         self.literals()?.iter().try_for_each(|literal| self.text(literal.bytes).map(|_| ()))?;
         self.names()?.iter().try_for_each(|name| self.check_name(counts, name))
+    }
+
+    /// One account at most pays for the stated intent, from spec 1.2. It is an account of a builder's
+    /// call, so it is neither writable nor a signer.
+    fn check_stated_payer(&self) -> Result<(), SpecError> {
+        let mut payers = self.accounts()?.iter().filter(|account| account.stated_payer());
+        let fits = match (payers.next(), payers.next()) {
+            (None, _) => true,
+            (Some(payer), None) => self.recipe()? == RecipeKind::Program && !payer.writable() && !payer.signer(),
+            (Some(_), Some(_)) => false,
+        };
+
+        match fits {
+            true => Ok(()),
+            false => Err(SpecError::BadRecipe),
+        }
     }
 
     fn check_name(&self, counts: Counts, name: &NameV1) -> Result<(), SpecError> {

@@ -1,5 +1,5 @@
 use super::payload::require_zero;
-use super::wire::{AccountSourceKind, AccountV1, ACCOUNT_SIGNER, ACCOUNT_WRITABLE};
+use super::wire::{AccountSourceKind, AccountV1, ACCOUNT_SIGNER, ACCOUNT_STATED_PAYER, ACCOUNT_WRITABLE};
 use crate::{PoolRefV1, RangeV1, SpecError, ValueRef};
 
 /// Where an account's address comes from. Indexes name entries of the implementation's tables.
@@ -63,6 +63,14 @@ impl AccountV1 {
         self.flags & ACCOUNT_SIGNER != 0
     }
 
+    pub fn stated_payer(&self) -> bool {
+        self.flags & ACCOUNT_STATED_PAYER != 0
+    }
+
+    pub fn with_stated_payer(self) -> Self {
+        Self { flags: self.flags | ACCOUNT_STATED_PAYER, ..self }
+    }
+
     pub fn address(&self) -> Result<AddressSource, SpecError> {
         let [a, b, c, d, e, f] = self.payload;
 
@@ -96,7 +104,7 @@ impl AccountV1 {
     }
 
     pub(crate) fn check_flags(&self) -> Result<(), SpecError> {
-        if self.flags & !(ACCOUNT_WRITABLE | ACCOUNT_SIGNER) != 0 {
+        if self.flags & !(ACCOUNT_WRITABLE | ACCOUNT_SIGNER | ACCOUNT_STATED_PAYER) != 0 {
             return Err(SpecError::BadCode);
         }
 

@@ -53,7 +53,22 @@ pub fn call<'a>(
     rent_payer: &'a AccountView,
     stated_build: &[u8],
 ) -> Result<Hashed> {
-    let call = builder_call(recipe, chain, rent_payer, stated_build)?;
+    let table_len = recipe.implementation().accounts().map_err(|error| refused(error.into()))?.len();
+    let extra_accounts: Vec<sdp_intents_spec::Address> =
+        chain.views.get(table_len..).unwrap_or_default().iter().map(|view| spec_address(view.address())).collect();
+
+    call_with(recipe, chain, &extra_accounts, rent_payer, stated_build)
+}
+
+/// Calls the builder with the accounts of its last round in `extra_accounts`.
+pub(crate) fn call_with<'a>(
+    recipe: &Recipe<'_>,
+    chain: &PassedAccounts<'a>,
+    extra_accounts: &[sdp_intents_spec::Address],
+    rent_payer: &'a AccountView,
+    stated_build: &[u8],
+) -> Result<Hashed> {
+    let call = builder_call(recipe, chain, extra_accounts, rent_payer, stated_build)?;
     call.invoke()?;
 
     let return_data = get_return_data().ok_or(RegistryError::BadBuilderResult)?;
@@ -96,13 +111,11 @@ pub fn verify(
 fn builder_call<'a>(
     recipe: &Recipe<'_>,
     chain: &PassedAccounts<'a>,
+    extra_accounts: &[sdp_intents_spec::Address],
     rent_payer: &'a AccountView,
     stated_build: &[u8],
 ) -> Result<BuilderCall<'a>> {
-    let table_len = recipe.implementation().accounts().map_err(|error| refused(error.into()))?.len();
-    let extra_accounts: Vec<sdp_intents_spec::Address> =
-        chain.views.get(table_len..).unwrap_or_default().iter().map(|view| spec_address(view.address())).collect();
-    let call = recipe.stated_builder_call(chain, &extra_accounts, stated_build).map_err(refused)?;
+    let call = recipe.stated_builder_call(chain, extra_accounts, stated_build).map_err(refused)?;
 
     let data = call.data().try_fold(Vec::new(), |mut data, segment| {
         data.extend_from_slice(segment.map_err(refused)?.as_slice());

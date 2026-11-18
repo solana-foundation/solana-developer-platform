@@ -12,8 +12,9 @@ use crate::squads::{Multisig, INITIATE, PROPOSAL_CREATE, SQUADS, VAULT_TRANSACTI
 use crate::stated_intent::{build_stated, Resolved};
 use crate::view_chain::ViewChain;
 
-/// The accounts of a vote, then the stated intent's interface and implementation in the registry's
-/// version accounts. The intent's own accounts come in `MoreAccounts` rounds.
+/// The accounts of a vote, the stated intent's interface and implementation in the registry's
+/// version accounts, then the vault, which pays for the stated intent. The intent's own accounts come
+/// in `MoreAccounts` rounds.
 #[derive(Accounts)]
 pub struct BuildProposeV1 {
     pub multisig: UncheckedAccount,
@@ -22,6 +23,7 @@ pub struct BuildProposeV1 {
     pub proposal: UncheckedAccount,
     pub interface: UncheckedAccount,
     pub implementation: UncheckedAccount,
+    pub vault: UncheckedAccount,
 }
 
 /// `intent` is the stated intent's document, which names the interface and the implementation in
@@ -70,6 +72,11 @@ impl Proposed<'_> {
 
         let vault_seeds: [&[u8]; 4] = [b"multisig", multisig.address().as_ref(), b"vault", &[0]];
         let vault = build.program_address(&vault_seeds, &SQUADS).map_err(|error| Stop::Failed(error.into()))?;
+
+        if vault != *accounts.vault.address() {
+            return Err(Refusal::NotTheVault.into());
+        }
+
         let vault = sdp_intents_spec::Address(vault.to_bytes());
 
         let Some(instructions) = self.stated_instructions(build, &vault)? else { return Ok(()) };
@@ -97,6 +104,7 @@ impl Proposed<'_> {
             &accounts.proposal,
             &accounts.interface,
             &accounts.implementation,
+            &accounts.vault,
         ];
         let views: Vec<AccountView> =
             named.iter().map(|account| *account.account()).chain(earlier.iter().copied()).collect();

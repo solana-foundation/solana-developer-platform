@@ -8,6 +8,7 @@
 
 use anchor_lang::prelude::*;
 
+mod builder;
 mod error;
 pub mod instructions;
 mod limits;
@@ -152,5 +153,49 @@ pub mod registry {
     /// its instructions.
     pub fn check_intent_after(ctx: &mut Context<CheckIntent>, args: CheckAfterArgs<'_>) -> Result<()> {
         instructions::check_intent_after(ctx, args)
+    }
+
+    pub fn build_approve_v1(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildApprovalV1Args<'_>) -> Result<()> {
+        instructions::build_approve_v1(ctx, args)
+    }
+
+    pub fn build_unapprove_v1(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildApprovalV1Args<'_>) -> Result<()> {
+        instructions::build_unapprove_v1(ctx, args)
+    }
+
+    pub fn build_set_head_v1(
+        ctx: &mut Context<BuildRegistryChangeV1>,
+        args: BuildVersionChangeV1Args<'_>,
+    ) -> Result<()> {
+        instructions::build_set_head_v1(ctx, args)
+    }
+
+    pub fn build_remove_v1(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildVersionChangeV1Args<'_>) -> Result<()> {
+        instructions::build_remove_v1(ctx, args)
+    }
+
+    pub fn build_set_deprecation_v1(
+        ctx: &mut Context<BuildRegistryChangeV1>,
+        args: BuildSetDeprecationV1Args<'_>,
+    ) -> Result<()> {
+        instructions::build_set_deprecation_v1(ctx, args)
+    }
+
+    pub fn build_set_authority_v1(
+        ctx: &mut Context<BuildRegistryChangeV1>,
+        args: BuildSetAuthorityV1Args<'_>,
+    ) -> Result<()> {
+        instructions::build_set_authority_v1(ctx, args)
+    }
+
+    pub fn build_set_approval_policy_v1(
+        ctx: &mut Context<BuildRegistryChangeV1>,
+        args: BuildSetApprovalPolicyV1Args<'_>,
+    ) -> Result<()> {
+        instructions::build_set_approval_policy_v1(ctx, args)
+    }
+
+    pub fn build_publish_v1(ctx: &mut Context<BuildPublishV1>, args: BuildPublishV1Args<'_>) -> Result<()> {
+        instructions::build_publish_v1(ctx, args)
     }
 }

@@ -24,6 +24,7 @@ testnet = []
 anchor-lang.workspace = true
 bytemuck.workspace = true
 pinocchio.workspace = true
+sdp-intents-builder = { path = "../../crates/builder" }
 sdp-intents-engine = { path = "../../crates/engine" }
 sdp-intents-render = { path = "../../crates/render" }
 sdp-intents-lighthouse = { path = "../../crates/lighthouse" }

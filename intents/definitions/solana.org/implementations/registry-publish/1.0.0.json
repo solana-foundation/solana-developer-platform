@@ -8,7 +8,7 @@
   "message": "publish {outputs.kind} {outputs.document} from buffer {inputs.buffer} as {inputs.authority}; its SHA-256 is {outputs.documentHash}; {outputs.effects}",
   "recipe": {
     "kind": "program",
-    "program": "CaQ2UT8gvUNEHjGHPoMaeG8unD2ZMUGQDzZWi3mfB1MJ",
+    "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
     "accounts": [
       {
         "name": "authority",

@@ -14,7 +14,6 @@ members = [
     "private-earn",
     "program-builder",
     "registry",
-    "registry-builder",
     "squads-builder",
     "test-builder",
     "test-transfer-hook",

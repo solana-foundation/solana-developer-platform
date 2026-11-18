@@ -120,7 +120,8 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
     }
 
     let pointer = object.pointer().to_owned();
-    check_spec(envelope.as_ref(), recipe.as_ref(), !build.names.is_empty(), &pointer, build.sink);
+    let spec_1_2 = !build.names.is_empty() || build.accounts.iter().any(AccountV1::stated_payer);
+    check_spec(envelope.as_ref(), recipe.as_ref(), spec_1_2, &pointer, build.sink);
     build.check_read(recipe.as_ref(), &pointer);
 
     let unbuilt = !build.schema.read
@@ -164,12 +165,13 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
     })
 }
 
-/// An implementation with names states spec 1.2, which adds them. A flow, a shielded recipe, and a
-/// static read state spec 1.1, which adds their extension, and every other implementation states 1.0.
+/// An implementation with names or a stated payer states spec 1.2, which adds them. A flow, a
+/// shielded recipe, and a static read state spec 1.1, which adds their extension, and every other
+/// implementation states 1.0.
 fn check_spec(
     envelope: Option<&Envelope>,
     recipe: Option<&recipe::Recipe>,
-    named: bool,
+    spec_1_2: bool,
     pointer: &str,
     sink: &mut Sink,
 ) {
@@ -177,7 +179,7 @@ fn check_spec(
         return;
     };
     let extended = matches!(recipe.kind, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
-    let wanted = match (named, extended) {
+    let wanted = match (spec_1_2, extended) {
         (true, _) => SPEC_1_2,
         (false, true) => SPEC_1_1,
         (false, false) => SPEC,
@@ -445,6 +447,24 @@ mod tests {
 
         assert_eq!(compile_implementation(&writable, &catalog()).unwrap_err().codes(), [Code::BuilderAccountWritable]);
         assert_eq!(compile_implementation(&payer, &catalog()).unwrap_err().codes(), [Code::BuilderAccountPayer]);
+    }
+
+    #[test]
+    fn only_one_builder_account_pays_for_the_stated_intent() {
+        let spec_1_2 = |text: &str| edit(text, r#""spec": "sdp-intents@1.0""#, r#""spec": "sdp-intents@1.2""#);
+        let account = r#"{ "name": "mint", "address": "{inputs.mint}" }"#;
+        let payer = r#"{ "name": "mint", "address": "{inputs.mint}", "statedPayer": true }"#;
+        let one = edit(TOKEN_2022_TRANSFER, account, payer);
+        let two = edit(&one, r#""address": "{inputs.to}""#, r#""address": "{inputs.to}", "statedPayer": true"#);
+        let static_payer = edit(SYSTEM_TRANSFER, r#""writable": true, "signer": true"#, r#""statedPayer": true"#);
+
+        assert!(compile_implementation(&spec_1_2(&one), &catalog()).is_ok());
+        assert_eq!(compile_implementation(&one, &catalog()).unwrap_err().codes(), [Code::InvalidValue]);
+        assert_eq!(compile_implementation(&spec_1_2(&two), &catalog()).unwrap_err().codes(), [Code::StatedPayer]);
+        assert_eq!(
+            compile_implementation(&spec_1_2(&static_payer), &catalog()).unwrap_err().codes(),
+            [Code::StatedPayer]
+        );
     }
 
     #[test]

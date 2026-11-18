@@ -5,13 +5,21 @@ use anchor_lang::prelude::*;
 use anchor_lang::InstructionData;
 use sdp_intents_builder::Build;
 
-use super::{version_args, BuildRegistryChangeV1, BuildVersionChangeV1Args};
-use crate::document_id::DocumentId;
-use crate::refusal::{finish, Refusal, Stop};
-use crate::state::{push_instruction, Located};
-use crate::text::{kind_text, output_text, version_text};
+use super::build_approve_v1::BuildRegistryChangeV1;
+use crate::builder::accounts::{push_instruction, Located};
+use crate::builder::document_id::DocumentId;
+use crate::builder::refusal::{finish, Refusal, Stop};
+use crate::builder::text::{kind_text, output_text, version_text};
+use crate::builder::version_args;
 
-pub(crate) fn handler(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildVersionChangeV1Args<'_>) -> Result<()> {
+/// A change to one version, such as `solana.org/bpf-upgrade@1.1.0`.
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct BuildVersionChangeV1Args<'a> {
+    pub document: &'a [u8],
+    pub bumps: &'a [u8],
+}
+
+pub fn build_set_head_v1(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildVersionChangeV1Args<'_>) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let header_size = <BuildRegistryChangeV1 as TryAccounts>::HEADER_SIZE;
     let mut build = Build::new(ctx.program_id, header_size, &remaining, args.bumps)?;
@@ -33,11 +41,11 @@ fn set_head(build: &mut Build<'_>, authority: &Address, document: &[u8]) -> core
 
     output_text(build, kind_text(located.kind))?;
     output_text(build, &previous)?;
-    let accounts = registry::accounts::UpdateAuthorityChange {
+    let accounts = crate::accounts::UpdateAuthorityChange {
         authority: *authority,
         organization: *located.organization.address(),
         index: *located.index.address(),
     };
 
-    push_instruction(build, &accounts, &registry::instruction::SetHead { args: version_args(&version) }.data())
+    push_instruction(build, &accounts, &crate::instruction::SetHead { args: version_args(&version) }.data())
 }

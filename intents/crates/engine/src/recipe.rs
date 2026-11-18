@@ -260,6 +260,14 @@ impl<'a> Recipe<'a> {
         context.name_address(name)
     }
 
+    /// The account that pays for the stated intent, which the implementation names
+    /// (`sdp_intents_spec::wire::AccountV1::stated_payer`), or `None` when no account does.
+    pub fn stated_payer(&self) -> Result<Option<&Address>, EngineError> {
+        let Some(account) = self.documents.implementation.stated_payer()? else { return Ok(None) };
+
+        self.addresses.get(account).map(Some).ok_or(EngineError::Unresolved { account })
+    }
+
     /// The address that a static recipe binds to output `output`. A builder returns its outputs
     /// in its result instead.
     pub fn output_address(&self, output: u8) -> Result<&Address, EngineError> {

@@ -1,4 +1,4 @@
-//! The registry's own administration as intents, which the registry builder builds: approvals, the
+//! The registry's own administration as intents, which the registry's builders build: approvals, the
 //! head, removals, deprecations, authorities, the approval policy, and publishing. Each message names
 //! its documents by id. The organization authority signs each change, and another key pays.
 //!
@@ -20,8 +20,6 @@ use crate::intents::{catalog, report, spec_address};
 use crate::svm::{failure, funded, send, send_plan, svm, Failure, SOL};
 use crate::upgrade::publish_program_documents;
 
-const REGISTRY_BUILDER: &[u8] = include_bytes!("../../../target/deploy/registry_builder.so");
-pub(crate) const REGISTRY_BUILDER_ID: Address = Address::from_str_const("CaQ2UT8gvUNEHjGHPoMaeG8unD2ZMUGQDzZWi3mfB1MJ");
 const DEFINITIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../definitions/solana.org");
 pub(crate) const BPF_UPGRADE: &str = "bpf-upgrade";
 /// 2026-11-14T20:00:00Z.
@@ -55,10 +53,8 @@ pub(crate) fn bpf_upgrade_document(organization: &Organization, name: &str, vers
     Ok(catalog.compile_implementation(&json).map_err(report)?.bytes.clone())
 }
 
-/// Publishes and approves each administration document, and places the registry builder.
+/// Publishes and approves each administration document.
 pub(crate) fn publish_administration(svm: &mut LiteSVM, organization: &Organization) -> Result<(), Failure> {
-    svm.add_program(REGISTRY_BUILDER_ID, REGISTRY_BUILDER).map_err(|error| failure(format!("{error:?}")))?;
-
     for (interface_name, implementation_name) in OPERATIONS {
         let mut catalog = catalog(organization);
         let interface = catalog.compile_interface(&read(&format!("interfaces/{interface_name}"))?).map_err(report)?;

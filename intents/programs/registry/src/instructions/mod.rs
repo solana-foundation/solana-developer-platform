@@ -6,6 +6,14 @@
 
 pub mod approve_implementation;
 pub mod approve_version;
+pub mod build_approve_v1;
+pub mod build_publish_v1;
+pub mod build_remove_v1;
+pub mod build_set_approval_policy_v1;
+pub mod build_set_authority_v1;
+pub mod build_set_deprecation_v1;
+pub mod build_set_head_v1;
+pub mod build_unapprove_v1;
 pub mod check_intent;
 pub mod check_intent_after;
 pub mod check_intent_digest;
@@ -33,6 +41,14 @@ pub mod write_buffer;
 
 pub use approve_implementation::*;
 pub use approve_version::*;
+pub use build_approve_v1::*;
+pub use build_publish_v1::*;
+pub use build_remove_v1::*;
+pub use build_set_approval_policy_v1::*;
+pub use build_set_authority_v1::*;
+pub use build_set_deprecation_v1::*;
+pub use build_set_head_v1::*;
+pub use build_unapprove_v1::*;
 pub use check_intent::*;
 pub use check_intent_after::*;
 pub use check_intent_digest::*;

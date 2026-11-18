@@ -10,13 +10,19 @@ use sdp_intents_builder::programs::SYSTEM;
 use sdp_intents_builder::{Build, RENT_PAYER};
 use sdp_intents_spec::wire::DocumentKind;
 
-use super::{version_args, BuildRegistryChangeV1};
-use crate::document_id::DocumentId;
-use crate::refusal::{finish, Refusal, Stop};
-use crate::state::{
+use crate::builder::accounts::{
     index_address, organization_address, push_instruction, require_authority, IndexAccount, Organization,
 };
-use crate::text::{approved_text, later_versions_text, output_text};
+use crate::builder::document_id::DocumentId;
+use crate::builder::refusal::{finish, Refusal, Stop};
+use crate::builder::text::{approved_text, later_versions_text, output_text};
+use crate::builder::version_args;
+
+/// The account of every change but a publish: the key that the registry checks.
+#[derive(Accounts)]
+pub struct BuildRegistryChangeV1 {
+    pub authority: UncheckedAccount,
+}
 
 /// An implementation, such as `solana.org/bpf-upgrade@1.1.0`, and the interface that approves it,
 /// such as `solana.org/program.upgrade`.
@@ -27,7 +33,7 @@ pub struct BuildApprovalV1Args<'a> {
     pub bumps: &'a [u8],
 }
 
-pub(crate) fn handler(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildApprovalV1Args<'_>) -> Result<()> {
+pub fn build_approve_v1(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildApprovalV1Args<'_>) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let header_size = <BuildRegistryChangeV1 as TryAccounts>::HEADER_SIZE;
     let mut build = Build::new(ctx.program_id, header_size, &remaining, args.bumps)?;
@@ -58,7 +64,7 @@ fn approve(
     output_text(build, later_versions_text(approval.interface.index()?.header.approve_new_versions.get()))?;
 
     if !listed {
-        let accounts = registry::accounts::ApproveImplementation {
+        let accounts = crate::accounts::ApproveImplementation {
             payer: RENT_PAYER,
             authority: *authority,
             organization: *approval.organization.address(),
@@ -66,14 +72,14 @@ fn approve(
             implementation_index: *approval.implementation.address(),
             system_program: SYSTEM,
         };
-        push_instruction(build, &accounts, &registry::instruction::ApproveImplementation {}.data())?;
+        push_instruction(build, &accounts, &crate::instruction::ApproveImplementation {}.data())?;
     }
 
     if entry.approved.get() {
         return Ok(());
     }
 
-    let data = registry::instruction::ApproveVersion { args: version_args(&version) }.data();
+    let data = crate::instruction::ApproveVersion { args: version_args(&version) }.data();
 
     push_instruction(build, &approval.version_accounts(authority), &data)
 }
@@ -128,8 +134,8 @@ impl<'a> Approval<'a> {
         Ok(self.interface.index()?.approves(self.implementation.address()))
     }
 
-    pub fn version_accounts(&self, authority: &Address) -> registry::accounts::SetVersionApproval {
-        registry::accounts::SetVersionApproval {
+    pub fn version_accounts(&self, authority: &Address) -> crate::accounts::SetVersionApproval {
+        crate::accounts::SetVersionApproval {
             authority: *authority,
             organization: *self.organization.address(),
             interface_index: *self.interface.address(),

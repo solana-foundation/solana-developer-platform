@@ -3,17 +3,17 @@
 //! deprecated document still plans, and readers warn its callers. The replacement is a document of
 //! the same kind, and for an implementation, of the same interface.
 
+use crate::SetDeprecationArgs;
 use anchor_lang::prelude::*;
 use anchor_lang::InstructionData;
-use registry::SetDeprecationArgs;
 use sdp_intents_builder::Build;
 use sdp_intents_render::utc_time;
 
-use super::BuildRegistryChangeV1;
-use crate::document_id::DocumentId;
-use crate::refusal::{finish, Refusal, Stop};
-use crate::state::{index_address, organization_address, push_instruction, IndexAccount, Located};
-use crate::text::{kind_text, output_text};
+use super::build_approve_v1::BuildRegistryChangeV1;
+use crate::builder::accounts::{index_address, organization_address, push_instruction, IndexAccount, Located};
+use crate::builder::document_id::DocumentId;
+use crate::builder::refusal::{finish, Refusal, Stop};
+use crate::builder::text::{kind_text, output_text};
 
 /// `deprecated` is a literal of each implementation. Clearing the mark ignores the replacement
 /// and the end of life.
@@ -27,7 +27,10 @@ pub struct BuildSetDeprecationV1Args<'a> {
     pub bumps: &'a [u8],
 }
 
-pub(crate) fn handler(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildSetDeprecationV1Args<'_>) -> Result<()> {
+pub fn build_set_deprecation_v1(
+    ctx: &mut Context<BuildRegistryChangeV1>,
+    args: BuildSetDeprecationV1Args<'_>,
+) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let header_size = <BuildRegistryChangeV1 as TryAccounts>::HEADER_SIZE;
     let mut build = Build::new(ctx.program_id, header_size, &remaining, args.bumps)?;
@@ -59,7 +62,7 @@ fn set_deprecation(
         output_text(build, end_of_life.as_deref().unwrap_or("none"))?;
     }
 
-    let accounts = registry::accounts::SetDeprecation {
+    let accounts = crate::accounts::SetDeprecation {
         authority: *authority,
         organization: *located.organization.address(),
         index: *located.index.address(),
@@ -67,7 +70,7 @@ fn set_deprecation(
     };
     let deprecation = SetDeprecationArgs { deprecated: args.deprecated, end_of_life: args.end_of_life.unwrap_or(0) };
 
-    push_instruction(build, &accounts, &registry::instruction::SetDeprecation { args: deprecation }.data())
+    push_instruction(build, &accounts, &crate::instruction::SetDeprecation { args: deprecation }.data())
 }
 
 /// The replacement's index, of the located document's kind. `None` when the round asks for it.

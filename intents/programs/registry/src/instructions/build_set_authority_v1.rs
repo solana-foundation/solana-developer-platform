@@ -8,11 +8,11 @@ use anchor_lang::InstructionData;
 use sdp_intents_builder::Build;
 use sdp_intents_spec::wire::DocumentKind;
 
-use super::BuildRegistryChangeV1;
-use crate::document_id::{organization_name, DocumentId};
-use crate::refusal::{finish, Refusal, Stop};
-use crate::state::{organization_address, push_instruction, require_authority, Located, Organization};
-use crate::text::{address_text, authority_text, kind_text, output_text};
+use super::build_approve_v1::BuildRegistryChangeV1;
+use crate::builder::accounts::{organization_address, push_instruction, require_authority, Located, Organization};
+use crate::builder::document_id::{organization_name, DocumentId};
+use crate::builder::refusal::{finish, Refusal, Stop};
+use crate::builder::text::{address_text, authority_text, kind_text, output_text};
 
 #[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
 pub struct BuildSetAuthorityV1Args<'a> {
@@ -22,7 +22,10 @@ pub struct BuildSetAuthorityV1Args<'a> {
     pub bumps: &'a [u8],
 }
 
-pub(crate) fn handler(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildSetAuthorityV1Args<'_>) -> Result<()> {
+pub fn build_set_authority_v1(
+    ctx: &mut Context<BuildRegistryChangeV1>,
+    args: BuildSetAuthorityV1Args<'_>,
+) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let header_size = <BuildRegistryChangeV1 as TryAccounts>::HEADER_SIZE;
     let mut build = Build::new(ctx.program_id, header_size, &remaining, args.bumps)?;
@@ -61,9 +64,9 @@ fn set_organization_authority(
     output_text(build, "organization")?;
     output_text(build, &address_text(&previous))?;
     output_text(build, &address_text(&new_authority))?;
-    let accounts = registry::accounts::SetOrganizationAuthority { organization: address, authority: *authority };
+    let accounts = crate::accounts::SetOrganizationAuthority { organization: address, authority: *authority };
 
-    push_instruction(build, &accounts, &registry::instruction::SetOrganizationAuthority { new_authority }.data())
+    push_instruction(build, &accounts, &crate::instruction::SetOrganizationAuthority { new_authority }.data())
 }
 
 fn set_index_authority(
@@ -88,7 +91,7 @@ fn set_index_authority(
     output_text(build, &authority_text(&stored, &located.organization)?)?;
     output_text(build, &authority_text(&new_authority, &located.organization)?)?;
 
-    let accounts = registry::accounts::UpdateAuthorityChange {
+    let accounts = crate::accounts::UpdateAuthorityChange {
         authority: *authority,
         organization: *located.organization.address(),
         index: *located.index.address(),
@@ -96,16 +99,16 @@ fn set_index_authority(
 
     match role {
         IndexRole::Update => {
-            let data = registry::instruction::SetUpdateAuthority { new_authority }.data();
+            let data = crate::instruction::SetUpdateAuthority { new_authority }.data();
             push_instruction(build, &accounts, &data)
         }
         IndexRole::Approve => {
-            let accounts = registry::accounts::ApproveAuthorityChange {
+            let accounts = crate::accounts::ApproveAuthorityChange {
                 authority: accounts.authority,
                 organization: accounts.organization,
                 index: accounts.index,
             };
-            let data = registry::instruction::SetApproveAuthority { new_authority }.data();
+            let data = crate::instruction::SetApproveAuthority { new_authority }.data();
             push_instruction(build, &accounts, &data)
         }
     }

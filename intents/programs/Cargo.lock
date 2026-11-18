@@ -2795,6 +2795,7 @@ dependencies = [
  "bytemuck",
  "pinocchio",
  "program-builder",
+ "sdp-intents-builder",
  "sdp-intents-check-call",
  "sdp-intents-compiler",
  "sdp-intents-engine",
@@ -2810,20 +2811,6 @@ dependencies = [
  "solana-sha256-hasher 3.1.0",
  "squads-builder",
  "test-builder",
-]
-
-[[package]]
-name = "registry-builder"
-version = "0.1.0"
-dependencies = [
- "anchor-lang",
- "anchor-v2-testing",
- "bytemuck",
- "pinocchio",
- "registry",
- "sdp-intents-builder",
- "sdp-intents-render",
- "sdp-intents-spec",
 ]
 
 [[package]]

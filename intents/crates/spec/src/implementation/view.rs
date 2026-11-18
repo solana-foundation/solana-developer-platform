@@ -112,6 +112,13 @@ impl<'a> Implementation<'a> {
         self.table(self.fixed.instructions)
     }
 
+    /// The index of the account that pays for the stated intent, if an account does.
+    pub fn stated_payer(&self) -> Result<Option<u8>, SpecError> {
+        let position = self.accounts()?.iter().position(AccountV1::stated_payer);
+
+        position.map(|position| u8::try_from(position).map_err(|_| SpecError::OutOfBounds)).transpose()
+    }
+
     pub fn output_bindings(&self) -> Result<&'a [OutputBindingV1], SpecError> {
         self.table(self.fixed.output_bindings)
     }

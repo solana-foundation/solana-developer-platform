@@ -40,10 +40,11 @@ pub fn decompile_implementation(
     let names = Names::new(&interface, accounts, view.addresses()?)?;
     let document = Document { view, interface, names: &names, organizations };
     let extended = matches!(view.recipe()?, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
-    let spec = match (view.names()?.is_empty(), extended) {
-        (false, _) => SPEC_1_2,
-        (true, true) => SPEC_1_1,
-        (true, false) => SPEC,
+    let spec_1_2 = !view.names()?.is_empty() || view.stated_payer()?.is_some();
+    let spec = match (spec_1_2, extended) {
+        (true, _) => SPEC_1_2,
+        (false, true) => SPEC_1_1,
+        (false, false) => SPEC,
     };
     let labels: Vec<Value> = view
         .names()?

@@ -23,17 +23,25 @@ impl Document<'_, '_> {
         let address = self.address_source(account.address()?)?;
         let writable = flag(account.writable());
         let signer = flag(account.signer());
+        let stated_payer = flag(account.stated_payer());
 
         if address.is_object() {
             return Ok(sparse_object([
                 ("name", name),
                 ("writable", writable),
                 ("signer", signer),
+                ("statedPayer", stated_payer),
                 ("address", Some(address)),
             ]));
         }
 
-        Ok(sparse_object([("name", name), ("address", Some(address)), ("writable", writable), ("signer", signer)]))
+        Ok(sparse_object([
+            ("name", name),
+            ("address", Some(address)),
+            ("writable", writable),
+            ("signer", signer),
+            ("statedPayer", stated_payer),
+        ]))
     }
 
     pub(super) fn address_source(&self, source: AddressSource) -> Result<Value, DecompileError> {

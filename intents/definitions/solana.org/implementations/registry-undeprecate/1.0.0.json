@@ -8,7 +8,7 @@
   "message": "clear the deprecation of {outputs.kind} {inputs.document} as {inputs.authority}",
   "recipe": {
     "kind": "program",
-    "program": "CaQ2UT8gvUNEHjGHPoMaeG8unD2ZMUGQDzZWi3mfB1MJ",
+    "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
     "accounts": [
       {
         "name": "authority",

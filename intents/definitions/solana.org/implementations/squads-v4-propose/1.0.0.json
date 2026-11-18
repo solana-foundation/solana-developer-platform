@@ -29,7 +29,13 @@
         { "value": "proposal", "encoding": "utf8" }
       ] } } },
       { "name": "interface", "address": "{inputs.transaction.interface}" },
-      { "name": "implementation", "address": "{inputs.transaction.implementation}" }
+      { "name": "implementation", "address": "{inputs.transaction.implementation}" },
+      { "name": "vault", "statedPayer": true, "address": { "pda": { "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", "seeds": [
+        { "value": "multisig", "encoding": "utf8" },
+        { "value": "{inputs.multisig}", "encoding": "address" },
+        { "value": "vault", "encoding": "utf8" },
+        { "value": "00", "encoding": "hex" }
+      ] } } }
     ],
     "data": [
       { "value": "42aa06afee3e1bed", "encoding": "hex" },
