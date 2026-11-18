@@ -1,4 +1,4 @@
-//! The ring program's private instructions (`programs/private-earn/src/private`), which a build
+//! The ring program's private instructions (`programs/private-earn`), which a build
 //! with the `private` feature has.
 
 use sha2::{Digest as _, Sha256};
@@ -101,7 +101,7 @@ pub fn execute_private(
 }
 
 /// The `ring_data_hash` that `execute_private` accepts for `inner`, as `execute_hash` in
-/// `programs/private-earn/src/execute.rs` computes it with the five declared accounts.
+/// `programs/private-earn/src/call.rs` computes it with the five declared accounts.
 pub fn execute_private_hash(pool_accounts: u8, inner: &CheckCall) -> [u8; 32] {
     let hasher = Sha256::new().chain_update(EXECUTE_ACTION).chain_update([pool_accounts]).chain_update(&inner.data);
     let hasher = declared().iter().fold(hasher, |hasher, address| hasher.chain_update(address));

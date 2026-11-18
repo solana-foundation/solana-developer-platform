@@ -7,7 +7,7 @@ use anchor_lang::prelude::*;
 use sdp_intents_bunker_proof::verify_registration;
 
 use crate::error::PrivateEarnError;
-use crate::private::users::{UsersV1, USERS_SEED};
+use crate::state::{UsersV1, USERS_SEED};
 
 #[derive(Accounts)]
 pub struct Register {
@@ -15,11 +15,18 @@ pub struct Register {
     pub users: Account<UsersV1>,
 }
 
-impl Register {
-    pub fn register(&mut self, leaf: [u8; 32], proof: &[u8]) -> Result<()> {
-        let proof: &[u8; 256] = proof.try_into().map_err(|_| PrivateEarnError::BadData)?;
-        verify_registration(&leaf, proof).map_err(|_| PrivateEarnError::ProofRefused)?;
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct RegisterArgs<'a> {
+    pub leaf: [u8; 32],
+    /// The registration's proof of `leaf`.
+    pub proof: &'a [u8],
+}
 
-        self.users.insert(leaf)
+impl Register {
+    pub fn handler(ctx: &mut Context<Self>, args: &RegisterArgs<'_>) -> Result<()> {
+        let proof: &[u8; 256] = args.proof.try_into().map_err(|_| PrivateEarnError::BadData)?;
+        verify_registration(&args.leaf, proof).map_err(|_| PrivateEarnError::ProofRefused)?;
+
+        ctx.accounts.users.insert(args.leaf)
     }
 }

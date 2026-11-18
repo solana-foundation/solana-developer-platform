@@ -145,17 +145,24 @@ pub(crate) fn spend_facts(spend: &[u8]) -> Result<SpendFacts> {
 }
 
 #[cfg(feature = "private")]
+pub(crate) struct LegWithAccounts<'v> {
+    pub leg: Leg,
+    pub accounts: &'v [AccountView],
+}
+
+#[cfg(feature = "private")]
 /// Each leg of `facts` with its accounts, which are the last of `pool`'s, in the legs' order.
-pub(crate) fn legs_with_accounts<'v>(
-    facts: &SpendFacts,
-    pool: &'v [AccountView],
-) -> Result<Vec<(Leg, &'v [AccountView])>> {
+pub(crate) fn legs_with_accounts<'v>(facts: &SpendFacts, pool: &'v [AccountView]) -> Result<Vec<LegWithAccounts<'v>>> {
     let legs: Vec<Leg> = facts.legs.iter().flatten().copied().collect();
     let tail = legs.len().checked_mul(LEG_ACCOUNTS).ok_or(PrivateEarnError::BadData)?;
     let start = pool.len().checked_sub(tail).ok_or(PrivateEarnError::WrongAccount)?;
     let accounts = pool.get(start..).ok_or(PrivateEarnError::WrongAccount)?;
 
-    Ok(legs.into_iter().zip(accounts.chunks(LEG_ACCOUNTS)).collect())
+    Ok(legs
+        .into_iter()
+        .zip(accounts.chunks(LEG_ACCOUNTS))
+        .map(|(leg, accounts)| LegWithAccounts { leg, accounts })
+        .collect())
 }
 
 /// Passes `spend` to the pool's `ring_transact` with `accounts`, in the pool's order. The program

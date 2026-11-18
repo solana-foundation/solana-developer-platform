@@ -15,21 +15,25 @@ extern crate alloc;
 use anchor_lang::prelude::*;
 
 mod buffer;
+mod call;
 mod cpi;
 mod error;
-mod execute;
+mod instructions;
 mod pool;
 #[cfg(feature = "private")]
 mod private;
 mod reader;
-mod ring;
+#[cfg(feature = "private")]
+mod state;
 
 pub use buffer::BUFFER_SEED;
+pub use call::{execute_hash, EXECUTE_ACTION};
 pub use error::PrivateEarnError;
-pub use execute::*;
+pub use instructions::*;
 #[cfg(feature = "private")]
-pub use private::*;
-pub use ring::*;
+pub use private::{CLUSTER, OWNER_SEED};
+#[cfg(feature = "private")]
+pub use state::*;
 
 declare_id!("7Bnvxty4UvuJbUzn7FsBkJu2KEUiqwTQNwndhZcRbS3t");
 
@@ -44,17 +48,11 @@ pub mod private_earn {
     use super::*;
 
     pub fn init_ring(ctx: &mut Context<InitRing>) -> Result<()> {
-        let bump = ctx.bumps.ring_config;
-
-        ctx.accounts.create(bump)
+        InitRing::handler(ctx)
     }
 
-    /// `check` is the data of the registry's `check_intent` for the inner intent.
-    pub fn execute(ctx: &mut Context<Execute>, pool_accounts: u8, spend: &[u8], check: &[u8]) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let args = ExecuteArgs { pool_accounts, spend, check };
-
-        ctx.accounts.execute(&args, &remaining, &ctx.bumps)
+    pub fn execute(ctx: &mut Context<Execute>, args: ExecuteArgs<'_>) -> Result<()> {
+        Execute::handler(ctx, &args)
     }
 }
 
@@ -64,62 +62,30 @@ pub mod private_earn {
     use super::*;
 
     pub fn init_ring(ctx: &mut Context<InitRing>) -> Result<()> {
-        let bump = ctx.bumps.ring_config;
-
-        ctx.accounts.create(bump)
+        InitRing::handler(ctx)
     }
 
-    /// `check` is the data of the registry's `check_intent` for the inner intent.
-    pub fn execute(ctx: &mut Context<Execute>, pool_accounts: u8, spend: &[u8], check: &[u8]) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let args = ExecuteArgs { pool_accounts, spend, check };
-
-        ctx.accounts.execute(&args, &remaining, &ctx.bumps)
+    pub fn execute(ctx: &mut Context<Execute>, args: ExecuteArgs<'_>) -> Result<()> {
+        Execute::handler(ctx, &args)
     }
 
     pub fn init_users(ctx: &mut Context<InitUsers>) -> Result<()> {
-        ctx.accounts.init()
+        InitUsers::handler(ctx)
     }
 
-    /// Adds a bunker owner to the user tree. `proof` is the registration's proof of `leaf`.
-    pub fn register(ctx: &mut Context<Register>, leaf: [u8; 32], proof: &[u8]) -> Result<()> {
-        ctx.accounts.register(leaf, proof)
+    pub fn register(ctx: &mut Context<Register>, args: RegisterArgs<'_>) -> Result<()> {
+        Register::handler(ctx, &args)
     }
 
-    /// `private` is the spend's proof, the user tree's root, and the recovery records. `recent` is
-    /// the slot that the text names.
-    pub fn shield_private(ctx: &mut Context<ShieldPrivate>, spend: &[u8], private: &[u8], recent: u64) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-
-        ctx.accounts.shield(spend, private, recent, &remaining, &ctx.bumps)
+    pub fn shield_private(ctx: &mut Context<ShieldPrivate>, args: ShieldPrivateArgs<'_>) -> Result<()> {
+        ShieldPrivate::handler(ctx, &args)
     }
 
-    /// A transfer to another owner of the pool. `private` is the spend's proof, the user tree's
-    /// root, and the recovery records. `recent` is the slot that the text names.
-    pub fn transfer_private(
-        ctx: &mut Context<TransferPrivate>,
-        spend: &[u8],
-        private: &[u8],
-        recent: u64,
-    ) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-
-        ctx.accounts.transfer(spend, private, recent, &remaining, &ctx.bumps)
+    pub fn transfer_private(ctx: &mut Context<TransferPrivate>, args: TransferPrivateArgs<'_>) -> Result<()> {
+        TransferPrivate::handler(ctx, &args)
     }
 
-    /// `check` is the data of the registry's `check_intent_message`, and `private` is the spend's
-    /// proof, the user tree's root, and the recovery records. `recent` is the slot that the text names.
-    pub fn execute_private(
-        ctx: &mut Context<ExecutePrivate>,
-        pool_accounts: u8,
-        spend: &[u8],
-        check: &[u8],
-        private: &[u8],
-        recent: u64,
-    ) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let args = ExecutePrivateArgs { pool_accounts, spend, check, private, recent };
-
-        ctx.accounts.execute_private(&args, &remaining, &ctx.bumps)
+    pub fn execute_private(ctx: &mut Context<ExecutePrivate>, args: ExecutePrivateArgs<'_>) -> Result<()> {
+        ExecutePrivate::handler(ctx, &args)
     }
 }

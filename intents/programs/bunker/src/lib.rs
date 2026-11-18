@@ -16,15 +16,13 @@ extern crate alloc;
 use anchor_lang::prelude::*;
 
 mod error;
-mod execute;
-mod open;
+mod instructions;
 mod recent;
 mod signed;
 mod state;
 
 pub use error::BunkerError;
-pub use execute::*;
-pub use open::*;
+pub use instructions::*;
 pub use state::{BunkerV1, BUNKER_SEED, VAULT_SEED};
 
 declare_id!("CED9qi4E1YkNpozk6bLnBiVYVNtwwJfXLqD7rN2EGTfe");
@@ -41,14 +39,10 @@ pub mod bunker {
     use super::*;
 
     pub fn open(ctx: &mut Context<Open>, owner: Address) -> Result<()> {
-        ctx.accounts.open(owner, ctx.bumps.bunker)
+        Open::handler(ctx, owner)
     }
 
-    /// `check` is the data of the registry's `check_intent_digest` for the intent. `recent` is the
-    /// slot that the text names, which the SlotHashes sysvar must still hold.
-    pub fn execute(ctx: &mut Context<Execute>, check: &[u8], recent: u64) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-
-        ctx.accounts.execute(check, recent, &remaining)
+    pub fn execute(ctx: &mut Context<Execute>, args: ExecuteArgs<'_>) -> Result<()> {
+        Execute::handler(ctx, &args)
     }
 }

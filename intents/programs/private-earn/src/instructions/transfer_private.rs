@@ -3,17 +3,20 @@
 //! which stay private: the circuit renders both from the recipient's note into the text that the
 //! owner signs. The recipient's nullifier key comes from the pool's user registry, so a page cannot
 //! pay a note that the recipient cannot spend.
+//!
+//! The remaining accounts are the pool's, in its order. The spend has no public leg.
 
 use anchor_lang::prelude::*;
 use sdp_intents_bunker_proof::owner_hash;
+use sdp_intents_inner_intent::SLOT_HASHES;
 use sdp_intents_render::bunker_transfer_text;
 use sdp_intents_spec::Address as SpecAddress;
 
 use crate::error::PrivateEarnError;
 use crate::pool;
 use crate::private::proof::PrivateProof;
-use crate::private::users::{UsersV1, USERS_SEED};
 use crate::private::{recent_slot, CLUSTER, OWNER_SEED};
+use crate::state::{UsersV1, USERS_SEED};
 use crate::RING_AUTH_SEED;
 
 const USER_REGISTRY: Address = Address::from_str_const("regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ");
@@ -35,36 +38,42 @@ pub struct TransferPrivate {
     #[account(seeds = [USERS_SEED], bump)]
     pub users: Account<UsersV1>,
     /// The recipient's record in the pool's user registry.
+    #[account(owner = USER_REGISTRY @ PrivateEarnError::WrongAccount)]
     pub recipient_record: UncheckedAccount,
+    #[account(address = SLOT_HASHES @ PrivateEarnError::WrongAccount)]
     pub slot_hashes: UncheckedAccount,
 }
 
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct TransferPrivateArgs<'a> {
+    pub spend: &'a [u8],
+    /// The spend's proof, the user tree's root, and the recovery records.
+    pub private: &'a [u8],
+    /// The slot that the text names.
+    pub recent: u64,
+}
+
 impl TransferPrivate {
-    /// The remaining accounts are the pool's, in its order. The spend has no public leg.
-    pub fn transfer(
-        &mut self,
-        spend: &[u8],
-        private: &[u8],
-        recent: u64,
-        pool: &[AccountView],
-        bumps: &TransferPrivateBumps,
-    ) -> Result<()> {
-        let facts = pool::spend_facts(spend)?;
+    pub fn handler(ctx: &mut Context<Self>, args: &TransferPrivateArgs<'_>) -> Result<()> {
+        let pool = ctx.remaining_accounts();
+        let accounts = &ctx.accounts;
+
+        let facts = pool::spend_facts(args.spend)?;
         require!(facts.legs.iter().all(Option::is_none), PrivateEarnError::WrongLegs);
 
-        let recipient = recipient(&facts.output_owners, self.owner.address())?;
-        let nullifier_key = registered_nullifier_key(&self.recipient_record, &recipient)?;
+        let recipient = recipient(&facts.output_owners, accounts.owner.address())?;
+        let nullifier_key = registered_nullifier_key(&accounts.recipient_record, &recipient)?;
         let recipient_owner_hash = owner_hash(&recipient, &nullifier_key).map_err(|_| PrivateEarnError::BadData)?;
 
-        let recent = recent_slot(self.slot_hashes.account(), recent)?;
+        let recent = recent_slot(accounts.slot_hashes.account(), args.recent)?;
         let text = bunker_transfer_text(None, &SpecAddress(recipient), CLUSTER, facts.expiry, &recent);
-        let proof = PrivateProof::read(private)?;
-        proof.check(text.as_bytes(), &facts, &self.users, self.owner.address(), &recipient_owner_hash)?;
+        let proof = PrivateProof::read(args.private)?;
+        proof.check(text.as_bytes(), &facts, &accounts.users, accounts.owner.address(), &recipient_owner_hash)?;
 
-        let ring_seeds: [&[u8]; 2] = [RING_AUTH_SEED, &[bumps.ring_config]];
-        let owner_seeds: [&[u8]; 2] = [OWNER_SEED, &[bumps.owner]];
+        let ring_seeds: [&[u8]; 2] = [RING_AUTH_SEED, &[ctx.bumps.ring_config]];
+        let owner_seeds: [&[u8]; 2] = [OWNER_SEED, &[ctx.bumps.owner]];
 
-        pool::ring_transact(pool, spend, &[&ring_seeds, &owner_seeds])
+        pool::ring_transact(&pool, args.spend, &[&ring_seeds, &owner_seeds])
     }
 }
 
@@ -77,10 +86,9 @@ fn recipient(output_owners: &[[u8; 32]], shared: &Address) -> Result<[u8; 32]> {
     Ok(first)
 }
 
-/// The nullifier key that `owner` registered with the pool, from its user record.
+/// The nullifier key that `owner` registered with the pool, from its user record. The record's
+/// address depends on `owner`, which the spend names, so this check stays out of the constraints.
 fn registered_nullifier_key(record: &UncheckedAccount, owner: &[u8; 32]) -> Result<[u8; 32]> {
-    require!(record.owned_by(&USER_REGISTRY), PrivateEarnError::WrongAccount);
-
     let data = record.try_borrow()?;
     let fields = (data.first(), data.get(RECORD_OWNER), data.get(RECORD_BUMP), data.get(RECORD_NULLIFIER_KEY));
     let (Some(&USER_RECORD), Some(record_owner), Some(&bump), Some(key)) = fields else {

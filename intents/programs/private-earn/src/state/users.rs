@@ -22,35 +22,24 @@ pub struct UsersV1 {
     pub roots: [[u8; 32]; ROOTS],
 }
 
-#[derive(Accounts)]
-pub struct InitUsers {
-    #[account(mut)]
-    pub payer: Signer,
-    #[account(init, payer = payer, seeds = [USERS_SEED], bump)]
-    pub users: Account<UsersV1>,
-    pub system_program: Program<System>,
-}
-
-impl InitUsers {
-    pub fn init(&mut self) -> Result<()> {
-        let users = &mut *self.users;
+impl UsersV1 {
+    /// Fills an empty tree: the empty subtree at each level, and its root as every kept root.
+    pub(crate) fn init(&mut self) -> Result<()> {
         let mut node = [0u8; 32];
 
-        for (level, empty) in users.empty.iter_mut().enumerate() {
+        for (level, empty) in self.empty.iter_mut().enumerate() {
             *empty = node;
             node = tree_node(&node, &node).map_err(|_| PrivateEarnError::BadData)?;
-            if let Some(filled) = users.filled.get_mut(level) {
+            if let Some(filled) = self.filled.get_mut(level) {
                 *filled = *empty;
             }
         }
 
-        users.roots = [node; ROOTS];
+        self.roots = [node; ROOTS];
 
         Ok(())
     }
-}
 
-impl UsersV1 {
     pub(crate) fn knows(&self, root: &[u8; 32]) -> bool {
         self.roots.contains(root)
     }

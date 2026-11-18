@@ -152,7 +152,7 @@ pub fn private_arg(proof: &[u8; 256], users_root: &[u8; 32], records: &Records) 
     [&proof[..], users_root, &records.concat()].concat()
 }
 
-/// The text of a `shield_private`, as `programs/private-earn/src/private/shield.rs` renders it.
+/// The text of a `shield_private`, as `programs/private-earn/src/instructions/shield_private.rs` renders it.
 pub struct ShieldText<'a> {
     pub amount: u64,
     pub decimals: u8,

@@ -16,13 +16,13 @@ pub struct Open {
 }
 
 impl Open {
-    pub fn open(&mut self, owner: Address, bump: u8) -> Result<()> {
+    pub fn handler(ctx: &mut Context<Self>, owner: Address) -> Result<()> {
         let (_, vault_bump) = anchor_lang::find_program_address(&[VAULT_SEED, owner.as_ref()], &crate::ID);
 
-        let bunker = &mut *self.bunker;
+        let bunker = &mut *ctx.accounts.bunker;
         bunker.owner = owner;
         bunker.nonce = [0; 8];
-        bunker.bump = bump;
+        bunker.bump = ctx.bumps.bunker;
         bunker.vault_bump = vault_bump;
 
         Ok(())

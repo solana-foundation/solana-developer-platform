@@ -1,19 +1,22 @@
 //! `shield_private`: a public deposit into a new note of a bunker owner. The pool lets a note carry
 //! the owner's mark only when its owner signs, so the shared PDA signs, after the proof. The text
 //! names the deposit, and the spend may hold no other leg, so a page cannot pay any of it elsewhere.
+//!
+//! The remaining accounts are the pool's, in its order.
 
 use alloc::format;
 use alloc::string::{String, ToString};
 
 use anchor_lang::prelude::*;
+use sdp_intents_inner_intent::SLOT_HASHES;
 use sdp_intents_render::{base58, bunker_private_suffix, with_decimals, RecentSlot};
 use sdp_intents_spec::Address as SpecAddress;
 
 use crate::error::PrivateEarnError;
-use crate::pool::{self, Leg};
+use crate::pool::{self, Leg, LegWithAccounts};
 use crate::private::proof::{PrivateProof, NO_RECIPIENT};
-use crate::private::users::{UsersV1, USERS_SEED};
 use crate::private::{recent_slot, CLUSTER, OWNER_SEED};
+use crate::state::{UsersV1, USERS_SEED};
 use crate::RING_AUTH_SEED;
 
 /// A mint's decimals are byte 44 of its data, for SPL Token and Token-2022.
@@ -27,42 +30,47 @@ pub struct ShieldPrivate {
     pub ring_config: UncheckedAccount,
     #[account(seeds = [USERS_SEED], bump)]
     pub users: Account<UsersV1>,
+    #[account(address = SLOT_HASHES @ PrivateEarnError::WrongAccount)]
     pub slot_hashes: UncheckedAccount,
 }
 
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct ShieldPrivateArgs<'a> {
+    pub spend: &'a [u8],
+    /// The spend's proof, the user tree's root, and the recovery records.
+    pub private: &'a [u8],
+    /// The slot that the text names.
+    pub recent: u64,
+}
+
 impl ShieldPrivate {
-    /// The remaining accounts are the pool's, in its order.
-    pub fn shield(
-        &mut self,
-        spend: &[u8],
-        private: &[u8],
-        recent: u64,
-        pool: &[AccountView],
-        bumps: &ShieldPrivateBumps,
-    ) -> Result<()> {
-        let facts = pool::spend_facts(spend)?;
-        let legs = pool::legs_with_accounts(&facts, pool)?;
-        let [(Leg::Deposit(amount), accounts)] = legs.as_slice() else {
+    pub fn handler(ctx: &mut Context<Self>, args: &ShieldPrivateArgs<'_>) -> Result<()> {
+        let pool = ctx.remaining_accounts();
+        let accounts = &ctx.accounts;
+
+        let facts = pool::spend_facts(args.spend)?;
+        let legs = pool::legs_with_accounts(&facts, &pool)?;
+        let [LegWithAccounts { leg: Leg::Deposit(amount), accounts: leg_accounts }] = legs.as_slice() else {
             return Err(PrivateEarnError::WrongLegs.into());
         };
-        let deposit = Leg::Deposit(*amount).accounts(accounts)?;
+        let deposit = Leg::Deposit(*amount).accounts(leg_accounts)?;
         let depositor = deposit.authority.ok_or(PrivateEarnError::WrongLegs)?;
         require!(depositor.is_signer(), PrivateEarnError::WrongLegs);
 
-        let recent = recent_slot(self.slot_hashes.account(), recent)?;
+        let recent = recent_slot(accounts.slot_hashes.account(), args.recent)?;
         let text = shield_text(*amount, deposit.mint, depositor.address(), facts.expiry, &recent)?;
-        PrivateProof::read(private)?.check(
+        PrivateProof::read(args.private)?.check(
             text.as_bytes(),
             &facts,
-            &self.users,
-            self.owner.address(),
+            &accounts.users,
+            accounts.owner.address(),
             &NO_RECIPIENT,
         )?;
 
-        let ring_seeds: [&[u8]; 2] = [RING_AUTH_SEED, &[bumps.ring_config]];
-        let owner_seeds: [&[u8]; 2] = [OWNER_SEED, &[bumps.owner]];
+        let ring_seeds: [&[u8]; 2] = [RING_AUTH_SEED, &[ctx.bumps.ring_config]];
+        let owner_seeds: [&[u8]; 2] = [OWNER_SEED, &[ctx.bumps.owner]];
 
-        pool::ring_transact(pool, spend, &[&ring_seeds, &owner_seeds])
+        pool::ring_transact(&pool, args.spend, &[&ring_seeds, &owner_seeds])
     }
 }
 

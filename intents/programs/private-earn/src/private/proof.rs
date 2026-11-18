@@ -5,7 +5,7 @@ use sdp_intents_bunker_proof::{identity, recovery_hash, verify_spend, SpendState
 
 use crate::error::PrivateEarnError;
 use crate::pool::SpendFacts;
-use crate::private::users::UsersV1;
+use crate::state::UsersV1;
 
 const PROOF_LEN: usize = 256;
 

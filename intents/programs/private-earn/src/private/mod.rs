@@ -8,18 +8,7 @@
 //! lock the owner's notes: the circuit binds each note to the owner's registered keys, the program
 //! binds each public leg to what the text says, and a transfer's note holds what the text names.
 
-mod proof;
-mod register;
-mod shield;
-mod spend;
-mod transfer;
-mod users;
-
-pub use register::*;
-pub use shield::*;
-pub use spend::*;
-pub use transfer::*;
-pub use users::*;
+pub(crate) mod proof;
 
 use anchor_lang::prelude::*;
 use sdp_intents_inner_intent::slot_hash;

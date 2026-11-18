@@ -16,7 +16,8 @@ no-entrypoint = []
 cpi = ["no-entrypoint"]
 idl-build = []
 no-log-ix-name = []
-# Bunker owners' private spends (`src/private`). Off by default, so a release can leave them out.
+# Bunker owners' private spends (`src/private` and their instructions). Off by default, so a
+# release can leave them out.
 private = ["dep:sdp-intents-bunker-proof", "dep:sdp-intents-render"]
 # The cluster that a private text names. A build with neither names mainnet.
 devnet = []

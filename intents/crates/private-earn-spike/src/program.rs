@@ -12,7 +12,7 @@ pub const REGISTRY: Address = Address::from_str_const("9sgttDZ2vnzb85HWuQbx8vy6B
 pub const SYSTEM: Address = Address::from_str_const("11111111111111111111111111111111");
 const UPGRADEABLE_LOADER: Address = Address::from_str_const("BPFLoaderUpgradeab1e11111111111111111111111");
 
-/// The domain of `execute`'s hash. `programs/private-earn/src/execute.rs` holds the same.
+/// The domain of `execute`'s hash. `programs/private-earn/src/call.rs` holds the same.
 const EXECUTE_ACTION: &[u8] = b"sdp-ring/execute/v1";
 
 pub fn ring_config() -> Address {
@@ -46,7 +46,7 @@ fn declared() -> [Address; 3] {
 }
 
 /// The `ring_data_hash` that the program accepts for an `execute` with `inner`, as `execute_hash`
-/// in `programs/private-earn/src/execute.rs` computes it.
+/// in `programs/private-earn/src/call.rs` computes it.
 pub fn execute_hash(pool_accounts: u8, inner: &CheckCall) -> [u8; 32] {
     let hasher = Sha256::new().chain_update(EXECUTE_ACTION).chain_update([pool_accounts]).chain_update(&inner.data);
     let hasher = declared().iter().fold(hasher, |hasher, address| hasher.chain_update(address));
