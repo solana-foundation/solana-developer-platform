@@ -679,15 +679,15 @@ not transactions. A wallet such as Solflare shows the text as it signs it, so th
 what runs. The vault, a PDA with no data, holds the funds, and anyone sends and pays.
 
 ```
-[Ed25519: the owner signs the text] [bunker.execute { check_intent_message's data }]
+[Ed25519: the owner signs the text] [bunker.execute { check_intent_digest's data }]
 ```
 
 1. `execute` reads the owner's key and the text from the Ed25519 instruction right before it.
-2. The registry's `check_intent_message` checks the instructions as `check_intent` does, and
-   returns the intent's part of the message, which `sdp-intents-render` renders onchain and
-   offchain alike.
-3. The text must be that part, then ` || bunker on <cluster> | nonce <n> | expires <UTC time> |
-   after slot <slot> <hash>`. The nonce counts up, so a text runs once.
+2. The registry's `check_intent_digest` checks the instructions as `check_intent` does, and
+   returns the SHA-256 of the intent's part of the message, which `sdp-intents-render` renders
+   onchain and offchain alike. A part can be longer than the 1,024 bytes of return data.
+3. The text must end with ` || bunker on <cluster> | nonce <n> | expires <UTC time> | after slot
+   <slot> <hash>`, and the rest must hash to the digest. The nonce counts up, so a text runs once.
 4. The slot must be one that the SlotHashes sysvar holds, and `<hash>` the first 12 base58
    characters of its hash. Nobody knows a slot's hash before the slot, and the sysvar keeps 512
    slots. So a text dies about 3.4 minutes after the slot that it names, whatever its expiry. A
@@ -708,7 +708,20 @@ under CPI returns only a hash, so for a program recipe the planner simulates the
 the top level and passes its result as `{builder.intent}`. The multisig's builder calls the inner
 builder by CPI, with the vault as the rent payer, and uses the result only when its hash matches.
 It then compiles the instructions into the multisig's instructions. `verify_intent` checks that the
-inner implementation is approved, and the message shows the inner implementation's message.
+inner implementation is approved, and the message shows the inner implementation's message, with
+the outputs of the build, such as an upgrade's executable hash. The multisig's builder accepts the
+build only when its outputs are the inner builder's.
+
+A stated intent can be a static flow whose steps fit one transaction, such as
+`bpf-upgrade-and-idl`. The build holds each step's intent and build. The multisig's builder checks
+that each step is the flow's step with the inputs that the flow binds and the flow's options,
+refuses a step with a `ready` condition, and builds each step with its own guards. `verify_intent`
+checks that the flow's and each step's implementations are approved. The message is the flow's
+outcome, then each step's, then each guarantee once:
+
+```
+propose Squads transaction 2 of <multisig> as <member>: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; ..., then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, ..., guaranteed onchain: nothing leaves <vault>; ...
+```
 
 An approval or an execution names a transaction that the multisig already holds, so the transaction
 is its one `intent` output: the SHA-256 of its instructions in message form, where each account
@@ -716,7 +729,8 @@ takes the union of its roles, because a stored message holds one role for each a
 reads the stored transaction. The transaction carries a witness: the intent that builds those
 instructions, and its accounts. `verify_intent` and `check_intent_message` build the witness as
 `check_intent` builds any intent, compare its message form with the output, and render its outcome
-where the message names the output. A member, or a bunker's owner, reads what the vote is for:
+where the message names the output. The witness of a stated flow holds each step as a part, and the
+parts' instructions together must hash to the output. A member, or a bunker's owner, reads what the vote is for:
 
 ```
 approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from <Squads vault> to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
@@ -740,12 +754,17 @@ of any version.
    vault. They hold whoever executes the transaction. The vault's rent allowance is the rent of the
    accounts that the instructions create. A witness or a proposal includes the guard calls, so the
    comparison covers them, and the message shows the inner intent's guarantees.
-2. A witness or a stated intent has a static or a program recipe, holds no intent, and its builder
-   names no signer. A stated intent's message names only its inputs.
+2. A witness or a stated intent has a static or a program recipe, or is a static flow of them,
+   holds no intent, and its builder names no signer. A stated intent's message names no account
+   and no payer.
 3. A stored transaction that loads keys from lookup tables takes a `MoreAccounts` round for the
    tables. The builder refuses a proposal that does not fit one Squads transaction. Batches can be intents that create a batch and add one
    stated intent to it each, and wait for a design of approvals across their transactions.
 4. An approval with its witness is about 1,560 bytes, so it needs a v1 transaction.
+5. A proposal of `bpf-upgrade-and-idl` with its guards is about 5.5 KB, and a bunker's about
+   6.7 KB, over a v1 transaction's 4 KB. Each guard call repeats its step's intent and outputs, and
+   the bunker adds its text and 43 accounts. Without guards the proposal is about 3.6 KB and the
+   bunker's about 4.9 KB. LiteSVM does not limit the size, so the tests prove the logic only.
 
 **Program administration.** `program.upgrade` swaps a program's executable for a buffer's
 (`bpf-upgrade`, the upgradeable loader's `Upgrade`), and `program.setIdl` sets a program's IDL in
@@ -1647,6 +1666,13 @@ intents into as few transactions as fit, in order, with each segment whole. A st
 before it when its bytes do not depend on their results, or when they land as a bundle. Each
 transaction proves its own message.
 
+The service packs consecutive steps of a static flow from the current one while each later step
+has no `ready` condition, names no earlier step, and has a static or a program recipe, which the
+planner builds on the state that the earlier segments leave. It plans the most steps that fit,
+down to one. Each segment's `verify_intent` carries its own step's position, and the message starts
+`steps <i>-<j> of <n>`, with an outcome for each step. `progress` records the one transaction under
+each step that it packs, and the step list shows them all as current.
+
 | `land` | The steps reach the chain | The planner |
 | :-- | :-- | :-- |
 | `inOrder` | The caller sends each step after the step before it lands | Plans each step on the state that the earlier steps predict. A step whose state changed fails onchain, and the loop plans it again. |
@@ -1888,7 +1914,9 @@ Production is a separate project with its own design document.
 | SDP's ring program with share notes and a float, `check_intent`, `check_intent_after`, and projected state | Private Kamino and Jupiter Lend positions as share notes enter and exit on a mainnet fork, with no protocol code in the program (4.17). |
 | The bunker, `check_intent_message`, and the playground's bunker mode | A USDC and a SOL transfer land from a text signature. Other text, a replay, and another key fail (`e2e/bunker.mjs`). |
 | Squads v4 propose with a stated intent of a static or a program recipe, and approve and execute with a witness, for a keypair member and a bunker | In LiteSVM with the mainnet Squads v4 program, each one lands, and an approval of a proposal plans with the same witness. A witness, a stated intent, or a stored transaction that differs fails, and so does a bunker text that names another transfer (`programs/registry/tests/registry/squads`). |
-| Program upgrades and IDLs as intents | In LiteSVM, an upgrade lands with the buffer's executable hash and the verify record in its message, and an IDL lands in the mainnet program metadata program with its hash (`programs/registry/tests/registry/upgrade.rs`). |
+| Program upgrades and IDLs as intents | In LiteSVM, an upgrade lands with the buffer's executable hash and the verify record in its message, and an IDL lands in the mainnet program metadata program with its hash. The builder refuses an IDL buffer that another key controls (`programs/registry/tests/registry/upgrade.rs`). |
+| Packing a static flow's steps, `bpf-upgrade-and-idl` | One transaction upgrades a program and sets its IDL, with a `verify_intent` for each step, through `POST /v1/intents` on a mainnet fork (`e2e/squads.mjs`) and in LiteSVM. |
+| A stated flow and a witnessed flow in Squads v4, and `check_intent_digest` | In LiteSVM, a keypair member proposes, approves, and executes `bpf-upgrade-and-idl`, and a bunker proposes it four programs deep. Neither fits a cluster's transaction (4.7). |
 | A bunker's private spends: registration, shield, transfer to another owner, and `execute_private`, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays part to another owner, and enters Kamino with the rest. A proof of other text fails, and so does a text that names another amount (`tests/bunker.rs`, `e2e/bunker-private.mjs`). |
 
 The prototype also serves `POST /v1/prepare`, which returns the plan of a request of one step,
@@ -1910,8 +1938,9 @@ Not built:
 6. The postconditions and clusters that SDP's other modules need (4.18).
 7. Of flows (4.19): program and remote flows, `POST /v1/intents/recover`, which finds an owner's
    stopping points with no `progress`, step inputs from earlier steps' outputs, the `data`,
-   `balance`, and `committed` conditions, named terminal outcomes, the recoverable check, packing
-   several intents into several transactions, Jito bundles, and `execute_step`.
+   `balance`, and `committed` conditions, named terminal outcomes, the recoverable check, Jito
+   bundles, and `execute_step`.
+9. A Squads proposal of a stated flow that fits a cluster's transaction (4.7).
 8. A limit on the spends that the local wallet records and never signs. It is a development
    wallet, and it keeps them in memory until it restarts.
 

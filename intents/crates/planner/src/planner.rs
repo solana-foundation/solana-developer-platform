@@ -23,7 +23,8 @@ pub struct PlanRequest<'a> {
     pub priority_fee_lamports: u64,
     /// How long after the planner reads the clock the transaction can still land.
     pub valid_for_seconds: u64,
-    /// The flow that this plan is a step of. Such a plan holds one intent.
+    /// The flow that this plan's intents are consecutive steps of, from `flow.step`. A recovery is
+    /// the plan's only intent.
     pub flow: Option<FlowStep<'a>>,
 }
 use crate::{FrozenTransaction, RemoteAnswer, RemoteCall, ShieldedCall, SimulationResult, Transaction};
@@ -116,10 +117,12 @@ impl<'a> Planner<'a> {
         }
 
         if let Some(flow) = request.flow {
-            let [step] = request.intents.as_slice() else { return Err(PlanError::NotTheFlowStep(flow.step)) };
-            flow.check_binding(&sdp_intents_spec::Intent::parse(step.intent)?, request.payers)?;
-            let data = flow.data(sdp_intents_spec::Implementation::parse(step.implementation)?.private_inputs()?)?;
-            segments.iter_mut().for_each(|segment| segment.flow = data.clone());
+            for ((segment, step), offset) in segments.iter_mut().zip(&request.intents).zip(0u8..) {
+                let position = flow.at(offset)?;
+                position.check_binding(&sdp_intents_spec::Intent::parse(step.intent)?, request.payers)?;
+                segment.flow =
+                    position.data(sdp_intents_spec::Implementation::parse(step.implementation)?.private_inputs()?)?;
+            }
         }
 
         Ok(Self {
@@ -178,7 +181,9 @@ impl<'a> Planner<'a> {
         }
 
         if let (Some(flow), None) = (self.flow, &self.flow_part) {
-            match flow.render(self.payers, chain)? {
+            let count = u8::try_from(self.segments.len()).map_err(|_| PlanError::NotTheFlowStep(flow.step))?;
+
+            match flow.render(self.payers, chain, count)? {
                 FlowRender::Missing(addresses) => return Ok(Step::Fetch(addresses)),
                 FlowRender::Rendered(part) => self.flow_part = Some(part),
             }
@@ -275,7 +280,11 @@ impl<'a> Planner<'a> {
             None => Transaction {
                 fee_payer: *self.payers.fee,
                 instructions: core::mem::take(&mut self.instructions),
-                budget: Budget::measured(last.units_consumed, last.loaded_accounts_data_size),
+                budget: Budget::measured(
+                    last.units_consumed,
+                    last.loaded_accounts_data_size,
+                    self.intents.iter().any(|intent| intent.builder.is_some()),
+                ),
                 priority_fee_lamports: self.priority_fee_lamports,
             },
         };

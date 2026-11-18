@@ -59,6 +59,9 @@ impl From<ChainError> for ServiceError {
 }
 
 /// A failed simulation also gives the program logs, which name the instruction and the reason.
+/// The code of a plan over a transaction's or a message's limit. A flow then packs fewer steps.
+pub const DOES_NOT_FIT: &str = "doesNotFit";
+
 impl From<PlanError> for ServiceError {
     fn from(error: PlanError) -> Self {
         let details = match &error {
@@ -66,7 +69,12 @@ impl From<PlanError> for ServiceError {
             _ => Value::Null,
         };
 
-        Self { details, ..Self::refused("plan", error.to_string()) }
+        let code = match error {
+            PlanError::DoesNotFit { .. } | PlanError::MessageTooLong { .. } => DOES_NOT_FIT,
+            _ => "plan",
+        };
+
+        Self { details, ..Self::refused(code, error.to_string()) }
     }
 }
 

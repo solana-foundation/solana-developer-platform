@@ -75,6 +75,23 @@ impl InnerIntent<'_> {
         }
     }
 
+    /// Calls `check_intent_digest` with the check's data, and returns the SHA-256 of the intent's
+    /// part of the message that the registry rendered.
+    pub fn checked_digest(&self) -> Result<[u8; 32], pinocchio::error::ProgramError> {
+        if self.check.get(..8) != Some(&discriminator(b"global:check_intent_digest")[..]) {
+            return Err(InnerError::WrongCheck.into());
+        }
+
+        self.call_registry(self.check)?;
+
+        match get_return_data() {
+            Some(returned) if *returned.program_id() == REGISTRY => {
+                returned.as_slice().try_into().map_err(|_| InnerError::NoText.into())
+            }
+            _ => Err(InnerError::NoText.into()),
+        }
+    }
+
     /// Runs the checked instructions as the PDA of `signer_seeds`, then `check_intent_after`.
     pub fn run(&self, data: &CheckData<'_>, signer_seeds: &[&[u8]]) -> ProgramResult {
         let indexed = self.accounts.get(CHECK_FIXED_ACCOUNTS..).ok_or(InnerError::WrongAccount)?;

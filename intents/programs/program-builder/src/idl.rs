@@ -3,6 +3,9 @@
 //! encoding, compression, and format. The message names the SHA-256 of the bytes that it stores,
 //! with that format, so a signer compares them with the file that they wrote to the buffer.
 //!
+//! The signer must hold the buffer's authority too. The message names the hash of the buffer's bytes
+//! when it is planned, and only the buffer's authority can change those bytes before the set lands.
+//!
 //! A metadata account's 96-byte header holds a discriminator, the program, an authority that is all
 //! zeros when unset, the mutable and canonical flags, the seed, the encoding, the compression, the
 //! format, the data source, the data length, and padding.
@@ -61,6 +64,11 @@ pub fn set_idl(build: &mut Build<'_>, accounts: &IdlAccounts<'_>) -> core::resul
     }
 
     let buffer = accounts.buffer.try_borrow()?;
+
+    if buffer.get(AUTHORITY) != Some(accounts.authority.address().as_ref()) {
+        return Err(Refusal::BufferAuthority.into());
+    }
+
     let idl = match buffer.first() {
         Some(&BUFFER) => buffer.get(HEADER_LEN..).ok_or(Refusal::NotMetadata)?,
         _ => return Err(Refusal::NotMetadata.into()),

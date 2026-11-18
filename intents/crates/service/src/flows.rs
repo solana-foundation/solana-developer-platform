@@ -120,7 +120,7 @@ pub async fn check_request(service: &Service, request: &Value) -> Result<(), Ser
     let catalog = catalog(documents.iter().flat_map(|intent| [&intent.interface, &intent.implementation]))?;
     let mut request = request.clone();
     let witnesses = crate::nested::take_witnesses(&mut request);
-    witnesses.iter().try_for_each(|witnesses| crate::nested::compile_witnesses(&catalog, witnesses).map(drop))?;
+    witnesses.iter().try_for_each(|witnesses| crate::nested::compile_witnesses(&catalog, witnesses, &[]).map(drop))?;
     let text = crate::amounts::in_base_units(&service.chain, &catalog, &request).await?.to_string();
     let compiled = catalog.compile_plan(&text).map_err(|report| ServiceError::compile(&report, &text))?;
     let payers = Payers { fee: &compiled.payers.fee, rent: &compiled.payers.rent };
@@ -154,7 +154,10 @@ async fn planned(
 ) -> Result<Planning, ServiceError> {
     let mut request: Value = serde_json::from_str(text)?;
     let registry = Registry { chain: &service.chain };
-    let documents = registry.intent_documents(&references(&request)?).await?;
+    let nested_steps = crate::nested::NestedSteps::read(&service.chain, &request).await?;
+    let all_references: Vec<IntentReference> =
+        references(&request)?.into_iter().chain(nested_steps.references()?).collect();
+    let documents = registry.intent_documents(&all_references).await?;
     let witnesses = crate::nested::take_witnesses(&mut request);
     let flow_documents = match flow {
         Some(flow) => registry.intent_documents(&references(flow.request)?).await?,
@@ -190,7 +193,13 @@ async fn planned(
     };
     let compiled_witnesses = witnesses
         .iter()
-        .map(|witnesses| crate::nested::compile_witnesses(&catalog, witnesses))
+        .zip(nested_steps.witnesses.iter().map(Vec::as_slice).chain(core::iter::repeat(&[][..])))
+        .map(|(witnesses, steps)| crate::nested::compile_witnesses(&catalog, witnesses, steps))
+        .collect::<Result<Vec<_>, _>>()?;
+    let stated_steps = nested_steps
+        .stated
+        .iter()
+        .map(|steps| crate::nested::compile_steps(&catalog, steps))
         .collect::<Result<Vec<_>, _>>()?;
     let planner_witnesses: Vec<Vec<Witness<'_>>> = compiled_witnesses
         .iter()
@@ -202,6 +211,7 @@ async fn planned(
                     implementation: &witness.implementation,
                     intent: &witness.intent,
                     rent_payer: witness.rent_payer,
+                    steps: &witness.steps,
                 })
                 .collect()
         })
@@ -211,11 +221,13 @@ async fn planned(
             .intents
             .iter()
             .zip(planner_witnesses.iter().map(Vec::as_slice).chain(core::iter::repeat(&[][..])))
-            .map(|(intent, witnesses)| IntentDocuments {
+            .zip(stated_steps.iter().map(Vec::as_slice).chain(core::iter::repeat(&[][..])))
+            .map(|((intent, witnesses), stated_steps)| IntentDocuments {
                 interface: &intent.interface.bytes,
                 implementation: &intent.implementation.bytes,
                 intent: &intent.bytes,
                 witnesses,
+                stated_steps,
             })
             .collect(),
         payers: Payers { fee: &compiled.payers.fee, rent: &compiled.payers.rent },

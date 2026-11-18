@@ -12,8 +12,6 @@ use crate::bunker::{discriminator, meta, vec_bytes};
 /// `verify_intent`'s instructions sysvar, fee payer, rent payer, two indexes, and two versions.
 const VERIFY_FIXED_ACCOUNTS: usize = 7;
 const LAYOUT_LEN: usize = 8 + 4 + 8;
-/// A stated intent's interface index and implementation index.
-const STATED_ACCOUNTS: usize = 2;
 
 /// The registry instruction that checks the intent.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +19,8 @@ pub enum CheckInstruction {
     CheckIntent,
     /// `check_intent`, then the intent's part of the message as the return data.
     CheckIntentMessage,
+    /// `check_intent`, then the SHA-256 of the intent's part of the message as the return data.
+    CheckIntentDigest,
 }
 
 impl CheckInstruction {
@@ -28,6 +28,7 @@ impl CheckInstruction {
         match self {
             Self::CheckIntent => "global:check_intent",
             Self::CheckIntentMessage => "global:check_intent_message",
+            Self::CheckIntentDigest => "global:check_intent_digest",
         }
     }
 }
@@ -152,15 +153,15 @@ impl<'a> VerifyArguments<'a> {
     }
 
     /// The accounts of the nested intents, which end `verify_intent`'s accounts: each witness's
-    /// header starts with its account count, and five `Vec<u8>` follow the header. A stated
-    /// intent's two indexes come last.
+    /// header starts with its account count, and six `Vec<u8>` follow the header. Two indexes for
+    /// each stated intent, a stated flow's steps included, come last.
     fn witness_accounts(&self) -> Result<usize, String> {
         let Some((&count, mut rest)) = self.nested.split_first() else { return Ok(0) };
 
         let witnesses = (0..count).try_fold(0usize, |total, _| {
             let ([accounts, _, _], tail) =
                 rest.split_first_chunk::<3>().map(|(header, tail)| (*header, tail)).ok_or("the witnesses are short")?;
-            rest = (0..5).try_fold(tail, |tail, _| {
+            rest = (0..6).try_fold(tail, |tail, _| {
                 let (len, tail) = tail.split_first_chunk::<4>().ok_or("the witnesses are short")?;
                 let len = usize::try_from(u32::from_le_bytes(*len)).map_err(text)?;
 
@@ -171,7 +172,7 @@ impl<'a> VerifyArguments<'a> {
         })?;
         let stated = match rest {
             [0] => 0,
-            [1, build @ ..] if build.len() >= 4 => STATED_ACCOUNTS,
+            [stated_intents, build @ ..] if build.len() >= 4 => usize::from(*stated_intents).saturating_mul(2),
             _ => return Err("the nested intents do not parse".to_owned()),
         };
 

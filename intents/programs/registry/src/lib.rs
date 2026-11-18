@@ -212,6 +212,28 @@ pub mod registry {
         verify::check_intent_message(&ctx.accounts, &passed, args)
     }
 
+    /// `check_intent`, then the SHA-256 of the intent's part of the message as the return data. A
+    /// part may be longer than the return data holds, so a program that holds the signed message
+    /// compares hashes.
+    // The arguments are the instruction's data as clients encode it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn check_intent_digest(
+        ctx: &mut Context<CheckIntent>,
+        intent: &[u8],
+        outputs: &[u8],
+        bumps: &[u8],
+        builder_bumps: &[u8],
+        layout: SegmentLayout,
+        chain_len: u8,
+        instructions: &[u8],
+        nested: &[u8],
+    ) -> Result<()> {
+        let passed = ctx.remaining_accounts();
+        let args = verify::CheckArgs { intent, outputs, bumps, builder_bumps, layout, chain_len, instructions, nested };
+
+        verify::check_intent_digest(&ctx.accounts, &passed, args)
+    }
+
     /// Writes the state of an intent's guarded accounts to the payer's memory account, before a stored
     /// transaction runs the intent's instructions (`sdp_intents_lighthouse::HeldGuards`).
     pub fn remember_guards(

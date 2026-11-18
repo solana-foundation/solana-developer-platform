@@ -88,6 +88,8 @@ pub struct IntentDocuments<'a> {
     pub intent: &'a [u8],
     /// The intent that each intent output's accounts hold, in the order of the outputs.
     pub witnesses: &'a [Witness<'a>],
+    /// When the intent states a flow, the flow's step intents, in order.
+    pub stated_steps: &'a [Vec<u8>],
 }
 
 /// An intent that a recipe's accounts hold, such as a multisig's stored transaction, and the
@@ -98,4 +100,6 @@ pub struct Witness<'a> {
     pub implementation: &'a [u8],
     pub intent: &'a [u8],
     pub rent_payer: sdp_intents_spec::Address,
+    /// When the witness is a flow, the flow's step intents, in order.
+    pub steps: &'a [Vec<u8>],
 }

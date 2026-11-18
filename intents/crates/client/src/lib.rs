@@ -302,6 +302,7 @@ mod tests {
                     implementation: &intent.implementation.bytes,
                     intent: &intent.bytes,
                     witnesses: &[],
+                    stated_steps: &[],
                 })
                 .collect(),
             payers: Payers { fee: &plan.payers.fee, rent: &plan.payers.rent },

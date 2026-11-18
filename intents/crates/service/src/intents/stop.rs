@@ -37,7 +37,7 @@ pub(super) async fn advance(
         Some(after) => after,
         None => {
             if let Some(wait) = settle_in_flight(service, &mut progress, at).await? {
-                let list = StepList { names: at.names, current: at.current, stopped: true };
+                let list = StepList::stopped(at.names, at.current);
 
                 return answer(&progress, &list, wait);
             }
@@ -46,7 +46,7 @@ pub(super) async fn advance(
             at.current
         }
     };
-    let list = StepList { names: at.names, current: after, stopped: true };
+    let list = StepList::stopped(at.names, after);
     let last = after.checked_sub(1);
     let recovery = last.and_then(|last| Some((last, at.steps.recovery(last)?, at.names.get(last)?)));
 
@@ -62,17 +62,17 @@ pub(super) async fn advance(
     match in_flight(service, &progress, &name, at.outcomes).await? {
         Flight::Pending(step) => return answer(&progress, &list, sign(step)),
         Flight::Landing(until) => return answer(&progress, &list, until),
-        Flight::Gone => progress.step(&name).planned = None,
+        Flight::Gone => progress.clear_planned(&name),
         Flight::Idle => {}
     }
 
     let bindings = Bindings { progress: &progress };
     let target = PlanTarget {
-        text: bindings.intent_request(intent)?,
+        text: bindings.steps_request(&[intent])?,
         outer: Some(bindings.pinned_request()),
         position: u8::try_from(last).map_err(|_| ServiceError::refused("flow", "a flow holds at most 127 steps"))?,
         recovery: true,
-        name: &name,
+        names: core::slice::from_ref(&name),
     };
     let next = plan_intent(service, &mut progress, target, built, tamper).await?;
 
@@ -94,7 +94,7 @@ async fn settle_in_flight(
                 return Ok(Some(expiry_wait(name, expires.map(|expires| expires.block_height))));
             }
             Flight::Landing(until) => return Ok(Some(until)),
-            Flight::Gone => progress.step(name).planned = None,
+            Flight::Gone => progress.clear_planned(name),
             Flight::Idle => {}
         }
     }

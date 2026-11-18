@@ -46,6 +46,8 @@ pub(crate) struct VerifyIntent<'v> {
     pub(crate) witnesses: &'v [PlannedWitness],
     /// The stated intent's build as a borsh `Vec<u8>`, or empty for a static recipe.
     pub(crate) stated_build: &'v [u8],
+    /// The step intents of a stated flow.
+    pub(crate) stated_steps: &'v [Vec<u8>],
 }
 
 /// The instructions of a segment after `verify_intent`, which `verify_intent` checks, so a signer
@@ -74,7 +76,7 @@ impl VerifyIntent<'_> {
             version_address(DocumentKind::Interface, interface)?,
             version_address(DocumentKind::Implementation, implementation)?,
         ];
-        let stated_indexes = stated_indexes(recipe)?;
+        let stated_indexes = stated_indexes(recipe, self.stated_steps)?;
         let table_len = recipe.implementation().accounts()?.len();
         let table = (0u8..)
             .take(table_len)
@@ -96,18 +98,18 @@ impl VerifyIntent<'_> {
             .chain(self.guarded.iter().copied())
             .chain(flow_version)
             .chain(self.witnesses.iter().flat_map(|witness| witness.accounts.iter().copied()))
-            .chain(stated_indexes.into_iter().flatten())
+            .chain(stated_indexes.iter().flatten().copied())
             .map(|address| AccountMeta { address, role: AccountRole::Readonly })
             .collect();
 
-        Ok(Instruction { program: REGISTRY_PROGRAM, accounts, data: self.data(stated_indexes.is_some())? })
+        Ok(Instruction { program: REGISTRY_PROGRAM, accounts, data: self.data(stated_indexes.len())? })
     }
 
     /// The Anchor discriminator, then each argument in borsh: the intent, the builder roles, and the
     /// outputs as a `u32` length and the bytes, then the layout: the rent cap, the count of guarded
     /// accounts, the counts of the segment, and the expiry, then the flow context and the witnesses,
     /// each as a `Vec<u8>`. The witnesses are their count, then each one, or nothing.
-    fn data(&self, stated: bool) -> Result<Vec<u8>, PlanError> {
+    fn data(&self, stated_intents: usize) -> Result<Vec<u8>, PlanError> {
         let length = |bytes: &[u8]| {
             u32::try_from(bytes.len()).map_err(|_| PlanError::DoesNotFit {
                 limit: Limit::Bytes,
@@ -121,7 +123,7 @@ impl VerifyIntent<'_> {
             used: self.guarded.len(),
             max: usize::from(u8::MAX),
         })?;
-        let nested = nested(self.witnesses, stated.then_some(self.stated_build))?;
+        let nested = nested(self.witnesses, stated_intents, self.stated_build)?;
 
         Ok([
             &discriminator[..],
@@ -148,39 +150,39 @@ impl VerifyIntent<'_> {
 }
 
 /// The nested intents as `verify_intent` takes them: the count of witnesses, each one, then the
-/// count of stated intents and the stated intent's build, or nothing.
-fn nested(witnesses: &[PlannedWitness], stated_build: Option<&[u8]>) -> Result<Vec<u8>, PlanError> {
-    if witnesses.is_empty() && stated_build.is_none() {
+/// count of stated intents, a stated flow's steps included, and the stated intent's build, or nothing.
+fn nested(witnesses: &[PlannedWitness], stated_intents: usize, stated_build: &[u8]) -> Result<Vec<u8>, PlanError> {
+    if witnesses.is_empty() && stated_intents == 0 {
         return Ok(Vec::new());
     }
 
-    let count = u8::try_from(witnesses.len()).map_err(|_| PlanError::DoesNotFit {
-        limit: Limit::Accounts,
-        used: witnesses.len(),
-        max: usize::from(u8::MAX),
-    })?;
-    let witnesses = witnesses.iter().flat_map(|witness| witness.bytes.iter().copied());
+    let byte = |count: usize| {
+        u8::try_from(count).map_err(|_| PlanError::DoesNotFit {
+            limit: Limit::Accounts,
+            used: count,
+            max: usize::from(u8::MAX),
+        })
+    };
+    let witness_bytes: Vec<u8> = witnesses.iter().flat_map(|witness| witness.bytes.iter().copied()).collect();
+    let build = if stated_intents == 0 { &[][..] } else { stated_build };
 
-    let empty = [0u8; 4];
-    let stated = [u8::from(stated_build.is_some())].into_iter().chain(stated_build.unwrap_or(&empty).iter().copied());
-
-    Ok([count]
-        .into_iter()
-        .chain(witnesses)
-        .chain(stated.take(if stated_build.is_some() { usize::MAX } else { 1 }))
-        .collect())
+    Ok([&[byte(witnesses.len())?][..], &witness_bytes, &[byte(stated_intents)?], build].concat())
 }
 
-/// The interface index and the implementation index of the stated intent, whose approval
-/// `verify_intent` checks.
-fn stated_indexes(recipe: &Recipe<'_>) -> Result<Option<[Address; 2]>, PlanError> {
-    let Some(stated) = recipe.stated_intent()? else { return Ok(None) };
-    let intent = sdp_intents_spec::Intent::parse(stated.document)?;
+/// The interface index and the implementation index of the stated intent, and of each step of a
+/// stated flow, whose approval `verify_intent` checks.
+fn stated_indexes(recipe: &Recipe<'_>, steps: &[Vec<u8>]) -> Result<Vec<[Address; 2]>, PlanError> {
+    let Some(stated) = recipe.stated_intent()? else { return Ok(Vec::new()) };
+    let indexes = |intent: &[u8]| -> Result<[Address; 2], PlanError> {
+        let intent = sdp_intents_spec::Intent::parse(intent)?;
 
-    Ok(Some([
-        index_address(DocumentKind::Interface, intent.interface())?,
-        index_address(DocumentKind::Implementation, intent.implementation())?,
-    ]))
+        Ok([
+            index_address(DocumentKind::Interface, intent.interface())?,
+            index_address(DocumentKind::Implementation, intent.implementation())?,
+        ])
+    };
+
+    core::iter::once(stated.document).chain(steps.iter().map(Vec::as_slice)).map(indexes).collect()
 }
 
 /// The Anchor discriminator of `verify_intent`: the first 8 bytes of the SHA-256 of

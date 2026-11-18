@@ -20,9 +20,9 @@ use crate::plan::{message_part, plan_message, MessageHeader};
 use crate::registry::{verify_intent_discriminator, version_address, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 use crate::shielded::{self, ShieldedSpend};
 use crate::stated::{stated_message, StatedMessage};
-use crate::witness::{decode_witnesses, DecodedWitness, STATED_ACCOUNTS};
+use crate::witness::{decode_witnesses, DecodedWitness};
 use crate::{Instruction, PlanError, Transaction};
-use sdp_intents_render::{Column, MessagePart, Values};
+use sdp_intents_render::{Column, MessagePart, NestedText, Values};
 
 /// A version account holds the 8-byte discriminator, the version, and the publish slot, then the
 /// document.
@@ -84,7 +84,7 @@ pub enum VerifyError {
     PayersDiffer,
     /// The `verify_intent` instructions name different expiries.
     ExpiriesDiffer,
-    /// The `verify_intent` instructions name different flows, or a flow step holds more than one.
+    /// The `verify_intent` instructions name different flows, or steps that are not consecutive.
     FlowsDiffer,
     /// The `verify_intent` at this position holds a private intent with its private inputs
     /// blanked, and the caller knows no intent that blanks to it, so the message cannot be read.
@@ -201,7 +201,7 @@ pub fn verify_transaction<C: Chain>(
         .map(|(verify, intent)| part(verify, intent.as_ref().map(|whole| whole.bytes.as_slice()), payers, chain))
         .collect::<Result<Vec<_>, _>>()?;
 
-    let flow = resolve_flow(&verifies, intents.first().and_then(Option::as_ref), payers, chain, known)?;
+    let flow = resolve_flow(&verifies, &intents, payers, chain, known)?;
     let flow_missing = match &flow {
         FlowResolved::Missing(addresses) => addresses.as_slice(),
         _ => &[],
@@ -280,28 +280,24 @@ enum FlowResolved {
     Part(FlowPart),
 }
 
-/// Every `verify_intent` names the same flow context. A flow step holds one intent, which must be
-/// the flow's step at its position with the inputs that the flow binds.
-/// `step_intent` is the step's whole intent, once its documents are loaded. The flow renders from
-/// the one of `known` that blanks to the onchain flow intent.
+/// Every `verify_intent` names the same flow, and they are its consecutive steps, each with the
+/// inputs that the flow binds. A recovery is the transaction's only intent. `step_intents` are the
+/// steps' whole intents, once their documents are loaded. The flow renders from the one of `known`
+/// that blanks to each step's onchain flow intent.
 fn resolve_flow<C: Chain>(
     verifies: &[DecodedVerify<'_>],
-    step_intent: Option<&WholeIntent>,
+    step_intents: &[Option<WholeIntent>],
     payers: Payers<'_>,
     chain: &C,
     known: &[&[u8]],
 ) -> Result<FlowResolved, VerifyError> {
     let Some(first) = verifies.first() else { return Ok(FlowResolved::None) };
-
-    if verifies.iter().any(|verify| verify.flow != first.flow) {
-        return Err(VerifyError::FlowsDiffer);
-    }
-
-    let Some(intent) = first.flow.get(1..) else { return Ok(FlowResolved::None) };
-
-    if verifies.len() != 1 {
-        return Err(VerifyError::FlowsDiffer);
-    }
+    let Some(intent) = first.flow.get(1..) else {
+        return match verifies.iter().all(|verify| verify.flow.is_empty()) {
+            true => Ok(FlowResolved::None),
+            false => Err(VerifyError::FlowsDiffer),
+        };
+    };
 
     let bad = || VerifyError::BadVerifyIntent(first.position);
     let outer = Intent::parse(intent).map_err(|_| bad())?;
@@ -318,9 +314,25 @@ fn resolve_flow<C: Chain>(
     )
     .ok_or_else(bad)?;
 
-    let Some(step_intent) = step_intent else { return Ok(FlowResolved::None) };
+    let consecutive = verifies
+        .iter()
+        .zip(0u8..)
+        .all(|(verify, offset)| verify.flow.first().copied() == onchain.at(offset).ok().map(|step| step.position()));
+
+    if !consecutive {
+        return Err(VerifyError::FlowsDiffer);
+    }
+
+    let Some(step_intents) = step_intents.iter().map(Option::as_ref).collect::<Option<Vec<_>>>() else {
+        return Ok(FlowResolved::None);
+    };
+    let count = u8::try_from(verifies.len()).map_err(|_| VerifyError::FlowsDiffer)?;
     let blanks_to_onchain = |whole: &[u8]| {
-        FlowStep { intent: whole, ..onchain }.data(step_intent.private_inputs).ok().as_deref() == Some(first.flow)
+        verifies.iter().zip(&step_intents).zip(0u8..).all(|((verify, step_intent), offset)| {
+            let step = FlowStep { intent: whole, ..onchain }.at(offset);
+
+            step.and_then(|step| step.data(step_intent.private_inputs)).ok().as_deref() == Some(verify.flow)
+        })
     };
     let whole = known
         .iter()
@@ -328,9 +340,14 @@ fn resolve_flow<C: Chain>(
         .find(|whole| blanks_to_onchain(whole))
         .ok_or(VerifyError::FlowIntentUnknown(first.position))?;
     let flow = FlowStep { intent: whole, ..onchain };
-    flow.check_binding(&Intent::parse(&step_intent.bytes).map_err(|_| bad())?, payers)?;
 
-    Ok(match flow.render(payers, chain)? {
+    step_intents.iter().zip(0u8..).try_for_each(|(step_intent, offset)| {
+        let intent = Intent::parse(&step_intent.bytes).map_err(|_| bad())?;
+
+        flow.at(offset)?.check_binding(&intent, payers).map_err(VerifyError::from)
+    })?;
+
+    Ok(match flow.render(payers, chain, count)? {
         FlowRender::Missing(addresses) => FlowResolved::Missing(addresses),
         FlowRender::Rendered(part) => FlowResolved::Part(part),
     })
@@ -493,11 +510,12 @@ fn part<C: Chain>(
         return Err(VerifyError::NonCanonicalBump(verify.position));
     }
 
-    let intents = match witness_messages(verify, chain)? {
+    let nested = decode_witnesses(verify.nested).ok_or(VerifyError::BadVerifyIntent(verify.position))?;
+    let intents = match witness_messages(verify, &nested, chain)? {
         Witnessed::Missing(addresses) => return Ok(Part::Missing(addresses)),
         Witnessed::Rendered(messages) => messages,
     };
-    let stated_intent = match stated_message(&recipe, chain)? {
+    let stated_intent = match stated_message(&recipe, nested.stated_build, chain)? {
         StatedMessage::Missing(addresses) => return Ok(Part::Missing(addresses)),
         StatedMessage::Rendered(message) => message,
     };
@@ -548,19 +566,22 @@ enum Witnessed {
 
 /// Each witness's message. `verify_intent` checks each witness against its intent output, so the
 /// verifier only renders it, from the witness's documents and accounts.
-fn witness_messages<C: Chain>(verify: &DecodedVerify<'_>, chain: &C) -> Result<Witnessed, VerifyError> {
+fn witness_messages<C: Chain>(
+    verify: &DecodedVerify<'_>,
+    nested: &crate::witness::DecodedNested<'_>,
+    chain: &C,
+) -> Result<Witnessed, VerifyError> {
     let bad = || VerifyError::BadVerifyIntent(verify.position);
-    let nested = decode_witnesses(verify.nested).ok_or_else(bad)?;
-    let witnesses = nested.witnesses;
+    let witnesses = &nested.witnesses;
     let total: usize = witnesses.iter().map(|witness| witness.accounts_len).sum();
-    let stated_len = if nested.stated { STATED_ACCOUNTS } else { 0 };
+    let stated_len = nested.stated_accounts();
     let accounts = &verify.instruction.accounts;
     let end = accounts.len().checked_sub(stated_len).ok_or_else(bad)?;
     let mut rest = accounts.get(end.checked_sub(total).ok_or_else(bad)?..end).ok_or_else(bad)?;
     let mut missing = Vec::new();
     let mut messages = Vec::new();
 
-    for witness in &witnesses {
+    for witness in witnesses {
         let (own, tail) = rest.split_at_checked(witness.accounts_len).ok_or_else(bad)?;
         rest = tail;
 
@@ -586,28 +607,109 @@ fn witness_message<C: Chain>(
 ) -> Result<Witnessed, VerifyError> {
     let address =
         |index: usize| accounts.get(index).map(|meta| meta.address).ok_or(VerifyError::BadVerifyIntent(position));
-    let intent = Intent::parse(witness.intent).map_err(|_| VerifyError::BadVerifyIntent(position))?;
-    let interface_version = address(WITNESS_INTERFACE_VERSION)?;
-    let implementation_version = address(WITNESS_IMPLEMENTATION_VERSION)?;
     let rent_payer = address(WITNESS_FIXED_ACCOUNTS.saturating_add(witness.rent_payer))?;
+    let payers = Payers { fee: &rent_payer, rent: &rent_payer };
+    let own = WitnessedIntent { intent: witness.intent, outputs: witness.outputs, fixed: 0 };
+
+    if witness.steps.is_empty() {
+        return Ok(match witness_part(&own, accounts, payers, chain, position)? {
+            PartText::Missing(addresses) => Witnessed::Missing(addresses),
+            PartText::Rendered(text) => Witnessed::Rendered(vec![text.text()]),
+        });
+    }
+
+    let steps = crate::witness::decode_steps(witness.steps).ok_or(VerifyError::BadVerifyIntent(position))?;
+    let parts = steps
+        .iter()
+        .map(|step| {
+            let step = WitnessedIntent {
+                intent: step.intent,
+                outputs: step.outputs,
+                fixed: WITNESS_FIXED_ACCOUNTS.saturating_add(step.fixed),
+            };
+
+            witness_part(&step, accounts, payers, chain, position)
+        })
+        .chain([witness_part(&WitnessedIntent { outputs: &[], ..own }, accounts, payers, chain, position)])
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let missing: Vec<Address> = parts.iter().filter_map(PartText::missing).flatten().copied().collect();
+
+    if !missing.is_empty() {
+        return Ok(Witnessed::Missing(missing));
+    }
+
+    let mut texts: Vec<NestedText> = parts.into_iter().filter_map(PartText::text).collect();
+    let flow = texts.pop().ok_or(VerifyError::BadVerifyIntent(position))?;
+
+    Ok(Witnessed::Rendered(vec![sdp_intents_render::flow_text(&flow.outcome, &texts)]))
+}
+
+/// The message of a witness, or of a step of a witnessed flow, or the accounts that it still needs.
+enum PartText {
+    Missing(Vec<Address>),
+    Rendered(NestedText),
+}
+
+impl PartText {
+    fn missing(&self) -> Option<&[Address]> {
+        match self {
+            Self::Missing(addresses) => Some(addresses),
+            Self::Rendered(_) => None,
+        }
+    }
+
+    fn text(self) -> Option<NestedText> {
+        match self {
+            Self::Rendered(text) => Some(text),
+            Self::Missing(_) => None,
+        }
+    }
+}
+
+/// A witness, or a step of a witnessed flow: its intent, its outputs, and where its two indexes and
+/// two versions start in the witness's accounts.
+#[derive(Clone, Copy)]
+struct WitnessedIntent<'d> {
+    intent: &'d [u8],
+    outputs: &'d [u8],
+    fixed: usize,
+}
+
+/// The intent's message: its outcome, with its guarantees when it asks for assertions. A flow's is
+/// its outcome only.
+fn witness_part<C: Chain>(
+    witnessed: &WitnessedIntent<'_>,
+    accounts: &[crate::AccountMeta],
+    payers: Payers<'_>,
+    chain: &C,
+    position: usize,
+) -> Result<PartText, VerifyError> {
+    let address =
+        |index: usize| accounts.get(index).map(|meta| meta.address).ok_or(VerifyError::BadVerifyIntent(position));
+    let intent = Intent::parse(witnessed.intent).map_err(|_| VerifyError::BadVerifyIntent(position))?;
+    let interface_version = address(witnessed.fixed.saturating_add(WITNESS_INTERFACE_VERSION))?;
+    let implementation_version = address(witnessed.fixed.saturating_add(WITNESS_IMPLEMENTATION_VERSION))?;
 
     let (Some(interface), Some(implementation)) =
         (chain.account(&interface_version), chain.account(&implementation_version))
     else {
-        return Ok(Witnessed::Missing(vec![interface_version, implementation_version]));
+        return Ok(PartText::Missing(vec![interface_version, implementation_version]));
     };
 
     let interface = document(&interface_version, &interface, DocumentKind::Interface, intent.interface())?;
     let implementation =
         document(&implementation_version, &implementation, DocumentKind::Implementation, intent.implementation())?;
-    let payers = Payers { fee: &rent_payer, rent: &rent_payer };
-    let mut recipe = Recipe::parse(interface, implementation, witness.intent, payers).map_err(PlanError::from)?;
+    let mut recipe = Recipe::parse(interface, implementation, witnessed.intent, payers).map_err(PlanError::from)?;
+    let flow = recipe.implementation().recipe().map_err(PlanError::from)? == RecipeKind::Flow;
 
-    if let Resolution::Missing(missing) = recipe.resolve(chain).map_err(PlanError::from)? {
-        return Ok(Witnessed::Missing(missing.addresses().copied().collect()));
+    if !flow {
+        if let Resolution::Missing(missing) = recipe.resolve(chain).map_err(PlanError::from)? {
+            return Ok(PartText::Missing(missing.addresses().copied().collect()));
+        }
     }
 
-    let values = Values { recipe: &recipe, chain, outputs: witness.outputs, intents: &[], stated_intent: None };
+    let values = Values { recipe: &recipe, chain, outputs: witnessed.outputs, intents: &[], stated_intent: None };
     let missing: Vec<Address> = values
         .message_accounts()
         .map_err(PlanError::from)?
@@ -616,17 +718,17 @@ fn witness_message<C: Chain>(
         .collect();
 
     if !missing.is_empty() {
-        return Ok(Witnessed::Missing(missing));
+        return Ok(PartText::Missing(missing));
     }
 
     let template = recipe.implementation().message().map_err(PlanError::from)?;
     let outcome = values.render(template, Column::Message).map_err(PlanError::from)?;
-    let guarantees = match recipe.intent().options().map_err(PlanError::from)?.assertions {
+    let guarantees = match !flow && recipe.intent().options().map_err(PlanError::from)?.assertions {
         true => values.guarantees().map_err(PlanError::from)?,
         false => Vec::new(),
     };
 
-    Ok(Witnessed::Rendered(vec![sdp_intents_render::nested_text(&outcome, &guarantees)]))
+    Ok(PartText::Rendered(NestedText { outcome, guarantees }))
 }
 
 /// The document in a version account that the registry owns at the address of `id`.

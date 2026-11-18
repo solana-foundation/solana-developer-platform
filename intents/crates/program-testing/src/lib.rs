@@ -140,6 +140,7 @@ impl Documents {
             implementation: &self.implementation,
             intent: &self.intent,
             witnesses: &[],
+            stated_steps: &[],
         }
     }
 }
@@ -147,7 +148,13 @@ impl Documents {
 impl Documents {
     /// This intent as the witness of another intent's output, with `rent_payer` paying its rent.
     pub fn as_witness(&self, rent_payer: Address) -> Witness<'_> {
-        Witness { interface: &self.interface, implementation: &self.implementation, intent: &self.intent, rent_payer }
+        Witness {
+            interface: &self.interface,
+            implementation: &self.implementation,
+            intent: &self.intent,
+            rent_payer,
+            steps: &[],
+        }
     }
 }
 
@@ -155,6 +162,14 @@ impl Documents {
 pub fn prepare_witnessed(svm: &LiteSVM, documents: &Documents, witnesses: &[Witness<'_>]) -> Result<Plan, PlanError> {
     let request =
         PlanRequest { intents: vec![IntentDocuments { witnesses, ..documents.as_intent() }], ..documents.request() };
+
+    prepare_request(svm, &request, Vec::new())
+}
+
+/// [`prepare`] for an intent that states a flow, with the flow's step intents in order.
+pub fn prepare_stated(svm: &LiteSVM, documents: &Documents, stated_steps: &[Vec<u8>]) -> Result<Plan, PlanError> {
+    let request =
+        PlanRequest { intents: vec![IntentDocuments { stated_steps, ..documents.as_intent() }], ..documents.request() };
 
     prepare_request(svm, &request, Vec::new())
 }
@@ -187,7 +202,15 @@ pub fn prepare_answering(svm: &LiteSVM, intents: &[&Documents], answers: Vec<Rem
 
 /// [`prepare`] for a step of `flow`.
 pub fn prepare_flow_step(svm: &LiteSVM, step: &Documents, flow: FlowStep<'_>) -> Result<Plan, PlanError> {
-    prepare_request(svm, &PlanRequest { flow: Some(flow), ..step.request() }, Vec::new())
+    prepare_flow_steps(svm, &[step], flow)
+}
+
+/// [`prepare`] for consecutive steps of `flow` in one transaction, from `flow.step`.
+pub fn prepare_flow_steps(svm: &LiteSVM, steps: &[&Documents], flow: FlowStep<'_>) -> Result<Plan, PlanError> {
+    let first = steps.first().ok_or(PlanError::NoIntents)?;
+    let intents = steps.iter().map(|documents| documents.as_intent()).collect();
+
+    prepare_request(svm, &PlanRequest { intents, flow: Some(flow), ..first.request() }, Vec::new())
 }
 
 fn prepare_request(svm: &LiteSVM, request: &PlanRequest<'_>, answers: Vec<RemoteAnswer>) -> Result<Plan, PlanError> {

@@ -4,7 +4,7 @@
 //! it ran them. Lighthouse refuses to run under CPI, so `check_intent_after` evaluates the
 //! postconditions' guards itself, with the bounds that the Lighthouse assertions encode.
 //! `check_intent_message` also returns the intent's part of the message, for a program that acts
-//! for a signed message.
+//! for a signed message, and `check_intent_digest` returns its SHA-256.
 //!
 //! The remaining accounts are the implementation's table and the builder's last round
 //! (`chain_len`), then the guarded accounts, then any other account that the instructions name.
@@ -82,6 +82,20 @@ pub fn check_intent(accounts: &CheckIntent, passed: &[AccountView], args: CheckA
 /// it with the message. The accounts after the instructions' must hold the mint of each amount
 /// and the implementation's organization.
 pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<()> {
+    set_return_data(checked_part(accounts, passed, args)?.as_bytes());
+
+    Ok(())
+}
+
+/// [`check_intent_message`] with the SHA-256 of the part as the return data, which holds at most
+/// 1,024 bytes.
+pub fn check_intent_digest(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<()> {
+    set_return_data(&anchor_lang::sha256(checked_part(accounts, passed, args)?.as_bytes()));
+
+    Ok(())
+}
+
+fn checked_part(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<String> {
     let interface_data = version::load(accounts.interface_version.account(), DocumentKind::Interface)?;
     let implementation_data = version::load(accounts.implementation_version.account(), DocumentKind::Implementation)?;
     let documents = [version::document(&interface_data)?, version::document(&implementation_data)?];
@@ -103,9 +117,8 @@ pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args
         stated_intent: stated_intent.as_deref(),
     };
     let part = values.message(&organization).map_err(not_rendered)?;
-    set_return_data(part.text().as_bytes());
 
-    Ok(())
+    Ok(part.text())
 }
 
 /// The checks of `check_intent`, and the recipe that they resolved.

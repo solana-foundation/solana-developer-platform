@@ -5,17 +5,16 @@
 //! reads what the accounts hold. A witness's own instructions do not run here, so its postconditions
 //! are not checked, and its message is its outcome only.
 //!
-//! A stated intent input is an intent that the signer gives, such as a proposal's transaction. Its
-//! implementation must be approved, and its message is its implementation's message.
+//! A stated intent input is checked in `stated.rs`.
 //!
 //! The data is a count, then each witness in the order of the intent outputs, then the count of
-//! stated intents, or nothing at all. Each witness's accounts end the instruction's accounts, in the
+//! stated intents, a stated flow's steps included, or nothing at all. Each witness's accounts end the instruction's accounts, in the
 //! same order: the two indexes, the two versions, the implementation's table and a builder's last
 //! round (`chain_len`), then any other account that its instructions or its message name.
 //! `rent_payer` and the instructions index the accounts after the versions. A stated intent's build
-//! follows its count, as a `Vec<u8>`, and its two indexes follow the witnesses' accounts. Its
-//! versions are among the recipe's accounts. A witness or a stated intent cannot hold an intent of
-//! its own.
+//! follows its count, as a `Vec<u8>`, and two indexes for each stated intent follow the witnesses'
+//! accounts. Its versions are among the recipe's accounts. A witness or a stated intent cannot hold
+//! an intent of its own.
 
 use alloc::string::String;
 use alloc::vec::Vec;
@@ -23,7 +22,7 @@ use alloc::vec::Vec;
 use anchor_lang::prelude::*;
 use sdp_intents_engine::{message_form, MessageInstruction, Payers, Recipe};
 use sdp_intents_lighthouse::{GuardCall, HeldGuardInputs};
-use sdp_intents_render::{intent_outputs, Column, Values};
+use sdp_intents_render::{intent_outputs, Column, NestedText, Values};
 use sdp_intents_spec::builder::{IndexedInstruction, IndexedInstructions};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{AccountRole, Address as SpecAddress, RecipeKind};
@@ -32,6 +31,7 @@ use crate::error::RegistryError;
 use crate::state::{spec_address, version};
 use crate::verify::chain::PassedAccounts;
 use crate::verify::check::{compare_static, not_rendered, section};
+use crate::verify::stated::Stated;
 use crate::verify::{program_recipe, refused, registry, resolve, static_recipe};
 
 struct Witness<'a> {
@@ -42,20 +42,19 @@ struct Witness<'a> {
     bumps: &'a [u8],
     builder_bumps: &'a [u8],
     instructions: &'a [u8],
+    /// The steps of a witnessed flow, or empty (`witness_flow.rs`).
+    steps: &'a [u8],
     accounts: &'a [AccountView],
 }
 
-/// The accounts before the nested intents' accounts, each witness, and the stated intent's indexes.
+/// The accounts before the nested intents' accounts, each witness, and the stated intents' indexes.
 pub struct Witnesses<'a> {
     pub own: &'a [AccountView],
     witnesses: Vec<Witness<'a>>,
-    stated_indexes: Option<&'a [AccountView]>,
+    stated_indexes: &'a [AccountView],
     /// The stated intent's build as a borsh `Vec<u8>`, which the recipe's builder checks, or empty.
     pub stated_build: &'a [u8],
 }
-
-/// A stated intent's interface index and implementation index.
-const STATED_ACCOUNTS: usize = 2;
 
 impl<'a> Witnesses<'a> {
     pub fn split(passed: &'a [AccountView], nested: &'a [u8]) -> Result<Self> {
@@ -65,17 +64,17 @@ impl<'a> Witnesses<'a> {
             false => reader.byte()?,
         };
         let headers = (0..count).map(|_| reader.witness()).collect::<Result<Vec<_>>>()?;
-        let stated = match nested.is_empty() {
-            true => false,
-            false => reader.byte()? == 1,
+        let stated_intents = match nested.is_empty() {
+            true => 0,
+            false => reader.byte()?,
         };
-        let stated_build = match stated {
-            true => reader.prefixed_vec()?,
-            false => &[],
+        let stated_build = match stated_intents {
+            0 => &[],
+            _ => reader.prefixed_vec()?,
         };
         require!(reader.0.is_empty(), RegistryError::WrongWitness);
 
-        let stated_len = if stated { STATED_ACCOUNTS } else { 0 };
+        let stated_len = usize::from(stated_intents).saturating_mul(2);
         let nested_accounts =
             headers.iter().try_fold(stated_len, |total, header| total.checked_add(header.accounts_len));
         let own_len =
@@ -91,37 +90,12 @@ impl<'a> Witnesses<'a> {
             })
             .collect();
 
-        Ok(Self { own, witnesses, stated_indexes: stated.then_some(rest), stated_build })
+        Ok(Self { own, witnesses, stated_indexes: rest, stated_build })
     }
 
-    /// The stated intent's message, once its implementation is approved for its interface. A
-    /// stated intent cannot opt out of approval.
+    /// The stated intent's message, once each implementation is approved (`stated.rs`).
     pub fn check_stated(&self, recipe: &Recipe<'_>) -> Result<Option<String>> {
-        let stated = recipe.stated_intent().map_err(refused)?;
-        let (Some(stated), Some([interface_index, implementation_index])) = (stated, self.stated_indexes) else {
-            require!(stated.is_none() && self.stated_indexes.is_none(), RegistryError::WrongWitness);
-
-            return Ok(None);
-        };
-
-        let chain = PassedAccounts::borrow(self.own)?;
-        let view = |address: &SpecAddress| chain.view(address).ok_or(RegistryError::WrongWitness);
-        let interface_data = version::load(view(&stated.versions.interface)?, DocumentKind::Interface)?;
-        let implementation_data = version::load(view(&stated.versions.implementation)?, DocumentKind::Implementation)?;
-        let [interface, implementation] =
-            [version::document(&interface_data)?, version::document(&implementation_data)?];
-
-        let nobody = SpecAddress::default();
-        let inner =
-            Recipe::parse_published(interface, implementation, stated.document, Payers { fee: &nobody, rent: &nobody })
-                .map_err(refused)?;
-        let options = inner.intent().options().map_err(|error| refused(error.into()))?;
-        require!(!options.allow_unapproved, RegistryError::NotApproved);
-        registry::check_indexes(interface_index, implementation_index, &inner)?;
-
-        sdp_intents_render::stated_intent_message(interface, implementation, stated.document, &chain)
-            .map(Some)
-            .map_err(not_rendered)
+        Stated { own: self.own, indexes: self.stated_indexes, build: self.stated_build }.check(recipe)
     }
 
     /// Checks each witness against its intent output, and returns each witness's message in order.
@@ -140,8 +114,61 @@ impl Witness<'_> {
         else {
             return Err(RegistryError::WrongWitness.into());
         };
-        let chain = rest.get(..usize::from(self.chain_len)).ok_or(RegistryError::WrongWitness)?;
         let rent_payer = rest.get(usize::from(self.rent_payer)).ok_or(RegistryError::WrongWitness)?;
+        let built = IndexedInstructions::parse(self.instructions)
+            .map_err(|_| RegistryError::WrongWitness)?
+            .collect::<core::result::Result<Vec<_>, _>>()
+            .map_err(|_| RegistryError::WrongWitness)?;
+        let part = Part {
+            intent: self.intent,
+            outputs: self.outputs,
+            bumps: self.bumps,
+            builder_bumps: self.builder_bumps,
+            fixed: [interface_index, implementation_index, interface_version, implementation_version],
+            chain: rest.get(..usize::from(self.chain_len)).ok_or(RegistryError::WrongWitness)?,
+        };
+
+        let message = match self.steps.is_empty() {
+            true => part.check(&built, rest, rent_payer, None)?.text(),
+            false => crate::verify::witness_flow::check(&part, self.steps, &built, rest, rent_payer)?,
+        };
+
+        let form = message_form_hash(&built, rest)?;
+        require!(form == *output, RegistryError::WitnessDiffers);
+
+        Ok(message)
+    }
+}
+
+/// One intent whose instructions a witness holds: the witness, or a step of a witnessed flow. Its
+/// two indexes and two versions, its implementation's table and a builder's last round.
+pub(crate) struct Part<'a> {
+    pub(crate) intent: &'a [u8],
+    pub(crate) outputs: &'a [u8],
+    pub(crate) bumps: &'a [u8],
+    pub(crate) builder_bumps: &'a [u8],
+    pub(crate) fixed: [&'a AccountView; 4],
+    pub(crate) chain: &'a [AccountView],
+}
+
+/// The flow that a part is a step of, which binds the part's inputs.
+pub(crate) struct StepOf<'f> {
+    pub(crate) flow: sdp_intents_spec::Implementation<'f>,
+    pub(crate) flow_intent: sdp_intents_spec::Intent<'f>,
+    pub(crate) step: u8,
+}
+
+impl Part<'_> {
+    /// Checks `built` against what the part builds, and renders the part's message. `accounts` are
+    /// the accounts that the instructions index.
+    pub(crate) fn check(
+        &self,
+        built: &[IndexedInstruction<'_>],
+        accounts: &[AccountView],
+        rent_payer: &AccountView,
+        step_of: Option<&StepOf<'_>>,
+    ) -> Result<NestedText> {
+        let [interface_index, implementation_index, interface_version, implementation_version] = self.fixed;
         let payer = spec_address(rent_payer.address());
 
         let interface_data = version::load(interface_version, DocumentKind::Interface)?;
@@ -160,26 +187,36 @@ impl Witness<'_> {
         let nested = intent_outputs(&recipe, self.outputs).map_err(|_| RegistryError::WrongOutputs)?;
         require!(nested.is_empty(), RegistryError::NestedIntent);
 
-        let chain = PassedAccounts::borrow(chain)?;
+        if let Some(step_of) = step_of {
+            let binding = sdp_intents_spec::StepBinding {
+                flow: step_of.flow,
+                flow_intent: step_of.flow_intent,
+                step: step_of.step,
+                recovery: false,
+                fee_payer: &payer,
+                rent_payer: &payer,
+                blanked: 0,
+            };
+            let options =
+                |intent: &sdp_intents_spec::Intent<'_>| intent.options().map_err(|error| refused(error.into()));
+            let bound = sdp_intents_spec::check_step_binding(&binding, recipe.intent()).is_ok()
+                && options(recipe.intent())? == options(&step_of.flow_intent)?;
+            require!(bound, RegistryError::NotTheFlowStep);
+        }
+
+        let chain = PassedAccounts::borrow(self.chain)?;
         resolve(&mut recipe, &chain)?;
 
-        let built = IndexedInstructions::parse(self.instructions)
-            .map_err(|_| RegistryError::WrongWitness)?
-            .collect::<core::result::Result<Vec<_>, _>>()
-            .map_err(|_| RegistryError::WrongWitness)?;
         let held = recipe.intent().options().map_err(|error| refused(error.into()))?.assertions;
         let inner = match held {
-            true => self.check_held(&recipe, &built, rest)?,
-            false => &built[..],
+            true => self.check_held(&recipe, built, accounts)?,
+            false => built,
         };
-        self.check_built(&recipe, &chain, inner, rest, rent_payer)?;
-
-        let form = message_form_hash(&built, rest)?;
-        require!(form == *output, RegistryError::WitnessDiffers);
+        self.check_built(&recipe, &chain, inner, accounts, rent_payer)?;
 
         let values = Values {
             recipe: &recipe,
-            chain: &PassedAccounts::borrow(rest)?,
+            chain: &PassedAccounts::borrow(accounts)?,
             outputs: self.outputs,
             intents: &[],
             stated_intent: None,
@@ -188,7 +225,7 @@ impl Witness<'_> {
         let outcome = values.render(template, Column::Message).map_err(not_rendered)?;
         let guarantees = if held { values.guarantees().map_err(not_rendered)? } else { Vec::new() };
 
-        Ok(sdp_intents_render::nested_text(&outcome, &guarantees))
+        Ok(NestedText { outcome, guarantees })
     }
 
     /// The intent's instructions between its held guards, once both guard calls are the ones that
@@ -343,7 +380,7 @@ impl<'a> Reader<'a> {
     }
 
     /// The account count, `chain_len`, and `rent_payer`, then the intent, the outputs, the bumps,
-    /// the builder's bumps, and the instructions, each a `Vec<u8>`.
+    /// the builder's bumps, the instructions, and a flow's steps, each a `Vec<u8>`.
     fn witness(&mut self) -> Result<Header<'a>> {
         let accounts_len = usize::from(self.byte()?);
         let chain_len = self.byte()?;
@@ -356,6 +393,7 @@ impl<'a> Reader<'a> {
             bumps: self.vec()?,
             builder_bumps: self.vec()?,
             instructions: self.vec()?,
+            steps: self.vec()?,
             accounts: &[],
         };
 

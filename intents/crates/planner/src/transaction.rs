@@ -45,15 +45,18 @@ impl Budget {
     };
 
     /// What a simulation used, with a tenth more, because state can change before the transaction
-    /// lands. The final transaction runs no builder, so it needs the smallest heap.
-    pub(crate) fn measured(units_consumed: u64, loaded_accounts_data_size: Option<u32>) -> Self {
+    /// lands. `verify_intent` runs a program recipe's builder by CPI, so such a transaction keeps the
+    /// simulation's heap. Any other transaction needs the smallest.
+    pub(crate) fn measured(units_consumed: u64, loaded_accounts_data_size: Option<u32>, builder_runs: bool) -> Self {
         let with_margin = |used: u64| used.saturating_add(used / 10);
         let units = u32::try_from(with_margin(units_consumed)).unwrap_or(MAX_COMPUTE_UNITS).min(MAX_COMPUTE_UNITS);
         let loaded = loaded_accounts_data_size.map_or(Self::MAXIMUM.loaded_accounts_data_size_limit, |size| {
             u32::try_from(with_margin(u64::from(size))).unwrap_or(Self::MAXIMUM.loaded_accounts_data_size_limit)
         });
 
-        Self { compute_unit_limit: units, loaded_accounts_data_size_limit: loaded, heap_size: MIN_HEAP_SIZE }
+        let heap_size = if builder_runs { Self::MAXIMUM.heap_size } else { MIN_HEAP_SIZE };
+
+        Self { compute_unit_limit: units, loaded_accounts_data_size_limit: loaded, heap_size }
     }
 }
 
@@ -161,10 +164,11 @@ mod tests {
 
     #[test]
     fn a_measured_budget_keeps_a_margin_under_the_limit() {
-        let budget = Budget::measured(60_000, Some(100_000));
+        let budget = Budget::measured(60_000, Some(100_000), false);
 
         assert_eq!(budget.compute_unit_limit, 66_000);
         assert_eq!(budget.loaded_accounts_data_size_limit, 110_000);
-        assert_eq!(Budget::measured(1_390_000, None).compute_unit_limit, MAX_COMPUTE_UNITS);
+        assert_eq!(Budget::measured(1_390_000, None, false).compute_unit_limit, MAX_COMPUTE_UNITS);
+        assert_eq!(Budget::measured(60_000, None, true).heap_size, Budget::MAXIMUM.heap_size);
     }
 }

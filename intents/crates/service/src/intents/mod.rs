@@ -18,12 +18,12 @@ use sdp_intents_client::remote;
 use sdp_intents_compiler::{format_version, IdRange};
 use sdp_intents_planner::{RemoteAnswer, ShieldedCall};
 
-use crate::error::ServiceError;
+use crate::error::{ServiceError, DOES_NOT_FIT};
 use crate::flows::{prepare_step, Prepared};
 use crate::registry::{pick, IndexKey, Registry};
 use crate::Service;
 use conditions::Bound;
-use flow::{Bindings, FlowStep, Steps, Which};
+use flow::{Bindings, FlowStep, StepIntent, Steps, Which};
 use progress::{Expiry, PlannedStep, Progress, VERSION};
 
 /// How long a caller waits before it asks again, when nothing tells it sooner.
@@ -122,22 +122,24 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
         Some(last) => last.saturating_add(1),
         None => 0,
     };
-    let list = StepList { names: &names, current, stopped: progress.stopping || call.stop };
+    let stopped = progress.stopping || call.stop;
 
-    if list.stopped {
+    if stopped {
         let at = stop::Stopping { steps: &steps, names: &names, current, outcomes: &outcomes };
 
         return stop::advance(service, progress, at, call.built, call.tamper).await;
     }
 
+    let list = |progress: &Progress| StepList::new(progress, &names, current);
+
     let Some(name) = names.get(current) else {
-        return answer(&progress, &list, done(&steps, &progress));
+        return answer(&progress, &list(&progress), done(&steps, &progress));
     };
 
     match in_flight(service, &progress, name, &outcomes).await? {
-        Flight::Pending(step) => return answer(&progress, &list, sign(step)),
-        Flight::Landing(until) => return answer(&progress, &list, until),
-        Flight::Gone => progress.step(name).planned = None,
+        Flight::Pending(step) => return answer(&progress, &list(&progress), sign(step)),
+        Flight::Landing(until) => return answer(&progress, &list(&progress), until),
+        Flight::Gone => progress.clear_planned(name),
         Flight::Idle => {}
     }
 
@@ -145,32 +147,121 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
         let bound = Bound::new(ready, &Bindings { progress: &progress })?;
 
         if !bound.holds(service).await? {
-            return answer(&progress, &list, wait(name, &bound));
+            return answer(&progress, &list(&progress), wait(name, &bound));
         }
     }
 
-    let target = plan_target(&steps, &progress, current, name)?;
-    let next = plan_intent(service, &mut progress, target, call.built, call.tamper).await?;
+    let next = match pack_len(service, &steps, &progress, current).await? {
+        1 => {
+            let only = names.get(current..=current).ok_or_else(|| ServiceError::refused("flow", "no such step"))?;
+            let target = plan_target(&steps, &progress, current, only)?;
 
-    answer(&progress, &list, next)
+            plan_intent(service, &mut progress, target, call.built, call.tamper).await?
+        }
+        len => {
+            plan_pack(service, &mut progress, &steps, PackStart { current, names: &names, len }, call.tamper).await?
+        }
+    };
+
+    answer(&progress, &list(&progress), next)
 }
 
-/// The names of the request's steps, and the position of the first step that is not done.
+/// How many steps from `current` share one transaction: each later step joins while its bytes do
+/// not depend on the earlier ones (`Steps::joins_earlier`), and every step's recipe is static or a
+/// program, which the planner builds on the state that the earlier segments leave. A remote
+/// endpoint or a shielded spend reads the chain without them.
+async fn pack_len(
+    service: &Service,
+    steps: &Steps,
+    progress: &Progress,
+    current: usize,
+) -> Result<usize, ServiceError> {
+    let Steps::Flow(flow) = steps else { return Ok(1) };
+    let mut len = 0usize;
+
+    for (position, step) in flow.iter().enumerate().skip(current) {
+        let joins = position == current || steps.joins_earlier(position);
+
+        if !joins || !builds_on_earlier(service, progress, step).await? {
+            break;
+        }
+
+        len = len.saturating_add(1);
+    }
+
+    Ok(len.max(1))
+}
+
+async fn builds_on_earlier(service: &Service, progress: &Progress, step: &FlowStep) -> Result<bool, ServiceError> {
+    let Some(range) = step.intent.implementation.as_deref() else { return Ok(false) };
+    let id = range.split_once('@').map_or(range, |(id, _)| id);
+    let Some(exact) = progress.pinned(id) else { return Ok(false) };
+    let pinned = IdRange::parse(exact).map_err(ServiceError::invalid_request)?;
+    let published =
+        crate::resources::version(&service.chain, IndexKey::implementation(&pinned.id), pinned.lowest).await?;
+
+    Ok(matches!(published.pointer("/document/recipe/kind").and_then(Value::as_str), Some("static" | "program")))
+}
+
+/// The steps that a pack would hold, from `current`.
+struct PackStart<'n> {
+    current: usize,
+    names: &'n [String],
+    len: usize,
+}
+
+/// The `sign` of the most steps from `current` that fit one transaction, down to one step.
+async fn plan_pack(
+    service: &Service,
+    progress: &mut Progress,
+    steps: &Steps,
+    start: PackStart<'_>,
+    tamper: bool,
+) -> Result<Value, ServiceError> {
+    for len in (1..=start.len).rev() {
+        let names = start
+            .names
+            .get(start.current..start.current.saturating_add(len))
+            .ok_or_else(|| ServiceError::refused("flow", "no such step"))?;
+        let target = plan_target(steps, progress, start.current, names)?;
+
+        match plan_intent(service, progress, target, None, tamper).await {
+            Err(error) if error.code == DOES_NOT_FIT && len > 1 => continue,
+            planned => return planned,
+        }
+    }
+
+    Err(ServiceError::refused("flow", "no step to plan"))
+}
+
+/// The names of the request's steps, the position of the first step that is not done, and the last
+/// step that its transaction packs.
 struct StepList<'n> {
     names: &'n [String],
     current: usize,
+    through: usize,
     /// The caller stopped the flow, so no step at or after `current` runs.
     stopped: bool,
 }
 
-impl StepList<'_> {
+impl<'n> StepList<'n> {
+    fn new(progress: &Progress, names: &'n [String], current: usize) -> Self {
+        let through = current.saturating_add(progress.packed_after(names, current));
+
+        Self { names, current, through, stopped: false }
+    }
+
+    fn stopped(names: &'n [String], current: usize) -> Self {
+        Self { names, current, through: current, stopped: true }
+    }
+
     /// Each step's name and state, so a caller can show the flow as a wizard.
     fn json(&self) -> Value {
-        let state = |position: usize| match position.cmp(&self.current) {
-            core::cmp::Ordering::Less => "done",
+        let state = |position: usize| match position {
+            _ if position < self.current => "done",
             _ if self.stopped => "stopped",
-            core::cmp::Ordering::Equal => "current",
-            core::cmp::Ordering::Greater => "pending",
+            _ if position <= self.through => "current",
+            _ => "pending",
         };
 
         self.names
@@ -183,30 +274,33 @@ impl StepList<'_> {
     /// After the last step lands, or a stopped flow's recovery, the request is done, so the caller
     /// need not call `continue`.
     fn then(&self) -> &'static str {
-        match self.stopped || self.current.saturating_add(1) >= self.names.len() {
+        match self.stopped || self.through.saturating_add(1) >= self.names.len() {
             true => "done",
             false => "continue",
         }
     }
 }
 
-/// The signatures of the last `sign` belong to the first step that is planned and unsigned.
+/// The signatures of the last `sign` belong to the first step that is planned and unsigned, and to
+/// each step that its transaction packs.
 fn record_signatures(progress: &mut Progress, names: &[String], signatures: Vec<String>) {
     if signatures.is_empty() {
         return;
     }
 
-    let unsigned = names.iter().find(|name| {
-        progress
-            .steps
-            .get(name.as_str())
-            .and_then(|record| record.planned.as_ref())
-            .is_some_and(|planned| planned.signatures.is_empty())
-    });
+    let unsigned = names.iter().find_map(|name| {
+        let planned = progress.steps.get(name.as_str())?.planned.as_ref()?;
 
-    if let Some(planned) = unsigned.cloned().and_then(|name| progress.step(&name).planned.as_mut()) {
-        planned.signatures = signatures;
-    }
+        planned.signatures.is_empty().then(|| planned.step.clone())
+    });
+    let Some(step) = unsigned else { return };
+
+    progress
+        .steps
+        .values_mut()
+        .filter_map(|record| record.planned.as_mut())
+        .filter(|planned| planned.step == step)
+        .for_each(|planned| planned.signatures = signatures.clone());
 }
 
 /// The last step that is done, scanning from the end, so that a condition can turn false again,
@@ -348,35 +442,36 @@ async fn in_flight(
 }
 
 /// What one plan of a request is: its plan request, and for a flow, the flow's own request and
-/// the plan's place in it.
+/// the plan's place in it. `names` are the steps that the plan packs, from `position`.
 struct PlanTarget<'n> {
     text: String,
     outer: Option<Value>,
     position: u8,
     recovery: bool,
-    name: &'n str,
+    names: &'n [String],
 }
 
-/// The step at `position`, as a plan request.
+/// The steps from `position` that `names` name, as one plan request.
 fn plan_target<'n>(
     steps: &Steps,
     progress: &Progress,
     position: usize,
-    name: &'n str,
+    names: &'n [String],
 ) -> Result<PlanTarget<'n>, ServiceError> {
     let position_byte =
         u8::try_from(position).map_err(|_| ServiceError::refused("flow", "a flow holds at most 127 steps"))?;
     let (text, outer) = match steps {
         Steps::Single => (progress.request.to_string(), None),
         Steps::Flow(flow) => {
-            let step: &FlowStep = flow.get(position).ok_or_else(|| ServiceError::refused("flow", "no such step"))?;
+            let packed: Vec<&StepIntent> =
+                flow.iter().skip(position).take(names.len()).map(|step| &step.intent).collect();
             let bindings = Bindings { progress };
 
-            (bindings.intent_request(&step.intent)?, Some(bindings.pinned_request()))
+            (bindings.steps_request(&packed)?, Some(bindings.pinned_request()))
         }
     };
 
-    Ok(PlanTarget { text, outer, position: position_byte, recovery: false, name })
+    Ok(PlanTarget { text, outer, position: position_byte, recovery: false, names })
 }
 
 /// The `sign` of a step or a recovery, or the `build` that the caller's wallet answers before it
@@ -388,7 +483,8 @@ async fn plan_intent(
     built: Option<Built>,
     tamper: bool,
 ) -> Result<Value, ServiceError> {
-    let PlanTarget { text, outer, position, recovery, name } = target;
+    let PlanTarget { text, outer, position, recovery, names } = target;
+    let name = names.first().map(String::as_str).unwrap_or_default();
     let flow = outer.as_ref().map(|request| crate::flows::FlowRequest { request, step: position, recovery });
     let (built, nullifier_accounts) = match built {
         Some(Built { answer, nullifier_accounts }) => (Some(answer), nullifier_accounts),
@@ -398,15 +494,15 @@ async fn plan_intent(
         Prepared::Step(prepared) => prepared,
         Prepared::Build(spend) => return Ok(build(name, &spend)),
     };
-    let step = sign_step(prepared.json, name);
-
-    let record = progress.step(name);
-    record.plan.nullifier_accounts = nullifier_accounts;
-    record.planned = Some(PlannedStep {
+    let step = sign_step(prepared.json, names);
+    let planned = PlannedStep {
         step: step.clone(),
         expires: prepared.facts.last_valid_block_height.map(|block_height| Expiry { block_height }),
         signatures: Vec::new(),
-    });
+    };
+
+    progress.step(name).plan.nullifier_accounts = nullifier_accounts;
+    names.iter().for_each(|packed| progress.step(packed).planned = Some(planned.clone()));
 
     Ok(sign(step))
 }
@@ -417,8 +513,8 @@ fn build(name: &str, spend: &ShieldedCall) -> Value {
 }
 
 /// A plan as a step of a `sign`: its own fields, without the plan's envelope, which `progress`
-/// already holds. The fields that a caller reads come first.
-fn sign_step(plan: Value, name: &str) -> Value {
+/// already holds. The fields that a caller reads come first. A plan of several steps lists them.
+fn sign_step(plan: Value, names: &[String]) -> Value {
     let Value::Object(mut fields) = plan else {
         return plan;
     };
@@ -429,9 +525,11 @@ fn sign_step(plan: Value, name: &str) -> Value {
 
     let read_first: Vec<(String, Value)> =
         ["message", "transaction"].iter().filter_map(|key| fields.shift_remove_entry(*key)).collect();
+    let name = names.first().cloned().unwrap_or_default();
+    let packed = (names.len() > 1).then(|| ("steps".to_owned(), json!(names)));
     let named = [("name".to_owned(), Value::from(name)), ("signs".to_owned(), Value::from("transaction"))];
 
-    Value::Object(named.into_iter().chain(read_first).chain(fields).collect())
+    Value::Object(named.into_iter().chain(packed).chain(read_first).chain(fields).collect())
 }
 
 fn sign(step: Value) -> Value {
@@ -678,8 +776,9 @@ mod tests {
     #[test]
     fn lists_each_steps_state_and_says_when_the_last_step_ends_the_request() {
         let names = ["shield".to_owned(), "transfer".to_owned()];
-        let first = StepList { names: &names, current: 0, stopped: false };
-        let last = StepList { names: &names, current: 1, stopped: false };
+        let at = |current| StepList { names: &names, current, through: current, stopped: false };
+        let first = at(0);
+        let last = at(1);
 
         assert_eq!(
             first.json(),
@@ -687,14 +786,43 @@ mod tests {
         );
         assert_eq!(first.then(), "continue");
         assert_eq!(last.then(), "done");
-        assert_eq!(StepList { names: &names, current: 2, stopped: false }.json()[1]["state"], "done");
+        assert_eq!(at(2).json()[1]["state"], "done");
 
-        let stopped = StepList { names: &names, current: 1, stopped: true };
+        let stopped = StepList::stopped(&names, 1);
         assert_eq!(
             stopped.json(),
             json!([{ "name": "shield", "state": "done" }, { "name": "transfer", "state": "stopped" }])
         );
         assert_eq!(stopped.then(), "done");
+    }
+
+    /// One transaction packs both steps, so both are current, and the request ends when it lands.
+    #[test]
+    fn a_transaction_that_packs_the_last_step_ends_the_request() {
+        let names = ["upgrade".to_owned(), "idl".to_owned()];
+        let planned = PlannedStep { step: json!({ "name": "upgrade" }), expires: None, signatures: Vec::new() };
+        let mut progress = Progress {
+            v: VERSION,
+            request: json!({}),
+            pins: Vec::new(),
+            steps: BTreeMap::new(),
+            stopping: false,
+            stopped: None,
+        };
+        names.iter().for_each(|name| progress.step(name).planned = Some(planned.clone()));
+        let packed = StepList::new(&progress, &names, 0);
+
+        assert_eq!(
+            packed.json(),
+            json!([{ "name": "upgrade", "state": "current" }, { "name": "idl", "state": "current" }])
+        );
+        assert_eq!(packed.then(), "done");
+
+        record_signatures(&mut progress, &names, vec!["signature".to_owned()]);
+        assert!(progress.steps.values().all(|record| record.planned.as_ref().unwrap().signatures == ["signature"]));
+
+        progress.clear_planned("upgrade");
+        assert!(progress.steps.values().all(|record| record.planned.is_none()));
     }
 
     fn pin(kind: IndexKind, id: &str, tier: u8) -> Pin {

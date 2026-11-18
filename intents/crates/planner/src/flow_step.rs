@@ -1,7 +1,8 @@
-//! A plan of one step of a flow (`DESIGN.md`, 4.19). Its `verify_intent` carries the step's
+//! A plan of steps of a flow (`DESIGN.md`, 4.19). Each step's `verify_intent` carries the step's
 //! position and the flow's own intent, so the message can name the flow, and the signer's verifier
 //! checks that the step is the one that the flow names, with the inputs that the flow binds. The
-//! flow's intent holds only the inputs that the step shows, and the rest are blanked.
+//! flow's intent holds only the inputs that the step shows, and the rest are blanked. A plan packs
+//! consecutive steps, one segment each, when they fit one transaction.
 
 use sdp_intents_engine::{blank_flow_intent, Chain, Payers, Recipe};
 use sdp_intents_spec::wire::DocumentKind;
@@ -13,8 +14,8 @@ use crate::registry::version_address;
 use crate::PlanError;
 use sdp_intents_render::{printable, Column, Values};
 
-/// The flow that a plan of one step belongs to: the flow's interface and implementation, the
-/// flow's own intent, and the step's position, from zero.
+/// The flow that a plan's steps belong to: the flow's interface and implementation, the flow's own
+/// intent, and the position of the plan's first step, from zero.
 #[derive(Clone, Copy, Debug)]
 pub struct FlowStep<'a> {
     pub interface: &'a [u8],
@@ -25,11 +26,13 @@ pub struct FlowStep<'a> {
     pub recovery: bool,
 }
 
-/// What the message says of the flow: `step <i> of <n>`, the flow's id and outcome, how many
-/// steps its signer approves, and how it recovers when it stops after a step.
+/// What the message says of the flow: `step <i> of <n>`, or `steps <i>-<j> of <n>`, the flow's id
+/// and outcome, how many steps its signer approves, and how it recovers when it stops after a step.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct FlowPart {
     pub(crate) step: u8,
+    /// The position of the plan's last step, which is `step` unless the plan packs several.
+    pub(crate) last: u8,
     pub(crate) recovery: bool,
     pub(crate) steps: usize,
     pub(crate) id: String,
@@ -70,11 +73,20 @@ pub(crate) enum FlowRender {
 }
 
 impl<'a> FlowStep<'a> {
+    /// The step `offset` places after this one, in a plan that packs consecutive steps.
+    pub(crate) fn at(&self, offset: u8) -> Result<Self, PlanError> {
+        let step = self.step.checked_add(offset).filter(|step| step & RECOVERY_BIT == 0);
+
+        match (step, self.recovery && offset > 0) {
+            (Some(step), false) => Ok(Self { step, ..*self }),
+            _ => Err(PlanError::NotTheFlowStep(self.step)),
+        }
+    }
+
     /// `verify_intent` carries the step's position, marked when the plan is its recovery, then the
     /// flow's intent with each input that the step does not show blanked. `step_private` holds the
     /// step's own private inputs.
     pub(crate) fn data(&self, step_private: u64) -> Result<Vec<u8>, PlanError> {
-        let position = if self.recovery { self.step | RECOVERY_BIT } else { self.step };
         let mut intent = self.intent.to_vec();
         blank_flow_intent(
             &mut intent,
@@ -85,7 +97,16 @@ impl<'a> FlowStep<'a> {
             step_private,
         )?;
 
-        Ok([&[position][..], &intent].concat())
+        Ok([&[self.position()][..], &intent].concat())
+    }
+
+    /// The first byte of the flow context: the step's position, marked when the plan is its recovery.
+    pub(crate) fn position(&self) -> u8 {
+        if self.recovery {
+            self.step | RECOVERY_BIT
+        } else {
+            self.step
+        }
     }
 
     /// The flow context that `verify_intent` carries, read back.
@@ -128,8 +149,9 @@ impl<'a> FlowStep<'a> {
         })
     }
 
-    /// Renders the flow's outcome from the flow's documents and intent.
-    pub(crate) fn render<C: Chain>(&self, payers: Payers<'_>, chain: &C) -> Result<FlowRender, PlanError> {
+    /// Renders the flow's outcome from the flow's documents and intent, for a plan of `count` steps.
+    pub(crate) fn render<C: Chain>(&self, payers: Payers<'_>, chain: &C, count: u8) -> Result<FlowRender, PlanError> {
+        let last = self.at(count.saturating_sub(1))?.step;
         let recipe = Recipe::parse(self.interface, self.implementation, self.intent, payers)?;
         let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None };
         let recover_publishers = recipe
@@ -172,6 +194,7 @@ impl<'a> FlowStep<'a> {
 
         Ok(FlowRender::Rendered(FlowPart {
             step: self.step,
+            last,
             recovery: self.recovery,
             steps: steps.len(),
             id: format!(

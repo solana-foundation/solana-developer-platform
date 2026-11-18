@@ -1,7 +1,10 @@
 // A bunker as a member of a Squads v4 multisig on a surfnet that forks mainnet, through the service:
 // the owner signs the text of a proposal, an approval, and an execution of a SOL transfer from the
 // multisig's vault, and a local wallet pays. The proposal states the transfer as an intent, and the
-// vote and the execution carry it as their witness. Run it on a surfnet with the programs placed:
+// vote and the execution carry it as their witness. Then a keypair authority releases a program
+// through `POST /v1/intents`: a static flow that upgrades the program and sets its IDL, which the
+// service packs into one transaction.
+// Run it on a surfnet with the programs placed:
 //
 //   just surfnet
 //   node programs/tools/deploy-surfnet.mjs
@@ -10,11 +13,11 @@
 // `SERVICE_PORT` and `WALLET_PORT` move the service and the wallet that it starts, beside a running
 // playground.
 
-import { spawn } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { execFileSync, spawn } from "node:child_process";
+import { mkdirSync, readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { REGISTRY, base58, cli, keypair, rpcClient } from "./surfnet.mjs";
+import { REGISTRY, base58, cli, fromBase58, keypair, rpcClient } from "./surfnet.mjs";
 
 const RPC = process.argv[2] ?? "http://127.0.0.1:8899";
 const SERVICE_PORT = process.env.SERVICE_PORT ?? "8787";
@@ -137,8 +140,29 @@ async function send(request) {
   const built = await call(SERVICE, "/v1/bunker/transaction", { owner, call: prepared.call, signature, feePayer: treasury.address });
   const unverified = [...Array(built.instructions).keys()];
   const sent = await call(WALLET, "/send", { message: built.transaction.messageBytes, presigned: [], unverified });
+  await confirmed(sent.signature);
 
   return { text: prepared.text, signature: sent.signature };
+}
+
+/// Waits until the cluster confirms `signature`, so that the next step plans on its result. The
+/// service serves an account that it read as absent for 400 ms more (`DEFAULT_MAX_AGE`), so the wait
+/// lasts past that too.
+async function confirmed(signature) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    const [status] = (await rpc("getSignatureStatuses", [[signature]])).value;
+
+    if (status?.err) throw new Error(`${signature} failed: ${JSON.stringify(status.err)}`);
+    if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
+      await sleep(500);
+
+      return;
+    }
+
+    await sleep(500);
+  }
+
+  throw new Error(`${signature} did not confirm`);
 }
 
 const index = ((await lastIndex(multisig)) + 1n).toString();
@@ -168,6 +192,86 @@ const bobBefore = await lamports(bob.address);
 const executed = await send(plan(witnessed("execute")));
 console.log(`  text: ${executed.text}`);
 expect((await lamports(bob.address)) - bobBefore === SOL / 10n, "bob holds 0.1 SOL more");
+
+const LOADER = "BPFLoaderUpgradeab1e11111111111111111111111";
+const PROGRAM_METADATA = "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S";
+const IDL_SEED = Buffer.from("idl".padEnd(16, "\0"));
+const DEPLOY = new URL("../programs/target/deploy/", import.meta.url).pathname;
+const OLD_EXECUTABLE = readFileSync(`${DEPLOY}test_builder.so`);
+const NEW_EXECUTABLE = readFileSync(`${DEPLOY}test_transfer_hook.so`);
+const NEW_IDL = Buffer.from('{"name":"example","version":"0.2.0","instructions":[]}');
+
+/// The address of `seeds` under `program`, from the Solana CLI.
+function programAddress(program, ...seeds) {
+  return JSON.parse(execFileSync("solana", ["find-program-derived-address", program, ...seeds, "--output", "json"], { encoding: "utf8" })).address;
+}
+
+/// The program metadata program's header for the program: a buffer or a metadata account, its
+/// authority, mutable and canonical, the IDL seed, JSON in UTF-8, and the data's length.
+function metadataData(discriminator, program, authority, data) {
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(data.length);
+
+  return Buffer.concat([Buffer.from([discriminator]), program, authority, Buffer.from([1, 1]), IDL_SEED, Buffer.from([1, 0, 1, 0]), length, Buffer.alloc(5), data]);
+}
+
+/// A program whose upgrade authority is `authority`, a buffer of a new build, and the program's
+/// canonical IDL with a buffer of a new IDL. `authority` holds both buffers.
+async function placeRelease(authority) {
+  const [program, buffer, idlBuffer] = ["program", "buffer", "idl-buffer"].map((name) => keypair(WALLETS, `release-${name}`).address);
+  const padded = Buffer.concat([OLD_EXECUTABLE, Buffer.alloc(Math.max(0, NEW_EXECUTABLE.length - OLD_EXECUTABLE.length))]);
+  await rpc("surfnet_writeProgram", [program, padded.toString("hex"), 0]);
+  await rpc("surfnet_setProgramAuthority", [program, authority]);
+
+  const key = (address) => Buffer.from(fromBase58(address));
+  const bufferData = Buffer.concat([Buffer.from([1, 0, 0, 0, 1]), key(authority), NEW_EXECUTABLE]);
+  await rpc("surfnet_setAccount", [buffer, { lamports: 20 * Number(SOL), data: bufferData.toString("hex"), owner: LOADER }]);
+
+  const metadata = programAddress(PROGRAM_METADATA, `pubkey:${program}`, `hex:${IDL_SEED.toString("hex")}`);
+  const oldIdl = metadataData(2, key(program), Buffer.alloc(32), Buffer.from('{"name":"example","version":"0.1.0"}'));
+  await rpc("surfnet_setAccount", [metadata, { lamports: Number(SOL), data: oldIdl.toString("hex"), owner: PROGRAM_METADATA }]);
+  const newIdl = metadataData(1, key(program), key(authority), NEW_IDL);
+  await rpc("surfnet_setAccount", [idlBuffer, { lamports: Number(SOL), data: newIdl.toString("hex"), owner: PROGRAM_METADATA }]);
+
+  return { program, buffer, idlBuffer, metadata, programData: programAddress(LOADER, `pubkey:${program}`) };
+}
+
+/// The program runs the new build, and its IDL is the new IDL.
+async function released({ programData, metadata }) {
+  const data = async (address) => Buffer.from((await rpc("getAccountInfo", [address, { encoding: "base64" }])).value.data[0], "base64");
+  const installed = (await data(programData)).subarray(45, 45 + NEW_EXECUTABLE.length);
+
+  return installed.equals(NEW_EXECUTABLE) && (await data(metadata)).subarray(96).equals(NEW_IDL);
+}
+
+const releaseIntent = (release, authority) => ({
+  interface: "solana.org/program.release@^1",
+  implementation: "solana.org/bpf-upgrade-and-idl@^1",
+  inputs: { authority, program: release.program, buffer: release.buffer, spill: authority, idlBuffer: release.idlBuffer },
+});
+
+console.log("the treasury releases a program through POST /v1/intents");
+const direct = await placeRelease(treasury.address);
+let answer = await call(SERVICE, "/v1/intents", plan(releaseIntent(direct, treasury.address)));
+expect(answer.next.kind === "sign" && answer.next.steps.length === 1, "one transaction holds the release");
+expect(JSON.stringify(answer.next.steps[0].steps) === '["upgrade","idl"]', "the transaction packs both steps");
+console.log(`  message: ${answer.next.steps[0].message}`);
+
+for (let turn = 0; turn < 10 && answer.next.kind !== "done"; turn += 1) {
+  const signatures = [];
+
+  for (const step of answer.next.steps ?? []) {
+    const intents = [...step.intents.map((planned) => planned.intent), ...(step.flowIntent ? [step.flowIntent] : [])];
+    const sent = await call(WALLET, "/send", { message: step.transaction.messageBytes, intents });
+    await confirmed(sent.signature);
+    signatures.push(sent.signature);
+  }
+
+  answer = await call(SERVICE, "/v1/intents/continue", { progress: answer.progress, signatures });
+}
+
+expect(answer.next.kind === "done", "the release is done after one transaction");
+expect(await released(direct), "the program runs the new build, with the new IDL");
 
 console.log("done");
 process.exit(0);

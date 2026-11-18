@@ -124,6 +124,36 @@ pub fn nested_text(outcome: &str, guarantees: &[String]) -> String {
     }
 }
 
+/// A nested intent's outcome, and the guarantees that its stored transaction holds.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct NestedText {
+    pub outcome: String,
+    pub guarantees: Vec<String>,
+}
+
+impl NestedText {
+    pub fn text(&self) -> String {
+        nested_text(&self.outcome, &self.guarantees)
+    }
+}
+
+/// The text of a flow whose steps one stored transaction holds: `<the flow's outcome>: 1: <a>, then
+/// 2: <b>, guaranteed onchain: <each guarantee of the steps, once>`. The guarantees hold for the
+/// stored transaction as a whole.
+pub fn flow_text(outcome: &str, steps: &[NestedText]) -> String {
+    let outcomes: Vec<String> =
+        (1usize..).zip(steps).map(|(number, step)| format!("{number}: {}", step.outcome)).collect();
+    let guarantees = steps.iter().flat_map(|step| step.guarantees.iter()).fold(Vec::new(), |mut once, guarantee| {
+        if !once.contains(guarantee) {
+            once.push(guarantee.clone());
+        }
+
+        once
+    });
+
+    nested_text(&format!("{outcome}: {}", outcomes.join(", then ")), &guarantees)
+}
+
 /// Lamports as SOL, such as `0.00148844`.
 pub fn sol(lamports: u64) -> String {
     with_decimals(lamports.to_string(), Some(9))

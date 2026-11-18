@@ -1,0 +1,167 @@
+//! A proposal of a stated flow: `solana.org/bpf-upgrade-and-idl` upgrades a program whose upgrade
+//! authority is the multisig's vault, and sets its IDL, in one stored transaction. The proposal's
+//! message names the flow and each step's hash. A vote and the execution take the flow as their
+//! witness, with each step as a part of the stored transaction.
+//!
+//! LiteSVM does not limit a transaction's size. With held guards, the proposal is about 5.5 KB, and
+//! the bunker's about 6.7 KB, so neither lands on a cluster, whose limit is 4 KB.
+
+use anchor_v2_testing::{Keypair, Signer};
+use sdp_intents_planner::{Plan, Witness};
+use sdp_intents_program_testing::{prepare_stated, prepare_witnessed, Documents};
+use sdp_intents_squads::{EXECUTE, INITIATE, VOTE};
+
+use super::*;
+use crate::svm::send_plan;
+use crate::upgrade::{compiled, publish_program_documents, Release};
+
+/// The release flow's intent, and its steps' intents, with the vault as the authority.
+struct ReleaseIntents {
+    flow: Documents,
+    steps: Vec<Vec<u8>>,
+    release: Release,
+}
+
+fn release_setup(setup: &mut Setup) -> Result<ReleaseIntents, Failure> {
+    publish_program_documents(&mut setup.svm, &setup.organization)?;
+    let release = Release::place(&mut setup.svm, &setup.vault)?;
+    // The loader refuses to upgrade a program in the slot that deployed it.
+    setup.svm.warp_to_slot(100);
+    let vault = setup.vault;
+    let intent = |interface: &str, implementation: &str, inputs: &str| {
+        format!(
+            r#"{{ "spec": "sdp-intents@1.0", "kind": "intent", "interface": "solana.org/{interface}@^1",
+                "implementation": "solana.org/{implementation}@^1", "inputs": {inputs} }}"#
+        )
+    };
+    let catalog = compiled(&setup.organization)?;
+    let flow = catalog
+        .compile_intent(&intent("program.release", "bpf-upgrade-and-idl", &release.release_inputs(&vault)))
+        .map_err(report)?;
+    let upgrade = format!(
+        r#"{{ "authority": "{vault}", "program": "{}", "buffer": "{}", "spill": "{vault}" }}"#,
+        release.program, release.buffer
+    );
+    let set_idl = format!(
+        r#"{{ "authority": "{vault}", "program": "{}", "buffer": "{}" }}"#,
+        release.program, release.idl_buffer
+    );
+    let steps = [("program.upgrade", "bpf-upgrade", upgrade), ("program.setIdl", "program-metadata-idl", set_idl)]
+        .iter()
+        .map(|(interface, implementation, inputs)| {
+            catalog
+                .compile_intent(&intent(interface, implementation, inputs))
+                .map(|compiled| compiled.bytes)
+                .map_err(report)
+        })
+        .collect::<Result<_, _>>()?;
+
+    Ok(ReleaseIntents {
+        flow: Documents {
+            interface: flow.interface.bytes.clone(),
+            implementation: flow.implementation.bytes.clone(),
+            intent: flow.bytes,
+            fee_payer: spec_address(&vault),
+        },
+        steps,
+        release,
+    })
+}
+
+/// The proposal of the release at the next index by `setup.voter`.
+fn propose_release(setup: &Setup, intents: &ReleaseIntents, fee_payer: &Address) -> Result<Plan, Failure> {
+    let intent = format!(
+        r#"{{
+  "spec": "sdp-intents@1.0",
+  "kind": "intent",
+  "interface": "solana.org/multisig.propose@^1",
+  "implementation": "solana.org/squads-v4-propose@^1",
+  "inputs": {{
+    "member": "{}",
+    "multisig": "{}",
+    "transactionIndex": "{NEXT_INDEX}",
+    "transaction": {{
+      "interface": "solana.org/program.release@^1",
+      "implementation": "solana.org/bpf-upgrade-and-idl@^1",
+      "inputs": {}
+    }}
+  }}
+}}"#,
+        setup.voter,
+        setup.multisig,
+        intents.release.release_inputs(&setup.vault),
+    );
+    let mut catalog = compiled(&setup.organization)?;
+    catalog.compile_interface(definitions::MULTISIG_PROPOSE).map_err(report)?;
+    catalog.compile_implementation(definitions::SQUADS_V4_PROPOSE).map_err(report)?;
+    let compiled = catalog.compile_intent(&intent).map_err(report)?;
+    let documents = Documents {
+        interface: compiled.interface.bytes.clone(),
+        implementation: compiled.implementation.bytes.clone(),
+        intent: compiled.bytes,
+        fee_payer: spec_address(fee_payer),
+    };
+
+    prepare_stated(&setup.svm, &documents, &intents.steps).map_err(|error| failure(error.to_string()))
+}
+
+fn vote_on_release(setup: &Setup, intents: &ReleaseIntents, vote: Vote, fee_payer: &Address) -> Result<Plan, Failure> {
+    let documents = vote_documents(setup, vote, NEXT_INDEX, fee_payer)?;
+    let witness = Witness {
+        interface: &intents.flow.interface,
+        implementation: &intents.flow.implementation,
+        intent: &intents.flow.intent,
+        rent_payer: spec_address(&setup.vault),
+        steps: &intents.steps,
+    };
+
+    prepare_witnessed(&setup.svm, &documents, &[witness]).map_err(|error| failure(error.to_string()))
+}
+
+/// The flow's outcome, then each step's with its hash.
+fn release_text(intents: &ReleaseIntents) -> [String; 3] {
+    let release = &intents.release;
+
+    [
+        format!("release: 1: {}", release.upgrade_text()),
+        format!(", then 2: {}", release.idl_text()),
+        "guaranteed onchain: ".to_owned(),
+    ]
+}
+
+#[test]
+fn a_member_proposes_approves_and_executes_a_release() {
+    let (mut setup, member) = keypair_setup(INITIATE | VOTE | EXECUTE).unwrap();
+    let intents = release_setup(&mut setup).unwrap();
+
+    let plan = propose_release(&setup, &intents, &member.pubkey()).unwrap();
+    let proposed = format!("propose Squads transaction 2 of {} as {}: ", setup.multisig, setup.voter);
+    assert!(plan.message.contains(&proposed), "{}", plan.message);
+    release_text(&intents).iter().for_each(|text| assert!(plan.message.contains(text), "{}", plan.message));
+    send_plan(&mut setup.svm, &plan, &[&member]).unwrap();
+
+    let approve = vote_on_release(&setup, &intents, Vote::Approve, &member.pubkey()).unwrap();
+    release_text(&intents).iter().for_each(|text| assert!(approve.message.contains(text), "{}", approve.message));
+    send_plan(&mut setup.svm, &approve, &[&member]).unwrap();
+    assert_eq!(proposal_status(&setup, NEXT_INDEX), Some(APPROVED));
+
+    let execute = vote_on_release(&setup, &intents, Vote::Execute, &member.pubkey()).unwrap();
+    send_plan(&mut setup.svm, &execute, &[&member]).unwrap();
+    assert!(intents.release.landed(&setup.svm));
+}
+
+/// The bunker's owner reads the flow and both hashes in the text that they sign. The proposal runs
+/// four programs deep, and the release's two builders run under the Squads builder.
+#[test]
+fn a_bunker_proposes_a_release_that_its_owner_read() {
+    let owner = Keypair::new();
+    let (mut setup, relayer) = bunker_setup(&owner, INITIATE).unwrap();
+    let intents = release_setup(&mut setup).unwrap();
+
+    let plan = propose_release(&setup, &intents, &relayer.pubkey()).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+    release_text(&intents).iter().for_each(|text| assert!(call.text.contains(text), "{}", call.text));
+
+    send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
+    assert_eq!(proposal_status(&setup, NEXT_INDEX), Some(ACTIVE));
+}

@@ -84,7 +84,8 @@ pub(crate) struct MessageHeader<'h> {
 /// The plan message, outcome first: `<outcomes> || intents on <cluster> | expires <UTC time> |
 /// paid by <payer> | priority fee <SOL> SOL || <details>`. A zero priority fee is left out. A flow's
 /// step starts `step <i> of <n>: <outcome> || flow <id>: <the flow's outcome> | <n> approvals`,
-/// then each stopping point, and its recovery starts `recover after step <i> of <n>: …`. With more than one intent, each
+/// then each stopping point, and its recovery starts `recover after step <i> of <n>: …`. A plan of
+/// several steps starts `steps <i>-<j> of <n>`, with an outcome for each step. With more than one intent, each
 /// outcome and each detail starts with `<number>: `, and `||` separates them.
 pub(crate) fn plan_message(header: &MessageHeader<'_>, parts: &[MessagePart]) -> String {
     let numbered = |texts: Vec<&str>| match texts.as_slice() {
@@ -94,10 +95,14 @@ pub(crate) fn plan_message(header: &MessageHeader<'_>, parts: &[MessagePart]) ->
     let outcomes = numbered(parts.iter().map(|part| part.outcome.as_str()).collect());
     let outcomes = match header.flow {
         Some(flow) => {
-            let position = u16::from(flow.step).saturating_add(1);
-            let place = if flow.recovery { "recover after step" } else { "step" };
+            let [first, last] = [flow.step, flow.last].map(|step| u16::from(step).saturating_add(1));
+            let place = match (flow.recovery, first == last) {
+                (true, _) => format!("recover after step {first}"),
+                (false, true) => format!("step {first}"),
+                (false, false) => format!("steps {first}-{last}"),
+            };
 
-            format!("{place} {position} of {}: {outcomes} || {}", flow.steps, flow.text())
+            format!("{place} of {}: {outcomes} || {}", flow.steps, flow.text())
         }
         None => outcomes,
     };

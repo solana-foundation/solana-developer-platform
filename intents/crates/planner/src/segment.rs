@@ -78,6 +78,8 @@ pub(crate) struct SegmentPlanner<'a> {
     recipe: Recipe<'a>,
     intent: &'a [u8],
     witnesses: &'a [Witness<'a>],
+    /// The step intents of a stated flow, in order.
+    stated_steps: &'a [Vec<u8>],
     digests: Digests,
     priority_fee_lamports: u64,
     memory_id: u8,
@@ -158,6 +160,7 @@ impl<'a> SegmentPlanner<'a> {
             recipe,
             intent: documents.intent,
             witnesses: documents.witnesses,
+            stated_steps: documents.stated_steps,
             digests,
             priority_fee_lamports,
             memory_id,
@@ -196,13 +199,8 @@ impl<'a> SegmentPlanner<'a> {
             State::AwaitingBuilder { builder } => self.builder_result(builder, result),
             State::AwaitingChecks(checking) => self.checked(*checking, result),
             State::Stating(mut stating) => {
-                match stating.simulated(result)? {
-                    Some(build) => {
-                        self.stated_build = Some(build);
-                        self.state = State::Building;
-                    }
-                    None => self.state = State::Stating(stating),
-                }
+                stating.simulated(result)?;
+                self.state = State::Stating(stating);
 
                 Ok(())
             }
@@ -301,7 +299,7 @@ impl<'a> SegmentPlanner<'a> {
 
         match self.recipe.implementation().recipe()? {
             RecipeKind::Static => self.simulate_segment(Built::from_static(&self.recipe, earlier.chain)?, earlier),
-            RecipeKind::Program => match StatedBuildPlanner::new(&self.recipe)? {
+            RecipeKind::Program => match StatedBuildPlanner::new(&self.recipe, self.stated_steps)? {
                 Some(stating) if self.stated_build.is_none() => self.plan_stated_build(stating, earlier),
                 _ => self.simulate_builder(earlier),
             },
@@ -381,7 +379,7 @@ impl<'a> SegmentPlanner<'a> {
             return self.plan_witness(Witnessing { built, current }, earlier);
         }
 
-        let stated_intent = match stated_message(&self.recipe, earlier.chain)? {
+        let stated_intent = match stated_message(&self.recipe, self.stated_build.as_deref(), earlier.chain)? {
             StatedMessage::Missing(addresses) => {
                 self.state = State::Built(Box::new(built));
 
@@ -526,6 +524,7 @@ impl<'a> SegmentPlanner<'a> {
             flow: &self.flow,
             memory_id: self.memory_id,
             stated_build: self.stated_build.as_deref(),
+            stated_steps: self.stated_steps,
         };
 
         inputs.checks()

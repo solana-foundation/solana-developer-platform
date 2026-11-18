@@ -69,6 +69,7 @@ impl Compiled {
             implementation: &self.implementation,
             intent: &self.intent,
             witnesses: &[],
+            stated_steps: &[],
         }
     }
 

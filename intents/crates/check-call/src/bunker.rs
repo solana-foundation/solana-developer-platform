@@ -82,7 +82,7 @@ impl BunkerCall {
     pub fn from_plan(plan: &Plan, state: &BunkerState<'_>) -> Result<Self, String> {
         let [intent] = plan.intents.as_slice() else { return Err("a bunker runs one intent".to_owned()) };
         let addresses = addresses(state.owner)?;
-        let check = CheckCall::from_plan(plan, CheckInstruction::CheckIntentMessage, &intent.message_accounts)?;
+        let check = CheckCall::from_plan(plan, CheckInstruction::CheckIntentDigest, &intent.message_accounts)?;
         let text = format!(
             "{}{}",
             intent.text,

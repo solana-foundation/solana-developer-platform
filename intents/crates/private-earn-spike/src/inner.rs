@@ -101,6 +101,7 @@ pub async fn plan(chain: &CachedRpc, catalog: &Catalog, request: &str, legs: &Le
                 implementation: &intent.implementation.bytes,
                 intent: &intent.bytes,
                 witnesses: &[],
+                stated_steps: &[],
             })
             .collect(),
         payers: Payers { fee: &compiled.payers.fee, rent: &compiled.payers.rent },
@@ -146,7 +147,7 @@ impl CheckCall {
     fn with_instruction(plan: &Plan, signer: &Address, instruction: CheckInstruction) -> Result<(Self, u64), String> {
         let extra = match instruction {
             CheckInstruction::CheckIntent => &[][..],
-            CheckInstruction::CheckIntentMessage => {
+            CheckInstruction::CheckIntentMessage | CheckInstruction::CheckIntentDigest => {
                 plan.intents.first().map(|intent| intent.message_accounts.as_slice()).unwrap_or_default()
             }
         };

@@ -10,15 +10,17 @@ extern crate alloc;
 
 mod error;
 mod intent;
+mod stated;
 mod template;
 mod time;
 mod values;
 
 pub use error::RenderError;
 pub use intent::{
-    bunker_private_suffix, bunker_suffix, bunker_transfer_text, checks_text, nested_text, printable, sol, MessagePart,
-    RecentSlot, TransferValues, BUNKER_FLOAT_NOTE, RECENT_HASH_CHARS,
+    bunker_private_suffix, bunker_suffix, bunker_transfer_text, checks_text, flow_text, nested_text, printable, sol,
+    MessagePart, NestedText, RecentSlot, TransferValues, BUNKER_FLOAT_NOTE, RECENT_HASH_CHARS,
 };
+pub use stated::{stated_flow_message, stated_intent_message, StatedIntent};
 pub use template::{base58, with_decimals, Column};
 pub use time::utc_time;
-pub use values::{intent_outputs, stated_intent_message, Reader, Table, Typed, Value, Values};
+pub use values::{intent_outputs, Reader, Table, Typed, Value, Values};

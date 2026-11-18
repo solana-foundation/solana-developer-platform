@@ -10,6 +10,7 @@ mod execute;
 mod held;
 mod lookup;
 mod propose;
+mod release;
 
 use anchor_lang::Address;
 use anchor_v2_testing::litesvm::LiteSVM;

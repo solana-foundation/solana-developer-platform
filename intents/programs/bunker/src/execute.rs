@@ -1,10 +1,8 @@
 //! `execute`: one intent that the owner signed as text. The remaining accounts are the registry's
-//! `check_intent_message` accounts.
-
-use alloc::vec::Vec;
+//! `check_intent_digest` accounts.
 
 use anchor_lang::prelude::*;
-use sdp_intents_render::{bunker_suffix, RecentSlot};
+use sdp_intents_render::bunker_suffix;
 
 use crate::error::BunkerError;
 use crate::recent::recent_slot;
@@ -21,12 +19,6 @@ pub struct Execute {
     pub instructions: Sysvar<SysvarInstructions>,
     pub registry: UncheckedAccount,
     pub slot_hashes: UncheckedAccount,
-}
-
-/// The text that the owner signs: the intent's part, which the registry renders, then
-/// ` || bunker on <cluster> | nonce <nonce> | expires <UTC time> | after slot <slot> <hash>`.
-pub fn signed_text_for(intent_text: &[u8], nonce: u64, expires_at: u64, recent: &RecentSlot) -> Vec<u8> {
-    [intent_text, bunker_suffix(CLUSTER, nonce, expires_at, recent).as_bytes()].concat()
 }
 
 impl Execute {
@@ -55,8 +47,9 @@ impl Execute {
         let data = CheckData::read(check).map_err(ProgramError::from)?;
         let nonce = self.bunker.nonce();
         let recent = recent_slot(self.slot_hashes.account(), recent)?;
-        let expected = signed_text_for(&inner.checked_text()?, nonce, data.expires_at, &recent);
-        require!(signed.text == expected, BunkerError::WrongText);
+        let suffix = bunker_suffix(CLUSTER, nonce, data.expires_at, &recent);
+        let intent_text = signed.text.strip_suffix(suffix.as_bytes()).ok_or(BunkerError::WrongText)?;
+        require!(anchor_lang::sha256(intent_text) == inner.checked_digest()?, BunkerError::WrongText);
 
         self.bunker.nonce = nonce.checked_add(1).ok_or(BunkerError::BadData)?.to_le_bytes();
         inner.run(&data, &vault_seeds)

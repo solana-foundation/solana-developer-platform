@@ -1,11 +1,8 @@
 //! The build of a stated intent whose recipe is a program: the planner simulates the intent's builder
-//! and passes its result as `{builder.intent}`. A builder under CPI returns only a hash, so this
-//! builder calls the intent's builder with the vault as the rent payer, and accepts the planner's
-//! instructions only when their hash is the one it returns.
-//!
-//! The build is the instruction section as the intent's builder writes it, with the rent payer as
-//! the placeholder, then the builder's bumps, then the accounts of its last `MoreAccounts` round,
-//! each list behind a `u32` count. It is empty for a static recipe.
+//! and passes its result as `{builder.intent}` (`sdp_intents_spec::builder::StatedBuild`). A builder
+//! under CPI returns only a hash, so this builder calls the intent's builder with the vault as the
+//! rent payer, and accepts the planner's instructions and outputs only when they are the ones that
+//! it returns.
 
 use alloc::vec::Vec;
 
@@ -13,7 +10,7 @@ use pinocchio::account::AccountView;
 use pinocchio::cpi::{get_return_data, invoke_with_slice};
 use pinocchio::instruction::{InstructionAccount, InstructionView};
 use sdp_intents_engine::Recipe;
-use sdp_intents_spec::builder::{HashedReady, PAYER_RENT_PLACEHOLDER};
+use sdp_intents_spec::builder::{HashedReady, StatedBuild, PAYER_RENT_PLACEHOLDER};
 use sdp_intents_spec::{AccountRole, Address};
 
 use crate::propose::{BuiltInstruction, Inner, ViewChain};
@@ -22,76 +19,49 @@ use crate::refusal::{Refusal, Stop};
 const HEADER_LEN: usize = 32 + 1 + 2;
 const META_LEN: usize = 32 + 1;
 
-/// The planner's build, read in place.
-pub struct StatedBuild<'d> {
-    section: &'d [u8],
-    bumps: &'d [u8],
-    pub extra_accounts: Vec<Address>,
+/// The accounts of the build's last `MoreAccounts` round.
+pub fn extra_accounts(build: &StatedBuild<'_>) -> Vec<Address> {
+    build.extra_accounts.iter().map(|address| Address(*address)).collect()
 }
 
-impl<'d> StatedBuild<'d> {
-    pub fn read(bytes: &'d [u8]) -> Result<Self, Refusal> {
-        let mut rest = bytes;
-        let mut list = |item_len: usize| -> Result<&'d [u8], Refusal> {
-            let (count, tail) = rest.split_first_chunk::<4>().ok_or(Refusal::BadBuild)?;
-            let len = usize::try_from(u32::from_le_bytes(*count))
-                .ok()
-                .and_then(|count| count.checked_mul(item_len))
-                .ok_or(Refusal::BadBuild)?;
-            let (items, tail) = tail.split_at_checked(len).ok_or(Refusal::BadBuild)?;
-            rest = tail;
+/// Calls the intent's builder by CPI, and returns the planner's instructions with the vault in place
+/// of the placeholder once their hash and the outputs are the builder's.
+pub fn checked(
+    build: &StatedBuild<'_>,
+    recipe: &Recipe<'_>,
+    chain: &ViewChain<'_>,
+    vault: &AccountView,
+) -> Result<Inner, Stop> {
+    let vault_address = Address(vault.address().to_bytes());
+    let section = with_rent_payer(build.section, &vault_address)?;
 
-            Ok(items)
-        };
-        let section = list(1)?;
-        let bumps = list(1)?;
-        let (extra, []) = list(32)?.as_chunks::<32>() else { return Err(Refusal::BadBuild) };
-        let extra_accounts = extra.iter().map(|address| Address(*address)).collect();
+    let extra = extra_accounts(build);
+    let call = recipe.builder_call(chain, &extra).map_err(|_| Refusal::BadIntent)?;
+    let program = pinocchio::address::Address::new_from_array(call.program.0);
+    let data = call.data().try_fold(Vec::new(), |mut data, segment| {
+        data.extend_from_slice(segment.map_err(|_| Refusal::BadIntent)?.as_slice());
 
-        match rest.is_empty() {
-            true => Ok(Self { section, bumps, extra_accounts }),
-            false => Err(Refusal::BadBuild),
-        }
-    }
+        Ok::<Vec<u8>, Refusal>(data)
+    })?;
+    let views = call
+        .accounts()
+        .map(|account| account.ok().and_then(|account| chain.view(account.address)).ok_or(Refusal::BadIntent))
+        .chain(core::iter::once(Ok(vault)))
+        .collect::<Result<Vec<&AccountView>, Refusal>>()?;
 
-    /// The builder's bumps as a borsh `Vec<u8>`, which the engine states for its call.
-    pub fn bumps(&self) -> &'d [u8] {
-        self.bumps
-    }
+    let metas: Vec<InstructionAccount<'_>> =
+        views.iter().map(|view| InstructionAccount::readonly(view.address())).collect();
+    invoke_with_slice(&InstructionView { program_id: &program, data: &data, accounts: &metas }, &views)?;
 
-    /// Calls the intent's builder by CPI, and returns the planner's instructions with the vault in
-    /// place of the placeholder once their hash is the builder's, with the builder's outputs.
-    pub fn checked(&self, recipe: &Recipe<'_>, chain: &ViewChain<'_>, vault: &AccountView) -> Result<Inner, Stop> {
-        let vault_address = Address(vault.address().to_bytes());
-        let section = with_rent_payer(self.section, &vault_address)?;
+    let returned = get_return_data().filter(|returned| *returned.program_id() == program).ok_or(Refusal::BadBuild)?;
+    let hashed = HashedReady::parse(returned.as_slice()).map_err(|_| Refusal::BadBuild)?;
+    let matches = hashed.signers.is_empty()
+        && hashed.outputs == build.outputs
+        && hashed.fixed.instructions_hash == solana_sha256_hasher::hashv(&[&section]).to_bytes();
 
-        let call = recipe.builder_call(chain, &self.extra_accounts).map_err(|_| Refusal::BadIntent)?;
-        let program = pinocchio::address::Address::new_from_array(call.program.0);
-        let data = call.data().try_fold(Vec::new(), |mut data, segment| {
-            data.extend_from_slice(segment.map_err(|_| Refusal::BadIntent)?.as_slice());
-
-            Ok::<Vec<u8>, Refusal>(data)
-        })?;
-        let views = call
-            .accounts()
-            .map(|account| account.ok().and_then(|account| chain.view(account.address)).ok_or(Refusal::BadIntent))
-            .chain(core::iter::once(Ok(vault)))
-            .collect::<Result<Vec<&AccountView>, Refusal>>()?;
-
-        let metas: Vec<InstructionAccount<'_>> =
-            views.iter().map(|view| InstructionAccount::readonly(view.address())).collect();
-        invoke_with_slice(&InstructionView { program_id: &program, data: &data, accounts: &metas }, &views)?;
-
-        let returned =
-            get_return_data().filter(|returned| *returned.program_id() == program).ok_or(Refusal::BadBuild)?;
-        let hashed = HashedReady::parse(returned.as_slice()).map_err(|_| Refusal::BadBuild)?;
-        let matches = hashed.signers.is_empty()
-            && hashed.fixed.instructions_hash == solana_sha256_hasher::hashv(&[&section]).to_bytes();
-
-        match matches {
-            true => Ok(Inner { instructions: read_section(&section)?, outputs: hashed.outputs.to_vec() }),
-            false => Err(Refusal::BadBuild.into()),
-        }
+    match matches {
+        true => Ok(Inner { instructions: read_section(&section)?, outputs: hashed.outputs.to_vec() }),
+        false => Err(Refusal::BadBuild.into()),
     }
 }
 

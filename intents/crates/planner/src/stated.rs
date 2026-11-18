@@ -1,11 +1,15 @@
 //! The message of an intent's stated intent input, from the documents in the registry's version
-//! accounts and the mints that its amounts name. `verify_intent` checks that its implementation is
-//! approved (`programs/registry/src/verify/nested.rs`).
+//! accounts, the outputs of its build, and the mints that its amounts name. A stated flow's message
+//! holds each step's. `verify_intent` checks that each implementation is approved
+//! (`programs/registry/src/verify/nested.rs`).
 
 use sdp_intents_engine::{Chain, Payers, Recipe};
-use sdp_intents_render::{stated_intent_message, Values};
-use sdp_intents_spec::{Address, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
+use sdp_intents_render::{stated_flow_message, stated_intent_message, StatedIntent, Values};
+use sdp_intents_spec::builder::{StatedBuild, StatedSteps};
+use sdp_intents_spec::wire::DocumentKind;
+use sdp_intents_spec::{Address, Intent, RecipeKind, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 
+use crate::registry::version_address;
 use crate::PlanError;
 
 /// The accounts that the message still needs, or the message, which is `None` when the intent
@@ -15,13 +19,88 @@ pub(crate) enum StatedMessage {
     Rendered(Option<String>),
 }
 
-pub(crate) fn stated_message<C: Chain>(recipe: &Recipe<'_>, chain: &C) -> Result<StatedMessage, PlanError> {
+/// `stated_build` is the build that the recipe's builder takes, as a borsh `Vec<u8>`, or `None`
+/// when the recipe takes none.
+pub(crate) fn stated_message<C: Chain>(
+    recipe: &Recipe<'_>,
+    stated_build: Option<&[u8]>,
+    chain: &C,
+) -> Result<StatedMessage, PlanError> {
     let Some(stated) = recipe.stated_intent()? else { return Ok(StatedMessage::Rendered(None)) };
     let versions = [stated.versions.interface, stated.versions.implementation];
+    let build = stated_build.map(|build| build.get(4..).ok_or(PlanError::StatedRecipe)).transpose()?;
+
+    let own_documents = match documents(chain, &versions)? {
+        Documents::Missing(missing) => return Ok(StatedMessage::Missing(missing)),
+        Documents::Read(documents) => documents,
+    };
+    let [interface, implementation] = own_documents.as_slice() else { return Err(PlanError::StatedRecipe) };
+    let [interface, implementation] = [*interface, *implementation];
+    let flow = sdp_intents_spec::Implementation::parse(implementation)?.recipe()? == RecipeKind::Flow;
+
+    let steps = match (flow, build) {
+        (true, Some(build)) => StatedSteps::read(build)?.collect::<Result<Vec<_>, _>>()?,
+        (true, None) => return Err(PlanError::StatedRecipe),
+        (false, _) => Vec::new(),
+    };
+    let step_versions = steps.iter().map(|step| intent_versions(step.intent)).collect::<Result<Vec<_>, _>>()?;
+    let step_documents = match documents(chain, &step_versions.concat())? {
+        Documents::Missing(missing) => return Ok(StatedMessage::Missing(missing)),
+        Documents::Read(documents) => documents,
+    };
+
+    let outputs = match (flow, build) {
+        (false, Some(build)) => StatedBuild::read(build)?.outputs,
+        _ => &[],
+    };
+    let own = StatedIntent { interface, implementation, intent: stated.document, outputs };
+    let stated_steps: Vec<StatedIntent<'_>> = step_documents
+        .chunks(2)
+        .zip(&steps)
+        .map(|(documents, step)| match documents {
+            [interface, implementation] => {
+                Ok(StatedIntent { interface, implementation, intent: step.intent, outputs: step.build.outputs })
+            }
+            _ => Err(PlanError::StatedRecipe),
+        })
+        .collect::<Result<_, _>>()?;
+
+    let mints = core::iter::once(&own).chain(&stated_steps).map(|intent| input_mints(intent, chain));
+    let mints: Vec<Address> = mints.collect::<Result<Vec<_>, _>>()?.concat();
+
+    if !mints.is_empty() {
+        return Ok(StatedMessage::Missing(mints));
+    }
+
+    let message = match flow {
+        true => stated_flow_message(&own, &stated_steps, chain)?,
+        false => stated_intent_message(&own, chain)?,
+    };
+
+    Ok(StatedMessage::Rendered(Some(message)))
+}
+
+/// The version accounts of the interface and the implementation that an intent names.
+fn intent_versions(intent: &[u8]) -> Result<[Address; 2], PlanError> {
+    let intent = Intent::parse(intent)?;
+
+    Ok([
+        version_address(DocumentKind::Interface, intent.interface())?,
+        version_address(DocumentKind::Implementation, intent.implementation())?,
+    ])
+}
+
+enum Documents<'c> {
+    Missing(Vec<Address>),
+    Read(Vec<&'c [u8]>),
+}
+
+/// The document in each version account, in order.
+fn documents<'c, C: Chain>(chain: &'c C, versions: &[Address]) -> Result<Documents<'c>, PlanError> {
     let missing: Vec<Address> = versions.iter().filter(|address| chain.account(address).is_none()).copied().collect();
 
     if !missing.is_empty() {
-        return Ok(StatedMessage::Missing(missing));
+        return Ok(Documents::Missing(missing));
     }
 
     let document = |address: &Address| {
@@ -32,18 +111,16 @@ pub(crate) fn stated_message<C: Chain>(recipe: &Recipe<'_>, chain: &C) -> Result
             false => Err(PlanError::NotAVersion(*address)),
         }
     };
-    let [interface, implementation] =
-        [document(&stated.versions.interface)?, document(&stated.versions.implementation)?];
 
+    versions.iter().map(document).collect::<Result<_, _>>().map(Documents::Read)
+}
+
+/// The mints that the intent's amounts name and the chain does not hold yet.
+fn input_mints<C: Chain>(intent: &StatedIntent<'_>, chain: &C) -> Result<Vec<Address>, PlanError> {
     let nobody = Address::default();
-    let inner =
-        Recipe::parse_published(interface, implementation, stated.document, Payers { fee: &nobody, rent: &nobody })?;
-    let values = Values { recipe: &inner, chain, outputs: &[], intents: &[], stated_intent: None };
-    let mints: Vec<Address> = values.input_mints()?.into_iter().filter(|mint| chain.account(mint).is_none()).collect();
+    let payers = Payers { fee: &nobody, rent: &nobody };
+    let recipe = Recipe::parse_published(intent.interface, intent.implementation, intent.intent, payers)?;
+    let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None };
 
-    if !mints.is_empty() {
-        return Ok(StatedMessage::Missing(mints));
-    }
-
-    Ok(StatedMessage::Rendered(Some(stated_intent_message(interface, implementation, stated.document, chain)?)))
+    Ok(values.input_mints()?.into_iter().filter(|mint| chain.account(mint).is_none()).collect())
 }

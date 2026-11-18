@@ -86,6 +86,32 @@ impl Progress {
         self.pins.iter().map(String::as_str).find(|pin| pin.split_once('@').is_some_and(|(pinned, _)| pinned == id))
     }
 
+    /// How many steps after `names[current]` its planned transaction packs.
+    pub fn packed_after(&self, names: &[String], current: usize) -> usize {
+        let planned = |name: &String| self.steps.get(name.as_str()).and_then(|record| record.planned.as_ref());
+        let Some(first) = names.get(current).and_then(planned) else { return 0 };
+
+        names
+            .iter()
+            .skip(current.saturating_add(1))
+            .take_while(|name| planned(name).is_some_and(|other| other.step == first.step))
+            .count()
+    }
+
+    /// Forgets the step's planned transaction, for each step that it packs.
+    pub fn clear_planned(&mut self, name: &str) {
+        let Some(step) =
+            self.steps.get(name).and_then(|record| record.planned.as_ref()).map(|planned| planned.step.clone())
+        else {
+            return;
+        };
+
+        self.steps
+            .values_mut()
+            .filter(|record| record.planned.as_ref().is_some_and(|planned| planned.step == step))
+            .for_each(|record| record.planned = None);
+    }
+
     pub fn step(&mut self, name: &str) -> &mut StepRecord {
         self.steps.entry(name.to_owned()).or_default()
     }

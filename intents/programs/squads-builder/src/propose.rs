@@ -13,8 +13,9 @@ use sdp_intents_engine::{AccountData, Chain, MessageInstruction, Payers, Recipe,
 use sdp_intents_spec::{AccountRole, Address, RecipeKind, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 
 use crate::refusal::{Refusal, Stop};
-use crate::stated_build::StatedBuild;
+use crate::stated_build::{checked, extra_accounts};
 use sdp_intents_lighthouse::{GuardCall, HeldGuardInputs, Meta};
+use sdp_intents_spec::builder::StatedBuild;
 
 /// One instruction that the engine built, held whole for the compile.
 pub struct BuiltInstruction {
@@ -96,14 +97,34 @@ pub enum Resolved {
     MoreAccounts(Vec<Address>),
 }
 
-/// Builds the stated intent with `vault` as both payers. `stated_build` is the planner's build of a
-/// program recipe, and empty for a static one.
+/// Builds the stated intent with `vault` as both payers, from the planner's build of it
+/// (`sdp_intents_spec::builder::StatedBuild`). A stated flow builds each step (`flow.rs`).
 pub fn build_stated(
     chain: &ViewChain<'_>,
     documents: [&[u8]; 2],
     intent: &[u8],
     vault: &Address,
     stated_build: &[u8],
+) -> Result<Resolved, Stop> {
+    let [_, implementation] = documents;
+    let kind = sdp_intents_spec::Implementation::parse(implementation).and_then(|parsed| parsed.recipe());
+
+    match kind.map_err(|_| Refusal::BadIntent)? {
+        RecipeKind::Flow => crate::flow::build_flow(chain, documents, intent, vault, stated_build),
+        _ => {
+            build_one(chain, documents, intent, vault, &StatedBuild::read(stated_build).map_err(|_| Refusal::BadBuild)?)
+        }
+    }
+}
+
+/// Builds one stated intent, or a step of a stated flow. A static recipe builds here, and its build
+/// holds only its outputs.
+pub fn build_one(
+    chain: &ViewChain<'_>,
+    documents: [&[u8]; 2],
+    intent: &[u8],
+    vault: &Address,
+    build: &StatedBuild<'_>,
 ) -> Result<Resolved, Stop> {
     let [interface, implementation] = documents;
     let payers = Payers { fee: vault, rent: vault };
@@ -115,14 +136,21 @@ pub fn build_stated(
     }
 
     let inner = match recipe.implementation().recipe().map_err(|_| Refusal::BadIntent)? {
-        RecipeKind::Static if stated_build.is_empty() => {
-            Inner { instructions: static_instructions(&recipe, chain)?, outputs: static_outputs(&recipe)? }
+        RecipeKind::Static => {
+            let only_outputs = build.section.is_empty() && build.bumps.is_empty() && build.extra_accounts.is_empty();
+            let outputs = static_outputs(&recipe)?;
+
+            if !only_outputs || outputs != build.outputs {
+                return Err(Refusal::BadBuild.into());
+            }
+
+            Inner { instructions: static_instructions(&recipe, chain)?, outputs }
         }
         RecipeKind::Program => {
-            let build = StatedBuild::read(stated_build)?;
-            recipe.state_builder_bumps(build.bumps()).map_err(|_| Refusal::BadBuild)?;
+            recipe.state_builder_bumps(build.bumps).map_err(|_| Refusal::BadBuild)?;
 
-            let call = recipe.builder_call(chain, &build.extra_accounts).map_err(|_| Refusal::BadIntent)?;
+            let extra = extra_accounts(build);
+            let call = recipe.builder_call(chain, &extra).map_err(|_| Refusal::BadIntent)?;
             let named = call.accounts().map(|account| account.map(|account| *account.address));
             let named = named.collect::<Result<Vec<_>, _>>().map_err(|_| Refusal::BadIntent)?;
             let needed: Vec<Address> = named
@@ -143,7 +171,7 @@ pub fn build_stated(
 
             let vault_view = chain.view(vault).ok_or(Refusal::BadIntent)?;
 
-            build.checked(&recipe, chain, vault_view)?
+            checked(build, &recipe, chain, vault_view)?
         }
         _ => return Err(Refusal::NotBuildable.into()),
     };

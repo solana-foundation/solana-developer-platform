@@ -46,6 +46,16 @@ impl Steps {
         }
     }
 
+    /// The step at `position` can share a transaction with the steps before it: it waits for no
+    /// condition, and no input names an earlier step, so its bytes do not depend on their results.
+    pub fn joins_earlier(&self, position: usize) -> bool {
+        let Self::Flow(steps) = self else { return false };
+
+        steps.get(position).is_some_and(|step| {
+            step.ready.is_none() && !Value::Object(step.intent.inputs.clone()).to_string().contains("{steps.")
+        })
+    }
+
     /// The recovery that the step at `position` names.
     pub fn recovery(&self, position: usize) -> Option<&StepIntent> {
         let Self::Flow(steps) = self else { return None };
@@ -158,9 +168,20 @@ impl Bindings<'_> {
         request
     }
 
-    /// The plan request of one step, or of a step's recovery: the outer request with that intent,
-    /// at the pinned versions, and the outer intent's options.
-    pub fn intent_request(&self, intent: &StepIntent) -> Result<String, ServiceError> {
+    /// The plan request of consecutive steps, or of a step's recovery: the outer request with those
+    /// intents, at the pinned versions, and the outer intent's options.
+    pub fn steps_request(&self, intents: &[&StepIntent]) -> Result<String, ServiceError> {
+        let intents = intents.iter().map(|intent| self.step_intent(intent)).collect::<Result<Vec<_>, _>>()?;
+        let mut request = self.progress.request.clone();
+
+        if let Some(object) = request.as_object_mut() {
+            object.insert("intents".to_owned(), Value::Array(intents));
+        }
+
+        Ok(request.to_string())
+    }
+
+    fn step_intent(&self, intent: &StepIntent) -> Result<Value, ServiceError> {
         let range = |range: &str| -> String {
             let id = range.split_once('@').map_or(range, |(id, _)| id);
 
@@ -180,11 +201,6 @@ impl Bindings<'_> {
             object.insert("options".to_owned(), options.clone());
         }
 
-        let mut request = self.progress.request.clone();
-        if let Some(object) = request.as_object_mut() {
-            object.insert("intents".to_owned(), json!([intent]));
-        }
-
-        Ok(request.to_string())
+        Ok(intent)
     }
 }

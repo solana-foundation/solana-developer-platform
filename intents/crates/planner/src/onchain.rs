@@ -38,6 +38,8 @@ pub(crate) struct OnchainInputs<'o, 'a> {
     pub(crate) memory_id: u8,
     /// The stated intent's build, which `verify_intent` passes to the builder.
     pub(crate) stated_build: Option<&'o [u8]>,
+    /// The step intents of a stated flow, whose approval `verify_intent` checks.
+    pub(crate) stated_steps: &'o [Vec<u8>],
 }
 
 impl OnchainInputs<'_, '_> {
@@ -91,6 +93,7 @@ impl OnchainInputs<'_, '_> {
             counts,
             witnesses: &self.built.witnesses,
             stated_build: self.stated_build.unwrap_or_default(),
+            stated_steps: self.stated_steps,
         };
 
         verify.instruction(self.recipe)
