@@ -8,10 +8,10 @@ import {
   type Wallet,
 } from "@/api";
 import { BrowserWallet } from "@/components/BrowserWallet";
-import { InputField } from "@/components/InputField";
+import { InputField, IntentJsonField } from "@/components/InputField";
 import { PrivacyRing } from "@/components/PrivacyRing";
 import { PrivateBunker } from "@/components/PrivateBunker";
-import { type FormValues, renderTemplate } from "@/intent";
+import { type FormValues, renderTemplate, witnessKey } from "@/intent";
 import { useImplementationVersion } from "@/queries";
 
 interface Props {
@@ -66,6 +66,19 @@ export function InterfacePage(props: Props) {
               onChange={props.onValue}
             />
           ))}
+          {document.outputs
+            .filter((output) => output.type === "intent")
+            .map((output) => (
+              <IntentJsonField
+                key={output.name}
+                id={`witness-${output.name}`}
+                label={`${output.name} (witness)`}
+                tag="intent output"
+                value={values[witnessKey(output.name)] ?? ""}
+                hint="The intent that the accounts hold, with `rentPayer`, such as the multisig's vault. The registry checks it against the output."
+                onChange={(text) => props.onValue(witnessKey(output.name), text)}
+              />
+            ))}
           <div className="f-col">
             <label className="input-lbl" htmlFor="fee-payer">
               Fee payer

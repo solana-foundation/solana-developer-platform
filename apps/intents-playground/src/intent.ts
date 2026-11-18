@@ -17,23 +17,53 @@ export interface DecimalAmount {
   decimal: string;
 }
 
-/// The inputs as an intent writes them. An amount is a decimal. A required input that is empty is
-/// left out, so that the service names it.
+type InputValue = string | DecimalAmount | object | null;
+
+/// JSON text as its value, or the text itself when it does not parse, so that the service names the
+/// mistake.
+function parsed(text: string): object | string {
+  try {
+    return JSON.parse(text) as object;
+  } catch {
+    return text;
+  }
+}
+
+/// The inputs as an intent writes them. An amount is a decimal, and a stated intent is its JSON. A
+/// required input that is empty is left out, so that the service names it.
 export function intentInputs(
   document: InterfaceDocument,
   values: FormValues
-): Record<string, string | DecimalAmount | null> {
-  const entries = document.inputs.flatMap((input): [string, string | DecimalAmount | null][] => {
+): Record<string, InputValue> {
+  const entries = document.inputs.flatMap((input): [string, InputValue][] => {
     const text = (values[input.name] ?? "").trim();
 
     if (text === "") {
       return input.optional ? [[input.name, null]] : [];
     }
 
+    if (input.type === "intent") {
+      return [[input.name, parsed(text)]];
+    }
+
     return [[input.name, input.amountMint === null ? text : { decimal: text }]];
   });
 
   return Object.fromEntries(entries);
+}
+
+/// The form key of the witness of an intent output.
+export function witnessKey(output: string): string {
+  return `witness:${output}`;
+}
+
+/// The witness of each intent output that the form holds, as JSON, in the order of the outputs.
+function witnesses(document: InterfaceDocument, values: FormValues): (object | string)[] {
+  return document.outputs
+    .filter((output) => output.type === "intent")
+    .map((output) => (values[witnessKey(output.name)] ?? "").trim())
+    .filter((text) => text !== "")
+    .map(parsed);
 }
 
 /// `solana.org/token.transfer@^1` for version `1.2.0`.
@@ -60,6 +90,7 @@ export function intentJson(
       implementation === null ? null : caretRange(implementation.id, implementation.version),
     inputs: intentInputs(document, values),
     ...(changed.length > 0 ? { options: Object.fromEntries(changed) } : {}),
+    ...(witnesses(document, values).length > 0 ? { witnesses: witnesses(document, values) } : {}),
   };
 }
 

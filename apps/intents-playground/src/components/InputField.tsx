@@ -32,7 +32,64 @@ function choices(input: Input, wallets: Wallet[]): Choice[] {
   return known.map((entry) => ({ label: entry.name, value: entry.address }));
 }
 
-export function InputField({ input, values, wallets, onChange }: Props) {
+/// A nested intent, as the request writes it.
+const INTENT_EXAMPLE = `{
+  "interface": "solana.org/token.transfer@^1",
+  "implementation": "solana.org/system-transfer@^1",
+  "inputs": { "from": "…", "to": "…", "mint": "11111111111111111111111111111111", "amount": "100000000" }
+}`;
+
+/// A JSON box for a nested intent: a stated intent input, or the witness of an intent output.
+export function IntentJsonField(props: {
+  id: string;
+  label: string;
+  tag: string;
+  value: string;
+  hint: string;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div className="f-col">
+      <label className="input-lbl" htmlFor={props.id}>
+        {props.label}
+        <span className="field-tags">
+          <span className="type-pill">{props.tag}</span>
+        </span>
+      </label>
+      <textarea
+        id={props.id}
+        className="input"
+        rows={6}
+        value={props.value}
+        placeholder={INTENT_EXAMPLE}
+        onChange={(event) => props.onChange(event.target.value)}
+      />
+      <div className="input-hint">{props.hint}</div>
+    </div>
+  );
+}
+
+export function InputField(props: Props) {
+  const { input, values, onChange } = props;
+
+  if (input.type === "intent") {
+    return (
+      <IntentJsonField
+        id={`input-${input.name}`}
+        label={input.name}
+        tag="intent"
+        value={values[input.name] ?? ""}
+        hint="The intent that this one states, in base units. The message shows its outcome and guarantees."
+        onChange={(text) => onChange(input.name, text)}
+      />
+    );
+  }
+
+  return <ValueField {...props} />;
+}
+
+/// An input whose value is one value: a choice of known ones, or typed.
+function ValueField({ input, values, wallets, onChange }: Props) {
   const value = values[input.name] ?? "";
   const offered = choices(input, wallets);
   const typed = value !== "" && !offered.some((choice) => choice.value === value);

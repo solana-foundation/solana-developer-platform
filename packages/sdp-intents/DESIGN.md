@@ -1880,8 +1880,7 @@ without `progress`. The service runs the loop. The Rust client does not run it y
 Not built:
 
 1. The multisig wallet and the static flows of 4.7, and a ceremony for the bunker's circuits (4.17).
-   Of multisig members: spending limits, batches, nested intents in the service and the playground,
-   and a surfnet e2e.
+   Of multisig members: spending limits, batches, and decimal amounts in a nested intent.
 2. A real Plume implementation, which needs a wallet that Plume approves, and WisdomTree implementations.
 3. Parity fixtures from SDP's builders, golden fixtures, and a compatibility corpus in CI.
 4. A LiteSVM feature set that matches the cluster.
