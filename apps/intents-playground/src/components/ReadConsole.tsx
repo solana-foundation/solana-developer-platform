@@ -71,7 +71,7 @@ function ReadResult({ outcome }: { outcome: Outcome<ReadAnswer> }) {
         </tbody>
       </table>
       <div className="section-sub">
-        {value.recipe} read by {value.implementation} ·{" "}
+        {value.implementation}, {readKind(value.recipe)} ·{" "}
         {calls.length === 0
           ? "no RPC call, from the cache"
           : calls.map(([method, count]) => `${count} ${method}`).join(", ")}
@@ -111,6 +111,14 @@ function OutputValue({ value }: { value: unknown }) {
       </ol>
     </details>
   );
+}
+
+/// A read's recipe in words: the `read` recipe reads account bytes, and an endpoint answers a list.
+function readKind(recipe: string): string {
+  if (recipe === "read") return "a static read";
+  if (recipe === "remote outputs") return "an endpoint's read";
+
+  return `a ${recipe} read`;
 }
 
 /// The read that the plan request's one intent names.

@@ -12,6 +12,7 @@
 use core::ops::Range;
 
 use sdp_intents_engine::{blank_private_inputs, Chain, Payers, Recipe, Resolution};
+use sdp_intents_spec::builder::StepIntent;
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{Address, Implementation, Intent, Interface, RecipeKind};
 
@@ -631,11 +632,30 @@ fn witness_message<C: Chain>(
     }
 
     let steps = crate::witness::decode_steps(witness.steps).ok_or(VerifyError::BadVerifyIntent(position))?;
+    let flow_version = address(WITNESS_IMPLEMENTATION_VERSION)?;
+    let Some(flow_account) = chain.account(&flow_version) else {
+        return Ok(Witnessed::Missing(vec![flow_version]));
+    };
+    let flow_intent = Intent::parse(witness.intent).map_err(|_| VerifyError::BadVerifyIntent(position))?;
+    let flow_document =
+        document(&flow_version, &flow_account, DocumentKind::Implementation, flow_intent.implementation())?;
+    let step_intents = steps
+        .iter()
+        .zip(0u8..)
+        .map(|(step, step_position)| {
+            let tagged = StepIntent::read_tagged(step.intent).map_err(|_| VerifyError::BadVerifyIntent(position))?;
+
+            sdp_intents_render::stated_step_intent(flow_document, witness.intent, step_position, tagged)
+                .map_err(|_| VerifyError::BadVerifyIntent(position))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
     let parts = steps
         .iter()
-        .map(|step| {
+        .zip(&step_intents)
+        .map(|(step, intent)| {
             let step = WitnessedIntent {
-                intent: step.intent,
+                intent,
                 outputs: step.outputs,
                 fixed: WITNESS_FIXED_ACCOUNTS.saturating_add(step.fixed),
             };

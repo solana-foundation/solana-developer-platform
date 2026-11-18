@@ -11,12 +11,14 @@ use sha2::{Digest as _, Sha256};
 
 use sdp_intents_engine::{message_form, Chain, MessageInstruction, Payers, Recipe, Resolution};
 use sdp_intents_render::{intent_outputs, Column, Name, Values};
+use sdp_intents_spec::builder::{CARRIED, DERIVED};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{AccountRole, Address, Intent, RecipeKind, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 
 use crate::plan::Built;
 use crate::registry::{index_address, version_address};
 use crate::segment::{Earlier, MAX_BUILDER_SIMULATIONS};
+use crate::stated_build::derived_step_versions;
 use crate::{Instruction, PlanError, Simulation, SimulationResult, Witness};
 
 /// A witness as `verify_intent` takes it.
@@ -399,7 +401,8 @@ impl Encoded {
                     .iter()
                     .zip(&self.places)
                     .zip(&planner.parts)
-                    .map(|((vecs, place), part)| {
+                    .zip(0u8..)
+                    .map(|(((vecs, place), part), position)| {
                         let count = part.stored()?.len();
                         let header = [
                             place.fixed,
@@ -407,10 +410,16 @@ impl Encoded {
                             place.chain_len,
                             u8::try_from(count).map_err(|_| too_many(count))?,
                         ];
+                        let [intent, rest @ ..] = vecs;
+                        let intent = tagged_step_intent(planner.witness, position, intent)?;
 
                         Ok([
                             header.to_vec(),
-                            vecs.iter().map(|vec| prefixed(vec)).collect::<Result<Vec<_>, _>>()?.concat(),
+                            [&intent, &rest[0], &rest[1], &rest[2]]
+                                .iter()
+                                .map(|vec| prefixed(vec))
+                                .collect::<Result<Vec<_>, _>>()?
+                                .concat(),
                         ]
                         .concat())
                     })
@@ -517,6 +526,15 @@ pub(crate) fn message_form_hash(instructions: &[Instruction]) -> Result<[u8; 32]
     message_form(instructions, |piece| hasher.update(piece))?;
 
     Ok(hasher.finalize().into())
+}
+
+/// A step's intent as a witnessed flow holds it: its exact versions when it derives from the flow,
+/// or else the whole intent (`sdp_intents_spec::builder::StepIntent::read_tagged`).
+fn tagged_step_intent(flow: &Witness<'_>, position: u8, intent: &[u8]) -> Result<Vec<u8>, PlanError> {
+    match derived_step_versions(flow.implementation, flow.intent, position, intent)? {
+        Some(versions) => Ok([&[DERIVED][..], &versions.to_bytes()].concat()),
+        None => Ok([&[CARRIED][..], intent].concat()),
+    }
 }
 
 /// A witness as `verify_intent` holds it, before its accounts are sliced.

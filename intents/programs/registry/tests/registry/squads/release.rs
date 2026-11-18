@@ -164,6 +164,35 @@ fn a_bunker_proposes_a_release_that_its_owner_read() {
     assert_eq!(proposal_status(&setup, NEXT_INDEX), Some(ACTIVE));
 }
 
+/// The bunker's owner reads the release in the approval and in the execution too. The witness holds
+/// each step as its versions, so a vote with the verify record's text fits a v1 transaction.
+#[test]
+fn a_bunker_approves_and_executes_a_release_that_its_owner_read() {
+    let owner = Keypair::new();
+    let (mut setup, relayer) = bunker_setup(&owner, INITIATE | VOTE | EXECUTE).unwrap();
+    let intents = release_setup(&mut setup).unwrap();
+
+    let plan = propose_release(&setup, &intents, &relayer.pubkey()).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+    send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
+
+    for vote in [Vote::Approve, Vote::Execute] {
+        let plan = vote_on_release(&setup, &intents, vote, &relayer.pubkey()).unwrap();
+        let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+        release_text(&intents).iter().for_each(|text| assert!(call.text.contains(text), "{}", call.text));
+
+        let relayer_address = spec_address(&relayer.pubkey());
+        let signed =
+            bunker_call::signed_transaction(&call, &spec_address(&owner.pubkey()), &[0; 64], &relayer_address).unwrap();
+        let size = sdp_intents_program_testing::v1_size(&signed).unwrap();
+        assert!(size <= BUNKER_PROPOSAL_BUDGET, "{size}");
+
+        send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
+    }
+
+    assert!(intents.release.landed(&setup.svm));
+}
+
 /// Each send refuses a transaction over the 4,096 bytes of a v1 transaction. These budgets keep a
 /// margin under that limit. The bunker's proposal adds the text that its owner signs, the bunker's
 /// accounts, and the bunker's `open`.

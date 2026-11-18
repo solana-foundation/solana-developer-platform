@@ -9,15 +9,16 @@
 //! outputs, and no bumps. Its `steps` hold, for each step, the position in the accounts after the
 //! versions of the step's two indexes and two versions, the position and the length of its chain,
 //! and its count of instructions, one byte each, then its intent, its outputs, its bumps, and its
-//! builder's bumps, each a `Vec<u8>`.
+//! builder's bumps, each a `Vec<u8>`. A step's intent is its exact versions when it derives from the
+//! flow, or else the whole intent (`sdp_intents_spec::builder::StepIntent::read_tagged`).
 
 use alloc::string::String;
 use alloc::vec::Vec;
 
 use anchor_lang::prelude::*;
 use sdp_intents_engine::{Payers, Recipe};
-use sdp_intents_render::{Column, Name, Values};
-use sdp_intents_spec::builder::IndexedInstruction;
+use sdp_intents_render::{stated_step_intent, Column, Name, Values};
+use sdp_intents_spec::builder::{IndexedInstruction, StepIntent};
 use sdp_intents_spec::wire::{DocumentKind, NO_CONDITION};
 use sdp_intents_spec::RecipeKind;
 
@@ -67,6 +68,7 @@ pub(crate) fn check(
 
     for position in 0..named.len() {
         let step = reader.step()?;
+        let position_byte = u8::try_from(position).map_err(|_| RegistryError::WrongWitness)?;
         let (slice, rest) =
             remaining.split_at_checked(usize::from(step.instructions)).ok_or(RegistryError::WrongWitness)?;
         remaining = rest;
@@ -85,11 +87,12 @@ pub(crate) fn check(
                 .and_then(|end| accounts.get(usize::from(step.chain_start)..end))
                 .ok_or(RegistryError::WrongWitness)?,
         };
-        let step_of = StepOf {
-            flow: *implementation,
-            flow_intent: *recipe.intent(),
-            step: u8::try_from(position).map_err(|_| RegistryError::WrongWitness)?,
-        };
+        let tagged = StepIntent::read_tagged(step.intent).map_err(|_| RegistryError::WrongWitness)?;
+        let step_intent =
+            stated_step_intent(version::document(&implementation_data)?, flow.intent, position_byte, tagged)
+                .map_err(|_| RegistryError::WrongWitness)?;
+        let part = Part { intent: &step_intent, ..part };
+        let step_of = StepOf { flow: *implementation, flow_intent: *recipe.intent(), step: position_byte };
 
         messages.push(part.check(slice, accounts, rent_payer, Some(&step_of), names)?);
     }

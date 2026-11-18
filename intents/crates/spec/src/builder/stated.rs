@@ -42,6 +42,23 @@ pub enum StepIntent<'a> {
     Carried(&'a [u8]),
 }
 
+impl<'a> StepIntent<'a> {
+    /// A step's intent after its form byte, as a witnessed flow's step holds it: [`DERIVED`] and
+    /// the exact versions, or [`CARRIED`] and the whole intent.
+    pub fn read_tagged(bytes: &'a [u8]) -> Result<Self, SpecError> {
+        match bytes.split_first() {
+            Some((&DERIVED, versions)) => {
+                let versions: &[u8; StepVersions::LEN] = versions.try_into().map_err(|_| SpecError::LengthMismatch)?;
+
+                Ok(Self::Derived(StepVersions::from_bytes(versions)))
+            }
+            Some((&CARRIED, intent)) => Ok(Self::Carried(intent)),
+            Some(_) => Err(SpecError::BadCode),
+            None => Err(SpecError::Truncated),
+        }
+    }
+}
+
 impl<'a> StatedBuild<'a> {
     /// The build of a stated intent that is no flow. Nothing may follow it.
     pub fn read(bytes: &'a [u8]) -> Result<Self, SpecError> {

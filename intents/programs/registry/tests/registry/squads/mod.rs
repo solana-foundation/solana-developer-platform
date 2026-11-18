@@ -419,12 +419,14 @@ fn bunker_setup(owner: &Keypair, permissions: u8) -> Result<(Setup, Keypair), Fa
     Ok((setup, relayer))
 }
 
-/// The bunker's call for `plan`, before the bunker has an account. Its text names a slot that the
-/// SlotHashes sysvar holds.
+/// The bunker's call for `plan`, with the nonce that the bunker's account holds, or none before it
+/// has one. Its text names a slot that the SlotHashes sysvar holds.
 fn bunker_call(setup: &mut Setup, plan: &Plan, owner: &Keypair) -> Result<BunkerCall, Failure> {
     let owner = spec_address(&owner.pubkey());
+    let bunker = bunker_call::addresses(&owner).map_err(failure)?.bunker;
+    let nonce = setup.svm.get_account(&solana(&bunker)).and_then(|account| bunker_call::nonce(&account.data));
     let recent = hold_only_slot(&mut setup.svm, RECENT_SLOT)?;
-    let state = BunkerState { owner: &owner, nonce: None, cluster: "mainnet", recent };
+    let state = BunkerState { owner: &owner, nonce, cluster: "mainnet", recent };
 
     BunkerCall::from_plan(plan, &state).map_err(failure)
 }

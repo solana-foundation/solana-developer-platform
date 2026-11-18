@@ -251,6 +251,10 @@
   cursor: pointer;
 }
 
+.candidate .sel-card-sub {
+  overflow-wrap: anywhere;
+}
+
 .candidate.selected {
   border-color: var(--emph-xh);
 }

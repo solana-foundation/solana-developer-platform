@@ -245,22 +245,34 @@ impl StatedBuildPlanner {
     fn step_intent(&self, step: &Unit, position: u8) -> Result<Vec<u8>, PlanError> {
         let flow = self.units.first().ok_or(PlanError::OutOfOrder)?;
         let [_, flow_implementation] = flow.documents.as_ref().ok_or(PlanError::OutOfOrder)?;
-        let intent = Intent::parse(&step.intent)?;
-        let versions =
-            StepVersions { interface: intent.interface().version, implementation: intent.implementation().version };
-        let derived = DerivedStepIntent {
-            flow: Implementation::parse(flow_implementation)?,
-            flow_intent: Intent::parse(&flow.intent)?,
-            step: position,
-            versions,
-        };
-        let mut bytes = vec![0; derived.byte_len().unwrap_or(0)];
 
-        match derived.write(&mut bytes).is_ok() && bytes == step.intent {
-            true => Ok([&[DERIVED][..], &versions.to_bytes()].concat()),
-            false => Ok([vec![CARRIED], listed(&step.intent, 1)?].concat()),
+        match derived_step_versions(flow_implementation, &flow.intent, position, &step.intent)? {
+            Some(versions) => Ok([&[DERIVED][..], &versions.to_bytes()].concat()),
+            None => Ok([vec![CARRIED], listed(&step.intent, 1)?].concat()),
         }
     }
+}
+
+/// The step's exact versions when the flow binds every input of the step, so that its intent
+/// derives from the flow (`sdp_intents_spec::DerivedStepIntent`). `None` when it does not.
+pub(crate) fn derived_step_versions(
+    flow_implementation: &[u8],
+    flow_intent: &[u8],
+    position: u8,
+    step_intent: &[u8],
+) -> Result<Option<StepVersions>, PlanError> {
+    let intent = Intent::parse(step_intent)?;
+    let versions =
+        StepVersions { interface: intent.interface().version, implementation: intent.implementation().version };
+    let derived = DerivedStepIntent {
+        flow: Implementation::parse(flow_implementation)?,
+        flow_intent: Intent::parse(flow_intent)?,
+        step: position,
+        versions,
+    };
+    let mut bytes = vec![0; derived.byte_len().unwrap_or(0)];
+
+    Ok((derived.write(&mut bytes).is_ok() && bytes == step_intent).then_some(versions))
 }
 
 /// The builder call's accounts, the rent payer as the placeholder, then the implementation's
