@@ -10,7 +10,7 @@ use sdp_intents_client::{fresh_address, instructions_only, json as plan_json, pr
 use sdp_intents_compiler::{IdRange, PlanOutput};
 use sdp_intents_planner::{
     verify_transaction, AccountMap, FlowStep, IntentDocuments, Payers, Plan, PlanRequest, Planner, ProviderSignature,
-    RemoteAnswer, RemoteCall, ShieldedCall, Step, VerifiedTransaction, VerifyStep,
+    RemoteAnswer, RemoteCall, ShieldedCall, Step, VerifiedTransaction, VerifyStep, Witness,
 };
 use sdp_intents_spec::Address;
 
@@ -118,7 +118,10 @@ pub async fn check_request(service: &Service, request: &Value) -> Result<(), Ser
     let references = references(request)?;
     let documents = Registry { chain: &service.chain }.intent_documents(&references).await?;
     let catalog = catalog(documents.iter().flat_map(|intent| [&intent.interface, &intent.implementation]))?;
-    let text = crate::amounts::in_base_units(&service.chain, &catalog, request).await?.to_string();
+    let mut request = request.clone();
+    let witnesses = crate::nested::take_witnesses(&mut request);
+    witnesses.iter().try_for_each(|witnesses| crate::nested::compile_witnesses(&catalog, witnesses).map(drop))?;
+    let text = crate::amounts::in_base_units(&service.chain, &catalog, &request).await?.to_string();
     let compiled = catalog.compile_plan(&text).map_err(|report| ServiceError::compile(&report, &text))?;
     let payers = Payers { fee: &compiled.payers.fee, rent: &compiled.payers.rent };
 
@@ -149,9 +152,10 @@ async fn planned(
     flow: Option<FlowRequest<'_>>,
     answer: Option<RemoteAnswer>,
 ) -> Result<Planning, ServiceError> {
-    let request: Value = serde_json::from_str(text)?;
+    let mut request: Value = serde_json::from_str(text)?;
     let registry = Registry { chain: &service.chain };
     let documents = registry.intent_documents(&references(&request)?).await?;
+    let witnesses = crate::nested::take_witnesses(&mut request);
     let flow_documents = match flow {
         Some(flow) => registry.intent_documents(&references(flow.request)?).await?,
         None => Vec::new(),
@@ -184,15 +188,34 @@ async fn planned(
         (None, ..) => None,
         _ => return Err(ServiceError::refused("flow", "a flow request holds one intent")),
     };
+    let compiled_witnesses = witnesses
+        .iter()
+        .map(|witnesses| crate::nested::compile_witnesses(&catalog, witnesses))
+        .collect::<Result<Vec<_>, _>>()?;
+    let planner_witnesses: Vec<Vec<Witness<'_>>> = compiled_witnesses
+        .iter()
+        .map(|witnesses| {
+            witnesses
+                .iter()
+                .map(|witness| Witness {
+                    interface: &witness.interface,
+                    implementation: &witness.implementation,
+                    intent: &witness.intent,
+                    rent_payer: witness.rent_payer,
+                })
+                .collect()
+        })
+        .collect();
     let plan_request = PlanRequest {
         intents: compiled
             .intents
             .iter()
-            .map(|intent| IntentDocuments {
+            .zip(planner_witnesses.iter().map(Vec::as_slice).chain(core::iter::repeat(&[][..])))
+            .map(|(intent, witnesses)| IntentDocuments {
                 interface: &intent.interface.bytes,
                 implementation: &intent.implementation.bytes,
                 intent: &intent.bytes,
-                witnesses: &[],
+                witnesses,
             })
             .collect(),
         payers: Payers { fee: &compiled.payers.fee, rent: &compiled.payers.rent },
@@ -377,7 +400,13 @@ fn references(request: &Value) -> Result<Vec<IntentReference>, ServiceError> {
         .and_then(Value::as_array)
         .ok_or_else(|| ServiceError::invalid_request("`intents` is a list of intents"))?;
 
-    intents
+    let nested = intents
+        .iter()
+        .enumerate()
+        .map(|(position, intent)| crate::nested::references(intent, position))
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let own = intents
         .iter()
         .enumerate()
         .map(|(position, intent)| {
@@ -399,7 +428,9 @@ fn references(request: &Value) -> Result<Vec<IntentReference>, ServiceError> {
                 allow_unapproved,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, ServiceError>>()?;
+
+    Ok(own.into_iter().chain(nested.into_iter().flatten()).collect())
 }
 
 /// The RPC requests that one plan made. The cache's hits and misses count accounts, so only

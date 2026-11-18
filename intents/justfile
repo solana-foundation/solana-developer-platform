@@ -70,6 +70,13 @@ e2e rpc="http://127.0.0.1:8899": build-programs build-verifier fetch-zolana
     node programs/tools/deploy-surfnet.mjs {{rpc}}
     node e2e/run.mjs {{rpc}}
 
+# A bunker as a Squads v4 member against a running surfnet: it proposes, approves, and executes a
+# transfer from the multisig's vault through the service.
+e2e-squads rpc="http://127.0.0.1:8899": build-programs
+    cargo build -q -p sdp-intents-cli -p sdp-intents-service -p sdp-intents-local-wallet
+    node programs/tools/deploy-surfnet.mjs {{rpc}}
+    node e2e/squads.mjs {{rpc}}
+
 # The ring program with the bunker's private instructions, in `programs/target/deploy/private`.
 build-private-earn:
     cd programs && cargo build-sbf --manifest-path private-earn/Cargo.toml --features private --sbf-out-dir target/deploy/private

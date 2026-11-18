@@ -31,6 +31,7 @@ mod flows;
 mod implementations;
 mod intents;
 mod metrics;
+mod nested;
 pub mod private_bunker;
 pub mod prover;
 mod registry;
