@@ -4051,6 +4051,7 @@ name = "sdp-intents-chain"
 version = "0.1.0"
 dependencies = [
  "base64 0.23.1",
+ "bs58",
  "futures-util",
  "litesvm",
  "sdp-intents-client",
@@ -4319,6 +4320,7 @@ dependencies = [
  "sdp-intents-private-earn-spike",
  "sdp-intents-registry-client",
  "sdp-intents-spec",
+ "sdp-intents-squads",
  "serde",
  "serde_json",
  "solana-address 2.7.0",

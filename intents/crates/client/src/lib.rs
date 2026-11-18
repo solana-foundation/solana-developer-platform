@@ -35,7 +35,7 @@ use sdp_intents_planner::{
 };
 use sdp_intents_spec::Address;
 
-pub use sdp_intents_check_call::{bunker, check_call};
+pub use sdp_intents_check_call::{bunker, check_call, landed};
 pub use sdp_intents_message as message;
 pub use sdp_intents_message::{MessageError, MessageVersion, WireMessage};
 pub use send::{sign, sign_message};

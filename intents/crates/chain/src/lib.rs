@@ -10,6 +10,7 @@
 
 mod cache;
 mod calls;
+mod history;
 mod simulator;
 mod subscriptions;
 

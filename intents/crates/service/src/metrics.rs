@@ -53,6 +53,8 @@ impl Metrics {
             ("sendTransaction", calls.send_transaction),
             ("getBlockHeight", calls.get_block_height),
             ("getSignatureStatuses", calls.get_signature_statuses),
+            ("getSignaturesForAddress", calls.get_signatures_for_address),
+            ("getTransaction", calls.get_transaction),
         ];
         text.push_str("# TYPE sdp_intents_rpc_calls_total counter\n");
         rpc.iter().for_each(|(method, count)| {

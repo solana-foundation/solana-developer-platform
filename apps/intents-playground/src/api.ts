@@ -170,6 +170,16 @@ export interface PlannedInstruction {
   data: string;
 }
 
+/// The intent that a stored transaction holds, which the service read from the transaction that
+/// proposed it (`DESIGN.md`, 4.7). Its amounts are in base units.
+export interface FoundWitness {
+  interface: string;
+  implementation: string;
+  inputs: Record<string, unknown>;
+  options: Record<string, boolean>;
+  rentPayer: string;
+}
+
 /// `instructions` and `computeBudget` are absent for a provider's signed transaction. `transaction`
 /// is absent when the request asks for the instructions alone.
 export interface Plan {
@@ -183,6 +193,8 @@ export interface Plan {
     verify: number | null;
     span: { start: number; end: number };
     builderSimulations: number;
+    /// The witnesses that the request did not hold, which the service found from the proposal.
+    foundWitnesses?: FoundWitness[];
   }[];
   /// The flow's whole intent, base64, when the plan is a step of a flow. `verify_intent` holds it
   /// with the inputs that the step does not show blanked.

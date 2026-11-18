@@ -33,6 +33,7 @@ mod intents;
 mod metrics;
 mod nested;
 pub mod private_bunker;
+mod proposals;
 pub mod prover;
 mod registry;
 mod resources;
@@ -57,6 +58,7 @@ use sdp_intents_spec::wire::DocumentKind;
 
 pub use crate::error::ServiceError;
 pub use crate::metrics::Metrics;
+pub use crate::proposals::FoundWitnesses;
 use crate::registry::IndexKey;
 
 pub struct Service {
@@ -68,6 +70,7 @@ pub struct Service {
     pub prover: Option<prover::Prover>,
     /// A bunker owner's private spends, when the service reads a Privacy Rings indexer.
     pub private_bunker: Option<private_bunker::PrivateBunker>,
+    pub found_witnesses: FoundWitnesses,
 }
 
 type Shared = State<Arc<Service>>;

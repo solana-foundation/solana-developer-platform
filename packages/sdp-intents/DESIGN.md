@@ -730,7 +730,12 @@ reads the stored transaction. The transaction carries a witness: the intent that
 instructions, and its accounts. `verify_intent` and `check_intent_message` build the witness as
 `check_intent` builds any intent, compare its message form with the output, and render its outcome
 where the message names the output. The witness of a stated flow holds each step as a part, and the
-parts' instructions together must hash to the output. A member, or a bunker's owner, reads what the vote is for:
+parts' instructions together must hash to the output. The caller does not send the witness of a
+transaction that an intent proposed. The service reads the oldest transaction of the stored
+transaction's account, takes the propose intent from its `verify_intent` or its bunker's check, and
+uses the stated intent as the witness, with the vault as the rent payer. The planner checks it as it
+checks any witness. A transaction that no intent proposed needs the caller's witness. A member, or
+a bunker's owner, reads what the vote is for:
 
 ```
 approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from <Squads vault> to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>

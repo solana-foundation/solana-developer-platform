@@ -9,7 +9,7 @@ use clap::Parser;
 
 use sdp_intents_chain::{CachedRpc, SimulateIn};
 use sdp_intents_service::private_bunker::PrivateBunker;
-use sdp_intents_service::{router, Metrics, Service};
+use sdp_intents_service::{router, FoundWitnesses, Metrics, Service};
 
 #[derive(Parser)]
 #[command(name = "sdp-intents-service", about = "The SDP intents planner behind an HTTP API")]
@@ -90,6 +90,7 @@ async fn run(args: Args) -> Result<(), String> {
         metrics: Metrics::default(),
         prover: args.prover.as_deref().map(sdp_intents_service::prover::Prover::new).transpose()?,
         private_bunker: private_bunker(&args)?,
+        found_witnesses: FoundWitnesses::default(),
     };
 
     let service = Arc::new(service);

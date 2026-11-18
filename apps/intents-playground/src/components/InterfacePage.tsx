@@ -69,15 +69,17 @@ export function InterfacePage(props: Props) {
           {document.outputs
             .filter((output) => output.type === "intent")
             .map((output) => (
-              <IntentJsonField
-                key={output.name}
-                id={`witness-${output.name}`}
-                label={`${output.name} (witness)`}
-                tag="intent output"
-                value={values[witnessKey(output.name)] ?? ""}
-                hint="The intent that the accounts hold, with `rentPayer`, such as the multisig's vault. The registry checks it against the output."
-                onChange={(text) => props.onValue(witnessKey(output.name), text)}
-              />
+              <details key={output.name} className="options">
+                <summary>Override what {output.name} holds</summary>
+                <IntentJsonField
+                  id={`witness-${output.name}`}
+                  label={`${output.name} (witness)`}
+                  tag="intent output"
+                  value={values[witnessKey(output.name)] ?? ""}
+                  hint="The service reads the intent from the transaction's proposal. Set it only for a transaction proposed outside intents, with `rentPayer`, such as the multisig's vault. The registry checks it against the output."
+                  onChange={(text) => props.onValue(witnessKey(output.name), text)}
+                />
+              </details>
             ))}
           <div className="f-col">
             <label className="input-lbl" htmlFor="fee-payer">

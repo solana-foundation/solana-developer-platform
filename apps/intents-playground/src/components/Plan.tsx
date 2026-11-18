@@ -1,4 +1,5 @@
 import type { Recipe, SignStep } from "@/api";
+import { JsonView } from "@/components/JsonView";
 import { explorerUrl, PROGRAMS, shortAddress } from "@/known";
 import type { Verified } from "@/verifier";
 
@@ -61,6 +62,21 @@ export function StepRows({ step, recipe }: { step: SignStep; recipe: Recipe | nu
       )}
     </div>
   );
+}
+
+/// The intent of each stored transaction that the step votes on, which the service found from the
+/// transaction that proposed it. The signer's message shows what it does.
+export function ProposedAs({ step }: { step: SignStep }) {
+  const found = step.intents.flatMap((planned) => planned.foundWitnesses ?? []);
+
+  return found.map((witness) => (
+    <details key={JSON.stringify(witness)} className="inside">
+      <summary>
+        Proposed as {witness.interface} through {witness.implementation}
+      </summary>
+      <JsonView value={witness} />
+    </details>
+  ));
 }
 
 /// Each instruction with its part of the segment: `verify_intent`, a built instruction, or an

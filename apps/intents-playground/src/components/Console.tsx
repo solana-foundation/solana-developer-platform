@@ -24,7 +24,7 @@ import {
 } from "@/browser-wallet";
 import { Snippets } from "@/components/Code";
 import { JsonView } from "@/components/JsonView";
-import { Instructions, StepRows } from "@/components/Plan";
+import { Instructions, ProposedAs, StepRows } from "@/components/Plan";
 import { explorerUrl, programError, shortAddress } from "@/known";
 import { balanceChanges } from "@/landed";
 import { label, nameOf, sections, tokens } from "@/message";
@@ -611,6 +611,7 @@ function SignView(props: { step: SignStep; check: Check | undefined; wallets: Wa
     <>
       <Approval message={step.message} wallets={props.wallets} />
       <CheckLine check={props.check} />
+      <ProposedAs step={step} />
       <details className="inside">
         <summary>
           What is inside: {step.instructions?.length ?? "no"} instructions,{" "}

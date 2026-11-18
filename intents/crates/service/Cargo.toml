@@ -29,6 +29,7 @@ sdp-intents-private-earn-spike = { path = "../private-earn-spike" }
 sdp-intents-lighthouse.workspace = true
 sdp-intents-registry-client.workspace = true
 sdp-intents-spec.workspace = true
+sdp-intents-squads.workspace = true
 serde = { version = "=1.0.229", features = ["derive"] }
 serde_json.workspace = true
 solana-address.workspace = true

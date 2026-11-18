@@ -1,7 +1,7 @@
 // A bunker as a member of a Squads v4 multisig on a surfnet that forks mainnet, through the service:
 // the owner signs the text of a proposal, an approval, and an execution of a SOL transfer from the
-// multisig's vault, and a local wallet pays. The proposal states the transfer as an intent, and the
-// vote and the execution carry it as their witness. Then a keypair authority releases a program
+// multisig's vault, and a local wallet pays. The proposal states the transfer as an intent. The vote
+// and the execution send no witness: the service reads the stated intent from the proposal. Then a keypair authority releases a program
 // through `POST /v1/intents`: a static flow that upgrades the program and sets its IDL, which the
 // service packs into one transaction.
 // Run it on a surfnet with the programs placed:
@@ -175,21 +175,27 @@ const proposed = await send(
 console.log(`  text: ${proposed.text}`);
 expect(proposed.text.includes(`transfer 0.1 SOL from ${vault} to ${bob.address}, guaranteed onchain: `), "the text shows the transfer and its guarantees");
 
-const witnessed = (verb) => ({
+/// A vote names the stored transaction only. The service finds the transfer from the proposal.
+const vote = (verb) => ({
   interface: `solana.org/multisig.${verb}@^1`,
   implementation: `solana.org/squads-v4-${verb}@^1`,
   inputs: member,
-  witnesses: [{ ...transfer, rentPayer: vault }],
 });
 
+const previewed = await call(SERVICE, "/v1/prepare", plan(vote("approve")));
+const [found] = previewed.intents[0].foundWitnesses ?? [];
+expect(found?.implementation === "solana.org/system-transfer@1.0.0" && found?.inputs.to === bob.address, "the service finds the transfer from the proposal");
+expect(found?.rentPayer === vault, "the multisig's vault pays the witness's rent");
+expect(previewed.message.includes(`transfer 0.1 SOL from ${vault} to ${bob.address}`), "the vote's message shows the transfer");
+
 console.log("the bunker approves it");
-const approved = await send(plan(witnessed("approve")));
+const approved = await send(plan(vote("approve")));
 console.log(`  text: ${approved.text}`);
 expect(approved.text.startsWith(`approve Squads transaction ${index} of ${multisig}`), "the text names the transaction");
 
 console.log("the bunker executes it");
 const bobBefore = await lamports(bob.address);
-const executed = await send(plan(witnessed("execute")));
+const executed = await send(plan(vote("execute")));
 console.log(`  text: ${executed.text}`);
 expect((await lamports(bob.address)) - bobBefore === SOL / 10n, "bob holds 0.1 SOL more");
 

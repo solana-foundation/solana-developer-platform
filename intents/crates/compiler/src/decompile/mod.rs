@@ -1,5 +1,5 @@
-//! Turns the binary form of an interface or an implementation back into the JSON that
-//! `intents/definitions` uses. The JSON compiles to the same bytes again.
+//! Turns the binary form of an interface, an implementation, or an intent back into the JSON that
+//! `intents/definitions` and a plan request use. The JSON compiles to the same bytes again.
 //!
 //! allow-verbose: the dropped keys and the canonical spellings are the output contract.
 //!
@@ -24,6 +24,7 @@ mod circuit;
 mod error;
 mod flow;
 mod implementation;
+mod intent;
 mod interface;
 mod json;
 mod names;
@@ -42,6 +43,7 @@ use sdp_intents_spec::Address;
 pub use circuit::decompile_circuit;
 pub use error::DecompileError;
 pub use implementation::decompile_implementation;
+pub use intent::{decompile_intent, IntentDocumentBytes};
 pub use interface::decompile_interface;
 
 use crate::id::Id;

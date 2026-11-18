@@ -10,13 +10,17 @@ rust-version.workspace = true
 # `litesvm` simulates in process. `solana-pubsub-client` holds the subscriptions, and `futures-util`
 # shares one fetch between the requests that wait for it. The last two are in the tree of
 # `solana-rpc-client` already. The other Solana
-# crates are the types that the RPC clients take and return, at the versions that they use.
+# crates are the types that the RPC clients take and return, at the versions that they use. `base64`,
+# `bs58`, and `serde_json` read the signatures and the landed transactions of an account.
 [dependencies]
+base64.workspace = true
+bs58.workspace = true
 futures-util = "=0.3.34"
 litesvm = "=0.18.2"
 sdp-intents-client.workspace = true
 sdp-intents-planner.workspace = true
 sdp-intents-spec.workspace = true
+serde_json.workspace = true
 solana-account-decoder-client-types = "=4.3.2"
 solana-account = "=4.7.0"
 solana-address.workspace = true
@@ -31,8 +35,6 @@ solana-transaction = "=4.3.0"
 tokio = { version = "=1.54.1", features = ["rt", "sync", "time"] }
 
 [dev-dependencies]
-base64.workspace = true
-serde_json.workspace = true
 tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread"] }
 
 [lints]

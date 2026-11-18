@@ -412,7 +412,7 @@ fn organization_json(listed: &ProgramAccount) -> Option<Value> {
     )
 }
 
-fn organization_name(data: &[u8]) -> Option<String> {
+pub(crate) fn organization_name(data: &[u8]) -> Option<String> {
     OrganizationView::parse(data).ok()?.name().ok().map(str::to_owned)
 }
 

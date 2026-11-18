@@ -59,7 +59,10 @@ mod test_support;
 pub use catalog::Catalog;
 pub use circuit::CompiledCircuit;
 pub use decimal::{decimal_mints, mint_decimals, with_base_units, MintAccount, MintDecimals};
-pub use decompile::{decompile_circuit, decompile_implementation, decompile_interface, DecompileError, Organizations};
+pub use decompile::{
+    decompile_circuit, decompile_implementation, decompile_intent, decompile_interface, DecompileError,
+    IntentDocumentBytes, Organizations,
+};
 pub use id::{format_version, parse_version, Id, IdRange};
 pub use implementation::CompiledImplementation;
 pub use intent::CompiledIntent;

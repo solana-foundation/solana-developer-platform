@@ -15,6 +15,7 @@ use sdp_intents_planner::{
 use sdp_intents_spec::Address;
 
 use crate::error::ServiceError;
+use crate::proposals::FoundWitness;
 use crate::registry::{catalog, IntentReference, Registry};
 use crate::Service;
 
@@ -62,8 +63,8 @@ pub(crate) async fn prepare_step(
     built: Option<RemoteAnswer>,
 ) -> Result<Prepared, ServiceError> {
     let request: Value = serde_json::from_str(text)?;
-    let (mut plan, output) = match planned(service, text, flow, built).await? {
-        Planning::Planned(planned) => (planned.plan, planned.output),
+    let Planned { mut plan, output, found_witnesses } = match planned(service, text, flow, built).await? {
+        Planning::Planned(planned) => *planned,
         Planning::Build(call) => return Ok(Prepared::Build(call)),
     };
 
@@ -81,8 +82,21 @@ pub(crate) async fn prepare_step(
     };
 
     let facts = StepFacts { last_valid_block_height: expiry };
+    let mut json = plan_json::plan(&prepared, request);
+    with_found_witnesses(&mut json, found_witnesses);
 
-    Ok(Prepared::Step(PreparedStep { json: plan_json::plan(&prepared, request), facts }))
+    Ok(Prepared::Step(PreparedStep { json, facts }))
+}
+
+/// Shows each witness that the service found as `foundWitnesses` of its intent in the plan.
+fn with_found_witnesses(plan: &mut Value, found_witnesses: Vec<Option<FoundWitness>>) {
+    let intents = plan.get_mut("intents").and_then(Value::as_array_mut).into_iter().flatten();
+
+    intents.zip(found_witnesses).for_each(|(intent, found)| {
+        if let (Some(intent), Some(found)) = (intent.as_object_mut(), found) {
+            intent.insert("foundWitnesses".to_owned(), json!([found.witness]));
+        }
+    });
 }
 
 /// The plan of `text`, a plan request, with no transaction. A shielded step has none here.
@@ -96,6 +110,8 @@ pub(crate) async fn plan_of(service: &Service, text: &str) -> Result<Plan, Servi
 struct Planned {
     plan: Plan,
     output: PlanOutput,
+    /// The witnesses that the service found for each intent, which the request did not hold.
+    found_witnesses: Vec<Option<FoundWitness>>,
 }
 
 /// A plan, or the shielded spend that the planner waits for.
@@ -153,6 +169,7 @@ async fn planned(
     answer: Option<RemoteAnswer>,
 ) -> Result<Planning, ServiceError> {
     let mut request: Value = serde_json::from_str(text)?;
+    let found_witnesses = crate::proposals::add_found_witnesses(service, &mut request).await?;
     let registry = Registry { chain: &service.chain };
     let nested_steps = crate::nested::NestedSteps::read(&service.chain, &request).await?;
     let all_references: Vec<IntentReference> =
@@ -237,7 +254,11 @@ async fn planned(
     };
 
     Ok(match plan(service, &plan_request, answer).await? {
-        Answered::Plan(plan) => Planning::Planned(Box::new(Planned { plan: *plan, output: compiled.output })),
+        Answered::Plan(plan) => {
+            service.found_witnesses.keep(&found_witnesses);
+
+            Planning::Planned(Box::new(Planned { plan: *plan, output: compiled.output, found_witnesses }))
+        }
         Answered::Build(call) => Planning::Build(call),
     })
 }
@@ -454,6 +475,8 @@ pub fn calls_json(calls: sdp_intents_chain::RpcCalls) -> Value {
         "getLatestBlockhash": calls.get_latest_blockhash,
         "getBlockHeight": calls.get_block_height,
         "getSignatureStatuses": calls.get_signature_statuses,
+        "getSignaturesForAddress": calls.get_signatures_for_address,
+        "getTransaction": calls.get_transaction,
     })
 }
 
