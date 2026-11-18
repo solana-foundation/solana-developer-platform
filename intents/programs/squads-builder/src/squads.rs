@@ -1,12 +1,19 @@
-//! The Squads v4 accounts that a vote reads, in place. Each is an Anchor account in borsh: an
-//! 8-byte discriminator, then its fields in order (`Squads-Protocol/v4`,
-//! `programs/squads_multisig_program/src/state`).
+//! The Squads v4 instructions that the builder returns, and the Squads v4 accounts that it reads, in
+//! place. Each account is an Anchor account in borsh: an 8-byte discriminator, then its fields in
+//! order (`Squads-Protocol/v4`, `programs/squads_multisig_program/src/state`).
 
 use pinocchio::address::Address;
 
 use crate::refusal::Refusal;
 
 pub const SQUADS: Address = Address::from_str_const("SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
+
+/// `proposal_approve` with no memo.
+pub const PROPOSAL_APPROVE: [u8; 9] = [0x90, 0x25, 0xa4, 0x88, 0xbc, 0xd8, 0x2a, 0xf8, 0];
+pub const VAULT_TRANSACTION_EXECUTE: [u8; 8] = [0xc2, 0x08, 0xa1, 0x57, 0x99, 0xa4, 0x19, 0xab];
+pub const VAULT_TRANSACTION_CREATE: [u8; 8] = [0x30, 0xfa, 0x4e, 0xa8, 0xd0, 0xe2, 0xda, 0xd3];
+pub const PROPOSAL_CREATE: [u8; 8] = [0xdc, 0x3c, 0x49, 0xe0, 0x1e, 0x6c, 0x4f, 0x9f];
+pub const CONFIG_TRANSACTION_EXECUTE: [u8; 8] = [0x72, 0x92, 0xf4, 0xbd, 0xfc, 0x8c, 0x24, 0x28];
 
 const MULTISIG_DISCRIMINATOR: [u8; 8] = [0xe0, 0x74, 0x79, 0xba, 0x44, 0xa1, 0x4f, 0xec];
 const PROPOSAL_DISCRIMINATOR: [u8; 8] = [0x1a, 0x5e, 0xbd, 0xbb, 0x74, 0x88, 0x35, 0x21];

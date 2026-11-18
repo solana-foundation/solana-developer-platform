@@ -9,14 +9,14 @@
 
 use alloc::vec::Vec;
 
-use pinocchio::error::ProgramError;
+use anchor_lang::prelude::*;
 use sdp_intents_builder::programs::{ASSOCIATED_TOKEN, SYSTEM, TOKEN};
 use sdp_intents_builder::token::token_account_amount;
 use sdp_intents_builder::{Build, Meta};
 
 use crate::refusals::{Refusal, INSUFFICIENT_ORE, NOT_A_STAKE, ZERO_AMOUNT};
 use crate::state::{read, StakeHeadV1};
-use crate::{BuildStakeDepositV1, ORE_MINT, STAKE_PROGRAM, STAKE_TREASURY, STAKE_VESTING};
+use crate::{ORE_MINT, STAKE_PROGRAM, STAKE_TREASURY, STAKE_VESTING};
 
 const DEPOSIT: u8 = 10;
 /// The lamports that the payer adds to the auto-compound reserve. The rent payer can sign as the
@@ -29,12 +29,28 @@ struct DepositPlan {
     opens_accounts: bool,
 }
 
-pub(crate) fn build_deposit(
-    accounts: &BuildStakeDepositV1,
-    mut build: Build<'_>,
-    amount: u64,
-) -> Result<(), ProgramError> {
-    let plan = match plan(accounts, amount) {
+/// The accounts of `ore.com/ore-stake-deposit`, in its order.
+#[derive(Accounts)]
+pub struct BuildStakeDepositV1 {
+    pub owner: UncheckedAccount,
+    pub owner_ore: UncheckedAccount,
+    pub stake: UncheckedAccount,
+    pub stake_ore: UncheckedAccount,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct BuildStakeDepositV1Args<'a> {
+    pub amount: u64,
+    pub bumps: &'a [u8],
+}
+
+pub(crate) fn handler(ctx: &mut Context<BuildStakeDepositV1>, args: BuildStakeDepositV1Args<'_>) -> Result<()> {
+    let remaining = ctx.remaining_accounts();
+    let mut build =
+        Build::new(ctx.program_id, <BuildStakeDepositV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
+    let accounts = &ctx.accounts;
+
+    let plan = match plan(accounts, args.amount) {
         Ok(plan) => plan,
         Err(refusal) => return Ok(build.refuse(refusal.code, refusal.message)?),
     };
@@ -44,14 +60,18 @@ pub(crate) fn build_deposit(
         false => Meta::writable_signer(accounts.owner.address()),
     };
 
-    build.instruction(&STAKE_PROGRAM, &deposit_metas(accounts, payer), &deposit_data(amount, plan.compound_fee))?;
+    build.instruction(
+        &STAKE_PROGRAM,
+        &deposit_metas(accounts, payer),
+        &deposit_data(args.amount, plan.compound_fee),
+    )?;
 
     Ok(build.finish()?)
 }
 
 /// The auto-compound fee of the owner's stake account, and whether the deposit opens accounts. A
 /// stake account that does not exist yet has no fee.
-fn plan(accounts: &BuildStakeDepositV1, amount: u64) -> Result<DepositPlan, Refusal> {
+fn plan(accounts: &BuildStakeDepositV1, amount: u64) -> core::result::Result<DepositPlan, Refusal> {
     if amount == 0 {
         return Err(ZERO_AMOUNT);
     }

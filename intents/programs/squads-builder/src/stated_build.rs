@@ -13,8 +13,10 @@ use sdp_intents_engine::Recipe;
 use sdp_intents_spec::builder::{HashedReady, StatedBuild, PAYER_RENT_PLACEHOLDER};
 use sdp_intents_spec::{AccountRole, Address};
 
-use crate::propose::{BuiltInstruction, Inner, ViewChain};
+use crate::compile::BuiltInstruction;
 use crate::refusal::{Refusal, Stop};
+use crate::stated_intent::Inner;
+use crate::view_chain::ViewChain;
 
 const HEADER_LEN: usize = 32 + 1 + 2;
 const META_LEN: usize = 32 + 1;
@@ -119,7 +121,7 @@ fn read_section(mut bytes: &[u8]) -> Result<Vec<BuiltInstruction>, Stop> {
             })
             .collect::<Result<Vec<_>, Refusal>>()?;
 
-        instructions.push(BuiltInstruction::new(Address(*program), accounts, data.to_vec()));
+        instructions.push(BuiltInstruction { program: Address(*program), accounts, data: data.to_vec() });
         bytes = rest;
     }
 

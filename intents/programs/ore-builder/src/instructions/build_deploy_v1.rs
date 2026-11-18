@@ -3,8 +3,8 @@
 
 use alloc::vec::Vec;
 
+use anchor_lang::prelude::*;
 use pinocchio::address::Address;
-use pinocchio::error::ProgramError;
 use pinocchio::sysvars::clock::Clock;
 use pinocchio::sysvars::rent::Rent;
 use pinocchio::sysvars::Sysvar;
@@ -16,7 +16,7 @@ use crate::refusals::{
     NOT_A_MINER, NOT_THE_BOARD, ROUND_CLOSED, ZERO_AMOUNT,
 };
 use crate::state::{read, BoardV1, MinerHeadV1, MINER_LEN, SQUARES};
-use crate::{BuildDeployV1, CONFIG, ENTROPY_PROGRAM, ENTROPY_VAR, ORE_PROGRAM, TREASURY};
+use crate::{CONFIG, ENTROPY_PROGRAM, ENTROPY_VAR, ORE_PROGRAM, TREASURY};
 
 const CHECKPOINT: u8 = 2;
 const DEPLOY: u8 = 6;
@@ -24,11 +24,23 @@ const ROUND_SEED: &[u8] = b"round";
 /// The lamports that ORE moves from the owner into a miner that holds no checkpoint fee.
 const CHECKPOINT_FEE: u64 = 10_000;
 
-/// The arguments of `build_deploy_v1`.
-pub struct Deploy<'a> {
+/// The accounts of the implementation, in its order.
+#[derive(Accounts)]
+pub struct BuildDeployV1 {
+    pub owner: UncheckedAccount,
+    pub board: UncheckedAccount,
+    pub miner: UncheckedAccount,
+    pub automation: UncheckedAccount,
+    /// The round of the board, which the implementation derives from the board's round id.
+    pub round: UncheckedAccount,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct BuildDeployV1Args<'a> {
     pub amount: u64,
     pub squares: &'a [u8],
     pub max_spend: u64,
+    pub bumps: &'a [u8],
 }
 
 /// What the builder adds once every precondition holds.
@@ -38,11 +50,14 @@ struct DeployPlan {
     checkpoint_round: Option<u64>,
 }
 
-pub(crate) fn build(accounts: &BuildDeployV1, mut build: Build<'_>, deploy: &Deploy<'_>) -> Result<(), ProgramError> {
+pub(crate) fn handler(ctx: &mut Context<BuildDeployV1>, args: BuildDeployV1Args<'_>) -> Result<()> {
+    let remaining = ctx.remaining_accounts();
+    let mut build = Build::new(ctx.program_id, <BuildDeployV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
+    let accounts = &ctx.accounts;
     let slot = Clock::get()?.slot;
     let miner_rent = Rent::get()?.try_minimum_balance(MINER_LEN)?;
 
-    let plan = match plan(accounts, deploy, slot, miner_rent) {
+    let plan = match plan(accounts, &args, slot, miner_rent) {
         Ok(plan) => plan,
         Err(refusal) => return Ok(build.refuse(refusal.code, refusal.message)?),
     };
@@ -52,13 +67,18 @@ pub(crate) fn build(accounts: &BuildDeployV1, mut build: Build<'_>, deploy: &Dep
         build.instruction(&ORE_PROGRAM, &checkpoint_metas(accounts, &last_round), &[CHECKPOINT])?;
     }
 
-    build.instruction(&ORE_PROGRAM, &deploy_metas(accounts), &deploy_data(deploy.amount, plan.mask))?;
+    build.instruction(&ORE_PROGRAM, &deploy_metas(accounts), &deploy_data(args.amount, plan.mask))?;
     build.output(SYSTEM.as_ref());
 
     Ok(build.finish()?)
 }
 
-fn plan(accounts: &BuildDeployV1, deploy: &Deploy<'_>, slot: u64, miner_rent: u64) -> Result<DeployPlan, Refusal> {
+fn plan(
+    accounts: &BuildDeployV1,
+    deploy: &BuildDeployV1Args<'_>,
+    slot: u64,
+    miner_rent: u64,
+) -> core::result::Result<DeployPlan, Refusal> {
     if deploy.amount == 0 {
         return Err(ZERO_AMOUNT);
     }

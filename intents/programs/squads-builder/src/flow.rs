@@ -11,8 +11,9 @@ use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::wire::NO_CONDITION;
 use sdp_intents_spec::{check_step_binding, Address, Implementation, Intent, StepBinding};
 
-use crate::propose::{build_one, Resolved, ViewChain};
 use crate::refusal::{Refusal, Stop};
+use crate::stated_intent::{build_one, Resolved};
+use crate::view_chain::ViewChain;
 
 pub fn build_flow(
     chain: &ViewChain<'_>,

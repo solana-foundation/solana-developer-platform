@@ -6,16 +6,17 @@
 
 use alloc::vec::Vec;
 
+use anchor_lang::prelude::*;
 use kvault_interface::instructions::withdraw::{withdraw, WithdrawAccounts};
 use kvault_interface::state::VaultState;
 use kvault_interface::{KLEND_PROGRAM_ID, SYSVAR_INSTRUCTIONS_ID, TOKEN_PROGRAM_ID};
-use pinocchio::account::AccountView;
 use pinocchio::error::ProgramError;
 use sdp_intents_builder::token::token_account_amount;
 use sdp_intents_builder::Build;
 use solana_instruction_2::{AccountMeta, Instruction};
 use solana_pubkey::Pubkey;
 
+use crate::instructions::BuildVaultV1;
 use crate::kamino::{self, address, pubkey};
 use crate::legs::{self, Leg, Withdrawable};
 use crate::outcome::{Outcome, Refusal};
@@ -25,12 +26,27 @@ use crate::vault::{self, Holdings, VaultAccounts};
 /// The kvault global config, the program address of `["global_config"]`.
 const GLOBAL_CONFIG: Pubkey = Pubkey::from_str_const("BKyTcUe6daNG8HbgBix2ugdRHbykG2dK9hPBBqhUyoEX");
 
-pub(crate) fn build(
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct BuildWithdrawV1Args<'a> {
+    pub shares: u64,
+    pub min_amount: u64,
+    pub bumps: &'a [u8],
+}
+
+pub(crate) fn handler(ctx: &mut Context<BuildVaultV1>, args: BuildWithdrawV1Args<'_>) -> Result<()> {
+    let remaining = ctx.remaining_accounts();
+    let mut build = Build::new(ctx.program_id, <BuildVaultV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
+    let outcome = build_withdrawal(&mut build, &ctx.accounts.views(), args.shares, args.min_amount)?;
+
+    Ok(outcome.finish(build)?)
+}
+
+fn build_withdrawal(
     build: &mut Build<'_>,
     accounts: &VaultAccounts<'_>,
     shares: u64,
     min_amount: u64,
-) -> Result<Outcome, ProgramError> {
+) -> Result<Outcome> {
     let state = vault::state(accounts.vault)?;
 
     if let Some(refusal) = precondition(&state, accounts, shares)? {
@@ -67,11 +83,7 @@ pub(crate) fn build(
     Ok(Outcome::Built)
 }
 
-fn precondition(
-    state: &VaultState,
-    accounts: &VaultAccounts<'_>,
-    shares: u64,
-) -> Result<Option<Refusal>, ProgramError> {
+fn precondition(state: &VaultState, accounts: &VaultAccounts<'_>, shares: u64) -> Result<Option<Refusal>> {
     let balance = token_account_amount(accounts.owner_share_account)?.unwrap_or(0);
     let checks = [
         (address(&state.token_mint) != *accounts.asset, Refusal::AssetMismatch),
@@ -83,7 +95,7 @@ fn precondition(
     Ok(checks.into_iter().find_map(|(fails, refusal)| fails.then_some(refusal)))
 }
 
-fn withdrawable(state: &VaultState, reserves: &[AccountView]) -> Result<Vec<Withdrawable>, ProgramError> {
+fn withdrawable(state: &VaultState, reserves: &[AccountView]) -> Result<Vec<Withdrawable>> {
     vault::allocations(state)
         .zip(reserves)
         .enumerate()
@@ -101,7 +113,7 @@ fn liquidity(
     withdrawable: &[Withdrawable],
     shares: u64,
     min_amount: u64,
-) -> Result<Option<Refusal>, ProgramError> {
+) -> Result<Option<Refusal>> {
     let tokens = holdings.tokens_for(shares);
     let reachable = withdrawable
         .iter()
@@ -126,7 +138,7 @@ struct LegAccounts<'a> {
 }
 
 impl LegAccounts<'_> {
-    fn instruction(&self, leg: &Leg) -> Result<Instruction, ProgramError> {
+    fn instruction(&self, leg: &Leg) -> Result<Instruction> {
         let allocation = vault::allocations(self.state).nth(leg.position).ok_or(ProgramError::InvalidArgument)?;
         let view = self.reserves.get(leg.position).ok_or(ProgramError::InvalidArgument)?;
         let reserve = reserve::state(view)?;

@@ -1,4 +1,6 @@
+use anchor_lang::prelude::Result;
 use pinocchio::error::ProgramError;
+use sdp_intents_builder::Build;
 
 /// A precondition of the upgrade that does not hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -36,6 +38,15 @@ impl Refusal {
 pub enum Stop {
     Refused(Refusal),
     Failed(ProgramError),
+}
+
+/// Ends `build` with what it built, or with the refusal that stopped it.
+pub fn finish(built: core::result::Result<(), Stop>, build: Build<'_>) -> Result<()> {
+    match built {
+        Ok(()) => Ok(build.finish()?),
+        Err(Stop::Refused(refusal)) => Ok(build.refuse(refusal.code(), refusal.message())?),
+        Err(Stop::Failed(error)) => Err(error),
+    }
 }
 
 impl From<Refusal> for Stop {

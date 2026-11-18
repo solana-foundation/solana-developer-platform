@@ -5,10 +5,11 @@
 
 mod common;
 
-use anchor_v2_testing::Signer;
+use anchor_v2_testing::{Message, Signer, VersionedMessage, VersionedTransaction};
 use sdp_intents_planner::{Plan, PlanError};
 use sdp_intents_program_testing::{built, send, Documents, SendError};
 use solana_address::Address;
+use solana_instruction::{AccountMeta, Instruction};
 
 use common::*;
 use kamino_builder::Refusal;
@@ -18,6 +19,9 @@ const SHARE_UNIT: u64 = 1_000_000;
 
 const KVAULT: &str = "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd";
 const ASSOCIATED_TOKEN: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
+
+/// The discriminator of `build_deposit_v1`, as `kamino-deposit` encodes it.
+const DEPOSIT_DISCRIMINATOR: [u8; 8] = [0x3b, 0x3e, 0xa1, 0x55, 0xee, 0xc4, 0xff, 0x43];
 
 /// The kvault error `SharesOutBelowMinimum`.
 const SHARES_OUT_BELOW_MINIMUM: u32 = 7064;
@@ -172,4 +176,23 @@ fn a_withdrawal_of_more_shares_than_the_owner_holds_is_refused() {
     let result = prepare(&svm, &withdraw_documents(&wallets, 20 * SHARE_UNIT, 0).unwrap());
 
     assert_eq!(result.err(), refused(Refusal::InsufficientShares));
+}
+
+/// The implementation's `applies` stops such a vault in the planner, so the test calls the builder
+/// directly.
+#[test]
+fn the_builder_fails_a_vault_that_kvault_does_not_own() {
+    let Setup { mut svm, wallets } = setup(Holdings { usdc: 1_000 * USDC_UNIT, shares: 0 }).unwrap();
+    let owner = wallets.owner.pubkey();
+    let fee_payer = wallets.fee_payer.pubkey();
+    let named = [USDC, owner, USDC, TOKEN_PROGRAM, SHARE_MINT, owner, owner, fee_payer];
+    let accounts = named.iter().map(|address| AccountMeta::new_readonly(*address, false)).collect();
+    let data = [&DEPOSIT_DISCRIMINATOR[..], &USDC_UNIT.to_le_bytes(), &0u64.to_le_bytes(), &0u32.to_le_bytes()];
+    let instruction = Instruction { program_id: kamino_builder::id(), accounts, data: data.concat() };
+
+    let message = Message::new_with_blockhash(&[instruction], Some(&fee_payer), &svm.latest_blockhash());
+    let transaction = VersionedTransaction::try_new(VersionedMessage::Legacy(message), &[&wallets.fee_payer]).unwrap();
+    let failed = svm.send_transaction(transaction).unwrap_err();
+
+    assert!(format!("{:?}", failed.err).ends_with("IllegalOwner)"), "{:?}", failed.err);
 }

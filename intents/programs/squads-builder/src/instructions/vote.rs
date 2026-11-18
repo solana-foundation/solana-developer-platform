@@ -5,13 +5,38 @@
 
 use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
+use sdp_intents_builder::programs::SYSTEM;
 use sdp_intents_builder::{Build, Meta};
 
 use crate::config::{string_output, ConfigTransaction};
 use crate::message::StoredMessage;
-use crate::refusal::{Refusal, Stop};
-use crate::squads::{Multisig, Proposal, VaultTransaction, ACTIVE, APPROVED, EXECUTE, SQUADS, VOTE};
-use crate::{BuildVoteV1, CONFIG_TRANSACTION_EXECUTE, PROPOSAL_APPROVE, SYSTEM_PROGRAM, VAULT_TRANSACTION_EXECUTE};
+use crate::refusal::{finish, Refusal, Stop};
+use crate::squads::{
+    Multisig, Proposal, VaultTransaction, ACTIVE, APPROVED, CONFIG_TRANSACTION_EXECUTE, EXECUTE, PROPOSAL_APPROVE,
+    SQUADS, VAULT_TRANSACTION_EXECUTE, VOTE,
+};
+
+/// The accounts of an approval and an execution.
+#[derive(Accounts)]
+pub struct BuildVoteV1 {
+    pub multisig: UncheckedAccount,
+    pub member: UncheckedAccount,
+    pub transaction: UncheckedAccount,
+    pub proposal: UncheckedAccount,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct BuildVoteV1Args<'a> {
+    pub transaction_index: u64,
+    pub bumps: &'a [u8],
+}
+
+pub(crate) fn handler(ctx: &mut Context<BuildVoteV1>, vote: Vote, args: BuildVoteV1Args<'_>) -> Result<()> {
+    let remaining = ctx.remaining_accounts();
+    let mut build = Build::new(ctx.program_id, <BuildVoteV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
+
+    finish(vote.build(&mut build, &ctx.accounts, args.transaction_index), build)
+}
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Vote {
@@ -22,7 +47,7 @@ pub(crate) enum Vote {
 }
 
 impl Vote {
-    pub(crate) fn build(
+    fn build(
         self,
         build: &mut Build<'_>,
         accounts: &BuildVoteV1,
@@ -94,7 +119,7 @@ impl Vote {
                     Meta::writable(proposal),
                     Meta::readonly(transaction),
                     Meta::rent_payer(),
-                    Meta::readonly(&SYSTEM_PROGRAM),
+                    Meta::readonly(&SYSTEM),
                 ],
                 &CONFIG_TRANSACTION_EXECUTE,
             ),

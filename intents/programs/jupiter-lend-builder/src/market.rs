@@ -1,6 +1,6 @@
-//! The preconditions of an earn market, which a deposit and a withdrawal share.
+//! The accounts and the preconditions of an earn market, which a deposit and a withdrawal share.
 
-use pinocchio::account::AccountView;
+use anchor_lang::prelude::*;
 use sdp_intents_builder::programs::TOKEN;
 
 use crate::refusals::{
@@ -8,7 +8,21 @@ use crate::refusals::{
     VAULT_ASSET_MISMATCH, VAULT_PAUSED,
 };
 use crate::state::{read, LendingV1, LiquidityV1, UserSupplyPositionV1, EXCHANGE_PRICE_PRECISION};
-use crate::Market;
+
+/// The accounts of one earn market, in the order of the implementations.
+#[derive(Accounts)]
+pub struct Market {
+    pub vault: UncheckedAccount,
+    pub asset: UncheckedAccount,
+    pub share_mint: UncheckedAccount,
+    pub lending_admin: UncheckedAccount,
+    pub token_reserve: UncheckedAccount,
+    pub supply_position: UncheckedAccount,
+    pub rate_model: UncheckedAccount,
+    pub liquidity: UncheckedAccount,
+    pub liquidity_vault: UncheckedAccount,
+    pub rewards_rate_model: UncheckedAccount,
+}
 
 impl Market {
     /// The first precondition of the market that does not hold.

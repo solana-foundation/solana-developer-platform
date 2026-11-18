@@ -15,17 +15,15 @@
 
 extern crate alloc;
 
-mod deposit;
+mod instructions;
 mod market;
 pub mod refusals;
 pub mod state;
-mod withdraw;
 
 use anchor_lang::prelude::*;
-use sdp_intents_builder::Build;
 
-pub use deposit::Deposit;
-pub use withdraw::Withdrawal;
+pub use instructions::*;
+pub use market::*;
 
 declare_id!("koLiHYTtLE26sbQgv5P51J3ap6m8GLUUMoKtQgLb1Hw");
 
@@ -38,60 +36,11 @@ pub const LIQUIDITY_PROGRAM: Address = Address::from_str_const("jupeiUmn818Jg1ek
 pub mod jupiter_lend_builder {
     use super::*;
 
-    pub fn build_deposit_v1(
-        ctx: &mut Context<BuildDepositV1>,
-        amount: u64,
-        min_shares: u64,
-        bumps: &[u8],
-    ) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let build = Build::new(ctx.program_id, <BuildDepositV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
-
-        deposit::build(&ctx.accounts, build, &Deposit { amount, min_shares })
+    pub fn build_deposit_v1(ctx: &mut Context<BuildDepositV1>, args: BuildDepositV1Args<'_>) -> Result<()> {
+        instructions::build_deposit_v1::handler(ctx, args)
     }
 
-    pub fn build_withdraw_v1(
-        ctx: &mut Context<BuildWithdrawV1>,
-        shares: u64,
-        min_amount: u64,
-        bumps: &[u8],
-    ) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let build = Build::new(ctx.program_id, <BuildWithdrawV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
-
-        withdraw::build(&ctx.accounts, build, &Withdrawal { shares, min_amount })
+    pub fn build_withdraw_v1(ctx: &mut Context<BuildWithdrawV1>, args: BuildWithdrawV1Args<'_>) -> Result<()> {
+        instructions::build_withdraw_v1::handler(ctx, args)
     }
-}
-
-/// The accounts of one earn market, in the order of the implementations.
-#[derive(Accounts)]
-pub struct Market {
-    pub vault: UncheckedAccount,
-    pub asset: UncheckedAccount,
-    pub share_mint: UncheckedAccount,
-    pub lending_admin: UncheckedAccount,
-    pub token_reserve: UncheckedAccount,
-    pub supply_position: UncheckedAccount,
-    pub rate_model: UncheckedAccount,
-    pub liquidity: UncheckedAccount,
-    pub liquidity_vault: UncheckedAccount,
-    pub rewards_rate_model: UncheckedAccount,
-}
-
-#[derive(Accounts)]
-pub struct BuildDepositV1 {
-    pub market: Nested<Market>,
-    pub owner: UncheckedAccount,
-    pub owner_asset_account: UncheckedAccount,
-    pub owner_share_account: UncheckedAccount,
-}
-
-#[derive(Accounts)]
-pub struct BuildWithdrawV1 {
-    pub market: Nested<Market>,
-    pub owner: UncheckedAccount,
-    pub owner_asset_account: UncheckedAccount,
-    pub owner_share_account: UncheckedAccount,
-    /// The liquidity program's claim account of the lending admin for the asset.
-    pub claim_account: UncheckedAccount,
 }

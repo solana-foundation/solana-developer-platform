@@ -3,24 +3,37 @@
 
 use alloc::vec::Vec;
 
-use pinocchio::error::ProgramError;
+use anchor_lang::prelude::*;
 use sdp_intents_builder::programs::{ASSOCIATED_TOKEN, SYSTEM, TOKEN};
 use sdp_intents_builder::token::token_account_amount;
 use sdp_intents_builder::{Build, Meta};
 
 use crate::refusals::{Refusal, INSUFFICIENT_BALANCE, MIN_SHARES_NOT_MET, ZERO_AMOUNT};
-use crate::{BuildDepositV1, LENDING_PROGRAM, LIQUIDITY_PROGRAM};
+use crate::{LENDING_PROGRAM, LIQUIDITY_PROGRAM};
 
 const DEPOSIT_WITH_MIN_AMOUNT_OUT: [u8; 8] = [116, 144, 16, 97, 118, 109, 40, 119];
 
-/// The arguments of `build_deposit_v1`.
-pub struct Deposit {
-    pub amount: u64,
-    pub min_shares: u64,
+#[derive(Accounts)]
+pub struct BuildDepositV1 {
+    pub market: Nested<crate::market::Market>,
+    pub owner: UncheckedAccount,
+    pub owner_asset_account: UncheckedAccount,
+    pub owner_share_account: UncheckedAccount,
 }
 
-pub(crate) fn build(accounts: &BuildDepositV1, mut build: Build<'_>, deposit: &Deposit) -> Result<(), ProgramError> {
-    if let Some(refusal) = refusal(accounts, deposit)? {
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct BuildDepositV1Args<'a> {
+    pub amount: u64,
+    pub min_shares: u64,
+    pub bumps: &'a [u8],
+}
+
+pub(crate) fn handler(ctx: &mut Context<BuildDepositV1>, args: BuildDepositV1Args<'_>) -> Result<()> {
+    let remaining = ctx.remaining_accounts();
+    let mut build = Build::new(ctx.program_id, <BuildDepositV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
+    let accounts = &ctx.accounts;
+
+    if let Some(refusal) = refusal(accounts, &args)? {
         return Ok(build.refuse(refusal.code, refusal.message)?);
     }
 
@@ -36,13 +49,13 @@ pub(crate) fn build(accounts: &BuildDepositV1, mut build: Build<'_>, deposit: &D
         )?;
     }
 
-    build.instruction(&LENDING_PROGRAM, &metas(accounts), &data(deposit))?;
+    build.instruction(&LENDING_PROGRAM, &metas(accounts), &data(&args))?;
     build.output(share_mint.as_ref());
 
     Ok(build.finish()?)
 }
 
-fn refusal(accounts: &BuildDepositV1, deposit: &Deposit) -> Result<Option<Refusal>, ProgramError> {
+fn refusal(accounts: &BuildDepositV1, deposit: &BuildDepositV1Args<'_>) -> Result<Option<Refusal>> {
     if deposit.amount == 0 {
         return Ok(Some(ZERO_AMOUNT));
     }
@@ -85,6 +98,6 @@ fn metas(accounts: &BuildDepositV1) -> [Meta; 17] {
     ]
 }
 
-fn data(deposit: &Deposit) -> Vec<u8> {
+fn data(deposit: &BuildDepositV1Args<'_>) -> Vec<u8> {
     [&DEPOSIT_WITH_MIN_AMOUNT_OUT[..], &deposit.amount.to_le_bytes(), &deposit.min_shares.to_le_bytes()].concat()
 }

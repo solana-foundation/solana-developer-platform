@@ -13,14 +13,14 @@
 use alloc::format;
 use alloc::string::String;
 
-use pinocchio::account::AccountView;
+use anchor_lang::prelude::*;
 use sdp_intents_builder::{Build, Meta};
 
-use crate::refusal::{Refusal, Stop};
-use crate::{authority_of, borsh_bytes, state, PROGRAM_DATA, PROGRAM_DATA_AUTHORITY};
+use crate::borsh_bytes;
+use crate::loader::{authority_of, state, PROGRAM_DATA, PROGRAM_DATA_AUTHORITY};
+use crate::refusal::{finish, Refusal, Stop};
 
-pub const PROGRAM_METADATA: pinocchio::address::Address =
-    pinocchio::address::Address::from_str_const("ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S");
+const PROGRAM_METADATA: Address = Address::from_str_const("ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S");
 const HEADER_LEN: usize = 96;
 const BUFFER: u8 = 1;
 const METADATA: u8 = 2;
@@ -34,17 +34,25 @@ const ENCODING: core::ops::Range<usize> = 83..86;
 const SET_DATA: u8 = 3;
 const DIRECT: u8 = 0;
 
-pub struct IdlAccounts<'a> {
-    pub authority: &'a AccountView,
-    pub program: &'a AccountView,
-    pub buffer: &'a AccountView,
-    pub metadata: &'a AccountView,
-    pub program_data: &'a AccountView,
+#[derive(Accounts)]
+pub struct BuildSetIdlV1 {
+    pub authority: UncheckedAccount,
+    pub program: UncheckedAccount,
+    pub buffer: UncheckedAccount,
+    pub metadata: UncheckedAccount,
+    pub program_data: UncheckedAccount,
+}
+
+pub(crate) fn handler(ctx: &mut Context<BuildSetIdlV1>, bumps: &[u8]) -> Result<()> {
+    let remaining = ctx.remaining_accounts();
+    let mut build = Build::new(ctx.program_id, <BuildSetIdlV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
+
+    finish(set_idl(&mut build, &ctx.accounts), build)
 }
 
 /// The authority is the metadata account's own, or the program's upgrade authority for a canonical
 /// account, as the program metadata program decides.
-pub fn set_idl(build: &mut Build<'_>, accounts: &IdlAccounts<'_>) -> core::result::Result<(), Stop> {
+fn set_idl(build: &mut Build<'_>, accounts: &BuildSetIdlV1) -> core::result::Result<(), Stop> {
     if !accounts.metadata.owned_by(&PROGRAM_METADATA) || !accounts.buffer.owned_by(&PROGRAM_METADATA) {
         return Err(Refusal::NotMetadata.into());
     }
@@ -91,7 +99,7 @@ pub fn set_idl(build: &mut Build<'_>, accounts: &IdlAccounts<'_>) -> core::resul
     build.instruction(&PROGRAM_METADATA, &metas, &data).map_err(|error| Stop::Failed(error.into()))
 }
 
-fn upgrades(accounts: &IdlAccounts<'_>) -> core::result::Result<bool, Stop> {
+fn upgrades(accounts: &BuildSetIdlV1) -> core::result::Result<bool, Stop> {
     let data = accounts.program_data.try_borrow()?;
     let authority = data.get(PROGRAM_DATA_AUTHORITY..).and_then(authority_of);
 

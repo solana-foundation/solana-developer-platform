@@ -12,21 +12,18 @@
 //! destination receives `amount` less the fee, which Token-2022 withholds in the destination.
 
 use anchor_lang::prelude::*;
-use sdp_intents_builder::Build;
 
 extern crate alloc;
 
 mod extra_metas;
 pub mod hook;
+mod instructions;
 mod preconditions;
 mod refusal;
 pub mod token_data;
-mod transfer;
 
+pub use instructions::*;
 pub use refusal::Refusal;
-
-use crate::preconditions::TransferAccounts;
-use crate::refusal::Stop;
 
 declare_id!("2gMFoKF3p5eB2m72ccjncZH8e5agVYbHBH8A29zDMdBm");
 
@@ -34,36 +31,7 @@ declare_id!("2gMFoKF3p5eB2m72ccjncZH8e5agVYbHBH8A29zDMdBm");
 pub mod token_2022_builder {
     use super::*;
 
-    pub fn build_transfer_v1(
-        ctx: &mut Context<BuildTransferV1>,
-        amount: u64,
-        memo: Option<String>,
-        bumps: &[u8],
-    ) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let mut build = Build::new(ctx.program_id, <BuildTransferV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
-        let accounts = TransferAccounts {
-            mint: ctx.accounts.mint.account(),
-            from: ctx.accounts.from.account(),
-            to: ctx.accounts.to.account(),
-            source: ctx.accounts.source.account(),
-            destination: ctx.accounts.destination.account(),
-        };
-
-        match transfer::build_transfer(&mut build, &accounts, amount, memo.as_deref()) {
-            Ok(()) => Ok(build.finish()?),
-            Err(Stop::Refused(refusal)) => Ok(build.refuse(refusal.code(), refusal.message())?),
-            Err(Stop::Failed(error)) => Err(error),
-        }
+    pub fn build_transfer_v1(ctx: &mut Context<BuildTransferV1>, args: BuildTransferV1Args<'_>) -> Result<()> {
+        instructions::build_transfer_v1::handler(ctx, args)
     }
-}
-
-/// The implementation's accounts, all readonly. The ATAs are those of Token-2022.
-#[derive(Accounts)]
-pub struct BuildTransferV1 {
-    pub mint: UncheckedAccount,
-    pub from: UncheckedAccount,
-    pub to: UncheckedAccount,
-    pub source: UncheckedAccount,
-    pub destination: UncheckedAccount,
 }

@@ -16,16 +16,15 @@
 extern crate alloc;
 
 use anchor_lang::prelude::*;
-use sdp_intents_builder::Build;
 
-mod deposit;
+mod instructions;
 mod kamino;
 mod legs;
 mod outcome;
 mod reserve;
 mod vault;
-mod withdraw;
 
+pub use instructions::*;
 pub use outcome::Refusal;
 
 declare_id!("LNuhpDaM2bKkoaGPMDJ4aALq8CGKNz2Xq336bo6Tafy");
@@ -34,49 +33,11 @@ declare_id!("LNuhpDaM2bKkoaGPMDJ4aALq8CGKNz2Xq336bo6Tafy");
 pub mod kamino_builder {
     use super::*;
 
-    pub fn build_deposit_v1(ctx: &mut Context<BuildVaultV1>, amount: u64, min_shares: u64, bumps: &[u8]) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let mut build = Build::new(ctx.program_id, <BuildVaultV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
-        let outcome = deposit::build(&mut build, &ctx.accounts.views(), amount, min_shares)?;
-
-        Ok(outcome.finish(build)?)
+    pub fn build_deposit_v1(ctx: &mut Context<BuildVaultV1>, args: BuildDepositV1Args<'_>) -> Result<()> {
+        instructions::build_deposit_v1::handler(ctx, args)
     }
 
-    pub fn build_withdraw_v1(
-        ctx: &mut Context<BuildVaultV1>,
-        shares: u64,
-        min_amount: u64,
-        bumps: &[u8],
-    ) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let mut build = Build::new(ctx.program_id, <BuildVaultV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
-        let outcome = withdraw::build(&mut build, &ctx.accounts.views(), shares, min_amount)?;
-
-        Ok(outcome.finish(build)?)
-    }
-}
-
-/// The accounts of both implementations, in their order. The implementations name `token_program` and `share_mint`
-/// to derive the owner's token accounts. The builder reads both from the vault.
-#[derive(Accounts)]
-pub struct BuildVaultV1 {
-    pub vault: UncheckedAccount,
-    pub owner: UncheckedAccount,
-    pub asset: UncheckedAccount,
-    pub token_program: UncheckedAccount,
-    pub share_mint: UncheckedAccount,
-    pub owner_asset_account: UncheckedAccount,
-    pub owner_share_account: UncheckedAccount,
-}
-
-impl BuildVaultV1 {
-    fn views(&self) -> vault::VaultAccounts<'_> {
-        vault::VaultAccounts {
-            vault: self.vault.account(),
-            owner: self.owner.address(),
-            asset: self.asset.address(),
-            owner_asset_account: self.owner_asset_account.account(),
-            owner_share_account: self.owner_share_account.account(),
-        }
+    pub fn build_withdraw_v1(ctx: &mut Context<BuildVaultV1>, args: BuildWithdrawV1Args<'_>) -> Result<()> {
+        instructions::build_withdraw_v1::handler(ctx, args)
     }
 }

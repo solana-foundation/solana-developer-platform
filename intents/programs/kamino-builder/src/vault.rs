@@ -10,7 +10,7 @@ use pinocchio::error::ProgramError;
 use solana_instruction_2::AccountMeta;
 use solana_pubkey::Pubkey;
 
-use crate::kamino::{address, pubkey, KVAULT};
+use crate::kamino::{address, pubkey};
 use crate::reserve::{self, FRACTION_BITS};
 
 /// The accounts of the implementation that the build reads.
@@ -22,11 +22,8 @@ pub(crate) struct VaultAccounts<'a> {
     pub(crate) owner_share_account: &'a AccountView,
 }
 
+/// `BuildVaultV1` checks that the kvault program owns `vault`.
 pub(crate) fn state(vault: &AccountView) -> Result<Ref<'_, VaultState>, ProgramError> {
-    if !vault.owned_by(&KVAULT) {
-        return Err(ProgramError::InvalidAccountOwner);
-    }
-
     Ref::try_map(vault.try_borrow()?, kvault_interface::from_account_data::<VaultState>)
         .map_err(|_| ProgramError::InvalidAccountData)
 }

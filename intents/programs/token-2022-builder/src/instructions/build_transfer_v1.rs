@@ -1,13 +1,45 @@
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use pinocchio::address::Address;
+use anchor_lang::prelude::*;
 use sdp_intents_builder::programs::TOKEN_2022;
 use sdp_intents_builder::token::TransferChecked;
 use sdp_intents_builder::{Build, BuildError};
 
 use crate::hook::hook_accounts;
 use crate::preconditions::{self, Destination, TransferAccounts};
-use crate::refusal::Stop;
+use crate::refusal::{finish, Stop};
+
+/// The implementation's accounts, all readonly. The ATAs are those of Token-2022.
+#[derive(Accounts)]
+pub struct BuildTransferV1 {
+    pub mint: UncheckedAccount,
+    pub from: UncheckedAccount,
+    pub to: UncheckedAccount,
+    pub source: UncheckedAccount,
+    pub destination: UncheckedAccount,
+}
+
+#[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
+pub struct BuildTransferV1Args<'a> {
+    pub amount: u64,
+    pub memo: Option<String>,
+    pub bumps: &'a [u8],
+}
+
+pub(crate) fn handler(ctx: &mut Context<BuildTransferV1>, args: BuildTransferV1Args<'_>) -> Result<()> {
+    let remaining = ctx.remaining_accounts();
+    let mut build = Build::new(ctx.program_id, <BuildTransferV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
+    let accounts = TransferAccounts {
+        mint: ctx.accounts.mint.account(),
+        from: ctx.accounts.from.account(),
+        to: ctx.accounts.to.account(),
+        source: ctx.accounts.source.account(),
+        destination: ctx.accounts.destination.account(),
+    };
+
+    finish(build_transfer(&mut build, &accounts, args.amount, args.memo.as_deref()), build)
+}
 
 /// Adds the instructions of the transfer: the destination ATA when it does not exist, the memo, and
 /// `transferChecked` with the accounts of the mint's transfer hook. It adds nothing when it asks
@@ -15,12 +47,12 @@ use crate::refusal::Stop;
 ///
 /// The memo comes right before the transfer, because a destination that requires memos reads the
 /// instruction before the transfer. The memo has no signer.
-pub fn build_transfer<'a: 'v, 'v>(
+fn build_transfer<'a: 'v, 'v>(
     build: &mut Build<'a>,
     accounts: &TransferAccounts<'v>,
     amount: u64,
     memo: Option<&str>,
-) -> Result<(), Stop> {
+) -> core::result::Result<(), Stop> {
     let mint = accounts.mint.address();
     let to = accounts.to.address();
 
@@ -63,7 +95,7 @@ pub fn build_transfer<'a: 'v, 'v>(
 }
 
 /// The implementation derives the source and the destination, so another account is a caller error.
-fn check_address(given: &Address, derived: Option<Address>) -> Result<(), BuildError> {
+fn check_address(given: &Address, derived: Option<Address>) -> core::result::Result<(), BuildError> {
     if derived.as_ref() != Some(given) {
         return Err(BuildError::WrongAccounts);
     }

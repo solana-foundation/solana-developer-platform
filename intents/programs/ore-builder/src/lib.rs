@@ -14,15 +14,13 @@
 
 extern crate alloc;
 
-mod deploy;
+mod instructions;
 pub mod refusals;
-mod stake;
 pub mod state;
 
 use anchor_lang::prelude::*;
-use sdp_intents_builder::Build;
 
-pub use deploy::Deploy;
+pub use instructions::*;
 
 declare_id!("7FDpNbtErVsSsugrLBTuphDDU1WWeN2FeTZqVijr5yUR");
 
@@ -43,43 +41,14 @@ pub const STAKE_VESTING: Address = Address::from_str_const("8dPF5obsJxPsZeecAFqJ
 pub mod ore_builder {
     use super::*;
 
-    pub fn build_deploy_v1(
-        ctx: &mut Context<BuildDeployV1>,
-        amount: u64,
-        squares: &[u8],
-        max_spend: u64,
-        bumps: &[u8],
+    pub fn build_deploy_v1(ctx: &mut Context<BuildDeployV1>, args: BuildDeployV1Args<'_>) -> Result<()> {
+        instructions::build_deploy_v1::handler(ctx, args)
+    }
+
+    pub fn build_stake_deposit_v1(
+        ctx: &mut Context<BuildStakeDepositV1>,
+        args: BuildStakeDepositV1Args<'_>,
     ) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let build = Build::new(ctx.program_id, <BuildDeployV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
-
-        deploy::build(&ctx.accounts, build, &Deploy { amount, squares, max_spend })
+        instructions::build_stake_deposit_v1::handler(ctx, args)
     }
-
-    pub fn build_stake_deposit_v1(ctx: &mut Context<BuildStakeDepositV1>, amount: u64, bumps: &[u8]) -> Result<()> {
-        let remaining = ctx.remaining_accounts();
-        let build = Build::new(ctx.program_id, <BuildStakeDepositV1 as TryAccounts>::HEADER_SIZE, &remaining, bumps)?;
-
-        stake::build_deposit(&ctx.accounts, build, amount)
-    }
-}
-
-/// The accounts of the implementation, in its order.
-#[derive(Accounts)]
-pub struct BuildDeployV1 {
-    pub owner: UncheckedAccount,
-    pub board: UncheckedAccount,
-    pub miner: UncheckedAccount,
-    pub automation: UncheckedAccount,
-    /// The round of the board, which the implementation derives from the board's round id.
-    pub round: UncheckedAccount,
-}
-
-/// The accounts of `ore.com/ore-stake-deposit`, in its order.
-#[derive(Accounts)]
-pub struct BuildStakeDepositV1 {
-    pub owner: UncheckedAccount,
-    pub owner_ore: UncheckedAccount,
-    pub stake: UncheckedAccount,
-    pub stake_ore: UncheckedAccount,
 }
