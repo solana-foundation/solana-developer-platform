@@ -11,6 +11,7 @@ import type {
   Registry,
   Wallet,
 } from "@/api";
+import { spendsFrom } from "@/bunker";
 import {
   type FormValues,
   type IntentOptions,
@@ -20,7 +21,7 @@ import {
   planRequest,
 } from "@/intent";
 import { MINTS, VAULTS } from "@/known";
-import { useInterfaceForm, useMatches } from "@/queries";
+import { useBunker, useConnectedWallet, useInterfaceForm, useMatches } from "@/queries";
 
 /// The interface that the page opens on, when the registry lists it with a version.
 const FIRST_INTERFACE = "solana.org/token.transfer";
@@ -109,10 +110,15 @@ export function useIntentRequest(
     [listed, document, values, selected, options]
   );
   const frozen = selected?.recipe === "remote transaction";
-  const request = useMemo(
-    () => planRequest(intent, feePayer, frozen ? "transaction" : output),
-    [intent, feePayer, frozen, output]
-  );
+  const owner = useConnectedWallet()?.account.address ?? null;
+  const vault = useBunker().data?.vault ?? null;
+  const request = useMemo(() => {
+    const planned = planRequest(intent, feePayer, frozen ? "transaction" : output);
+    const viaBunker = owner !== null && vault !== null && spendsFrom(planned, vault);
+
+    // The bunker's vault is no key, so the bunker signs for it, and its owner signs the text.
+    return viaBunker ? { ...planned, signer: { bunker: owner } } : planned;
+  }, [intent, feePayer, frozen, output, owner, vault]);
 
   const setValue = (name: string, value: string) =>
     setEdits((previous) => ({

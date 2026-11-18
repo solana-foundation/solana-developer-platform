@@ -3,6 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 
+import { api } from "@/api";
 import { MINTS } from "@/known";
 
 const FUNDED_LAMPORTS = 10_000_000_000;
@@ -25,6 +26,16 @@ function subscribe(listener: Listener) {
 /// Whether the surfnet funded `address` in this page.
 export function useFunded(address: string | null): boolean {
   return useSyncExternalStore(subscribe, () => address !== null && funded.has(address));
+}
+
+/// Funds the connected wallet's own account and its bunker's vault, so that it can spend in either
+/// mode. Each address is funded once in a page.
+export async function fundWallet(owner: string): Promise<void> {
+  const bunker = await api.bunker(owner);
+
+  for (const address of [owner, bunker.vault].filter((address) => !funded.has(address))) {
+    await fundOnSurfnet(address);
+  }
 }
 
 export async function fundOnSurfnet(address: string): Promise<void> {

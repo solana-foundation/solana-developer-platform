@@ -237,12 +237,36 @@ export function knownIntents(plan: Pick<Plan, "intents" | "flowIntent">): string
 export interface SignStep extends Omit<Plan, "request" | "rpcCalls"> {
   name: string;
   signs: "transaction" | "digest" | "message";
+  /// `bunker` when the transaction runs a bunker's signed text: the bunker checks the text onchain,
+  /// so no segment is there for a verifier to check, and `unverified` lists every instruction.
+  checkedBy?: "bunker";
+  unverified?: number[];
+}
+
+/// A bunker's text (`programs/bunker`): the owner's wallet signs it in place of a transaction, and
+/// the caller sends the signature back in `continue`.
+export interface TextStep {
+  name: string;
+  signs: "text";
+  signer: string;
+  text: string;
+  bunker: { account: string; vault: string; nonce: string };
+  display: string[];
+}
+
+export function isTextStep(step: SignStep | TextStep): step is TextStep {
+  return step.signs === "text";
 }
 
 /// What the caller does next (`DESIGN.md`, 4.1).
 export type Next =
   /// `then` is `done` when the request is done once these transactions land.
-  | { kind: "sign"; land: "inOrder" | "bundle"; steps: SignStep[]; then: "done" | "continue" }
+  | {
+      kind: "sign";
+      land: "inOrder" | "bundle";
+      steps: (SignStep | TextStep)[];
+      then: "done" | "continue";
+    }
   | { kind: "build"; step: string; spend: Record<string, unknown> }
   | {
       kind: "wait";
@@ -330,14 +354,6 @@ export interface Bunker {
   bunker: string;
   vault: string;
   nonce: string | null;
-}
-
-/// An intent that a bunker runs, before its owner signs: the exact text that the owner's wallet
-/// shows and signs, and the call that `transaction` compiles with the signature.
-export interface BunkerPrepared extends Bunker {
-  text: string;
-  display: string[];
-  call: unknown;
 }
 
 export interface BunkerTransaction {
@@ -479,14 +495,6 @@ export const api = {
       "/wallet"
     ),
   bunker: (owner: string) => call<Bunker>(`/v1/bunker/${owner}`),
-  bunkerPrepare: (owner: string, request: object) =>
-    post<BunkerPrepared>("/v1/bunker/prepare", { owner, request }),
-  bunkerTransaction: (body: {
-    owner: string;
-    call: unknown;
-    signature: string;
-    feePayer: string;
-  }) => post<BunkerTransaction>("/v1/bunker/transaction", body),
   privateBunker: (owner: string) => call<PrivateBunker>(`/v1/bunker/private/${owner}`),
   privateNotes: (owner: string, derivation: string) =>
     post<PrivateNotes>("/v1/bunker/private/notes", { owner, derivation }),

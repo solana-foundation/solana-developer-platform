@@ -1,7 +1,14 @@
 // One run of a request: each HTTP call that the caller makes, in order, and the call that the latest
 // answer asks for next. A run lives only in memory, so a new request or a reload starts a new run.
 
-import type { Answer, ContinueBody, Prover, SignStep } from "@/api";
+import {
+  type Answer,
+  type ContinueBody,
+  isTextStep,
+  type Prover,
+  type SignStep,
+  type TextStep,
+} from "@/api";
 import type { BalanceChange } from "@/landed";
 
 export interface CallError {
@@ -32,7 +39,9 @@ export type Call =
       prover: Prover;
       outcome: Outcome<Record<string, unknown>>;
     }
-  | { kind: "send"; step: SignStep; outcome: Outcome<Landed> };
+  | { kind: "send"; step: SignStep; outcome: Outcome<Landed> }
+  /// The connected wallet's signature of a bunker's text, in base58.
+  | { kind: "signText"; step: TextStep; outcome: Outcome<string> };
 
 /// The call that the caller makes next. `compile` asks the caller to compile the instructions
 /// itself, which the playground does not do.
@@ -41,6 +50,7 @@ export type Action =
   | { kind: "continue"; body: ContinueBody; checkAfter: string | null; flow: boolean }
   | { kind: "build"; step: string; spend: Record<string, unknown> }
   | { kind: "send"; step: SignStep }
+  | { kind: "signText"; step: TextStep }
   | { kind: "compile"; step: SignStep };
 
 /// The latest answer of the service, with the calls that the caller made after it.
@@ -92,12 +102,18 @@ export function nextAction(calls: Call[]): Action | null {
         : { kind: "build", step: next.step, spend: next.spend };
     }
     case "sign": {
-      const signatures = after.flatMap((call) =>
-        call.kind === "send" && call.outcome.ok ? [call.outcome.value.signature] : []
-      );
+      const signatures = after.flatMap((call) => {
+        if (!call.outcome.ok) return [];
+        if (call.kind === "send") return [call.outcome.value.signature];
+        if (call.kind === "signText") return [call.outcome.value];
+
+        return [];
+      });
       const step = next.steps[signatures.length];
 
       if (step !== undefined) {
+        if (isTextStep(step)) return { kind: "signText", step };
+
         return step.transaction === undefined ? { kind: "compile", step } : { kind: "send", step };
       }
 

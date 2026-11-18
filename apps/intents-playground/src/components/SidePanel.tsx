@@ -1,7 +1,6 @@
 import type { ListedImplementation, ListedInterface, Recipe, Registry, Wallet } from "@/api";
 import { recipeOf } from "@/api";
-import { spendsFrom } from "@/bunker";
-import { BunkerConsole } from "@/components/BunkerConsole";
+import { bunkerMode } from "@/bunker";
 import { Code, hexDump } from "@/components/Code";
 import { Console } from "@/components/Console";
 import { InterfaceTab } from "@/components/InterfaceTab";
@@ -9,7 +8,7 @@ import { AddressRow, Row } from "@/components/Plan";
 import { ReadConsole } from "@/components/ReadConsole";
 import { describe } from "@/errors";
 import type { IntentOptions, Output } from "@/intent";
-import { useBunker, useConnectedWallet, useImplementationVersion } from "@/queries";
+import { useBunkerMode, useConnectedWallet, useImplementationVersion } from "@/queries";
 
 export type Tab = "try" | "interface" | "implementation";
 
@@ -88,33 +87,17 @@ function TryTab(props: Props) {
 }
 
 function WriteTab(props: Props) {
-  const connected = useConnectedWallet();
-  const bunker = useBunker().data ?? null;
-  const viaBunker =
-    connected !== null && bunker !== null && spendsFrom(props.request, bunker.vault);
-
   return (
     <>
-      {viaBunker ? (
-        <BunkerConsole
-          key={props.requestKey}
-          request={props.request}
-          owner={connected.account.address}
-          ready={props.ready}
-          wallets={props.wallets}
-          onSent={props.onSent}
-        />
-      ) : (
-        <Console
-          key={props.requestKey}
-          request={props.request}
-          recipe={props.recipe}
-          tamper={props.tamper}
-          ready={props.ready}
-          wallets={props.wallets}
-          onSent={props.onSent}
-        />
-      )}
+      <Console
+        key={props.requestKey}
+        request={props.request}
+        recipe={props.recipe}
+        tamper={props.tamper}
+        ready={props.ready}
+        wallets={props.wallets}
+        onSent={props.onSent}
+      />
       <Attacks {...props} />
       <Options {...props} />
     </>
@@ -178,6 +161,8 @@ function Attacks(props: Props) {
 /// What the chain checks and what the plan returns. Each one is a field of the request.
 function Options(props: Props) {
   const frozen = props.recipe === "remote transaction";
+  const connected = useConnectedWallet();
+  const bunker = useBunkerMode();
   const check = (key: "verifyIntent" | "assertions") => (checked: boolean) =>
     props.onOptions({ ...props.options, [key]: checked });
 
@@ -195,6 +180,16 @@ function Options(props: Props) {
         sub="The chain asserts each guarantee after the instructions."
         checked={props.options.assertions}
         onChange={check("assertions")}
+      />
+      <Switch
+        label="Bunker mode"
+        sub={
+          connected === null
+            ? "Connect a wallet first. Its bunker's vault spends, and the wallet signs only the text."
+            : "The bunker's vault spends as me. The wallet signs the text, and a local wallet pays."
+        }
+        checked={bunker}
+        onChange={bunkerMode.set}
       />
       {!frozen && (
         <Switch

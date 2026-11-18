@@ -10,9 +10,8 @@ import {
   verifySignature,
   watchWallets,
 } from "@/browser-wallet";
-import { bunkerMode } from "@/bunker";
 import { useBunker, useBunkerMode, useConnectedWallet } from "@/queries";
-import { fundOnSurfnet, useFunded } from "@/surfnet-funding";
+import { fundWallet, useFunded } from "@/surfnet-funding";
 import { createTestWallet, isTestWallet } from "@/test-wallet";
 
 type Derivation =
@@ -20,10 +19,10 @@ type Derivation =
   | { state: "done"; valid: boolean }
   | { state: "failed"; message: string };
 
-/// A browser wallet such as Solflare, through the Wallet Standard. In bunker mode the wallet signs
-/// the text of each intent, and its bunker's vault holds the funds. Otherwise it signs transactions
-/// from its own account. The surfnet funds the account that spends with cheatcodes, so the wallet
-/// signs with a key that holds nothing on mainnet.
+/// A browser wallet such as Solflare, through the Wallet Standard. In bunker mode, a request option
+/// of the Try it panel, the wallet signs the text of each intent, and its bunker's vault holds the
+/// funds. Otherwise it signs transactions from its own account. The surfnet funds both with
+/// cheatcodes, so the wallet signs with a key that holds nothing on mainnet.
 export function BrowserWallet() {
   const [wallets, setWallets] = useState<StandardWallet[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
@@ -31,8 +30,6 @@ export function BrowserWallet() {
   const connected = useConnectedWallet();
   const mode = useBunkerMode();
   const bunker = useBunker().data ?? null;
-  const spender = mode ? (bunker?.vault ?? null) : (connected?.account.address ?? null);
-  const funded = useFunded(spender);
 
   useEffect(() => watchWallets(setWallets), []);
 
@@ -51,26 +48,6 @@ export function BrowserWallet() {
             : "The wallet signs the transaction. The page shows the message, and the chain checks it."}
         </div>
       </div>
-
-      <label className="switch-row">
-        <span>
-          <span className="switch-label">Bunker mode</span>
-          <span className="section-sub">
-            The funds sit in a vault that only the wallet's signed text moves.
-          </span>
-        </span>
-        <span className="toggle">
-          <input
-            type="checkbox"
-            checked={mode}
-            onChange={(event) => {
-              bunkerMode.set(event.target.checked);
-            }}
-          />
-          <span className="toggle-track" />
-          <span className="toggle-thumb" />
-        </span>
-      </label>
 
       {failure !== null && <div className="callout callout-red error-text">{failure}</div>}
 
@@ -113,14 +90,6 @@ export function BrowserWallet() {
               }}
             >
               Disconnect
-            </button>
-            <button
-              type="button"
-              className="btn btn-sec-sm"
-              disabled={funded || spender === null}
-              onClick={() => run(() => fundOnSurfnet(spender ?? ""))}
-            >
-              {funded ? "Funded" : "Fund on the surfnet"}
             </button>
             <button
               type="button"
@@ -215,8 +184,8 @@ async function derive(connected: Connected, update: (derivation: Derivation) => 
 }
 
 /// The header's wallet control: a connect button for each extension, or the connected account. The
-/// surfnet funds the account that spends as soon as it is known. The Browser wallet card holds bunker
-/// mode, funding, and disconnect.
+/// surfnet funds the wallet's account and its bunker's vault as soon as it connects. The Browser
+/// wallet card holds disconnect and the private keys.
 export function WalletButton() {
   const [wallets, setWallets] = useState<StandardWallet[]>([]);
   const [failure, setFailure] = useState<string | null>(null);
@@ -226,12 +195,12 @@ export function WalletButton() {
   const spender = mode ? (bunker?.vault ?? null) : (connected?.account.address ?? null);
   const funded = useFunded(spender);
 
+  const owner = connected?.account.address ?? null;
+
   useEffect(() => watchWallets(setWallets), []);
   useEffect(() => {
-    if (spender !== null && !funded) {
-      fundOnSurfnet(spender).catch((error: unknown) => setFailure(String(error)));
-    }
-  }, [spender, funded]);
+    if (owner !== null) fundWallet(owner).catch((error: unknown) => setFailure(String(error)));
+  }, [owner]);
 
   const connectWith = (load: () => Promise<StandardWallet>) =>
     load()

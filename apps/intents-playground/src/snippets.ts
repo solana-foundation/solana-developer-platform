@@ -25,30 +25,22 @@ export function startCurl(request: object): string {
   return `curl -s ${SERVICE}/v1/intents \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(request)}`;
 }
 
-/// The service renders the text that the bunker's owner signs, for the plan request.
-export function bunkerPrepareSnippets(owner: string, request: object): Record<string, string> {
-  const body = { owner, request };
-  const json = JSON.stringify(body, null, 2);
-
+/// The owner's wallet signs a bunker's text, and the caller sends the signature in `continue`.
+export function signTextSnippets(): Record<string, string> {
   return {
-    curl: `curl -s ${SERVICE}/v1/bunker/prepare \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`,
-    TypeScript: `const prepared = await fetch("${SERVICE}/v1/bunker/prepare", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify(${json.replace(/\n/g, "\n  ")}),\n}).then((response) => response.json());\n// prepared.text is what the owner's wallet shows and signs.`,
+    TypeScript: `const text = new TextEncoder().encode(step.text);\nconst { signature } = await wallet.signMessage(text);\nconst next = await fetch("${SERVICE}/v1/intents/continue", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify({ progress: answer.progress, signatures: [bs58.encode(signature)] }),\n}).then((response) => response.json());\n// next.next is the transaction that runs the text, for the fee payer to sign and send.`,
   };
 }
 
-/// The owner's wallet signs the text, and the service builds the transaction that any fee payer
-/// sends. The bunker checks the intent onchain, so the fee payer verifies nothing.
-export function bunkerSendSnippets(feePayer: string): Record<string, string> {
-  const body = {
-    owner: "<prepared.owner>",
-    call: "<prepared.call>",
-    signature: "<base58 signature of prepared.text>",
-    feePayer,
-  };
+/// The fee payer signs and sends the transaction that runs a bunker's text. The bunker checks the
+/// text onchain, so the caller has no segment to verify.
+export function bunkerSendSnippets(compiled: string): Record<string, string | Snippet> {
+  const curl = (message: string) =>
+    `curl -s ${WALLET}/send \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson({ message })}`;
 
   return {
-    TypeScript: `const text = new TextEncoder().encode(prepared.text);\nconst { signature } = await wallet.signMessage(text);\nconst built = await fetch("${SERVICE}/v1/bunker/transaction", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify({\n    owner: prepared.owner,\n    call: prepared.call,\n    signature: bs58.encode(signature),\n    feePayer: "${feePayer}",\n  }),\n}).then((response) => response.json());\n// The fee payer signs built.transaction and sends it.`,
-    curl: `curl -s ${SERVICE}/v1/bunker/transaction \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`,
+    curl: { shown: curl(`${compiled.slice(0, 32)}…`), copied: curl(compiled) },
+    TypeScript: `// The bunker checks the owner's signed text onchain, so the fee payer verifies nothing.\nconst message = Uint8Array.from(atob(step.transaction.messageBytes), (c) => c.charCodeAt(0));\nconst signature = await feePayer.signTransaction(message);`,
   };
 }
 

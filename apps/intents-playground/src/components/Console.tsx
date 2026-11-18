@@ -12,6 +12,7 @@ import {
   type Recipe,
   ServiceError,
   type SignStep,
+  type TextStep,
   type Wallet,
 } from "@/api";
 import {
@@ -22,6 +23,7 @@ import {
   signerAddresses,
   signTransaction,
 } from "@/browser-wallet";
+import { signText } from "@/bunker";
 import { Snippets } from "@/components/Code";
 import { JsonView } from "@/components/JsonView";
 import { Instructions, ProposedAs, StepRows } from "@/components/Plan";
@@ -39,9 +41,11 @@ import {
 } from "@/run";
 import {
   buildSnippet,
+  bunkerSendSnippets,
   compileSnippets,
   continueSnippet,
   sendSnippets,
+  signTextSnippets,
   startSnippets,
 } from "@/snippets";
 import { type Verified, verifyPlan } from "@/verifier";
@@ -151,7 +155,8 @@ function useRun(props: Props) {
     };
   }, []);
 
-  const pending = action?.kind === "send" ? action.step : null;
+  // A bunker's transaction has no segment to verify: the bunker checks the signed text onchain.
+  const pending = action?.kind === "send" && !byBunker(action.step) ? action.step : null;
   const pendingKey = pending?.transaction?.messageBytes ?? null;
 
   // A step to sign is verified as soon as it arrives, so its card shows the result.
@@ -256,17 +261,49 @@ async function callFor(action: Action, choice: Choice, context: CallContext): Pr
 
       return { kind: "send", step: action.step, outcome };
     }
+    case "signText": {
+      const outcome = await timed(() => signWithWallet(action.step));
+
+      return { kind: "signText", step: action.step, outcome };
+    }
     case "compile":
       throw new Error("the caller compiles the instructions itself");
   }
 }
 
+/// The connected wallet signs a bunker's text, and the page checks the signature.
+async function signWithWallet(step: TextStep): Promise<string> {
+  const connected = connectedWallet.get();
+
+  if (connected === null) throw new Error("connect the bunker's owner wallet to sign its text");
+
+  if (connected.account.address !== step.signer) {
+    throw new Error(
+      `the text is for ${step.signer}, and ${connected.account.address} is connected`
+    );
+  }
+
+  return signText(connected, step.text);
+}
+
+function byBunker(step: SignStep): boolean {
+  return step.checkedBy === "bunker";
+}
+
 /// Signs only a step whose verification proves its message. Instructions in no segment need the
-/// caller's consent, and the wallet checks the same list again.
+/// caller's consent, and the wallet checks the same list again. A bunker's transaction carries its
+/// owner's signed text, which the bunker checks onchain, so the fee payer sends it unverified.
 async function send(step: SignStep, choice: Choice, context: CallContext): Promise<Landed> {
   const transaction = step.transaction;
 
   if (transaction === undefined) throw new Error("the step holds no transaction");
+
+  if (byBunker(step)) {
+    const { signature } = await signAndSend(transaction, step.unverified ?? [], []);
+    context.onSent(signature);
+
+    return { signature, changes: await balanceChanges(signature) };
+  }
 
   const verified = await context.verify(step);
 
@@ -441,16 +478,69 @@ function CallCard(props: { number: number; call: Call; run: Run; wallets: Wallet
     case "send":
       return (
         <Card number={number} title="POST /send" host="your wallet">
-          <SignView
-            step={call.step}
-            check={checkOf(props.run, call.step)}
-            wallets={props.wallets}
-          />
-          <Snippets snippets={sendSnippets(call.step.transaction?.messageBytes ?? "")} />
+          <SendBody step={call.step} run={props.run} wallets={props.wallets} />
           <SendResult outcome={call.outcome} wallets={props.wallets} />
         </Card>
       );
+    case "signText":
+      return (
+        <Card number={number} title="signMessage" host="your wallet">
+          <TextView step={call.step} wallets={props.wallets} />
+          <Snippets snippets={signTextSnippets()} />
+          <OutcomeHead outcome={call.outcome} okLabel="Signed" />
+          {call.outcome.ok && (
+            <div className="data-rows">
+              <div className="data-row">
+                <span className="dr-label">Signature, checked in the page</span>
+                <span className="dr-value long-value">
+                  <code>{call.outcome.value}</code>
+                </span>
+              </div>
+            </div>
+          )}
+        </Card>
+      );
   }
+}
+
+/// What a send shows: the browser's verification of the step, or for a bunker's transaction, the
+/// text that the bunker checks onchain.
+function SendBody(props: { step: SignStep; run: Run; wallets: Wallet[] }) {
+  const { step } = props;
+  const compiled = step.transaction?.messageBytes ?? "";
+
+  if (byBunker(step)) {
+    return (
+      <>
+        <Approval message={step.message} wallets={props.wallets} />
+        <div className="check-line check-good">
+          ✓ The bunker checks this signed text onchain, so the fee payer has nothing to verify.
+        </div>
+        <Snippets snippets={bunkerSendSnippets(compiled)} />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <SignView step={step} check={checkOf(props.run, step)} wallets={props.wallets} />
+      <Snippets snippets={sendSnippets(compiled)} />
+    </>
+  );
+}
+
+/// A bunker's text as the owner's wallet shows it, byte for byte.
+function TextView(props: { step: TextStep; wallets: Wallet[] }) {
+  const bytes = new TextEncoder().encode(props.step.text).length;
+
+  return (
+    <>
+      <Approval message={props.step.text} wallets={props.wallets} />
+      <div className="section-sub">
+        {bytes} bytes of UTF-8, signed by {props.step.signer}. The bunker runs nothing else.
+      </div>
+    </>
+  );
 }
 
 function serviceTitle(route: "start" | "continue"): string {
@@ -485,6 +575,18 @@ function ActionCard(props: { number: number; action: Action; run: Run; props: Pr
       return <BuildCard number={number} action={action} run={run} onRun={perform({})} />;
     case "send":
       return <SendCard number={number} step={action.step} run={run} props={props.props} />;
+    case "signText":
+      return (
+        <Card number={number} title="signMessage" host="your wallet">
+          <TextView step={action.step} wallets={props.props.wallets} />
+          <Snippets snippets={signTextSnippets()} />
+          <RunButton
+            label={run.busy ? "Signing…" : "Sign the text in your wallet"}
+            disabled={run.busy}
+            onClick={perform({})}
+          />
+        </Card>
+      );
     case "compile":
       return (
         <Card number={number} title="Compile, verify, and send" host="your code">
@@ -499,13 +601,12 @@ function SendCard(props: { number: number; step: SignStep; run: Run; props: Prop
   const { step, run } = props;
   const check = checkOf(run, step);
   const verified = check?.state === "done" ? check.verified : null;
-  const proves = verified?.matches === true && verified.intents.length > 0;
-  const unverified = verified?.unverified.length ?? 0;
+  const proves = byBunker(step) || (verified?.matches === true && verified.intents.length > 0);
+  const unverified = byBunker(step) ? 0 : (verified?.unverified.length ?? 0);
 
   return (
     <Card number={props.number} title="POST /send" host="your wallet">
-      <SignView step={step} check={check} wallets={props.props.wallets} />
-      <Snippets snippets={sendSnippets(step.transaction?.messageBytes ?? "")} />
+      <SendBody step={step} run={run} wallets={props.props.wallets} />
       <RunButton
         label={
           run.busy
