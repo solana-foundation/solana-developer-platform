@@ -22,15 +22,19 @@ import {
 import { MINTS, VAULTS } from "@/known";
 import { useInterfaceForm, useMatches } from "@/queries";
 
-/// The interface that the person chose, or the first one that has a version.
+/// The interface that the page opens on, when the registry lists it with a version.
+const FIRST_INTERFACE = "solana.org/token.transfer";
+
+/// The interface that the person chose, else `FIRST_INTERFACE`, else the first one with a version.
 export function useSelection(registry: Registry | undefined) {
   const [chosenInterface, setChosenInterface] = useState<string | null>(null);
   const [pinned, setPinned] = useState<string | null>(null);
   const [showUnapproved, setShowUnapproved] = useState(false);
 
+  const versioned = registry?.interfaces.filter((listed) => listed.shown !== null) ?? [];
   const selectedInterface =
     chosenInterface ??
-    registry?.interfaces.find((listed) => listed.shown !== null)?.address ??
+    (versioned.find((listed) => listed.id === FIRST_INTERFACE) ?? versioned[0])?.address ??
     null;
   const listed = registry?.interfaces.find((entry) => entry.address === selectedInterface) ?? null;
 
@@ -135,14 +139,16 @@ function walletNamed(wallets: Wallet[], name: string): string {
 }
 
 /// A first intent that works: the treasury sends one unit of USDC to bob, or deposits it in a vault.
+/// An integer starts at 1. A stated intent, bytes and text start empty.
 function defaults(document: InterfaceDocument, wallets: Wallet[]): FormValues {
   const value = (input: Input): string => {
     if (input.optional) return "";
     if (input.type === "mint") return MINTS[1]?.address ?? "";
     if (input.type === "address" && input.name === "vault") return VAULTS[0]?.address ?? "";
     if (input.type === "address") return walletNamed(wallets, input.signer ? "treasury" : "bob");
+    if (/^u\d+$/.test(input.type)) return "1";
 
-    return "1";
+    return "";
   };
 
   return Object.fromEntries(document.inputs.map((input) => [input.name, value(input)]));

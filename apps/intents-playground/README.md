@@ -55,9 +55,10 @@ nothing on a real cluster.
 
 ## What it shows
 
-- The registry: each organization's packages, each package's interfaces, and the implementations
-  behind each interface. Documents in no package come first. A switch shows unapproved
-  implementations.
+- The registry: an accordion of each organization's interfaces and the implementations behind
+  each interface. Each `.` in an interface name opens a group, so `solana.org/multisig.propose`
+  is `solana.org` › `multisig` › `propose`. A search filters interfaces and implementations by id
+  and opens the groups that hold a match. A switch shows unapproved implementations.
 - The interface page: the display template as the title, the inputs as a form, the postconditions
   as guarantees, and each implementation with whether its `applies` checks hold.
 - Solana Privacy Rings, on an interface with a shielded implementation: each wallet's private
