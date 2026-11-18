@@ -1256,7 +1256,7 @@ network, no storage, and no signing or viewing key. The host verifies and re-ran
 Helius's ZK-program SDK (arkworks) runs in WebAssembly. It is not known whether the pool's gnark
 circuits do.
 
-**Where the proof runs.** The prover sees the whole witness: the spent notes, the amounts, the
+**Where the proof runs.** The prover sees all of the spend's private inputs: the spent notes, the amounts, the
 recipients, and the nullifier secret. The caller chooses the prover. The host can prove with keys
 from any mirror, checked by hash, and then nobody sees the witness. The service can prove with its
 cached keys, and then it sees the spend. Either way the host signs, and SDP cannot move funds.
@@ -1719,7 +1719,7 @@ flowchart TB
   SVC -->|"flow: the next step's transaction and message"| VER
   SVC -->|"build: a shielded statement, through the caller"| WAL
   WAL -->|"built spend, through the caller"| SVC
-  WAL -.->|witness| PRV
+  WAL -.->|"a spend's private inputs, to prove it"| PRV
   REG -->|documents| VRPC
   VRPC --> VER
   VER -->|"message rendered from the transaction, unverified instructions listed"| SIGN
