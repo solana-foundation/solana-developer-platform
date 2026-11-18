@@ -25,6 +25,33 @@ export function startCurl(request: object): string {
   return `curl -s ${SERVICE}/v1/intents \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(request)}`;
 }
 
+/// The service renders the text that the bunker's owner signs, for the plan request.
+export function bunkerPrepareSnippets(owner: string, request: object): Record<string, string> {
+  const body = { owner, request };
+  const json = JSON.stringify(body, null, 2);
+
+  return {
+    curl: `curl -s ${SERVICE}/v1/bunker/prepare \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`,
+    TypeScript: `const prepared = await fetch("${SERVICE}/v1/bunker/prepare", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify(${json.replace(/\n/g, "\n  ")}),\n}).then((response) => response.json());\n// prepared.text is what the owner's wallet shows and signs.`,
+  };
+}
+
+/// The owner's wallet signs the text, and the service builds the transaction that any fee payer
+/// sends. The bunker checks the intent onchain, so the fee payer verifies nothing.
+export function bunkerSendSnippets(feePayer: string): Record<string, string> {
+  const body = {
+    owner: "<prepared.owner>",
+    call: "<prepared.call>",
+    signature: "<base58 signature of prepared.text>",
+    feePayer,
+  };
+
+  return {
+    TypeScript: `const text = new TextEncoder().encode(prepared.text);\nconst { signature } = await wallet.signMessage(text);\nconst built = await fetch("${SERVICE}/v1/bunker/transaction", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify({\n    owner: prepared.owner,\n    call: prepared.call,\n    signature: bs58.encode(signature),\n    feePayer: "${feePayer}",\n  }),\n}).then((response) => response.json());\n// The fee payer signs built.transaction and sends it.`,
+    curl: `curl -s ${SERVICE}/v1/bunker/transaction \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`,
+  };
+}
+
 export function readSnippets(body: object): Record<string, string> {
   const json = JSON.stringify(body, null, 2);
 

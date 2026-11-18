@@ -6,10 +6,12 @@ import { useState } from "react";
 
 import { api, type BunkerPrepared, type Wallet } from "@/api";
 import { sendSigned, signText } from "@/bunker";
+import { Snippets } from "@/components/Code";
 import { Card, OutcomeHead, RunButton, SendResult, timed } from "@/components/Console";
 import { balanceChanges } from "@/landed";
 import { useConnectedWallet } from "@/queries";
 import type { Landed, Outcome } from "@/run";
+import { bunkerPrepareSnippets, bunkerSendSnippets } from "@/snippets";
 import { isTestWallet } from "@/test-wallet";
 
 interface Props {
@@ -70,6 +72,7 @@ export function BunkerConsole(props: Props) {
       </div>
 
       <Card number={1} title="POST /v1/bunker/prepare" host="intents service">
+        <Snippets snippets={bunkerPrepareSnippets(props.owner, props.request)} />
         <RunButton
           label={phase === "preparing" ? "Sending…" : "Send request"}
           disabled={phase !== "idle" || !props.ready}
@@ -86,6 +89,7 @@ export function BunkerConsole(props: Props) {
           title="signMessage, then POST /v1/bunker/transaction and /send"
           host={`${walletName}, then ${feePayerName ?? "the local wallet"}`}
         >
+          {feePayer !== null && <Snippets snippets={bunkerSendSnippets(feePayer)} />}
           {feePayer === null ? (
             <div className="callout callout-red">The request names no fee payer.</div>
           ) : (
