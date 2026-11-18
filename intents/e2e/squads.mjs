@@ -239,6 +239,10 @@ async function placeRelease(authority) {
   const newIdl = metadataData(1, key(program), key(authority), NEW_IDL);
   await rpc("surfnet_setAccount", [idlBuffer, { lamports: Number(SOL), data: newIdl.toString("hex"), owner: PROGRAM_METADATA }]);
 
+  // The loader refuses to upgrade a program in the slot that placed it.
+  const placed = await rpc("getSlot", []);
+  while ((await rpc("getSlot", [])) <= placed) await sleep(200);
+
   return { program, buffer, idlBuffer, metadata, programData: programAddress(LOADER, `pubkey:${program}`) };
 }
 
