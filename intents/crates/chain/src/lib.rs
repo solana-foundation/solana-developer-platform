@@ -35,6 +35,7 @@ use crate::calls::{Calls, Counter};
 
 pub use crate::cache::Freshness;
 pub use crate::calls::{counted, Counted, RpcCalls};
+pub use crate::history::{Found, SearchBound};
 
 /// About one slot.
 pub const DEFAULT_MAX_AGE: Duration = Duration::from_millis(400);

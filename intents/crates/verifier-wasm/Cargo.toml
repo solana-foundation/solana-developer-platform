@@ -11,6 +11,7 @@ rust-version.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+base64.workspace = true
 bs58.workspace = true
 sdp-intents-message.workspace = true
 sdp-intents-planner.workspace = true

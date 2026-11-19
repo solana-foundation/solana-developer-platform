@@ -1,7 +1,7 @@
 //! A flow recipe's steps and conditions, as `implementation/flow.rs` reads them.
 
-use sdp_intents_spec::wire::{ConditionV1, DocumentRefV1, StepInputV1, StepV1};
-use sdp_intents_spec::{ConditionKind, StepValue, Submitter, ValueRef, ValueSource};
+use sdp_intents_spec::wire::{ConditionV1, DocumentRefV1, OutcomeV1, StepInputV1, StepV1};
+use sdp_intents_spec::{ConditionKind, EventCondition, SpecError, StepValue, Submitter, ValueRef, ValueSource};
 use serde_json::{Map, Value};
 
 use super::implementation::{caret, Document};
@@ -13,8 +13,41 @@ impl Document<'_, '_> {
         let steps = self.view.steps()?;
         let names: Vec<&str> = steps.iter().map(|step| self.text(step)).collect::<Result<_, _>>()?;
         let steps: Vec<Value> = steps.iter().map(|step| self.step(step, &names)).collect::<Result<_, _>>()?;
+        let outcomes: Map<String, Value> =
+            self.view.outcomes()?.iter().map(|outcome| self.outcome(outcome, &names)).collect::<Result<_, _>>()?;
 
-        Ok(object([("kind", Value::from("flow")), ("steps", Value::Array(steps))]))
+        Ok(sparse_object([
+            ("kind", Some(Value::from("flow"))),
+            ("steps", Some(Value::Array(steps))),
+            ("outcomes", (!outcomes.is_empty()).then_some(Value::Object(outcomes))),
+        ]))
+    }
+
+    /// `{ <condition>, "message"?: …, "outputs"?: { "<landed output>": "{event.<path>}" } }`.
+    fn outcome(&self, outcome: &OutcomeV1, steps: &[&str]) -> Result<(String, Value), DecompileError> {
+        let name = utf8(self.view.text(outcome.name)?)?.to_owned();
+        let condition = self.condition(outcome.condition, steps)?.ok_or(DecompileError::Spec(SpecError::BadIndex))?;
+        let outputs: Map<String, Value> = self
+            .view
+            .outcome_outputs(outcome)?
+            .iter()
+            .map(|output| {
+                let landed = self.names.landed.get(usize::from(output.output)).ok_or(SpecError::BadIndex)?;
+                let path = utf8(self.view.text(output.path)?)?;
+
+                Ok((landed.clone(), Value::from(format!("{{event.{path}}}"))))
+            })
+            .collect::<Result<_, DecompileError>>()?;
+        let mut entry = match condition {
+            Value::Object(entry) => entry,
+            _ => Map::new(),
+        };
+
+        if !outputs.is_empty() {
+            entry.insert("outputs".to_owned(), Value::Object(outputs));
+        }
+
+        Ok((name, Value::Object(entry)))
     }
 
     fn step(&self, step: &StepV1, names: &[&str]) -> Result<Value, DecompileError> {
@@ -98,6 +131,24 @@ impl Document<'_, '_> {
                 if kind == ConditionKind::Balance { "balance" } else { "privateBalance" },
                 object([("owner", reference(first)?), ("mint", reference(second)?), ("min", reference(third)?)]),
             ),
+            ConditionKind::Event => {
+                let event = EventCondition::from_args(condition.args)?;
+                let filters: Map<String, Value> = self
+                    .view
+                    .event_filters(event.filters)?
+                    .iter()
+                    .map(|filter| {
+                        let path = utf8(self.view.text(filter.path)?)?.to_owned();
+
+                        Ok((path, Value::from(self.names.reference(ValueRef::try_from(filter.value)?)?)))
+                    })
+                    .collect::<Result<_, DecompileError>>()?;
+
+                (
+                    "event",
+                    object([("name", Value::from(self.event_name(event.event)?)), ("where", Value::Object(filters))]),
+                )
+            }
             ConditionKind::Spent => {
                 let step = StepValue::of(first?).and_then(|fact| steps.get(usize::from(fact.step)));
                 let step = step.ok_or(DecompileError::Unrepresentable("a spent condition of no step"))?;

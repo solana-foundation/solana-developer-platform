@@ -7,8 +7,8 @@ pub const MAGIC: [u8; 4] = *b"SDPI";
 pub const SPEC_MAJOR: u8 = 1;
 /// The latest minor version that a reader knows. 1 adds the flow recipe (`DESIGN.md`, 4.19), the
 /// shielded recipe's extension, and the circuit document (4.17). 2 adds an implementation's names
-/// (4.5).
-pub const SPEC_MINOR: u8 = 2;
+/// (4.5). 3 adds landed outputs, event layouts, event conditions, and a flow's outcomes (4.1, 4.19).
+pub const SPEC_MINOR: u8 = 3;
 
 wire_code! {
     pub enum DocumentKind {

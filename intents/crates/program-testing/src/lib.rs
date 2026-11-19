@@ -365,6 +365,47 @@ pub fn send(svm: &mut LiteSVM, plan: &Plan, signers: &[&Keypair]) -> Result<Tran
     svm.send_transaction(transaction).map_err(|failed| SendError::Failed(Box::new(failed)))
 }
 
+/// The plan's landed transaction as RPC's `getTransaction` shows it: the logs and the inner
+/// instructions that LiteSVM recorded, over the keys of the message that [`send`] signed. LiteSVM
+/// records no token balances, so the transaction holds none.
+pub fn landed(plan: &Plan, metadata: &TransactionMetadata) -> Result<sdp_intents_planner::LandedTransaction, String> {
+    let message = Message::new(&instructions(&plan.transaction), Some(&solana_address(&plan.transaction.fee_payer)));
+    let keys: Vec<Address> = message.account_keys.iter().map(|key| Address(key.to_bytes())).collect();
+    let programs: Vec<Address> = message
+        .instructions
+        .iter()
+        .map(|instruction| keys.get(usize::from(instruction.program_id_index)).copied().unwrap_or_default())
+        .collect();
+    let inner: Vec<serde_json::Value> = metadata
+        .inner_instructions
+        .iter()
+        .enumerate()
+        .map(|(index, list)| {
+            let instructions: Vec<serde_json::Value> = list
+                .iter()
+                .map(|inner| {
+                    serde_json::json!({
+                        "programIdIndex": inner.instruction.program_id_index,
+                        "accounts": inner.instruction.accounts,
+                        "data": bs58::encode(&inner.instruction.data).into_string(),
+                        "stackHeight": inner.stack_height,
+                    })
+                })
+                .collect();
+
+            serde_json::json!({ "index": index, "instructions": instructions })
+        })
+        .collect();
+    let answer = serde_json::json!({
+        "slot": 0,
+        "meta": { "err": null, "logMessages": metadata.logs, "innerInstructions": inner },
+    });
+
+    let message = sdp_intents_planner::LandedMessage { static_keys: &keys, programs: &programs };
+
+    sdp_intents_planner::LandedTransaction::read(&answer, message)
+}
+
 /// Sends `instructions` in one transaction that `fee_payer` pays, signed by `signers`.
 pub fn send_instructions(
     svm: &mut LiteSVM,

@@ -1,9 +1,12 @@
-use super::wire::{InputV1, InterfaceDocV1, InterfaceExtensionV1, OutputV1};
+use super::wire::{InputV1, InterfaceDocV1, InterfaceExtensionV1, InterfaceLandedV1, LandedOutputV1, OutputV1};
 use crate::region::Region;
 use crate::{
     Address, DocumentHeaderV1, DocumentIdV1, DocumentKind, LiteralV1, PoolRefV1, PostConditionV1, SpecError,
     TableRefV1, ValueRef, ValueRefV1, ValueSource,
 };
+
+/// The spec minor version that adds landed outputs.
+pub(super) const LANDED_MINOR: u8 = 3;
 
 /// An interface document that `parse` validated, borrowed from its bytes. It holds two references,
 /// and each accessor returns entries in place.
@@ -55,6 +58,23 @@ impl<'a> Interface<'a> {
         match self.extension() {
             [] => Ok(None),
             extension => Region::new(extension).fixed(0).map(Some),
+        }
+    }
+
+    /// The landed outputs' fixed part, after the output displays (spec 1.3).
+    pub(super) fn landed_fields(&self) -> Result<Option<&'a InterfaceLandedV1>, SpecError> {
+        if self.fixed.header.spec_minor < LANDED_MINOR {
+            return Ok(None);
+        }
+
+        Region::new(self.extension()).fixed(core::mem::size_of::<InterfaceExtensionV1>()).map(Some)
+    }
+
+    /// The values that the intent reports after it lands, or none before spec 1.3.
+    pub fn landed_outputs(&self) -> Result<&'a [LandedOutputV1], SpecError> {
+        match self.landed_fields()? {
+            Some(landed) => self.table(landed.landed_outputs),
+            None => Ok(&[]),
         }
     }
 

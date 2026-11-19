@@ -58,8 +58,8 @@ pub use error::SpecError;
 pub use implementation::{check_flow_guarantees, FlowDocuments, GuaranteeError, StepDocuments};
 pub use implementation::{
     check_step_binding, AddressSource, AppliesKind, BindingError, ConditionKind, DerivedStepIntent, Encoding,
-    Implementation, RecipeKind, Segment, ShieldedEntry, ShieldedProtocol, StepBinding, StepValue, StepVersions,
-    Submitter, RECOVERY_BIT,
+    EventCondition, EventType, EventTypeKind, Implementation, LandedKind, LandedSource, RecipeKind, Segment,
+    ShieldedEntry, ShieldedProtocol, StepBinding, StepValue, StepVersions, Submitter, PATH_SEPARATOR, RECOVERY_BIT,
 };
 pub use intent::{Intent, IntentOptions};
 pub use interface::Interface;
@@ -79,10 +79,14 @@ pub mod wire {
         OutputBindingV1, ReadDocV1, ReadOutputV1, SegmentV1, ShieldedDocV1, StepInputV1, StepV1, NO_CONDITION,
         STEP_FACT_NULLIFIERS,
     };
+    pub use crate::implementation::{
+        EventFieldV1, EventFilterV1, EventTypeV1, EventV1, LandedDocV1, LandedV1, OutcomeOutputV1, OutcomeV1,
+    };
     pub use crate::implementation::{NameV1, NamesDocV1};
     pub use crate::intent::IntentDocV1;
     pub use crate::interface::{
-        InputV1, InterfaceDocV1, InterfaceExtensionV1, OutputV1, INTERFACE_READ, INTERFACE_SETTLES_LATER,
+        InputV1, InterfaceDocV1, InterfaceExtensionV1, InterfaceLandedV1, LandedOutputV1, OutputV1, INTERFACE_READ,
+        INTERFACE_SETTLES_LATER,
     };
     pub use crate::literal::LiteralV1;
     pub use crate::pod::{PodBool, PodU16, PodU32, PodU64};

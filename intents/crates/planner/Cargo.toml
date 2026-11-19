@@ -8,6 +8,7 @@ publish.workspace = true
 rust-version.workspace = true
 
 [dependencies]
+base64.workspace = true
 bs58.workspace = true
 sdp-intents-engine.workspace = true
 sdp-intents-lighthouse.workspace = true

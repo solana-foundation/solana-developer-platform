@@ -27,6 +27,13 @@ pub struct Progress {
     /// The wallet that signs for the request's signer, from the request's `signer`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signer: Option<Signer>,
+    /// For each event condition, the newest signature that a search read and found nothing in, so
+    /// that the next search stops there.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub searched: BTreeMap<String, String>,
+    /// The outcome that ended the flow, once a search found it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub outcome: Option<Value>,
 }
 
 /// A bunker (`programs/bunker`): its owner signs each step's text, and the bunker's vault is the
@@ -46,6 +53,9 @@ pub struct StepRecord {
     /// A bunker's text until its owner signs it. The step's transaction plans from the signature.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text: Option<TextStep>,
+    /// What the step's transaction reported once it landed (`DESIGN.md`, 4.1).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed: Option<crate::landed::LandedRecord>,
 }
 
 /// A text that waits for its owner's signature, and the steps that one transaction packs with it.

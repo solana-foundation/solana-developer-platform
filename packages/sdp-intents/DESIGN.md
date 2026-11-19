@@ -173,6 +173,52 @@ postcondition on an output, such as a vault's share mint, trusts the recipe (4.3
 3. An implementation adds postconditions to the interface's, and cannot remove one.
 4. An implementation id names the operation, not the recipe. One builder program can serve several.
 
+**Landed outputs.** An interface can declare `landedOutputs`: values that an intent reports after
+its transaction lands, such as the shares that a deposit minted. Spec 1.3 adds them. The
+implementation states each event's borsh layout in `events`, and binds each landed output in
+`landed`.
+
+```json
+"events": {
+  "WithdrawResultEvent": {
+    "program": "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd",
+    "fields": [["sharesToBurn", "u64"], ["availableToSendToUser", "u64"],
+               ["investedToDisinvestCtokens", "u64"], ["investedLiquidityToSendToUser", "u64"]]
+  }
+},
+"landed": {
+  "sharesBurned": { "event": "WithdrawResultEvent", "field": "sharesToBurn", "sum": true },
+  "assetsPaid": { "event": "WithdrawResultEvent", "field": ["availableToSendToUser", "investedLiquidityToSendToUser"], "sum": true }
+}
+```
+
+| Binding | Value |
+| :-- | :-- |
+| `{ "event", "field" }` | The field of the one matching event. Several matches leave the output absent. |
+| `{ "event", "field", "sum": true }` | The sum over every matching event, such as one `withdraw` for each reserve |
+| `{ "event", "count": true }` | How many events match |
+| `{ "delta": { "owner", "mint", "direction"? } }` | How much the owner's balance of the mint grew, or shrank, from the transaction's token balances. For a program that emits nothing. |
+
+1. A field type is an integer, `bool`, `address`, `string`, `bytes`, or `{ "array": [t, n] }`,
+   `{ "option": t }`, `{ "vec": t }`, `{ "struct": [ … ] }`. A path such as `amounts.shares` steps
+   into structs only. A list of paths adds up. The discriminator is Anchor's,
+   `sha256("event:<Name>")[..8]`, unless the event states its own.
+2. An event counts only when its layout's program emitted it: a `Program data:` log line while the
+   invocation stack shows that program, or an `emit_cpi` inner instruction from the program to
+   itself whose first account is its event authority. RPC truncates logs at 10 KB, and never inner
+   instructions. A body that does not fit its layout whole fails.
+3. Events count by the intent's span of instructions, so each intent of a packed transaction reads
+   its own. A balance change reads the whole transaction, so it is absent when the transaction
+   holds other intents.
+4. A landed output is an accounting value that nothing onchain checks. Lint refuses it in a
+   postcondition, an `applies` hint, or a plan's message. A missing event leaves it absent with a
+   reason (`unbound`, `noEvent`, `several`, `truncated`, `noBalance`, `opposite`, `shared`), never
+   zero.
+
+`POST /v1/landed` takes `{ signature, plan }` and returns each intent's outputs and absences, or
+`notFoundYet` while the RPC does not hold the transaction. `continue` reads each step's transaction
+once when it lands, keeps the result in `progress`, and returns it as `landed`.
+
 **Implementation, static.** An SPL Token transfer needs no builder:
 
 ```json
@@ -854,6 +900,20 @@ versions add these parts:
   `ReadOutputV1 { account, owner, offset: PodU32, absent: PoolRefV1 }`.
 - Spec 1.2: `NamesDocV1` after the recipe's fixed part, which names the names table (4.5), and the
   account flag `4`, the stated payer (4.7).
+- Spec 1.3: in an interface, `InterfaceLandedV1` after the output displays, which names a table of
+  `LandedOutputV1 { name, value_type, amount_mint }`. In an implementation, `LandedDocV1` after
+  `NamesDocV1`, which names the event, field, type, binding, filter, outcome, and outcome output
+  tables (4.1, 4.19). A type names only types before it, so a walk over a layout ends.
+
+```rust
+#[repr(C)] pub struct EventV1 { pub name: PoolRefV1, pub program: ValueRefV1, pub discriminator: [u8; 8], pub fields: RangeV1 }
+#[repr(C)] pub struct EventFieldV1 { pub name: PoolRefV1, pub field_type: u8 }
+#[repr(C)] pub struct EventTypeV1 { pub kind: u8, pub payload: [u8; 3] }
+#[repr(C)] pub struct LandedV1 { pub output: u8, pub kind: u8, pub payload: [u8; 6] }
+#[repr(C)] pub struct EventFilterV1 { pub path: PoolRefV1, pub value: ValueRefV1 }
+#[repr(C)] pub struct OutcomeV1 { pub name: PoolRefV1, pub condition: u8, pub outputs: RangeV1 }
+#[repr(C)] pub struct OutcomeOutputV1 { pub output: u8, pub path: PoolRefV1 }
+```
 
 A document states the lowest minor version that holds its fields, so a document with no extension
 stays at 1.0.
@@ -865,6 +925,9 @@ stays at 1.0.
 | Account source | `1` value, `2` static, `3` PDA, `4` ATA, `5` has one |
 | Segment source | `1` literal, `2` reference, `3` account bytes |
 | Check | `1` outflow, `2` inflow, `3` `noOtherOutflows`, `4` `noAuthorityChange`, `5` `invokesOnly`, `6` `delegates`, `7` `noDelegate`, `8` `noOutflow` (an outflow bounded at zero) |
+| Condition | `1` exists, `2` absent, `3` balance, `4` private balance, `5` spent, `6` event: the arguments' six bytes hold the event and a range of filters |
+| Event type | `1` scalar (a value type), `2` array (element, length), `3` option, `4` vec, `5` struct (a range of fields) |
+| Landed binding | `1` field, `2` sum, `3` count (event, paths joined by `+`), `4` increase, `5` decrease (owner, mint) |
 | Recipe | `1` static, `2` program, `3` remote instructions, `4` remote transaction, `5` shielded, `6` flow, `7` read, `8` remote outputs |
 | Interface flag | `1` settles later, `2` read |
 | Value type | `1` to `10` integers, `11` bool, `12` address, `13` mint, `14` string, `15` bytes, `0x80` plus a code for an array |
@@ -881,6 +944,7 @@ decompile and compile gives the same bytes.
 | Programs, accounts, seeds, instructions, segments | 16, 32, 32, 12, 48 |
 | `hasOne` depth, builder rounds | 4, 4 |
 | Flow steps, conditions | 8, 16 |
+| Events, event fields, event types, event filters, outcomes | 8, 64, 64, 16, 4 |
 
 ### 4.10 Registry
 
@@ -1097,6 +1161,7 @@ call. It builds, proves, records, checks, signs, and sends Privacy Rings spends.
 | `POST /v1/intents/recover` | `{ owner }` | The owner's stopping points (4.19). Not built. |
 | `POST /v1/verify` | A message or a transaction of any version, and the plan's message | What the transaction proves |
 | `POST /v1/read` | `{ interface, implementation, inputs, allowUnapproved?, funder? }` | A read's outputs, rendered and in borsh, and the RPC calls (4.20) |
+| `POST /v1/landed` | `{ signature, plan }` | Each intent's landed outputs, or `notFoundYet` (4.1) |
 | `/v1/intents/prover/*` | The Privacy Rings prover's API | The service's prover's answer (4.17) |
 | `GET /metrics` | | Requests, RPC calls, and cache reads |
 
@@ -1509,8 +1574,39 @@ that its plan fixed, such as a ring spend's nullifiers.
 | Spent | `{ "spent": "{steps.pay.plan.nullifiers}" }` | Anyone. The pool creates an account for each nullifier that a spend consumes. Any spend of the notes creates it, so it never marks a step done. A forester closes these accounts later, so a missing one proves nothing. |
 | Committed | `{ "committed": "{steps.pay.plan.notes.0}" }` | Anyone, with the commitment |
 | Landed | `{ "landed": ["<signature>"], "expires": { "blockHeight": "…" } }` | Anyone. Only the planner writes it, for a step in flight. |
+| Event | `{ "event": { "name": "<Name>", "where": { "<path>": "{inputs.owner}" } } }` | Anyone with the RPC's transaction history. Spec 1.3. |
 
-A condition can carry a `message` template, as a postcondition does.
+A condition can carry a `message` template, as a postcondition does. An event condition's message
+can name `{event.<path>}`.
+
+**Event conditions.** The flow's `events` state each layout (4.1). An event condition holds when a
+transaction after the flow's newest landed step emitted a matching event. Its `where` filters at
+least one address field. The service reads that address's history with `getSignaturesForAddress`,
+newest first, back to the landed step's signature or slot, and reads each candidate with
+`getTransaction`. `progress` keeps the newest signature that a search read, so the next search
+stops there. A history that ends before the bound, or a transaction that the RPC does not hold
+yet, leaves the search incomplete: the flow waits, and its `wait` says `"history": "incomplete"`.
+The first step cannot wait for an event, because nothing bounds the search before a step lands.
+
+**Outcomes.** A flow can name terminal outcomes. After its last step, the first outcome whose
+condition holds ends the flow, and `done` names it with its outputs. While none holds, the flow
+waits on all of them. An outcome's `outputs` give landed outputs of the interface from fields of
+its event, and its message can name them as `{landed.<name>}`.
+
+```json
+"outcomes": {
+  "fulfilled": {
+    "event": { "name": "RedeemCompleted", "where": { "user": "{inputs.owner}", "vault": "{inputs.asset}" } },
+    "message": "Hastra paid {landed.assetsPaid} of {inputs.asset} to {inputs.owner}",
+    "outputs": { "assetsPaid": "{event.amount}" }
+  },
+  "cancelled": { "event": { "name": "RedemptionCancelled", "where": { "user": "{inputs.owner}" } } }
+}
+```
+
+`hastra-wylds-redeem` implements `vault.redeem` with one step, `hastra-wylds-request`, and these two
+outcomes. It cannot implement `vault.requestWithdrawal`: that interface's delegation names its own
+outputs, and no flow binds a step's outputs to the flow's yet.
 
 **Position.** The planner scans the steps from the last to the first, and the last step whose `done`
 holds is the position. So a condition can become false later, such as a request account that the
@@ -1632,6 +1728,8 @@ verifier.
   "until": { "account": "7xQ…", "data": { "offset": "72", "type": "u8", "equals": "2" } },
   "message": "the vault fulfils request 7xQ…", "checkAfter": "2026-11-14T20:00:00Z" }
 { "kind": "done", "message": "the owner holds 98.2 kUSDC shares" }
+{ "kind": "done", "outcome": "fulfilled", "outputs": { "assetsPaid": { "amount": "20000000", "decimals": 6, "uiAmountString": "20", "mint": "EPjF…" } },
+  "message": "Hastra paid 20 of EPjF… to 7xK…", "signature": "…", "slot": "…" }
 ```
 
 A `wait`'s `until` is its step's `ready` condition with the values bound, which a caller can watch
@@ -1689,6 +1787,10 @@ its type. An endpoint's list is advisory. A write bounds what it moves with its 
 so a wrong read can make a plan fail, and cannot make it move more. `prepare`, `verify_intent`, and
 `check_intent` refuse a read interface. For the approval rule of 4.10, a static or program read is
 tier 1, and an endpoint is tier 3.
+
+Landed outputs and event conditions (4.1, 4.19) are advisory in the same way. They read the RPC's
+transaction history, which is offchain, so they prove nothing onchain, and each step's
+postconditions still bound what it moves.
 
 **RPC.** A read takes one `getMultipleAccounts` for the version indexes. A static read then takes
 one more for the accounts and the input mints, so a cold `token.balance` is 2 calls. A program read
@@ -1859,6 +1961,7 @@ Production is a separate project with its own design document.
 | Packing a static flow's steps, `bpf-upgrade-and-idl` | One transaction upgrades a program and sets its IDL, with a `verify_intent` for each step (`e2e/squads.mjs`) |
 | A stated flow and a witnessed flow in Squads v4, and `check_intent_digest` | A keypair member proposes, approves, and executes `bpf-upgrade-and-idl` in LiteSVM, and a bunker proposes it four programs deep (4.7) |
 | A bunker's private spends, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays another owner, and enters Kamino. A proof of other text, or a text that names another amount, fails (`tests/bunker.rs`). |
+| Landed outputs and event layouts (spec 1.3), event conditions, and named outcomes (4.1, 4.19) | In LiteSVM with mainnet kvault, a Kamino deposit's outputs equal its balance changes, and a withdrawal across two reserves sums two events. On a mainnet fork, `hastra-wylds-redeem` ends `fulfilled` with `assetsPaid` when RedeemCompleted lands, and `cancelled` on RedemptionCancelled. |
 
 The prototype also serves `POST /v1/prepare`, which returns the plan of a one-step request without
 `progress`. The service runs the loop. The Rust client does not run it.
@@ -1882,7 +1985,9 @@ Not built:
    - program and remote flows.
    - `POST /v1/intents/recover`, which finds an owner's stopping points with no `progress`.
    - step inputs from earlier steps' outputs.
-   - the `data`, `balance`, and `committed` conditions, and named terminal outcomes.
+   - the `data`, `balance`, and `committed` conditions.
+   - an event in the same transaction as the landed step that bounds its search. The search reads
+     only later transactions.
    - the recoverable check, Jito bundles, and `execute_step`.
 8. A limit on the spends that the local wallet records and never signs. It is a development wallet,
    and it keeps them in memory until it restarts.

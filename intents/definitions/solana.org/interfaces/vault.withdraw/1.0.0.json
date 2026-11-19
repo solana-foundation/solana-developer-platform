@@ -1,5 +1,5 @@
 {
-  "spec": "sdp-intents@1.0",
+  "spec": "sdp-intents@1.3",
   "kind": "interface",
   "id": "solana.org/vault.withdraw",
   "version": "1.0.0",
@@ -12,6 +12,10 @@
   ],
   "outputs": [
     { "name": "shareMint", "type": "mint" }
+  ],
+  "landedOutputs": [
+    { "name": "sharesBurned", "type": "u64", "display": { "amount": { "mint": "{outputs.shareMint}" } } },
+    { "name": "assetsPaid", "type": "u64", "display": { "amount": { "mint": "{inputs.asset}" } } }
   ],
   "display": "Withdraw {inputs.minAmount} {inputs.asset} or more from vault {inputs.vault}",
   "postConditions": [

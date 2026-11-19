@@ -17,6 +17,11 @@ pub const INSTRUCTIONS: usize = 12;
 pub const SEGMENTS: usize = 48;
 pub const STEPS: usize = 8;
 pub const CONDITIONS: usize = 16;
+pub const EVENTS: usize = 8;
+pub const EVENT_FIELDS: usize = 64;
+pub const EVENT_TYPES: usize = 64;
+pub const EVENT_FILTERS: usize = 16;
+pub const OUTCOMES: usize = 4;
 
 /// Adds a finding when `count` is over `limit`. `what` names the counted things, such as
 /// `accounts`.

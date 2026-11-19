@@ -6,6 +6,7 @@ use sdp_intents_spec::{BaseType, ValueSource, ValueType};
 
 use crate::diagnostic::{Code, Diagnostic};
 use crate::encoding::Shape;
+use crate::event_layout::EventLayout;
 use crate::reader::{list, Sink};
 use crate::reference::{IntentPart, Reference, Scope};
 use crate::suggest::closest;
@@ -28,6 +29,8 @@ pub struct Field {
 pub struct Schema {
     pub inputs: Vec<Field>,
     pub outputs: Vec<Field>,
+    /// The values that an intent reports after it lands (spec 1.3).
+    pub landed: Vec<Field>,
     /// The interface reads chain state and builds no instructions.
     pub read: bool,
 }
@@ -44,13 +47,16 @@ pub struct Allowed {
 /// The names that a reference at one place can see. `accounts` holds only the accounts that the
 /// place can name, such as the accounts before the one being read. `failed` holds names whose own
 /// definition already has a finding. A reference to one of them resolves to nothing, with no
-/// second finding.
+/// second finding. Only an event condition's message sees an `event`, and only an outcome's
+/// message sees the landed outputs that the outcome gives.
 #[derive(Clone, Copy)]
 pub struct Names<'s> {
     pub schema: &'s Schema,
     pub accounts: &'s [String],
     pub allowed: Allowed,
     pub failed: &'s [String],
+    pub event: Option<&'s EventLayout>,
+    pub landed: &'s [String],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -61,7 +67,44 @@ pub struct Resolved {
 
 impl<'s> Names<'s> {
     pub fn new(schema: &'s Schema, accounts: &'s [String], allowed: Allowed) -> Self {
-        Self { schema, accounts, allowed, failed: &[] }
+        Self { schema, accounts, allowed, failed: &[], event: None, landed: &[] }
+    }
+
+    /// `{l<index>}` for a landed output that this place may name, as a compiled template writes it.
+    pub fn landed_placeholder(&self, name: &str, pointer: &str, sink: &mut Sink) -> Option<String> {
+        let index = self.schema.landed.iter().position(|field| field.name == name);
+
+        match index {
+            Some(index) if self.landed.iter().any(|known| known == name) => Some(format!("{{l{index}}}")),
+            Some(_) => {
+                sink.push(
+                    Diagnostic::new(
+                        Code::ReferenceNotAllowed,
+                        pointer,
+                        format!("this outcome gives no value for the landed output `{name}`"),
+                    )
+                    .help("name it in the outcome's `outputs`"),
+                );
+                None
+            }
+            None => {
+                sink.push(self.unknown(Reference { scope: Scope::Landed, name, part: None }, pointer));
+                None
+            }
+        }
+    }
+
+    /// `{e.<path>}` for a field of the event that this place matched.
+    pub fn event_placeholder(&self, path: &str, pointer: &str, sink: &mut Sink) -> Option<String> {
+        let event = self.event?;
+
+        match event.path_type(path) {
+            Ok(_) => Some(format!("{{e.{path}}}")),
+            Err(reason) => {
+                sink.push(Diagnostic::new(Code::UnknownReference, pointer, reason));
+                None
+            }
+        }
     }
 
     pub fn resolve(&self, reference: Reference<'_>, pointer: &str, sink: &mut Sink) -> Option<Resolved> {
@@ -70,6 +113,7 @@ impl<'s> Names<'s> {
             Scope::Payers => self.allowed.payers,
             Scope::Accounts => self.allowed.accounts,
             Scope::Builder => self.allowed.builder,
+            Scope::Event | Scope::Landed => return self.refuse_after_landing(reference, pointer, sink),
         };
 
         if self.failed.iter().any(|name| name == reference.name) {
@@ -109,6 +153,7 @@ impl<'s> Names<'s> {
                 Some(Resolved { value: ValueRefV1 { source: ValueSource::StatedBuild.into(), index: 0 }, shape: BYTES })
             }
             Scope::Builder => position(BUILDER.iter().copied(), reference.name, ValueSource::Bumps, BYTES),
+            Scope::Event | Scope::Landed => None,
         };
 
         if found.is_none() {
@@ -116,6 +161,24 @@ impl<'s> Names<'s> {
         }
 
         found
+    }
+
+    /// A landed output and an event field are known only after a transaction lands, so a
+    /// postcondition, an `applies` hint, or a plan's message cannot name them.
+    fn refuse_after_landing(&self, reference: Reference<'_>, pointer: &str, sink: &mut Sink) -> Option<Resolved> {
+        let message = match reference.scope {
+            Scope::Landed => format!(
+                "`{{landed.{}}}` is known only after the transaction lands, and nothing checks it. Only an outcome's message can name it",
+                reference.name
+            ),
+            _ => format!(
+                "`{{event.{}}}` is known only after an event lands. Only an event condition's message, or its outcome, can name it",
+                reference.name
+            ),
+        };
+        sink.push(Diagnostic::new(Code::ReferenceNotAllowed, pointer, message));
+
+        None
     }
 
     /// A version account of a stated intent input, which is an address.
@@ -158,8 +221,21 @@ impl<'s> Names<'s> {
             Scope::Payers => PAYERS.to_vec(),
             Scope::Accounts => self.accounts.iter().map(String::as_str).collect(),
             Scope::Builder => BUILDER.to_vec(),
+            Scope::Landed => self.schema.landed.iter().map(|field| field.name.as_str()).collect(),
+            Scope::Event => Vec::new(),
         };
         let scope = reference.scope.as_str();
+        let landed = self.schema.landed.iter().any(|field| field.name == reference.name);
+
+        if reference.scope == Scope::Outputs && landed {
+            return Diagnostic::new(
+                Code::ReferenceNotAllowed,
+                pointer,
+                format!("`{}` is a landed output, which is known only after the transaction lands", reference.name),
+            )
+            .help("a postcondition and a plan's message name only what the plan knows. Only an outcome's message can name a landed output");
+        }
+
         let diagnostic = Diagnostic::new(
             Code::UnknownReference,
             pointer,
@@ -209,6 +285,7 @@ mod tests {
         Schema {
             inputs: vec![field("from", BaseType::Address), field("amount", BaseType::U64)],
             outputs: Vec::new(),
+            landed: Vec::new(),
             read: false,
         }
     }

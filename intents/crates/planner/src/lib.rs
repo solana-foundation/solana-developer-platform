@@ -42,6 +42,7 @@ mod error;
 mod flow_step;
 mod instruction;
 pub mod json;
+mod landed;
 mod onchain;
 mod plan;
 mod planner;
@@ -70,6 +71,10 @@ pub use accounts::{Account, AccountMap};
 pub use error::{Limit, PlanError};
 pub use flow_step::FlowStep;
 pub use instruction::{AccountMeta, Instruction};
+pub use landed::{
+    absence_text, landed_json, landed_mints, landed_outputs, LandedEvent, LandedIntent, LandedMessage, LandedMint,
+    LandedOutput, LandedTransaction,
+};
 pub use plan::{Digests, Plan, PlannedIntent};
 pub use planner::{PlanRequest, Planner, Step};
 pub use programs::{ASSOCIATED_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM};
@@ -79,8 +84,8 @@ pub use registry::REGISTRY_PROGRAM;
 pub use remote::{
     FrozenTransaction, InputValue, ProviderSignature, RemoteAnswer, RemoteCall, RemoteInput, RemoteOutput,
 };
-pub use sdp_intents_engine::Payers;
-pub use sdp_intents_render::utc_time;
+pub use sdp_intents_engine::{Absence, Landed, Payers, Scalar, TokenBalance};
+pub use sdp_intents_render::{utc_time, with_decimals};
 pub use shielded::{ShieldedCall, ShieldedCircuit, ShieldedLeg, ShieldedNote, ShieldedSpend};
 pub use simulation::{FixedMessage, ReturnData, Simulation, SimulationResult};
 pub use transaction::{Budget, RequiredSignature, SignerRole, Transaction, COMPUTE_BUDGET_PROGRAM};

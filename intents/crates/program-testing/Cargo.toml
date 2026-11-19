@@ -12,6 +12,7 @@ rust-version.workspace = true
 # `precompiles` loads the Ed25519 program, which a bunker's signed message runs through.
 [dependencies]
 anchor-v2-testing.workspace = true
+bs58 = "=0.5.1"
 litesvm = { version = "=0.18.2", default-features = false, features = ["precompiles"] }
 solana-account = "=4.7.0"
 solana-address = "=2.7.0"
@@ -24,6 +25,7 @@ sdp-intents-message = { path = "../message" }
 sdp-intents-planner = { path = "../planner" }
 sdp-intents-registry-client = { path = "../registry-client" }
 sdp-intents-spec.workspace = true
+serde_json = { version = "=1.0.154", features = ["preserve_order"] }
 
 [lints]
 workspace = true

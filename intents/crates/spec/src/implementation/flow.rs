@@ -20,6 +20,9 @@ wire_code! {
         PrivateBalance = 4,
         /// `args` are the nullifiers that a step's plan fixed. Holds when a transaction spent them.
         Spent = 5,
+        /// `args` hold an `EventCondition`: an event, and filters on its fields. Holds when a
+        /// transaction after the flow's last landed step emitted a matching event. Spec 1.3 adds it.
+        Event = 6,
     }
 }
 
@@ -245,6 +248,16 @@ impl<'a> Implementation<'a> {
     fn check_condition(&self, condition: &ConditionV1, steps: usize, literals: usize) -> Result<(), SpecError> {
         self.text(condition.message)?;
 
+        if ConditionKind::try_from(condition.kind)? == ConditionKind::Event {
+            let event = super::landed::EventCondition::from_args(condition.args)?;
+            self.check_event_condition(event)?;
+
+            return self
+                .event_filters(event.filters)?
+                .iter()
+                .try_for_each(|filter| check_step_value(ValueRef::try_from(filter.value)?, steps, literals));
+        }
+
         let args = condition.args.map(ValueRef::try_from);
         let [first, second, third] = args;
         let (first, second, third) = (first?, second?, third?);
@@ -261,6 +274,7 @@ impl<'a> Implementation<'a> {
 
                 1
             }
+            ConditionKind::Event => return Err(SpecError::BadCode),
         };
 
         [first, second, third].into_iter().enumerate().try_for_each(|(place, value)| match place < used {

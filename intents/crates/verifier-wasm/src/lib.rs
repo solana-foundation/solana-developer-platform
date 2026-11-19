@@ -26,6 +26,7 @@
 //! or `{ "error": { code, message } }`.
 
 mod input;
+mod landed;
 
 use std::sync::{Mutex, PoisonError};
 
@@ -60,6 +61,18 @@ pub extern "C" fn input(len: usize) -> *mut u8 {
 #[no_mangle]
 pub extern "C" fn verify() -> usize {
     let answer = step_json(&INPUT.lock().unwrap_or_else(PoisonError::into_inner)).to_string();
+    let mut output = OUTPUT.lock().unwrap_or_else(PoisonError::into_inner);
+    *output = answer.into_bytes();
+
+    output.len()
+}
+
+/// Reads what a landed transaction reports for each intent, and returns the length of its JSON. The input of
+/// this call is JSON, not the layout above.
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn landed() -> usize {
+    let answer = landed::landed_json_answer(&INPUT.lock().unwrap_or_else(PoisonError::into_inner)).to_string();
     let mut output = OUTPUT.lock().unwrap_or_else(PoisonError::into_inner);
     *output = answer.into_bytes();
 

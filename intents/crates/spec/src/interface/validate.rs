@@ -1,7 +1,10 @@
 //! The checks that `Interface::parse` runs. After them, every accessor of the view returns `Ok`.
 
-use super::view::Interface;
-use super::wire::{InputV1, OutputV1, INPUT_OPTIONAL, INPUT_SIGNER, INTERFACE_READ, INTERFACE_SETTLES_LATER};
+use super::view::{Interface, LANDED_MINOR};
+use super::wire::{
+    InputV1, InterfaceExtensionV1, InterfaceLandedV1, LandedOutputV1, OutputV1, INPUT_OPTIONAL, INPUT_SIGNER,
+    INTERFACE_READ, INTERFACE_SETTLES_LATER,
+};
 use crate::counts::Counts;
 use crate::{BaseType, CheckKind, PostConditionV1, SpecError, ValueRef, ValueSource, ValueType};
 
@@ -34,6 +37,7 @@ impl Interface<'_> {
         self.post_conditions()?.iter().try_for_each(|condition| self.check_post_condition(counts, condition))?;
         self.check_read()?;
         self.check_output_displays(counts)?;
+        self.check_landed_outputs(counts)?;
         self.literals()?.iter().try_for_each(|literal| {
             if matches!(ValueType::try_from(literal.value_type)?.base, BaseType::Intent | BaseType::StatedIntent) {
                 return Err(SpecError::BadCode);
@@ -84,6 +88,37 @@ impl Interface<'_> {
         outputs.iter().zip(0u8..).try_for_each(|(output, index)| {
             self.check_amount_mint(counts, output.value_type()?, self.output_amount_mint(index)?)
         })
+    }
+
+    /// From spec 1.3 the extension holds the output displays and the landed outputs, and nothing
+    /// else. A landed output is a scalar of fixed size, and a read reports none.
+    fn check_landed_outputs(&self, counts: Counts) -> Result<(), SpecError> {
+        let landed_len =
+            core::mem::size_of::<InterfaceExtensionV1>().saturating_add(core::mem::size_of::<InterfaceLandedV1>());
+        let extension_len = usize::from(self.fixed().header.extension_len.get());
+
+        if self.fixed().header.spec_minor >= LANDED_MINOR && extension_len != landed_len {
+            return Err(SpecError::BadCode);
+        }
+
+        let landed = self.landed_outputs()?;
+
+        if self.is_read() && !landed.is_empty() {
+            return Err(SpecError::BadCode);
+        }
+
+        landed.iter().try_for_each(|output| self.check_landed_output(counts, output))
+    }
+
+    fn check_landed_output(&self, counts: Counts, output: &LandedOutputV1) -> Result<(), SpecError> {
+        self.text(output.name)?;
+        let value_type = output.value_type()?;
+
+        if value_type.fixed_len().is_none() {
+            return Err(SpecError::BadCode);
+        }
+
+        self.check_amount_mint(counts, value_type, output.amount_mint()?)
     }
 
     /// An `amount` display names a mint for an integer, so the display can place the decimal point.

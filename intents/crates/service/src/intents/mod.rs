@@ -4,14 +4,17 @@
 //! everything that the chain cannot show is in `progress`, which the caller sends back.
 
 mod conditions;
+mod events;
 mod flow;
 mod guarantees;
+mod landed;
 pub(crate) mod progress;
 mod stop;
 
 use std::collections::BTreeMap;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use serde_json::{json, Value};
 
 use sdp_intents_client::remote;
@@ -23,7 +26,7 @@ use crate::flows::{prepare_step, Prepared};
 use crate::registry::{pick, IndexKey, Registry};
 use crate::Service;
 use conditions::Bound;
-use flow::{Bindings, FlowStep, StepIntent, Steps, Which};
+use flow::{Bindings, Flow, FlowStep, StepIntent, Steps, Which};
 use progress::{Expiry, PlannedStep, Progress, Signer, TextStep, UnsignedText, VERSION};
 
 /// How long a caller waits before it asks again, when nothing tells it sooner.
@@ -43,6 +46,8 @@ pub async fn start(service: &Service, text: &str, tamper: bool) -> Result<Value,
         stopping: false,
         stopped: None,
         signer,
+        searched: BTreeMap::new(),
+        outcome: None,
     };
     let pinned = pins(service, &unpinned).await?;
     let warnings = deprecation_warnings(service, &pinned).await?;
@@ -142,6 +147,7 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
     record_signatures(&mut progress, &recording, signatures);
 
     let outcomes = Outcomes::read(service, &progress).await?;
+    landed::record(service, &mut progress, &outcomes, &recording).await?;
     let current = match position(service, &steps, &progress, &outcomes).await? {
         Some(last) => last.saturating_add(1),
         None => 0,
@@ -157,7 +163,16 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
     let list = |progress: &Progress| StepList::new(progress, &names, current);
 
     let Some(name) = names.get(current) else {
-        return answer(&progress, &list(&progress), done(&steps, &progress));
+        let next = match &steps {
+            Steps::Flow(flow) if !flow.outcomes.is_empty() => {
+                let last = names.last().map(String::as_str).unwrap_or_default();
+
+                events::outcome(service, flow, &mut progress, last).await?
+            }
+            _ => done(&steps, &progress),
+        };
+
+        return answer(&progress, &list(&progress), next);
     };
 
     if let Some(unsigned) = progress.unsigned_text(name) {
@@ -183,8 +198,14 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
 
     if let Some(ready) = steps.condition(current, Which::Ready) {
         let bound = Bound::new(ready, &Bindings { progress: &progress })?;
+        let holds = match &steps {
+            Steps::Flow(flow) if bound.kind == "event" => {
+                events::holds(service, flow, &bound, &mut progress, &format!("{name}.ready")).await?
+            }
+            _ => bound.holds(service).await?,
+        };
 
-        if !bound.holds(service).await? {
+        if !holds {
             return answer(&progress, &list(&progress), wait(name, &bound));
         }
     }
@@ -217,7 +238,7 @@ async fn pack_len(
     let Steps::Flow(flow) = steps else { return Ok(1) };
     let mut len = 0usize;
 
-    for (position, step) in flow.iter().enumerate().skip(current) {
+    for (position, step) in flow.steps.iter().enumerate().skip(current) {
         let joins = position == current || steps.joins_earlier(position);
 
         if !joins || !builds_on_earlier(service, progress, step).await? {
@@ -376,9 +397,18 @@ async fn step_done(
         return Ok(true);
     }
 
-    match steps.condition(position, Which::Done) {
-        Some(done) if !done.contains_key("spent") => Bound::new(done, &Bindings { progress })?.holds(service).await,
-        _ => Ok(false),
+    let bound = match steps.condition(position, Which::Done) {
+        Some(done) if !done.contains_key("spent") => Bound::new(done, &Bindings { progress })?,
+        _ => return Ok(false),
+    };
+
+    match steps {
+        Steps::Flow(flow) if bound.kind == "event" => {
+            let key = format!("{}.done", steps.names().get(position).copied().unwrap_or_default());
+
+            Ok(matches!(events::search(service, flow, &bound, progress, &key).await?, events::Search::Found(_)))
+        }
+        _ => bound.holds(service).await,
     }
 }
 
@@ -502,7 +532,7 @@ fn plan_target<'n>(
         Steps::Single => (progress.request.to_string(), None),
         Steps::Flow(flow) => {
             let packed: Vec<&StepIntent> =
-                flow.iter().skip(position).take(names.len()).map(|step| &step.intent).collect();
+                flow.steps.iter().skip(position).take(names.len()).map(|step| &step.intent).collect();
             let bindings = Bindings { progress };
 
             (bindings.steps_request(&packed)?, Some(bindings.pinned_request()))
@@ -680,6 +710,7 @@ fn answer(progress: &Progress, list: &StepList<'_>, mut next: Value) -> Result<V
     Ok(json!({
         "next": next,
         "steps": list.json(),
+        "landed": landed::json(progress, list.names, list.current),
         "pendingUntil": pending_until.map(|block_height| json!({ "blockHeight": block_height.to_string() })),
         "progress": progress.json()?,
     }))
@@ -706,10 +737,22 @@ async fn steps(service: &Service, progress: &Progress) -> Result<Steps, ServiceE
     match published.pointer("/document/recipe/kind").and_then(Value::as_str) {
         Some("flow") => {
             let listed = published.pointer("/document/recipe/steps").cloned().unwrap_or_default();
-            let flow: Vec<FlowStep> = serde_json::from_value(listed)
+            let steps: Vec<FlowStep> = serde_json::from_value(listed)
                 .map_err(|error| ServiceError::refused("flow", format!("the flow's steps do not read: {error}")))?;
+            let object =
+                |pointer: &str| published.pointer(pointer).and_then(Value::as_object).cloned().unwrap_or_default();
+            let bytes = published
+                .get("bytes")
+                .and_then(Value::as_str)
+                .and_then(|text| base64::engine::general_purpose::STANDARD.decode(text).ok())
+                .ok_or_else(|| ServiceError::refused("flow", "the flow's document is not base64"))?;
 
-            Ok(Steps::Flow(flow))
+            Ok(Steps::Flow(Flow {
+                steps,
+                outcomes: object("/document/recipe/outcomes"),
+                events: object("/document/events"),
+                bytes,
+            }))
         }
         _ => Ok(Steps::Single),
     }
@@ -735,6 +778,7 @@ async fn pins(service: &Service, progress: &Progress) -> Result<Vec<Pin>, Servic
     };
 
     let step_ranges: Vec<(IndexKind, String)> = flow
+        .steps
         .iter()
         .flat_map(|step| [Some(&step.intent), step.recover.as_ref()])
         .flatten()
@@ -904,6 +948,8 @@ mod tests {
             stopping: false,
             stopped: None,
             signer: Some(Signer { bunker: "owner".to_owned() }),
+            searched: BTreeMap::new(),
+            outcome: None,
         };
         let list = StepList::new(&progress, &names, 0);
         let answered = answer(&progress, &list, sign(text_step(json!({ "text": "transfer" }), &names))).unwrap();
@@ -935,6 +981,8 @@ mod tests {
             stopping: false,
             stopped: None,
             signer: None,
+            searched: BTreeMap::new(),
+            outcome: None,
         };
         names.iter().for_each(|name| progress.step(name).planned = Some(planned.clone()));
         let packed = StepList::new(&progress, &names, 0);

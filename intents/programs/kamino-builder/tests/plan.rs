@@ -6,8 +6,8 @@
 mod common;
 
 use anchor_v2_testing::{Message, Signer, VersionedMessage, VersionedTransaction};
-use sdp_intents_planner::{Plan, PlanError};
-use sdp_intents_program_testing::{built, send, Documents, SendError};
+use sdp_intents_planner::{landed_outputs, Landed, LandedIntent, Plan, PlanError};
+use sdp_intents_program_testing::{built, landed, send, Documents, SendError};
 use solana_address::Address;
 use solana_instruction::{AccountMeta, Instruction};
 
@@ -64,6 +64,30 @@ fn report(name: &str, measured: &Measured) {
     );
 }
 
+/// Each landed output of the plan's one intent, by name, from the events of its landed transaction.
+fn landed_values(
+    documents: &Documents,
+    plan: &Plan,
+    metadata: &anchor_v2_testing::litesvm::types::TransactionMetadata,
+) -> Vec<(String, Option<u64>)> {
+    let intent = &plan.intents[0];
+    let landed_intent = LandedIntent {
+        interface: &documents.interface,
+        implementation: &documents.implementation,
+        intent: &intent.intent,
+        outputs: &intent.outputs,
+        span: intent.span.clone(),
+        shared: false,
+    };
+    let transaction = landed(plan, metadata).unwrap();
+    let value = |landed: Landed| match landed {
+        Landed::Value(scalar) => Some(u64::from_le_bytes(scalar.as_slice().try_into().unwrap())),
+        Landed::Absent(_) => None,
+    };
+
+    landed_outputs(&landed_intent, &transaction).unwrap().into_iter().map(|output| (output.name, value(output.value))).collect()
+}
+
 fn refused(code: Refusal) -> Option<PlanError> {
     Some(PlanError::Refused { code: code.code().into(), message: code.message().into() })
 }
@@ -81,11 +105,19 @@ fn deposits_in_two_rounds_and_creates_the_share_account() {
     assert_eq!(measured.plan.intents[0].outputs, SHARE_MINT.to_bytes());
     assert!(measured.plan.transaction.accounts().len() <= MAX_TRANSACTION_ACCOUNTS);
 
-    send(&mut svm, &measured.plan, &[&wallets.fee_payer, &wallets.owner]).unwrap();
+    let metadata = send(&mut svm, &measured.plan, &[&wallets.fee_payer, &wallets.owner]).unwrap();
 
     let owner = wallets.owner.pubkey();
+    let shares = balance(&svm, &owner, &SHARE_MINT).unwrap();
     assert_eq!(balance(&svm, &owner, &USDC).unwrap(), 900 * USDC_UNIT);
-    assert!(balance(&svm, &owner, &SHARE_MINT).unwrap() >= 90 * SHARE_UNIT);
+    assert!(shares >= 90 * SHARE_UNIT);
+
+    // kvault emits `DepositResultEvent` with `emit_cpi`. Its shares are what the share account gained,
+    // and its two token amounts add up to the USDC that left the owner.
+    assert_eq!(
+        landed_values(&documents, &measured.plan, &metadata),
+        [("sharesMinted".to_owned(), Some(shares)), ("assetsDeposited".to_owned(), Some(100 * USDC_UNIT))]
+    );
 }
 
 #[test]
@@ -134,11 +166,19 @@ fn withdraws_across_two_reserves_from_live_liquidity() {
     assert_eq!(programs(&measured.plan), [KVAULT, KVAULT]);
     assert!(measured.plan.transaction.accounts().len() <= MAX_TRANSACTION_ACCOUNTS);
 
-    send(&mut svm, &measured.plan, &[&wallets.fee_payer, &wallets.owner]).unwrap();
+    let metadata = send(&mut svm, &measured.plan, &[&wallets.fee_payer, &wallets.owner]).unwrap();
 
     let owner = wallets.owner.pubkey();
+    let paid = balance(&svm, &owner, &USDC).unwrap() - 1;
     assert_eq!(balance(&svm, &owner, &SHARE_MINT).unwrap(), 0);
-    assert!(balance(&svm, &owner, &USDC).unwrap() >= 12_000_000 * USDC_UNIT);
+    assert!(paid >= 12_000_000 * USDC_UNIT);
+
+    // Each of the two `withdraw` instructions emits a `WithdrawResultEvent`, and the outputs add up
+    // over both: all the shares, and what the owner's USDC account gained.
+    assert_eq!(
+        landed_values(&documents, &measured.plan, &metadata),
+        [("sharesBurned".to_owned(), Some(shares)), ("assetsPaid".to_owned(), Some(paid))]
+    );
 }
 
 #[test]

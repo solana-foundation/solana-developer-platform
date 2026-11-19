@@ -14,6 +14,18 @@ pub const SPEC: &str = "sdp-intents@1.0";
 pub const SPEC_1_1: &str = "sdp-intents@1.1";
 /// Spec 1.2 adds an implementation's names (`DESIGN.md`, 4.5).
 pub const SPEC_1_2: &str = "sdp-intents@1.2";
+/// Spec 1.3 adds landed outputs, event layouts, event conditions, and a flow's outcomes (4.1, 4.19).
+pub const SPEC_1_3: &str = "sdp-intents@1.3";
+
+/// The `spec` of a document whose fields need minor version `minor`.
+pub fn spec_of_minor(minor: u8) -> &'static str {
+    match minor {
+        0 => SPEC,
+        1 => SPEC_1_1,
+        2 => SPEC_1_2,
+        _ => SPEC_1_3,
+    }
+}
 
 pub struct Envelope {
     pub spec: Option<String>,
@@ -62,10 +74,10 @@ pub fn read_kind(object: &mut Object<'_>, kind: &str, sink: &mut Sink) -> Option
     let spec = object.required("spec", sink).and_then(|spec| {
         let text = spec.str(sink)?;
 
-        if ![SPEC, SPEC_1_1, SPEC_1_2].contains(&text) {
+        if ![SPEC, SPEC_1_1, SPEC_1_2, SPEC_1_3].contains(&text) {
             sink.push(
                 Diagnostic::new(Code::InvalidValue, &spec.pointer, format!("expected `{SPEC}`, found `{text}`"))
-                    .help("this compiler reads spec versions 1.0, 1.1, and 1.2"),
+                    .help("this compiler reads spec versions 1.0, 1.1, 1.2, and 1.3"),
             );
         }
 

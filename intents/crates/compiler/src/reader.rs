@@ -120,6 +120,12 @@ impl<'v> Object<'v> {
         self.map.keys().map(String::as_str).find(|key| !IGNORED_KEYS.contains(key) && *key != except)
     }
 
+    /// The first key outside `except`, for objects that name their kind by a key beside other keys,
+    /// such as an outcome's `{ "event": …, "message": …, "outputs": … }`.
+    pub fn only_key_outside(&self, except: &[&str]) -> Option<&'v str> {
+        self.map.keys().map(String::as_str).find(|key| !IGNORED_KEYS.contains(key) && !except.contains(key))
+    }
+
     pub fn finish(self, sink: &mut Sink) {
         self.map.keys().filter(|key| !self.asked.contains(key) && !IGNORED_KEYS.contains(&key.as_str())).for_each(
             |key| {

@@ -64,14 +64,20 @@ pub struct Writer {
     bytes: Vec<u8>,
     fixed_len: usize,
     extension: Vec<u8>,
-    named: bool,
+    /// The lowest spec minor version that holds the fields written so far.
+    spec_minor: u8,
 }
+
+/// The minor version of each part of the extension area.
+const EXTENSION_MINOR: u8 = 1;
+const NAMES_MINOR: u8 = 2;
+const LANDED_MINOR: u8 = 3;
 
 impl Writer {
     pub fn new<Fixed: Pod>() -> Self {
         let fixed_len = core::mem::size_of::<Fixed>();
 
-        Self { bytes: vec![0; fixed_len], fixed_len, extension: Vec::new(), named: false }
+        Self { bytes: vec![0; fixed_len], fixed_len, extension: Vec::new(), spec_minor: 0 }
     }
 
     pub fn table<T: Pod>(&mut self, entries: &[T]) -> TableRefV1 {
@@ -92,27 +98,29 @@ impl Writer {
     /// The fixed part of the extension area, which only fields of a later minor version use.
     pub fn extension<Fixed: Pod>(&mut self, fixed: &Fixed) {
         self.extension = bytes_of(fixed).to_vec();
+        self.spec_minor = self.spec_minor.max(EXTENSION_MINOR);
     }
 
     /// The names' fixed part, after the recipe's in the extension area (spec 1.2).
     pub fn names<Fixed: Pod>(&mut self, fixed: &Fixed) {
         self.extension.extend_from_slice(bytes_of(fixed));
-        self.named = true;
+        self.spec_minor = self.spec_minor.max(NAMES_MINOR);
+    }
+
+    /// The landed part's fixed part, after the names' in an implementation and after the output
+    /// displays in an interface (spec 1.3). The caller writes each earlier part first.
+    pub fn landed<Fixed: Pod>(&mut self, fixed: &Fixed) {
+        self.extension.extend_from_slice(bytes_of(fixed));
+        self.spec_minor = LANDED_MINOR;
     }
 
     /// A document states the lowest minor version that holds its fields, so the bytes of a document
     /// that uses no later field do not change.
     pub fn header(&self, kind: DocumentKind) -> DocumentHeaderV1 {
-        let spec_minor = match (self.named, self.extension.is_empty()) {
-            (true, _) => SPEC_MINOR,
-            (false, true) => 0,
-            (false, false) => 1,
-        };
-
         DocumentHeaderV1 {
             magic: MAGIC,
             spec_major: SPEC_MAJOR,
-            spec_minor,
+            spec_minor: self.spec_minor.min(SPEC_MINOR),
             kind: kind.into(),
             body_len: clamp_u16(self.bytes.len().saturating_sub(DocumentHeaderV1::LEN)),
             extension_len: clamp_u16(self.extension.len()),

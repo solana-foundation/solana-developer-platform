@@ -1,8 +1,8 @@
 //! Compiles an interface: its inputs and outputs, its display, and its post conditions.
 
 use sdp_intents_spec::wire::{
-    DocumentIdV1, DocumentKind, InputV1, InterfaceDocV1, InterfaceExtensionV1, LiteralV1, OutputV1, PostConditionV1,
-    SemverV1, ValueRefV1, INTERFACE_READ, INTERFACE_SETTLES_LATER,
+    DocumentIdV1, DocumentKind, InputV1, InterfaceDocV1, InterfaceExtensionV1, InterfaceLandedV1, LandedOutputV1,
+    LiteralV1, OutputV1, PostConditionV1, SemverV1, ValueRefV1, INTERFACE_READ, INTERFACE_SETTLES_LATER,
 };
 use sdp_intents_spec::{BaseType, Interface, ValueType};
 use serde_json::Value;
@@ -10,7 +10,7 @@ use serde_json::Value;
 use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic, Report};
 use crate::encoding::Shape;
-use crate::envelope::{parse_json, read_envelope, root, Envelope, SPEC, SPEC_1_1};
+use crate::envelope::{parse_json, read_envelope, root, Envelope, SPEC, SPEC_1_1, SPEC_1_3};
 use crate::id::Id;
 use crate::limits;
 use crate::post_condition::{read_post_condition, Output};
@@ -83,10 +83,12 @@ impl Build {
         let envelope = read_envelope(&mut object, "interface", catalog, &mut self.sink);
 
         let drafts = self.inputs(&mut object);
-        let output_drafts = self.outputs(&mut object);
+        let output_drafts = self.outputs(&mut object, "outputs");
+        let landed_drafts = self.outputs(&mut object, "landedOutputs");
         let outputs: Vec<Field> = output_drafts.iter().map(|draft| draft.field.clone()).collect();
+        let landed: Vec<Field> = landed_drafts.iter().map(|draft| draft.field.clone()).collect();
         let read = object.field("read").and_then(|read| read.bool(&mut self.sink)).unwrap_or(false);
-        let schema = Schema { inputs: drafts.iter().map(|draft| draft.field.clone()).collect(), outputs, read };
+        let schema = Schema { inputs: drafts.iter().map(|draft| draft.field.clone()).collect(), outputs, landed, read };
         let failed: Vec<String> =
             drafts.iter().filter(|draft| draft.failed).map(|draft| draft.field.name.clone()).collect();
         let names = Names {
@@ -98,17 +100,8 @@ impl Build {
             .required("display", &mut self.sink)
             .and_then(|display| compile_template(&display, &names, &mut self.sink));
         let inputs: Vec<InputV1> = drafts.iter().map(|draft| self.encode_input(draft, &names)).collect();
-        let output_mints: Vec<ValueRefV1> = output_drafts
-            .iter()
-            .map(|draft| {
-                let Some(display) = &draft.display else { return ValueRefV1::default() };
-                let value_type = draft.field.shape.value_type;
-                let resolved =
-                    resolve_amount_mint(value_type, &display.name_pointer, &display.mint, &names, &mut self.sink);
-
-                resolved.unwrap_or_default()
-            })
-            .collect();
+        let output_mints = self.amount_mints(&output_drafts, &names);
+        let landed_mints = self.amount_mints(&landed_drafts, &names);
         let post_conditions = self.post_conditions(&mut object, &names);
         let flags = self.settlement(&mut object) | if read { INTERFACE_READ } else { 0 };
 
@@ -118,13 +111,16 @@ impl Build {
             self.check_read(&pointer, &drafts, &schema, flags, post_conditions.len());
         }
 
+        self.check_landed(&pointer, &schema);
         object.finish(&mut self.sink);
         limits::check(&mut self.sink, &pointer, "inputs", inputs.len(), limits::INPUTS);
         limits::check(&mut self.sink, &pointer, "outputs", schema.outputs.len(), limits::OUTPUTS);
         limits::check(&mut self.sink, &pointer, "post conditions", post_conditions.len(), limits::POST_CONDITIONS);
 
+        limits::check(&mut self.sink, &pointer, "landed outputs", schema.landed.len(), limits::OUTPUTS);
+
         let displays_outputs = output_mints.iter().any(|mint| *mint != ValueRefV1::default());
-        check_spec(envelope.as_ref(), displays_outputs, &pointer, &mut self.sink);
+        check_spec(envelope.as_ref(), displays_outputs, !schema.landed.is_empty(), &pointer, &mut self.sink);
 
         let envelope = envelope?;
         let display = display?;
@@ -138,6 +134,8 @@ impl Build {
             inputs: &inputs,
             outputs: &schema.outputs,
             output_mints: &output_mints,
+            landed: &schema.landed,
+            landed_mints: &landed_mints,
             post_conditions: &post_conditions,
             flags,
         };
@@ -161,13 +159,51 @@ impl Build {
         drafts
     }
 
-    fn outputs<'v>(&mut self, object: &mut Object<'v>) -> Vec<OutputDraft<'v>> {
-        let nodes = object.field("outputs").and_then(|outputs| outputs.array(&mut self.sink)).unwrap_or_default();
+    /// `outputs` or `landedOutputs`, which share one form.
+    fn outputs<'v>(&mut self, object: &mut Object<'v>, key: &str) -> Vec<OutputDraft<'v>> {
+        let nodes = object.field(key).and_then(|outputs| outputs.array(&mut self.sink)).unwrap_or_default();
         let outputs: Vec<OutputDraft<'v>> =
             nodes.iter().filter_map(|output| read_output(output, &mut self.sink)).collect();
 
         check_unique(outputs.iter().map(|output| output.field.name.as_str()).zip(nodes.iter()), &mut self.sink);
         outputs
+    }
+
+    /// The mint of each draft's `amount` display, or the default for none.
+    fn amount_mints(&mut self, drafts: &[OutputDraft<'_>], names: &Names<'_>) -> Vec<ValueRefV1> {
+        drafts
+            .iter()
+            .map(|draft| {
+                let Some(display) = &draft.display else { return ValueRefV1::default() };
+                let value_type = draft.field.shape.value_type;
+                let resolved =
+                    resolve_amount_mint(value_type, &display.name_pointer, &display.mint, names, &mut self.sink);
+
+                resolved.unwrap_or_default()
+            })
+            .collect()
+    }
+
+    /// A landed output is a scalar of fixed size that a read never reports, and its name differs from
+    /// every output's, so a reference names one value.
+    fn check_landed(&mut self, pointer: &str, schema: &Schema) {
+        let shared = schema.landed.iter().find(|landed| schema.outputs.iter().any(|output| output.name == landed.name));
+        let unfixed = schema.landed.iter().find(|landed| landed.shape.value_type.fixed_len().is_none());
+        let findings = [
+            (schema.read && !schema.landed.is_empty(), "a read interface lands nothing".to_owned()),
+            (shared.is_some(), format!("`{}` is an output and a landed output", shared.map_or("", |field| &field.name))),
+            (
+                unfixed.is_some(),
+                format!(
+                    "the landed output `{}` has no fixed size. A landed output is an integer, a bool, an address, or a mint",
+                    unfixed.map_or("", |field| &field.name)
+                ),
+            ),
+        ];
+
+        findings.into_iter().filter(|(fails, _)| *fails).for_each(|(_, message)| {
+            self.sink.push(Diagnostic::new(Code::InvalidValue, &format!("{pointer}/landedOutputs"), message));
+        });
     }
 
     fn post_conditions(&mut self, object: &mut Object<'_>, names: &Names<'_>) -> Vec<PostConditionV1> {
@@ -250,8 +286,21 @@ impl Build {
             .collect();
         limits::check(&mut self.sink, "", "bytes in the pool", self.pool.len(), limits::POOL_BYTES);
 
+        let landed: Vec<LandedOutputV1> = document
+            .landed
+            .iter()
+            .zip(document.landed_mints)
+            .map(|(output, mint)| LandedOutputV1 {
+                name: self.pool.add(output.name.as_bytes()),
+                value_type: output.shape.value_type.into(),
+                amount_mint: *mint,
+            })
+            .collect();
+        limits::check(&mut self.sink, "", "bytes in the pool", self.pool.len(), limits::POOL_BYTES);
+
         let mut writer = Writer::new::<InterfaceDocV1>();
-        let displays_outputs = document.output_mints.iter().any(|mint| *mint != ValueRefV1::default());
+        let displays_outputs =
+            !landed.is_empty() || document.output_mints.iter().any(|mint| *mint != ValueRefV1::default());
         let fixed = InterfaceDocV1 {
             id: envelope.document_id,
             name,
@@ -269,6 +318,11 @@ impl Build {
         if displays_outputs {
             let extension = InterfaceExtensionV1 { output_amount_mints: writer.table(document.output_mints) };
             writer.extension(&extension);
+        }
+
+        if !landed.is_empty() {
+            let extension = InterfaceLandedV1 { landed_outputs: writer.table(&landed) };
+            writer.landed(&extension);
         }
 
         let header = writer.header(DocumentKind::Interface);
@@ -295,6 +349,8 @@ struct Document<'d> {
     outputs: &'d [Field],
     /// The mint of each output's `amount` display, or the default for none.
     output_mints: &'d [ValueRefV1],
+    landed: &'d [Field],
+    landed_mints: &'d [ValueRefV1],
     post_conditions: &'d [PostConditionV1],
     flags: u8,
 }
@@ -401,11 +457,15 @@ fn resolve_amount_mint(
     Some(resolved.value)
 }
 
-/// An interface with an output display states spec 1.1, which adds the extension, and every other
-/// interface states 1.0.
-fn check_spec(envelope: Option<&Envelope>, displays_outputs: bool, pointer: &str, sink: &mut Sink) {
+/// An interface with landed outputs states spec 1.3, which adds them. One with an output display
+/// states spec 1.1, which adds the extension, and every other interface states 1.0.
+fn check_spec(envelope: Option<&Envelope>, displays_outputs: bool, lands: bool, pointer: &str, sink: &mut Sink) {
     let Some(spec) = envelope.and_then(|envelope| envelope.spec.as_deref()) else { return };
-    let wanted = if displays_outputs { SPEC_1_1 } else { SPEC };
+    let wanted = match (lands, displays_outputs) {
+        (true, _) => SPEC_1_3,
+        (false, true) => SPEC_1_1,
+        (false, false) => SPEC,
+    };
 
     if spec != wanted {
         sink.push(Diagnostic::new(

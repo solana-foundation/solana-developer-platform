@@ -9,6 +9,7 @@ mod flow;
 /// stack limit.
 #[cfg(not(target_os = "solana"))]
 mod guarantees;
+mod landed;
 mod names;
 mod payload;
 mod read;
@@ -27,6 +28,10 @@ pub use flow::{
 };
 #[cfg(not(target_os = "solana"))]
 pub use guarantees::{check_flow_guarantees, FlowDocuments, GuaranteeError, StepDocuments};
+pub use landed::{
+    EventCondition, EventFieldV1, EventFilterV1, EventType, EventTypeKind, EventTypeV1, EventV1, LandedDocV1,
+    LandedKind, LandedSource, LandedV1, OutcomeOutputV1, OutcomeV1, PATH_SEPARATOR,
+};
 pub use names::{NameV1, NamesDocV1};
 pub use read::{ReadDocV1, ReadOutputV1};
 pub use segment::Segment;

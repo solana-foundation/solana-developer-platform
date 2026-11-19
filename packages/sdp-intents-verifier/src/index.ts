@@ -66,7 +66,25 @@ interface Exports {
   memory: WebAssembly.Memory;
   input(len: number): number;
   verify(): number;
+  landed(): number;
   output(): number;
+}
+
+/// One intent of a landed plan: its interface and implementation documents at the versions that the
+/// intent names, the intent, the plan's outputs, all in base64, and the positions of its
+/// instructions.
+export interface LandedIntentInput {
+  interface: string;
+  implementation: string;
+  intent: string;
+  outputs: string;
+  span: { start: number; end: number };
+}
+
+/// Each landed output in base units, and the reason for each output with none (`DESIGN.md`, 4.1).
+export interface LandedIntentOutputs {
+  outputs: Record<string, string | boolean>;
+  absent: Record<string, string>;
 }
 
 type Answer = VerifyStep | { error: { code: string; message: string } };
@@ -114,6 +132,28 @@ export class Verifier {
     return answer;
   }
 
+  /// What a landed transaction reports for each intent: `transaction` is RPC's `getTransaction`
+  /// answer with the transaction in base64. A landed output is an accounting value from the
+  /// transaction's events and token balances, which nothing onchain checks.
+  landed(transaction: unknown, intents: readonly LandedIntentInput[]): LandedIntentOutputs[] {
+    const input = new TextEncoder().encode(JSON.stringify({ transaction, intents }));
+    const exports = this.#exports;
+    const inputAt = exports.input(input.length) >>> 0;
+    new Uint8Array(exports.memory.buffer, inputAt, input.length).set(input);
+
+    const length = exports.landed() >>> 0;
+    const output = new Uint8Array(exports.memory.buffer, exports.output() >>> 0, length);
+    const answer = JSON.parse(new TextDecoder().decode(output)) as
+      | { intents: LandedIntentOutputs[] }
+      | { error: { code: string; message: string } };
+
+    if ("error" in answer) {
+      throw new VerifyError(answer.error.code, answer.error.message);
+    }
+
+    return answer.intents;
+  }
+
   /// Runs each step, and answers its fetches with `getMultipleAccounts` on `rpc`.
   async verifyMessage(
     message: Uint8Array,
@@ -151,12 +191,13 @@ async function fetchModule(url: URL | string): Promise<ArrayBuffer> {
 }
 
 function exportsOf(instance: WebAssembly.Instance): Exports {
-  const { memory, input, verify, output } = instance.exports;
+  const { memory, input, verify, landed, output } = instance.exports;
 
   if (
     !(memory instanceof WebAssembly.Memory) ||
     typeof input !== "function" ||
     typeof verify !== "function" ||
+    typeof landed !== "function" ||
     typeof output !== "function"
   ) {
     throw new VerifyError("noModule", "the module is not the SDP verifier");
@@ -166,6 +207,7 @@ function exportsOf(instance: WebAssembly.Instance): Exports {
     memory,
     input: (len) => Number(input(len)),
     verify: () => Number(verify()),
+    landed: () => Number(landed()),
     output: () => Number(output()),
   };
 }

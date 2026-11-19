@@ -6,7 +6,7 @@ use sdp_intents_spec::ValueSource;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::limits;
 use crate::reader::{Node, Sink};
-use crate::reference::{parse_template, TemplatePart};
+use crate::reference::{parse_template, Scope, TemplatePart};
 use crate::scope::Names;
 
 pub fn compile_template(node: &Node<'_>, names: &Names<'_>, sink: &mut Sink) -> Option<Vec<u8>> {
@@ -25,6 +25,12 @@ pub fn compile_template(node: &Node<'_>, names: &Names<'_>, sink: &mut Sink) -> 
         .iter()
         .map(|part| match part {
             TemplatePart::Text(text) => Some(text.replace('{', "{{").replace('}', "}}")),
+            TemplatePart::Reference(reference) if reference.scope == Scope::Event && names.event.is_some() => {
+                names.event_placeholder(reference.name, &node.pointer, sink)
+            }
+            TemplatePart::Reference(reference) if reference.scope == Scope::Landed && !names.landed.is_empty() => {
+                names.landed_placeholder(reference.name, &node.pointer, sink)
+            }
             TemplatePart::Reference(reference) => {
                 let resolved = names.resolve(*reference, &node.pointer, sink)?;
                 let letter = match ValueSource::try_from(resolved.value.source).ok()? {
@@ -61,7 +67,8 @@ mod tests {
             name: name.to_owned(),
             shape: Shape { value_type: ValueType { base: BaseType::Address, array: false }, optional: false },
         };
-        let schema = Schema { inputs: vec![field("from"), field("to")], outputs: Vec::new(), read: false };
+        let schema =
+            Schema { inputs: vec![field("from"), field("to")], outputs: Vec::new(), landed: Vec::new(), read: false };
         let names = Names::new(&schema, &[], Allowed { payers: false, accounts: false, builder: false });
         let mut sink = Sink::default();
 

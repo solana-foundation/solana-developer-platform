@@ -1,4 +1,4 @@
-use sdp_intents_spec::wire::{InputV1, OutputV1};
+use sdp_intents_spec::wire::{InputV1, LandedOutputV1, OutputV1};
 use sdp_intents_spec::{Interface, ValueRef, ValueSource};
 use serde_json::Value;
 
@@ -6,7 +6,7 @@ use super::json::{flag, object, sparse_object, value_type};
 use super::names::Names;
 use super::post_condition::post_condition;
 use super::{document_name, DecompileError, Organizations};
-use crate::envelope::{SPEC, SPEC_1_1};
+use crate::envelope::{SPEC, SPEC_1_1, SPEC_1_3};
 use crate::id::format_version;
 
 pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Result<Value, DecompileError> {
@@ -31,6 +31,12 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
         .zip(0u8..)
         .map(|((output, name), index)| output_entry(output, name, interface.output_amount_mint(index)?, &names))
         .collect::<Result<_, _>>()?;
+    let landed: Vec<Value> = interface
+        .landed_outputs()?
+        .iter()
+        .zip(&names.landed)
+        .map(|(output, name)| landed_entry(output, name, &names))
+        .collect::<Result<_, _>>()?;
     let displays_outputs = (0u8..)
         .take(outputs.len())
         .map(|index| interface.output_amount_mint(index).map(|mint| mint.source != ValueSource::None))
@@ -43,8 +49,14 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
         .map(|condition| post_condition(condition, interface.text(condition.message)?, &names))
         .collect::<Result<_, _>>()?;
 
+    let spec = match (landed.is_empty(), displays_outputs) {
+        (false, _) => SPEC_1_3,
+        (true, true) => SPEC_1_1,
+        (true, false) => SPEC,
+    };
+
     Ok(sparse_object([
-        ("spec", Some(Value::from(if displays_outputs { SPEC_1_1 } else { SPEC }))),
+        ("spec", Some(Value::from(spec))),
         ("kind", Some(Value::from("interface"))),
         ("id", Some(Value::from(document_name(interface.id(), interface.name()?, organizations)?))),
         ("version", Some(Value::from(format_version(interface.id().version)))),
@@ -52,6 +64,7 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
         ("settlement", interface.settles_later().then(|| Value::from("async"))),
         ("inputs", Some(Value::Array(inputs))),
         ("outputs", Some(Value::Array(outputs))),
+        ("landedOutputs", super::json::non_empty(landed)),
         ("display", Some(Value::from(names.template(interface.display()?)?))),
         ("postConditions", Some(Value::Array(post_conditions))),
     ]))
@@ -74,6 +87,14 @@ fn output_entry(output: &OutputV1, name: &str, mint: ValueRef, names: &Names<'_>
         ("name", Some(Value::from(name))),
         ("type", Some(value_type(output.value_type()?))),
         ("display", amount_display(mint, names)?),
+    ]))
+}
+
+fn landed_entry(output: &LandedOutputV1, name: &str, names: &Names<'_>) -> Result<Value, DecompileError> {
+    Ok(sparse_object([
+        ("name", Some(Value::from(name))),
+        ("type", Some(value_type(output.value_type()?))),
+        ("display", amount_display(output.amount_mint()?, names)?),
     ]))
 }
 

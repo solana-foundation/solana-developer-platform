@@ -4212,6 +4212,7 @@ dependencies = [
 name = "sdp-intents-planner"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "bs58",
  "bytemuck",
  "sdp-intents-compiler",
@@ -4384,6 +4385,7 @@ dependencies = [
 name = "sdp-intents-verifier-wasm"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "bs58",
  "sdp-intents-message",
  "sdp-intents-planner",

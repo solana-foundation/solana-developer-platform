@@ -41,6 +41,24 @@ pub struct InterfaceExtensionV1 {
     pub output_amount_mints: TableRefV1,
 }
 
+/// Spec 1.3 adds it after `InterfaceExtensionV1`, which then names a display for every output.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct InterfaceLandedV1 {
+    pub landed_outputs: TableRefV1,
+}
+
+/// A value that the intent reports after its transaction lands, such as the shares that a deposit
+/// minted. It is an accounting value: no check bounds it, so no postcondition or plan message names it.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct LandedOutputV1 {
+    pub name: PoolRefV1,
+    pub value_type: u8,
+    /// The mint for an `amount` display, or source `None`.
+    pub amount_mint: ValueRefV1,
+}
+
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
 pub struct InputV1 {
@@ -88,6 +106,16 @@ impl OutputV1 {
     }
 }
 
+impl LandedOutputV1 {
+    pub fn value_type(&self) -> Result<ValueType, SpecError> {
+        ValueType::try_from(self.value_type)
+    }
+
+    pub fn amount_mint(&self) -> Result<ValueRef, SpecError> {
+        ValueRef::try_from(self.amount_mint)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,5 +126,7 @@ mod tests {
         assert_eq!(size_of::<InputV1>(), 8);
         assert_eq!(size_of::<OutputV1>(), 5);
         assert_eq!(size_of::<InterfaceExtensionV1>(), 3);
+        assert_eq!(size_of::<InterfaceLandedV1>(), 3);
+        assert_eq!(size_of::<LandedOutputV1>(), 7);
     }
 }

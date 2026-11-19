@@ -35,39 +35,48 @@ pub struct StepIntent {
 /// The steps of a request: a flow's, or the request itself as one step.
 pub enum Steps {
     Single,
-    Flow(Vec<FlowStep>),
+    Flow(Flow),
+}
+
+/// A flow implementation: its steps, its outcomes and the event layouts that they read, as the
+/// decompiled document names them, and the document itself, which decodes the events.
+pub struct Flow {
+    pub steps: Vec<FlowStep>,
+    pub outcomes: Map<String, Value>,
+    pub events: Map<String, Value>,
+    pub bytes: Vec<u8>,
 }
 
 impl Steps {
     pub fn names(&self) -> Vec<&str> {
         match self {
             Self::Single => vec![ONLY_STEP],
-            Self::Flow(steps) => steps.iter().map(|step| step.name.as_str()).collect(),
+            Self::Flow(flow) => flow.steps.iter().map(|step| step.name.as_str()).collect(),
         }
     }
 
     /// The step at `position` can share a transaction with the steps before it: it waits for no
     /// condition, and no input names an earlier step, so its bytes do not depend on their results.
     pub fn joins_earlier(&self, position: usize) -> bool {
-        let Self::Flow(steps) = self else { return false };
+        let Self::Flow(flow) = self else { return false };
 
-        steps.get(position).is_some_and(|step| {
+        flow.steps.get(position).is_some_and(|step| {
             step.ready.is_none() && !Value::Object(step.intent.inputs.clone()).to_string().contains("{steps.")
         })
     }
 
     /// The recovery that the step at `position` names.
     pub fn recovery(&self, position: usize) -> Option<&StepIntent> {
-        let Self::Flow(steps) = self else { return None };
+        let Self::Flow(flow) = self else { return None };
 
-        steps.get(position)?.recover.as_ref()
+        flow.steps.get(position)?.recover.as_ref()
     }
 
     pub fn condition(&self, position: usize, which: Which) -> Option<&Map<String, Value>> {
-        let Self::Flow(steps) = self else {
+        let Self::Flow(flow) = self else {
             return None;
         };
-        let step = steps.get(position)?;
+        let step = flow.steps.get(position)?;
 
         match which {
             Which::Ready => step.ready.as_ref(),

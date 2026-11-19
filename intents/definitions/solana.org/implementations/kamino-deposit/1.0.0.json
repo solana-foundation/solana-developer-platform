@@ -1,5 +1,5 @@
 {
-  "spec": "sdp-intents@1.0",
+  "spec": "sdp-intents@1.3",
   "kind": "implementation",
   "id": "solana.org/kamino-deposit",
   "version": "1.0.0",
@@ -10,6 +10,12 @@
     { "account": "{inputs.vault}", "owner": "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd", "discriminator": "e4c452a562d2eb98" }
   ],
   "message": "deposit {inputs.amount} of {inputs.asset} from {inputs.owner} into Kamino vault {inputs.vault} for at least {inputs.minShares} of {outputs.shareMint}",
+  "events": {
+    "DepositResultEvent": {
+      "program": "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd",
+      "fields": [["sharesToMint", "u64"], ["tokenToDeposit", "u64"], ["crankFundsToDeposit", "u64"]]
+    }
+  },
   "recipe": {
     "kind": "program",
     "program": "LNuhpDaM2bKkoaGPMDJ4aALq8CGKNz2Xq336bo6Tafy",
@@ -28,6 +34,10 @@
       { "value": "{inputs.minShares}", "encoding": "u64le" },
       { "value": "{builder.bumps}", "encoding": "borsh" }
     ]
+  },
+  "landed": {
+    "sharesMinted": { "event": "DepositResultEvent", "field": "sharesToMint" },
+    "assetsDeposited": { "event": "DepositResultEvent", "field": ["tokenToDeposit", "crankFundsToDeposit"] }
   },
   "postConditions": [
     { "invokesOnly": [

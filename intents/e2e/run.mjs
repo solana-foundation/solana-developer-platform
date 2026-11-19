@@ -10,6 +10,7 @@
 // nothing here touches a real key or a real cluster.
 
 import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 
 import { Verifier } from "../../packages/sdp-intents-verifier/src/index.ts";
@@ -17,6 +18,7 @@ import { Verifier } from "../../packages/sdp-intents-verifier/src/index.ts";
 import {
   JUPITER_SHARES,
   JUPITER_USDT_VAULT,
+  KAMINO_USDC_SHARES,
   KAMINO_USDC_VAULT,
   ORGANIZATION,
   REGISTRY,
@@ -25,6 +27,7 @@ import {
   USDC,
   USDT,
   base58,
+  fromBase58,
   cli,
   cliOutcome,
   keypair as keypairIn,
@@ -144,6 +147,50 @@ async function runFlow(first, resumed) {
   }
 
   return { answer, kinds };
+}
+
+const HASTRA_MINT_PROGRAM = "9WUyNREiPDMgwMh5Gt81Fd3JpiCKxpjZ5Dpq9Bo1RhMV";
+
+/// Hastra's administrator settles the owner's request with `complete_redeem`. On the fork, `admin`
+/// becomes a rewards administrator and the redeem vault holds the USDC.
+async function completeRedeem(waiting, admin, amount) {
+  const outputs = Buffer.from(waiting.progress.steps.request.planned.step.intents[0].outputs, "base64");
+  const [, redeemVaultAuthority, request] = [0, 32, 64].map((at) => base58(outputs.subarray(at, at + 32)));
+  const [config] = await rpc("getProgramAccounts", [HASTRA_MINT_PROGRAM, { encoding: "base64", filters: [{ dataSize: 498 }] }]);
+  const data = Buffer.from(config.account.data[0], "base64");
+  const freeze = 72 + 4 + 32 * data.readUInt32LE(72);
+  const rewards = data.readUInt32LE(freeze);
+  const at = freeze + 4 + 32 * rewards;
+  const patched = Buffer.concat([data.subarray(0, at), Buffer.from(fromBase58(admin.address)), data.subarray(at)]).subarray(0, data.length);
+  patched.writeUInt32LE(rewards + 1, freeze);
+  await rpc("surfnet_setAccount", [config.pubkey, { lamports: config.account.lamports, owner: HASTRA_MINT_PROGRAM, data: patched.toString("hex") }]);
+
+  const redeemVault = base58(patched.subarray(at + 32 + 32, at + 32 + 64));
+  const vaultAccount = await rpc("getAccountInfo", [redeemVault, { encoding: "base64" }]);
+  const vaultData = Buffer.from(vaultAccount.value.data[0], "base64");
+  vaultData.writeBigUInt64LE(1_000_000_000_000n, 64);
+  await rpc("surfnet_setAccount", [redeemVault, { lamports: vaultAccount.value.lamports, owner: TOKEN_PROGRAM, data: vaultData.toString("hex") }]);
+
+  const user = waiting.progress.request.intents[0].inputs.owner;
+  const tokenAccount = async (mint) => (await rpc("getTokenAccountsByOwner", [user, { mint }, { encoding: "base64" }])).value[0].pubkey;
+  const writable = [user, request, await tokenAccount(WYLDS), await tokenAccount(USDC), redeemVault, WYLDS];
+  const readonly = [redeemVaultAuthority, config.pubkey, TOKEN_PROGRAM, HASTRA_MINT_PROGRAM];
+  const keys = [admin.address, ...writable, ...readonly];
+  const accounts = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+  const discriminator = createHash("sha256").update("global:complete_redeem").digest().subarray(0, 8);
+  const expected = Buffer.alloc(8);
+  expected.writeBigUInt64LE(amount);
+  const instructionData = Buffer.concat([discriminator, expected]);
+  const { value } = await rpc("getLatestBlockhash", [{ commitment: "confirmed" }]);
+  const message = Buffer.concat([
+    Buffer.from([1, 0, readonly.length, keys.length]),
+    ...keys.map((key) => Buffer.from(fromBase58(key))),
+    Buffer.from(fromBase58(value.blockhash)),
+    Buffer.from([1, keys.indexOf(HASTRA_MINT_PROGRAM), accounts.length, ...accounts, instructionData.length]),
+    instructionData,
+  ]);
+  const sent = await wallet("/send", JSON.stringify({ message: message.toString("base64"), unverified: [0] }));
+  expect(sent.signature !== undefined, "Hastra's administrator completes the request");
 }
 
 /// Whether the wallet refuses to send the first step of `answer`, with a message that holds `reason`.
@@ -282,12 +329,63 @@ async function run(name, request, signers) {
   if (signers === undefined) {
     const sent = await wallet("/send", JSON.stringify({ message: compiled, presigned }));
     expect(sent.signature !== undefined, `${name}: the service signed it, and it landed`);
-  } else {
-    const sent = cli("send", planPath, "--rpc", RPC, ...signers.flatMap((signer) => ["--keypair", signer.path]));
-    expect(sent.includes("sent "), `${name}: the CLI signed it, and it landed`);
+
+    return { ...plan, signature: sent.signature };
   }
 
-  return plan;
+  const sent = cli("send", planPath, "--rpc", RPC, ...signers.flatMap((signer) => ["--keypair", signer.path]));
+  expect(sent.includes("sent "), `${name}: the CLI signed it, and it landed`);
+
+  return { ...plan, signature: /sent (\S+)/.exec(sent)?.[1] };
+}
+
+/// What the service reads from a landed plan: each intent's landed outputs, once the RPC holds the
+/// transaction.
+async function landedOf(plan) {
+  for (let attempt = 0; attempt < 10; attempt += 1) {
+    const landed = await service("/v1/landed", JSON.stringify({ signature: plan.signature, plan }));
+    if (landed.status === "landed") return landed;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+  }
+
+  throw new Error(`the RPC never held ${plan.signature}`);
+}
+
+/// Starts `request` right after a cancellation closed the owner's request account. The service's
+/// account cache can hold the closed account for a moment, and its simulation then fails with
+/// "already in use", so the start is tried again for a few seconds.
+async function startAfterCancel(request) {
+  for (let attempt = 1; ; attempt += 1) {
+    try {
+      return await service("/v1/intents", JSON.stringify(request));
+    } catch (error) {
+      if (attempt === 10 || !error.message.includes("the simulation failed")) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+}
+
+/// Signs each step of a flow until the flow waits for an outcome, or is done.
+async function runUntilOutcome(first) {
+  let answer = first;
+
+  for (let turn = 0; turn < 20 && answer.next.kind !== "done" && answer.next.until?.outcomes === undefined; turn += 1) {
+    if (answer.next.kind === "sign") {
+      const signatures = [];
+
+      for (const step of answer.next.steps) {
+        const sent = await wallet("/send", JSON.stringify({ message: step.transaction.messageBytes, intents: intentsOf(step) }));
+        signatures.push(sent.signature);
+      }
+
+      answer = await service("/v1/intents/continue", JSON.stringify({ progress: answer.progress, signatures }));
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      answer = await service("/v1/intents/continue", JSON.stringify({ progress: answer.progress }));
+    }
+  }
+
+  return answer;
 }
 
 const plan = (payer, intents) => ({ spec: "sdp-intents@1.0", kind: "plan", payers: { fee: payer.address }, intents });
@@ -441,7 +539,7 @@ try {
   expect((await tokenAmount(receiver.address, USDC)) - receivedBefore === 2_000_000n, "the receiver holds 1 USDC more for each version");
 
   console.log("a Jupiter Lend deposit");
-  await run(
+  const jupiterDeposit = await run(
     "jupiter-deposit",
     plan(payer, [
       {
@@ -453,10 +551,16 @@ try {
     [payer, sender],
   );
   expect((await tokenAmount(sender.address, JUPITER_SHARES)) >= 90_000_000n, "the sender holds at least 90 jlUSDT");
+  const jupiterLanded = await landedOf(jupiterDeposit);
+  expect(
+    jupiterLanded.intents[0].absent.sharesMinted === "unbound" && jupiterLanded.intents[0].outputs.sharesMinted === undefined,
+    "an implementation that binds no landed output leaves it absent, not zero",
+  );
 
-  console.log("a Kamino vault deposit");
+  console.log("a Kamino vault deposit, and what it reports after it lands");
   const usdcBefore = await tokenAmount(sender.address, USDC);
-  await run(
+  const sharesBefore = await tokenAmount(sender.address, KAMINO_USDC_SHARES);
+  const kaminoDeposit = await run(
     "kamino-deposit",
     plan(payer, [
       {
@@ -468,6 +572,35 @@ try {
     [payer, sender],
   );
   expect(usdcBefore - (await tokenAmount(sender.address, USDC)) === 100_000_000n, "the sender deposited 100 USDC");
+  const sharesGained = (await tokenAmount(sender.address, KAMINO_USDC_SHARES)) - sharesBefore;
+  const kaminoLanded = await landedOf(kaminoDeposit);
+  const reported = kaminoLanded.intents[0].outputs;
+  expect(
+    reported.sharesMinted?.amount === sharesGained.toString() && reported.sharesMinted.mint === KAMINO_USDC_SHARES,
+    `DepositResultEvent reports the ${reported.sharesMinted?.uiAmountString} shares that the share account gained`,
+  );
+  expect(reported.assetsDeposited?.uiAmountString === "100", "and the 100 USDC that left the owner");
+  console.log(`    the landed read's RPC calls: ${JSON.stringify(kaminoLanded.rpcCalls)}`);
+  const kaminoTransaction = await rpc("getTransaction", [
+    kaminoDeposit.signature,
+    { encoding: "base64", maxSupportedTransactionVersion: 1, commitment: "confirmed" },
+  ]);
+  const versionBytes = async (path) => (await service(`/v1/${path}/versions/1.0.0`)).bytes;
+  const { intent, outputs, span } = kaminoDeposit.intents[0];
+  const [typescriptLanded] = verifier.landed(kaminoTransaction, [
+    {
+      interface: await versionBytes("interfaces/solana.org/vault.deposit"),
+      implementation: await versionBytes("implementations/solana.org/kamino-deposit"),
+      intent,
+      outputs,
+      span,
+    },
+  ]);
+  expect(
+    typescriptLanded.outputs.sharesMinted === reported.sharesMinted.amount &&
+      typescriptLanded.outputs.assetsDeposited === reported.assetsDeposited.amount,
+    "the TypeScript verifier reads the same landed outputs from the transaction",
+  );
 
   console.log("an Ondo USDY deposit and withdrawal by a Jupiter route, from a remote recipe");
   const usdyBefore = await tokenAmount(sender.address, USDY);
@@ -557,6 +690,61 @@ try {
   );
   const cancelled = await rpc("getTokenAccountsByOwner", [sender.address, { mint: WYLDS }, { encoding: "jsonParsed" }]);
   expect(cancelled.value[0].account.data.parsed.info.delegate === undefined, "the cancellation revokes the delegate");
+
+  console.log("a Hastra redemption flow that Hastra fulfils, and one that the owner cancels");
+  const redeem = asRentPayer(
+    plan(payer, [
+      {
+        interface: "solana.org/vault.redeem@^1",
+        implementation: "solana.org/hastra-wylds-redeem@^1",
+        inputs: { owner: sender.address, vault: WYLDS, asset: USDC, amount: "20000000" },
+      },
+    ]),
+  );
+  const fulfilling = await runUntilOutcome(await startAfterCancel(redeem));
+  expect(
+    fulfilling.next.kind === "wait" && Object.keys(fulfilling.next.until.outcomes).join(" ") === "fulfilled cancelled",
+    `after the request lands, the flow waits for an outcome: ${fulfilling.next.message}`,
+  );
+  expect(fulfilling.landed.request?.status === "landed", "the answer reports the request's landed transaction");
+  const usdcBeforeRedeem = await tokenAmount(sender.address, USDC);
+  await completeRedeem(fulfilling, payer, 20_000_000n);
+  const fulfilled = await runFlow(fulfilling);
+  expect(
+    fulfilled.answer.next.kind === "done" && fulfilled.answer.next.outcome === "fulfilled",
+    `RedeemCompleted ends the flow as fulfilled: ${fulfilled.answer.next.message}`,
+  );
+  expect(
+    fulfilled.answer.next.outputs.assetsPaid?.amount === "20000000" &&
+      (await tokenAmount(sender.address, USDC)) - usdcBeforeRedeem === 20_000_000n,
+    "assetsPaid is the 20 USDC that Hastra paid",
+  );
+
+  const cancelling = await runUntilOutcome(await startAfterCancel(redeem));
+  expect(cancelling.next.until?.outcomes !== undefined, "a second request waits for its outcome");
+  const stillWaiting = await service("/v1/intents/continue", JSON.stringify({ progress: cancelling.progress }));
+  expect(
+    stillWaiting.next.kind === "wait",
+    "the first request's RedemptionCancelled and RedeemCompleted came before this request, so no outcome holds",
+  );
+  await run(
+    "hastra-cancel-redeem",
+    asRentPayer(
+      plan(payer, [
+        {
+          interface: "solana.org/vault.cancelRequest@^1",
+          implementation: "solana.org/hastra-wylds-cancel@^1",
+          inputs: { owner: sender.address, vault: WYLDS },
+        },
+      ]),
+    ),
+    [payer, sender],
+  );
+  const cancelledFlow = await runFlow(stillWaiting);
+  expect(
+    cancelledFlow.answer.next.kind === "done" && cancelledFlow.answer.next.outcome === "cancelled",
+    `RedemptionCancelled ends the flow as cancelled: ${cancelledFlow.answer.next.message}`,
+  );
 
   console.log("a deposit request through a provider that signs its own transaction, at tier 3");
   await rpc("surfnet_setTokenAccount", [PROVIDER_WALLET, USDC, { amount: 0 }, TOKEN_PROGRAM]);

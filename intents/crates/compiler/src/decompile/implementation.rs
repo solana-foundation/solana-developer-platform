@@ -6,7 +6,7 @@ use super::json::{base58, hex, non_empty, object, sparse_object, utf8};
 use super::names::Names;
 use super::post_condition::post_condition;
 use super::{document_name, DecompileError, Organizations};
-use crate::envelope::{SPEC, SPEC_1_1, SPEC_1_2};
+use crate::envelope::spec_of_minor;
 use crate::id::{caret_covers, format_version};
 
 /// An implementation, with the names that its references resolve to. The steps that read the
@@ -41,11 +41,13 @@ pub fn decompile_implementation(
     let document = Document { view, interface, names: &names, organizations };
     let extended = matches!(view.recipe()?, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
     let spec_1_2 = !view.names()?.is_empty() || view.stated_payer()?.is_some();
-    let spec = match (spec_1_2, extended) {
-        (true, _) => SPEC_1_2,
-        (false, true) => SPEC_1_1,
-        (false, false) => SPEC,
-    };
+    let spec_1_3 = !(view.events()?.is_empty() && view.landed()?.is_empty() && view.outcomes()?.is_empty());
+    let spec = spec_of_minor(match (spec_1_3, spec_1_2, extended) {
+        (true, _, _) => 3,
+        (false, true, _) => 2,
+        (false, false, true) => 1,
+        (false, false, false) => 0,
+    });
     let labels: Vec<Value> = view
         .names()?
         .iter()
@@ -75,7 +77,9 @@ pub fn decompile_implementation(
         ("implements", Some(Value::from(implements))),
         ("applies", non_empty(applies)),
         ("message", Some(Value::from(names.template(view.message()?)?))),
+        ("events", document.events()?),
         ("recipe", Some(document.recipe()?)),
+        ("landed", document.landed()?),
         ("postConditions", non_empty(post_conditions)),
         ("names", non_empty(labels)),
     ]))

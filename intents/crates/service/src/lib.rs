@@ -17,6 +17,7 @@
 //! | `POST /v1/prepare` | A plan request | The plan of a request of one step, and the RPC calls that it made |
 //! | `POST /v1/verify` | `{ message, expected }` or `{ transaction, expected }`, of any version | What the message proves to its signer |
 //! | `POST /v1/read` | `{ interface, implementation, inputs }` | The outputs of a read interface, and the RPC calls that it made |
+//! | `POST /v1/landed` | `{ signature, plan }` | The landed outputs of each intent of the plan, or `notFoundYet` (`DESIGN.md`, 4.1) |
 //! | `/v1/intents/prover/*` | The Privacy Rings prover's API | The answer of the service's prover (`--prover`) |
 //! | `GET /v1/bunker/{owner}` | | The owner's bunker, its vault, and its nonce |
 //! | `/v1/bunker/private/*` | A bunker owner's private spends | See [`private_bunker`] |
@@ -32,6 +33,7 @@ mod error;
 mod flows;
 mod implementations;
 mod intents;
+mod landed;
 mod metrics;
 mod nested;
 pub mod private_bunker;
@@ -100,6 +102,7 @@ pub fn router(service: Arc<Service>) -> Router {
         .route("/v1/intents/continue", post(resume))
         .route("/v1/verify", post(verify))
         .route("/v1/read", post(read))
+        .route("/v1/landed", post(landed))
         .route("/v1/bunker/{owner}", get(bunker_of))
         .route("/v1/bunker/private/{owner}", get(private_of))
         .route("/v1/bunker/private/notes", post(private_notes))
@@ -289,6 +292,12 @@ async fn read(State(service): Shared, Json(body): Json<Value>) -> Response {
     let counted = sdp_intents_chain::counted(read::read(&service, &body)).await;
 
     observed(&service, "read", async { with_calls(counted) }).await
+}
+
+async fn landed(State(service): Shared, Json(body): Json<Value>) -> Response {
+    let counted = sdp_intents_chain::counted(landed::landed_route(&service, &body)).await;
+
+    observed(&service, "landed", async { with_calls(counted) }).await
 }
 
 async fn verify(State(service): Shared, Json(body): Json<Value>) -> Response {

@@ -3,9 +3,10 @@
 //! or a fact of a step's plan, such as `{steps.pay.plan.nullifiers}`.
 
 use sdp_intents_spec::wire::{
-    ConditionV1, DocumentRefV1, StepInputV1, StepV1, ValueRefV1, NO_CONDITION, STEP_FACT_NULLIFIERS,
+    ConditionV1, DocumentRefV1, EventFilterV1, OutcomeOutputV1, OutcomeV1, StepInputV1, StepV1, ValueRefV1,
+    NO_CONDITION, STEP_FACT_NULLIFIERS,
 };
-use sdp_intents_spec::{BaseType, ConditionKind, RecipeKind, StepValue, Submitter, ValueSource};
+use sdp_intents_spec::{BaseType, ConditionKind, EventCondition, RecipeKind, StepValue, Submitter, ValueSource};
 
 use super::recipe::Recipe;
 use super::Build;
@@ -18,7 +19,9 @@ use crate::resolve::{read_implementation, read_interface};
 use crate::scope::{Allowed, Field, Names};
 use crate::template::compile_template;
 
-const CONDITIONS: [&str; 4] = ["exists", "balance", "privateBalance", "spent"];
+const CONDITIONS: [&str; 5] = ["exists", "balance", "privateBalance", "spent", "event"];
+/// The keys of an outcome beside its condition.
+const OUTCOME_KEYS: [&str; 2] = ["message", "outputs"];
 const SUBMITTERS: [&str; 2] = ["owner", "anyone"];
 /// The start of a reference to a step, and the end of a reference to its nullifiers.
 const STEP_REFERENCE: &str = "\x7bsteps.";
@@ -61,7 +64,122 @@ impl<'c> Build<'c, '_> {
 
         steps.iter().zip(0u8..).for_each(|(step, position)| self.read_step(step, position, &names));
 
+        if let Some(outcomes) = object.field("outcomes") {
+            self.read_outcomes(&outcomes, &names);
+        }
+
         Some(Recipe { kind: RecipeKind::Flow, url: Vec::new(), shielded: None })
+    }
+
+    /// `{ "<name>": { <condition>, "message"?: …, "outputs"?: { "<landed output>": "{event.<path>}" } } }`.
+    /// The flow is done with the first outcome whose condition holds, and reports its outputs.
+    fn read_outcomes(&mut self, node: &Node<'_>, steps: &[String]) {
+        let Some(mut object) = node.object(self.sink) else { return };
+        let names: Vec<String> = node.value.as_object().map(|map| map.keys().cloned().collect()).unwrap_or_default();
+
+        for name in names {
+            let Some(outcome) = object.field(&name) else { continue };
+
+            if let Some(entry) = self.read_outcome(&name, &outcome, steps) {
+                self.outcomes.push(entry);
+            }
+        }
+
+        object.finish(self.sink);
+    }
+
+    fn read_outcome(&mut self, name: &str, node: &Node<'_>, steps: &[String]) -> Option<OutcomeV1> {
+        let mut object = node.object(self.sink)?;
+        let outputs = object.field("outputs");
+        let bound: Vec<String> = outputs
+            .as_ref()
+            .and_then(|outputs| outputs.value.as_object())
+            .map(|map| map.keys().cloned().collect())
+            .unwrap_or_default();
+        let read = self.read_condition_in(&mut object, steps, ConditionPlace::Outcome { landed: &bound });
+        object.finish(self.sink);
+
+        let ReadCondition { index, event } = read?;
+        let first = self.outcome_outputs.len();
+
+        if let Some(outputs) = outputs {
+            self.read_outcome_outputs(&outputs, event)?;
+        }
+
+        Some(OutcomeV1 {
+            name: self.pool.add(name.as_bytes()),
+            condition: index,
+            outputs: super::recipe::range(first, self.outcome_outputs.len())?,
+        })
+    }
+
+    fn read_outcome_outputs(&mut self, node: &Node<'_>, event: Option<u8>) -> Option<()> {
+        let mut object = node.object(self.sink)?;
+        let names: Vec<String> = node.value.as_object().map(|map| map.keys().cloned().collect()).unwrap_or_default();
+        let mut read = Some(());
+
+        for name in names {
+            let Some(value) = object.field(&name) else { continue };
+            let entry = self.read_outcome_output(&name, &value, event);
+            read = read.and(entry.map(|entry| self.outcome_outputs.push(entry)));
+        }
+
+        object.finish(self.sink);
+        read
+    }
+
+    /// A landed output of the interface, from a field of the outcome's event.
+    fn read_outcome_output(&mut self, name: &str, node: &Node<'_>, event: Option<u8>) -> Option<OutcomeOutputV1> {
+        let Some(event) = event.and_then(|event| self.events.get(usize::from(event))) else {
+            self.sink.push(
+                Diagnostic::new(Code::InvalidValue, &node.pointer, "only an event condition gives outputs")
+                    .help("an outcome's outputs are fields of the event that its condition matched"),
+            );
+            return None;
+        };
+        let landed = self.schema.landed.iter().position(|field| field.name == name);
+        let Some((output, field)) =
+            landed.and_then(|index| Some((u8::try_from(index).ok()?, self.schema.landed.get(index)?)))
+        else {
+            self.sink.push(Diagnostic::new(
+                Code::UnknownReference,
+                &node.pointer,
+                format!("the interface has no landed output `{name}`"),
+            ));
+            return None;
+        };
+        let text = node.str(self.sink)?;
+        let path = match parse_value(text) {
+            Ok(ValueText::Reference(reference)) if reference.scope == crate::reference::Scope::Event => reference.name,
+            _ => {
+                self.sink.push(
+                    Diagnostic::new(Code::InvalidValue, &node.pointer, "an outcome's output is a field of its event")
+                        .help("name it as `{event.<path>}`, such as `{event.amount}`"),
+                );
+                return None;
+            }
+        };
+        let fits = match event.path_type(path) {
+            Ok(base) => super::landed::fits_output(base, field.shape.value_type),
+            Err(reason) => {
+                self.sink.push(Diagnostic::new(Code::UnknownReference, &node.pointer, reason));
+                return None;
+            }
+        };
+
+        if !fits {
+            self.sink.push(Diagnostic::new(
+                Code::InvalidValue,
+                &node.pointer,
+                format!(
+                    "`{text}` does not fit the landed output `{name}`, a `{}`",
+                    crate::value_type::name(field.shape.value_type.base)
+                ),
+            ));
+            return None;
+        }
+
+        Some(OutcomeOutputV1 { output, path: self.pool.add(path.as_bytes()) })
     }
 
     fn read_step(&mut self, node: &Node<'_>, position: u8, steps: &[String]) {
@@ -71,8 +189,8 @@ impl<'c> Build<'c, '_> {
         let pointer = object.pointer().to_owned();
         let name = object.required("name", self.sink).and_then(|name| name.str(self.sink).map(str::to_owned));
         let intent = object.required("intent", self.sink).and_then(|intent| self.read_step_intent(&intent, position));
-        let ready = object.field("ready").map(|ready| self.read_condition(&ready, steps));
-        let done = object.field("done").map(|done| self.read_condition(&done, steps));
+        let ready = object.field("ready").map(|ready| self.read_condition(&ready, steps, position));
+        let done = object.field("done").map(|done| self.read_condition(&done, steps, position));
         let recover = object.field("recover").and_then(|recover| self.read_step_intent(&recover, position));
         let submitter = object.field("submitter").map(|submitter| self.read_submitter(&submitter));
         object.finish(self.sink);
@@ -264,14 +382,27 @@ impl<'c> Build<'c, '_> {
     }
 
     /// `{ "<kind>": …, "message": "…" }`, with one kind of `CONDITIONS`.
-    fn read_condition(&mut self, node: &Node<'_>, steps: &[String]) -> Option<u8> {
+    fn read_condition(&mut self, node: &Node<'_>, steps: &[String], position: u8) -> Option<u8> {
         let mut object = node.object(self.sink)?;
-        let message = object.field("message").and_then(|message| {
-            let names = Names::new(self.schema, &[], Allowed { payers: true, accounts: false, builder: false });
+        let read = self.read_condition_in(&mut object, steps, ConditionPlace::Step(position));
+        object.finish(self.sink);
 
-            compile_template(&message, &names, self.sink)
-        });
-        let kind = object.only_key_except("message").filter(|key| CONDITIONS.contains(key)).map(str::to_owned);
+        read.map(|read| read.index)
+    }
+
+    /// The condition that `object` names by its one key outside the place's other keys. An event
+    /// condition's message can name the event's fields, and an outcome's the landed outputs it gives.
+    fn read_condition_in(
+        &mut self,
+        object: &mut Object<'_>,
+        steps: &[String],
+        place: ConditionPlace<'_>,
+    ) -> Option<ReadCondition> {
+        let others: &[&str] = match place {
+            ConditionPlace::Step(_) => &["message"],
+            ConditionPlace::Outcome { .. } => &OUTCOME_KEYS,
+        };
+        let kind = object.only_key_outside(others).filter(|key| CONDITIONS.contains(key)).map(str::to_owned);
 
         let Some(kind) = kind else {
             self.sink.push(
@@ -282,19 +413,129 @@ impl<'c> Build<'c, '_> {
         };
 
         let body = object.required(&kind, self.sink)?;
-        let condition = match kind.as_str() {
-            "exists" => self.read_exists(&body),
-            "balance" => self.read_balance(&body, ConditionKind::Balance),
-            "privateBalance" => self.read_balance(&body, ConditionKind::PrivateBalance),
-            _ => self.read_spent(&body, steps),
+
+        if kind == "event" && place == ConditionPlace::Step(0) {
+            self.sink.push(
+                Diagnostic::new(Code::InvalidValue, &body.pointer, "the first step cannot wait for an event")
+                    .help("an event condition searches only the transactions after a step of the flow lands"),
+            );
+        }
+
+        let (condition, event) = match kind.as_str() {
+            "exists" => (self.read_exists(&body), None),
+            "balance" => (self.read_balance(&body, ConditionKind::Balance), None),
+            "privateBalance" => (self.read_balance(&body, ConditionKind::PrivateBalance), None),
+            "event" => match self.read_event_condition(&body) {
+                Some((condition, event)) => (Some(condition), Some(event)),
+                None => (None, None),
+            },
+            _ => (self.read_spent(&body, steps), None),
         };
-        object.finish(self.sink);
+        let landed = match place {
+            ConditionPlace::Outcome { landed } => landed,
+            ConditionPlace::Step(_) => &[],
+        };
+        let message = object.field("message").and_then(|message| {
+            let names = Names {
+                event: event.and_then(|event| self.events.get(usize::from(event))),
+                landed,
+                ..Names::new(self.schema, &[], Allowed { payers: true, accounts: false, builder: false })
+            };
+
+            compile_template(&message, &names, self.sink)
+        });
 
         let condition = ConditionV1 { message: self.pool.add(&message.unwrap_or_default()), ..condition? };
         let index = u8::try_from(self.conditions.len()).ok()?;
         self.conditions.push(condition);
 
-        Some(index)
+        Some(ReadCondition { index, event })
+    }
+
+    /// `{ "name": "<Name>", "where": { "<path>": <value>, … } }`. The filters name at least one
+    /// address field, which the checker searches the transaction history of.
+    fn read_event_condition(&mut self, body: &Node<'_>) -> Option<(ConditionV1, u8)> {
+        let mut object = body.object(self.sink)?;
+        let event = object.required("name", self.sink).and_then(|name| self.read_event_name(&name));
+        let filters = object.required("where", self.sink);
+        let pointer = object.pointer().to_owned();
+        object.finish(self.sink);
+
+        let event = event?;
+        let first = self.event_filters.len();
+        let addresses = self.read_filters(&filters?, event)?;
+
+        if addresses == 0 {
+            self.sink.push(
+                Diagnostic::new(
+                    Code::MissingKey,
+                    &format!("{pointer}/where"),
+                    "an event condition filters an address field",
+                )
+                .help("the checker finds the event through the transaction history of that address"),
+            );
+            return None;
+        }
+
+        let filters = super::recipe::range(first, self.event_filters.len())?;
+        let condition = EventCondition { event, filters };
+
+        Some((
+            ConditionV1 { kind: ConditionKind::Event.into(), args: condition.to_args(), ..ConditionV1::default() },
+            event,
+        ))
+    }
+
+    /// Each filter, and how many of them name an address field.
+    fn read_filters(&mut self, node: &Node<'_>, event: u8) -> Option<usize> {
+        let mut object = node.object(self.sink)?;
+        let paths: Vec<String> = node.value.as_object().map(|map| map.keys().cloned().collect()).unwrap_or_default();
+        let mut addresses = Some(0usize);
+
+        for path in paths {
+            let Some(value) = object.field(&path) else { continue };
+            let filter = self.read_filter(&path, &value, event);
+
+            addresses = match (addresses, filter) {
+                (Some(count), Some((filter, base))) => {
+                    self.event_filters.push(filter);
+                    Some(count.saturating_add(usize::from(base == BaseType::Address)))
+                }
+                _ => None,
+            };
+        }
+
+        object.finish(self.sink);
+        addresses
+    }
+
+    fn read_filter(&mut self, path: &str, node: &Node<'_>, event: u8) -> Option<(EventFilterV1, BaseType)> {
+        let base = match self.events.get(usize::from(event))?.path_type(path) {
+            Ok(base) => base,
+            Err(reason) => {
+                self.sink.push(Diagnostic::new(Code::UnknownReference, &node.pointer, reason));
+                return None;
+            }
+        };
+        let text = node.str(self.sink)?;
+        let resolved = self.resolve_flow_reference(node, text)?;
+        let given = resolved.shape.value_type;
+        let fits = !given.array && (given.base == base || (base == BaseType::Address && is_address(given.base)));
+
+        if !fits {
+            self.sink.push(Diagnostic::new(
+                Code::InvalidValue,
+                &node.pointer,
+                format!(
+                    "`{text}` is a `{}`, and the field `{path}` is a `{}`",
+                    crate::value_type::name(given.base),
+                    crate::value_type::name(base)
+                ),
+            ));
+            return None;
+        }
+
+        Some((EventFilterV1 { path: self.pool.add(path.as_bytes()), value: resolved.value }, base))
     }
 
     /// `{ "account": "{inputs.vault}", "exists": true }`, where `exists` is the key's value.
@@ -418,7 +659,20 @@ impl<'c> Build<'c, '_> {
     }
 }
 
-/// A step's interface, its pinned implementation, and its input values.
+/// Where a condition is: a step's `ready` or `done`, at the step's position, or an outcome, with
+/// the landed outputs that it gives.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ConditionPlace<'l> {
+    Step(u8),
+    Outcome { landed: &'l [String] },
+}
+
+/// A condition's index, and its event when it is an event condition.
+struct ReadCondition {
+    index: u8,
+    event: Option<u8>,
+}
+
 /// A pinned implementation, as the step names it and as the catalog compiled it.
 struct Pinned<'c> {
     reference: DocumentRefV1,

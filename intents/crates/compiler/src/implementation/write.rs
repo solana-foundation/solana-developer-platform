@@ -1,5 +1,5 @@
 use sdp_intents_spec::wire::{
-    DocumentIdV1, DocumentKind, FlowDocV1, ImplementationDocV1, LiteralV1, NamesDocV1, ReadDocV1,
+    DocumentIdV1, DocumentKind, FlowDocV1, ImplementationDocV1, LandedDocV1, LiteralV1, NamesDocV1, ReadDocV1,
 };
 use sdp_intents_spec::{
     check_flow_guarantees, FlowDocuments, GuaranteeError, Implementation, Interface, RecipeKind, SpecError,
@@ -72,11 +72,17 @@ impl Build<'_, '_> {
             writer.extension(&read);
         }
 
-        if !self.names.is_empty() {
+        if !self.names.is_empty() || self.lands() {
             let names = NamesDocV1 { names: writer.table(&self.names) };
             writer.names(&names);
         }
 
+        if self.lands() {
+            let landed = self.landed_doc(&mut writer);
+            writer.landed(&landed);
+        }
+
+        limits::check(self.sink, "", "bytes in the pool", self.pool.len(), limits::POOL_BYTES);
         let fixed = ImplementationDocV1 { pool: writer.pool(&self.pool), ..fixed };
         let header = writer.header(DocumentKind::Implementation);
         let bytes = writer.finish(&ImplementationDocV1 { header, ..fixed });
@@ -93,6 +99,34 @@ impl Build<'_, '_> {
         }
 
         self.sink.is_empty().then_some(bytes)
+    }
+
+    /// The landed tables: the event layouts, the bindings, and a flow's filters and outcomes.
+    fn landed_doc(&mut self, writer: &mut Writer) -> LandedDocV1 {
+        let mut tables = crate::event_layout::EventTables::default();
+
+        for event in &self.events {
+            if tables.add(event, &mut self.pool).is_none() {
+                self.sink.push(Diagnostic::new(
+                    Code::LimitExceeded,
+                    "/events",
+                    "an event layout has more than 255 entries",
+                ));
+            }
+        }
+
+        limits::check(self.sink, "/events", "event fields", tables.fields.len(), limits::EVENT_FIELDS);
+        limits::check(self.sink, "/events", "event types", tables.types.len(), limits::EVENT_TYPES);
+
+        LandedDocV1 {
+            events: writer.table(&tables.events),
+            event_fields: writer.table(&tables.fields),
+            event_types: writer.table(&tables.types),
+            landed: writer.table(&self.landed),
+            event_filters: writer.table(&self.event_filters),
+            outcomes: writer.table(&self.outcomes),
+            outcome_outputs: writer.table(&self.outcome_outputs),
+        }
     }
 
     /// A flow's guarantees must follow from its steps', at the versions that the catalog holds.

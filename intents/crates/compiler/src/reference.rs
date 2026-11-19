@@ -9,6 +9,11 @@ pub enum Scope {
     Payers,
     Accounts,
     Builder,
+    /// A field of the event that an event condition matched, by its path, such as
+    /// `{event.amounts.shares}`.
+    Event,
+    /// A landed output of the interface, which only an outcome's message can name.
+    Landed,
 }
 
 impl Scope {
@@ -19,6 +24,8 @@ impl Scope {
             "payers" => Some(Self::Payers),
             "accounts" => Some(Self::Accounts),
             "builder" => Some(Self::Builder),
+            "event" => Some(Self::Event),
+            "landed" => Some(Self::Landed),
             _ => None,
         }
     }
@@ -30,6 +37,8 @@ impl Scope {
             Self::Payers => "payers",
             Self::Accounts => "accounts",
             Self::Builder => "builder",
+            Self::Event => "event",
+            Self::Landed => "landed",
         }
     }
 }
@@ -117,8 +126,17 @@ fn parse_reference(inner: &str) -> Result<Reference<'_>, String> {
         format!("`{{{inner}}}` is not a reference. A reference is `{{scope.name}}`, such as `{{inputs.amount}}`.")
     })?;
     let scope = Scope::parse(scope).ok_or_else(|| {
-        format!("`{scope}` is not a scope. The scopes are `inputs`, `outputs`, `payers`, `accounts`, and `builder`.")
+        format!(
+            "`{scope}` is not a scope. The scopes are `inputs`, `outputs`, `payers`, `accounts`, `builder`, `event`, and `landed`."
+        )
     })?;
+
+    if scope == Scope::Event {
+        return match name.split('.').all(is_name) {
+            true => Ok(Reference { scope, name, part: None }),
+            false => Err(format!("`{name}` is not a path. A path is names joined by `.`, such as `amounts.shares`.")),
+        };
+    }
 
     let (name, part) = match name.split_once('.') {
         Some((name, "interface")) => (name, Some(IntentPart::Interface)),
@@ -129,11 +147,15 @@ fn parse_reference(inner: &str) -> Result<Reference<'_>, String> {
         None => (name, None),
     };
 
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if !is_name(name) {
         return Err(format!("`{name}` is not a name. A name has letters, digits, and `_`."));
     }
 
     Ok(Reference { scope, name, part })
+}
+
+fn is_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
 #[cfg(test)]
@@ -171,5 +193,14 @@ mod tests {
         assert!(parse_template("amount}").unwrap_err().contains("closes nothing"));
         assert!(parse_template("{input.amount}").unwrap_err().contains("not a scope"));
         assert!(parse_template("{amount}").unwrap_err().contains("not a reference"));
+        assert!(parse_template("{event.amounts..shares}").unwrap_err().contains("not a path"));
+    }
+
+    #[test]
+    fn an_event_reference_names_a_path() {
+        assert_eq!(
+            parse_value("{event.amounts.shares}"),
+            Ok(ValueText::Reference(reference(Scope::Event, "amounts.shares")))
+        );
     }
 }

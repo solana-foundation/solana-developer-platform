@@ -3,6 +3,7 @@
 mod accounts;
 mod applies;
 mod flow;
+mod landed;
 mod names;
 mod read;
 mod recipe;
@@ -10,8 +11,8 @@ mod segments;
 mod write;
 
 use sdp_intents_spec::wire::{
-    AccountV1, AppliesV1, ConditionV1, DocumentIdV1, InstructionV1, NameV1, OutputBindingV1, PostConditionV1,
-    ReadOutputV1, SegmentV1, SemverV1, StepInputV1, StepV1,
+    AccountV1, AppliesV1, ConditionV1, DocumentIdV1, EventFilterV1, InstructionV1, LandedV1, NameV1, OutcomeOutputV1,
+    OutcomeV1, OutputBindingV1, PostConditionV1, ReadOutputV1, SegmentV1, SemverV1, StepInputV1, StepV1,
 };
 use sdp_intents_spec::{Address, CheckKind, RecipeKind};
 use serde_json::Value;
@@ -19,7 +20,8 @@ use serde_json::Value;
 use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic, Report};
 use crate::encoding::address;
-use crate::envelope::{parse_json, read_envelope, reported, root, Envelope, SPEC, SPEC_1_1, SPEC_1_2};
+use crate::envelope::{parse_json, read_envelope, reported, root, spec_of_minor, Envelope};
+use crate::event_layout::EventLayout;
 use crate::id::Id;
 use crate::limits;
 use crate::post_condition::{read_post_condition, Output};
@@ -75,6 +77,12 @@ struct Build<'c, 's> {
     conditions: Vec<ConditionV1>,
     flow_tier: u8,
     step_documents: Vec<flow::StepCompiled<'c>>,
+    events: Vec<EventLayout>,
+    event_programs: Vec<landed::PendingProgram>,
+    landed: Vec<LandedV1>,
+    event_filters: Vec<EventFilterV1>,
+    outcomes: Vec<OutcomeV1>,
+    outcome_outputs: Vec<OutcomeOutputV1>,
 }
 
 /// A cluster's name, such as `mainnet`, or its genesis hash.
@@ -105,7 +113,17 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
 
         compile_template(&message, &names, build.sink)
     });
+    if let Some(events) = object.field("events") {
+        build.read_events(&events);
+    }
+
     let recipe = object.required("recipe", build.sink).and_then(|recipe| build.read_recipe(&recipe));
+    build.resolve_event_programs();
+
+    if let Some(landed) = object.field("landed") {
+        build.read_landed(&landed);
+    }
+
     build.read_post_conditions(&mut object);
 
     if let Some(names) = object.field("names") {
@@ -121,7 +139,7 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
 
     let pointer = object.pointer().to_owned();
     let spec_1_2 = !build.names.is_empty() || build.accounts.iter().any(AccountV1::stated_payer);
-    check_spec(envelope.as_ref(), recipe.as_ref(), spec_1_2, &pointer, build.sink);
+    check_spec(envelope.as_ref(), recipe.as_ref(), Later { spec_1_2, spec_1_3: build.lands() }, &pointer, build.sink);
     build.check_read(recipe.as_ref(), &pointer);
 
     let unbuilt = !build.schema.read
@@ -165,13 +183,20 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
     })
 }
 
-/// An implementation with names or a stated payer states spec 1.2, which adds them. A flow, a
-/// shielded recipe, and a static read state spec 1.1, which adds their extension, and every other
-/// implementation states 1.0.
+/// Which later minor versions an implementation's fields need.
+#[derive(Clone, Copy)]
+struct Later {
+    spec_1_2: bool,
+    spec_1_3: bool,
+}
+
+/// An implementation with events, landed outputs, or outcomes states spec 1.3, which adds them. One
+/// with names or a stated payer states spec 1.2. A flow, a shielded recipe, and a static read state
+/// spec 1.1, which adds their extension, and every other implementation states 1.0.
 fn check_spec(
     envelope: Option<&Envelope>,
     recipe: Option<&recipe::Recipe>,
-    spec_1_2: bool,
+    later: Later,
     pointer: &str,
     sink: &mut Sink,
 ) {
@@ -179,11 +204,12 @@ fn check_spec(
         return;
     };
     let extended = matches!(recipe.kind, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
-    let wanted = match (spec_1_2, extended) {
-        (true, _) => SPEC_1_2,
-        (false, true) => SPEC_1_1,
-        (false, false) => SPEC,
-    };
+    let wanted = spec_of_minor(match (later.spec_1_3, later.spec_1_2, extended) {
+        (true, _, _) => 3,
+        (false, true, _) => 2,
+        (false, false, true) => 1,
+        (false, false, false) => 0,
+    });
 
     if spec != wanted {
         sink.push(Diagnostic::new(
@@ -218,7 +244,18 @@ impl<'c, 's> Build<'c, 's> {
             conditions: Vec::new(),
             flow_tier: 0,
             step_documents: Vec::new(),
+            events: Vec::new(),
+            event_programs: Vec::new(),
+            landed: Vec::new(),
+            event_filters: Vec::new(),
+            outcomes: Vec::new(),
+            outcome_outputs: Vec::new(),
         }
+    }
+
+    /// Whether the implementation holds any table of spec 1.3.
+    fn lands(&self) -> bool {
+        !(self.events.is_empty() && self.landed.is_empty() && self.outcomes.is_empty())
     }
 
     fn read_post_conditions(&mut self, object: &mut Object<'_>) {
@@ -275,6 +312,9 @@ impl<'c, 's> Build<'c, 's> {
             ("segments", self.segments.len(), limits::SEGMENTS),
             ("steps", self.steps.len(), limits::STEPS),
             ("conditions", self.conditions.len(), limits::CONDITIONS),
+            ("events", self.events.len(), limits::EVENTS),
+            ("event filters", self.event_filters.len(), limits::EVENT_FILTERS),
+            ("outcomes", self.outcomes.len(), limits::OUTCOMES),
         ];
 
         counts.into_iter().for_each(|(what, count, limit)| limits::check(self.sink, pointer, what, count, limit));

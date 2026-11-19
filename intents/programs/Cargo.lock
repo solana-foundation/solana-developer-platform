@@ -629,6 +629,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "72b3254f16251a8381aa12e40e3c4d2f0199f8c6508fbecb9d91f575e0fbb8c6"
 
 [[package]]
+name = "base64"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ac07cdecf99051d9a5238b80f35af32cdeba5b336e55d957b318b50137e18da5"
+
+[[package]]
 name = "base64ct"
 version = "1.8.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1953,7 +1959,7 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "anchor-v2-testing",
- "base64",
+ "base64 0.22.1",
  "klend-interface",
  "kvault-interface",
  "pinocchio",
@@ -2035,7 +2041,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e79019718125edc905a079a70cfa5f3820bc76139fc91d6f9abc27ea2a887139"
 dependencies = [
  "arrayref",
- "base64",
+ "base64 0.22.1",
  "digest 0.9.0",
  "hmac-drbg",
  "libsecp256k1-core",
@@ -2346,7 +2352,7 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "anchor-v2-testing",
- "base64",
+ "base64 0.22.1",
  "bytemuck",
  "pinocchio",
  "sdp-intents-builder",
@@ -2976,6 +2982,7 @@ dependencies = [
 name = "sdp-intents-planner"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "bs58",
  "sdp-intents-engine",
  "sdp-intents-lighthouse",
@@ -2991,6 +2998,7 @@ name = "sdp-intents-program-testing"
 version = "0.1.0"
 dependencies = [
  "anchor-v2-testing",
+ "bs58",
  "litesvm",
  "sdp-intents-compiler",
  "sdp-intents-lighthouse",
@@ -2998,6 +3006,7 @@ dependencies = [
  "sdp-intents-planner",
  "sdp-intents-registry-client",
  "sdp-intents-spec",
+ "serde_json",
  "solana-account",
  "solana-address 2.7.0",
  "solana-hash 4.6.0",
@@ -3404,7 +3413,7 @@ version = "3.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f7e9dbeff4dab3484175666a367171b60fe514b707d6de1ab3b741f0168e735"
 dependencies = [
- "base64",
+ "base64 0.22.1",
  "blst",
  "blstrs",
  "cfg_eval",
@@ -4140,7 +4149,7 @@ version = "4.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "88c8bc45f8c07f5eb88dd0621e1ec4541accfaa33c0bdf03de40082e88ee5f49"
 dependencies = [
- "base64",
+ "base64 0.22.1",
  "bincode",
  "cfg-if",
  "itertools 0.14.0",
@@ -4666,7 +4675,7 @@ version = "4.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0214d668b0aab7a64b49e43b7947307985fca4e03d3ef880cd8ee43f52f13a34"
 dependencies = [
- "base64",
+ "base64 0.22.1",
  "bincode",
  "lazy_static",
  "serde",
@@ -4883,7 +4892,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96cd8535d2f40d43a1d47af2849e1c86706a597a2ad84207441f51a50f09d8fd"
 dependencies = [
  "aes-gcm-siv",
- "base64",
+ "base64 0.22.1",
  "bincode",
  "bytemuck",
  "curve25519-dalek 4.1.3",
@@ -4915,7 +4924,7 @@ version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a800583b7a4cea3e851686af162cc6e4712eef97fa91dfa9aca2459b95c84777"
 dependencies = [
- "base64",
+ "base64 0.22.1",
  "bytemuck",
  "bytemuck_derive",
  "solana-nullable",

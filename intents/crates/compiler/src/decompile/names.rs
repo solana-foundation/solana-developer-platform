@@ -12,6 +12,7 @@ const PAYERS: [&str; 2] = ["fee", "rent"];
 pub(super) struct Names<'d> {
     pub(super) inputs: Vec<String>,
     pub(super) outputs: Vec<String>,
+    pub(super) landed: Vec<String>,
     pub(super) accounts: Vec<String>,
     pub(super) addresses: &'d [Address],
 }
@@ -27,6 +28,7 @@ impl<'d> Names<'d> {
         Ok(Self {
             inputs: interface.inputs()?.iter().map(|input| text(input.name)).collect::<Result<_, _>>()?,
             outputs: interface.outputs()?.iter().map(|output| text(output.name)).collect::<Result<_, _>>()?,
+            landed: interface.landed_outputs()?.iter().map(|output| text(output.name)).collect::<Result<_, _>>()?,
             accounts,
             addresses,
         })
@@ -108,13 +110,28 @@ impl<'d> Names<'d> {
 
             let opened = tail.strip_prefix('{').ok_or(DecompileError::BadTemplate)?;
             let (placeholder, after) = opened.split_once('}').ok_or(DecompileError::BadTemplate)?;
-            template.push_str(&self.reference(placeholder_value(placeholder)?)?);
+            template.push_str(&self.placeholder(placeholder)?);
             rest = after;
         }
 
         template.push_str(rest);
 
         Ok(template)
+    }
+}
+
+impl Names<'_> {
+    /// `e.<path>` is a field of a condition's event, and `l3` is landed output 3.
+    fn placeholder(&self, placeholder: &str) -> Result<String, DecompileError> {
+        if let Some(path) = placeholder.strip_prefix("e.") {
+            return Ok(format!("{{event.{path}}}"));
+        }
+
+        if let Some(digits) = placeholder.strip_prefix('l') {
+            return scoped("landed", &self.landed, decimal(digits)?);
+        }
+
+        self.reference(placeholder_value(placeholder)?)
     }
 }
 
@@ -128,14 +145,17 @@ fn placeholder_value(placeholder: &str) -> Result<ValueRef, DecompileError> {
         Some('a') => ValueSource::Account,
         _ => return Err(DecompileError::BadTemplate),
     };
-    let digits = chars.as_str();
+
+    Ok(ValueRef { source, index: decimal(chars.as_str())? })
+}
+
+fn decimal(digits: &str) -> Result<u8, DecompileError> {
     let index: u8 = digits.parse().map_err(|_| DecompileError::BadTemplate)?;
 
-    if index.to_string() != digits {
-        return Err(DecompileError::BadTemplate);
+    match index.to_string() == digits {
+        true => Ok(index),
+        false => Err(DecompileError::BadTemplate),
     }
-
-    Ok(ValueRef { source, index })
 }
 
 /// A reference resolves a name to its first entry, so a name that an earlier entry also uses
@@ -171,6 +191,7 @@ mod tests {
         Names {
             inputs: vec!["amount".to_owned()],
             outputs: Vec::new(),
+            landed: vec!["paid".to_owned()],
             accounts: accounts.iter().map(|name| (*name).to_owned()).collect(),
             addresses: &[],
         }
@@ -182,6 +203,7 @@ mod tests {
 
         assert_eq!(names.template(b"{{x}} {i0} to {a0}").unwrap(), "{{x}} {inputs.amount} to {accounts.vault}");
         assert_eq!(names.template(b"{p1}").unwrap(), "{payers.rent}");
+        assert_eq!(names.template(b"{e.amounts.shares} {l0}").unwrap(), "{event.amounts.shares} {landed.paid}");
     }
 
     #[test]

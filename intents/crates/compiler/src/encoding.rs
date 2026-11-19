@@ -177,7 +177,7 @@ fn integer_literal(encoding: Encoding, text: &str) -> Result<Vec<u8>, String> {
     le.get(..bytes).map(<[u8]>::to_vec).ok_or_else(out_of_range)
 }
 
-fn hex(text: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn hex(text: &str) -> Result<Vec<u8>, String> {
     if !text.len().is_multiple_of(2) {
         return Err(format!("`{text}` has an odd number of hex digits"));
     }

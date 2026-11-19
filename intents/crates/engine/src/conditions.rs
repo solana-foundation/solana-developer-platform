@@ -46,15 +46,15 @@ pub enum Condition {
 
 /// The document whose address table a value with source `Address` indexes.
 #[derive(Clone, Copy)]
-enum Table {
+pub(crate) enum Table {
     Interface,
     Implementation,
 }
 
 #[derive(Clone, Copy)]
-struct ConditionValues<'r, 'a> {
-    recipe: &'r Recipe<'a>,
-    outputs: &'r [u8],
+pub(crate) struct ConditionValues<'r, 'a> {
+    pub(crate) recipe: &'r Recipe<'a>,
+    pub(crate) outputs: &'r [u8],
 }
 
 impl<'a> Recipe<'a> {
@@ -132,7 +132,7 @@ impl ConditionValues<'_, '_> {
         })
     }
 
-    fn address(&self, value: ValueRef, table: Table) -> Result<Address, EngineError> {
+    pub(crate) fn address(&self, value: ValueRef, table: Table) -> Result<Address, EngineError> {
         let recipe = self.recipe;
         let index = value.index;
 
