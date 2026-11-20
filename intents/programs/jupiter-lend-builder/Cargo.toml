@@ -28,7 +28,6 @@ sdp-intents-builder = { path = "../../crates/builder" }
 anchor-v2-testing.workspace = true
 sdp-intents-planner = { path = "../../crates/planner" }
 sdp-intents-program-testing = { path = "../../crates/program-testing" }
-sdp-intents-spec.workspace = true
 solana-account = "=4.7.0"
 solana-address = "=2.7.0"
 solana-clock = "=3.2.1"

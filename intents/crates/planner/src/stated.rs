@@ -6,10 +6,9 @@
 use sdp_intents_engine::{Chain, Payers, Recipe};
 use sdp_intents_render::{stated_flow_message, stated_intent_message, stated_step_intent, Name, StatedIntent, Values};
 use sdp_intents_spec::builder::{StatedBuild, StatedSteps};
-use sdp_intents_spec::wire::DocumentKind;
-use sdp_intents_spec::{Address, Intent, RecipeKind, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
+use sdp_intents_spec::{Address, Intent, RecipeKind};
 
-use crate::registry::version_address;
+use crate::registry::{intent_versions, read_version};
 use crate::PlanError;
 
 /// The accounts that the message still needs, or the message, which is `None` when the intent
@@ -49,7 +48,8 @@ pub(crate) fn stated_message<C: Chain>(
         .zip(0u8..)
         .map(|(step, position)| stated_step_intent(implementation, stated.document, position, step.intent))
         .collect::<Result<Vec<_>, _>>()?;
-    let step_versions = step_intents.iter().map(|intent| intent_versions(intent)).collect::<Result<Vec<_>, _>>()?;
+    let step_versions =
+        step_intents.iter().map(|intent| intent_versions(&Intent::parse(intent)?)).collect::<Result<Vec<_>, _>>()?;
     let step_documents = match documents(chain, &step_versions.concat())? {
         Documents::Missing(missing) => return Ok(StatedMessage::Missing(missing)),
         Documents::Read(documents) => documents,
@@ -86,16 +86,6 @@ pub(crate) fn stated_message<C: Chain>(
     Ok(StatedMessage::Rendered(Some(message)))
 }
 
-/// The version accounts of the interface and the implementation that an intent names.
-fn intent_versions(intent: &[u8]) -> Result<[Address; 2], PlanError> {
-    let intent = Intent::parse(intent)?;
-
-    Ok([
-        version_address(DocumentKind::Interface, intent.interface())?,
-        version_address(DocumentKind::Implementation, intent.implementation())?,
-    ])
-}
-
 enum Documents<'c> {
     Missing(Vec<Address>),
     Read(Vec<&'c [u8]>),
@@ -109,16 +99,7 @@ fn documents<'c, C: Chain>(chain: &'c C, versions: &[Address]) -> Result<Documen
         return Ok(Documents::Missing(missing));
     }
 
-    let document = |address: &Address| {
-        let account = chain.account(address).ok_or(PlanError::Unresolved)?;
-
-        match *account.owner == REGISTRY_PROGRAM {
-            true => account.data.get(VERSION_HEADER_LEN..).ok_or(PlanError::NotAVersion(*address)),
-            false => Err(PlanError::NotAVersion(*address)),
-        }
-    };
-
-    versions.iter().map(document).collect::<Result<_, _>>().map(Documents::Read)
+    versions.iter().map(|address| read_version(chain, address)).collect::<Result<_, _>>().map(Documents::Read)
 }
 
 /// The mints that the intent's amounts name and the chain does not hold yet.
@@ -126,7 +107,7 @@ fn input_mints<C: Chain>(intent: &StatedIntent<'_>, chain: &C) -> Result<Vec<Add
     let nobody = Address::default();
     let payers = Payers { fee: &nobody, rent: &nobody };
     let recipe = Recipe::parse_published(intent.interface, intent.implementation, intent.intent, payers)?;
-    let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
+    let values = Values::new(&recipe, chain);
 
     Ok(values.input_mints()?.into_iter().filter(|mint| chain.account(mint).is_none()).collect())
 }

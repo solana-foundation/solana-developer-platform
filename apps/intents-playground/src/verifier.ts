@@ -4,6 +4,8 @@
 import { type VerifiedTransaction, Verifier } from "@sdp/intents-verifier";
 
 import { knownIntents, type Plan } from "@/api";
+import { fromBase64 } from "@/encoding";
+import { SURFNET_RPC } from "@/rpc";
 
 /// What the verifier compares: the message that the service says the transaction proves, and the
 /// plan's whole intents, which a private intent's message and a flow's part render from.
@@ -13,8 +15,6 @@ export interface Verified extends VerifiedTransaction {
   /// Whether the transaction proves the message that the plan shows.
   matches: boolean;
 }
-
-const RPC = "/rpc";
 
 let loading: Promise<Verifier> | null = null;
 
@@ -32,14 +32,20 @@ function verifier(): Promise<Verifier> {
   return loading;
 }
 
+/// The bytes that `owner` signs for a private bunker, built in the module.
+export async function ownerMessages(owner: string, text?: string) {
+  return (await verifier()).ownerMessages(owner, text);
+}
+
+/// The bunker and the vault of `owner`, as the bunker program derives them.
+export async function bunkerAddresses(owner: string) {
+  return (await verifier()).bunker(owner);
+}
+
 export async function verifyPlan(plan: Planned, transaction: NonNullable<Plan["transaction"]>) {
-  const message = Uint8Array.from(atob(transaction.messageBytes), (character) =>
-    character.charCodeAt(0)
-  );
-  const intents = knownIntents(plan).map((intent) =>
-    Uint8Array.from(atob(intent), (character) => character.charCodeAt(0))
-  );
-  const verified = await (await verifier()).verifyMessage(message, RPC, intents);
+  const message = fromBase64(transaction.messageBytes);
+  const intents = knownIntents(plan).map(fromBase64);
+  const verified = await (await verifier()).verifyMessage(message, SURFNET_RPC, intents);
 
   return { ...verified, matches: verified.message === plan.message } satisfies Verified;
 }

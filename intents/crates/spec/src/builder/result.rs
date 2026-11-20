@@ -141,12 +141,23 @@ impl AccountMetaV1 {
 #[derive(Clone, Copy)]
 pub struct ReadyInstructions<'a> {
     cursor: Cursor<'a>,
-    remaining: u8,
+    remaining: Remaining,
+}
+
+#[derive(Clone, Copy)]
+enum Remaining {
+    Count(u8),
+    UntilEnd,
 }
 
 impl<'a> ReadyInstructions<'a> {
     pub fn new(section: &'a [u8], num_instructions: u8) -> Self {
-        Self { cursor: Cursor::new(section), remaining: num_instructions }
+        Self { cursor: Cursor::new(section), remaining: Remaining::Count(num_instructions) }
+    }
+
+    /// The instructions of a section that holds no count: each instruction to the end of the bytes.
+    pub fn until_end(section: &'a [u8]) -> Self {
+        Self { cursor: Cursor::new(section), remaining: Remaining::UntilEnd }
     }
 
     /// Reads every instruction, and checks that the section holds nothing after the last one.
@@ -169,11 +180,16 @@ impl<'a> Iterator for ReadyInstructions<'a> {
     type Item = Result<ReadyInstruction<'a>, SpecError>;
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.remaining = self.remaining.checked_sub(1)?;
+        match self.remaining {
+            Remaining::Count(count) => self.remaining = Remaining::Count(count.checked_sub(1)?),
+            Remaining::UntilEnd if self.cursor.rest().is_empty() => return None,
+            Remaining::UntilEnd => {}
+        }
+
         let instruction = self.read();
 
         if instruction.is_err() {
-            self.remaining = 0;
+            self.remaining = Remaining::Count(0);
         }
 
         Some(instruction)
@@ -248,6 +264,10 @@ mod tests {
         assert_eq!(first.accounts.get(1).unwrap().role(), Ok(AccountRole::ReadonlySigner));
         assert_eq!(first.data, [12, 0]);
         assert_eq!(ready.instructions().unwrap().count(), 2);
+
+        let truncated = section.get(..section.len() - 1).unwrap();
+        assert_eq!(ReadyInstructions::until_end(&section).filter(Result::is_ok).count(), 2);
+        assert_eq!(ReadyInstructions::until_end(truncated).last().unwrap().err(), Some(SpecError::Truncated));
     }
 
     #[test]

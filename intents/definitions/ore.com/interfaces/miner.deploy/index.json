@@ -1,7 +1,0 @@
-{
-  "head": "1.0.0",
-  "approveNewVersions": false,
-  "approvals": {
-    "ore.com/ore-deploy": ["1.0.0"]
-  }
-}

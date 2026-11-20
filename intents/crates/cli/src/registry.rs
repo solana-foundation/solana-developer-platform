@@ -7,14 +7,14 @@
 use std::collections::HashMap;
 use std::path::PathBuf;
 
-use sdp_intents_client::{read_keypair_file, Client, Keypair, Signer as _};
+use sdp_intents_client::{Client, Keypair, Signer as _};
 use sdp_intents_planner::{AccountMeta, Budget, Instruction, Transaction};
 use sdp_intents_registry_client::{RegistryInstruction, REGISTRY_PROGRAM};
 use sdp_intents_spec::Address;
 
-use crate::lint::{compile_tree, Outcome};
-use crate::output::{self, Format};
-use crate::settings::read_settings;
+use crate::args::{address, keypair};
+use crate::lint::Outcome;
+use crate::output::Format;
 use crate::sync::{Step, StepSigner, Sync};
 use crate::tree::Tree;
 use sdp_intents_squads as squads;
@@ -136,14 +136,7 @@ impl Sender {
 }
 
 fn multisig(args: &SyncArgs) -> Result<Option<Address>, String> {
-    args.squads
-        .as_deref()
-        .map(|text| parse_address(text).ok_or_else(|| format!("`{text}` is not an address")))
-        .transpose()
-}
-
-pub(crate) fn parse_address(text: &str) -> Option<Address> {
-    bs58::decode(text).into_vec().ok().and_then(|bytes| bytes.try_into().ok()).map(Address)
+    args.squads.as_deref().map(address).transpose()
 }
 
 /// The signer, and the steps that the registry still needs.
@@ -153,18 +146,16 @@ struct Planned {
 }
 
 fn planned(args: &SyncArgs) -> Result<Planned, String> {
-    let keypair = read_keypair_file(&args.keypair)
-        .map_err(|error| format!("cannot read the keypair `{}`: {error}", args.keypair.display()))?;
+    let keypair = keypair(&args.keypair)?;
     let tree = Tree::read(&args.root)?;
-    let compiled = compile_tree(&tree);
-
-    if !compiled.reports.is_empty() {
-        print!("{}", output::render(Format::Human, &compiled.reports, &[]));
-        return Err("the definitions have findings, so they cannot be published".to_owned());
-    }
-
-    let settings = read_settings(&tree)?;
-    let addresses = Sync::addresses(&compiled.catalog)?;
+    let checked = match crate::lint::check(&tree) {
+        Ok(checked) => checked,
+        Err(findings) => {
+            print!("{}", findings.render(Format::Human));
+            return Err("the definitions have findings, so they cannot be published".to_owned());
+        }
+    };
+    let addresses = [Sync::addresses(checked.catalog())?, Sync::list_addresses(checked.lists())?].concat();
     let fetched = Client::new(&args.rpc).accounts(&addresses).map_err(|error| error.to_string())?;
     let accounts: HashMap<_, _> = addresses
         .into_iter()
@@ -178,9 +169,10 @@ fn planned(args: &SyncArgs) -> Result<Planned, String> {
         None => writer,
     };
     let sync = Sync {
-        catalog: &compiled.catalog,
-        organizations: &settings.organizations,
-        indexes: &settings.indexes,
+        catalog: checked.catalog(),
+        organizations: &checked.settings().organizations,
+        indexes: &checked.settings().indexes,
+        lists: checked.lists(),
         accounts: &accounts,
         writer,
         authority,

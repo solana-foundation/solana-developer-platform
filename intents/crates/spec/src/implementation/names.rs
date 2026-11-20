@@ -12,7 +12,7 @@ use bytemuck::{Pod, Zeroable};
 use super::account::AddressSource;
 use super::view::Implementation;
 use super::wire::{AccountV1, RecipeKind};
-use crate::{PoolRefV1, SpecError, TableRefV1};
+use crate::{PoolRefV1, SpecError, TableRefV1, NAMES_MINOR};
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -43,13 +43,12 @@ impl NameV1 {
 
         match account.address()? {
             source @ (AddressSource::Value(_) | AddressSource::Pda { .. }) => Ok(source),
-            _ => Err(SpecError::BadCode),
+            AddressSource::Static { .. } | AddressSource::Ata { .. } | AddressSource::HasOne { .. } => {
+                Err(SpecError::BadCode)
+            }
         }
     }
 }
-
-/// The spec minor version that adds names and the stated payer.
-pub(super) const NAMES_MINOR: u8 = 2;
 
 impl<'a> Implementation<'a> {
     /// The names, or none before spec 1.2.
@@ -60,8 +59,15 @@ impl<'a> Implementation<'a> {
         }
     }
 
+    /// The label of a name, rendered with the intent's inputs and outputs.
+    pub fn name_label(&self, name: &NameV1) -> Result<crate::template::Template<'a>, SpecError> {
+        let label = self.text(name.label)?;
+
+        Ok(crate::template::Template::unchecked(label, crate::template::TemplateScope::VALUES))
+    }
+
     /// The names' fixed part, after the recipe's fixed part in the extension area.
-    pub(super) fn names_fixed(&self) -> Result<Option<&'a NamesDocV1>, SpecError> {
+    pub(crate) fn names_fixed(&self) -> Result<Option<&'a NamesDocV1>, SpecError> {
         if self.spec_minor() < NAMES_MINOR {
             return Ok(None);
         }
@@ -77,7 +83,11 @@ impl<'a> Implementation<'a> {
             RecipeKind::Flow => core::mem::size_of::<super::flow::FlowDocV1>(),
             RecipeKind::Shielded => core::mem::size_of::<super::shielded::ShieldedDocV1>(),
             RecipeKind::Read => core::mem::size_of::<super::read::ReadDocV1>(),
-            _ => 0,
+            RecipeKind::Static
+            | RecipeKind::Program
+            | RecipeKind::Remote
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::RemoteOutputs => 0,
         })
     }
 }

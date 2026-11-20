@@ -15,14 +15,16 @@ export type Recipe =
   | "remote outputs";
 
 /// An interface input as the form reads it. `amountMint` is the reference to the mint whose
-/// decimals an amount uses, such as `{inputs.mint}`. It is `null` for an amount of an output mint,
-/// because the service converts a decimal only when an input names the mint.
+/// decimals an amount uses, such as `{inputs.mint}` or `{outputs.shareMint}`. An amount of an
+/// output mint takes a decimal only when the implementation binds the output to an account.
 export interface Input {
   name: string;
   type: string;
   signer: boolean;
   optional: boolean;
   amountMint: string | null;
+  /// The kind of the entries that the interface's suggestions offer for the input, such as `mint`.
+  labelKind: string | null;
 }
 
 /// A local wallet's private balances, from its unspent notes in the privacy ring: SOL in lamports,
@@ -43,6 +45,8 @@ export interface InterfaceDocument {
   inputs: Input[];
   outputs: { name: string; type: string }[];
   postConditions: string[];
+  /// The organization list that suggests input values, such as `solana.org/assets`.
+  suggestions: string | null;
 }
 
 /// An interface as `intents/definitions` writes it. The service decompiles it from the registry.
@@ -51,12 +55,14 @@ export interface InterfaceDefinition {
   version: string;
   read?: true;
   settlement?: "async";
+  suggestions?: string;
   inputs: {
     name: string;
-    type: string;
+    type: string | { array: string };
     signer?: boolean;
     optional?: boolean;
     display?: { amount?: { mint: string } };
+    labelKind?: string;
   }[];
   outputs: { name: string; type: string | { array: string } }[];
   display: string;
@@ -226,7 +232,6 @@ export interface Plan {
   rpcCalls: Record<string, number>;
 }
 
-/// One step of a `sign`: a plan, named, with what its signer signs.
 /// Every whole intent that a plan holds, base64, which a verifier and a wallet render from.
 export function knownIntents(plan: Pick<Plan, "intents" | "flowIntent">): string[] {
   const intents = plan.intents.map((planned) => planned.intent);
@@ -234,13 +239,14 @@ export function knownIntents(plan: Pick<Plan, "intents" | "flowIntent">): string
   return plan.flowIntent === null ? intents : [...intents, plan.flowIntent];
 }
 
+/// One step of a `sign`: a plan, named, with what its signer signs.
 export interface SignStep extends Omit<Plan, "request" | "rpcCalls"> {
   name: string;
   signs: "transaction" | "digest" | "message";
   /// `bunker` when the transaction runs a bunker's signed text: the bunker checks the text onchain,
-  /// so no segment is there for a verifier to check, and `unverified` lists every instruction.
+  /// so no segment is there for a verifier to check. The service sets it, so the page reads it as
+  /// a label only. The wallet reads a relay's shape from the transaction itself.
   checkedBy?: "bunker";
-  unverified?: number[];
 }
 
 /// A bunker's text (`programs/bunker`): the owner's wallet signs it in place of a transaction, and
@@ -280,6 +286,7 @@ export type Next =
 /// Every call of the loop answers the same shape. The caller keeps `progress` and sends it back
 /// unchanged.
 export interface Answer {
+  transactions: { step: string; signature: string }[];
   progress: Record<string, unknown>;
   /// Each step of the request, for a wizard. A request that is not a flow has one step.
   steps: { name: string; state: "done" | "current" | "pending" | "stopped" }[];
@@ -350,10 +357,28 @@ interface ErrorBody {
 /// An owner's bunker (`programs/bunker`): its account, and its vault, which holds the funds. The
 /// nonce is `null` before the bunker's first intent opens it.
 export interface Bunker {
+  walletRegistered: boolean;
   owner: string;
   bunker: string;
   vault: string;
+  /// The vault's book, whose labels the bunker's text prints.
+  book: string;
   nonce: string | null;
+  relay?: { feePayer: string; recipient: string; mint: string; amount: string } | null;
+}
+
+/// One entry of a labels list: the label that names an address, and the kind of the address.
+export interface LabelEntry {
+  address: string;
+  label: string;
+  kind: string;
+}
+
+/// A labels list: an organization's list, or a user's book. A list that does not exist yet has no
+/// entries.
+export interface LabelList {
+  address: string;
+  entries: LabelEntry[];
 }
 
 export interface BunkerTransaction {
@@ -495,11 +520,27 @@ export const api = {
       "/wallet"
     ),
   bunker: (owner: string) => call<Bunker>(`/v1/bunker/${owner}`),
+  createBunkerWallet: (owner: string, feePayer: string | null) =>
+    post<{
+      wallet: { address: string; type: "bunker" };
+      signature: string | null;
+      transaction: NonNullable<Plan["transaction"]> | null;
+    }>("/v1/wallets", {
+      type: "bunker",
+      owner,
+      ...(feePayer === null
+        ? { execution: { type: "relay", relay: "local-kora" } }
+        : { payers: { fee: feePayer } }),
+    }),
+  /// An organization's list by its id, such as `solana.org/assets`.
+  labelList: (id: string) => call<LabelList>(`/v1/labels/${idPath(id)}`),
+  book: (owner: string) => call<LabelList>(`/v1/labels/book/${owner}`),
   privateBunker: (owner: string) => call<PrivateBunker>(`/v1/bunker/private/${owner}`),
   privateNotes: (owner: string, derivation: string) =>
     post<PrivateNotes>("/v1/bunker/private/notes", { owner, derivation }),
-  privateRegister: (owner: string, derivation: string) =>
-    post<PrivateRegistration>("/v1/bunker/private/register", { owner, derivation }),
+  /// `feePayer` pays the rent of the registration's record, which makes a proof register once.
+  privateRegister: (owner: string, derivation: string, feePayer: string) =>
+    post<PrivateRegistration>("/v1/bunker/private/register", { owner, derivation, feePayer }),
   privatePrepare: (body: {
     owner: string;
     derivation: string;
@@ -520,10 +561,6 @@ export const api = {
     ),
 };
 
-function inputMint(reference: string | undefined): string | null {
-  return reference?.startsWith("{inputs.") ? reference : null;
-}
-
 /// The form's view of an interface definition.
 export function interfaceForm(definition: InterfaceDefinition): InterfaceDocument {
   return {
@@ -532,17 +569,24 @@ export function interfaceForm(definition: InterfaceDefinition): InterfaceDocumen
     display: definition.display,
     inputs: definition.inputs.map((input) => ({
       name: input.name,
-      type: input.type,
+      type: typeName(input.type),
       signer: input.signer ?? false,
       optional: input.optional ?? false,
-      amountMint: inputMint(input.display?.amount?.mint),
+      amountMint: input.display?.amount?.mint ?? null,
+      labelKind: input.labelKind ?? null,
     })),
     outputs: definition.outputs.map((output) => ({
       name: output.name,
-      type: typeof output.type === "string" ? output.type : `${output.type.array}[]`,
+      type: typeName(output.type),
     })),
     postConditions: definition.postConditions.map((condition) => condition.message),
+    suggestions: definition.suggestions ?? null,
   };
+}
+
+/// `address[]` for an array of addresses.
+function typeName(type: string | { array: string }): string {
+  return typeof type === "string" ? type : `${type.array}[]`;
 }
 
 const REMOTE_RECIPES: Record<NonNullable<ImplementationDefinition["recipe"]["returns"]>, Recipe> = {

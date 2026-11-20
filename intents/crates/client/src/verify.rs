@@ -1,7 +1,8 @@
 //! Verifies a transaction for its signer: the planner's verifier, answered over RPC. A wallet calls
 //! [`Client::verify_message`] with the message that it signs, of any version.
 
-use sdp_intents_planner::{verify_transaction, AccountMap, Transaction, VerifiedTransaction, VerifyStep};
+use sdp_intents_planner::{verify_transaction_labeled, AccountMap, Transaction, VerifiedTransaction, VerifyStep};
+use sdp_intents_spec::Address;
 
 use crate::message::{LookupTable, WireMessage};
 use crate::{Client, ClientError};
@@ -13,16 +14,26 @@ const MAX_FETCH_ROUNDS: usize = 8;
 impl Client {
     /// The plan message that `message` proves, and the instructions that no segment holds. `known`
     /// holds the intents that the signer knows, such as its plan's, which the message of a private
-    /// intent renders from.
-    pub fn verify_message(&self, message: &[u8], known: &[&[u8]]) -> Result<VerifiedTransaction, ClientError> {
-        self.verify(&self.decode(&WireMessage::parse(message)?)?, known)
+    /// intent renders from. `book` is the signer's book of labels, as the plan request names it.
+    pub fn verify_message(
+        &self,
+        message: &[u8],
+        known: &[&[u8]],
+        book: Option<&Address>,
+    ) -> Result<VerifiedTransaction, ClientError> {
+        self.verify(&self.decode(&WireMessage::parse(message)?)?, known, book)
     }
 
-    pub fn verify(&self, transaction: &Transaction, known: &[&[u8]]) -> Result<VerifiedTransaction, ClientError> {
+    pub fn verify(
+        &self,
+        transaction: &Transaction,
+        known: &[&[u8]],
+        book: Option<&Address>,
+    ) -> Result<VerifiedTransaction, ClientError> {
         let mut accounts = AccountMap::default();
 
         for _ in 0..MAX_FETCH_ROUNDS {
-            match verify_transaction(transaction, &accounts, known)? {
+            match verify_transaction_labeled(transaction, &accounts, known, book)? {
                 VerifyStep::Fetch(addresses) => accounts.insert_fetched(&addresses, self.fetch(&addresses)?),
                 VerifyStep::Done(verified) => return Ok(*verified),
             }

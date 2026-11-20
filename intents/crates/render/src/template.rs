@@ -1,9 +1,10 @@
 //! Renders a compiled template, such as `Send {i3} {i2} to {i1}`, in one of two columns.
 //!
-//! The message is what a signer reads and signs. It names tokens by mint address, because anyone
-//! can name a token "USDC", and it refuses text that is not printable ASCII, so that no character
-//! can look like another. The display is for people, and shortens addresses. `DESIGN.md`, section
-//! 4.5, gives the rules.
+//! The message is what a signer reads and signs. It names a token by its mint address, because
+//! anyone can name a token "USDC", unless a name prints a label in its place: a derived name of the
+//! implementation, or a label from the signer's own book. It refuses text that is not printable
+//! ASCII, so that no character can look like another. The display is for people, and shortens
+//! addresses. `DESIGN.md`, section 4.5, gives the rules.
 
 use alloc::borrow::ToOwned;
 use alloc::format;
@@ -11,7 +12,10 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use sdp_intents_engine::Chain;
-use sdp_intents_spec::{Address, BaseType};
+use sdp_intents_spec::mint::NATIVE_MINT;
+use sdp_intents_spec::template::PayerRole;
+use sdp_intents_spec::text::signable_value;
+use sdp_intents_spec::{Address, BaseType, Placeholder, Template, TemplatePart};
 
 use crate::values::{Typed, Value, Values};
 use crate::RenderError;
@@ -23,55 +27,32 @@ pub enum Column {
 }
 
 impl<C: Chain> Values<'_, '_, C> {
-    pub fn render(&self, template: &[u8], column: Column) -> Result<String, RenderError> {
-        let mut out = String::new();
-        let mut rest = template;
+    /// The template with each placeholder's value. [`Template::parts`] refuses literal text that a
+    /// signer must not read, and a placeholder that the template's place cannot name.
+    pub fn render(&self, template: Template<'_>, column: Column) -> Result<String, RenderError> {
+        template.parts().try_fold(String::new(), |mut out, part| {
+            match part.map_err(|_| RenderError::BadTemplate)? {
+                TemplatePart::Literal(text) => out.push_str(text),
+                TemplatePart::Brace(brace) => out.push(brace),
+                TemplatePart::Placeholder(placeholder) => out.push_str(&self.placeholder(placeholder, column)?),
+            }
 
-        while !rest.is_empty() {
-            let run = rest.iter().position(|byte| matches!(byte, b'{' | b'}')).unwrap_or(rest.len());
-            let (text, tail) = rest.split_at(run);
-            out.push_str(core::str::from_utf8(text).map_err(|_| RenderError::BadTemplate)?);
-
-            rest = match tail {
-                [b'{', b'{', after @ ..] => {
-                    out.push('{');
-                    after
-                }
-                [b'}', b'}', after @ ..] => {
-                    out.push('}');
-                    after
-                }
-                [b'{', after @ ..] => {
-                    let end = after.iter().position(|byte| *byte == b'}').ok_or(RenderError::BadTemplate)?;
-                    let (placeholder, after) = after.split_at(end);
-                    out.push_str(&self.placeholder(placeholder, column)?);
-                    after.get(1..).unwrap_or_default()
-                }
-                [] => tail,
-                _ => return Err(RenderError::BadTemplate),
-            };
-        }
-
-        Ok(out)
+            Ok(out)
+        })
     }
 
-    /// `i3` is input 3, `o0` is output 0, `p0` is the fee payer, and `a2` is account 2.
-    fn placeholder(&self, placeholder: &[u8], column: Column) -> Result<String, RenderError> {
-        let (letter, digits) = placeholder.split_first().ok_or(RenderError::BadTemplate)?;
-        let index: u8 =
-            core::str::from_utf8(digits).ok().and_then(|digits| digits.parse().ok()).ok_or(RenderError::BadTemplate)?;
-
-        let typed = match letter {
-            b'i' => self.input(index)?,
-            b'o' => self.output(index)?,
-            b'p' if index == 0 => address(*self.recipe.payers().fee),
-            b'p' => address(*self.recipe.payers().rent),
-            b'a' => address(*self.recipe.address(index).ok_or(RenderError::Unresolved)?),
-            _ => return Err(RenderError::BadTemplate),
+    fn placeholder(&self, placeholder: Placeholder<'_>, column: Column) -> Result<String, RenderError> {
+        let typed = match placeholder {
+            Placeholder::Input(index) => self.input(index)?,
+            Placeholder::Output(index) => self.output(index)?,
+            Placeholder::Payer(PayerRole::Fee) => address(*self.recipe.payers().fee),
+            Placeholder::Payer(PayerRole::Rent) => address(*self.recipe.payers().rent),
+            Placeholder::Account(index) => address(*self.recipe.address(index).ok_or(RenderError::Unresolved)?),
+            Placeholder::Landed(_) | Placeholder::Event(_) => return Err(RenderError::BadTemplate),
         };
 
         let label = match (&typed.value, typed.base) {
-            (Value::Address(address), BaseType::Address) => self.label(address),
+            (Value::Address(address), BaseType::Address | BaseType::Mint) => self.label(address),
             _ => None,
         };
 
@@ -101,16 +82,14 @@ fn render_value(
         }
         Value::Signed(integer) => with_decimals(integer.to_string(), decimals),
         Value::Bool(value) => value.to_string(),
-        Value::Address(address)
-            if column == Column::Display && base == BaseType::Mint && *address == Address::default() =>
-        {
+        Value::Address(address) if column == Column::Display && base == BaseType::Mint && *address == NATIVE_MINT => {
             "SOL".to_owned()
         }
         Value::Address(address) if column == Column::Display && base == BaseType::Address => {
             shortened(&base58(address))
         }
         Value::Address(address) => base58(address),
-        Value::Text(text) if column == Column::Message && !text.bytes().all(|byte| (b' '..=b'~').contains(&byte)) => {
+        Value::Text(text) if column == Column::Message && !signable_value(text.as_bytes()) => {
             return Err(RenderError::UnsafeText);
         }
         Value::Text(text) => (*text).to_owned(),

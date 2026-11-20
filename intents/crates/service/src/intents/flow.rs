@@ -133,7 +133,7 @@ impl Bindings<'_> {
                 >>(
                 )?))
             }
-            other => Ok(other.clone()),
+            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => Ok(other.clone()),
         }
     }
 

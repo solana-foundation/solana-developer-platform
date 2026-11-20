@@ -41,10 +41,12 @@ pub(crate) fn handler(ctx: &mut Context<BuildWithdrawV1>, args: BuildWithdrawV1A
 
     let asset = accounts.market.asset.address();
 
-    if token_account_amount(&accounts.owner_asset_account)?.is_none() {
-        let asset_account = accounts.owner_asset_account.address();
-        build.create_associated_token_account_idempotent_at(asset_account, accounts.owner.address(), asset, &TOKEN)?;
-    }
+    build.create_associated_token_account_if_missing(
+        &accounts.owner_asset_account,
+        accounts.owner.address(),
+        asset,
+        &TOKEN,
+    )?;
 
     build.instruction(&LENDING_PROGRAM, &metas(accounts), &data(&args))?;
     build.output(accounts.market.share_mint.address().as_ref());

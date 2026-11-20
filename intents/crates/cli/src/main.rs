@@ -2,7 +2,10 @@
 //! commands. `lint` checks the definitions, `plan` and `apply` publish them to the registry,
 //! `prepare` plans intents over RPC, and `verify` and `send` act as the plan's signer.
 
+mod args;
 mod config;
+mod indexes;
+mod labels;
 mod lint;
 mod multisig;
 mod output;

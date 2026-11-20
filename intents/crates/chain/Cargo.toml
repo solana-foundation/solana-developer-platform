@@ -32,10 +32,13 @@ solana-rpc-client-api = "=4.3.2"
 solana-sdk-ids = "=3.1.0"
 solana-signature = "=3.5.2"
 solana-transaction = "=4.3.0"
-tokio = { version = "=1.54.1", features = ["rt", "sync", "time"] }
+tokio = { version = "=1.54.1", features = ["macros", "rt", "sync", "time"] }
 
+# `tokio-tungstenite`, which the pubsub client uses, serves a websocket to the follower's tests.
 [dev-dependencies]
-tokio = { version = "=1.54.1", features = ["macros", "rt-multi-thread"] }
+futures-util = { version = "=0.3.34", features = ["sink"] }
+tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread"] }
+tokio-tungstenite = "=0.28.0"
 
 [lints]
 workspace = true

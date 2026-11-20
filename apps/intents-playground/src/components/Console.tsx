@@ -16,20 +16,24 @@ import {
   type Wallet,
 } from "@/api";
 import {
-  base58,
   connectedWallet,
-  fromBase58,
   signedTransaction,
   signerAddresses,
   signTransaction,
 } from "@/browser-wallet";
 import { signText } from "@/bunker";
+import { LabelForm } from "@/components/AddLabel";
 import { Snippets } from "@/components/Code";
 import { JsonView } from "@/components/JsonView";
 import { Instructions, ProposedAs, StepRows } from "@/components/Plan";
+import { base58, fromBase58, fromBase64, toBase64 } from "@/encoding";
+import { errorMessage } from "@/errors";
 import { explorerUrl, programError, shortAddress } from "@/known";
+import { addressKind } from "@/labels";
 import { balanceChanges } from "@/landed";
-import { label, nameOf, sections, tokens } from "@/message";
+import { nameOf, sections, tokens } from "@/message";
+import { useBook, useBunker } from "@/queries";
+import { surfnetRpc } from "@/rpc";
 import {
   type Action,
   type Call,
@@ -57,6 +61,10 @@ interface Props {
   ready: boolean;
   wallets: Wallet[];
   onSent: (signature: string) => void;
+  /// Makes every call as soon as the console opens.
+  autoRun?: boolean;
+  /// Runs once, when the last call of the request lands.
+  onFinished?: () => void;
 }
 
 /// The browser's verification of one step, by the step's message bytes.
@@ -82,6 +90,14 @@ export function Console(props: Props) {
   const last = calls.at(-1);
   const failed = last !== undefined && !last.outcome.ok;
   const finished = latest !== null && action === null && !failed;
+  const reported = useRef(false);
+
+  useEffect(() => {
+    if (finished && !reported.current) {
+      reported.current = true;
+      props.onFinished?.();
+    }
+  });
 
   return (
     <div className="console">
@@ -199,7 +215,22 @@ function useRun(props: Props) {
     clearChecks();
   };
 
-  return { calls, action, busy, checks, prover, setProver, perform, runAll, reset };
+  const approveText = async (step: TextStep) => {
+    await perform({ kind: "signText", step }, {});
+    const next = nextAction(made.current);
+    if (next?.kind === "continue") await perform(next, {});
+  };
+
+  const autoStarted = useRef(false);
+
+  useEffect(() => {
+    if (props.autoRun === true && !autoStarted.current) {
+      autoStarted.current = true;
+      runAll().catch(() => undefined);
+    }
+  });
+
+  return { calls, action, busy, checks, prover, setProver, perform, approveText, runAll, reset };
 }
 
 /// The browser's verification of each step to sign.
@@ -219,8 +250,7 @@ function useChecks() {
 
       return verified;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      setChecks((all) => ({ ...all, [key]: { state: "failed", message } }));
+      setChecks((all) => ({ ...all, [key]: { state: "failed", message: errorMessage(error) } }));
       throw error;
     }
   };
@@ -243,12 +273,12 @@ async function callFor(action: Action, choice: Choice, context: CallContext): Pr
     case "continue": {
       const body = choice.stop === true ? { ...action.body, stop: true } : action.body;
 
-      return {
-        kind: "service",
-        route: "continue",
-        body,
-        outcome: await timed(() => api.resume(body)),
-      };
+      const outcome = await timed(() => api.resume(body));
+      if (outcome.ok) {
+        for (const transaction of outcome.value.transactions) context.onSent(transaction.signature);
+      }
+
+      return { kind: "service", route: "continue", body, outcome };
     }
     case "build": {
       const { step, spend } = action;
@@ -286,25 +316,36 @@ async function signWithWallet(step: TextStep): Promise<string> {
   return signText(connected, step.text);
 }
 
+/// A hint for the page's labels only. The service sets `checkedBy`, so it never decides what the
+/// wallet signs.
 function byBunker(step: SignStep): boolean {
   return step.checkedBy === "bunker";
 }
 
 /// Signs only a step whose verification proves its message. Instructions in no segment need the
 /// caller's consent, and the wallet checks the same list again. A bunker's transaction carries its
-/// owner's signed text, which the bunker checks onchain, so the fee payer sends it unverified.
+/// owner's signed text, which the bunker checks onchain. The page sends it with no list: the wallet
+/// reads its relay shape itself and signs it with the fee payer's key alone.
 async function send(step: SignStep, choice: Choice, context: CallContext): Promise<Landed> {
   const transaction = step.transaction;
 
   if (transaction === undefined) throw new Error("the step holds no transaction");
 
-  if (byBunker(step)) {
-    const { signature } = await signAndSend(transaction, step.unverified ?? [], []);
-    context.onSent(signature);
+  const accepted = byBunker(step)
+    ? { unverified: [], intents: [] }
+    : await acceptedBySigner(step, choice, context);
+  const { signature } = await signAndSend(transaction, accepted.unverified, accepted.intents);
+  context.onSent(signature);
 
-    return { signature, changes: await balanceChanges(signature) };
-  }
+  return { signature, changes: await balanceChanges(signature) };
+}
 
+/// The instructions in no segment that the signer accepts, and the intents that the wallet checks.
+async function acceptedBySigner(
+  step: SignStep,
+  choice: Choice,
+  context: CallContext
+): Promise<{ unverified: number[]; intents: string[] }> {
   const verified = await context.verify(step);
 
   if (!verified.matches || verified.intents.length === 0) {
@@ -317,11 +358,7 @@ async function send(step: SignStep, choice: Choice, context: CallContext): Promi
     throw new Error(`Instructions ${verified.unverified.join(", ")} are in no checked segment.`);
   }
 
-  const intents = knownIntents(step);
-  const { signature } = await signAndSend(transaction, verified.unverified, intents);
-  context.onSent(signature);
-
-  return { signature, changes: await balanceChanges(signature) };
+  return { unverified: verified.unverified, intents: knownIntents(step) };
 }
 
 /// The connected browser wallet signs first when the transaction names it. The page sends a
@@ -331,9 +368,7 @@ async function signAndSend(
   unverified: number[],
   intents: string[]
 ): Promise<{ signature: string }> {
-  const message = Uint8Array.from(atob(transaction.messageBytes), (character) =>
-    character.charCodeAt(0)
-  );
+  const message = fromBase64(transaction.messageBytes);
   const connected = connectedWallet.get();
 
   if (connected === null || !signerAddresses(message).includes(connected.account.address)) {
@@ -363,18 +398,10 @@ async function signAndSend(
 }
 
 async function sendRaw(transaction: Uint8Array): Promise<string> {
-  const encoded = btoa(String.fromCharCode(...transaction));
-  const response = await fetch("/rpc", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "sendTransaction",
-      params: [encoded, { encoding: "base64", preflightCommitment: "confirmed" }],
-    }),
-  });
-  const body: unknown = await response.json();
+  const body = await surfnetRpc("sendTransaction", [
+    toBase64(transaction),
+    { encoding: "base64", preflightCommitment: "confirmed" },
+  ]);
   const result = typeof body === "object" && body !== null ? Reflect.get(body, "result") : null;
 
   if (typeof result !== "string")
@@ -406,9 +433,7 @@ function callError(error: unknown): CallError {
     };
   }
 
-  const message = error instanceof Error ? error.message : String(error);
-
-  return { status: null, code: "error", message, logs: [] };
+  return { status: null, code: "error", message: errorMessage(error), logs: [] };
 }
 
 function logsOf(details: unknown): string[] {
@@ -512,9 +537,8 @@ function SendBody(props: { step: SignStep; run: Run; wallets: Wallet[] }) {
   if (byBunker(step)) {
     return (
       <>
-        <Approval message={step.message} wallets={props.wallets} />
         <div className="check-line check-good">
-          ✓ The bunker checks this signed text onchain, so the fee payer has nothing to verify.
+          ✓ The bunker checks the owner's signed text onchain.
         </div>
         <Snippets snippets={bunkerSendSnippets(compiled)} />
       </>
@@ -583,7 +607,9 @@ function ActionCard(props: { number: number; action: Action; run: Run; props: Pr
           <RunButton
             label={run.busy ? "Signing…" : "Sign the text in your wallet"}
             disabled={run.busy}
-            onClick={perform({})}
+            onClick={() => {
+              run.approveText(action.step).catch(() => undefined);
+            }}
           />
         </Card>
       );
@@ -725,41 +751,82 @@ function SignView(props: { step: SignStep; check: Check | undefined; wallets: Wa
   );
 }
 
-/// The message as a wallet shows it: what the intent does first, then the cluster, the expiry, the
-/// payer, and what the chain checks.
+/// The message as a wallet shows it, closed to one line of what the intent does. Open, it shows the
+/// cluster, the expiry, the payer, and what the chain checks. In bunker mode each address takes a
+/// label in the bunker's book.
 function Approval({ message, wallets }: { message: string; wallets: Wallet[] }) {
   const [what = [], ...rest] = sections(message);
+  const [labeling, setLabeling] = useState<string | null>(null);
+  const book = useBook().data?.entries ?? [];
+  const onLabel = (useBunker().data ?? null) === null ? null : setLabeling;
+  const labeled = new Set(book.map((entry) => entry.address));
 
   return (
-    <div className="approval">
-      <div className="approval-label">The signer reads</div>
-      <div className="approval-what">
-        <Parts parts={what} wallets={wallets} />
-      </div>
-      {rest.map((section) => (
-        <div key={section.join("|")} className="approval-meta">
-          <Parts parts={section} wallets={wallets} />
+    <details className="approval">
+      <summary>
+        <span className="approval-label">The signer reads</span>
+        <span className="approval-preview">
+          <Parts parts={what} wallets={wallets} labeled={labeled} onLabel={null} />
+        </span>
+      </summary>
+      <div className="approval-body">
+        <div className="approval-what">
+          <Parts parts={what} wallets={wallets} labeled={labeled} onLabel={onLabel} />
         </div>
-      ))}
-      <details className="approval-exact">
-        <summary>Exact text</summary>
-        <code>{message}</code>
-      </details>
-    </div>
+        {rest.map((section) => (
+          <div key={section.join("|")} className="approval-meta">
+            <Parts parts={section} wallets={wallets} labeled={labeled} onLabel={onLabel} />
+          </div>
+        ))}
+        {labeling !== null && (
+          <LabelForm
+            key={labeling}
+            address={labeling}
+            kind={addressKind(labeling)}
+            onClose={() => setLabeling(null)}
+          />
+        )}
+        <details className="approval-exact">
+          <summary>Exact text</summary>
+          <code>{message}</code>
+        </details>
+      </div>
+    </details>
   );
 }
 
-function Parts({ parts, wallets }: { parts: string[]; wallets: Wallet[] }) {
-  return parts.map((part, index) => (
+/// The text of each part as it is. An address that the text holds in full shows short, with the
+/// name that the playground knows for it. An address that the book already labels takes no new label.
+function Parts(props: {
+  parts: string[];
+  wallets: Wallet[];
+  labeled: Set<string>;
+  onLabel: ((address: string) => void) | null;
+}) {
+  const { onLabel } = props;
+
+  return props.parts.map((part, index) => (
     // biome-ignore lint/suspicious/noArrayIndexKey: a part's position in its section is its identity.
     <span key={index} className="approval-part">
-      {tokens(part, wallets).map((token, at) =>
+      {tokens(part, props.wallets).map((token, at) =>
         "text" in token ? (
           token.text
         ) : (
           // biome-ignore lint/suspicious/noArrayIndexKey: a token's position is its identity.
           <span key={at} className="name-chip" title={token.address}>
-            {label(token)}
+            {shortAddress(token.address)}
+            {token.name !== null && <span className="name-chip-known"> {token.name}</span>}
+            {onLabel !== null && !props.labeled.has(token.address) && (
+              <button
+                type="button"
+                className="chip-label"
+                title="Add label"
+                aria-label={`Add a label for ${token.address}`}
+                onClick={() => onLabel(token.address)}
+              >
+                +
+              </button>
+            )}
           </span>
         )
       )}
@@ -827,7 +894,21 @@ function ServiceResult({ outcome }: { outcome: Outcome<Answer> }) {
         )}
         <span className="result-time">{outcome.ms} ms</span>
       </div>
-      {outcome.ok ? <JsonView value={outcome.value} /> : <ErrorView error={outcome.error} />}
+      {outcome.ok ? (
+        <>
+          {outcome.value.transactions.map((transaction) => (
+            <div className="section-sub" key={`${transaction.step}:${transaction.signature}`}>
+              Step {transaction.step}:{" "}
+              <a href={explorerUrl("tx", transaction.signature)} target="_blank" rel="noreferrer">
+                View transaction
+              </a>
+            </div>
+          ))}
+          <JsonView value={outcome.value} />
+        </>
+      ) : (
+        <ErrorView error={outcome.error} />
+      )}
     </div>
   );
 }

@@ -55,7 +55,8 @@ fn the_planner_builds_the_verify_intent_of_a_client() {
     let mut svm = svm().unwrap();
     let published = publish_transfer(&mut svm, definitions::SYSTEM_TRANSFER, true).unwrap();
     let wallets = wallets(&mut svm).unwrap();
-    let documents = published.compile(&intent("system-transfer", &wallets, SOL), &wallets.fee_payer.pubkey()).unwrap();
+    let documents =
+        published.compile(&intent("system.token.transfer", &wallets, SOL), &wallets.fee_payer.pubkey()).unwrap();
 
     let plan = prepare(&svm, &documents).unwrap();
     let by_hand = published.verify_instruction(&svm, &documents, &[], &[], unguarded(&svm, 1, NO_RENT)).unwrap();
@@ -71,8 +72,10 @@ fn verifies_a_plan_of_two_intents() {
     let mut svm = svm().unwrap();
     let published = publish_transfer(&mut svm, definitions::SYSTEM_TRANSFER, true).unwrap();
     let wallets = wallets(&mut svm).unwrap();
-    let first = published.compile(&intent("system-transfer", &wallets, SOL), &wallets.fee_payer.pubkey()).unwrap();
-    let second = published.compile(&intent("system-transfer", &wallets, 2 * SOL), &wallets.fee_payer.pubkey()).unwrap();
+    let first =
+        published.compile(&intent("system.token.transfer", &wallets, SOL), &wallets.fee_payer.pubkey()).unwrap();
+    let second =
+        published.compile(&intent("system.token.transfer", &wallets, 2 * SOL), &wallets.fee_payer.pubkey()).unwrap();
 
     let plan = prepare_intents(&svm, &[&first, &second]).unwrap();
     let spans: Vec<_> = plan.intents.iter().map(|intent| (intent.verify, intent.span.clone())).collect();
@@ -151,7 +154,7 @@ fn verifies_an_spl_transfer_to_an_existing_token_account() {
     set_token_account(&mut svm, &source, &mint, &wallets.from.pubkey(), 500_000_000).unwrap();
     set_token_account(&mut svm, &destination, &mint, &wallets.to.pubkey(), 0).unwrap();
 
-    let intent = intent("spl-token-transfer", &wallets, 100_000_000)
+    let intent = intent("splToken.transfer", &wallets, 100_000_000)
         .replace("11111111111111111111111111111111", &mint.to_string())
         .replace(r#""amount": "100000000" }"#, r#""amount": "100000000", "memo": null }"#);
     let documents = published.compile(&intent, &wallets.fee_payer.pubkey()).unwrap();

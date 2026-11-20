@@ -40,7 +40,7 @@ impl Build<'_, '_> {
             url,
             applies: writer.table(&self.applies),
             post_conditions: writer.table(&self.post_conditions),
-            addresses: writer.table(self.addresses.as_slice()),
+            addresses: writer.addresses(&self.addresses),
             accounts: writer.table(&self.accounts),
             seeds: writer.table(&self.seeds),
             instructions: writer.table(&self.instructions),
@@ -85,12 +85,17 @@ impl Build<'_, '_> {
         limits::check(self.sink, "", "bytes in the pool", self.pool.len(), limits::POOL_BYTES);
         let fixed = ImplementationDocV1 { pool: writer.pool(&self.pool), ..fixed };
         let header = writer.header(DocumentKind::Implementation);
-        let bytes = writer.finish(&ImplementationDocV1 { header, ..fixed });
+        let bytes = crate::limits::written(writer.finish(&ImplementationDocV1 { header, ..fixed }), self.sink)?;
         limits::check(self.sink, "", "bytes in the document", bytes.len(), limits::DOCUMENT_BYTES);
 
         match Implementation::parse(&bytes) {
-            Ok(compiled) if recipe_kind == RecipeKind::Flow => self.check_flow_guarantees(compiled, implements),
-            Ok(_) => {}
+            Ok(compiled) => {
+                crate::limits::check_spec(sdp_intents_spec::limits::check_implementation(&compiled), self.sink);
+
+                if recipe_kind == RecipeKind::Flow {
+                    self.check_flow_guarantees(compiled, implements);
+                }
+            }
             Err(error) => self.sink.push(Diagnostic::new(
                 Code::Internal,
                 "",
@@ -184,6 +189,7 @@ fn flow_step_documents<'a>(
     })
 }
 
-fn guarantee_text(flow: FlowDocuments<'_>, condition: usize) -> String {
+/// The text of the flow's guarantee at `condition`, for an error that names it.
+pub fn guarantee_text(flow: FlowDocuments<'_>, condition: usize) -> String {
     String::from_utf8_lossy(flow.guarantee_message(condition).unwrap_or_default()).into_owned()
 }

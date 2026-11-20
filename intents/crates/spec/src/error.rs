@@ -20,6 +20,13 @@ pub enum SpecError {
     BadIndex,
     /// The entries do not fit the recipe kind, such as a program recipe with two instructions.
     BadRecipe,
+    /// Text that a signer reads is not signable, or a template does not fit its grammar or its
+    /// place.
+    BadText,
+    /// A document's name is not an id part, or does not hash to its id's name hash.
+    NameMismatch,
+    /// A structure costs more to read than its limit, such as an event layout over its node budget.
+    TooLarge,
 }
 
 impl fmt::Display for SpecError {
@@ -34,6 +41,9 @@ impl fmt::Display for SpecError {
             Self::BadCode => "a code byte has no meaning",
             Self::BadIndex => "an index names an entry that does not exist",
             Self::BadRecipe => "the entries do not fit the recipe kind",
+            Self::BadText => "signed text is not printable ASCII, or a template is malformed",
+            Self::NameMismatch => "the document's name does not match its id",
+            Self::TooLarge => "a structure is over its limit",
         };
 
         f.write_str(text)

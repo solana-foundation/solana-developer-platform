@@ -12,7 +12,10 @@ use xark::Field;
 use super::field::field;
 use super::owner::{check_point, check_signature, signature_for_circuit, BunkerOwner};
 use super::witness::{SpendWitness, LARGE_TEXT, SMALL_TEXT};
+use crate::text;
 
+/// A Groth16 proof in the bytes that the program reads.
+pub const PROOF_LEN: usize = 256;
 /// Where `xark build` and `xark setup` write each circuit, under `<CIRCUITS>/<name>/target/xark/<name>`.
 pub const CIRCUITS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../circuits");
 
@@ -85,8 +88,8 @@ impl CircuitInputs {
         }
     }
 
-    /// The proof, in the 256 bytes that the program reads.
-    pub fn prove(self) -> Result<[u8; 256], String> {
+    /// The proof, in the bytes that the program reads.
+    pub fn prove(self) -> Result<[u8; PROOF_LEN], String> {
         let circuit = circuit_at(artifacts(self.circuit()));
         let proof = match self {
             Self::Register(inputs) => prove_with(&circuit, *inputs),
@@ -100,7 +103,7 @@ impl CircuitInputs {
 
 /// The proof that `owner`'s leaf holds the owner's key and the nullifier key of its derivation
 /// signature.
-pub fn prove_registration(owner: &BunkerOwner) -> Result<[u8; 256], String> {
+pub fn prove_registration(owner: &BunkerOwner) -> Result<[u8; PROOF_LEN], String> {
     CircuitInputs::registration(owner)?.prove()
 }
 
@@ -112,7 +115,7 @@ pub fn prove_spend(
     signature: &[u8; 64],
     padded: &[u8],
     witness: SpendWitness,
-) -> Result<[u8; 256], String> {
+) -> Result<[u8; PROOF_LEN], String> {
     CircuitInputs::spend(owner, signature, padded, witness)?.prove()
 }
 
@@ -121,8 +124,8 @@ pub fn artifacts(circuit: &str) -> String {
     format!("{CIRCUITS}/{circuit}/target/xark/{circuit}")
 }
 
-/// A proof as the browser's prover gives it, compressed, in the 256 bytes that the program reads.
-pub fn solana_proof_of(compressed: Vec<u8>) -> Result<[u8; 256], String> {
+/// A proof as the browser's prover gives it, compressed, in the bytes that the program reads.
+pub fn solana_proof_of(compressed: Vec<u8>) -> Result<[u8; PROOF_LEN], String> {
     solana_proof(CircuitProof { proof: compressed, public_inputs: Vec::new() })
 }
 
@@ -138,10 +141,6 @@ fn text_words<const WORDS: usize>(padded: &[u8]) -> Result<[Field; WORDS], Strin
     words.try_into().map_err(|_| "the text does not fill the circuit's words".to_owned())
 }
 
-fn solana_proof(proof: CircuitProof) -> Result<[u8; 256], String> {
-    proof.to_solana_proof().map_err(text)?.try_into().map_err(|_| "a proof has 256 bytes".to_owned())
-}
-
-fn text(cause: impl core::fmt::Display) -> String {
-    cause.to_string()
+fn solana_proof(proof: CircuitProof) -> Result<[u8; PROOF_LEN], String> {
+    proof.to_solana_proof().map_err(text)?.try_into().map_err(|_| format!("a proof has {PROOF_LEN} bytes"))
 }

@@ -7,6 +7,7 @@ mod fixture;
 mod flows;
 mod guarded;
 mod intents;
+mod labels;
 mod plans;
 mod registry_client;
 mod squads;

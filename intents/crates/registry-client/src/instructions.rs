@@ -12,7 +12,7 @@ use crate::{
     REGISTRY_PROGRAM,
 };
 
-const SYSTEM_PROGRAM: Address = Address([0; 32]);
+pub(crate) const SYSTEM_PROGRAM: Address = Address([0; 32]);
 /// A registry buffer holds a document of at most 10,000 bytes.
 const MAX_DOCUMENT_LEN: usize = 10_000;
 
@@ -62,7 +62,7 @@ pub fn create_organization(
 
     Ok(instruction(
         "create_organization",
-        &[&crate::name_hash(name), &borsh_bytes(name.as_bytes())?, &authority.0],
+        &[&crate::name_hash(name), &borsh_bytes(name.as_bytes()).ok_or(RegistryError::DocumentTooLarge)?, &authority.0],
         accounts,
     ))
 }
@@ -178,7 +178,7 @@ pub fn write_buffer(
         &buffer_id.to_le_bytes(),
         &to_u16(document_len)?.to_le_bytes(),
         &to_u16(offset)?.to_le_bytes(),
-        &borsh_bytes(bytes)?,
+        &borsh_bytes(bytes).ok_or(RegistryError::DocumentTooLarge)?,
     ];
 
     Ok(instruction("write_buffer", &args, accounts))
@@ -232,6 +232,10 @@ pub struct Publication {
     pub buffer_writer: Address,
     pub version: Address,
     pub interface_index: Option<Address>,
+    /// For an interface, the version accounts of its live versions beside the new one in its
+    /// major, which `publish` checks the new version against.
+    pub lower_version: Option<Address>,
+    pub higher_version: Option<Address>,
 }
 
 impl Publication {
@@ -248,6 +252,8 @@ impl Publication {
             writable(&self.version),
             readonly(&self.interface_index.unwrap_or(REGISTRY_PROGRAM)),
             readonly(&SYSTEM_PROGRAM),
+            readonly(&self.lower_version.unwrap_or(REGISTRY_PROGRAM)),
+            readonly(&self.higher_version.unwrap_or(REGISTRY_PROGRAM)),
         ];
 
         instruction("publish", &[document_hash], accounts)
@@ -289,36 +295,50 @@ impl Approval {
     }
 }
 
-fn instruction(name: &str, args: &[&[u8]], accounts: Vec<Meta>) -> RegistryInstruction {
-    let digest: [u8; 32] = Sha256::digest(format!("global:{name}").as_bytes()).into();
-    let discriminator = digest.get(..8).unwrap_or_default();
-
-    RegistryInstruction { accounts, data: [&[discriminator][..], args].concat().concat() }
+pub(crate) fn instruction(name: &str, args: &[&[u8]], accounts: Vec<Meta>) -> RegistryInstruction {
+    RegistryInstruction { accounts, data: [instruction_discriminator(name).as_slice(), &args.concat()].concat() }
 }
 
-/// A borsh `Vec<u8>`: a `u32` length, then the bytes.
-fn borsh_bytes(bytes: &[u8]) -> Result<Vec<u8>, RegistryError> {
-    let len = u32::try_from(bytes.len()).map_err(|_| RegistryError::DocumentTooLarge)?;
+/// The Anchor discriminator of the instruction `name`: the first 8 bytes of `sha256("global:<name>")`.
+pub fn instruction_discriminator(name: &str) -> [u8; 8] {
+    anchor_discriminator(&format!("global:{name}"))
+}
 
-    Ok([&len.to_le_bytes()[..], bytes].concat())
+/// The Anchor discriminator of the account type `name`: the first 8 bytes of `sha256("account:<name>")`.
+pub fn account_discriminator(name: &str) -> [u8; 8] {
+    anchor_discriminator(&format!("account:{name}"))
+}
+
+fn anchor_discriminator(preimage: &str) -> [u8; 8] {
+    let digest: [u8; 32] = Sha256::digest(preimage.as_bytes()).into();
+    let [a, b, c, d, e, f, g, h, ..] = digest;
+
+    [a, b, c, d, e, f, g, h]
+}
+
+/// A borsh `Vec<u8>`: a `u32` length, then the bytes. `None` when the length does not fit a `u32`.
+pub fn borsh_bytes(bytes: &[u8]) -> Option<Vec<u8>> {
+    let len = u32::try_from(bytes.len()).ok()?;
+
+    Some([&len.to_le_bytes()[..], bytes].concat())
 }
 
 fn meta(address: &Address, role: AccountRole) -> Meta {
     Meta { address: *address, role }
 }
 
-fn readonly(address: &Address) -> Meta {
+pub(crate) fn readonly(address: &Address) -> Meta {
     meta(address, AccountRole::Readonly)
 }
 
-fn writable(address: &Address) -> Meta {
+pub(crate) fn writable(address: &Address) -> Meta {
     meta(address, AccountRole::Writable)
 }
 
-fn signer(address: &Address) -> Meta {
+pub(crate) fn signer(address: &Address) -> Meta {
     meta(address, AccountRole::ReadonlySigner)
 }
 
-fn writable_signer(address: &Address) -> Meta {
+pub(crate) fn writable_signer(address: &Address) -> Meta {
     meta(address, AccountRole::WritableSigner)
 }

@@ -146,13 +146,10 @@ impl Stated<'_> {
         let payers = Payers { fee: &nobody, rent: &nobody };
         let recipe =
             Recipe::parse_published(documents.document(0)?, documents.document(1)?, intent, payers).map_err(refused)?;
-        let options = recipe.intent().options().map_err(|error| refused(error.into()))?;
-        require!(!options.allow_unapproved, RegistryError::NotApproved);
-
         let first = position.checked_mul(2).ok_or(RegistryError::WrongWitness)?;
         let [interface_index, implementation_index] =
             self.indexes.get(first..).and_then(|rest| rest.first_chunk::<2>()).ok_or(RegistryError::WrongWitness)?;
-        registry::check_passed_indexes(interface_index, implementation_index, &recipe)?;
+        registry::check_passed_indexes(interface_index, implementation_index, registry::DocumentIds::of(&recipe))?;
 
         recipe.implementation().recipe().map_err(refused_spec)
     }

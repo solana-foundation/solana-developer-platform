@@ -10,15 +10,15 @@ pub enum PrivateEarnError {
     BadData,
     #[msg("The spend's ring_data_hash does not name this call, its arguments, and its accounts")]
     WrongAction,
-    #[msg("A token account of the buffer ends the call lower than it started")]
+    #[msg("A balance of the buffer ends the call lower than it started")]
     FloatDecreased,
-    #[msg("A token account of the buffer ends a private call more than one grid step above where it started")]
+    #[msg("A balance of the buffer ends a private call more than one grid step above where it started")]
     FloatChanged,
     #[msg("A public leg of the spend is not one that the signed text allows")]
     WrongLegs,
     #[msg("The proof does not hold for this text, this spend, and this user tree")]
     ProofRefused,
-    #[msg("The proof names a root that the user tree never had, or no longer keeps")]
+    #[msg("The proof names another root than the one that the registration keeps")]
     UnknownRoot,
     #[msg("The user tree holds no more leaves")]
     TreeFull,
@@ -26,4 +26,8 @@ pub enum PrivateEarnError {
     WrongRecipient,
     #[msg("The text names a slot that the SlotHashes sysvar no longer holds")]
     StaleText,
+    #[msg("A token account of the buffer is no longer the buffer's token account at the end of the call")]
+    AccountLeftBuffer,
+    #[msg("A token account of the buffer ends the call with another delegate, close authority, or state")]
+    FloatAuthorityChanged,
 }

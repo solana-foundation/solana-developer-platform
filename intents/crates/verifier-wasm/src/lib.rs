@@ -25,6 +25,7 @@
 //! The output is JSON: `{ "fetch": [address] }`, `{ "verified": { message, intents, unverified } }`,
 //! or `{ "error": { code, message } }`.
 
+mod bunker;
 mod input;
 mod landed;
 
@@ -33,8 +34,8 @@ use std::sync::{Mutex, PoisonError};
 use serde_json::{json, Value};
 
 use sdp_intents_message::{LookupTable, WireMessage};
-use sdp_intents_planner::json::{base58, spend_json};
-use sdp_intents_planner::{verify_transaction, AccountMap, VerifiedIntent, VerifiedTransaction, VerifyStep};
+use sdp_intents_planner::json::{base58, verified_json};
+use sdp_intents_planner::{verify_transaction_labeled, AccountMap, VerifiedTransaction, VerifyStep};
 use sdp_intents_spec::Address;
 
 pub use input::{Input, InputError};
@@ -73,6 +74,30 @@ pub extern "C" fn verify() -> usize {
 #[no_mangle]
 pub extern "C" fn landed() -> usize {
     let answer = landed::landed_json_answer(&INPUT.lock().unwrap_or_else(PoisonError::into_inner)).to_string();
+    let mut output = OUTPUT.lock().unwrap_or_else(PoisonError::into_inner);
+    *output = answer.into_bytes();
+
+    output.len()
+}
+
+/// Derives a bunker's addresses from its owner, and returns the length of its JSON. The input of
+/// this call is JSON, not the layout above.
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn bunker() -> usize {
+    let answer = bunker::bunker_json_answer(&INPUT.lock().unwrap_or_else(PoisonError::into_inner)).to_string();
+    let mut output = OUTPUT.lock().unwrap_or_else(PoisonError::into_inner);
+    *output = answer.into_bytes();
+
+    output.len()
+}
+
+/// The bytes that a bunker's owner signs, and returns the length of their JSON. The input of this
+/// call is JSON, not the layout above.
+#[allow(unsafe_code)]
+#[no_mangle]
+pub extern "C" fn owner_messages() -> usize {
+    let answer = bunker::owner_messages_json_answer(&INPUT.lock().unwrap_or_else(PoisonError::into_inner)).to_string();
     let mut output = OUTPUT.lock().unwrap_or_else(PoisonError::into_inner);
     *output = answer.into_bytes();
 
@@ -142,7 +167,7 @@ pub fn step(input: &Input) -> Result<Step, StepError> {
 
     let known: Vec<&[u8]> = input.intents.iter().map(Vec::as_slice).collect();
 
-    match verify_transaction(&transaction, &accounts, &known).map_err(StepError::Verify)? {
+    match verify_transaction_labeled(&transaction, &accounts, &known, input.book.as_ref()).map_err(StepError::Verify)? {
         VerifyStep::Fetch(addresses) => Ok(Step::Fetch(addresses)),
         VerifyStep::Done(verified) => Ok(Step::Verified(verified)),
     }
@@ -156,25 +181,6 @@ fn step_json(bytes: &[u8]) -> Value {
         Ok(Step::Verified(verified)) => json!({ "verified": verified_json(&verified) }),
         Err(error) => json!({ "error": { "code": error.code(), "message": error.to_string() } }),
     }
-}
-
-/// The same fields as `/v1/verify` of the service, without `matches`: the caller compares the
-/// message with the one that it expects.
-fn verified_json(verified: &VerifiedTransaction) -> Value {
-    let intent = |intent: &VerifiedIntent| {
-        json!({
-            "verify": intent.verify,
-            "built": { "start": intent.built.start, "end": intent.built.end },
-            "segment": { "start": intent.segment.start, "end": intent.segment.end },
-            "spend": intent.spend.as_ref().map(spend_json),
-        })
-    };
-
-    json!({
-        "message": verified.message,
-        "intents": verified.intents.iter().map(intent).collect::<Vec<_>>(),
-        "unverified": verified.unverified,
-    })
 }
 
 #[cfg(test)]
@@ -202,7 +208,7 @@ mod tests {
         let address = |address: &Address| {
             let text = base58(address);
 
-            [&[text.len() as u8][..], text.as_bytes()].concat()
+            [&[u8::try_from(text.len()).unwrap()][..], text.as_bytes()].concat()
         };
         let account = |(key, account): &(Address, Option<Account>)| match account {
             None => [address(key), vec![0]].concat(),
@@ -211,16 +217,16 @@ mod tests {
                 vec![1],
                 address(&account.owner),
                 account.lamports.to_le_bytes().to_vec(),
-                (account.data.len() as u32).to_le_bytes().to_vec(),
+                u32::try_from(account.data.len()).unwrap().to_le_bytes().to_vec(),
                 account.data.clone(),
             ]
             .concat(),
         };
 
         [
-            (message.len() as u32).to_le_bytes().to_vec(),
+            u32::try_from(message.len()).unwrap().to_le_bytes().to_vec(),
             message.to_vec(),
-            (accounts.len() as u32).to_le_bytes().to_vec(),
+            u32::try_from(accounts.len()).unwrap().to_le_bytes().to_vec(),
             accounts.iter().flat_map(account).collect(),
         ]
         .concat()
@@ -236,13 +242,21 @@ mod tests {
 
         assert_eq!(
             Input::parse(&bytes),
-            Ok(Input { message: vec![8, 9], accounts: accounts.clone(), intents: vec![] })
+            Ok(Input { message: vec![8, 9], accounts: accounts.clone(), intents: vec![], book: None })
         );
         assert_eq!(Input::parse(&[&bytes[..], &[0]].concat()), Err(InputError::Truncated("intent count")));
 
         let with_intent = [&bytes[..], &1u32.to_le_bytes(), &2u32.to_le_bytes(), &[5, 6]].concat();
-        assert_eq!(Input::parse(&with_intent), Ok(Input { message: vec![8, 9], accounts, intents: vec![vec![5, 6]] }));
-        assert_eq!(Input::parse(&[&with_intent[..], &[0]].concat()), Err(InputError::TrailingBytes));
+        let intents = vec![vec![5, 6]];
+        let read = Input { message: vec![8, 9], accounts, intents, book: None };
+        assert_eq!(Input::parse(&with_intent).as_ref(), Ok(&read));
+        assert_eq!(Input::parse(&[&with_intent[..], &[0]].concat()), Err(InputError::NotAnAddress(String::new())));
+
+        let book = base58(&Address([4; 32]));
+        let book_len = u8::try_from(book.len()).unwrap();
+        let with_book = [&with_intent[..], &[book_len], book.as_bytes()].concat();
+        assert_eq!(Input::parse(&with_book), Ok(Input { book: Some(Address([4; 32])), ..read }));
+        assert_eq!(Input::parse(&[&with_book[..], &[0]].concat()), Err(InputError::TrailingBytes));
         assert!(matches!(Input::parse(&bytes[..bytes.len() - 1]), Err(InputError::Truncated(_))));
     }
 

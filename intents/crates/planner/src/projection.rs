@@ -7,17 +7,15 @@
 //! An onchain check rebuilds each later intent against the real state, so a wrong projection fails
 //! the transaction and cannot change what it runs.
 
+use sdp_intents_engine::token::{is_token_account, AMOUNT, MINT, OWNER, TOKEN_ACCOUNT_LEN, TOKEN_PROGRAM};
 use sdp_intents_engine::{associated_token_account, Chain};
+use sdp_intents_spec::token::is_mint;
 use sdp_intents_spec::Address;
 
-use crate::programs::TOKEN_PROGRAM;
 use crate::{Account, PlanError, ShieldedLeg};
 
 const SOL: Address = Address([0; 32]);
-const MINT_LEN: usize = 82;
-const TOKEN_ACCOUNT_LEN: usize = 165;
 const TOKEN_ACCOUNT_RENT: u64 = 2_039_280;
-const AMOUNT: core::ops::Range<usize> = 64..72;
 const INITIALIZED: u8 = 1;
 const STATE: usize = 108;
 
@@ -103,11 +101,7 @@ impl Projection {
             let target = self.target(chain, leg)?;
             let current = match state.iter().position(|(address, _)| *address == target) {
                 Some(position) => Some(state.swap_remove(position).1),
-                None => chain.account(&target).map(|account| Account {
-                    owner: *account.owner,
-                    lamports: account.lamports,
-                    data: account.data.to_vec(),
-                }),
+                None => chain.account(&target).map(Account::from),
             };
             let moved = match leg.asset == SOL {
                 true => move_lamports(current, leg)?,
@@ -121,7 +115,7 @@ impl Projection {
 }
 
 fn move_lamports(current: Option<Account>, leg: &Move) -> Result<Account, PlanError> {
-    let mut account = current.unwrap_or(Account { owner: SOL, lamports: 0, data: Vec::new() });
+    let mut account = current.unwrap_or_default();
     account.lamports = shift(account.lamports, leg)?;
 
     Ok(account)
@@ -130,9 +124,11 @@ fn move_lamports(current: Option<Account>, leg: &Move) -> Result<Account, PlanEr
 /// An account that does not exist is a fresh Token account, as the spend's `CreateIdempotent`
 /// makes it. A Token-2022 account has extensions that this does not lay out, so it must exist.
 fn move_tokens<C: Chain>(current: Option<Account>, leg: &Move, chain: &C) -> Result<Account, PlanError> {
-    let exists = current.as_ref().is_some_and(|account| account.data.len() >= TOKEN_ACCOUNT_LEN);
-    let mut account = match (current, exists) {
-        (Some(account), true) => account,
+    let mut account = match current {
+        Some(account) if is_token_account(&account.owner, &account.data) => account,
+        Some(account) if !account.data.is_empty() => {
+            return Err(PlanError::CannotProject("a leg's account exists and is not a token account"));
+        }
         _ => new_token_account(leg, chain)?,
     };
 
@@ -153,16 +149,18 @@ fn move_tokens<C: Chain>(current: Option<Account>, leg: &Move, chain: &C) -> Res
 }
 
 fn new_token_account<C: Chain>(leg: &Move, chain: &C) -> Result<Account, PlanError> {
-    let mint =
-        chain.account(&leg.asset).filter(|mint| mint.data.len() >= MINT_LEN).ok_or(PlanError::NotAMint(leg.asset))?;
+    let mint = chain
+        .account(&leg.asset)
+        .filter(|mint| is_mint(mint.owner, mint.data))
+        .ok_or(PlanError::NotAMint(leg.asset))?;
 
     if *mint.owner != TOKEN_PROGRAM {
         return Err(PlanError::CannotProject("a Token-2022 leg needs its token account to exist"));
     }
 
     let mut data = vec![0; TOKEN_ACCOUNT_LEN];
-    data.get_mut(..32).ok_or(PlanError::CannotProject("token layout"))?.copy_from_slice(&leg.asset.0);
-    data.get_mut(32..64).ok_or(PlanError::CannotProject("token layout"))?.copy_from_slice(&leg.account.0);
+    data.get_mut(MINT).ok_or(PlanError::CannotProject("token layout"))?.copy_from_slice(&leg.asset.0);
+    data.get_mut(OWNER).ok_or(PlanError::CannotProject("token layout"))?.copy_from_slice(&leg.account.0);
     *data.get_mut(STATE).ok_or(PlanError::CannotProject("token layout"))? = INITIALIZED;
 
     Ok(Account { owner: TOKEN_PROGRAM, lamports: TOKEN_ACCOUNT_RENT, data })
@@ -182,6 +180,7 @@ mod tests {
     use std::collections::HashMap;
 
     use sdp_intents_engine::AccountData;
+    use sdp_intents_spec::token::MINT_LEN;
 
     use super::*;
 

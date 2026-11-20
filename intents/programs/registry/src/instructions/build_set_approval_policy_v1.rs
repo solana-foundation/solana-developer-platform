@@ -1,4 +1,4 @@
-//! `solana.org/registry-set-approval-policy`: the interface's approve authority sets whether a new
+//! `solana.org/sdp.registry.setApprovalPolicy`: the interface's approve authority sets whether a new
 //! version of an approved implementation is approved when it is published. The policy applies only
 //! to versions published later. The message names the policy that it replaces.
 
@@ -13,7 +13,7 @@ use crate::builder::accounts::{
 };
 use crate::builder::document_id::DocumentId;
 use crate::builder::refusal::{finish, Refusal, Stop};
-use crate::builder::text::{output_text, policy_text};
+use crate::builder::text::policy_text;
 
 #[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
 pub struct BuildSetApprovalPolicyV1Args<'a> {
@@ -49,8 +49,8 @@ fn set_policy(
     let header = index.index()?.header;
     require_authority(organization.authorizes(&header.approve_authority, authority)?)?;
 
-    output_text(build, policy_text(args.approve_new_versions))?;
-    output_text(build, policy_text(header.approve_new_versions.get()))?;
+    build.output_bytes(policy_text(args.approve_new_versions).as_bytes())?;
+    build.output_bytes(policy_text(header.approve_new_versions.get()).as_bytes())?;
     let accounts = crate::accounts::ApproveAuthorityChange {
         authority: *authority,
         organization: *organization.address(),

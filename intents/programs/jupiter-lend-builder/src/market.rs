@@ -7,7 +7,9 @@ use crate::refusals::{
     Refusal, LIQUIDITY_UNREADABLE, NOT_A_VAULT, PROTOCOL_LOCKED, UNSUPPORTED_TOKEN_PROGRAM, VAULT_ACCOUNTS_MISMATCH,
     VAULT_ASSET_MISMATCH, VAULT_PAUSED,
 };
-use crate::state::{read, LendingV1, LiquidityV1, UserSupplyPositionV1, EXCHANGE_PRICE_PRECISION};
+use sdp_intents_builder::account::read;
+
+use crate::state::{LendingV1, LiquidityV1, UserSupplyPositionV1, EXCHANGE_PRICE_PRECISION};
 
 /// The accounts of one earn market, in the order of the implementations.
 #[derive(Accounts)]

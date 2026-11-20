@@ -9,12 +9,12 @@ use serde_json::{json, Value};
 
 use sdp_intents_client::bunker::RecentSlot;
 use sdp_intents_client::json::base64;
-use sdp_intents_private_earn_spike::bunker::chain::{recent_slot, registered_leaves, unspent_notes};
+use sdp_intents_private_earn_spike::bunker::chain::recent_slot;
 use sdp_intents_private_earn_spike::bunker::notes::{BunkerNote, RECOVERY_FIELDS};
 use sdp_intents_private_earn_spike::bunker::owner::BunkerOwner;
 use sdp_intents_private_earn_spike::bunker::program::{self as private, user_record};
-use sdp_intents_private_earn_spike::bunker::prove::CircuitInputs;
-use sdp_intents_private_earn_spike::bunker::spend::{private_arg, Payee, ShieldText, SpendPlan};
+use sdp_intents_private_earn_spike::bunker::prove::{CircuitInputs, PROOF_LEN};
+use sdp_intents_private_earn_spike::bunker::spend::{private_arg, Payee, ShieldText, SpendPlan, RECORDS_AT};
 use sdp_intents_private_earn_spike::bunker::tree::UserTree;
 use sdp_intents_private_earn_spike::bunker::witness::{padded_text, SpendWitness};
 use sdp_intents_private_earn_spike::ring::{Deposit, RingSpend};
@@ -25,15 +25,19 @@ use spr_interface::pda;
 use spr_keypair::ShieldedAddress;
 use spr_transaction::Mint;
 
-use super::{call_json, invalid, owner_of, parsed, solana_address, text, PrivateBunker, PROOF_LEN};
+use super::{call_json, invalid, owner_of, parsed, solana_address, text, PrivateBunker};
 use crate::error::ServiceError;
+use sdp_intents_spec::mint::{mint_decimals, MintAccount};
+use sdp_intents_spec::Address as SpecAddress;
 
 /// How long a prepared spend stays valid: the owner signs, and the page proves, within it.
 const VALID_SECONDS: u64 = 600;
 /// The notes that one spend consumes at most, as the circuits allow.
 const MAX_NOTES: usize = 4;
-/// The `private` argument after the proof: the user tree's root, and the recovery records.
-const AFTER_PROOF: usize = 32 * (1 + RECOVERY_FIELDS);
+/// The length of the `private` argument: the proof, the user tree's root, and the recovery records.
+const PRIVATE_ARG_LEN: usize = RECORDS_AT + 32 * RECOVERY_FIELDS;
+/// The bytes from the proof to the end of a spend call: the `private` argument, then the `recent` slot.
+const PROOF_AND_AFTER: usize = PRIVATE_ARG_LEN + core::mem::size_of::<u64>();
 
 pub struct Request {
     owner: BunkerOwner,
@@ -87,16 +91,30 @@ impl Request {
         let padded = padded_text(&built.signed)?;
         let public = padded_text(&built.public)?;
 
-        let tree = UserTree::new(registered_leaves(&rpc)?)?;
+        let tree = UserTree::new(config.registered_leaves(&rpc)?)?;
         let witness = SpendWitness::new(&self.owner, &tree, &built.spend, &public, built.recipient.as_ref())?;
         let private = private_arg(&[0; PROOF_LEN], &witness.users_root, &witness.records);
 
         let call = match (&self.action, &built.recipient) {
             (Action::Transfer { recipient, .. }, Some(_)) => {
                 let record = user_record(recipient);
-                private::transfer_private(&built.spend.accounts, &built.spend.data, &private, &record, recent.slot)
+                let spend = &built.spend;
+                private::transfer_private(
+                    &spend.accounts,
+                    &spend.data,
+                    &private,
+                    &witness.root_registration,
+                    &record,
+                    recent.slot,
+                )
             }
-            _ => private::shield_private(&built.spend.accounts, &built.spend.data, &private, recent.slot),
+            _ => private::shield_private(
+                &built.spend.accounts,
+                &built.spend.data,
+                &private,
+                &witness.root_registration,
+                recent.slot,
+            ),
         };
         let call = call.ok_or("the call does not fit")?;
 
@@ -110,7 +128,7 @@ impl Request {
             "message": base64(&padded),
             "circuit": inputs.circuit(),
             "inputs": parsed(&inputs.to_json()?).map_err(|error| error.message)?,
-            "call": call_json(&call, PROOF_LEN + AFTER_PROOF).map_err(|error| error.message)?,
+            "call": call_json(&call, PROOF_AND_AFTER).map_err(|error| error.message)?,
         }))
     }
 
@@ -166,7 +184,7 @@ impl Request {
         let tree_id = tree_id(config)?;
         let token = Token::read(rpc, &solana, mint)?;
 
-        let notes = covering(unspent_notes(rpc, &self.owner, &[token.mint], tree_id)?, amount)?;
+        let notes = covering(config.unspent_notes(rpc, &self.owner, &[token.mint], tree_id)?, amount)?;
         let held = notes.iter().try_fold(0u64, |sum, note| sum.checked_add(note.amount)).ok_or("the notes overflow")?;
         let change = held.checked_sub(amount).ok_or("the owner holds too little")?;
         let outputs: Vec<(Mint, u64)> = (change > 0).then_some((token.mint, change)).into_iter().collect();
@@ -214,7 +232,10 @@ struct Token {
 impl Token {
     fn read(rpc: &Rpc, solana: &SolanaRpc, mint: solana_address::Address) -> Result<Self, String> {
         let account = rpc.client().get_account(&mint).map_err(text)?;
-        let decimals = *account.data.get(44).ok_or("the mint is not a mint")?;
+        let owner = SpecAddress(account.owner.to_bytes());
+        let mint_account = MintAccount { owner: &owner, data: &account.data };
+        let decimals =
+            mint_decimals(&SpecAddress(mint.to_bytes()), Some(mint_account)).ok_or("the mint is not a mint")?;
         let asset_id = fetch_asset_id(solana, mint).map_err(text)?;
 
         Ok(Self { mint: Mint::new(mint, asset_id), program: account.owner, decimals })
@@ -249,4 +270,35 @@ pub fn tree_id(config: &PrivateBunker) -> Result<u16, String> {
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_proof_offset_names_the_proof_of_a_spend_call() {
+        let proof = [7u8; PROOF_LEN];
+        let private = private_arg(&proof, &[1; 32], &[[3; 32]; RECOVERY_FIELDS]);
+        let calls = [
+            private::shield_private(&[], &[2; 40], &private, &solana_address::Address::new_from_array([5; 32]), 99)
+                .unwrap(),
+            private::transfer_private(
+                &[],
+                &[2; 40],
+                &private,
+                &solana_address::Address::new_from_array([5; 32]),
+                &solana_address::Address::new_from_array([4; 32]),
+                99,
+            )
+            .unwrap(),
+        ];
+
+        for call in calls {
+            let json = call_json(&call, PROOF_AND_AFTER).unwrap();
+            let at = usize::try_from(json["proofOffset"].as_u64().unwrap()).unwrap();
+
+            assert_eq!(call.data[at..at + PROOF_LEN], proof);
+        }
+    }
 }

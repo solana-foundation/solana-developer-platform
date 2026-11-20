@@ -28,6 +28,7 @@
 
 #![cfg_attr(not(test), no_std)]
 
+mod account;
 mod address;
 pub mod builder;
 mod circuit;
@@ -39,41 +40,56 @@ mod error;
 mod implementation;
 mod intent;
 mod interface;
+pub mod labels;
+pub mod limits;
 mod literal;
+pub mod mint;
+mod name;
 mod pod;
 mod post_condition;
 mod refs;
 mod region;
 pub mod registry;
 mod role;
+pub mod template;
+pub mod text;
+pub mod token;
 mod value_type;
+pub mod verify_args;
 
 #[cfg(test)]
 mod test_support;
 
+pub use account::{account_fixed, account_fixed_mut};
 pub use address::Address;
 pub use circuit::{Circuit, ProofSystem};
 pub use error::SpecError;
 #[cfg(not(target_os = "solana"))]
 pub use implementation::{check_flow_guarantees, FlowDocuments, GuaranteeError, StepDocuments};
 pub use implementation::{
-    check_step_binding, AddressSource, AppliesKind, BindingError, ConditionKind, DerivedStepIntent, Encoding,
-    EventCondition, EventType, EventTypeKind, Implementation, LandedKind, LandedSource, RecipeKind, Segment,
-    ShieldedEntry, ShieldedProtocol, StepBinding, StepValue, StepVersions, Submitter, PATH_SEPARATOR, RECOVERY_BIT,
+    check_step_binding, AddressSource, AppliesKind, BindingError, ConditionKind, DeclaredFlowTier, DerivedStepIntent,
+    Encoding, EventCondition, EventLayout, EventType, EventTypeKind, Implementation, LandedKind, LandedSource,
+    RecipeKind, Segment, ShieldedEntry, ShieldedProtocol, StepBinding, StepValue, StepVersions, Submitter,
+    MAX_EVENT_LAYOUT_NODES, PATH_SEPARATOR, RECOVERY_BIT,
 };
 pub use intent::{Intent, IntentOptions};
-pub use interface::Interface;
+pub use interface::{check_minor_successor, CompatError, Interface};
+pub use name::{DocumentName, NameHasher};
 pub use post_condition::CheckKind;
 pub use refs::{ValueRef, ValueSource};
-pub use registry::{version_seeds, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
+pub use registry::{is_id_part, version_seeds, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 pub use role::AccountRole;
+pub use template::{Placeholder, Template, TemplatePart, TemplateScope};
 pub use value_type::{BaseType, ValueType};
 
 /// The stored layout of each document: the fixed parts, the entry types, and the integers they
 /// hold. A view returns these entries in place. A writer, such as the compiler, lays them out.
 pub mod wire {
     pub use crate::circuit::CircuitDocV1;
-    pub use crate::document::{DocumentHeaderV1, DocumentIdV1, DocumentKind, SemverV1, MAGIC, SPEC_MAJOR, SPEC_MINOR};
+    pub use crate::document::{
+        DocumentHeaderV1, DocumentIdV1, DocumentKind, SemverV1, EXTENSION_MINOR, LANDED_MINOR, MAGIC, NAMES_MINOR,
+        SPEC_MAJOR, SPEC_MINOR, SUGGESTIONS_MINOR,
+    };
     pub use crate::implementation::{
         AccountV1, AppliesV1, ConditionV1, DocumentRefV1, FlowDocV1, ImplementationDocV1, InstructionV1,
         OutputBindingV1, ReadDocV1, ReadOutputV1, SegmentV1, ShieldedDocV1, StepInputV1, StepV1, NO_CONDITION,
@@ -85,8 +101,8 @@ pub mod wire {
     pub use crate::implementation::{NameV1, NamesDocV1};
     pub use crate::intent::IntentDocV1;
     pub use crate::interface::{
-        InputV1, InterfaceDocV1, InterfaceExtensionV1, InterfaceLandedV1, LandedOutputV1, OutputV1, INTERFACE_READ,
-        INTERFACE_SETTLES_LATER,
+        InputKindV1, InputV1, InterfaceDocV1, InterfaceExtensionV1, InterfaceLandedV1, InterfaceSuggestionsV1,
+        LandedOutputV1, OutputV1, INTERFACE_READ, INTERFACE_SETTLES_LATER,
     };
     pub use crate::literal::LiteralV1;
     pub use crate::pod::{PodBool, PodU16, PodU32, PodU64};

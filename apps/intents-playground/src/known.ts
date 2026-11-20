@@ -56,9 +56,8 @@ const PROGRAM_ERRORS: Record<string, Record<string, string>> = {
   },
   Lighthouse: { "0x1771": "an assertion failed, so a guarantee does not hold" },
   Bunker: {
-    "0x1772": "NotSigned: no Ed25519 signature of the text comes right before the bunker",
-    "0x1773": "WrongSigner: another key signed the text",
-    "0x1774": "WrongText: the signed text is not the intent's, with this nonce and expiry",
+    "0x1772": "WrongSignature: the signature is not the owner's signature of the text",
+    "0x1773": "WrongText: the signed text is not the intent's, with this nonce and expiry",
   },
 };
 

@@ -3,13 +3,13 @@
 
 use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
-use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
+use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind, PodU16};
 use sdp_intents_spec::{Circuit, Implementation, Interface};
 
 use crate::error::RegistryError;
-use crate::state::owned_data;
 use crate::state::validated::{Layout, Validated};
 use crate::state::wire::{PodU64, SemverV1};
+use crate::state::{owned_data, spec_address};
 
 #[account]
 pub struct InterfaceV1 {
@@ -70,15 +70,6 @@ pub fn discriminator(kind: DocumentKind) -> Result<&'static [u8]> {
     }
 }
 
-pub fn seed(kind: DocumentKind) -> Result<&'static [u8]> {
-    match kind {
-        DocumentKind::Interface => Ok(crate::state::INTERFACE_SEED),
-        DocumentKind::Implementation => Ok(crate::state::IMPLEMENTATION_SEED),
-        DocumentKind::Circuit => Ok(crate::state::CIRCUIT_SEED),
-        DocumentKind::Intent => Err(RegistryError::WrongIndexKind.into()),
-    }
-}
-
 /// The account data of a version of `kind`. [`document`] reads the document from it.
 pub fn load(view: &AccountView, kind: DocumentKind) -> Result<Ref<'_, [u8]>> {
     owned_data(view, discriminator(kind)?)
@@ -100,22 +91,16 @@ pub fn document_id(kind: DocumentKind, document: &[u8]) -> Result<&DocumentIdV1>
     id.map_err(|_| RegistryError::BadDocument.into())
 }
 
-/// The seeds of a version account, without the bump: the kind's seed, the organization, the name
-/// hash, then the major, minor, and patch as little-endian `u16`.
-pub struct VersionSeeds {
-    pub major: [u8; 2],
-    pub minor: [u8; 2],
-    pub patch: [u8; 2],
-}
+/// The id of `version` of the document that `organization` holds under `name_hash`. The
+/// `sdp_intents_spec::version_seeds` of this id derive the version account.
+pub fn version_id(organization: &Address, name_hash: &[u8; 32], version: &SemverV1) -> DocumentIdV1 {
+    let version = sdp_intents_spec::wire::SemverV1 {
+        major: PodU16::new(version.major.get()),
+        minor: PodU16::new(version.minor.get()),
+        patch: PodU16::new(version.patch.get()),
+    };
 
-impl VersionSeeds {
-    pub fn new(version: &SemverV1) -> Self {
-        Self {
-            major: version.major.get().to_le_bytes(),
-            minor: version.minor.get().to_le_bytes(),
-            patch: version.patch.get().to_le_bytes(),
-        }
-    }
+    DocumentIdV1 { publisher: spec_address(organization), name_hash: *name_hash, version }
 }
 
 #[cfg(test)]

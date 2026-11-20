@@ -6,7 +6,7 @@ use sdp_intents_spec::wire::SemverV1;
 use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic};
 use crate::envelope::reported;
-use crate::id::{format_version, IdRange};
+use crate::id::IdRange;
 use crate::implementation::CompiledImplementation;
 use crate::interface::CompiledInterface;
 use crate::reader::{list, Node, Sink};
@@ -47,13 +47,14 @@ fn read_interface_range<'c>(
 ) -> Option<InterfaceMatch<'c>> {
     let id = range.id.to_string();
 
-    let Some(interface) = catalog.interface(&id) else {
-        sink.push(missing_interface(&id, &node.pointer, catalog));
+    let Some(interface) = catalog.interface(range) else {
+        match catalog.interface_versions(&range.id).next_back() {
+            Some(defined) => check_covered(range, defined.version, &node.pointer, sink)?,
+            None => sink.push(missing_interface(&id, &node.pointer, catalog)),
+        }
 
         return None;
     };
-
-    check_covered(range, interface.version, &node.pointer, sink)?;
 
     Some(InterfaceMatch { interface, lowest: range.lowest })
 }
@@ -66,16 +67,21 @@ pub fn read_implementation<'c>(
     let range = reported(IdRange::parse(node.str(sink)?), node, sink)?;
     let id = range.id.to_string();
 
-    let Some(implementation) = catalog.implementation(&id) else {
-        sink.push(
-            Diagnostic::new(Code::UnknownImplementation, &node.pointer, format!("no implementation `{id}` is defined"))
+    let Some(implementation) = catalog.implementation(&range) else {
+        match catalog.implementation_versions(&range.id).next_back() {
+            Some(defined) => check_covered(&range, defined.version, &node.pointer, sink)?,
+            None => sink.push(
+                Diagnostic::new(
+                    Code::UnknownImplementation,
+                    &node.pointer,
+                    format!("no implementation `{id}` is defined"),
+                )
                 .help(format!("the defined implementations are {}", list(&catalog.implementation_ids()))),
-        );
+            ),
+        }
 
         return None;
     };
-
-    check_covered(&range, implementation.version, &node.pointer, sink)?;
 
     Some(implementation)
 }
@@ -90,7 +96,7 @@ fn check_covered(range: &IdRange, defined: SemverV1, pointer: &str, sink: &mut S
         Diagnostic::new(
             Code::VersionMismatch,
             pointer,
-            format!("`{id}` is at version {}, which this range does not cover", format_version(defined)),
+            format!("`{id}` is at version {}, which this range does not cover", defined),
         )
         .help(format!("use `{id}@^{}`", defined.major.get())),
     );

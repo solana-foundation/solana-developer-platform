@@ -1,13 +1,14 @@
-//! `solana.org/squads-v4-approve` and `solana.org/squads-v4-execute` against the mainnet Squads v4
+//! `solana.org/squads.v4.approve` and `solana.org/squads.v4.execute` against the mainnet Squads v4
 //! program: a member votes for or executes a vault transaction, and `verify_intent` proves that the
 //! transaction is the intent in the message. The vault transaction sends SOL from the vault, and its
-//! witness is `solana.org/system-transfer`. The member is a keypair, or a bunker whose owner signs the
+//! witness is `solana.org/system.token.transfer`. The member is a keypair, or a bunker whose owner signs the
 //! message.
 
 mod administration;
 mod approve;
 mod config;
 mod execute;
+mod labels;
 mod lookup;
 mod propose;
 mod release;
@@ -17,21 +18,18 @@ use anchor_v2_testing::litesvm::LiteSVM;
 use anchor_v2_testing::{Keypair, Signer};
 use sdp_intents_bunker_text::RecentSlot;
 use sdp_intents_check_call::bunker::{self as bunker_call, BunkerCall, BunkerState};
-use sdp_intents_planner::{AccountMeta, Instruction, Plan};
+use sdp_intents_compiler::Catalog;
+use sdp_intents_planner::{Instruction, Plan};
 use sdp_intents_program_testing::{definitions, send_instructions, Documents};
-use sdp_intents_spec::AccountRole;
 use sdp_intents_squads::{self as squads, Member, VaultTransaction, ALL_PERMISSIONS};
 
 use crate::fixture::{DocumentTarget, Organization};
-use crate::intents::{catalog, report, spec_address};
-use crate::svm::{failure, funded, svm, Failure, SOL};
+use crate::intents::{catalog, read, report, spec_address, system_transfer};
+use crate::svm::{failure, funded, lamports, svm, Failure, SOL};
 
-const DEFINITIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../definitions/solana.org");
 const TEST_BUILDER_TRANSFER: &str = include_str!("../../../../test-builder/fixtures/test-builder-transfer.json");
 const SQUADS_BUILDER: &[u8] = include_bytes!("../../../../target/deploy/squads_builder.so");
 const BUNKER: &[u8] = include_bytes!("../../../../target/deploy/bunker.so");
-/// The code that Anchor gives a custom error.
-const ERROR_CODE_OFFSET: u32 = 6_000;
 /// `ProgramConfig`: the discriminator, the authority, the creation fee, the treasury, and 64
 /// reserved bytes.
 const PROGRAM_CONFIG_DISCRIMINATOR: [u8; 8] = [0xc4, 0xd2, 0x5a, 0xe7, 0x90, 0x95, 0x8c, 0x3f];
@@ -106,7 +104,7 @@ fn setup(voter: &Address, permissions: u8) -> Result<Setup, Failure> {
 
     let to = Address::new_unique();
     let proposer_address = spec_address(&proposer.pubkey());
-    let transfer = [system_transfer(&vault, &spec_address(&to), SOL)];
+    let transfer = [system_transfer(&solana(&vault), &to, SOL)];
     let stored = VaultTransaction {
         multisig: &multisig,
         index: TRANSACTION_INDEX,
@@ -118,7 +116,7 @@ fn setup(voter: &Address, permissions: u8) -> Result<Setup, Failure> {
     Ok(Setup { svm, organization, proposer, voter: *voter, multisig: solana(&multisig), vault: solana(&vault), to })
 }
 
-/// Publishes `token.transfer` with `system-transfer`, and each vote's interface with its Squads
+/// Publishes `token.transfer` with `system.token.transfer`, and each vote's interface with its Squads
 /// implementation, each implementation approved.
 fn publish(svm: &mut LiteSVM) -> Result<Organization, Failure> {
     let organization = Organization::create(svm, "solana.org")?;
@@ -131,12 +129,10 @@ fn publish(svm: &mut LiteSVM) -> Result<Organization, Failure> {
     let config: Vec<(String, String, String)> = CONFIG_PAIRS
         .iter()
         .map(|(interface, implementation)| {
-            let read = |path: String| std::fs::read_to_string(path).map_err(|error| failure(error.to_string()));
-
             Ok((
                 (*interface).to_owned(),
-                read(format!("{DEFINITIONS}/interfaces/{interface}/1.0.0.json"))?,
-                read(format!("{DEFINITIONS}/implementations/{implementation}/1.0.0.json"))?,
+                read(&format!("interfaces/{interface}"))?,
+                read(&format!("implementations/{implementation}"))?,
             ))
         })
         .collect::<Result<_, Failure>>()?;
@@ -172,15 +168,15 @@ fn publish(svm: &mut LiteSVM) -> Result<Organization, Failure> {
 
 /// The config change interfaces and their Squads implementations.
 const CONFIG_PAIRS: [(&str, &str); 6] = [
-    ("multisig.approveConfig", "squads-v4-approve-config"),
-    ("multisig.executeConfig", "squads-v4-execute-config"),
-    ("multisig.proposeAddMember", "squads-v4-propose-add-member"),
-    ("multisig.proposeRemoveMember", "squads-v4-propose-remove-member"),
-    ("multisig.proposeThreshold", "squads-v4-propose-threshold"),
-    ("multisig.proposeTimeLock", "squads-v4-propose-time-lock"),
+    ("multisig.approveConfig", "squads.v4.approveConfig"),
+    ("multisig.executeConfig", "squads.v4.executeConfig"),
+    ("multisig.proposeAddMember", "squads.v4.proposeAddMember"),
+    ("multisig.proposeRemoveMember", "squads.v4.proposeRemoveMember"),
+    ("multisig.proposeThreshold", "squads.v4.proposeThreshold"),
+    ("multisig.proposeTimeLock", "squads.v4.proposeTimeLock"),
 ];
 
-/// How the vault's transfer is built: by the static `system-transfer`, or by the test builder,
+/// How the vault's transfer is built: by the static `system.token.transfer`, or by the test builder,
 /// whose first round asks for an extra account.
 #[derive(Clone, Copy)]
 enum Transfer {
@@ -191,7 +187,7 @@ enum Transfer {
 impl Transfer {
     fn name(self) -> &'static str {
         match self {
-            Self::Static => "system-transfer",
+            Self::Static => "system.token.transfer",
             Self::Builder => "test-builder-transfer",
         }
     }
@@ -214,14 +210,8 @@ fn compile(
     let mut catalog = catalog(organization);
     catalog.compile_interface(interface).map_err(report)?;
     catalog.compile_implementation(implementation).map_err(report)?;
-    let compiled = catalog.compile_intent(intent).map_err(report)?;
 
-    Ok(Documents {
-        interface: compiled.interface.bytes.clone(),
-        implementation: compiled.implementation.bytes.clone(),
-        intent: compiled.bytes,
-        fee_payer: spec_address(fee_payer),
-    })
+    Ok(Documents::from_compiled(catalog.compile_intent(intent).map_err(report)?, fee_payer))
 }
 
 #[derive(Clone, Copy)]
@@ -260,43 +250,56 @@ fn propose_plan(setup: &Setup, fee_payer: &Address) -> Result<Plan, Failure> {
 }
 
 fn propose_plan_of(setup: &Setup, fee_payer: &Address, transfer: Transfer) -> Result<Plan, Failure> {
+    let inputs = format!(
+        r#"{{ "from": "{}", "to": "{}", "mint": "11111111111111111111111111111111", "amount": "{SOL}" }}"#,
+        setup.vault, setup.to,
+    );
+    let transaction = stated_text("token.transfer", transfer.name(), &inputs);
+    let mut catalog = catalog(&setup.organization);
+    catalog.compile_interface(definitions::TOKEN_TRANSFER).map_err(report)?;
+    catalog.compile_implementation(transfer.implementation()).map_err(report)?;
+
+    propose(setup, catalog, &transaction, fee_payer, &[])
+}
+
+/// A stated intent of `solana.org/{interface}@^1` by `solana.org/{implementation}@^1`, with the JSON
+/// object `inputs`, as a proposal holds it.
+fn stated_text(interface: &str, implementation: &str, inputs: &str) -> String {
+    format!(
+        r#"{{ "interface": "solana.org/{interface}@^1", "implementation": "solana.org/{implementation}@^1",
+            "inputs": {inputs} }}"#
+    )
+}
+
+/// The proposal by `setup.voter` at the next index of `transaction`, from [`stated_text`].
+/// `catalog` holds the documents of the stated intent. `fee_payer` pays the fee and the rent.
+fn propose(
+    setup: &Setup,
+    mut catalog: Catalog,
+    transaction: &str,
+    fee_payer: &Address,
+    stated_steps: &[Vec<u8>],
+) -> Result<Plan, Failure> {
     let intent = format!(
         r#"{{
   "spec": "sdp-intents@1.0",
   "kind": "intent",
   "interface": "solana.org/multisig.propose@^1",
-  "implementation": "solana.org/squads-v4-propose@^1",
+  "implementation": "solana.org/squads.v4.propose@^1",
   "inputs": {{
     "member": "{}",
     "multisig": "{}",
     "transactionIndex": "{NEXT_INDEX}",
-    "transaction": {{
-      "interface": "solana.org/token.transfer@^1",
-      "implementation": "solana.org/{}@^1",
-      "inputs": {{ "from": "{}", "to": "{}", "mint": "11111111111111111111111111111111", "amount": "{SOL}" }}
-    }}
+    "transaction": {transaction}
   }}
 }}"#,
-        setup.voter,
-        setup.multisig,
-        transfer.name(),
-        setup.vault,
-        setup.to,
+        setup.voter, setup.multisig,
     );
-    let mut catalog = catalog(&setup.organization);
-    catalog.compile_interface(definitions::TOKEN_TRANSFER).map_err(report)?;
-    catalog.compile_implementation(transfer.implementation()).map_err(report)?;
     catalog.compile_interface(definitions::MULTISIG_PROPOSE).map_err(report)?;
     catalog.compile_implementation(definitions::SQUADS_V4_PROPOSE).map_err(report)?;
-    let compiled = catalog.compile_intent(&intent).map_err(report)?;
-    let documents = Documents {
-        interface: compiled.interface.bytes.clone(),
-        implementation: compiled.implementation.bytes.clone(),
-        intent: compiled.bytes,
-        fee_payer: spec_address(fee_payer),
-    };
+    let documents = Documents::from_compiled(catalog.compile_intent(&intent).map_err(report)?, fee_payer);
 
-    prepare_for_voter(setup, &documents, &[], &[])
+    prepare_for_voter(setup, &documents, &[], stated_steps)
 }
 
 /// `vote` by `setup.voter` on the transaction at `index`. `fee_payer` pays the fee and the rent.
@@ -307,7 +310,7 @@ fn vote_documents(setup: &Setup, vote: Vote, index: u64, fee_payer: &Address) ->
   "spec": "sdp-intents@1.0",
   "kind": "intent",
   "interface": "solana.org/multisig.{verb}@^1",
-  "implementation": "solana.org/squads-v4-{verb}@^1",
+  "implementation": "solana.org/squads.v4.{verb}@^1",
   "inputs": {{ "member": "{}", "multisig": "{}", "transactionIndex": "{index}" }}
 }}"#,
         setup.voter, setup.multisig,
@@ -344,10 +347,6 @@ fn approve_as_proposer(setup: &mut Setup) -> Result<(), Failure> {
     let proposer = setup.proposer.insecure_clone();
 
     send(&mut setup.svm, &proposer, &[approve], &[&proposer])
-}
-
-fn lamports(setup: &Setup, address: &Address) -> u64 {
-    setup.svm.get_account(address).map_or(0, |account| account.lamports)
 }
 
 /// A SOL transfer of `amount` from the vault, as the witness of the vote's output.
@@ -433,10 +432,8 @@ fn send_signed(
 ) -> Result<(), Failure> {
     let signature: [u8; 64] = owner.sign_message(text.as_bytes()).into();
     let signed = BunkerCall { text: text.to_owned(), ..call.clone() };
-    let owner_address = spec_address(&owner.pubkey());
     let transaction =
-        bunker_call::signed_transaction(&signed, &owner_address, &signature, &spec_address(&relayer.pubkey()))
-            .map_err(failure)?;
+        bunker_call::signed_transaction(&signed, &signature, &spec_address(&relayer.pubkey())).map_err(failure)?;
 
     send(&mut setup.svm, relayer, &transaction.instructions, &[relayer])
 }
@@ -452,17 +449,6 @@ fn replace_all(bytes: &mut [u8], from: &[u8], to: &[u8]) -> usize {
     });
 
     positions.len()
-}
-
-fn system_transfer(from: &sdp_intents_spec::Address, to: &sdp_intents_spec::Address, lamports: u64) -> Instruction {
-    Instruction {
-        program: sdp_intents_spec::Address::default(),
-        accounts: vec![
-            AccountMeta { address: *from, role: AccountRole::WritableSigner },
-            AccountMeta { address: *to, role: AccountRole::Writable },
-        ],
-        data: [&2u32.to_le_bytes()[..], &lamports.to_le_bytes()].concat(),
-    }
 }
 
 /// The program config with no creation fee.

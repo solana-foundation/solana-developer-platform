@@ -6,8 +6,8 @@ use sdp_intents_builder::programs::TOKEN_2022;
 use sdp_intents_builder::token::TransferChecked;
 use sdp_intents_builder::{Build, BuildError};
 
-use crate::hook::hook_accounts;
-use crate::preconditions::{self, Destination, TransferAccounts};
+use crate::hook::{hook_accounts, AccountBytes};
+use crate::preconditions::{self, CreatedDestination, Destination, TransferAccounts};
 use crate::refusal::{finish, Stop};
 
 /// The implementation's accounts, all readonly. The ATAs are those of Token-2022.
@@ -60,9 +60,14 @@ fn build_transfer<'a: 'v, 'v>(
     check_address(accounts.source.address(), Some(source))?;
 
     let preconditions = preconditions::check(accounts, amount, memo.is_some())?;
+    let created = CreatedDestination::new(mint, to);
+    let destination_bytes = match preconditions.destination {
+        Destination::Create => AccountBytes::Projected(created.bytes()),
+        Destination::Exists => AccountBytes::Chain(accounts.destination),
+    };
 
     let extra_accounts = match &preconditions.hook_program {
-        Some(program) => match hook_accounts(build, accounts, program, amount)? {
+        Some(program) => match hook_accounts(build, accounts, destination_bytes, program, amount)? {
             Some(metas) => metas,
             None => return Ok(()),
         },

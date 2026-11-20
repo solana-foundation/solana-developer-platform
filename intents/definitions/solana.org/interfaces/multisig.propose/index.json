@@ -1,7 +1,0 @@
-{
-  "head": "1.0.0",
-  "approveNewVersions": false,
-  "approvals": {
-    "solana.org/squads-v4-propose": ["1.0.0"]
-  }
-}

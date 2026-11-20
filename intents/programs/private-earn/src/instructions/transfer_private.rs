@@ -16,11 +16,11 @@ use crate::error::PrivateEarnError;
 use crate::pool;
 use crate::private::proof::PrivateProof;
 use crate::private::{recent_slot, CLUSTER, OWNER_SEED};
-use crate::state::{Users, USERS_SEED};
+use crate::state::RegistrationV1;
 use crate::RING_AUTH_SEED;
 
-const USER_REGISTRY: Address = Address::from_str_const("regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ");
-const USER_RECORD_SEED: &[u8] = b"zolana/registry/v0";
+pub const USER_REGISTRY: Address = Address::from_str_const("regy3WAeRXMYuMYxr5iK3Bf9Arr3PcxGxyzAddbiqDQ");
+pub const USER_RECORD_SEED: &[u8] = b"zolana/registry/v0";
 /// A user record: a discriminator of 1, the owner, the bump, the nullifier key, the viewing key,
 /// and the merge scheme.
 const USER_RECORD_LEN: usize = 100;
@@ -35,8 +35,8 @@ pub struct TransferPrivate {
     pub owner: UncheckedAccount,
     #[account(seeds = [RING_AUTH_SEED], bump)]
     pub ring_config: UncheckedAccount,
-    #[account(seeds = [USERS_SEED], bump)]
-    pub users: Users,
+    /// The registration that keeps the user tree root that the proof names.
+    pub root_registration: Account<RegistrationV1>,
     /// The recipient's record in the pool's user registry.
     #[account(owner = USER_REGISTRY @ PrivateEarnError::WrongAccount)]
     pub recipient_record: UncheckedAccount,
@@ -68,7 +68,13 @@ impl TransferPrivate {
         let recent = recent_slot(accounts.slot_hashes.account(), args.recent)?;
         let text = bunker_transfer_text(None, &SpecAddress(recipient), CLUSTER, facts.expiry, &recent);
         let proof = PrivateProof::read(args.private)?;
-        proof.check(text.as_bytes(), &facts, &accounts.users, accounts.owner.address(), &recipient_owner_hash)?;
+        proof.check(
+            text.as_bytes(),
+            &facts,
+            &accounts.root_registration,
+            accounts.owner.address(),
+            &recipient_owner_hash,
+        )?;
 
         let ring_seeds: [&[u8]; 2] = [RING_AUTH_SEED, &[ctx.bumps.ring_config]];
         let owner_seeds: [&[u8]; 2] = [OWNER_SEED, &[ctx.bumps.owner]];

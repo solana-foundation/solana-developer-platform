@@ -7,15 +7,15 @@
 //! - The repository and the commit that the authority's verify record names, at the PDA of
 //!   `"otter_verify"`, the authority, and the program. The record is the authority's claim. A verified
 //!   build service rebuilds the commit and compares its hash with the executable hash.
+//!
+//! The loader sends the buffer's lamports to `spill`. The builder refuses a spill other than the
+//! authority, so the lamports return to the signer that the message names.
 
 use anchor_lang::prelude::*;
 use pinocchio::account::AccountView;
+use sdp_intents_builder::loader::{buffer_authority, program_data_authority, state, BUFFER_HEADER, LOADER, PROGRAM};
 use sdp_intents_builder::{Build, Meta};
 
-use crate::borsh_bytes;
-use crate::loader::{
-    authority_of, state, BUFFER, BUFFER_HEADER, LOADER, PROGRAM, PROGRAM_DATA, PROGRAM_DATA_AUTHORITY,
-};
 use crate::refusal::{finish, Refusal, Stop};
 
 const VERIFY_PROGRAM: Address = Address::from_str_const("verifycLy8mB96wd9wqq3WDXQwM4oU6r42Th37Db9fC");
@@ -45,6 +45,11 @@ pub(crate) fn handler(ctx: &mut Context<BuildUpgradeV1>, bumps: &[u8]) -> Result
 
 fn upgrade(build: &mut Build<'_>, accounts: &BuildUpgradeV1) -> core::result::Result<(), Stop> {
     let authority = accounts.authority.address();
+
+    if accounts.spill.address() != authority {
+        return Err(Refusal::SpillNotAuthority.into());
+    }
+
     let [program, buffer, program_data] =
         [&accounts.program, &accounts.buffer, &accounts.program_data].map(|account| account.account());
 
@@ -53,23 +58,20 @@ fn upgrade(build: &mut Build<'_>, accounts: &BuildUpgradeV1) -> core::result::Re
     }
 
     let program_bytes = program.try_borrow()?;
-    let names_data = state(&program_bytes, PROGRAM)?.get(..32) == Some(program_data.address().as_ref());
+    let names_data = state(&program_bytes, PROGRAM).ok_or(Refusal::NotUpgradeable)?.get(..32)
+        == Some(program_data.address().as_ref());
 
     if !names_data {
         return Err(Refusal::NotUpgradeable.into());
     }
 
-    let data_bytes = program_data.try_borrow()?;
-    let data_authority = data_bytes.get(PROGRAM_DATA_AUTHORITY..).and_then(authority_of);
-
-    if state(&data_bytes, PROGRAM_DATA).is_err() || data_authority != Some(authority.as_array()) {
+    if program_data_authority(&program_data.try_borrow()?) != Some(authority.as_array()) {
         return Err(Refusal::NotTheAuthority.into());
     }
 
     let buffer_bytes = buffer.try_borrow()?;
-    let buffer_authority = buffer_bytes.get(4..).and_then(authority_of);
 
-    if state(&buffer_bytes, BUFFER).is_err() || buffer_authority != Some(authority.as_array()) {
+    if buffer_authority(&buffer_bytes) != Some(authority.as_array()) {
         return Err(Refusal::BufferAuthority.into());
     }
 
@@ -78,21 +80,21 @@ fn upgrade(build: &mut Build<'_>, accounts: &BuildUpgradeV1) -> core::result::Re
     let hash = solana_sha256_hasher::hashv(&[executable.get(..end).unwrap_or_default()]).to_bytes();
     let record = VerifyRecord::read(accounts.verify_record.account());
 
-    build.output(&borsh_bytes(&hash)?);
-    build.output(&borsh_bytes(record.repository.as_bytes())?);
-    build.output(&borsh_bytes(record.commit.as_bytes())?);
+    build.output_bytes(&hash)?;
+    build.output_bytes(record.repository.as_bytes())?;
+    build.output_bytes(record.commit.as_bytes())?;
 
     let metas = [
         Meta::writable(program_data.address()),
         Meta::writable(program.address()),
         Meta::writable(buffer.address()),
-        Meta::writable(accounts.spill.address()),
+        Meta::writable(authority),
         Meta::readonly(&RENT_SYSVAR),
         Meta::readonly(&CLOCK_SYSVAR),
         Meta::signer(authority),
     ];
 
-    build.instruction(&LOADER, &metas, &UPGRADE).map_err(|error| Stop::Failed(error.into()))
+    Ok(build.instruction(&LOADER, &metas, &UPGRADE)?)
 }
 
 /// What the authority's verify record names, or `none` when it has none.

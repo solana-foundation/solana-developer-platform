@@ -1,14 +1,13 @@
 import type { ListedImplementation, ListedInterface, Recipe, Registry, Wallet } from "@/api";
 import { recipeOf } from "@/api";
-import { bunkerMode } from "@/bunker";
-import { Code, hexDump } from "@/components/Code";
 import { Console } from "@/components/Console";
+import { indexAuthority, PublishedDocument } from "@/components/IndexDocument";
 import { InterfaceTab } from "@/components/InterfaceTab";
 import { AddressRow, Row } from "@/components/Plan";
 import { ReadConsole } from "@/components/ReadConsole";
-import { describe } from "@/errors";
+import { Switch } from "@/components/Switch";
 import type { IntentOptions, Output } from "@/intent";
-import { useBunkerMode, useConnectedWallet, useImplementationVersion } from "@/queries";
+import { useImplementationVersion } from "@/queries";
 
 export type Tab = "try" | "interface" | "implementation";
 
@@ -104,31 +103,6 @@ function WriteTab(props: Props) {
   );
 }
 
-function Switch(props: {
-  label: string;
-  sub: string;
-  checked: boolean;
-  onChange: (checked: boolean) => void;
-}) {
-  return (
-    <label className="switch-row">
-      <span>
-        <span className="switch-label">{props.label}</span>
-        <span className="section-sub">{props.sub}</span>
-      </span>
-      <span className="toggle">
-        <input
-          type="checkbox"
-          checked={props.checked}
-          onChange={(event) => props.onChange(event.target.checked)}
-        />
-        <span className="toggle-track" />
-        <span className="toggle-thumb" />
-      </span>
-    </label>
-  );
-}
-
 /// Switches that attack a plan. Each one ends in a refusal that the run shows.
 function Attacks(props: Props) {
   const attackable = props.recipe !== "shielded" && props.recipe !== "flow";
@@ -161,8 +135,6 @@ function Attacks(props: Props) {
 /// What the chain checks and what the plan returns. Each one is a field of the request.
 function Options(props: Props) {
   const frozen = props.recipe === "remote transaction";
-  const connected = useConnectedWallet();
-  const bunker = useBunkerMode();
   const check = (key: "verifyIntent" | "assertions") => (checked: boolean) =>
     props.onOptions({ ...props.options, [key]: checked });
 
@@ -181,16 +153,6 @@ function Options(props: Props) {
         checked={props.options.assertions}
         onChange={check("assertions")}
       />
-      <Switch
-        label="Bunker mode"
-        sub={
-          connected === null
-            ? "Connect a wallet first. Its bunker's vault spends, and the wallet signs only the text."
-            : "The bunker's vault spends as me. The wallet signs the text, and a local wallet pays."
-        }
-        checked={bunker}
-        onChange={bunkerMode.set}
-      />
       {!frozen && (
         <Switch
           label="Instructions only"
@@ -202,9 +164,6 @@ function Options(props: Props) {
     </details>
   );
 }
-
-/// The default address means that the index follows its organization's authority.
-const FOLLOWS_ORGANIZATION = "11111111111111111111111111111111";
 
 function ImplementationTab({
   implementation,
@@ -220,9 +179,11 @@ function ImplementationTab({
     return <div className="section-sub">Select an implementation to see its definition.</div>;
   }
 
-  const organization = organizations.find((listed) => listed.name === implementation.organization);
-  const follows =
-    implementation.updateAuthority === FOLLOWS_ORGANIZATION && organization !== undefined;
+  const update = indexAuthority(
+    implementation.updateAuthority,
+    implementation.organization,
+    organizations
+  );
 
   return (
     <>
@@ -236,11 +197,7 @@ function ImplementationTab({
       </div>
       <div className="data-rows">
         <AddressRow label="Index" address={implementation.address} />
-        <AddressRow
-          label="Update authority"
-          address={follows ? organization.authority : implementation.updateAuthority}
-          sub={follows ? `the authority of ${implementation.organization}` : undefined}
-        />
+        <AddressRow label="Update authority" address={update.address} sub={update.sub} />
         {implementation.versions.map((entry) => (
           <Row
             key={entry.version}
@@ -249,23 +206,7 @@ function ImplementationTab({
           />
         ))}
       </div>
-      {published !== null ? (
-        <>
-          <div className="section-sub">
-            The implementation as the service decompiles it from the registry, in the format of{" "}
-            <code>intents/definitions</code>.
-          </div>
-          <Code text={JSON.stringify(published.document, null, 2)} />
-          <div className="section-sub">
-            The document as the registry holds it, {atob(published.bytes).length} bytes.
-          </div>
-          <Code text={hexDump(published.bytes)} />
-        </>
-      ) : (
-        <div className="section-sub">
-          {read.error === null ? "Reading the version…" : describe(read.error)}
-        </div>
-      )}
+      <PublishedDocument noun="implementation" read={read} />
     </>
   );
 }

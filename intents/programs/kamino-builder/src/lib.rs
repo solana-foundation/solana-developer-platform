@@ -20,12 +20,12 @@ use anchor_lang::prelude::*;
 mod instructions;
 mod kamino;
 mod legs;
-mod outcome;
+mod refusal;
 mod reserve;
 mod vault;
 
 pub use instructions::*;
-pub use outcome::Refusal;
+pub use refusal::Refusal;
 
 declare_id!("LNuhpDaM2bKkoaGPMDJ4aALq8CGKNz2Xq336bo6Tafy");
 

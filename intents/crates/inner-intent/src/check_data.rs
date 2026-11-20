@@ -6,38 +6,57 @@ use crate::InnerError;
 const RENT_CAP_LEN: usize = 8;
 const LAYOUT_COUNTS_LEN: usize = 4;
 
-/// What a caller reads of the check's data.
-pub struct CheckData<'a> {
-    pub expires_at: u64,
+/// What the crate reads of the check's data, once, in [`crate::InnerIntent::as_pda`].
+pub(crate) struct CheckData<'a> {
+    pub(crate) intent: &'a [u8],
+    pub(crate) rent_cap_lamports: u64,
+    pub(crate) expires_at: u64,
     chain_len: usize,
     guarded: usize,
     pub(crate) instructions: &'a [u8],
+    /// The book whose labels the message prints, which [`crate::SignedTextPolicy`] judges.
+    pub(crate) book: Option<[u8; 32]>,
 }
 
 impl<'a> CheckData<'a> {
     /// The intent, the outputs, the bumps, and the builder's bumps, each a `Vec<u8>`, then the
-    /// layout, `chain_len`, the instructions, and the witnesses of the intent outputs, which only
-    /// the registry reads.
-    pub fn read(check: &'a [u8]) -> Result<Self, InnerError> {
+    /// layout, `chain_len`, the instructions, the witnesses of the intent outputs, which only the
+    /// registry reads, and the labels: the book, then the hints.
+    pub(crate) fn read(check: &'a [u8]) -> Result<Self, InnerError> {
         let mut reader = Reader { bytes: check, at: 8 };
 
-        for _ in 0..4 {
+        let intent = reader.vec()?;
+        for _ in 0..3 {
             reader.vec()?;
         }
 
-        reader.take(RENT_CAP_LEN)?;
+        let rent_cap_lamports =
+            u64::from_le_bytes(*reader.take(RENT_CAP_LEN)?.first_chunk::<RENT_CAP_LEN>().ok_or(InnerError::BadData)?);
         let [guarded, ..] =
             *reader.take(LAYOUT_COUNTS_LEN)?.first_chunk::<LAYOUT_COUNTS_LEN>().ok_or(InnerError::BadData)?;
         let expires_at = u64::from_le_bytes(*reader.take(8)?.first_chunk::<8>().ok_or(InnerError::BadData)?);
         let [chain_len] = *reader.take(1)?.first_chunk::<1>().ok_or(InnerError::BadData)?;
         let instructions = reader.vec()?;
         reader.vec()?;
+        let book = match reader.take(1)? {
+            [0] => None,
+            [1] => Some(*reader.vec()?.first_chunk::<32>().ok_or(InnerError::BadData)?),
+            _ => return Err(InnerError::BadData),
+        };
 
         if reader.at != check.len() {
             return Err(InnerError::BadData);
         }
 
-        Ok(Self { expires_at, chain_len: usize::from(chain_len), guarded: usize::from(guarded), instructions })
+        Ok(Self {
+            intent,
+            rent_cap_lamports,
+            expires_at,
+            chain_len: usize::from(chain_len),
+            guarded: usize::from(guarded),
+            instructions,
+            book,
+        })
     }
 
     /// Where the guarded accounts are among the indexed accounts.

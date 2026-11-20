@@ -39,6 +39,14 @@ pub mod registry {
         instructions::initialize_config(ctx, admin)
     }
 
+    pub fn add_labels(ctx: &mut Context<AddLabels>, args: ChangeLabelsArgs) -> Result<()> {
+        instructions::add_labels(ctx, args)
+    }
+
+    pub fn remove_labels(ctx: &mut Context<RemoveLabels>, args: RemoveLabelsArgs) -> Result<()> {
+        instructions::remove_labels(ctx, args)
+    }
+
     pub fn set_registry_admin(ctx: &mut Context<ChangeConfig>, new_admin: Address) -> Result<()> {
         instructions::set_registry_admin(ctx, new_admin)
     }

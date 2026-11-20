@@ -1,7 +1,7 @@
 use core::fmt;
 
 use sdp_intents_engine::EngineError;
-use sdp_intents_render::RenderError;
+use sdp_intents_render::{base58, RenderError};
 use sdp_intents_spec::SpecError;
 
 /// A runtime limit that a transaction can break.
@@ -77,6 +77,11 @@ pub enum PlanError {
     },
     /// The provider's transaction breaks a rule of `DESIGN.md`, 4.16, which the text names.
     RemoteTransaction(&'static str),
+    /// The endpoint answered instructions for a recipe that takes a transaction, or the reverse.
+    RemoteAnswerKind,
+    /// A replan of a provider's transaction did not consume that transaction, or consumed other
+    /// bytes. Its message then proves nothing about the transaction.
+    FrozenUnused,
     /// A provider signed for an account that the implementation does not list and the transaction does not
     /// create.
     ProviderSigner(sdp_intents_spec::Address),
@@ -90,6 +95,11 @@ pub enum PlanError {
     ClustersDiffer,
     /// A document's publisher is not an organization of the registry.
     NotAnOrganization(sdp_intents_spec::Address),
+    /// The signer's book is not a labels list of the registry.
+    NotABook(sdp_intents_spec::Address),
+    /// The book is not the list of the empty name of an account that signs, so its labels could be
+    /// another party's.
+    NotTheSignersBook(sdp_intents_spec::Address),
     /// The plan message is longer than a hardware wallet signs, with its length and the limit.
     MessageTooLong {
         used: usize,
@@ -172,6 +182,13 @@ impl From<RenderError> for PlanError {
     }
 }
 
+impl PlanError {
+    /// `used` bytes or items are more than a borsh `u32` length holds.
+    pub(crate) fn too_long(used: usize) -> Self {
+        Self::DoesNotFit { limit: Limit::Bytes, used, max: usize::try_from(u32::MAX).unwrap_or(usize::MAX) }
+    }
+}
+
 impl From<SpecError> for PlanError {
     fn from(error: SpecError) -> Self {
         Self::Spec(error)
@@ -193,10 +210,14 @@ impl fmt::Display for PlanError {
             Self::RemoteRecipe => f.write_str("remote recipes that return a transaction are not supported yet"),
             Self::RemoteOutput(output) => write!(f, "the endpoint's output {output} differs from the implementation, or is missing"),
             Self::RemoteTransaction(rule) => write!(f, "the provider's transaction is refused: {rule}"),
+            Self::RemoteAnswerKind => f.write_str("the endpoint's answer is not the kind that the recipe takes"),
+            Self::FrozenUnused => {
+                f.write_str("the request does not plan the provider's transaction, so its message proves nothing about it")
+            }
             Self::ProviderSigner(address) => write!(
                 f,
                 "the provider signed for {}, which the implementation does not list and the transaction does not create",
-                sdp_intents_render::base58(address)
+                base58(address)
             ),
             Self::RemoteNeedsAssertions => f.write_str(
                 "a remote or shielded recipe needs `assertions`, because verify_intent cannot rebuild its instructions",
@@ -217,7 +238,7 @@ impl fmt::Display for PlanError {
                 f.write_str("a stated intent needs a static or program recipe whose builder names no signer")
             }
             Self::NotAVersion(address) => {
-                write!(f, "{} is not a version account of the registry", bs58::encode(address.0).into_string())
+                write!(f, "{} is not a version account of the registry", base58(address))
             }
             Self::WitnessCount { outputs, witnesses } => {
                 write!(f, "the interface has {outputs} intent outputs, and the request holds {witnesses} witnesses")
@@ -231,10 +252,16 @@ impl fmt::Display for PlanError {
                 "the intent sets `options.{option}`, and prepare cannot build that check yet. Set it to false to plan without it."
             ),
             Self::CheckFailed(check) => write!(f, "the simulation breaks a guarantee: {check}"),
-            Self::UnknownSigner(address) => write!(f, "{} signs, and no role names it", bs58::encode(address.0).into_string()),
+            Self::UnknownSigner(address) => write!(f, "{} signs, and no role names it", base58(address)),
             Self::ClustersDiffer => f.write_str("the implementations of the plan are for different clusters"),
             Self::NotAnOrganization(address) => {
-                write!(f, "{} is not an organization of the registry", bs58::encode(address.0).into_string())
+                write!(f, "{} is not an organization of the registry", base58(address))
+            }
+            Self::NotABook(address) => {
+                write!(f, "{} is not a labels list of the registry", base58(address))
+            }
+            Self::NotTheSignersBook(address) => {
+                write!(f, "{} is not the book of an account that signs, so its labels could be another party's", base58(address))
             }
             Self::MessageTooLong { used, max } => {
                 write!(f, "the message is {used} bytes, and a hardware wallet signs at most {max}. Plan fewer intents.")
@@ -244,7 +271,7 @@ impl fmt::Display for PlanError {
             Self::BadTemplate => f.write_str("a template does not parse"),
             Self::UnsafeText => f.write_str("the message holds text that is not printable ASCII"),
             Self::Unresolved => f.write_str("a value names an account that is not loaded"),
-            Self::NotAMint(address) => write!(f, "{} is not a mint", bs58::encode(address.0).into_string()),
+            Self::NotAMint(address) => write!(f, "{} is not a mint", base58(address)),
             Self::CannotProject(reason) => write!(f, "the state after the spend cannot be projected: {reason}"),
             Self::NoIntents => f.write_str("the plan holds no intent"),
             Self::NoInstructions => f.write_str("the recipe built no instructions"),

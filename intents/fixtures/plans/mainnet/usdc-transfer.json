@@ -7,7 +7,7 @@
   "intents": [
     {
       "interface": "solana.org/token.transfer@^1",
-      "implementation": "solana.org/spl-token-transfer@^1",
+      "implementation": "solana.org/splToken.transfer@^1",
       "inputs": {
         "from": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
         "to": "5ZWj7a1f8tWkjBESHKgrLmXshuXxqeY9SYcfbshpAqPG",

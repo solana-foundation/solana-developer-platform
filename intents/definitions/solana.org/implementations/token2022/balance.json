@@ -1,0 +1,20 @@
+{
+  "spec": "sdp-intents@1.1",
+  "kind": "implementation",
+  "id": "solana.org/token2022.balance",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/token.balance@^1",
+  "annotations": { "layout": "A Token-2022 account holds its amount as a u64 at byte 64. A missing associated token account holds nothing." },
+  "applies": [{ "account": "{inputs.mint}", "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" }],
+  "message": "{inputs.owner} holds {outputs.amount} of {inputs.mint} in its associated token account",
+  "recipe": {
+    "kind": "read",
+    "accounts": [
+      { "name": "tokenAccount", "address": { "ata": { "owner": "{inputs.owner}", "mint": "{inputs.mint}", "tokenProgram": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb" } } }
+    ],
+    "outputs": {
+      "amount": { "account": "{accounts.tokenAccount}", "owner": "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb", "offset": "64", "absent": "0" }
+    }
+  }
+}

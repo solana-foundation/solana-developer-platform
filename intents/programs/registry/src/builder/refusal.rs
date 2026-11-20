@@ -1,6 +1,4 @@
-use anchor_lang::prelude::Result;
-use pinocchio::error::ProgramError;
-use sdp_intents_builder::{Build, BuildError};
+pub use sdp_intents_builder::refusal::finish;
 
 /// A precondition of a registry change that does not hold. The registry would refuse the change
 /// too, but a refusal names the reason before anyone signs.
@@ -26,10 +24,11 @@ pub enum Refusal {
     BadDocument,
     AlreadyPublished,
     NoInterfaceVersion,
+    IncompatibleVersion,
 }
 
-impl Refusal {
-    pub fn code(self) -> &'static str {
+impl sdp_intents_builder::refusal::Refusal for Refusal {
+    fn code(self) -> &'static str {
         match self {
             Self::BadId => "badId",
             Self::NoVersion => "noVersion",
@@ -51,10 +50,11 @@ impl Refusal {
             Self::BadDocument => "badDocument",
             Self::AlreadyPublished => "alreadyPublished",
             Self::NoInterfaceVersion => "noInterfaceVersion",
+            Self::IncompatibleVersion => "incompatibleVersion",
         }
     }
 
-    pub fn message(self) -> &'static str {
+    fn message(self) -> &'static str {
         match self {
             Self::BadId => {
                 "an id is organization/name or organization/name@major.minor.patch, in letters, digits, '.', '-', and '_'"
@@ -78,40 +78,11 @@ impl Refusal {
             Self::BadDocument => "the buffer does not hold a valid document",
             Self::AlreadyPublished => "the version is published already, or it was removed",
             Self::NoInterfaceVersion => "the interface does not list the version that the implementation names",
+            Self::IncompatibleVersion => {
+                "the version moves or changes an input, an output, or a postcondition of a version beside it in its major"
+            }
         }
     }
 }
 
-/// Why a build stops before it returns instructions.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Stop {
-    Refused(Refusal),
-    Failed(ProgramError),
-}
-
-/// Ends `build` with what it built, or with the refusal that stopped it.
-pub fn finish(built: core::result::Result<(), Stop>, build: Build<'_>) -> Result<()> {
-    match built {
-        Ok(()) => Ok(build.finish()?),
-        Err(Stop::Refused(refusal)) => Ok(build.refuse(refusal.code(), refusal.message())?),
-        Err(Stop::Failed(error)) => Err(error),
-    }
-}
-
-impl From<Refusal> for Stop {
-    fn from(refusal: Refusal) -> Self {
-        Self::Refused(refusal)
-    }
-}
-
-impl From<ProgramError> for Stop {
-    fn from(error: ProgramError) -> Self {
-        Self::Failed(error)
-    }
-}
-
-impl From<BuildError> for Stop {
-    fn from(error: BuildError) -> Self {
-        Self::Failed(error.into())
-    }
-}
+pub type Stop = sdp_intents_builder::refusal::Stop<Refusal>;

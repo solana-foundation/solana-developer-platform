@@ -66,5 +66,5 @@ fn a_member_approves_and_executes_a_transaction_that_loads_keys_from_a_table() {
 
     let execute = vote_plan(&setup, Vote::Execute, NEXT_INDEX, &member.pubkey()).unwrap();
     send_plan(&mut setup.svm, &execute, &[&member]).unwrap();
-    assert_eq!(lamports(&setup, &setup.to), SOL);
+    assert_eq!(lamports(&setup.svm, &setup.to), SOL);
 }

@@ -1,0 +1,10 @@
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+allow-indexing-slicing-in-tests = true
+
+# A builder reads whether an account exists from `sdp_intents_builder::account::slot`. Anyone can
+# send lamports to an address before a program creates an account there.
+disallowed-methods = [
+    { path = "solana_account_view::AccountView::lamports", reason = "use sdp_intents_builder::account::slot to tell whether an account exists" },
+]

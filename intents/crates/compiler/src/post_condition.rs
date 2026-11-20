@@ -20,33 +20,66 @@ enum Want {
     Amount,
 }
 
-struct Check {
-    key: &'static str,
-    kind: CheckKind,
-    args: &'static [(&'static str, Want)],
+/// Where a check stores an argument: one of `args`, or the delegate that `delegates` keeps in
+/// `programs` (`PostConditionV1::delegate`).
+#[derive(Clone, Copy)]
+pub(crate) enum Slot {
+    Arg(usize),
+    Delegate,
 }
 
-const CHECKS: [Check; 8] = [
+pub(crate) struct CheckArg {
+    pub(crate) key: &'static str,
+    want: Want,
+    pub(crate) slot: Slot,
+}
+
+const fn arg(key: &'static str, want: Want, index: usize) -> CheckArg {
+    CheckArg { key, want, slot: Slot::Arg(index) }
+}
+
+pub(crate) struct Check {
+    pub(crate) key: &'static str,
+    pub(crate) kind: CheckKind,
+    pub(crate) args: &'static [CheckArg],
+}
+
+/// The keys of each check, in the order that the definitions write them. The decompiler writes the
+/// same keys.
+pub(crate) const CHECKS: [Check; 8] = [
     Check {
         key: "outflow",
         kind: CheckKind::Outflow,
-        args: &[("from", Want::Address), ("mint", Want::Mint), ("max", Want::Amount)],
+        args: &[arg("from", Want::Address, 0), arg("mint", Want::Mint, 1), arg("max", Want::Amount, 2)],
     },
     Check {
         key: "inflow",
         kind: CheckKind::Inflow,
-        args: &[("to", Want::Address), ("mint", Want::Mint), ("min", Want::Amount)],
+        args: &[arg("to", Want::Address, 0), arg("mint", Want::Mint, 1), arg("min", Want::Amount, 2)],
     },
-    Check { key: "noOtherOutflows", kind: CheckKind::NoOtherOutflows, args: &[("from", Want::Address)] },
-    Check { key: "noAuthorityChange", kind: CheckKind::NoAuthorityChange, args: &[("account", Want::Address)] },
+    Check { key: "noOtherOutflows", kind: CheckKind::NoOtherOutflows, args: &[arg("from", Want::Address, 0)] },
+    Check { key: "noAuthorityChange", kind: CheckKind::NoAuthorityChange, args: &[arg("account", Want::Address, 0)] },
     Check { key: "invokesOnly", kind: CheckKind::InvokesOnly, args: &[] },
     Check {
         key: "delegates",
         kind: CheckKind::Delegates,
-        args: &[("from", Want::Address), ("mint", Want::Mint), ("max", Want::Amount), ("to", Want::Address)],
+        args: &[
+            arg("from", Want::Address, 0),
+            arg("mint", Want::Mint, 1),
+            CheckArg { key: "to", want: Want::Address, slot: Slot::Delegate },
+            arg("max", Want::Amount, 2),
+        ],
     },
-    Check { key: "noDelegate", kind: CheckKind::NoDelegate, args: &[("from", Want::Address), ("mint", Want::Mint)] },
-    Check { key: "noOutflow", kind: CheckKind::NoOutflow, args: &[("from", Want::Address), ("mint", Want::Mint)] },
+    Check {
+        key: "noDelegate",
+        kind: CheckKind::NoDelegate,
+        args: &[arg("from", Want::Address, 0), arg("mint", Want::Mint, 1)],
+    },
+    Check {
+        key: "noOutflow",
+        kind: CheckKind::NoOutflow,
+        args: &[arg("from", Want::Address, 0), arg("mint", Want::Mint, 1)],
+    },
 ];
 
 /// Where post conditions write their text and their program addresses.
@@ -86,13 +119,15 @@ pub fn read_post_condition(
         condition.programs = read_programs(&body, output.addresses, sink)?;
     } else {
         let args = read_args(&body, check, names, sink)?;
-        let (first_three, fourth) = args.split_at(args.len().min(3));
-        condition.args.iter_mut().zip(first_three).for_each(|(slot, value)| *slot = *value);
 
-        // `delegates` holds its delegate in `programs` (`PostConditionV1::delegate`).
-        if let Some(delegate) = fourth.first() {
-            condition.programs = RangeV1 { first: delegate.source, count: delegate.index };
-        }
+        check.args.iter().zip(args).for_each(|(arg, value)| match arg.slot {
+            Slot::Arg(index) => {
+                if let Some(held) = condition.args.get_mut(index) {
+                    *held = value;
+                }
+            }
+            Slot::Delegate => condition.programs = RangeV1 { first: value.source, count: value.index },
+        });
     }
 
     Some(condition)
@@ -117,7 +152,7 @@ fn read_args(body: &Node<'_>, check: &Check, names: &Names<'_>, sink: &mut Sink)
     let resolved: Vec<Option<ValueRefV1>> = check
         .args
         .iter()
-        .map(|(key, want)| object.required(key, sink).and_then(|arg| read_arg(&arg, *want, names, sink)))
+        .map(|arg| object.required(arg.key, sink).and_then(|node| read_arg(&node, arg.want, names, sink)))
         .collect();
     object.finish(sink);
 
@@ -151,9 +186,7 @@ fn read_arg(node: &Node<'_>, want: Want, names: &Names<'_>, sink: &mut Sink) -> 
         && match want {
             Want::Address => matches!(base, BaseType::Address | BaseType::Mint),
             Want::Mint => base == BaseType::Mint,
-            Want::Amount => {
-                matches!(base, BaseType::U8 | BaseType::U16 | BaseType::U32 | BaseType::U64 | BaseType::U128)
-            }
+            Want::Amount => base.is_unsigned(),
         };
 
     if !fits {

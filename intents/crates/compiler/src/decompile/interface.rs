@@ -6,8 +6,7 @@ use super::json::{flag, object, sparse_object, value_type};
 use super::names::Names;
 use super::post_condition::post_condition;
 use super::{document_name, DecompileError, Organizations};
-use crate::envelope::{SPEC, SPEC_1_1, SPEC_1_3};
-use crate::id::format_version;
+use crate::interface::Parts;
 
 pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Result<Value, DecompileError> {
     let interface = Interface::parse(bytes)?;
@@ -21,8 +20,19 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
         .inputs()?
         .iter()
         .zip(&names.inputs)
-        .map(|(input, name)| input_entry(input, name, &names))
+        .zip(0u8..)
+        .map(|((input, name), index)| input_entry(input, name, interface.input_kind(index)?, &names))
         .collect::<Result<_, _>>()?;
+    let suggestions = interface
+        .suggestions()?
+        .filter(|suggestions| suggestions.owner != sdp_intents_spec::Address::default())
+        .map(|suggestions| {
+            let owner =
+                organizations.get(&suggestions.owner).ok_or(DecompileError::UnknownPublisher(suggestions.owner))?;
+
+            Ok::<_, DecompileError>(Value::from(format!("{owner}/{}", super::utf8(interface.text(suggestions.name)?)?)))
+        })
+        .transpose()?;
 
     let outputs: Vec<Value> = interface
         .outputs()?
@@ -46,22 +56,20 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
     let post_conditions: Vec<Value> = interface
         .post_conditions()?
         .iter()
-        .map(|condition| post_condition(condition, interface.text(condition.message)?, &names))
+        .map(|condition| post_condition(condition, interface.post_condition_message(condition)?, &names))
         .collect::<Result<_, _>>()?;
 
-    let spec = match (landed.is_empty(), displays_outputs) {
-        (false, _) => SPEC_1_3,
-        (true, true) => SPEC_1_1,
-        (true, false) => SPEC,
-    };
+    let spec =
+        Parts { displays_outputs, lands: !landed.is_empty(), suggests: interface.suggestions()?.is_some() }.spec();
 
     Ok(sparse_object([
         ("spec", Some(Value::from(spec))),
         ("kind", Some(Value::from("interface"))),
         ("id", Some(Value::from(document_name(interface.id(), interface.name()?, organizations)?))),
-        ("version", Some(Value::from(format_version(interface.id().version)))),
+        ("version", Some(Value::from(interface.id().version.to_string()))),
         ("read", interface.is_read().then_some(Value::Bool(true))),
         ("settlement", interface.settles_later().then(|| Value::from("async"))),
+        ("suggestions", suggestions),
         ("inputs", Some(Value::Array(inputs))),
         ("outputs", Some(Value::Array(outputs))),
         ("landedOutputs", super::json::non_empty(landed)),
@@ -70,7 +78,7 @@ pub fn decompile_interface(bytes: &[u8], organizations: &Organizations) -> Resul
     ]))
 }
 
-fn input_entry(input: &InputV1, name: &str, names: &Names<'_>) -> Result<Value, DecompileError> {
+fn input_entry(input: &InputV1, name: &str, kind: Option<&str>, names: &Names<'_>) -> Result<Value, DecompileError> {
     let display = amount_display(input.amount_mint()?, names)?;
 
     Ok(sparse_object([
@@ -79,6 +87,7 @@ fn input_entry(input: &InputV1, name: &str, names: &Names<'_>) -> Result<Value, 
         ("signer", flag(input.signer())),
         ("optional", flag(input.optional())),
         ("display", display),
+        ("labelKind", kind.map(Value::from)),
     ]))
 }
 
@@ -102,6 +111,19 @@ fn landed_entry(output: &LandedOutputV1, name: &str, names: &Names<'_>) -> Resul
 fn amount_display(mint: ValueRef, names: &Names<'_>) -> Result<Option<Value>, DecompileError> {
     Ok(match mint.source {
         ValueSource::None => None,
-        _ => Some(object([("amount", object([("mint", Value::from(names.reference(mint)?))]))])),
+        ValueSource::Input
+        | ValueSource::Output
+        | ValueSource::Payer
+        | ValueSource::Account
+        | ValueSource::Address
+        | ValueSource::Literal
+        | ValueSource::Bumps
+        | ValueSource::StepOutput
+        | ValueSource::StepFact
+        | ValueSource::IntentInterface
+        | ValueSource::IntentImplementation
+        | ValueSource::StatedBuild => {
+            Some(object([("amount", object([("mint", Value::from(names.reference(mint)?))]))]))
+        }
     })
 }

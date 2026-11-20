@@ -1,0 +1,53 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "ore.com/ore.miner.claim.sol",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "ore.com/miner.claim@^1",
+  "annotations": {
+    "release": "ORE 3.x, source commit 48c203bd75db3cc45105ec29d8f8db719e5a2263, which OtterSec verified against the mainnet program."
+  },
+  "applies": [
+    { "value": "{inputs.mint}", "equals": "11111111111111111111111111111111" }
+  ],
+  "message": "checkpoint the last ORE round of {inputs.owner}, then claim at least {inputs.minAmount} SOL of its mining rewards",
+  "recipe": {
+    "kind": "static",
+    "accounts": [
+      { "name": "owner", "address": "{inputs.owner}", "writable": true, "signer": true },
+      { "name": "oreProgram", "address": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv" },
+      { "name": "systemProgram", "address": "11111111111111111111111111111111" },
+      { "name": "board", "address": "BrcSxdp1nXFzou1YyDnQJcPNBNHgoypZmTsyKBSLLXzi", "writable": true },
+      { "name": "treasury", "address": "45db2FSR4mcXdSVVZbKbwojU6uYDpMyhpEi7cC8nHaWG", "writable": true },
+      { "name": "miner", "writable": true, "address": { "pda": { "program": "{accounts.oreProgram}", "seeds": [
+        { "value": "miner", "encoding": "utf8" },
+        { "value": "{inputs.owner}", "encoding": "address" }
+      ] } } },
+      { "name": "automation", "writable": true, "address": { "pda": { "program": "{accounts.oreProgram}", "seeds": [
+        { "value": "automation", "encoding": "utf8" },
+        { "value": "{inputs.owner}", "encoding": "address" }
+      ] } } },
+      { "name": "lastRound", "writable": true, "address": { "pda": { "program": "{accounts.oreProgram}", "seeds": [
+        { "value": "round", "encoding": "utf8" },
+        { "read": { "account": "{accounts.miner}", "owner": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv", "offset": "664", "length": "8" } }
+      ] } } }
+    ],
+    "instructions": [
+      {
+        "program": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv",
+        "accounts": ["owner", "owner", "automation", "board", "miner", "lastRound", "treasury", "systemProgram"],
+        "data": [{ "value": "02", "encoding": "hex" }]
+      },
+      {
+        "program": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv",
+        "accounts": ["owner", "board", "miner", "systemProgram", "oreProgram"],
+        "data": [{ "value": "03", "encoding": "hex" }]
+      }
+    ]
+  },
+  "postConditions": [
+    { "invokesOnly": ["oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv"],
+      "message": "only ORE instructions run" }
+  ]
+}

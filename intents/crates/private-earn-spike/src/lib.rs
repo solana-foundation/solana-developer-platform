@@ -9,3 +9,7 @@ pub mod ring;
 pub mod surfnet;
 
 pub use surfnet::Rpc;
+
+pub(crate) fn text(cause: impl core::fmt::Display) -> String {
+    cause.to_string()
+}

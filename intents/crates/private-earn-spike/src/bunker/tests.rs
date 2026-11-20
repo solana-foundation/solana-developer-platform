@@ -1,7 +1,7 @@
 //! The client's hashes against the circuits' test vectors, which come from the pool's SDK and the
 //! `sol_poseidon` syscall's crate.
 
-use bunker_testing::{text_commitment as circuit_commitment, Wallet};
+use bunker_testing::{field, text_commitment as circuit_commitment, Wallet};
 use solana_address::Address;
 use solana_keypair::Keypair;
 use solana_signer::Signer as _;
@@ -33,7 +33,7 @@ fn the_owner_keys_are_the_circuits() {
 fn the_text_commitment_is_the_circuits() {
     for text in ["shield 1 of x", &"long ".repeat(200)] {
         let padded = padded_text(text).unwrap();
-        assert_eq!(text_commitment(&padded).unwrap(), circuit_commitment(&padded));
+        assert_eq!(text_commitment(&padded).unwrap(), field(circuit_commitment(&padded)));
     }
 }
 

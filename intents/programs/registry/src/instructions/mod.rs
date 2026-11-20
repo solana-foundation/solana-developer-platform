@@ -4,6 +4,7 @@
 //! The accounts struct holds every check that reads only the accounts and the arguments. A handler
 //! checks only what it computes, and what depends on an account that it creates.
 
+pub mod add_labels;
 pub mod approve_implementation;
 pub mod approve_version;
 pub mod build_approve_v1;
@@ -26,6 +27,7 @@ pub mod create_organization;
 pub mod initialize_config;
 pub mod publish;
 pub mod remove;
+pub mod remove_labels;
 pub mod set_approval_policy;
 pub mod set_approve_authority;
 pub mod set_deprecation;
@@ -39,6 +41,7 @@ pub mod unapprove_version;
 pub mod verify_intent;
 pub mod write_buffer;
 
+pub use add_labels::*;
 pub use approve_implementation::*;
 pub use approve_version::*;
 pub use build_approve_v1::*;
@@ -61,6 +64,7 @@ pub use create_organization::*;
 pub use initialize_config::*;
 pub use publish::*;
 pub use remove::*;
+pub use remove_labels::*;
 pub use set_approval_policy::*;
 pub use set_approve_authority::*;
 pub use set_deprecation::*;

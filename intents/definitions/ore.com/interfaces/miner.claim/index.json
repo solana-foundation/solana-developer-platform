@@ -1,8 +1,0 @@
-{
-  "head": "1.0.0",
-  "approveNewVersions": false,
-  "approvals": {
-    "ore.com/ore-claim-sol": ["1.0.0"],
-    "ore.com/ore-claim-ore": ["1.0.0"]
-  }
-}

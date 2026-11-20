@@ -4,8 +4,11 @@
 //! in the extension area, and their tables lie in the body, as every table does.
 //!
 //! An event layout is a borsh layout. Its types form a table in which an array, an option, a vec, or
-//! a struct names only types before it, so a walk over a layout always ends. A path such as
-//! `amounts.shares` names a scalar field through nested structs, by name.
+//! a struct names only types before it, so a walk over a layout always ends. Two fields can share a
+//! type, so a walk can still visit a type many times. Each type and each event therefore expands to
+//! at most [`MAX_EVENT_LAYOUT_NODES`] nodes, and a reader walks the types only through
+//! [`EventLayout`], which checks that bound. A path such as `amounts.shares` names a scalar field
+//! through nested structs, by name.
 
 use bytemuck::{Pod, Zeroable};
 
@@ -14,13 +17,25 @@ use super::wire::RecipeKind;
 use crate::code::wire_code;
 use crate::counts::check_index;
 use crate::region::Region;
-use crate::{BaseType, PodU16, PoolRefV1, RangeV1, SpecError, TableRefV1, ValueRef, ValueRefV1, ValueSource};
+use crate::{
+    BaseType, PodU16, PoolRefV1, RangeV1, SpecError, TableRefV1, ValueRef, ValueRefV1, ValueSource, LANDED_MINOR,
+};
 
 /// Joins the paths of a field binding whose values add up, such as `available+disinvested`.
 pub const PATH_SEPARATOR: u8 = b'+';
 
-/// The spec minor version that adds event layouts, landed outputs, and outcomes.
-pub(super) const LANDED_MINOR: u8 = 3;
+/// The most nodes that one type or one event expands to, when each field and each element counts
+/// as a node of its own. A walk over an event visits each node once for each byte at most.
+pub const MAX_EVENT_LAYOUT_NODES: u16 = 256;
+
+/// An implementation's event types and fields, after the check that no type or event expands past
+/// [`MAX_EVENT_LAYOUT_NODES`]. Only [`Implementation::event_layout`] builds one.
+#[derive(Clone, Copy)]
+pub struct EventLayout<'a> {
+    implementation: Implementation<'a>,
+    types: &'a [EventTypeV1],
+    fields: &'a [EventFieldV1],
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
@@ -188,7 +203,20 @@ impl EventTypeV1 {
 fn scalar(base: BaseType) -> Result<BaseType, SpecError> {
     match base {
         BaseType::Mint | BaseType::Intent | BaseType::StatedIntent => Err(SpecError::BadCode),
-        base => Ok(base),
+        base @ BaseType::U8
+        | base @ BaseType::U16
+        | base @ BaseType::U32
+        | base @ BaseType::U64
+        | base @ BaseType::U128
+        | base @ BaseType::I8
+        | base @ BaseType::I16
+        | base @ BaseType::I32
+        | base @ BaseType::I64
+        | base @ BaseType::I128
+        | base @ BaseType::Bool
+        | base @ BaseType::Address
+        | base @ BaseType::String
+        | base @ BaseType::Bytes => Ok(base),
     }
 }
 
@@ -264,6 +292,95 @@ impl EventCondition {
     }
 }
 
+impl<'a> EventLayout<'a> {
+    /// Each type names only types before it. With that order, one pass finds how many nodes each
+    /// type expands to.
+    fn check_budget(&self, events: &[EventV1]) -> Result<(), SpecError> {
+        let mut sizes = [0u16; 256];
+
+        for (index, entry) in self.types.iter().enumerate() {
+            let earlier = |element: u8| match usize::from(element) < index {
+                true => sizes.get(usize::from(element)).copied().ok_or(SpecError::BadIndex),
+                false => Err(SpecError::BadIndex),
+            };
+            let inner = match entry.decode()? {
+                EventType::Scalar(_) => 0,
+                EventType::Array { element, .. } | EventType::Option(element) | EventType::Vec(element) => {
+                    earlier(element)?
+                }
+                EventType::Struct(range) => self.fields(range)?.iter().try_fold(0u16, |total, member| {
+                    Ok::<_, SpecError>(total.saturating_add(earlier(member.field_type)?))
+                })?,
+            };
+
+            *sizes.get_mut(index).ok_or(SpecError::BadIndex)? = within_budget(inner.saturating_add(1))?;
+        }
+
+        events.iter().try_for_each(|event| {
+            let total = self.fields(event.fields)?.iter().try_fold(0u16, |total, field| {
+                let size = sizes.get(usize::from(field.field_type)).ok_or(SpecError::BadIndex)?;
+
+                Ok::<_, SpecError>(total.saturating_add(*size))
+            })?;
+
+            within_budget(total).map(|_| ())
+        })
+    }
+
+    pub fn event_type(&self, index: u8) -> Result<EventType, SpecError> {
+        self.types.get(usize::from(index)).ok_or(SpecError::BadIndex)?.decode()
+    }
+
+    pub fn fields(&self, fields: RangeV1) -> Result<&'a [EventFieldV1], SpecError> {
+        self.fields.get(fields.within(self.fields.len())?).ok_or(SpecError::OutOfBounds)
+    }
+
+    pub fn field_name(&self, field: &EventFieldV1) -> Result<&'a [u8], SpecError> {
+        self.implementation.text(field.name)
+    }
+
+    /// The field that `name` names among `fields`, and its position among them.
+    pub fn field(&self, fields: RangeV1, name: &[u8]) -> Result<(usize, &'a EventFieldV1), SpecError> {
+        let fields = self.fields(fields)?;
+        let mut named = fields.iter().enumerate().filter(|(_, field)| self.field_name(field).ok() == Some(name));
+
+        named.next().ok_or(SpecError::BadIndex)
+    }
+
+    /// The scalar type of the field that `path` names, such as `amounts.shares`, from `fields`. A
+    /// path steps only into structs.
+    pub fn path_type(&self, fields: RangeV1, path: &[u8]) -> Result<BaseType, SpecError> {
+        let mut fields = fields;
+        let mut segments = path.split(|byte| *byte == b'.').peekable();
+
+        while let Some(segment) = segments.next() {
+            let (_, field) = self.field(fields, segment)?;
+
+            match (self.event_type(field.field_type)?, segments.peek()) {
+                (EventType::Scalar(base), None) => return Ok(base),
+                (EventType::Struct(inner), Some(_)) => fields = inner,
+                (
+                    EventType::Scalar(_)
+                    | EventType::Struct(_)
+                    | EventType::Array { .. }
+                    | EventType::Option(_)
+                    | EventType::Vec(_),
+                    _,
+                ) => return Err(SpecError::BadIndex),
+            }
+        }
+
+        Err(SpecError::BadIndex)
+    }
+}
+
+fn within_budget(size: u16) -> Result<u16, SpecError> {
+    match size <= MAX_EVENT_LAYOUT_NODES {
+        true => Ok(size),
+        false => Err(SpecError::TooLarge),
+    }
+}
+
 impl<'a> Implementation<'a> {
     /// The landed tables, or none before spec 1.3.
     pub fn landed_doc(&self) -> Result<Option<&'a LandedDocV1>, SpecError> {
@@ -280,16 +397,16 @@ impl<'a> Implementation<'a> {
         self.landed_table(|doc| doc.events)
     }
 
-    pub fn event_fields(&self, fields: RangeV1) -> Result<&'a [EventFieldV1], SpecError> {
-        let table: &'a [EventFieldV1] = self.landed_table(|doc| doc.event_fields)?;
+    /// The event types and fields, checked against [`MAX_EVENT_LAYOUT_NODES`].
+    pub fn event_layout(&self) -> Result<EventLayout<'a>, SpecError> {
+        let layout = EventLayout {
+            implementation: *self,
+            types: self.landed_table(|doc| doc.event_types)?,
+            fields: self.landed_table(|doc| doc.event_fields)?,
+        };
+        layout.check_budget(self.events()?)?;
 
-        table.get(fields.within(table.len())?).ok_or(SpecError::OutOfBounds)
-    }
-
-    pub fn event_type(&self, index: u8) -> Result<EventType, SpecError> {
-        let types: &'a [EventTypeV1] = self.landed_table(|doc| doc.event_types)?;
-
-        types.get(usize::from(index)).ok_or(SpecError::BadIndex)?.decode()
+        Ok(layout)
     }
 
     /// One binding for each landed output that the implementation reports.
@@ -313,31 +430,9 @@ impl<'a> Implementation<'a> {
         table.get(outcome.outputs.within(table.len())?).ok_or(SpecError::OutOfBounds)
     }
 
-    /// The field that `name` names among `fields`, and its position among them.
-    pub fn event_field(&self, fields: RangeV1, name: &[u8]) -> Result<(usize, &'a EventFieldV1), SpecError> {
-        let fields = self.event_fields(fields)?;
-        let mut named = fields.iter().enumerate().filter(|(_, field)| self.text(field.name).ok() == Some(name));
-
-        named.next().ok_or(SpecError::BadIndex)
-    }
-
-    /// The scalar type of the field that `path` names, such as `amounts.shares`, from `fields`. A
-    /// path steps only into structs.
+    /// The scalar type of the field that `path` names, such as `amounts.shares`, from `fields`.
     pub fn event_path_type(&self, fields: RangeV1, path: &[u8]) -> Result<BaseType, SpecError> {
-        let mut fields = fields;
-        let mut segments = path.split(|byte| *byte == b'.').peekable();
-
-        while let Some(segment) = segments.next() {
-            let (_, field) = self.event_field(fields, segment)?;
-
-            match (self.event_type(field.field_type)?, segments.peek()) {
-                (EventType::Scalar(base), None) => return Ok(base),
-                (EventType::Struct(inner), Some(_)) => fields = inner,
-                _ => return Err(SpecError::BadIndex),
-            }
-        }
-
-        Err(SpecError::BadIndex)
+        self.event_layout()?.path_type(fields, path)
     }
 
     fn landed_table<T: Pod>(&self, table: impl Fn(&LandedDocV1) -> TableRefV1) -> Result<&'a [T], SpecError> {
@@ -347,16 +442,16 @@ impl<'a> Implementation<'a> {
         }
     }
 
-    /// Each type names only types before it, so no layout loops. Each binding names an event and a
-    /// path that exist, and each landed output has one binding at most. Only a flow has outcomes.
+    /// Each type names only types before it, so no layout loops, and each expands within the node
+    /// budget. Each binding names an event and a path that exist, and each landed output has one
+    /// binding at most. Only a flow has outcomes.
     pub(super) fn validate_landed(&self) -> Result<(), SpecError> {
         let Some(doc) = self.landed_doc()? else { return Ok(()) };
-        let types: &[EventTypeV1] = self.table(doc.event_types)?;
         let fields: &[EventFieldV1] = self.table(doc.event_fields)?;
 
-        types.iter().zip(0u8..).try_for_each(|(entry, index)| self.check_event_type(entry, index, fields))?;
+        let layout = self.event_layout()?;
         fields.iter().try_for_each(|field| self.text(field.name).map(|_| ()))?;
-        self.events()?.iter().try_for_each(|event| self.check_event(event))?;
+        self.events()?.iter().try_for_each(|event| self.check_event(&layout, event))?;
 
         let landed = self.landed()?;
         landed.iter().try_for_each(|binding| self.check_landed(binding))?;
@@ -373,34 +468,26 @@ impl<'a> Implementation<'a> {
         self.outcomes()?.iter().try_for_each(|outcome| self.check_outcome(outcome))
     }
 
-    fn check_event_type(&self, entry: &EventTypeV1, index: u8, fields: &[EventFieldV1]) -> Result<(), SpecError> {
-        let earlier = |element: u8| match element < index {
-            true => Ok(()),
-            false => Err(SpecError::BadIndex),
-        };
-
-        match entry.decode()? {
-            EventType::Scalar(_) => Ok(()),
-            EventType::Array { element, .. } | EventType::Option(element) | EventType::Vec(element) => earlier(element),
-            EventType::Struct(range) => {
-                let members = fields.get(range.within(fields.len())?).ok_or(SpecError::OutOfBounds)?;
-
-                members.iter().try_for_each(|member| earlier(member.field_type))
-            }
-        }
-    }
-
-    fn check_event(&self, event: &EventV1) -> Result<(), SpecError> {
+    fn check_event(&self, layout: &EventLayout<'a>, event: &EventV1) -> Result<(), SpecError> {
         self.text(event.name)?;
-        let types = self.landed_table::<EventTypeV1>(|doc| doc.event_types)?.len();
-        self.event_fields(event.fields)?.iter().try_for_each(|field| check_index(field.field_type, types))?;
+        layout.fields(event.fields)?.iter().try_for_each(|field| check_index(field.field_type, layout.types.len()))?;
 
         let program = ValueRef::try_from(event.program)?;
 
         match program.source {
             ValueSource::Address => check_index(program.index, self.addresses()?.len()),
             ValueSource::Input => Ok(()),
-            _ => Err(SpecError::BadIndex),
+            ValueSource::None
+            | ValueSource::Output
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => Err(SpecError::BadIndex),
         }
     }
 
@@ -426,7 +513,7 @@ impl<'a> Implementation<'a> {
         paths.split(|byte| *byte == PATH_SEPARATOR).try_for_each(|path| {
             let base = self.event_path_type(event.fields, path)?;
 
-            match !adds || is_unsigned(base) {
+            match !adds || base.is_unsigned() {
                 true => Ok(()),
                 false => Err(SpecError::BadCode),
             }
@@ -438,7 +525,16 @@ impl<'a> Implementation<'a> {
         match value.source {
             ValueSource::Input | ValueSource::Output => Ok(()),
             ValueSource::Address => check_index(value.index, self.addresses()?.len()),
-            _ => Err(SpecError::BadIndex),
+            ValueSource::None
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => Err(SpecError::BadIndex),
         }
     }
 
@@ -450,7 +546,11 @@ impl<'a> Implementation<'a> {
         let outputs = self.outcome_outputs(outcome)?;
         let event = match crate::ConditionKind::try_from(condition.kind)? {
             crate::ConditionKind::Event => Some(EventCondition::from_args(condition.args)?.event),
-            _ => None,
+            crate::ConditionKind::Exists
+            | crate::ConditionKind::Absent
+            | crate::ConditionKind::Balance
+            | crate::ConditionKind::PrivateBalance
+            | crate::ConditionKind::Spent => None,
         };
 
         match event {
@@ -481,10 +581,6 @@ impl<'a> Implementation<'a> {
             _ => Ok(()),
         }
     }
-}
-
-pub(crate) fn is_unsigned(base: BaseType) -> bool {
-    matches!(base, BaseType::U8 | BaseType::U16 | BaseType::U32 | BaseType::U64 | BaseType::U128)
 }
 
 #[cfg(test)]
@@ -532,6 +628,34 @@ mod tests {
         ];
 
         sources.into_iter().for_each(|source| assert_eq!(LandedV1::new(3, source).source(), Ok(source)));
+    }
+
+    /// Type `k` is a struct of `k` fields of the types before it, so it expands to about `2^k`
+    /// nodes while the tables grow linearly.
+    fn shared_chain(levels: u8) -> Vec<u8> {
+        let mut fixture = crate::test_support::Fixture::system_transfer();
+        let name = fixture.text(b"f");
+        fixture.event_fields = (0..levels).map(|level| EventFieldV1 { name, field_type: level }).collect();
+        fixture.event_types = core::iter::once(EventTypeV1::new(EventType::Struct(RangeV1::default())))
+            .chain((1..=levels).map(|level| EventTypeV1::new(EventType::Struct(RangeV1 { first: 0, count: level }))))
+            .collect();
+        let event_name = fixture.text(b"Shared");
+        let program = ValueRefV1 { source: ValueSource::Address.into(), index: 0 };
+        let fields = RangeV1 { first: 0, count: levels };
+        fixture.events = vec![EventV1 { name: event_name, program, discriminator: [1; 8], fields }];
+
+        fixture.build()
+    }
+
+    #[test]
+    fn a_layout_that_shares_types_stays_within_its_node_budget() {
+        assert!(Implementation::parse(&shared_chain(6)).is_ok());
+        assert_eq!(Implementation::parse(&shared_chain(9)).err(), Some(SpecError::TooLarge));
+        assert_eq!(Implementation::parse(&shared_chain(40)).err(), Some(SpecError::TooLarge));
+
+        let bytes = shared_chain(40);
+        let published = Implementation::parse_published(&bytes).unwrap();
+        assert_eq!(published.event_layout().err(), Some(SpecError::TooLarge));
     }
 
     #[test]

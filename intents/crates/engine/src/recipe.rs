@@ -4,12 +4,13 @@
 use sdp_intents_spec::builder::PAYER_RENT_PLACEHOLDER;
 use sdp_intents_spec::{Address, Implementation, Intent, Interface, RecipeKind};
 
+use crate::borsh::value_len;
 use crate::documents::Documents;
 use crate::hints::HintAccounts;
 use crate::instructions::build;
 use crate::resolve::{AccountSet, Addresses};
 use crate::value::Context;
-use crate::{BuiltInstruction, Chain, EngineError, Instructions, Payers};
+use crate::{BuiltInstruction, Chain, EngineError, Instructions, NoAccounts, Payers};
 
 /// An associated token account of an implementation: its owner, its mint, and its address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -216,12 +217,7 @@ impl<'a> Recipe<'a> {
 
     /// Each associated token account that the implementation names and resolved, with its owner and mint.
     pub fn associated_token_accounts(&self) -> impl Iterator<Item = NamedAta> + '_ {
-        let context = Context {
-            documents: self.documents,
-            addresses: &self.addresses,
-            chain: &crate::chain::NoAccounts,
-            stated_build: &[],
-        };
+        let context = self.address_context();
         let accounts = self.documents.implementation.accounts().unwrap_or_default();
 
         accounts.iter().zip(0u8..).filter_map(move |(account, index)| {
@@ -237,6 +233,11 @@ impl<'a> Recipe<'a> {
         })
     }
 
+    /// The address of each account of the implementation that resolved, in implementation order.
+    pub fn resolved_addresses(&self) -> impl Iterator<Item = &Address> + '_ {
+        self.addresses.resolved()
+    }
+
     /// The address of account `account` of the implementation. A program compares it with the account that
     /// its instruction holds at that place.
     pub fn address(&self, account: u8) -> Option<&Address> {
@@ -250,14 +251,7 @@ impl<'a> Recipe<'a> {
             return Err(EngineError::NotResolved);
         }
 
-        let context = Context {
-            documents: self.documents,
-            addresses: &self.addresses,
-            chain: &crate::chain::NoAccounts,
-            stated_build: &[],
-        };
-
-        context.name_address(name)
+        self.address_context().name_address(name)
     }
 
     /// The account that pays for the stated intent, which the implementation names
@@ -268,14 +262,31 @@ impl<'a> Recipe<'a> {
         self.addresses.get(account).map(Some).ok_or(EngineError::Unresolved { account })
     }
 
-    /// The address that a static recipe binds to output `output`. A builder returns its outputs
-    /// in its result instead.
+    /// The address that the implementation binds to output `output`. A static recipe binds every
+    /// output. A builder or an endpoint returns each output that is not bound.
     pub fn output_address(&self, output: u8) -> Result<&Address, EngineError> {
-        let bindings = self.documents.implementation.output_bindings()?;
-        let binding = bindings.iter().find(|binding| binding.output == output);
-        let account = binding.ok_or(EngineError::UnboundOutput { output })?.account;
+        self.address_context().output_address(output)
+    }
 
-        self.addresses.get(account).ok_or(EngineError::Unresolved { account })
+    /// Each output that the implementation binds holds the address of its account in `outputs`,
+    /// which a builder returned in borsh.
+    pub fn check_bound_outputs(&self, outputs: &[u8]) -> Result<(), EngineError> {
+        let mut rest = outputs;
+
+        for (output, index) in self.documents.interface.outputs()?.iter().zip(0u8..) {
+            let len = value_len(output.value_type()?, rest).ok_or(EngineError::WrongOutput { output: index })?;
+            let (value, after) = rest.split_at_checked(len).ok_or(EngineError::WrongOutput { output: index })?;
+
+            match self.output_address(index) {
+                Ok(bound) if bound.0.as_slice() != value => return Err(EngineError::WrongOutput { output: index }),
+                Ok(_) | Err(EngineError::UnboundOutput { .. }) => {}
+                Err(error) => return Err(error),
+            }
+
+            rest = after;
+        }
+
+        Ok(())
     }
 
     pub fn interface(&self) -> &Interface<'a> {
@@ -361,6 +372,11 @@ impl<'a> Recipe<'a> {
         }
 
         Ok(Context { documents: self.documents, addresses: &self.addresses, chain, stated_build: &[] })
+    }
+
+    /// A context with no account data, for reads that need only addresses.
+    fn address_context(&self) -> Context<'_, NoAccounts> {
+        Context { documents: self.documents, addresses: &self.addresses, chain: &NoAccounts, stated_build: &[] }
     }
 }
 

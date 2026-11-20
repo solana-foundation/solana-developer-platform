@@ -1,0 +1,54 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/program.upgrade",
+  "version": "1.0.0",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": {
+      "solana.org/bpf.program.upgrade": ["1.0.0"]
+    }
+  },
+  "inputs": [
+    {
+      "name": "authority",
+      "type": "address",
+      "signer": true
+    },
+    {
+      "name": "program",
+      "type": "address"
+    },
+    {
+      "name": "buffer",
+      "type": "address"
+    },
+    {
+      "name": "spill",
+      "type": "address"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "executableHash",
+      "type": "bytes"
+    },
+    {
+      "name": "repository",
+      "type": "string"
+    },
+    {
+      "name": "commit",
+      "type": "string"
+    }
+  ],
+  "display": "Upgrade {inputs.program} to the executable {outputs.executableHash}",
+  "postConditions": [
+    {
+      "noOtherOutflows": {
+        "from": "{inputs.authority}"
+      },
+      "message": "nothing leaves {inputs.authority}"
+    }
+  ]
+}

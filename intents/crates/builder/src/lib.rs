@@ -25,7 +25,8 @@
 //!         return build.finish();
 //!     };
 //!
-//!     let metas = [Meta::writable(&owner_account), Meta::writable(hook_accounts[0].address()), Meta::rent_payer()];
+//!     build.create_associated_token_account_idempotent_at(&owner_account, owner, mint, token_program)?;
+//!     let metas = [Meta::writable(&owner_account), Meta::writable(hook_accounts[0].address())];
 //!     build.instruction(token_program, &metas, &[12])?;
 //!     build.finish()
 //! }
@@ -39,9 +40,15 @@
 //! - `require_accounts` returns accounts that the static language cannot derive. In staged mode an
 //!   account that the caller did not pass ends the round with `MoreAccounts`, and the service calls
 //!   again with it. In hashed mode it is an error, because `verify_intent` passes the last round's.
-//! - A builder names the rent payer with [`Meta::rent_payer`], and never names the fee payer. The
-//!   library writes the rent payer's address in hashed mode, so a builder can also name that
-//!   address as an input, such as an owner who pays the rent.
+//! - A builder never names the fee payer. It names the rent payer only where the payer funds a new
+//!   account: through a funded-create helper such as [`Build::create_account_funded_by_payer`], or
+//!   through [`payer::payer_for`] in a funder slot of a reviewed program. `Build::instruction`
+//!   refuses the rent payer in any other slot. The library writes the rent payer's address in
+//!   hashed mode, so a builder can also name that address as an input, such as an owner who pays
+//!   the rent.
+//! - [`account::slot`] and [`token::token_slot`] tell an account that a program has not created yet
+//!   from one that it has, by the owner and the data. An address that holds only lamports is not
+//!   created yet, because a create allocates and assigns over the lamports.
 //! - [`Build::program_address`] and [`Build::associated_token_address`] derive addresses. In staged
 //!   mode each searches for the canonical bump, and the result returns the bumps in order. In
 //!   hashed mode each takes the next bump that `verify_intent` passes as `{builder.bumps}`, and
@@ -52,16 +59,22 @@
 
 extern crate alloc;
 
+pub mod account;
 mod build;
 mod error;
 mod layout;
+pub mod loader;
 mod meta;
 #[cfg(not(target_os = "solana"))]
 pub mod offchain;
+pub mod payer;
 pub mod programs;
+pub mod refusal;
 pub mod stated;
+mod system;
 pub mod token;
 
 pub use build::Build;
 pub use error::BuildError;
-pub use meta::{Meta, RENT_PAYER};
+pub use meta::Meta;
+pub use system::{CreateAccount, CreateAccountWithSeed};

@@ -11,8 +11,9 @@ use sdp_intents_compiler::diagnostic::{Code, Diagnostic, Report};
 use sdp_intents_compiler::Catalog;
 use sdp_intents_spec::Address;
 
+use crate::labels::LabelsList;
 use crate::output::{self, Format};
-use crate::settings::{check_references, read_index, read_organization};
+use crate::settings::{check_references, read_index, read_organization, read_settings, TreeSettings};
 use crate::tree::{Definition, Kind, Tree};
 
 #[derive(clap::Args)]
@@ -21,7 +22,7 @@ pub struct LintArgs {
     /// implementation can name an interface outside these paths.
     paths: Vec<PathBuf>,
 
-    /// The folder that holds `<organization>/<kind>/<name>/<version>.json`.
+    /// The folder that holds `<organization>/<kind>/<name folders>.json`.
     #[arg(long, default_value = "definitions")]
     root: PathBuf,
 
@@ -64,6 +65,69 @@ pub fn lint(tree: &Tree) -> Vec<FileReport<'_>> {
     let settings = settings_reports(tree, &compiled.catalog);
 
     compiled.reports.into_iter().chain(settings).collect()
+}
+
+/// A tree that passes every check of `lint`, with what a publish reads from it. Only [`check`]
+/// builds one, so a command that publishes runs the same checks as `lint`.
+pub struct CheckedTree {
+    catalog: Catalog,
+    settings: TreeSettings,
+    lists: Vec<LabelsList>,
+}
+
+impl CheckedTree {
+    pub fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    pub fn settings(&self) -> &TreeSettings {
+        &self.settings
+    }
+
+    pub fn lists(&self) -> &[LabelsList] {
+        &self.lists
+    }
+}
+
+/// What `lint` reports about a tree that [`check`] refuses, or a file that passed `lint` and does
+/// not read.
+pub enum Findings<'t> {
+    Files { reports: Vec<FileReport<'t>>, strays: Vec<&'t Path> },
+    Unread(String),
+}
+
+impl Findings<'_> {
+    pub fn render(&self, format: Format) -> String {
+        match self {
+            Self::Files { reports, strays } => output::render(format, reports, strays),
+            Self::Unread(message) => format!("{message}\n"),
+        }
+    }
+}
+
+/// The tree, when `lint` reports nothing about it: no finding in a definition, an organization
+/// file, an index, or a labels list, and no file at a place that holds no definition.
+pub fn check(tree: &Tree) -> Result<CheckedTree, Findings<'_>> {
+    let compiled = compile_tree(tree);
+    let reports: Vec<FileReport<'_>> =
+        compiled.reports.into_iter().chain(settings_reports(tree, &compiled.catalog)).collect();
+    let strays: Vec<&Path> = tree.strays.iter().map(PathBuf::as_path).collect();
+
+    if !reports.is_empty() || !strays.is_empty() {
+        return Err(Findings::Files { reports, strays });
+    }
+
+    let settings = read_settings(tree).map_err(Findings::Unread)?;
+    let lists = tree
+        .labels
+        .iter()
+        .map(|file| {
+            crate::labels::read_list(file)
+                .map_err(|_| Findings::Unread(format!("`{}` does not read", file.path.display())))
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+
+    Ok(CheckedTree { catalog: compiled.catalog, settings, lists })
 }
 
 /// Every definition of a tree, compiled into one catalog, with the findings of the files that did
@@ -120,8 +184,9 @@ fn with_position_findings(definition: &Definition, mut report: Report) -> FileRe
     FileReport { path: &definition.path, text: &definition.text, report }
 }
 
-/// The findings of each organization and index file: its own, and for an index, the versions and
-/// the implementations that it names.
+/// The findings of each organization file and each document's `index`: its own, and for an index,
+/// the versions and the implementations that it names. An index finding points into the file that
+/// holds `index`.
 fn settings_reports<'t>(tree: &'t Tree, catalog: &Catalog) -> Vec<FileReport<'t>> {
     let organizations = tree.organizations.iter().filter_map(|file| {
         read_organization(file).err().map(|report| FileReport { path: &file.path, text: &file.text, report })
@@ -131,11 +196,32 @@ fn settings_reports<'t>(tree: &'t Tree, catalog: &Catalog) -> Vec<FileReport<'t>
             Ok(settings) => Report { diagnostics: check_references(&settings, catalog), syntax: None },
             Err(report) => report,
         };
+        let holder = tree.definitions.iter().find(|definition| definition.path == file.path)?;
+        let diagnostics = report.diagnostics.into_iter().map(|finding| Diagnostic {
+            pointer: match finding.pointer.as_str() {
+                "/head" => "/version".to_owned(),
+                pointer => format!("/index{pointer}"),
+            },
+            ..finding
+        });
+        let report = Report { diagnostics: diagnostics.collect(), syntax: report.syntax };
 
-        (!report.is_empty()).then_some(FileReport { path: &file.path, text: &file.text, report })
+        (!report.is_empty()).then_some(FileReport { path: &file.path, text: &holder.text, report })
+    });
+    let problems = tree.index_problems.iter().map(|problem| FileReport {
+        path: &problem.path,
+        text: &problem.text,
+        report: Report {
+            diagnostics: vec![Diagnostic::new(Code::InvalidValue, "", problem.message.clone())],
+            syntax: None,
+        },
     });
 
-    organizations.chain(indexes).collect()
+    let lists = tree.labels.iter().filter_map(|file| {
+        crate::labels::read_list(file).err().map(|report| FileReport { path: &file.path, text: &file.text, report })
+    });
+
+    organizations.chain(indexes).chain(problems).chain(lists).collect()
 }
 
 /// The registry names a document by its place in the tree, so the `id` and `version` in the file
@@ -153,19 +239,23 @@ fn position_findings(definition: &Definition) -> Vec<Diagnostic> {
         Diagnostic::new(
             Code::PathMismatch,
             "/id",
-            format!("the id is `{stated}`, but the file is in `{}`", position.folder()),
+            format!("the id is `{stated}`, but `{}` is the place of `{id}`", position.place()),
         )
-        .help(format!("change the id to `{id}`, or move the file to the folder of `{stated}`"))
+        .help(format!("change the id to `{id}`, or move the file to the place of `{stated}`"))
     });
 
-    let version_finding = stated("version").filter(|stated| *stated != position.version).map(|stated| {
-        Diagnostic::new(
-            Code::PathMismatch,
-            "/version",
-            format!("the version is `{stated}`, but the file is `{}.json`", position.version),
-        )
-        .help(format!("rename the file to `{stated}.json`, or change the version to `{}`", position.version))
-    });
+    let named_version = position.version.as_deref();
+    let version_finding =
+        stated("version").filter(|stated| named_version.is_some_and(|named| named != *stated)).map(|stated| {
+            let named = named_version.unwrap_or_default();
+
+            Diagnostic::new(
+                Code::PathMismatch,
+                "/version",
+                format!("the version is `{stated}`, but the file is `{named}.json`"),
+            )
+            .help(format!("rename the file to `{stated}.json`, or change the version to `{named}`"))
+        });
 
     id_finding.into_iter().chain(version_finding).collect()
 }
@@ -200,22 +290,42 @@ fn canonical(path: &Path) -> Result<PathBuf, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tree::Position;
 
-    const TOKEN_TRANSFER: &str = include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json");
+    const TOKEN_TRANSFER: &str = include_str!("../../../definitions/solana.org/interfaces/token/transfer.json");
     const SYSTEM_TRANSFER: &str =
-        include_str!("../../../definitions/solana.org/implementations/system-transfer/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/system/token/transfer.json");
 
-    fn definition(path: &str, text: &str) -> Definition {
-        Definition {
-            path: PathBuf::from(path),
-            position: Position::parse(Path::new(path)).unwrap(),
-            text: text.to_owned(),
+    fn tree(definitions: Vec<Definition>) -> Tree {
+        Tree {
+            definitions,
+            indexes: Vec::new(),
+            organizations: Vec::new(),
+            labels: Vec::new(),
+            strays: Vec::new(),
+            index_problems: Vec::new(),
         }
     }
 
-    fn tree(definitions: Vec<Definition>) -> Tree {
-        Tree { definitions, indexes: Vec::new(), organizations: Vec::new(), strays: Vec::new() }
+    /// Before `plan` and `apply` took a checked tree, they refused only compile findings, so a
+    /// document whose index did not read published with none of its settings.
+    #[test]
+    fn a_publish_takes_only_a_tree_that_lint_passes() {
+        let interface = || vec![Definition::at("solana.org/interfaces/token/transfer.json", TOKEN_TRANSFER)];
+        assert!(check(&tree(interface())).is_ok());
+
+        let mut broken_index = tree(interface());
+        broken_index.index_problems.push(crate::indexes::IndexProblem {
+            path: PathBuf::from("solana.org/interfaces/token/transfer.json"),
+            text: TOKEN_TRANSFER.to_owned(),
+            message: "two versions hold `index`".to_owned(),
+        });
+        assert!(compile_tree(&broken_index).reports.is_empty());
+        assert!(!lint(&broken_index).is_empty());
+        assert!(check(&broken_index).is_err());
+
+        let mut stray = tree(interface());
+        stray.strays.push(PathBuf::from("solana.org/interfaces/token.json"));
+        assert!(check(&stray).is_err());
     }
 
     #[test]
@@ -228,8 +338,8 @@ mod tests {
     #[test]
     fn the_id_and_version_match_the_place_of_the_file() {
         let tree = tree(vec![
-            definition("solana.org/interfaces/token.transfer/1.0.0.json", TOKEN_TRANSFER),
-            definition("solana.org/implementations/sol-transfer/1.0.1.json", SYSTEM_TRANSFER),
+            Definition::at("solana.org/interfaces/token/transfer.json", TOKEN_TRANSFER),
+            Definition::at("solana.org/implementations/sol/transfer/1.0.1.json", SYSTEM_TRANSFER),
         ]);
 
         let reports = lint(&tree);
@@ -239,7 +349,8 @@ mod tests {
         assert_eq!(report.codes(), [Code::PathMismatch, Code::PathMismatch]);
         assert_eq!(
             report.diagnostics.first().unwrap().message,
-            "the id is `solana.org/system-transfer`, but the file is in `solana.org/implementations/sol-transfer/`"
+            "the id is `solana.org/system.token.transfer`, but `solana.org/implementations/sol/transfer/` is the place of \
+             `solana.org/sol.transfer`"
         );
     }
 
@@ -247,8 +358,8 @@ mod tests {
     fn an_implementation_of_a_failed_interface_says_so() {
         let broken = TOKEN_TRANSFER.replacen("\"type\": \"address\"", "\"type\": \"adress\"", 1);
         let tree = tree(vec![
-            definition("solana.org/interfaces/token.transfer/1.0.0.json", &broken),
-            definition("solana.org/implementations/system-transfer/1.0.0.json", SYSTEM_TRANSFER),
+            Definition::at("solana.org/interfaces/token/transfer.json", &broken),
+            Definition::at("solana.org/implementations/system/token/transfer.json", SYSTEM_TRANSFER),
         ]);
 
         let codes: Vec<Vec<Code>> = lint(&tree).iter().map(|report| report.report.codes()).collect();

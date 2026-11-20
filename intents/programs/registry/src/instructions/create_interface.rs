@@ -6,7 +6,7 @@ use crate::state::index::VersionIndexV1;
 use crate::state::organization::OrganizationV1;
 use crate::state::INDEX_SEED;
 
-pub const INTERFACE_KIND_SEED: &[u8] = &[DocumentKind::Interface as u8];
+pub const INTERFACE_KIND_SEED: &[u8] = &[DocumentKind::Interface.code()];
 
 #[derive(Accounts)]
 // Anchor's exit hook binds the argument and does not read it. The underscore keeps that from a
@@ -37,12 +37,10 @@ pub struct CreateInterfaceArgs {
 
 pub fn create_interface(ctx: &mut Context<CreateInterface>, args: CreateInterfaceArgs) -> Result<()> {
     let organization = *ctx.accounts.organization.address();
-    let index = &mut *ctx.accounts.index;
-    index.kind = DocumentKind::Interface.into();
-    index.organization = organization;
-    index.name_hash = args.name_hash;
-    index.update_authority = args.update_authority;
-    index.approve_authority = args.approve_authority;
+    *ctx.accounts.index = VersionIndexV1 {
+        approve_authority: args.approve_authority,
+        ..VersionIndexV1::new(DocumentKind::Interface, organization, args.name_hash, args.update_authority)
+    };
 
     Ok(())
 }

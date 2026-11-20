@@ -17,7 +17,7 @@ use solana_instruction_2::Instruction;
 
 use crate::instructions::BuildVaultV1;
 use crate::kamino::{self, address, pubkey};
-use crate::outcome::{Outcome, Refusal};
+use crate::refusal::{finish, Refusal, Stop};
 use crate::vault::{self, Holdings, VaultAccounts};
 
 const DEPOSIT_WITH_MIN_SHARES_OUT: [u8; 8] = sha256_first8(b"global:deposit_with_min_shares_out");
@@ -32,24 +32,28 @@ pub struct BuildDepositV1Args<'a> {
 pub(crate) fn handler(ctx: &mut Context<BuildVaultV1>, args: BuildDepositV1Args<'_>) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let mut build = Build::new(ctx.program_id, <BuildVaultV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
-    let outcome = build_deposit(&mut build, &ctx.accounts.views(), args.amount, args.min_shares)?;
 
-    Ok(outcome.finish(build)?)
+    finish(build_deposit(&mut build, &ctx.accounts.views(), args.amount, args.min_shares), build)
 }
 
-fn build_deposit(build: &mut Build<'_>, accounts: &VaultAccounts<'_>, amount: u64, min_shares: u64) -> Result<Outcome> {
+fn build_deposit(
+    build: &mut Build<'_>,
+    accounts: &VaultAccounts<'_>,
+    amount: u64,
+    min_shares: u64,
+) -> core::result::Result<(), Stop> {
     let state = vault::state(accounts.vault)?;
 
     if let Some(refusal) = precondition(&state, accounts, amount)? {
-        return Ok(Outcome::Refused(refusal));
+        return Err(refusal.into());
     }
 
     let Some(reserves) = build.require_accounts(&vault::reserve_addresses(&state))? else {
-        return Ok(Outcome::NeedsAccounts);
+        return Ok(());
     };
 
     if let Some(refusal) = capacity(&state, &Holdings::read(&state, reserves)?, amount, min_shares)? {
-        return Ok(Outcome::Refused(refusal));
+        return Err(refusal.into());
     }
 
     let share_mint = address(&state.shares_mint);
@@ -63,7 +67,7 @@ fn build_deposit(build: &mut Build<'_>, accounts: &VaultAccounts<'_>, amount: u6
     kamino::push(build, &instruction(&state, accounts, reserves, amount, min_shares)?)?;
     build.output(share_mint.as_ref());
 
-    Ok(Outcome::Built)
+    Ok(())
 }
 
 fn precondition(state: &VaultState, accounts: &VaultAccounts<'_>, amount: u64) -> Result<Option<Refusal>> {

@@ -37,6 +37,22 @@ impl ServiceError {
         Self::new(StatusCode::NOT_FOUND, code, message)
     }
 
+    pub(crate) fn confirmed_read(signature: &str, error: impl core::fmt::Display) -> Self {
+        Self {
+            details: json!({ "signature": signature, "confirmed": true }),
+            ..Self::new(
+                StatusCode::BAD_GATEWAY,
+                "confirmedRead",
+                format!("The transaction confirmed, but its account refresh failed: {error}"),
+            )
+        }
+    }
+
+    /// A registry document that does not read, such as one of a kind that the service does not know.
+    pub fn bad_document(error: impl core::fmt::Display) -> Self {
+        Self::refused("badDocument", error.to_string())
+    }
+
     /// Each finding of the compiler, rendered against the request.
     pub fn compile(report: &Report, text: &str) -> Self {
         let findings: Vec<Value> = report
@@ -54,7 +70,10 @@ impl ServiceError {
 
 impl From<ChainError> for ServiceError {
     fn from(error: ChainError) -> Self {
-        Self::new(StatusCode::BAD_GATEWAY, "rpc", error.to_string())
+        match error {
+            ChainError::BudgetExceeded { .. } => Self::refused("rpcBudget", error.to_string()),
+            ChainError::Rpc(_) | ChainError::Decode(_) => Self::new(StatusCode::BAD_GATEWAY, "rpc", error.to_string()),
+        }
     }
 }
 
@@ -64,17 +83,67 @@ pub const DOES_NOT_FIT: &str = "doesNotFit";
 
 impl From<PlanError> for ServiceError {
     fn from(error: PlanError) -> Self {
-        let details = match &error {
-            PlanError::Simulation { logs, .. } => json!({ "logs": logs }),
-            _ => Value::Null,
-        };
-
-        let code = match error {
-            PlanError::DoesNotFit { .. } | PlanError::MessageTooLong { .. } => DOES_NOT_FIT,
-            _ => "plan",
-        };
-
-        Self { details, ..Self::refused(code, error.to_string()) }
+        match &error {
+            PlanError::Simulation { logs, .. } => {
+                Self { details: json!({ "logs": logs }), ..Self::refused("plan", error.to_string()) }
+            }
+            PlanError::DoesNotFit { .. } | PlanError::MessageTooLong { .. } => {
+                Self::refused(DOES_NOT_FIT, error.to_string())
+            }
+            PlanError::Engine(_)
+            | PlanError::Spec(_)
+            | PlanError::Refused { .. }
+            | PlanError::NoBuilderResult
+            | PlanError::BadClock
+            | PlanError::NotTheFlowStep(_)
+            | PlanError::NoScratch
+            | PlanError::TooManyRounds
+            | PlanError::RemoteRecipe
+            | PlanError::RemoteOutput(_)
+            | PlanError::RemoteNeedsAssertions
+            | PlanError::ShieldedNote
+            | PlanError::ShieldedSpend
+            | PlanError::ShieldedCircuit
+            | PlanError::ShieldedNotAlone
+            | PlanError::FlowRecipe
+            | PlanError::NoWitness
+            | PlanError::WitnessDiffers
+            | PlanError::WitnessRecipe
+            | PlanError::NestedIntent
+            | PlanError::StatedRecipe
+            | PlanError::NotAVersion(_)
+            | PlanError::WitnessCount { .. }
+            | PlanError::RemoteTransaction(_)
+            | PlanError::RemoteAnswerKind
+            | PlanError::FrozenUnused
+            | PlanError::ProviderSigner(_)
+            | PlanError::OutOfOrder
+            | PlanError::Unavailable(_)
+            | PlanError::CheckFailed(_)
+            | PlanError::ClustersDiffer
+            | PlanError::NotAnOrganization(_)
+            | PlanError::NotABook(_)
+            | PlanError::NotTheSignersBook(_)
+            | PlanError::UnknownSigner(_)
+            | PlanError::NoAccounts
+            | PlanError::NoUnits
+            | PlanError::BadTemplate
+            | PlanError::UnsafeText
+            | PlanError::Unresolved
+            | PlanError::NotAMint(_)
+            | PlanError::CannotProject(_)
+            | PlanError::NoIntents
+            | PlanError::NoInstructions
+            | PlanError::NoRegistryAddress
+            | PlanError::NoMemoryAddress
+            | PlanError::Guard(_)
+            | PlanError::ReadInterface
+            | PlanError::NotARead
+            | PlanError::ReadBuilt
+            | PlanError::ReadOutput(_)
+            | PlanError::ReadTrailing
+            | PlanError::NoFunder => Self::refused("plan", error.to_string()),
+        }
     }
 }
 
@@ -95,6 +164,7 @@ impl From<ClientError> for ServiceError {
             ClientError::MissingSigner(address) => {
                 Self::refused("missingSigner", format!("no local wallet holds the key of {address}"))
             }
+            ClientError::Relay(message) => Self::refused("relay", message),
         }
     }
 }

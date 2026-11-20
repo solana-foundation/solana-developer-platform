@@ -2,15 +2,21 @@
 // the text of each spend, and this browser proves each signature in a worker. A local wallet pays,
 // and the shared PDA owns the notes, so no transaction names the owner.
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 
-import { api, type PrivateAction, type Wallet } from "@/api";
+import type { PrivateAction, Wallet } from "@/api";
 import type { Connected } from "@/browser-wallet";
+import { TextField, WalletSelect } from "@/components/Field";
 import { describe } from "@/errors";
 import { explorerUrl, MINTS, tokenAmount } from "@/known";
 import { derivationStore, register, type Sent, type Step, spend, unlock } from "@/private-bunker";
-import { useBunkerMode, useConnectedWallet, useWallets } from "@/queries";
+import {
+  useBunkerMode,
+  useConnectedWallet,
+  usePrivateNotes,
+  useRefreshPrivateNotes,
+  useWallets,
+} from "@/queries";
 
 const USDC = MINTS.find((mint) => mint.symbol === "USDC");
 const STEPS: Record<Step, string> = {
@@ -78,12 +84,8 @@ function Notes({ connected, derivation }: { connected: Connected; derivation: st
   const [feePayer, setFeePayer] = useState<string | null>(null);
   const [run, setRun] = useState<Run>(null);
   const [text, setText] = useState<string | null>(null);
-  const client = useQueryClient();
-  const notes = useQuery({
-    queryKey: ["private-notes", owner],
-    queryFn: () => api.privateNotes(owner, derivation),
-    staleTime: 0,
-  });
+  const notes = usePrivateNotes(owner, derivation);
+  const refreshNotes = useRefreshPrivateNotes(owner);
   const payer = feePayer ?? wallets[0]?.address ?? null;
   const busy = run !== null && "step" in run;
 
@@ -94,9 +96,7 @@ function Notes({ connected, derivation }: { connected: Connected; derivation: st
     work(payer)
       .then((sent) => setRun({ sent, label }))
       .catch((error: unknown) => setRun({ failed: describe(error) }))
-      .finally(() =>
-        setTimeout(() => client.invalidateQueries({ queryKey: ["private-notes", owner] }), 3000)
-      );
+      .finally(refreshNotes);
   };
   const hooks = {
     onStep: (step: Step) => setRun({ step }),
@@ -107,7 +107,13 @@ function Notes({ connected, derivation }: { connected: Connected; derivation: st
 
   return (
     <div className="data-rows">
-      <PayerSelect wallets={wallets} value={payer} onChange={setFeePayer} />
+      <WalletSelect
+        id="private-payer"
+        label="Fee payer, and the depositor of a shield"
+        wallets={wallets}
+        value={payer ?? ""}
+        onChange={setFeePayer}
+      />
       {notes.error !== null && (
         <div className="callout callout-red error-text">{describe(notes.error)}</div>
       )}
@@ -131,32 +137,6 @@ function Notes({ connected, derivation }: { connected: Connected; derivation: st
       )}
       {text !== null && <pre className="bunker-text">{text.trimEnd()}</pre>}
       <Progress run={run} />
-    </div>
-  );
-}
-
-function PayerSelect(props: {
-  wallets: Wallet[];
-  value: string | null;
-  onChange: (value: string) => void;
-}) {
-  return (
-    <div className="f-col">
-      <label className="input-lbl" htmlFor="private-payer">
-        Fee payer, and the depositor of a shield
-      </label>
-      <select
-        id="private-payer"
-        className="select"
-        value={props.value ?? ""}
-        onChange={(event) => props.onChange(event.target.value)}
-      >
-        {props.wallets.map((wallet) => (
-          <option key={wallet.address} value={wallet.address}>
-            {wallet.name}
-          </option>
-        ))}
-      </select>
     </div>
   );
 }
@@ -190,15 +170,7 @@ function Actions(props: {
 
   return (
     <div className="f-col">
-      <label className="input-lbl" htmlFor="private-amount">
-        USDC
-      </label>
-      <input
-        id="private-amount"
-        className="input"
-        value={amount}
-        onChange={(event) => setAmount(event.target.value)}
-      />
+      <TextField id="private-amount" label="USDC" value={amount} onChange={setAmount} />
       <button
         type="button"
         className="btn btn-sec-sm"
@@ -207,14 +179,11 @@ function Actions(props: {
       >
         Shield from the fee payer
       </button>
-      <label className="input-lbl" htmlFor="private-recipient">
-        Recipient, an owner of the pool
-      </label>
-      <input
+      <TextField
         id="private-recipient"
-        className="input"
+        label="Recipient, an owner of the pool"
         value={to}
-        onChange={(event) => setRecipient(event.target.value)}
+        onChange={setRecipient}
       />
       <button
         type="button"

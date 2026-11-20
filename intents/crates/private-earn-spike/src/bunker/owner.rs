@@ -3,6 +3,8 @@
 //! signature is the same each time and only the owner's wallet gives it. `bunker-register` derives
 //! it the same way, so no page can register the owner under another key.
 
+use bunker_gadgets::notes::{LEAF_TAG, MARK_TAG};
+use bunker_register::SECRET_TAG;
 use sha2::{Digest as _, Sha256};
 use solana_address::Address;
 use spr_hasher::primitives::right_align;
@@ -11,29 +13,15 @@ use spr_transaction::LocalShieldedKeys;
 
 use super::field::poseidon;
 use super::program::shared_owner;
+use crate::text;
 
-/// "BNKS", "BNKR" and "BNKL": the tags of the nullifier secret, of a note's mark, and of a user
-/// tree leaf, as `circuits/bunker-gadgets` hashes them.
-const SECRET_TAG: u64 = 0x424e_4b53;
-const MARK_TAG: u64 = 0x424e_4b52;
-const LEAF_TAG: u64 = 0x424e_4b4c;
-/// SHA-256 of `TSPP/derive/v1`, the application domain of the derivation message.
-const DERIVATION_DOMAIN: [u8; 32] = [
-    0x1d, 0x32, 0xa8, 0x85, 0x33, 0xaf, 0x12, 0xd3, 0x5e, 0x5a, 0xc6, 0xfc, 0xe8, 0x17, 0xa4, 0xcb, 0x81, 0x0b, 0xcc,
-    0x41, 0x15, 0x38, 0x6b, 0x14, 0xa7, 0x8e, 0x8b, 0x2e, 0xf0, 0x9d, 0x86, 0x4c,
-];
-const DERIVATION_PAYLOAD: &[u8] = b"TSPP/derive/v1";
 const VIEWING_DOMAIN: &[u8] = b"sdp-bunker/viewing/v1";
 /// A scalar limb of the circuit's Ed25519 signature holds 86 bits.
 const LIMB_BITS: usize = 86;
 
-/// The offchain message v0 that `LocalKeys.fromDerivationSeed` signs: the signing domain, version
-/// 0, the application domain, format 0, one signer, the signer's key, the length, and the payload.
+/// The message that the owner's wallet signs once, from `sdp_intents_bunker_text`.
 pub fn derivation_message(owner: &Address) -> Vec<u8> {
-    let length = [DERIVATION_PAYLOAD.len().to_le_bytes()[0], 0];
-
-    [&[0xff][..], b"solana offchain", &[0], &DERIVATION_DOMAIN, &[0, 1], owner.as_ref(), &length, DERIVATION_PAYLOAD]
-        .concat()
+    sdp_intents_bunker_text::derivation_message(&sdp_intents_spec::Address(owner.to_bytes()))
 }
 
 /// The owner's key and the secret of its derivation signature.
@@ -165,8 +153,4 @@ fn scalar_limbs(scalar: &[u8; 32]) -> [u128; 3] {
         (0..LIMB_BITS)
             .fold(0u128, |value, index| value | bit(limb.saturating_mul(LIMB_BITS).saturating_add(index)) << index)
     })
-}
-
-fn text(cause: impl core::fmt::Display) -> String {
-    cause.to_string()
 }

@@ -96,6 +96,14 @@ impl ValueRef {
 }
 
 impl RangeV1 {
+    /// The entries `first..end` of a table, when both fit a `u8`.
+    pub fn try_new(first: usize, end: usize) -> Result<Self, SpecError> {
+        let count = end.checked_sub(first).ok_or(SpecError::OutOfBounds)?;
+        let narrow = |value: usize| u8::try_from(value).map_err(|_| SpecError::OutOfBounds);
+
+        Ok(Self { first: narrow(first)?, count: narrow(count)? })
+    }
+
     /// The range as indexes of a table with `len` entries.
     pub(crate) fn within(self, len: usize) -> Result<core::ops::Range<usize>, SpecError> {
         let start = usize::from(self.first);
@@ -119,6 +127,15 @@ mod tests {
 
         assert_eq!(value, ValueRef { source: ValueSource::Payer, index: 1 });
         assert_eq!(ValueRef::from_bytes([13, 0]), Err(SpecError::BadCode));
+    }
+
+    #[test]
+    fn a_range_fits_its_two_bytes_or_fails() {
+        assert_eq!(RangeV1::try_new(3, 5), Ok(RangeV1 { first: 3, count: 2 }));
+        assert_eq!(RangeV1::try_new(255, 256), Ok(RangeV1 { first: 255, count: 1 }));
+        assert_eq!(RangeV1::try_new(256, 257), Err(SpecError::OutOfBounds));
+        assert_eq!(RangeV1::try_new(0, 256), Err(SpecError::OutOfBounds));
+        assert_eq!(RangeV1::try_new(5, 3), Err(SpecError::OutOfBounds));
     }
 
     #[test]

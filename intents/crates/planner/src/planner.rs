@@ -12,7 +12,7 @@ use sdp_intents_render::MessagePart;
 use crate::plan::{plan_message, MessageHeader, PlannedIntent};
 use crate::programs::{CLOCK_SYSVAR, CLOCK_UNIX_TIMESTAMP};
 use crate::projection::{Projected, Projection};
-use crate::segment::{Earlier, Segment, SegmentPlanner, SegmentStep};
+use crate::segment::{Earlier, Segment, SegmentPlace, SegmentPlanner, SegmentStep};
 use crate::{AccountMap, Budget, Instruction, IntentDocuments, Plan, PlanError, RequiredSignature, Simulation};
 
 /// What `prepare` plans: one or more intents, and the payers and priority fee of the transaction.
@@ -26,6 +26,8 @@ pub struct PlanRequest<'a> {
     /// The flow that this plan's intents are consecutive steps of, from `flow.step`. A recovery is
     /// the plan's only intent.
     pub flow: Option<FlowStep<'a>>,
+    /// The signer's book (`labels::book_labels`), whose labels each intent's message prints.
+    pub labels: Option<Address>,
 }
 use crate::{FrozenTransaction, RemoteAnswer, RemoteCall, ShieldedCall, SimulationResult, Transaction};
 
@@ -67,6 +69,8 @@ pub struct Planner<'a> {
     expires_at: Option<u64>,
     flow: Option<FlowStep<'a>>,
     flow_part: Option<FlowPart>,
+    /// The private inputs of each step of the plan, which decide the flow inputs that it binds.
+    step_private: Vec<u64>,
 
     intents: Vec<PlannedIntent>,
     messages: Vec<MessagePart>,
@@ -77,6 +81,22 @@ pub struct Planner<'a> {
     frozen: Option<FrozenTransaction>,
     projection: Option<Projection>,
     projected: Vec<(Address, crate::Account)>,
+    /// The accounts that each planned segment guards, in plan order.
+    guarded: Vec<Vec<Address>>,
+    /// The accounts that a later segment writes and an earlier one names readonly. The plan starts
+    /// again once with them, so that the earlier segment guards them as `verify_intent` does.
+    written_later: Vec<Address>,
+    restart: Restart<'a>,
+}
+
+/// What `new` and its builders took, for a plan that starts again.
+#[derive(Clone)]
+struct Restart<'a> {
+    request: PlanRequest<'a>,
+    scratch: Address,
+    funder: Option<Address>,
+    spend: Option<(Vec<crate::ShieldedLeg>, Vec<crate::ShieldedLeg>)>,
+    done: bool,
 }
 
 /// The simulation of the transaction up to the end of the last planned segment.
@@ -98,7 +118,9 @@ impl<'a> Planner<'a> {
             .iter()
             .zip(0u8..)
             .map(|(documents, memory_id)| {
-                SegmentPlanner::new(*documents, request.payers, request.priority_fee_lamports, memory_id, scratch)
+                let place = SegmentPlace { memory_id, scratch, labels: request.labels };
+
+                SegmentPlanner::new(*documents, request.payers, request.priority_fee_lamports, place)
             })
             .collect::<Result<Vec<_>, _>>()?;
 
@@ -116,12 +138,19 @@ impl<'a> Planner<'a> {
             return Err(PlanError::ShieldedNotAlone);
         }
 
+        let step_private = request
+            .intents
+            .iter()
+            .map(|step| Ok(sdp_intents_spec::Implementation::parse(step.implementation)?.private_inputs()?))
+            .collect::<Result<Vec<u64>, PlanError>>()?;
+
         if let Some(flow) = request.flow {
-            for ((segment, step), offset) in segments.iter_mut().zip(&request.intents).zip(0u8..) {
+            for (((segment, step), private), offset) in
+                segments.iter_mut().zip(&request.intents).zip(&step_private).zip(0u8..)
+            {
                 let position = flow.at(offset)?;
                 position.check_binding(&sdp_intents_spec::Intent::parse(step.intent)?, request.payers)?;
-                segment.flow =
-                    position.data(sdp_intents_spec::Implementation::parse(step.implementation)?.private_inputs()?)?;
+                segment.flow = position.data(*private)?;
             }
         }
 
@@ -133,6 +162,7 @@ impl<'a> Planner<'a> {
             expires_at: None,
             flow: request.flow,
             flow_part: None,
+            step_private,
             segments,
             intents: Vec::new(),
             messages: Vec::new(),
@@ -143,13 +173,71 @@ impl<'a> Planner<'a> {
             frozen: None,
             projection: None,
             projected: Vec::new(),
+            guarded: Vec::new(),
+            written_later: Vec::new(),
+            restart: Restart { request: request.clone(), scratch, funder: None, spend: None, done: false },
         })
+    }
+
+    /// Starts the plan again, once, with the accounts that a later segment writes. The caller's
+    /// fetched accounts stay valid, so it answers only the simulations and calls again.
+    fn start_again(&mut self, written_later: Vec<Address>) -> Result<(), PlanError> {
+        let restart = Restart { done: true, ..self.restart.clone() };
+        let mut fresh = Planner::new(&restart.request, restart.scratch)?;
+        fresh = match restart.funder {
+            Some(funder) => fresh.with_funder(funder),
+            None => fresh,
+        };
+        fresh = match &restart.spend {
+            Some((withdrawals, deposits)) => fresh.after_spend(withdrawals, deposits),
+            None => fresh,
+        };
+        fresh.segments.iter_mut().for_each(|segment| segment.written_later.clone_from(&written_later));
+        fresh.written_later = written_later;
+        fresh.restart = restart;
+        *self = fresh;
+
+        Ok(())
+    }
+
+    /// The accounts that `simulation`, the next segment's, writes, and that an earlier segment
+    /// names readonly without guarding them, with the ones that the plan already knows.
+    fn raised_by(&self, simulation: &Simulation) -> Vec<Address> {
+        let fee_payer = *self.payers.fee;
+        let later = simulation.transaction.instructions.get(self.instructions.len()..).unwrap_or_default();
+        let writes: Vec<Address> = later
+            .iter()
+            .flat_map(|instruction| &instruction.accounts)
+            .filter(|meta| meta.role.writable() && meta.address != fee_payer)
+            .map(|meta| meta.address)
+            .collect();
+
+        self.intents
+            .iter()
+            .zip(&self.guarded)
+            .flat_map(|(intent, guarded)| {
+                let span = self.instructions.get(intent.span.clone()).unwrap_or_default();
+                let writes = &writes;
+
+                span.iter()
+                    .flat_map(|instruction| &instruction.accounts)
+                    .filter(move |meta| !guarded.contains(&meta.address) && writes.contains(&meta.address))
+            })
+            .map(|meta| meta.address)
+            .fold(self.written_later.clone(), |mut raised, address| {
+                if !raised.contains(&address) {
+                    raised.push(address);
+                }
+
+                raised
+            })
     }
 
     /// The account that pays a builder simulation's fee and scratch rent. It defaults to the fee
     /// payer.
     pub fn with_funder(mut self, funder: Address) -> Self {
         self.segments.iter_mut().for_each(|segment| segment.funder = funder);
+        self.restart.funder = Some(funder);
         self
     }
 
@@ -158,6 +246,7 @@ impl<'a> Planner<'a> {
     /// withdrawals and its deposits.
     pub fn after_spend(mut self, withdrawals: &[crate::ShieldedLeg], deposits: &[crate::ShieldedLeg]) -> Self {
         self.projection = Some(Projection::new(withdrawals, deposits));
+        self.restart.spend = Some((withdrawals.to_vec(), deposits.to_vec()));
         self
     }
 
@@ -181,9 +270,7 @@ impl<'a> Planner<'a> {
         }
 
         if let (Some(flow), None) = (self.flow, &self.flow_part) {
-            let count = u8::try_from(self.segments.len()).map_err(|_| PlanError::NotTheFlowStep(flow.step))?;
-
-            match flow.render(self.payers, chain, count)? {
+            match flow.render(self.payers, chain, &self.step_private)? {
                 FlowRender::Missing(addresses) => return Ok(Step::Fetch(addresses)),
                 FlowRender::Rendered(part) => self.flow_part = Some(part),
             }
@@ -213,7 +300,17 @@ impl<'a> Planner<'a> {
 
             match segment.next(&earlier)? {
                 SegmentStep::Fetch(addresses) => return Ok(Step::Fetch(addresses)),
-                SegmentStep::Simulate(simulation) => return Ok(Step::Simulate(simulation)),
+                SegmentStep::Simulate(simulation) => {
+                    let raised = self.raised_by(&simulation);
+
+                    if raised.len() > self.written_later.len() && !self.restart.done {
+                        self.start_again(raised)?;
+
+                        return self.next(chain);
+                    }
+
+                    return Ok(Step::Simulate(simulation));
+                }
                 SegmentStep::Call(call) => return Ok(Step::Call(call)),
                 SegmentStep::Shield(call) => return Ok(Step::Shield(call)),
                 SegmentStep::Planned(segment) => self.add(*segment),
@@ -251,6 +348,7 @@ impl<'a> Planner<'a> {
             .collect();
         self.signatures.extend(new_signatures);
 
+        self.guarded.push(segment.observed.clone());
         self.after.insert_fetched(&segment.observed, segment.after);
         self.last = Some(Measured {
             fee: segment.fee,
@@ -418,11 +516,11 @@ mod tests {
         assert_eq!(
             plan.message,
             format!(
-                "transfer 100 of {USDC} from {FROM} to {TO} || intents on mainnet | paid by {FEE_PAYER} | priority fee 0.000005 SOL || solana.org/spl-token-transfer@1.0.0 | not checked onchain, only simulated | rent up to 0.00203928 SOL"
+                "transfer 100 of {USDC} from {FROM} to {TO} || intents on mainnet | paid by {FEE_PAYER} | priority fee 0.000005 SOL || solana.org/splToken.transfer@1.0.0 | not checked onchain, only simulated | rent up to 0.00203928 SOL"
             )
         );
         assert_eq!(plan.intents[0].display, format!("Send 100 {USDC} to 9WzD…AWWM"));
-        assert_eq!(plan.transaction.budget.compute_unit_limit, 33_000);
+        assert_eq!(plan.transaction.budget.compute_unit_limit, 36_000);
         assert_eq!(plan.transaction.priority_fee_lamports, 5_000);
         assert_eq!(
             plan.signatures.iter().map(|signature| signature.role.clone()).collect::<Vec<_>>(),
@@ -485,11 +583,12 @@ mod tests {
 
     /// The segment snapshots the sender's token account and asserts the outflow around the two
     /// built instructions, in its one simulation. Rule 3 adds three assertions on its authorities,
-    /// and the implementation's inflow adds one on the recipient's new token account.
+    /// the implementation's inflow adds one on the recipient's new token account, and the signing
+    /// fee payer adds its frame.
     #[test]
     fn assertions_guard_the_segment() {
         let documents = Compiled::compile(
-            include_str!("../../../definitions/solana.org/implementations/spl-token-transfer/1.0.0.json"),
+            include_str!("../../../definitions/solana.org/implementations/splToken/transfer.json"),
             &include_str!("../../../fixtures/intents/spl-token-transfer.json").replace(r#""assertions": false, "#, ""),
         );
         let mut planner = Planner::new(&request(&[&documents], 5_000), SCRATCH).unwrap();
@@ -508,6 +607,7 @@ mod tests {
                 LIGHTHOUSE_PROGRAM,
                 LIGHTHOUSE_PROGRAM,
                 LIGHTHOUSE_PROGRAM,
+                LIGHTHOUSE_PROGRAM,
                 LIGHTHOUSE_PROGRAM
             ]
         );
@@ -516,7 +616,7 @@ mod tests {
         let Ok(Step::Done(plan)) = planner.next(&accounts) else { panic!("the plan is done") };
 
         assert_eq!(plan.intents[0].span, 1..3);
-        assert_eq!(plan.transaction.instructions.len(), 9);
+        assert_eq!(plan.transaction.instructions.len(), 10);
         assert!(plan.message.ends_with(" | checked onchain: guarantees | rent up to 0.00203928 SOL"));
     }
 
@@ -612,7 +712,7 @@ mod tests {
     fn refuses_implementations_of_two_clusters() {
         let mainnet = Compiled::spl_transfer();
         let devnet = Compiled::compile(
-            &include_str!("../../../definitions/solana.org/implementations/spl-token-transfer/1.0.0.json")
+            &include_str!("../../../definitions/solana.org/implementations/splToken/transfer.json")
                 .replace("5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", "devnet"),
             include_str!("../../../fixtures/intents/spl-token-transfer.json"),
         );
@@ -641,7 +741,7 @@ mod tests {
         loop {
             match planner.next(accounts).unwrap() {
                 Step::Fetch(addresses) => accounts.insert_fetched(&addresses, addresses.iter().map(&answer).collect()),
-                step => return step,
+                step @ (Step::Simulate(_) | Step::Call(_) | Step::Shield(_) | Step::Done(_)) => return step,
             }
         }
     }
@@ -715,7 +815,7 @@ mod tests {
         let transfer = format!("transfer 0.25 SOL from {FROM} to {TO}");
 
         let header = format!("intents on mainnet | paid by {FEE_PAYER}");
-        let details = "solana.org/system-transfer@1.0.0 | not checked onchain, only simulated";
+        let details = "solana.org/system.token.transfer@1.0.0 | not checked onchain, only simulated";
 
         assert!(plan.message.starts_with(&format!("1: {transfer} || 2: {transfer} || {header} || 1: {details}")));
         assert!(plan.message.contains(&format!(" || 2: {details}")));

@@ -6,7 +6,6 @@ use anchor_lang::Address;
 use anchor_v2_testing::litesvm::types::TransactionMetadata;
 use anchor_v2_testing::litesvm::LiteSVM;
 use anchor_v2_testing::{Keypair, Message, Signer, VersionedMessage, VersionedTransaction};
-use registry::RegistryError;
 use sdp_intents_planner::Plan;
 use sdp_intents_program_testing::SendError;
 
@@ -15,9 +14,6 @@ use crate::client;
 const REGISTRY: &[u8] = include_bytes!("../../../target/deploy/registry.so");
 const TEST_BUILDER: &[u8] = include_bytes!("../../../target/deploy/test_builder.so");
 pub const SOL: u64 = 1_000_000_000;
-
-/// The code that Anchor gives a custom error.
-const ERROR_CODE_OFFSET: u32 = 6_000;
 
 #[derive(Debug)]
 pub struct Failure {
@@ -42,8 +38,8 @@ impl Failure {
         code.parse().ok()
     }
 
-    pub fn is(&self, error: RegistryError) -> bool {
-        self.custom_code() == Some(ERROR_CODE_OFFSET.saturating_add(error as u32))
+    pub fn is(&self, error: impl Into<anchor_lang::Error>) -> bool {
+        self.custom_code().map(anchor_lang::Error::Custom) == Some(error.into())
     }
 }
 
@@ -84,6 +80,11 @@ fn set_upgrade_authority(svm: &mut LiteSVM, authority: &Address) -> Result<(), F
     key.copy_from_slice(authority.as_ref());
 
     svm.set_account(address, account).map_err(|error| failure(format!("{error:?}")))
+}
+
+/// The lamports of `address`, or zero when it holds no account.
+pub fn lamports(svm: &LiteSVM, address: &Address) -> u64 {
+    svm.get_account(address).map_or(0, |account| account.lamports)
 }
 
 /// A new keypair that holds `lamports`.

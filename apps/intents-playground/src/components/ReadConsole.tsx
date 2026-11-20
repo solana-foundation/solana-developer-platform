@@ -125,12 +125,10 @@ function readKind(recipe: string): string {
 function readBody(request: object): ReadBody {
   const intents = Reflect.get(request, "intents");
   const intent: Record<string, unknown> = Array.isArray(intents) ? (intents[0] ?? {}) : {};
-  const options = intent.options as { allowUnapproved?: boolean } | undefined;
 
   return {
     interface: String(intent.interface ?? ""),
     implementation: String(intent.implementation ?? ""),
     inputs: (intent.inputs as Record<string, unknown> | undefined) ?? {},
-    ...(options?.allowUnapproved === true ? { allowUnapproved: true } : {}),
   };
 }

@@ -1,14 +1,15 @@
 //! `execute`: the owner's spend, then an inner intent that the buffer runs. The spend's legs move
 //! the float: a withdrawal pays the buffer, and a deposit pays a new note of the owner from the
 //! buffer. The inner intent then refills what the deposit took, such as a vault deposit that mints
-//! the shares of the note. The program knows no protocol.
+//! the shares of the note. The program knows no protocol. No balance of the buffer, its lamports
+//! included, ends the call lower than it started.
 //!
 //! The remaining accounts are the call's (`crate::call`).
 
 use anchor_lang::prelude::*;
-use sdp_intents_inner_intent::{CheckData, InnerIntent, REGISTRY};
+use sdp_intents_inner_intent::{InnerIntent, PdaSigner, RentPolicy, SignedTextPolicy, REGISTRY};
 
-use crate::buffer::{Float, BUFFER_SEED};
+use crate::buffer::{FloatBound, OpenFloat, BUFFER_SEED};
 use crate::call::Call;
 use crate::error::PrivateEarnError;
 use crate::{pool, RING_AUTH_SEED};
@@ -40,16 +41,24 @@ impl Execute {
         let call = Call { pool_accounts: args.pool_accounts, check: args.check, declared: &declared };
         let call_accounts = call.accounts(args.spend, &remaining)?;
 
-        let buffer = accounts.buffer.address();
-        let float = Float::read(&remaining, buffer)?;
-        let buffer_seeds: [&[u8]; 2] = [BUFFER_SEED, &[ctx.bumps.buffer]];
+        let buffer_bump = [ctx.bumps.buffer];
+        let buffer_seeds: [&[u8]; 2] = [BUFFER_SEED, &buffer_bump];
         let ring_seeds: [&[u8]; 2] = [RING_AUTH_SEED, &[ctx.bumps.ring_config]];
+        let buffer = PdaSigner::new(&buffer_seeds, &crate::ID).map_err(ProgramError::from)?;
+        let inner = InnerIntent::as_pda(
+            call_accounts.inner,
+            args.check,
+            buffer,
+            SignedTextPolicy::NoLabels,
+            RentPolicy::ExternalOnly,
+        )
+        .map_err(ProgramError::from)?;
+
+        let float = OpenFloat::open(accounts.buffer.account(), &remaining)?;
 
         pool::ring_transact(call_accounts.pool, args.spend, &[&ring_seeds, &buffer_seeds])?;
-        let inner = InnerIntent { accounts: call_accounts.inner, check: args.check, caller: &crate::ID };
-        inner.check()?;
-        inner.run(&CheckData::read(args.check).map_err(ProgramError::from)?, &buffer_seeds)?;
+        inner.check()?.run()?;
 
-        float.check(&remaining, buffer)
+        float.close(accounts.buffer.account(), &remaining, FloatBound::NoDecrease)
     }
 }

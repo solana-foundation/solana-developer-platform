@@ -1,7 +1,7 @@
 use anchor_lang::prelude::*;
 
-pub const BUNKER_SEED: &[u8] = b"bunker";
-pub const VAULT_SEED: &[u8] = b"vault";
+pub const BUNKER_SEED: &[u8] = sdp_intents_bunker_text::BUNKER_SEED;
+pub const VAULT_SEED: &[u8] = sdp_intents_bunker_text::BUNKER_VAULT_SEED;
 
 /// A bunker, at the PDA of `"bunker"` and its owner. Each text that the owner signs names the
 /// nonce, and `execute` counts it up, so a signed text runs once.

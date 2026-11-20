@@ -3,6 +3,7 @@
 
 use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
+use sdp_intents_spec::account_fixed;
 
 use crate::error::RegistryError;
 use crate::state::validated::{Layout, Validated};
@@ -46,9 +47,7 @@ impl Validated<BufferV1> {
 }
 
 pub fn fixed(data: &[u8]) -> Result<&BufferV1> {
-    let bytes = data.get(8..FIXED_LEN).ok_or(RegistryError::WrongAccount)?;
-
-    bytemuck::try_from_bytes(bytes).map_err(|_| RegistryError::WrongAccount.into())
+    Ok(account_fixed(data).ok_or(RegistryError::WrongAccount)?)
 }
 
 #[cfg(test)]

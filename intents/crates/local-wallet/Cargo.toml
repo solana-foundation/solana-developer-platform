@@ -16,7 +16,6 @@ path = "src/main.rs"
 [dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 base64.workspace = true
-bs58.workspace = true
 clap.workspace = true
 sdp-intents-client.workspace = true
 sdp-intents-planner.workspace = true

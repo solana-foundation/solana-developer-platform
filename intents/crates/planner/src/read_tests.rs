@@ -30,11 +30,10 @@ impl ReadDocuments {
     fn compile(interface: &str, implementation: &str, inputs: serde_json::Value) -> Self {
         let mut catalog = Catalog::default().with_publisher("solana.org", organization_address());
         let interface = catalog.compile_interface(interface).unwrap();
-        let interface_id = format!("{}@{}", interface.id, sdp_intents_compiler::format_version(interface.version));
+        let interface_id = format!("{}@{}", interface.id, interface.version);
         let interface = interface.bytes.clone();
         let implementation = catalog.compile_implementation(implementation).unwrap();
-        let implementation_id =
-            format!("{}@{}", implementation.id, sdp_intents_compiler::format_version(implementation.version));
+        let implementation_id = format!("{}@{}", implementation.id, implementation.version);
         let implementation = implementation.bytes.clone();
         let intent = json!({
             "spec": "sdp-intents@1.0",
@@ -50,17 +49,17 @@ impl ReadDocuments {
 
     fn token_balance() -> Self {
         Self::compile(
-            include_str!("../../../definitions/solana.org/interfaces/token.balance/1.0.0.json"),
-            include_str!("../../../definitions/solana.org/implementations/spl-token-balance/1.0.0.json"),
+            include_str!("../../../definitions/solana.org/interfaces/token/balance.json"),
+            include_str!("../../../definitions/solana.org/implementations/splToken/balance.json"),
             json!({ "owner": OWNER, "mint": USDC }),
         )
     }
 
     fn kamino_position() -> Self {
-        let implementation = include_str!("../../../definitions/solana.org/implementations/kamino-position/1.0.0.json");
+        let implementation = include_str!("../../../definitions/solana.org/implementations/kamino/vault/position.json");
 
         Self::compile(
-            include_str!("../../../definitions/solana.org/interfaces/vault.position/1.0.0.json"),
+            include_str!("../../../definitions/solana.org/interfaces/vault/position.json"),
             &implementation
                 .replace("LNuhpDaM2bKkoaGPMDJ4aALq8CGKNz2Xq336bo6Tafy", &bs58::encode(BUILDER.0).into_string()),
             json!({ "owner": OWNER, "vault": VAULT }),
@@ -69,8 +68,8 @@ impl ReadDocuments {
 
     fn kamino_vaults() -> Self {
         Self::compile(
-            include_str!("../../../definitions/solana.org/interfaces/vault.list/1.0.0.json"),
-            include_str!("../../../definitions/solana.org/implementations/kamino-vaults/1.0.0.json"),
+            include_str!("../../../definitions/solana.org/interfaces/vault/list.json"),
+            include_str!("../../../definitions/solana.org/implementations/kamino/vault/list.json"),
             json!({ "asset": USDC }),
         )
     }
@@ -113,7 +112,7 @@ fn fetch_until_done(reader: &mut Reader<'_>, chain: &mut AccountMap, held: &Acco
                 let fetched = addresses.iter().map(|address| held.get(address).cloned()).collect();
                 chain.insert_fetched(&addresses, fetched);
             }
-            other => return Ok(other),
+            other @ (ReadStep::Simulate(_) | ReadStep::Call(_) | ReadStep::Done(_)) => return Ok(other),
         }
     }
 }
@@ -121,7 +120,9 @@ fn fetch_until_done(reader: &mut Reader<'_>, chain: &mut AccountMap, held: &Acco
 fn done(step: ReadStep) -> ReadResult {
     match step {
         ReadStep::Done(result) => *result,
-        other => panic!("the read is not done: {other:?}"),
+        other @ (ReadStep::Fetch(_) | ReadStep::Simulate(_) | ReadStep::Call(_)) => {
+            panic!("the read is not done: {other:?}")
+        }
     }
 }
 
@@ -257,6 +258,7 @@ fn a_plan_refuses_a_read_interface() {
         priority_fee_lamports: 0,
         valid_for_seconds: 60,
         flow: None,
+        labels: None,
     };
 
     assert!(matches!(Planner::new(&request, SCRATCH), Err(PlanError::ReadInterface)));

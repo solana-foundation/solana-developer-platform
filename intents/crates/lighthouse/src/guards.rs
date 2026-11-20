@@ -5,29 +5,25 @@
 //! the fee payer, which the runtime makes a writable signer everywhere. Those are the guarded
 //! accounts. The rent payer may also spend up to the rent cap on new accounts, so its lamport bound
 //! allows the cap.
+//!
+//! A frame guard needs no postcondition. A System account that exists before the span and signs in
+//! it keeps the System program as its owner and keeps its data length, so the span cannot use the
+//! key's signature to assign the account to another program or to allocate it. A program address
+//! cannot sign a transaction, so an associated token account that someone funded before it exists
+//! can still be created.
 
 use alloc::vec::Vec;
 
+use sdp_intents_engine::token::{is_token_account, MINT, OWNER, TOKEN_2022_PROGRAM, TOKEN_PROGRAM};
 use sdp_intents_engine::{associated_token_account, Condition, NamedAta, Payers};
 use sdp_intents_spec::Address;
 
+use crate::controlled::{authority_fields, names_authority, AuthorityField};
 use crate::GuardError;
 
-/// `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA`.
-const TOKEN_PROGRAM: Address = Address([
-    6, 221, 246, 225, 215, 101, 161, 147, 217, 203, 225, 70, 206, 235, 121, 172, 28, 180, 133, 237, 95, 91, 55, 145,
-    58, 140, 245, 133, 126, 255, 0, 169,
-]);
-/// `TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`.
-const TOKEN_2022_PROGRAM: Address = Address([
-    6, 221, 246, 225, 238, 117, 143, 222, 24, 66, 93, 188, 228, 108, 205, 218, 182, 26, 252, 77, 131, 185, 13, 39, 254,
-    189, 249, 40, 216, 161, 139, 252,
-]);
 /// The System program's address names SOL as a mint.
 const SOL: Address = Address([0; 32]);
-const TOKEN_ACCOUNT_LEN: usize = 165;
-/// Token-2022 writes the account type after the base account. `2` is a token account.
-const TOKEN_2022_ACCOUNT_TYPE: u8 = 2;
+const SYSTEM_PROGRAM: Address = Address([0; 32]);
 
 /// An account that the span can change, with its state before the span.
 #[derive(Clone, Copy, Debug)]
@@ -43,6 +39,21 @@ pub(crate) struct Guards {
     pub(crate) lamports: Vec<LamportGuard>,
     pub(crate) tokens: Vec<TokenGuard>,
     pub(crate) new_accounts: Vec<NewAccountGuard>,
+    pub(crate) frames: Vec<FrameGuard>,
+    pub(crate) authorities: Vec<AuthorityGuard>,
+}
+
+/// An account that is not a token account, whose authority fields hold an owner whose authorities
+/// rule 3 keeps. Each field keeps its bytes.
+pub(crate) struct AuthorityGuard {
+    pub(crate) address: Address,
+    pub(crate) fields: &'static [AuthorityField],
+}
+
+/// A System account that signs in the span, with its data length before the span.
+pub(crate) struct FrameGuard {
+    pub(crate) address: Address,
+    pub(crate) data_len: u64,
 }
 
 pub(crate) struct LamportGuard {
@@ -87,6 +98,8 @@ pub(crate) struct GuardInputs<'g> {
     pub(crate) named_atas: Vec<NamedAta>,
     pub(crate) payers: Payers<'g>,
     pub(crate) rent_cap: u64,
+    /// The accounts that sign in the span.
+    pub(crate) signers: &'g [Address],
 }
 
 impl GuardInputs<'_> {
@@ -109,8 +122,50 @@ impl GuardInputs<'_> {
             .filter_map(Result::transpose)
             .collect::<Result<Vec<_>, _>>()?;
         let new_accounts = self.new_account_guards()?;
+        let frames = self.frame_guards()?;
+        let authorities = self.authority_guards();
 
-        Ok(Guards { lamports, tokens, new_accounts })
+        Ok(Guards { lamports, tokens, new_accounts, frames, authorities })
+    }
+
+    fn authority_guards(&self) -> Vec<AuthorityGuard> {
+        let fixed: Vec<Address> = self
+            .conditions
+            .iter()
+            .filter_map(|condition| match *condition {
+                Condition::NoAuthorityChange { owner } => Some(owner),
+                Condition::Outflow { .. }
+                | Condition::Inflow { .. }
+                | Condition::NoOtherOutflows { .. }
+                | Condition::InvokesOnly
+                | Condition::Delegates { .. }
+                | Condition::NoDelegate { .. } => None,
+            })
+            .collect();
+
+        self.accounts
+            .iter()
+            .filter_map(|account| {
+                let fields = authority_fields(account);
+                let held = fixed.iter().any(|owner| names_authority(fields, account.data, owner));
+
+                held.then_some(AuthorityGuard { address: account.address, fields })
+            })
+            .collect()
+    }
+
+    fn frame_guards(&self) -> Result<Vec<FrameGuard>, GuardError> {
+        self.accounts
+            .iter()
+            .filter(|account| {
+                account.owner == SYSTEM_PROGRAM && account.lamports > 0 && self.signers.contains(&account.address)
+            })
+            .map(|account| {
+                let data_len = u64::try_from(account.data.len()).map_err(|_| GuardError::Overflow)?;
+
+                Ok(FrameGuard { address: account.address, data_len })
+            })
+            .collect()
     }
 
     /// The least lamport change of `address`: the strictest bound of every SOL postcondition on it.
@@ -129,7 +184,13 @@ impl GuardInputs<'_> {
                 Condition::Inflow { to, mint, min } if to == *address && mint == SOL => {
                     Some(signed(min)?.checked_sub(i128::from(allowance)).ok_or(GuardError::Overflow)?)
                 }
-                _ => None,
+                Condition::Outflow { .. }
+                | Condition::Inflow { .. }
+                | Condition::NoOtherOutflows { .. }
+                | Condition::NoAuthorityChange { .. }
+                | Condition::InvokesOnly
+                | Condition::Delegates { .. }
+                | Condition::NoDelegate { .. } => None,
             };
 
             Ok(stricter(bound, next))
@@ -145,7 +206,13 @@ impl GuardInputs<'_> {
                 Condition::Outflow { from, mint, max } if from == *owner && mint == held.mint => Some(negate(max)?),
                 Condition::NoOtherOutflows { from } if from == *owner && !outflow => Some(0),
                 Condition::Inflow { to, mint, min } if to == *owner && mint == held.mint => Some(signed(min)?),
-                _ => None,
+                Condition::Outflow { .. }
+                | Condition::Inflow { .. }
+                | Condition::NoOtherOutflows { .. }
+                | Condition::NoAuthorityChange { .. }
+                | Condition::InvokesOnly
+                | Condition::Delegates { .. }
+                | Condition::NoDelegate { .. } => None,
             };
 
             Ok::<_, GuardError>(stricter(bound, next))
@@ -166,7 +233,13 @@ impl GuardInputs<'_> {
                 Condition::NoDelegate { from, mint } if from == *owner && mint == held.mint => {
                     Some(Ok(Delegation { to: None, max: 0 }))
                 }
-                _ => None,
+                Condition::Outflow { .. }
+                | Condition::Inflow { .. }
+                | Condition::NoOtherOutflows { .. }
+                | Condition::NoAuthorityChange { .. }
+                | Condition::InvokesOnly
+                | Condition::Delegates { .. }
+                | Condition::NoDelegate { .. } => None,
             })
             .transpose()?;
 
@@ -190,7 +263,13 @@ impl GuardInputs<'_> {
                 Condition::Inflow { to, mint: SOL, min } if min > 0 && !self.guarded(&to) => {
                     Some(Err(GuardError::NoInflowAccount))
                 }
-                _ => None,
+                Condition::Outflow { .. }
+                | Condition::Inflow { .. }
+                | Condition::NoOtherOutflows { .. }
+                | Condition::NoAuthorityChange { .. }
+                | Condition::InvokesOnly
+                | Condition::Delegates { .. }
+                | Condition::NoDelegate { .. } => None,
             })
             .collect()
     }
@@ -223,7 +302,13 @@ impl GuardInputs<'_> {
         let several = self.conditions.iter().any(|condition| match *condition {
             Condition::Outflow { from, mint, .. } if mint != SOL => self.holdings(&from, &mint) > 1,
             Condition::Inflow { to, mint, .. } if mint != SOL => self.holdings(&to, &mint) > 1,
-            _ => false,
+            Condition::Outflow { .. }
+            | Condition::Inflow { .. }
+            | Condition::NoOtherOutflows { .. }
+            | Condition::NoAuthorityChange { .. }
+            | Condition::InvokesOnly
+            | Condition::Delegates { .. }
+            | Condition::NoDelegate { .. } => false,
         });
 
         if several {
@@ -242,23 +327,15 @@ impl GuardInputs<'_> {
     }
 }
 
-/// The mint and the owner of a token account. A Token-2022 mint with extensions is as long as a
-/// token account, so its account type tells them apart.
+/// The mint and the owner of a token account.
 fn holding(account: &GuardedAccount<'_>) -> Option<Holding> {
-    let token_program = account.owner == TOKEN_PROGRAM || account.owner == TOKEN_2022_PROGRAM;
-    let token_account = match account.data.get(TOKEN_ACCOUNT_LEN) {
-        None => account.data.len() == TOKEN_ACCOUNT_LEN,
-        Some(account_type) => *account_type == TOKEN_2022_ACCOUNT_TYPE,
-    };
-
-    if !(token_program && token_account) {
+    if !is_token_account(&account.owner, account.data) {
         return None;
     }
 
-    Some(Holding {
-        mint: Address(*account.data.first_chunk::<32>()?),
-        authority: Address(*account.data.get(32..)?.first_chunk::<32>()?),
-    })
+    let address = |field: core::ops::Range<usize>| account.data.get(field)?.try_into().ok().map(Address);
+
+    Some(Holding { mint: address(MINT)?, authority: address(OWNER)? })
 }
 
 fn is_outflow(condition: &Condition, address: &Address, of: &Address) -> bool {

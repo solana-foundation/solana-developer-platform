@@ -1,6 +1,9 @@
 //! A surfnet's RPC: account reads, the cheatcodes that fund keys and place programs, and the send
 //! that measures a transaction's size and compute units.
 
+use crate::text;
+use sdp_intents_spec::token::{is_token_account, AMOUNT};
+use sdp_intents_spec::Address as SpecAddress;
 use serde_json::{json, Value};
 use solana_address::Address;
 use solana_commitment_config::CommitmentConfig;
@@ -56,10 +59,10 @@ impl Rpc {
 
     /// The amount of a Token account.
     pub fn token_amount(&self, address: &Address) -> Result<u64, String> {
-        let data = self.data(address)?;
-        let amount: [u8; 8] = data.get(64..72).and_then(|bytes| bytes.try_into().ok()).ok_or("not a token account")?;
+        let account = self.client.get_account(address).map_err(|cause| format!("read {address}: {cause}"))?;
 
-        Ok(u64::from_le_bytes(amount))
+        token_amount(&SpecAddress(account.owner.to_bytes()), &account.data)
+            .ok_or_else(|| "not a token account".to_owned())
     }
 
     fn cheat(&self, method: &'static str, params: Value) -> Result<Value, String> {
@@ -187,8 +190,17 @@ impl Rpc {
     }
 }
 
+/// The amount of a token account of either token program, or `None` for any other account.
+pub(crate) fn token_amount(owner: &SpecAddress, data: &[u8]) -> Option<u64> {
+    if !is_token_account(owner, data) {
+        return None;
+    }
+
+    data.get(AMOUNT).and_then(|bytes| bytes.first_chunk::<8>()).map(|amount| u64::from_le_bytes(*amount))
+}
+
 fn dyn_signers<'a>(signers: &[&'a Keypair]) -> Vec<&'a dyn solana_signer::Signer> {
-    signers.iter().map(|signer| *signer as &dyn solana_signer::Signer).collect()
+    signers.iter().copied().map(|signer| -> &'a dyn solana_signer::Signer { signer }).collect()
 }
 
 /// Every account of `instructions` that may go in a lookup table: not a signer, and not a program
@@ -217,8 +229,4 @@ fn serialized_size(transaction: &VersionedTransaction) -> Result<usize, String> 
         .into_iter()
         .try_fold(0usize, |sum, part| sum.checked_add(part))
         .ok_or_else(|| "overflow".to_owned())
-}
-
-fn text(cause: impl core::fmt::Display) -> String {
-    cause.to_string()
 }

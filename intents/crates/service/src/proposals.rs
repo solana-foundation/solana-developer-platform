@@ -14,7 +14,8 @@ use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-use sdp_intents_chain::{CachedRpc, Freshness};
+use sdp_intents_chain::{CachedRpc, Freshness, SearchLimit};
+use sdp_intents_client::json::{base58, from_base58};
 use sdp_intents_client::landed::{called_intents, ProgramCall};
 use sdp_intents_client::message::read_transaction;
 use sdp_intents_compiler::{decompile_intent, IdRange, IntentDocumentBytes, Organizations};
@@ -26,12 +27,13 @@ use crate::registry::VersionChoice;
 use crate::Service;
 
 /// The implementations whose intent output is a Squads v4 vault transaction.
-const SQUADS_VOTES: [&str; 2] = ["solana.org/squads-v4-approve", "solana.org/squads-v4-execute"];
+const SQUADS_VOTES: [&str; 2] = ["solana.org/squads.v4.approve", "solana.org/squads.v4.execute"];
 /// The witnesses that the service keeps. It forgets them all when it holds more.
 const MAX_KEPT: usize = 4096;
-/// The oldest transactions of the account that a search reads, in order, until one proposes it.
-/// A transaction that names the account before its proposal moves the proposal back.
-const MAX_READS: usize = 4;
+/// The oldest 4 transactions of the account that a search reads, in order, until one proposes it,
+/// from at most 2 pages of its history. A transaction that names the account before its proposal
+/// moves the proposal back.
+const HISTORY: SearchLimit = SearchLimit { pages: 2, signatures: 4 };
 
 /// The witnesses that plans accepted, by the stored transaction's account. The transaction that
 /// created an account never changes, so an entry never goes stale.
@@ -82,11 +84,12 @@ impl StoredTransaction {
             return None;
         }
 
-        let multisig = bs58::decode(intent.pointer("/inputs/multisig")?.as_str()?).into_vec().ok()?;
-        let multisig = Address(<[u8; 32]>::try_from(multisig).ok()?);
+        let multisig = from_base58(intent.pointer("/inputs/multisig")?.as_str()?)?;
         let index = match intent.pointer("/inputs/transactionIndex")? {
             Value::String(text) => text.parse().ok()?,
-            other => other.as_u64()?,
+            other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::Array(_) | Value::Object(_)) => {
+                other.as_u64()?
+            }
         };
 
         Some(Self {
@@ -104,7 +107,7 @@ impl StoredTransaction {
                 "the service cannot find the intent of transaction {} of {}: {reason}. Send the intent that \
                  builds its instructions in the intent's `witnesses`, with the multisig's vault as `rentPayer`.",
                 self.index,
-                bs58::encode(self.multisig.0).into_string(),
+                base58(&self.multisig),
             ),
         )
     }
@@ -142,15 +145,21 @@ pub async fn add_found_witnesses(
     Ok(found)
 }
 
-/// Reads the oldest transactions of the stored transaction's account until one proposes it.
+/// Reads the oldest transactions of the stored transaction's account until one proposes it. Anyone
+/// can name the account in a transaction, so the search reads at most [`HISTORY`], and a longer
+/// history needs the caller's witness.
 async fn proposed_witness(chain: &CachedRpc, stored: &StoredTransaction) -> Result<Value, ServiceError> {
-    let signatures = chain.oldest_signatures(&stored.account, MAX_READS).await?;
+    let found = chain.oldest_signatures(&stored.account, HISTORY).await?;
 
-    if signatures.is_empty() {
+    if !found.complete {
+        return Err(stored.needs_witness("its history is longer than the service reads"));
+    }
+
+    if found.signatures.is_empty() {
         return Err(stored.needs_witness("the cluster holds no transaction that names it"));
     }
 
-    for signature in &signatures {
+    for signature in &found.signatures {
         let wire = chain.landed_transaction(signature).await?;
 
         if let Some(stated) = wire.as_deref().and_then(|wire| stated_intent(wire, stored)) {
@@ -201,7 +210,7 @@ fn stated_document(input: &[u8]) -> Option<&[u8]> {
 
 /// The stated intent as a witness, with its documents and organizations read in one call.
 async fn witness_json(chain: &CachedRpc, stated: &[u8], rent_payer: &Address) -> Result<Value, ServiceError> {
-    let intent = Intent::parse(stated).map_err(|error| ServiceError::refused("badDocument", error.to_string()))?;
+    let intent = Intent::parse(stated).map_err(ServiceError::bad_document)?;
     let interface = version_choice(DocumentKind::Interface, intent.interface());
     let implementation = version_choice(DocumentKind::Implementation, intent.implementation());
     let interface_publisher = intent.interface().publisher;
@@ -224,11 +233,10 @@ async fn witness_json(chain: &CachedRpc, stated: &[u8], rent_payer: &Address) ->
         .collect();
 
     let documents = IntentDocumentBytes { interface: &interface, implementation: &implementation };
-    let mut witness = decompile_intent(stated, documents, &organizations)
-        .map_err(|error| ServiceError::refused("badDocument", error.to_string()))?;
+    let mut witness = decompile_intent(stated, documents, &organizations).map_err(ServiceError::bad_document)?;
 
     if let Some(witness) = witness.as_object_mut() {
-        witness.insert("rentPayer".to_owned(), Value::from(bs58::encode(rent_payer.0).into_string()));
+        witness.insert("rentPayer".to_owned(), Value::from(base58(rent_payer)));
     }
 
     Ok(witness)
@@ -256,12 +264,12 @@ mod tests {
     }
 
     fn catalog() -> Catalog {
-        let read = |path: &str| std::fs::read_to_string(format!("{DEFINITIONS}/{path}/1.0.0.json")).unwrap();
+        let read = |path: &str| std::fs::read_to_string(format!("{DEFINITIONS}/{path}.json")).unwrap();
         let mut catalog = Catalog::default().with_publisher("solana.org", SOLANA_ORG);
-        catalog.compile_interface(&read("interfaces/token.transfer")).unwrap();
-        catalog.compile_interface(&read("interfaces/multisig.propose")).unwrap();
-        catalog.compile_implementation(&read("implementations/system-transfer")).unwrap();
-        catalog.compile_implementation(&read("implementations/squads-v4-propose")).unwrap();
+        catalog.compile_interface(&read("interfaces/token/transfer")).unwrap();
+        catalog.compile_interface(&read("interfaces/multisig/propose")).unwrap();
+        catalog.compile_implementation(&read("implementations/system/token/transfer")).unwrap();
+        catalog.compile_implementation(&read("implementations/squads/v4/propose")).unwrap();
 
         catalog
     }
@@ -269,7 +277,7 @@ mod tests {
     fn transfer() -> Value {
         json!({
             "interface": "solana.org/token.transfer@1.0.0",
-            "implementation": "solana.org/system-transfer@1.0.0",
+            "implementation": "solana.org/system.token.transfer@1.0.0",
             "inputs": {
                 "from": bs58::encode([3; 32]).into_string(),
                 "to": bs58::encode([4; 32]).into_string(),
@@ -292,7 +300,7 @@ mod tests {
     #[test]
     fn a_vote_names_its_stored_transaction() {
         let vote = json!({
-            "implementation": "solana.org/squads-v4-approve@^1",
+            "implementation": "solana.org/squads.v4.approve@^1",
             "inputs": { "multisig": multisig_text(), "transactionIndex": "7", "member": multisig_text() },
         });
         let found = StoredTransaction::of(&vote).unwrap();
@@ -301,7 +309,7 @@ mod tests {
         assert_eq!(found.account, sdp_intents_squads::transaction_address(&Address([2; 32]), 7).unwrap());
         assert_eq!(found.vault, sdp_intents_squads::vault_address(&Address([2; 32])).unwrap());
 
-        let proposal = json!({ "implementation": "solana.org/squads-v4-propose@^1", "inputs": vote["inputs"] });
+        let proposal = json!({ "implementation": "solana.org/squads.v4.propose@^1", "inputs": vote["inputs"] });
         assert!(StoredTransaction::of(&proposal).is_none());
     }
 
@@ -310,7 +318,7 @@ mod tests {
         let catalog = catalog();
         let proposal = json!({
             "interface": "solana.org/multisig.propose@^1",
-            "implementation": "solana.org/squads-v4-propose@^1",
+            "implementation": "solana.org/squads.v4.propose@^1",
             "inputs": { "member": multisig_text(), "multisig": multisig_text(), "transactionIndex": "7", "transaction": transfer() },
         });
         let proposed = catalog.compile_intent(&intent_text(&proposal)).unwrap().bytes;

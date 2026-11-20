@@ -4,13 +4,13 @@
 use sdp_intents_spec::wire::{
     AccountV1, DocumentRefV1, InstructionV1, OutputBindingV1, RangeV1, SegmentV1, ShieldedDocV1,
 };
-use sdp_intents_spec::{AddressSource, RecipeKind, ShieldedProtocol};
+use sdp_intents_spec::{AddressSource, BaseType, RecipeKind, ShieldedProtocol, ValueType};
 
-/// The protocols that a shielded recipe can name, by their JSON names.
 use super::accounts::Table;
 use super::Build;
 use crate::circuit::PROTOCOLS;
 use crate::diagnostic::{Code, Diagnostic};
+use crate::encoding::Shape;
 use crate::reader::{list, Node, Object};
 use crate::suggest::closest;
 
@@ -126,7 +126,7 @@ impl Build<'_, '_> {
             );
         }
 
-        let pool = self.program_account(pool?, "pool");
+        let pool = self.program_account(pool?, "pool")?;
         let entries = [ShieldedList::NOTES, ShieldedList::DEPOSITS, ShieldedList::WITHDRAWALS]
             .map(|list| self.read_shielded_list(object, list, pool));
 
@@ -139,11 +139,11 @@ impl Build<'_, '_> {
 
         let protocol = protocol?;
         let circuit = circuit.and_then(|circuit| self.read_circuit(&circuit, protocol));
-        let [_, deposits, withdrawals] = entries.map(|count| u8::try_from(count).ok());
+        let [_, deposits, withdrawals] = entries;
         let doc = ShieldedDocV1 {
             protocol: protocol.into(),
-            deposits: deposits?,
-            withdrawals: withdrawals?,
+            deposits: self.fit(deposits, "deposits")?,
+            withdrawals: self.fit(withdrawals, "withdrawals")?,
             circuit: circuit?,
         };
 
@@ -158,11 +158,12 @@ impl Build<'_, '_> {
         entries.len()
     }
 
-    /// `solana.org/privacy-rings-transact@1.0.0`: a circuit of the recipe's protocol, at its exact
+    /// `solana.org/privacyRings.confidential@1.0.0`: a circuit of the recipe's protocol, at its exact
     /// version.
     fn read_circuit(&mut self, node: &Node<'_>, protocol: ShieldedProtocol) -> Option<DocumentRefV1> {
         let pinned = node.str(self.sink)?;
-        let Some(circuit) = self.catalog.circuit(pinned) else {
+        let range = crate::id::IdRange::parse(pinned).ok();
+        let Some(circuit) = range.as_ref().and_then(|range| self.catalog.circuit(range)) else {
             self.sink.push(
                 Diagnostic::new(Code::UnknownReference, &node.pointer, format!("no circuit `{pinned}` is defined"))
                     .help(format!(
@@ -244,20 +245,25 @@ impl Build<'_, '_> {
         let first_account = self.instruction_accounts.len();
         self.instruction_accounts.push(account);
 
-        if let (Some(accounts), Some(segments)) =
-            (range(first_account, self.instruction_accounts.len()), self.push_segments(segments))
-        {
+        let accounts = self.range(first_account, self.instruction_accounts.len(), "instruction accounts");
+
+        if let (Some(accounts), Some(segments)) = (accounts, self.push_segments(segments)) {
             self.instructions.push(InstructionV1 { program: pool, accounts, segments });
         }
     }
 
     /// The builder call is one instruction, which passes every implementation account, in order, to the
-    /// builder program.
+    /// builder program. An output binding pins an output that the builder returns, so the service
+    /// knows its address before the build, such as the share mint whose decimals an amount takes.
     fn read_program(&mut self, object: &mut Object<'_>) -> Option<Recipe> {
         let program = object.required("program", self.sink).and_then(|program| self.read_literal_address(&program));
 
         if let Some(accounts) = object.required("accounts", self.sink) {
             self.read_accounts(&accounts, Table::Builder);
+        }
+
+        if let Some(outputs) = object.field("outputs") {
+            self.read_output_bindings(&outputs);
         }
 
         let account_count = self.accounts.len();
@@ -266,13 +272,13 @@ impl Build<'_, '_> {
             data?.iter().filter_map(|segment| self.read_segment(segment, account_count, true)).collect();
 
         let first_account = self.instruction_accounts.len();
-        let indexes: Vec<u8> = (0..account_count).filter_map(|index| u8::try_from(index).ok()).collect();
+        let indexes: Vec<u8> = (0..account_count).map(|index| self.fit(index, "accounts")).collect::<Option<_>>()?;
         self.instruction_accounts.extend(indexes);
 
-        let program = self.program_account(program?, "program");
+        let program = self.program_account(program?, "program")?;
         let instruction = InstructionV1 {
             program,
-            accounts: range(first_account, self.instruction_accounts.len())?,
+            accounts: self.range(first_account, self.instruction_accounts.len(), "instruction accounts")?,
             segments: self.push_segments(segments)?,
         };
         self.instructions.push(instruction);
@@ -288,7 +294,7 @@ impl Build<'_, '_> {
         let program = object.required("program", self.sink).and_then(|program| {
             let text = program.str(self.sink)?.to_owned();
 
-            self.read_literal_address(&program).map(|address| self.program_account(address, &text))
+            self.read_literal_address(&program).and_then(|address| self.program_account(address, &text))
         });
         let accounts = object.required("accounts", self.sink).and_then(|accounts| accounts.array(self.sink));
         let data = object.required("data", self.sink).and_then(|data| data.array(self.sink));
@@ -309,10 +315,9 @@ impl Build<'_, '_> {
 
         let first_account = self.instruction_accounts.len();
         self.instruction_accounts.extend(indexes);
+        let accounts = self.range(first_account, self.instruction_accounts.len(), "instruction accounts");
 
-        if let (Some(accounts), Some(segments)) =
-            (range(first_account, self.instruction_accounts.len()), self.push_segments(segments))
-        {
+        if let (Some(accounts), Some(segments)) = (accounts, self.push_segments(segments)) {
             self.instructions.push(InstructionV1 { program, accounts, segments });
         }
     }
@@ -332,11 +337,11 @@ impl Build<'_, '_> {
             self.sink.push(diagnostic.help(help));
         }
 
-        index.and_then(|index| u8::try_from(index).ok())
+        self.fit(index?, "accounts")
     }
 
     /// The account of a program. A static account with the same address is used when there is one.
-    fn program_account(&mut self, address: u8, name: &str) -> u8 {
+    fn program_account(&mut self, address: u8, name: &str) -> Option<u8> {
         let existing =
             self.accounts.iter().position(|account| account.address() == Ok(AddressSource::Static { address }));
 
@@ -348,14 +353,14 @@ impl Build<'_, '_> {
             self.accounts.len().saturating_sub(1)
         });
 
-        u8::try_from(index).unwrap_or(u8::MAX)
+        self.fit(index, "accounts")
     }
 
     fn push_segments(&mut self, segments: Vec<SegmentV1>) -> Option<RangeV1> {
         let first = self.segments.len();
         self.segments.extend(segments);
 
-        range(first, self.segments.len())
+        self.range(first, self.segments.len(), "segments")
     }
 
     /// `{ "shareMint": "shareMint" }`: each output comes from an account of the table.
@@ -374,6 +379,9 @@ impl Build<'_, '_> {
             .filter_map(|(output, account)| {
                 let pointer = format!("{}/{}", node.pointer, crate::spans::escape_pointer(output));
                 let output_index = self.schema.outputs.iter().position(|field| field.name == *output);
+                let one_address = output_index
+                    .and_then(|index| self.schema.outputs.get(index))
+                    .is_none_or(|field| is_one_address(field.shape));
                 let account_index =
                     account.as_str().and_then(|name| self.account_names.iter().position(|known| known == name));
 
@@ -396,9 +404,17 @@ impl Build<'_, '_> {
                     ));
                 }
 
+                if !one_address {
+                    self.sink.push(Diagnostic::new(
+                        Code::WrongType,
+                        &pointer,
+                        format!("output `{output}` is not one address, so no account binds it"),
+                    ));
+                }
+
                 Some(OutputBindingV1 {
-                    output: u8::try_from(output_index?).ok()?,
-                    account: u8::try_from(account_index?).ok()?,
+                    output: crate::limits::fit_u8(output_index?, &pointer, "outputs", self.sink)?,
+                    account: crate::limits::fit_u8(account_index?, &pointer, "accounts", self.sink)?,
                 })
             })
             .collect();
@@ -407,8 +423,10 @@ impl Build<'_, '_> {
     }
 }
 
-pub(super) fn range(first: usize, end: usize) -> Option<RangeV1> {
-    Some(RangeV1 { first: u8::try_from(first).ok()?, count: u8::try_from(end.saturating_sub(first)).ok()? })
+fn is_one_address(shape: Shape) -> bool {
+    let ValueType { base, array } = shape.value_type;
+
+    !array && !shape.optional && matches!(base, BaseType::Address | BaseType::Mint)
 }
 
 /// One list of a shielded recipe: its key, the key of its account, and whether its entries carry data.
@@ -423,4 +441,33 @@ impl ShieldedList {
     const NOTES: Self = Self { key: "notes", account: "owner", has_data: true };
     const DEPOSITS: Self = Self { key: "deposits", account: "from", has_data: false };
     const WITHDRAWALS: Self = Self { key: "withdrawals", account: "to", has_data: false };
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::diagnostic::Code;
+    use crate::test_support::{edit, publishers};
+
+    const DEPOSIT: &str = include_str!("../../../../definitions/solana.org/interfaces/vault/deposit.json");
+    const KAMINO_DEPOSIT: &str =
+        include_str!("../../../../definitions/solana.org/implementations/kamino/vault/deposit.json");
+
+    #[test]
+    fn a_builder_binds_only_an_output_that_is_one_address() {
+        let mut catalog = publishers();
+        let interface = edit(
+            DEPOSIT,
+            r#"{ "name": "shareMint", "type": "mint" }"#,
+            r#"{ "name": "shareMint", "type": "mint" }, { "name": "fee", "type": "u64" }"#,
+        );
+        catalog.compile_interface(&interface).unwrap();
+
+        let binds_fee =
+            edit(KAMINO_DEPOSIT, r#""shareMint": "shareMint" }"#, r#""shareMint": "shareMint", "fee": "vault" }"#);
+        let report = catalog.compile_implementation(&binds_fee).unwrap_err();
+
+        assert_eq!(report.diagnostics.len(), 1);
+        assert_eq!(report.diagnostics[0].code, Code::WrongType);
+        assert_eq!(report.diagnostics[0].pointer, "/recipe/outputs/fee");
+    }
 }

@@ -3,6 +3,8 @@
 // key, and on a cross-origin isolated page a pool of workers decompresses its points and runs the
 // prover's FFTs and multi-scalar multiplications in parallel.
 
+import { errorMessage } from "@/errors";
+
 const GLUE = "/prover/xark_wasm.js";
 const POOL = "/prover/pool.mjs";
 const CIRCUITS = "/api/v1/bunker/private/circuits";
@@ -65,13 +67,7 @@ scope.onmessage = (event) => {
 
   prove(circuit, inputs)
     .then((answer) => scope.postMessage({ id, ok: true, ...answer }))
-    .catch((error: unknown) =>
-      scope.postMessage({
-        id,
-        ok: false,
-        error: error instanceof Error ? error.message : String(error),
-      })
-    );
+    .catch((error: unknown) => scope.postMessage({ id, ok: false, error: errorMessage(error) }));
 };
 
 async function prove(circuit: string, inputs: object) {

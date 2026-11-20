@@ -8,7 +8,6 @@ use super::implementation::Document;
 use super::json::{non_empty, object, sparse_object, utf8, LiteralPlace};
 use super::programs::ProgramName;
 use super::{document_name, DecompileError};
-use crate::id::format_version;
 
 impl Document<'_, '_> {
     pub(super) fn recipe(&self) -> Result<Value, DecompileError> {
@@ -88,15 +87,12 @@ impl Document<'_, '_> {
             return Err(DecompileError::Unrepresentable("a builder call that does not pass every account in order"));
         }
 
-        if !self.view.output_bindings()?.is_empty() {
-            return Err(DecompileError::Unrepresentable("output bindings in a program recipe"));
-        }
-
-        Ok(object([
-            ("kind", Value::from("program")),
-            ("program", Value::from(self.program(call)?)),
-            ("accounts", Value::Array(self.accounts(declared)?)),
-            ("data", Value::Array(self.segments(call)?)),
+        Ok(sparse_object([
+            ("kind", Some(Value::from("program"))),
+            ("program", Some(Value::from(self.program(call)?))),
+            ("accounts", Some(Value::Array(self.accounts(declared)?))),
+            ("data", Some(Value::Array(self.segments(call)?))),
+            ("outputs", self.output_bindings()?),
         ]))
     }
 
@@ -144,11 +140,11 @@ impl Document<'_, '_> {
         ]))
     }
 
-    /// `solana.org/privacy-rings-transact@1.0.0`.
+    /// `solana.org/privacyRings.confidential@1.0.0`.
     fn circuit(&self, circuit: &DocumentRefV1) -> Result<String, DecompileError> {
         let id = document_name(&circuit.id, self.view.text(circuit.name)?, self.organizations)?;
 
-        Ok(format!("{id}@{}", format_version(circuit.id.version)))
+        Ok(format!("{id}@{}", circuit.id.version))
     }
 
     fn shielded_entry(&self, entry: &InstructionV1) -> Result<EntryFields, DecompileError> {
@@ -204,7 +200,12 @@ impl Document<'_, '_> {
 
         match account.address()? {
             AddressSource::Static { address } => self.names.address(address),
-            _ => Err(DecompileError::Unrepresentable("an instruction program that is not a static address")),
+            AddressSource::Value(_)
+            | AddressSource::Pda { .. }
+            | AddressSource::Ata { .. }
+            | AddressSource::HasOne { .. } => {
+                Err(DecompileError::Unrepresentable("an instruction program that is not a static address"))
+            }
         }
     }
 

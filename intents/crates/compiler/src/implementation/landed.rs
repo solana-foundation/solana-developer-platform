@@ -255,7 +255,7 @@ impl Build<'_, '_> {
         };
         let wanted = output.shape.value_type;
         let fits = match adds {
-            true => is_unsigned(base) && is_unsigned(wanted.base) && !wanted.array,
+            true => base.is_unsigned() && wanted.base.is_unsigned() && !wanted.array,
             false => fits_output(base, wanted),
         };
 
@@ -324,7 +324,17 @@ impl Build<'_, '_> {
             ValueSource::Output => {
                 self.schema.outputs.get(usize::from(value.index)).map(|field| field.shape.value_type)
             }
-            _ => None,
+            ValueSource::None
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Address
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => None,
         };
 
         match base {
@@ -345,7 +355,7 @@ impl Build<'_, '_> {
     fn check_integer_output(&mut self, output: &Field, pointer: &str) -> Option<()> {
         let wanted = output.shape.value_type;
 
-        if wanted.array || !is_unsigned(wanted.base) {
+        if wanted.array || !wanted.base.is_unsigned() {
             self.sink.push(Diagnostic::new(
                 Code::InvalidValue,
                 pointer,
@@ -366,10 +376,6 @@ pub(super) fn fits_output(base: BaseType, wanted: ValueType) -> bool {
     !wanted.array && (base == wanted.base || (base == BaseType::Address && wanted.base == BaseType::Mint))
 }
 
-fn is_unsigned(base: BaseType) -> bool {
-    matches!(base, BaseType::U8 | BaseType::U16 | BaseType::U32 | BaseType::U64 | BaseType::U128)
-}
-
 #[cfg(test)]
 mod tests {
     use sdp_intents_spec::{Implementation, Interface, LandedSource};
@@ -378,19 +384,18 @@ mod tests {
     use crate::test_support::{edit, publishers};
     use crate::Catalog;
 
-    const DEPOSIT: &str = include_str!("../../../../definitions/solana.org/interfaces/vault.deposit/1.0.0.json");
+    const DEPOSIT: &str = include_str!("../../../../definitions/solana.org/interfaces/vault/deposit.json");
     const KAMINO_DEPOSIT: &str =
-        include_str!("../../../../definitions/solana.org/implementations/kamino-deposit/1.0.0.json");
-    const REDEEM: &str = include_str!("../../../../definitions/solana.org/interfaces/vault.redeem/1.0.0.json");
-    const REQUEST: &str =
-        include_str!("../../../../definitions/solana.org/interfaces/vault.requestWithdrawal/1.0.0.json");
-    const CANCEL: &str = include_str!("../../../../definitions/solana.org/interfaces/vault.cancelRequest/1.0.0.json");
+        include_str!("../../../../definitions/solana.org/implementations/kamino/vault/deposit.json");
+    const REDEEM: &str = include_str!("../../../../definitions/solana.org/interfaces/vault/redeem.json");
+    const REQUEST: &str = include_str!("../../../../definitions/solana.org/interfaces/vault/requestWithdrawal.json");
+    const CANCEL: &str = include_str!("../../../../definitions/solana.org/interfaces/vault/cancelRequest.json");
     const HASTRA_REQUEST: &str =
-        include_str!("../../../../definitions/solana.org/implementations/hastra-wylds-request/1.0.0.json");
+        include_str!("../../../../definitions/solana.org/implementations/hastra/wylds/vault/requestWithdrawal.json");
     const HASTRA_CANCEL: &str =
-        include_str!("../../../../definitions/solana.org/implementations/hastra-wylds-cancel/1.0.0.json");
+        include_str!("../../../../definitions/solana.org/implementations/hastra/wylds/vault/cancelRequest.json");
     const HASTRA_REDEEM: &str =
-        include_str!("../../../../definitions/solana.org/implementations/hastra-wylds-redeem/1.0.0.json");
+        include_str!("../../../../definitions/solana.org/implementations/hastra/wylds/vault/redeem.json");
 
     fn deposits() -> Catalog {
         let mut catalog = publishers();

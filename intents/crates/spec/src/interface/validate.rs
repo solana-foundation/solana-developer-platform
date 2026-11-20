@@ -1,17 +1,19 @@
 //! The checks that `Interface::parse` runs. After them, every accessor of the view returns `Ok`.
 
-use super::view::{Interface, LANDED_MINOR};
+use super::view::Interface;
 use super::wire::{
-    InputV1, InterfaceExtensionV1, InterfaceLandedV1, LandedOutputV1, OutputV1, INPUT_OPTIONAL, INPUT_SIGNER,
-    INTERFACE_READ, INTERFACE_SETTLES_LATER,
+    InputV1, InterfaceExtensionV1, InterfaceLandedV1, InterfaceSuggestionsV1, LandedOutputV1, OutputV1, INPUT_OPTIONAL,
+    INPUT_SIGNER, INTERFACE_READ, INTERFACE_SETTLES_LATER,
 };
 use crate::counts::Counts;
-use crate::{BaseType, CheckKind, PostConditionV1, SpecError, ValueRef, ValueSource, ValueType};
+use crate::{
+    BaseType, CheckKind, PostConditionV1, SpecError, ValueRef, ValueSource, ValueType, EXTENSION_MINOR, LANDED_MINOR,
+    SUGGESTIONS_MINOR,
+};
 
 impl Interface<'_> {
     pub(super) fn validate(&self) -> Result<(), SpecError> {
-        self.name()?;
-        self.display()?;
+        crate::name::check_id_part(self.name()?)?;
 
         let inputs = self.inputs()?;
         let outputs = self.outputs()?;
@@ -24,6 +26,7 @@ impl Interface<'_> {
             bumps: false,
         };
 
+        self.display()?.check(counts)?;
         inputs.iter().try_for_each(|input| self.check_input(counts, input))?;
         outputs.iter().try_for_each(|output| self.check_output(output))?;
 
@@ -81,7 +84,9 @@ impl Interface<'_> {
         let Some(extension) = self.extension_fields()? else { return Ok(()) };
         let outputs = self.outputs()?;
 
-        if self.fixed().header.spec_minor < 1 || usize::from(extension.output_amount_mints.count) != outputs.len() {
+        if self.fixed().header.spec_minor < EXTENSION_MINOR
+            || usize::from(extension.output_amount_mints.count) != outputs.len()
+        {
             return Err(SpecError::BadCode);
         }
 
@@ -93,13 +98,20 @@ impl Interface<'_> {
     /// From spec 1.3 the extension holds the output displays and the landed outputs, and nothing
     /// else. A landed output is a scalar of fixed size, and a read reports none.
     fn check_landed_outputs(&self, counts: Counts) -> Result<(), SpecError> {
+        let minor = self.fixed().header.spec_minor;
         let landed_len =
             core::mem::size_of::<InterfaceExtensionV1>().saturating_add(core::mem::size_of::<InterfaceLandedV1>());
+        let expected_len = match minor >= SUGGESTIONS_MINOR {
+            true => landed_len.saturating_add(core::mem::size_of::<InterfaceSuggestionsV1>()),
+            false => landed_len,
+        };
         let extension_len = usize::from(self.fixed().header.extension_len.get());
 
-        if self.fixed().header.spec_minor >= LANDED_MINOR && extension_len != landed_len {
+        if minor >= LANDED_MINOR && extension_len != expected_len {
             return Err(SpecError::BadCode);
         }
+
+        self.check_input_kinds(counts)?;
 
         let landed = self.landed_outputs()?;
 
@@ -108,6 +120,26 @@ impl Interface<'_> {
         }
 
         landed.iter().try_for_each(|output| self.check_landed_output(counts, output))
+    }
+
+    /// Each input names one kind at most, as a kind of a labels list spells it.
+    fn check_input_kinds(&self, counts: Counts) -> Result<(), SpecError> {
+        if let Some(suggestions) = self.suggestions()? {
+            core::str::from_utf8(self.text(suggestions.name)?).map_err(|_| SpecError::BadCode)?;
+        }
+
+        let kinds = self.input_kinds()?;
+        let inputs = counts.inputs.unwrap_or_default();
+
+        kinds.iter().enumerate().try_for_each(|(position, entry)| {
+            let repeated = kinds.iter().skip(position.saturating_add(1)).any(|other| other.input == entry.input);
+            let text = core::str::from_utf8(self.text(entry.kind)?).map_err(|_| SpecError::BadCode)?;
+
+            match usize::from(entry.input) < inputs && !repeated && crate::labels::check_kind(text).is_ok() {
+                true => Ok(()),
+                false => Err(SpecError::BadIndex),
+            }
+        })
     }
 
     fn check_landed_output(&self, counts: Counts, output: &LandedOutputV1) -> Result<(), SpecError> {
@@ -150,11 +182,21 @@ impl Interface<'_> {
         let mint_type = match amount_mint.source {
             ValueSource::Input => self.inputs()?.get(usize::from(amount_mint.index)).map(InputV1::value_type),
             ValueSource::Output => self.outputs()?.get(usize::from(amount_mint.index)).map(OutputV1::value_type),
-            _ => None,
+            ValueSource::None
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Address
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => None,
         }
         .ok_or(SpecError::BadIndex)??;
 
-        if mint_type.base != BaseType::Mint || value_type.array || !is_unsigned(value_type.base) {
+        if mint_type.base != BaseType::Mint || value_type.array || !value_type.base.is_unsigned() {
             return Err(SpecError::BadIndex);
         }
 
@@ -174,21 +216,22 @@ impl Interface<'_> {
     }
 
     fn check_post_condition(&self, counts: Counts, condition: &PostConditionV1) -> Result<(), SpecError> {
-        self.text(condition.message)?;
+        self.post_condition_message(condition)?.check(counts)?;
 
         match CheckKind::try_from(condition.check)? {
             CheckKind::InvokesOnly => return Err(SpecError::BadCode),
             CheckKind::Delegates => counts.check_value(condition.delegate().try_into()?)?,
             _ if condition.programs.count != 0 => return Err(SpecError::BadCode),
-            _ => {}
+            CheckKind::Outflow
+            | CheckKind::Inflow
+            | CheckKind::NoOtherOutflows
+            | CheckKind::NoAuthorityChange
+            | CheckKind::NoDelegate
+            | CheckKind::NoOutflow => {}
         }
 
         condition.args.iter().try_for_each(|arg| counts.check_value((*arg).try_into()?))
     }
-}
-
-fn is_unsigned(base: BaseType) -> bool {
-    matches!(base, BaseType::U8 | BaseType::U16 | BaseType::U32 | BaseType::U64 | BaseType::U128)
 }
 
 #[cfg(test)]

@@ -5,6 +5,10 @@
 //! An upper bound holds at every stopping point when the steps' bounds add up to at most the flow's.
 //! A recovery counts as a step, because it can run after any step. A lower bound does not hold
 //! before the last step lands, so a flow cannot state an inflow.
+//!
+//! Two values that the flow does not fix can be the same address at run time, so a comparison has
+//! three answers ([`Alias`]). A step's bound applies to a flow check only when its values must be
+//! the flow's, and a step's outflow counts against a flow check when its values may be.
 
 use crate::interface::Interface;
 use crate::wire::{PostConditionV1, StepInputV1};
@@ -79,7 +83,12 @@ pub fn check_flow_guarantees(flow: FlowDocuments<'_>, steps: &[StepDocuments<'_>
         match target.kind {
             CheckKind::Inflow => return Err(GuaranteeError::Inflow { condition }),
             CheckKind::InvokesOnly => return Err(GuaranteeError::InvokesOnly { condition }),
-            _ => {}
+            CheckKind::Outflow
+            | CheckKind::NoOtherOutflows
+            | CheckKind::NoAuthorityChange
+            | CheckKind::Delegates
+            | CheckKind::NoDelegate
+            | CheckKind::NoOutflow => {}
         }
 
         let tally = steps
@@ -106,13 +115,37 @@ enum Symbol<'a> {
     Opaque,
 }
 
+/// Whether two values are one at run time. Two inputs, or two payers, can hold the same address,
+/// so only fixed bytes are ever `Distinct`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Alias {
+    Same,
+    Distinct,
+    Unknown,
+}
+
 impl Symbol<'_> {
-    fn same(&self, other: &Self) -> bool {
+    fn compare(&self, other: &Self) -> Alias {
+        let same = |equal: bool| match equal {
+            true => Alias::Same,
+            false => Alias::Unknown,
+        };
+
         match (self, other) {
-            (Self::FlowInput(left), Self::FlowInput(right)) | (Self::Payer(left), Self::Payer(right)) => left == right,
-            (Self::Bytes(left), Self::Bytes(right)) => left == right,
-            (Self::Zero, Self::Zero) => true,
-            _ => false,
+            (Self::FlowInput(left), Self::FlowInput(right)) | (Self::Payer(left), Self::Payer(right)) => {
+                same(left == right)
+            }
+            (Self::Bytes(left), Self::Bytes(right)) => match left == right {
+                true => Alias::Same,
+                false => Alias::Distinct,
+            },
+            (Self::Zero, Self::Zero) => Alias::Same,
+            (Self::Zero, Self::Bytes(_)) | (Self::Bytes(_), Self::Zero) => match (self.amount(), other.amount()) {
+                (Some(left), Some(right)) if left == right => Alias::Same,
+                (Some(_), Some(_)) => Alias::Distinct,
+                _ => Alias::Unknown,
+            },
+            (Self::FlowInput(_) | Self::Payer(_) | Self::Bytes(_) | Self::Zero | Self::Opaque, _) => Alias::Unknown,
         }
     }
 
@@ -121,7 +154,7 @@ impl Symbol<'_> {
         let bytes = match self {
             Self::Bytes(bytes) => bytes,
             Self::Zero => return Some(0),
-            _ => return None,
+            Self::FlowInput(_) | Self::Payer(_) | Self::Opaque => return None,
         };
         let mut padded = [0u8; 16];
         padded.get_mut(..bytes.len())?.copy_from_slice(bytes);
@@ -169,7 +202,16 @@ impl<'a> Doc<'a> {
             ValueSource::Payer => Symbol::Payer(value.index),
             ValueSource::Literal => Symbol::Bytes(self.literal(value.index)?),
             ValueSource::Address => Symbol::Bytes(&self.address(value.index)?.0),
-            _ => Symbol::Opaque,
+            ValueSource::None
+            | ValueSource::Input
+            | ValueSource::Output
+            | ValueSource::Account
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => Symbol::Opaque,
         })
     }
 }
@@ -222,7 +264,13 @@ impl<'a> Conditions<'a> {
             CheckKind::NoOutflow => {
                 Condition { kind: CheckKind::Outflow, args: [first?, second?, Symbol::Zero, delegate] }
             }
-            _ => Condition { kind, args: [first?, second?, third?, delegate] },
+            CheckKind::Outflow
+            | CheckKind::Inflow
+            | CheckKind::NoOtherOutflows
+            | CheckKind::NoAuthorityChange
+            | CheckKind::InvokesOnly
+            | CheckKind::Delegates
+            | CheckKind::NoDelegate => Condition { kind, args: [first?, second?, third?, delegate] },
         })
     }
 
@@ -257,9 +305,31 @@ struct Condition<'a> {
 }
 
 impl Condition<'_> {
-    /// The same check on the same first `args` values as `target`.
-    fn names(&self, kind: CheckKind, target: &Condition<'_>, args: usize) -> bool {
-        self.kind == kind && self.args.iter().zip(&target.args).take(args).all(|(left, right)| left.same(right))
+    /// The same check on values that must be the first `args` values of `target`. A bound that
+    /// tightens a result applies only then.
+    fn must_name(&self, kind: CheckKind, target: &Condition<'_>, args: usize) -> bool {
+        self.compare(kind, target, args).all(|alias| alias == Alias::Same)
+    }
+
+    /// The same check on values that may be the first `args` values of `target`. A movement that
+    /// loosens a result counts then.
+    fn may_name(&self, kind: CheckKind, target: &Condition<'_>, args: usize) -> bool {
+        self.compare(kind, target, args).all(|alias| alias != Alias::Distinct)
+    }
+
+    fn compare<'s>(
+        &'s self,
+        kind: CheckKind,
+        target: &'s Condition<'_>,
+        args: usize,
+    ) -> impl Iterator<Item = Alias> + 's {
+        let kind_alias = match self.kind == kind {
+            true => Alias::Same,
+            false => Alias::Distinct,
+        };
+        let values = self.args.iter().zip(&target.args).take(args).map(|(left, right)| left.compare(right));
+
+        core::iter::once(kind_alias).chain(values)
     }
 }
 
@@ -300,7 +370,15 @@ impl Tally {
             _ if self.unbounded => false,
             (CheckKind::Outflow | CheckKind::Delegates, Some(max)) => self.wholes == 0 && self.amounts <= max,
             (CheckKind::Outflow | CheckKind::Delegates, None) => self.amounts == 0 && self.wholes <= 1,
-            _ => true,
+            (
+                CheckKind::Inflow
+                | CheckKind::NoOtherOutflows
+                | CheckKind::NoAuthorityChange
+                | CheckKind::InvokesOnly
+                | CheckKind::NoDelegate
+                | CheckKind::NoOutflow,
+                _,
+            ) => true,
         }
     }
 }
@@ -309,47 +387,80 @@ impl Tally {
 /// outflow on another mint must fall under when the flow states that nothing else leaves.
 fn share(step: Conditions<'_>, flow: &Conditions<'_>, target: &Condition<'_>) -> Share {
     let stated = step.read();
-    let keeps = |kind: CheckKind, args: usize| stated.clone().any(|condition| condition.names(kind, target, args));
+    let flow_bounds =
+        |condition: &Condition<'_>| flow.read().any(|bound| bound.must_name(CheckKind::Outflow, condition, 2));
 
     match target.kind {
-        CheckKind::Outflow => {
-            let bounds = stated.clone().filter(|condition| condition.names(CheckKind::Outflow, target, 2));
+        CheckKind::Outflow => outflow_share(stated, target),
+        CheckKind::NoOtherOutflows => no_other_outflows_share(stated, target, flow_bounds),
+        CheckKind::Delegates => delegates_share(stated, target),
+        CheckKind::NoDelegate => kept(stated, CheckKind::NoDelegate, target, 2),
+        CheckKind::NoAuthorityChange => kept(stated, CheckKind::NoAuthorityChange, target, 1),
+        CheckKind::Inflow | CheckKind::InvokesOnly | CheckKind::NoOutflow => Share::Unbounded,
+    }
+}
 
-            match bounds.map(|condition| bound_share(&condition.args[2], target)).min_by_key(rank) {
-                Some(share) => share,
-                None if keeps(CheckKind::NoOtherOutflows, 1) => Share::Nothing,
-                None => Share::Unbounded,
-            }
-        }
-        CheckKind::NoOtherOutflows => {
-            let flow_bounds =
-                |condition: &Condition<'_>| flow.read().any(|bound| bound.names(CheckKind::Outflow, condition, 2));
-            let strays = stated
-                .clone()
-                .filter(|condition| condition.names(CheckKind::Outflow, target, 1))
-                .any(|condition| condition.args[2].amount() != Some(0) && !flow_bounds(&condition));
+/// A step that states the check on values that must be the target's keeps it.
+fn kept<'a>(
+    mut stated: impl Iterator<Item = Condition<'a>>,
+    kind: CheckKind,
+    target: &Condition<'_>,
+    args: usize,
+) -> Share {
+    match stated.any(|condition| condition.must_name(kind, target, args)) {
+        true => Share::Nothing,
+        false => Share::Unbounded,
+    }
+}
 
-            if keeps(CheckKind::NoOtherOutflows, 1) && !strays {
-                Share::Nothing
-            } else {
-                Share::Unbounded
-            }
-        }
-        CheckKind::Delegates => {
-            let same_delegate = |condition: &Condition<'_>| {
-                condition.names(CheckKind::Delegates, target, 2) && condition.args[3].same(&target.args[3])
-            };
-            let bound = stated.clone().filter(same_delegate).map(|condition| bound_share(&condition.args[2], target));
+/// The step's tightest bound on the target's sender and mint. With none, a step that states that
+/// nothing else leaves the sender moves only what its outflows that may name them allow.
+fn outflow_share<'a>(stated: impl Iterator<Item = Condition<'a>> + Clone, target: &Condition<'_>) -> Share {
+    let bounds = stated.clone().filter(|condition| condition.must_name(CheckKind::Outflow, target, 2));
 
-            match bound.min_by_key(rank) {
-                _ if keeps(CheckKind::NoDelegate, 2) => Share::Nothing,
-                Some(share) => share,
-                None => Share::Unbounded,
-            }
-        }
-        CheckKind::NoDelegate if keeps(CheckKind::NoDelegate, 2) => Share::Nothing,
-        CheckKind::NoAuthorityChange if keeps(CheckKind::NoAuthorityChange, 1) => Share::Nothing,
-        _ => Share::Unbounded,
+    if let Some(share) = bounds.map(|condition| bound_share(&condition.args[2], target)).min_by_key(rank) {
+        return share;
+    }
+
+    if !stated.clone().any(|condition| condition.must_name(CheckKind::NoOtherOutflows, target, 1)) {
+        return Share::Unbounded;
+    }
+
+    stated
+        .filter(|condition| condition.may_name(CheckKind::Outflow, target, 2))
+        .map(|condition| bound_share(&condition.args[2], target))
+        .fold(Share::Nothing, worst)
+}
+
+/// A step keeps that nothing else leaves the sender when it states so, and each of its outflows
+/// that may leave the sender moves nothing or falls under a bound of the flow.
+fn no_other_outflows_share<'a>(
+    stated: impl Iterator<Item = Condition<'a>> + Clone,
+    target: &Condition<'_>,
+    flow_bounds: impl Fn(&Condition<'_>) -> bool,
+) -> Share {
+    let keeps = stated.clone().any(|condition| condition.must_name(CheckKind::NoOtherOutflows, target, 1));
+    let strays = stated
+        .filter(|condition| condition.may_name(CheckKind::Outflow, target, 1))
+        .any(|condition| condition.args[2].amount() != Some(0) && !flow_bounds(&condition));
+
+    match keeps && !strays {
+        true => Share::Nothing,
+        false => Share::Unbounded,
+    }
+}
+
+fn delegates_share<'a>(stated: impl Iterator<Item = Condition<'a>> + Clone, target: &Condition<'_>) -> Share {
+    let same_delegate = |condition: &Condition<'_>| {
+        condition.must_name(CheckKind::Delegates, target, 2)
+            && condition.args[3].compare(&target.args[3]) == Alias::Same
+    };
+    let bound = stated.clone().filter(same_delegate).map(|condition| bound_share(&condition.args[2], target));
+
+    match bound.min_by_key(rank) {
+        _ if matches!(kept(stated, CheckKind::NoDelegate, target, 2), Share::Nothing) => Share::Nothing,
+        Some(share) => share,
+        None => Share::Unbounded,
     }
 }
 
@@ -357,8 +468,17 @@ fn bound_share(max: &Symbol<'_>, target: &Condition<'_>) -> Share {
     match (max.amount(), target.args[2].amount()) {
         (Some(0), _) => Share::Nothing,
         (Some(amount), Some(_)) => Share::Amount(amount),
-        _ if max.same(&target.args[2]) => Share::Whole,
+        _ if max.compare(&target.args[2]) == Alias::Same => Share::Whole,
         _ => Share::Unbounded,
+    }
+}
+
+/// The looser of two shares, for outflows of which any one may be the target's.
+fn worst(left: Share, right: Share) -> Share {
+    match (left, right) {
+        (Share::Amount(left), Share::Amount(right)) => Share::Amount(left.max(right)),
+        (left, right) if rank(&right) > rank(&left) => right,
+        (left, _) => left,
     }
 }
 
@@ -369,5 +489,67 @@ fn rank(share: &Share) -> u8 {
         Share::Amount(_) => 1,
         Share::Whole => 2,
         Share::Unbounded => 3,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MINT: &[u8] = &[9; 32];
+
+    fn outflow<'a>(from: Symbol<'a>, max: Symbol<'a>) -> Condition<'a> {
+        Condition { kind: CheckKind::Outflow, args: [from, Symbol::Bytes(MINT), max, Symbol::Opaque] }
+    }
+
+    fn no_other_outflows(from: Symbol<'_>) -> Condition<'_> {
+        Condition { kind: CheckKind::NoOtherOutflows, args: [from, Symbol::Opaque, Symbol::Opaque, Symbol::Opaque] }
+    }
+
+    #[test]
+    fn only_fixed_bytes_are_distinct() {
+        assert_eq!(Symbol::FlowInput(0).compare(&Symbol::FlowInput(0)), Alias::Same);
+        assert_eq!(Symbol::FlowInput(0).compare(&Symbol::FlowInput(1)), Alias::Unknown);
+        assert_eq!(Symbol::Payer(0).compare(&Symbol::FlowInput(1)), Alias::Unknown);
+        assert_eq!(Symbol::Opaque.compare(&Symbol::Opaque), Alias::Unknown);
+        assert_eq!(Symbol::Bytes(&[1]).compare(&Symbol::Bytes(&[2])), Alias::Distinct);
+        assert_eq!(Symbol::Zero.compare(&Symbol::Bytes(&[0])), Alias::Same);
+    }
+
+    /// The step states that nothing else leaves the flow's sender, and an outflow from an output
+    /// of its plan, which can be the sender. Before, the outflow counted as zero.
+    #[test]
+    fn an_outflow_that_may_leave_the_sender_counts() {
+        let amount = 5u64.to_le_bytes();
+        let sender = Symbol::FlowInput(0);
+        let target = outflow(sender, Symbol::FlowInput(3));
+        let literal_target = outflow(sender, Symbol::Bytes(&[10]));
+
+        let bounded = [outflow(Symbol::Opaque, Symbol::Bytes(&amount)), no_other_outflows(sender)];
+        assert!(matches!(outflow_share(bounded.into_iter(), &literal_target), Share::Amount(5)));
+
+        let unbounded = [outflow(Symbol::Opaque, Symbol::FlowInput(4)), no_other_outflows(sender)];
+        assert!(matches!(outflow_share(unbounded.into_iter(), &target), Share::Unbounded));
+
+        let other_input = [outflow(Symbol::FlowInput(1), Symbol::FlowInput(4)), no_other_outflows(sender)];
+        assert!(matches!(outflow_share(other_input.into_iter(), &target), Share::Unbounded));
+
+        let distinct =
+            [outflow(Symbol::Bytes(&[7; 32]), Symbol::FlowInput(4)), no_other_outflows(Symbol::Bytes(&[8; 32]))];
+        let fixed_target = outflow(Symbol::Bytes(&[8; 32]), Symbol::FlowInput(3));
+        assert!(matches!(outflow_share(distinct.into_iter(), &fixed_target), Share::Nothing));
+    }
+
+    #[test]
+    fn an_outflow_whose_sender_may_be_the_flows_is_a_stray() {
+        let sender = Symbol::FlowInput(0);
+        let target = no_other_outflows(sender);
+        let stated = [outflow(Symbol::Opaque, Symbol::FlowInput(4)), no_other_outflows(sender)];
+
+        assert!(matches!(no_other_outflows_share(stated.into_iter(), &target, |_| false), Share::Unbounded));
+        assert!(matches!(
+            no_other_outflows_share([no_other_outflows(sender)].into_iter(), &target, |_| false),
+            Share::Nothing
+        ));
     }
 }

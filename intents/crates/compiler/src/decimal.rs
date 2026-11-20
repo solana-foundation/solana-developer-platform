@@ -3,23 +3,19 @@
 //! a decimal is never read as base units. The caller reads the decimals of each mint that a decimal
 //! names, and the request is rewritten in base units before it compiles. The documents and
 //! `verify_intent` therefore see only base units.
+//!
+//! A display can name the mint by an output, such as a vault's share mint. The amount then takes a
+//! decimal only when the implementation binds that output to an account. The caller resolves the
+//! account's address with the amounts at zero, and the planner refuses a build that returns
+//! another address for the output.
 
-use sdp_intents_spec::{Address, Interface, ValueRef, ValueSource};
+pub use sdp_intents_spec::mint::{mint_decimals, MintAccount};
+use sdp_intents_spec::{Address, Implementation, Interface, ValueRef, ValueSource};
 use serde_json::Value;
 
 use crate::diagnostic::{Code, Diagnostic, Report};
-use crate::encoding::address;
+use crate::encoding::{address, base58};
 use crate::{Catalog, IdRange};
-
-/// The System program, which names SOL as a mint.
-const NATIVE_MINT: Address = Address([0; 32]);
-const NATIVE_MINT_DECIMALS: u8 = 9;
-/// The offset of `decimals` in an SPL Token or Token-2022 mint.
-const MINT_DECIMALS: usize = 44;
-const MINT_LEN: usize = 82;
-/// `TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA` and `TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb`.
-const TOKEN_PROGRAMS: [&str; 2] =
-    ["TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA", "TokenzQdBNbLqP5VEhdkAS6EPFLC1PHnBqCXEpPxuEb"];
 
 /// The decimals of one mint, as the caller read them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,57 +24,105 @@ pub struct MintDecimals {
     pub decimals: u8,
 }
 
-/// One decimal amount of a request, and the mint that its input's display names.
+/// An output of intent `intent` of a request that the implementation binds to an account, and that
+/// an amount takes its decimals from. Intent 0 is a request that holds one intent.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoundOutput {
+    pub intent: usize,
+    pub output: u8,
+}
+
+/// The address of a bound output's account, as the caller resolved it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BoundMint {
+    pub bound: BoundOutput,
+    pub mint: Address,
+}
+
+#[derive(Clone, Copy)]
+enum AmountMint {
+    Input(Address),
+    Bound(BoundOutput),
+}
+
+impl AmountMint {
+    fn address(self, bound: &[BoundMint]) -> Option<Address> {
+        match self {
+            Self::Input(mint) => Some(mint),
+            Self::Bound(output) => bound.iter().find(|known| known.bound == output).map(|known| known.mint),
+        }
+    }
+}
+
+/// One decimal amount of a request, and where its mint comes from.
 struct DecimalAmount {
     pointer: String,
-    mint: Address,
+    mint: AmountMint,
     text: String,
 }
 
-/// A mint account as the caller read it.
-#[derive(Clone, Copy, Debug)]
-pub struct MintAccount<'a> {
-    pub owner: &'a Address,
-    pub data: &'a [u8],
+/// Each bound output that a decimal amount of `request` takes its mint from, once. The caller
+/// resolves each with [`with_zero_amounts`].
+pub fn bound_outputs(request: &Value, catalog: &Catalog) -> Vec<BoundOutput> {
+    let outputs = decimal_amounts(request, catalog).amounts.into_iter().filter_map(|amount| match amount.mint {
+        AmountMint::Bound(output) => Some(output),
+        AmountMint::Input(_) => None,
+    });
+
+    unique(outputs)
 }
 
-/// SOL's decimals for the System program, and an SPL mint's from its data. `None` when the
-/// account is not a mint of Token or Token-2022.
-pub fn mint_decimals(mint: &Address, account: Option<MintAccount<'_>>) -> Option<u8> {
-    if mint == &NATIVE_MINT {
-        return Some(NATIVE_MINT_DECIMALS);
+/// `request` with each decimal amount at zero base units, so that it compiles before the mints of
+/// bound outputs are known. An account address must not depend on an amount.
+pub fn with_zero_amounts(request: &Value, catalog: &Catalog) -> Value {
+    let mut zeroed = request.clone();
+
+    for amount in decimal_amounts(request, catalog).amounts {
+        if let Some(slot) = zeroed.pointer_mut(&amount.pointer) {
+            *slot = Value::from("0");
+        }
     }
 
-    let account = account?;
-    let owned_by_a_token_program = TOKEN_PROGRAMS.iter().any(|program| address(program).ok() == Some(account.owner.0));
-
-    (owned_by_a_token_program && account.data.len() >= MINT_LEN)
-        .then(|| account.data.get(MINT_DECIMALS).copied())
-        .flatten()
+    zeroed
 }
 
 /// Each mint that a decimal amount of `request` names, once. `request` is a plan request or one
-/// intent.
-pub fn decimal_mints(request: &Value, catalog: &Catalog) -> Vec<Address> {
-    decimal_amounts(request, catalog).amounts.into_iter().fold(Vec::new(), |mut mints, amount| {
-        if !mints.contains(&amount.mint) {
-            mints.push(amount.mint);
+/// intent. A bound output's mint is in `bound`.
+pub fn decimal_mints(request: &Value, catalog: &Catalog, bound: &[BoundMint]) -> Vec<Address> {
+    unique(decimal_amounts(request, catalog).amounts.into_iter().filter_map(|amount| amount.mint.address(bound)))
+}
+
+fn unique<T: PartialEq>(items: impl Iterator<Item = T>) -> Vec<T> {
+    items.fold(Vec::new(), |mut kept, item| {
+        if !kept.contains(&item) {
+            kept.push(item);
         }
 
-        mints
+        kept
     })
 }
 
 /// `request` with each decimal amount in base units, from the decimals of its mint.
-pub fn with_base_units(request: &Value, catalog: &Catalog, decimals: &[MintDecimals]) -> Result<Value, Report> {
+pub fn with_base_units(
+    request: &Value,
+    catalog: &Catalog,
+    bound: &[BoundMint],
+    decimals: &[MintDecimals],
+) -> Result<Value, Report> {
     let Found { amounts, mut diagnostics } = decimal_amounts(request, catalog);
     let mut rewritten = request.clone();
 
     for amount in amounts {
-        let converted = decimals
-            .iter()
-            .find(|known| known.mint == amount.mint)
-            .ok_or_else(|| format!("the decimals of mint {} are unknown", bs58::encode(amount.mint.0).into_string()))
+        let converted = amount
+            .mint
+            .address(bound)
+            .ok_or_else(|| "the address of the output that names the mint is not resolved".to_owned())
+            .and_then(|mint| {
+                decimals
+                    .iter()
+                    .find(|known| known.mint == mint)
+                    .ok_or_else(|| format!("the decimals of mint {} are unknown", base58(&mint)))
+            })
             .and_then(|known| base_units(&amount.text, known.decimals));
 
         match (converted, rewritten.pointer_mut(&amount.pointer)) {
@@ -130,56 +174,98 @@ fn decimal_amounts(request: &Value, catalog: &Catalog) -> Found {
     };
     let mut found = Found { amounts: Vec::new(), diagnostics: Vec::new() };
 
-    for (pointer, intent) in intents {
-        intent_amounts(&pointer, intent, catalog, &mut found);
+    for (index, (pointer, intent)) in intents.into_iter().enumerate() {
+        let intent = RequestIntent { index, pointer: &pointer, value: intent };
+        intent.amounts(catalog, &mut found);
     }
 
     found
 }
 
-/// The interface tells which inputs are amounts, and the input that names each one's mint. An
-/// intent whose interface is unknown is left for the compile to report.
-fn intent_amounts(pointer: &str, intent: &Value, catalog: &Catalog, found: &mut Found) {
-    let Some(range) = intent.get("interface").and_then(Value::as_str).and_then(|text| IdRange::parse(text).ok()) else {
-        return;
-    };
-    let Some(compiled) = catalog.interface(&range.id.to_string()) else {
-        return;
-    };
-    let Ok(inputs) = Interface::parse(&compiled.bytes).and_then(|interface| interface.inputs()) else {
-        return;
-    };
-    let names: Vec<&str> = compiled.schema.inputs.iter().map(|field| field.name.as_str()).collect();
-    let values = intent.get("inputs");
+/// One intent of a request, at its place.
+struct RequestIntent<'r> {
+    index: usize,
+    pointer: &'r str,
+    value: &'r Value,
+}
 
-    for (name, input) in names.iter().zip(inputs) {
-        let Some(decimal) = values.and_then(|values| values.get(*name)).and_then(|value| value.get("decimal")) else {
-            continue;
+impl RequestIntent<'_> {
+    /// The interface tells which inputs are amounts, and the input or the output that names each
+    /// one's mint. An intent whose interface is unknown is left for the compile to report.
+    fn amounts(&self, catalog: &Catalog, found: &mut Found) {
+        let Some(compiled) = self.document("interface").and_then(|range| catalog.interface(&range)) else {
+            return;
         };
-        let input_pointer = format!("{pointer}/inputs/{name}");
-        let mint = ValueRef::try_from(input.amount_mint)
-            .ok()
-            .filter(|reference| reference.source == ValueSource::Input)
-            .and_then(|reference| names.get(usize::from(reference.index)))
-            .and_then(|mint_name| values?.get(*mint_name)?.as_str())
-            .and_then(|text| address(text).ok())
-            .map(Address);
+        let Ok(inputs) = Interface::parse(&compiled.bytes).and_then(|interface| interface.inputs()) else {
+            return;
+        };
+        let names: Vec<&str> = compiled.schema.inputs.iter().map(|field| field.name.as_str()).collect();
+        let values = self.value.get("inputs");
 
-        match (mint, decimal.as_str()) {
-            (Some(mint), Some(text)) => {
-                found.amounts.push(DecimalAmount { pointer: input_pointer, mint, text: text.to_owned() })
+        for (name, input) in names.iter().zip(inputs) {
+            let Some(decimal) = values.and_then(|values| values.get(*name)).and_then(|value| value.get("decimal"))
+            else {
+                continue;
+            };
+            let input_pointer = format!("{}/inputs/{name}", self.pointer);
+            let reference = ValueRef::try_from(input.amount_mint).ok();
+            let mint = match reference {
+                Some(ValueRef { source: ValueSource::Input, index }) => names
+                    .get(usize::from(index))
+                    .and_then(|mint_name| values?.get(*mint_name)?.as_str())
+                    .and_then(|text| address(text).ok())
+                    .map(|mint| AmountMint::Input(Address(mint))),
+                Some(ValueRef { source: ValueSource::Output, index }) => self
+                    .binds(catalog, index)
+                    .then_some(AmountMint::Bound(BoundOutput { intent: self.index, output: index })),
+                _ => None,
+            };
+
+            match (mint, decimal.as_str()) {
+                (Some(mint), Some(text)) => {
+                    found.amounts.push(DecimalAmount { pointer: input_pointer, mint, text: text.to_owned() })
+                }
+                (None, _) => {
+                    let output = match reference {
+                        Some(ValueRef { source: ValueSource::Output, index }) => {
+                            compiled.schema.outputs.get(usize::from(index))
+                        }
+                        _ => None,
+                    };
+                    let message = match output {
+                        Some(output) => format!(
+                            "`{name}` is an amount of output `{}`, which the implementation does not bind to an account, so it takes base units",
+                            output.name
+                        ),
+                        None => format!("`{name}` is not an amount of a mint that the intent names, so it takes no decimal"),
+                    };
+
+                    found.diagnostics.push(Diagnostic::new(Code::InvalidValue, &input_pointer, message));
+                }
+                (_, None) => found.diagnostics.push(Diagnostic::new(
+                    Code::WrongType,
+                    &input_pointer,
+                    "`decimal` is a string such as \"1.5\"",
+                )),
             }
-            (None, _) => found.diagnostics.push(Diagnostic::new(
-                Code::InvalidValue,
-                &input_pointer,
-                format!("`{name}` is not an amount of a mint that the intent names, so it takes no decimal"),
-            )),
-            (_, None) => found.diagnostics.push(Diagnostic::new(
-                Code::WrongType,
-                &input_pointer,
-                "`decimal` is a string such as \"1.5\"",
-            )),
         }
+    }
+
+    /// The range of the interface or the implementation that the intent names. The compile resolves
+    /// it to the same version, and reports a range that does not parse.
+    fn document(&self, key: &str) -> Option<IdRange> {
+        IdRange::parse(self.value.get(key)?.as_str()?).ok()
+    }
+
+    /// The intent's implementation binds output `output` to an account.
+    fn binds(&self, catalog: &Catalog, output: u8) -> bool {
+        let Some(compiled) = self.document("implementation").and_then(|range| catalog.implementation(&range)) else {
+            return false;
+        };
+
+        Implementation::parse(&compiled.bytes)
+            .and_then(|implementation| implementation.output_bindings())
+            .is_ok_and(|bindings| bindings.iter().any(|binding| binding.output == output))
     }
 }
 
@@ -210,7 +296,7 @@ mod tests {
     fn catalog() -> Catalog {
         let mut catalog = Catalog::default().with_publisher("solana.org", Address([7; 32]));
         catalog
-            .compile_interface(include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json"))
+            .compile_interface(include_str!("../../../definitions/solana.org/interfaces/token/transfer.json"))
             .unwrap();
 
         catalog
@@ -229,33 +315,80 @@ mod tests {
         let request = transfer(serde_json::json!({ "decimal": "1.5" }), Value::from(USDC));
         let usdc = Address(address(USDC).unwrap());
 
-        assert_eq!(decimal_mints(&request, &catalog), [usdc]);
+        assert_eq!(decimal_mints(&request, &catalog, &[]), [usdc]);
 
-        let rewritten = with_base_units(&request, &catalog, &[MintDecimals { mint: usdc, decimals: 6 }]).unwrap();
+        let rewritten = with_base_units(&request, &catalog, &[], &[MintDecimals { mint: usdc, decimals: 6 }]).unwrap();
         assert_eq!(rewritten.pointer("/intents/0/inputs/amount"), Some(&Value::from("1500000")));
 
         let base_units = transfer(Value::from("1500000"), Value::from(USDC));
-        assert_eq!(with_base_units(&base_units, &catalog, &[]).unwrap(), base_units);
+        assert_eq!(with_base_units(&base_units, &catalog, &[], &[]).unwrap(), base_units);
     }
 
     #[test]
     fn refuses_a_decimal_on_an_input_that_is_not_an_amount() {
         let request = transfer(Value::from("1"), serde_json::json!({ "decimal": "1" }));
-        let report = with_base_units(&request, &catalog(), &[]).unwrap_err();
+        let report = with_base_units(&request, &catalog(), &[], &[]).unwrap_err();
 
         assert_eq!(report.diagnostics.len(), 1);
     }
 
-    #[test]
-    fn sol_has_nine_decimals_and_an_spl_mint_states_its_own() {
-        let mut data = vec![0; MINT_LEN];
-        data[MINT_DECIMALS] = 6;
-        let token_program = Address(address(TOKEN_PROGRAMS[0]).unwrap());
-        let other = Address([2; 32]);
+    const WITHDRAW: &str = include_str!("../../../definitions/solana.org/interfaces/vault/withdraw.json");
+    const KAMINO_WITHDRAW: &str =
+        include_str!("../../../definitions/solana.org/implementations/kamino/vault/withdraw.json");
+    const SHARE_MINT: &str = "7D8C5pDFxug58L9zkwK7bCiDg4kD4AygzbcZUmf5usHS";
 
-        assert_eq!(mint_decimals(&NATIVE_MINT, None), Some(9));
-        assert_eq!(mint_decimals(&Address([1; 32]), Some(MintAccount { owner: &token_program, data: &data })), Some(6));
-        assert_eq!(mint_decimals(&Address([1; 32]), Some(MintAccount { owner: &other, data: &data })), None);
-        assert_eq!(mint_decimals(&Address([1; 32]), None), None);
+    fn withdrawals(implementation: &str) -> Catalog {
+        let mut catalog = Catalog::default().with_publisher("solana.org", Address([7; 32]));
+        catalog.compile_interface(WITHDRAW).unwrap();
+        catalog.compile_implementation(implementation).unwrap();
+
+        catalog
+    }
+
+    fn withdraw(shares: Value) -> Value {
+        serde_json::json!({ "intents": [{
+            "interface": "solana.org/vault.withdraw@^1",
+            "implementation": "solana.org/kamino.vault.withdraw@^1",
+            "inputs": { "owner": USDC, "vault": USDC, "asset": USDC, "shares": shares, "minAmount": { "decimal": "1" } }
+        }] })
+    }
+
+    /// `shares` takes the decimals of the share mint, which Kamino's builder recipe binds to an account.
+    #[test]
+    fn a_decimal_of_a_bound_output_takes_the_decimals_of_its_account() {
+        let catalog = withdrawals(KAMINO_WITHDRAW);
+        let request = withdraw(serde_json::json!({ "decimal": "0.9" }));
+        let bound = BoundOutput { intent: 0, output: 0 };
+
+        assert_eq!(bound_outputs(&request, &catalog), [bound]);
+        assert_eq!(with_zero_amounts(&request, &catalog).pointer("/intents/0/inputs/shares"), Some(&Value::from("0")));
+
+        let usdc = Address(address(USDC).unwrap());
+        let share_mint = Address(address(SHARE_MINT).unwrap());
+        let bound = [BoundMint { bound, mint: share_mint }];
+        assert_eq!(decimal_mints(&request, &catalog, &bound), [share_mint, usdc]);
+
+        let decimals = [MintDecimals { mint: share_mint, decimals: 6 }, MintDecimals { mint: usdc, decimals: 6 }];
+        let rewritten = with_base_units(&request, &catalog, &bound, &decimals).unwrap();
+        assert_eq!(rewritten.pointer("/intents/0/inputs/shares"), Some(&Value::from("900000")));
+        assert_eq!(rewritten.pointer("/intents/0/inputs/minAmount"), Some(&Value::from("1000000")));
+    }
+
+    #[test]
+    fn a_decimal_of_an_unbound_output_is_refused_and_base_units_still_pass() {
+        let unbound = KAMINO_WITHDRAW.replace(",\n    \"outputs\": { \"shareMint\": \"shareMint\" }", "");
+        assert_ne!(unbound, KAMINO_WITHDRAW);
+        let catalog = withdrawals(&unbound);
+
+        let report =
+            with_base_units(&withdraw(serde_json::json!({ "decimal": "0.9" })), &catalog, &[], &[]).unwrap_err();
+        assert_eq!(report.diagnostics.len(), 2);
+        assert!(report.diagnostics[0].message.contains("does not bind to an account"));
+        assert!(bound_outputs(&withdraw(serde_json::json!({ "decimal": "0.9" })), &catalog).is_empty());
+
+        let usdc = Address(address(USDC).unwrap());
+        let decimals = [MintDecimals { mint: usdc, decimals: 6 }];
+        let rewritten = with_base_units(&withdraw(Value::from("900000")), &catalog, &[], &decimals).unwrap();
+        assert_eq!(rewritten.pointer("/intents/0/inputs/shares"), Some(&Value::from("900000")));
     }
 }

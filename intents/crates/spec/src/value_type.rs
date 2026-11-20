@@ -1,5 +1,5 @@
 use crate::code::wire_code;
-use crate::SpecError;
+use crate::{Encoding, SpecError};
 
 wire_code! {
     pub enum BaseType {
@@ -32,6 +32,59 @@ wire_code! {
 
 const ARRAY_FLAG: u8 = 0x80;
 
+impl BaseType {
+    pub fn is_unsigned(self) -> bool {
+        matches!(self, Self::U8 | Self::U16 | Self::U32 | Self::U64 | Self::U128)
+    }
+
+    pub fn is_signed(self) -> bool {
+        matches!(self, Self::I8 | Self::I16 | Self::I32 | Self::I64 | Self::I128)
+    }
+
+    /// The bytes of one value of an integer type, or `None` for another type.
+    pub fn integer_len(self) -> Option<usize> {
+        match self {
+            Self::U8 | Self::I8 => Some(1),
+            Self::U16 | Self::I16 => Some(2),
+            Self::U32 | Self::I32 => Some(4),
+            Self::U64 | Self::I64 => Some(8),
+            Self::U128 | Self::I128 => Some(16),
+            Self::Bool
+            | Self::Address
+            | Self::Mint
+            | Self::String
+            | Self::Bytes
+            | Self::Intent
+            | Self::StatedIntent => None,
+        }
+    }
+
+    /// The little-endian encoding of an integer type at its own width, or `None` for another type.
+    pub fn integer_encoding(self) -> Option<Encoding> {
+        INTEGER_ENCODINGS.into_iter().find(|(base, _)| *base == self).map(|(_, encoding)| encoding)
+    }
+}
+
+impl Encoding {
+    /// The integer type that this encoding writes at its own width, or `None` for another encoding.
+    pub fn integer_type(self) -> Option<BaseType> {
+        INTEGER_ENCODINGS.into_iter().find(|(_, encoding)| *encoding == self).map(|(base, _)| base)
+    }
+}
+
+const INTEGER_ENCODINGS: [(BaseType, Encoding); 10] = [
+    (BaseType::U8, Encoding::U8),
+    (BaseType::U16, Encoding::U16Le),
+    (BaseType::U32, Encoding::U32Le),
+    (BaseType::U64, Encoding::U64Le),
+    (BaseType::U128, Encoding::U128Le),
+    (BaseType::I8, Encoding::I8),
+    (BaseType::I16, Encoding::I16Le),
+    (BaseType::I32, Encoding::I32Le),
+    (BaseType::I64, Encoding::I64Le),
+    (BaseType::I128, Encoding::I128Le),
+];
+
 impl ValueType {
     /// The bytes of one value of a scalar type that always has the same size: an integer, a bool,
     /// an address, or a mint. `None` for any other type.
@@ -41,13 +94,19 @@ impl ValueType {
         }
 
         match self.base {
-            BaseType::U8 | BaseType::I8 | BaseType::Bool => Some(1),
-            BaseType::U16 | BaseType::I16 => Some(2),
-            BaseType::U32 | BaseType::I32 => Some(4),
-            BaseType::U64 | BaseType::I64 => Some(8),
-            BaseType::U128 | BaseType::I128 => Some(16),
+            BaseType::Bool => Some(1),
             BaseType::Address | BaseType::Mint => Some(32),
             BaseType::String | BaseType::Bytes | BaseType::Intent | BaseType::StatedIntent => None,
+            integer @ BaseType::U8
+            | integer @ BaseType::U16
+            | integer @ BaseType::U32
+            | integer @ BaseType::U64
+            | integer @ BaseType::U128
+            | integer @ BaseType::I8
+            | integer @ BaseType::I16
+            | integer @ BaseType::I32
+            | integer @ BaseType::I64
+            | integer @ BaseType::I128 => integer.integer_len(),
         }
     }
 }

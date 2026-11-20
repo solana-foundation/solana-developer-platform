@@ -3,12 +3,19 @@ use std::collections::HashMap;
 use sdp_intents_engine::{AccountData, Chain};
 use sdp_intents_spec::Address;
 
-/// An account as a fetch or a simulation returns it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// An account as a fetch or a simulation returns it. The default is an account that does not exist:
+/// the System program owns it, and it holds no lamports and no data.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Account {
     pub owner: Address,
     pub lamports: u64,
     pub data: Vec<u8>,
+}
+
+impl From<AccountData<'_>> for Account {
+    fn from(account: AccountData<'_>) -> Self {
+        Self { owner: *account.owner, lamports: account.lamports, data: account.data.to_vec() }
+    }
 }
 
 /// The accounts that a caller fetched for the planner. A caller with its own cache can implement
@@ -20,12 +27,9 @@ pub struct AccountMap {
 
 impl AccountMap {
     /// Stores the answer of one `getMultipleAccounts`, in the order of `addresses`. An account that
-    /// does not exist is owned by the System program and has no data, as on the chain.
+    /// does not exist is the default account, as on the chain.
     pub fn insert_fetched(&mut self, addresses: &[Address], accounts: Vec<Option<Account>>) {
-        let missing = || Account { owner: Address::default(), lamports: 0, data: Vec::new() };
-
-        self.accounts
-            .extend(addresses.iter().copied().zip(accounts.into_iter().map(|account| account.unwrap_or_else(missing))));
+        self.accounts.extend(addresses.iter().copied().zip(accounts.into_iter().map(Option::unwrap_or_default)));
     }
 
     pub fn get(&self, address: &Address) -> Option<&Account> {

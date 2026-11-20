@@ -1,7 +1,0 @@
-{
-  "head": "1.0.0",
-  "approveNewVersions": false,
-  "approvals": {
-    "solana.org/bpf-upgrade-and-idl": ["1.0.0"]
-  }
-}

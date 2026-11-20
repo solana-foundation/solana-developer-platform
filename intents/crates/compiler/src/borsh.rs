@@ -5,7 +5,7 @@
 
 use sdp_intents_spec::{BaseType, ValueType};
 
-use crate::encoding::{address, integer_encoding_of, literal_bytes, EncodingName};
+use crate::encoding::{address, literal_bytes, EncodingName};
 use crate::envelope::reported;
 use crate::reader::{Node, Sink};
 use crate::value_type::name;
@@ -33,9 +33,20 @@ fn encode_base(node: &Node<'_>, base: BaseType, sink: &mut Sink) -> Option<Vec<u
             .str(sink)
             .and_then(|text| reported(literal_bytes(EncodingName::Hex, text), node, sink))
             .and_then(|bytes| prefixed(&bytes, node, sink)),
-        integer => {
+        integer @ BaseType::U8
+        | integer @ BaseType::U16
+        | integer @ BaseType::U32
+        | integer @ BaseType::U64
+        | integer @ BaseType::U128
+        | integer @ BaseType::I8
+        | integer @ BaseType::I16
+        | integer @ BaseType::I32
+        | integer @ BaseType::I64
+        | integer @ BaseType::I128
+        | integer @ BaseType::Intent
+        | integer @ BaseType::StatedIntent => {
             let text = integer_text(node, integer, sink)?;
-            let encoding = integer_encoding_of(integer)?;
+            let encoding = integer.integer_encoding()?;
 
             reported(literal_bytes(EncodingName::Wire(encoding), &text), node, sink)
         }

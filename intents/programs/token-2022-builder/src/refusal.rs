@@ -1,6 +1,4 @@
-use anchor_lang::prelude::Result;
-use pinocchio::error::ProgramError;
-use sdp_intents_builder::{Build, BuildError};
+pub use sdp_intents_builder::refusal::finish;
 
 use crate::token_data::InvalidTokenData;
 
@@ -22,10 +20,11 @@ pub enum Refusal {
     MemoRequired,
     ConfidentialOnly,
     HookUnresolvable,
+    HookNeedsSigner,
 }
 
-impl Refusal {
-    pub fn code(self) -> &'static str {
+impl sdp_intents_builder::refusal::Refusal for Refusal {
+    fn code(self) -> &'static str {
         match self {
             Self::NotToken2022Mint => "notToken2022Mint",
             Self::InvalidTokenData => "invalidTokenData",
@@ -41,10 +40,11 @@ impl Refusal {
             Self::MemoRequired => "memoRequired",
             Self::ConfidentialOnly => "confidentialOnly",
             Self::HookUnresolvable => "hookUnresolvable",
+            Self::HookNeedsSigner => "hookNeedsSigner",
         }
     }
 
-    pub fn message(self) -> &'static str {
+    fn message(self) -> &'static str {
         match self {
             Self::NotToken2022Mint => "the mint is not a Token-2022 mint",
             Self::InvalidTokenData => "a Token-2022 account has data that the builder cannot read",
@@ -60,31 +60,12 @@ impl Refusal {
             Self::MemoRequired => "the recipient's token account requires a memo",
             Self::ConfidentialOnly => "the recipient's token account accepts only confidential transfers",
             Self::HookUnresolvable => "the builder cannot resolve the accounts of the mint's transfer hook",
+            Self::HookNeedsSigner => "the mint's transfer hook asks for a signer, and Token-2022 passes it none",
         }
     }
 }
 
-/// Why a build stops before it returns instructions.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Stop {
-    Refused(Refusal),
-    Failed(ProgramError),
-}
-
-/// Ends `build` with what it built, or with the refusal that stopped it.
-pub fn finish(built: core::result::Result<(), Stop>, build: Build<'_>) -> Result<()> {
-    match built {
-        Ok(()) => Ok(build.finish()?),
-        Err(Stop::Refused(refusal)) => Ok(build.refuse(refusal.code(), refusal.message())?),
-        Err(Stop::Failed(error)) => Err(error),
-    }
-}
-
-impl From<Refusal> for Stop {
-    fn from(refusal: Refusal) -> Self {
-        Self::Refused(refusal)
-    }
-}
+pub type Stop = sdp_intents_builder::refusal::Stop<Refusal>;
 
 impl From<InvalidTokenData> for Refusal {
     fn from(_: InvalidTokenData) -> Self {
@@ -95,17 +76,5 @@ impl From<InvalidTokenData> for Refusal {
 impl From<InvalidTokenData> for Stop {
     fn from(_: InvalidTokenData) -> Self {
         Self::Refused(Refusal::InvalidTokenData)
-    }
-}
-
-impl From<ProgramError> for Stop {
-    fn from(error: ProgramError) -> Self {
-        Self::Failed(error)
-    }
-}
-
-impl From<BuildError> for Stop {
-    fn from(error: BuildError) -> Self {
-        Self::Failed(error.into())
     }
 }

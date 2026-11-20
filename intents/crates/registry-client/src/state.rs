@@ -8,9 +8,7 @@ use sdp_intents_spec::Address;
 
 use crate::RegistryError;
 
-/// A version account holds the 8-byte discriminator, the version, and the publish slot, then the
-/// document.
-pub const VERSION_DOCUMENT_OFFSET: usize = 8 + 6 + 8;
+pub const VERSION_DOCUMENT_OFFSET: usize = sdp_intents_spec::VERSION_HEADER_LEN;
 const DISCRIMINATOR_LEN: usize = 8;
 
 /// The Anchor discriminator of each account: the first 8 bytes of `sha256("account:<name>")`.
@@ -235,10 +233,7 @@ fn fixed<'a, T: Pod>(data: &'a [u8], discriminator: &[u8; 8]) -> Result<&'a T, R
         return Err(RegistryError::WrongAccount);
     }
 
-    let end = DISCRIMINATOR_LEN.checked_add(size_of::<T>()).ok_or(RegistryError::WrongAccount)?;
-    let bytes = data.get(DISCRIMINATOR_LEN..end).ok_or(RegistryError::WrongAccount)?;
-
-    bytemuck::try_from_bytes(bytes).map_err(|_| RegistryError::WrongAccount)
+    sdp_intents_spec::account_fixed(data).ok_or(RegistryError::WrongAccount)
 }
 
 #[cfg(test)]

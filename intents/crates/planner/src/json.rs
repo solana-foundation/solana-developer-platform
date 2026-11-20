@@ -1,11 +1,11 @@
 //! The JSON shapes of planner values that more than one caller reads or writes: a shielded
-//! statement, and a provider's signatures.
+//! statement, a verified transaction, and a provider's signatures.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use sdp_intents_spec::{Address, ShieldedProtocol};
 
-use crate::{ProviderSignature, ShieldedLeg, ShieldedSpend};
+use crate::{ProviderSignature, ShieldedLeg, ShieldedSpend, VerifiedIntent, VerifiedTransaction};
 
 /// A shielded statement (`DESIGN.md`, 4.17): the protocol, the circuit pin, the spender, the notes
 /// that the spend creates, and its public deposits and withdrawals.
@@ -30,14 +30,13 @@ pub fn spend_json(spend: &ShieldedSpend) -> Value {
             .map(|leg| json!({ "account": base58(&leg.account), "asset": base58(&leg.asset), "amount": leg.amount.to_string() }))
             .collect()
     };
-    let version = spend.circuit.id.version;
 
     json!({
         "protocol": protocol,
         "circuit": {
             "publisher": base58(&spend.circuit.id.publisher),
             "name": spend.circuit.name,
-            "version": format!("{}.{}.{}", version.major.get(), version.minor.get(), version.patch.get()),
+            "version": spend.circuit.id.version.to_string(),
             "provingKeys": hex(&spend.circuit.proving_keys),
         },
         "spender": base58(&spend.spender),
@@ -45,6 +44,26 @@ pub fn spend_json(spend: &ShieldedSpend) -> Value {
         "deposits": legs(&spend.deposits),
         "withdrawals": legs(&spend.withdrawals),
     })
+}
+
+/// What a transaction proves to its signer: its message, the positions of each intent's
+/// instructions, and the instructions that no intent covers.
+pub fn verified_json(verified: &VerifiedTransaction) -> Map<String, Value> {
+    let intent = |intent: &VerifiedIntent| {
+        json!({
+            "verify": intent.verify,
+            "built": { "start": intent.built.start, "end": intent.built.end },
+            "segment": { "start": intent.segment.start, "end": intent.segment.end },
+            "spend": intent.spend.as_ref().map(spend_json),
+        })
+    };
+    let fields = [
+        ("message", json!(verified.message)),
+        ("intents", verified.intents.iter().map(intent).collect()),
+        ("unverified", json!(verified.unverified)),
+    ];
+
+    fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect()
 }
 
 /// The `presigned` list of a plan of a provider's transaction: each entry's base58 address and
@@ -71,8 +90,11 @@ pub fn presigned_from_json(listed: Option<&Value>) -> Result<Vec<ProviderSignatu
         .collect()
 }
 
-pub fn base58(address: &Address) -> String {
-    bs58::encode(address.0).into_string()
+pub use sdp_intents_render::base58;
+
+/// The address that `text` names in base58, or `None` when it names no 32 bytes.
+pub fn from_base58(text: &str) -> Option<Address> {
+    bs58::decode(text).into_vec().ok()?.try_into().ok().map(Address)
 }
 
 pub fn hex(bytes: &[u8]) -> String {

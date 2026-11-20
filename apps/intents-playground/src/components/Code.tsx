@@ -1,5 +1,7 @@
 import { useState } from "react";
 
+import { fromBase64 } from "@/encoding";
+
 /// A snippet as it shows, and as it copies when the shown text leaves out a long value.
 export interface Snippet {
   shown: string;
@@ -57,7 +59,7 @@ export function Snippets({ snippets }: { snippets: Record<string, string | Snipp
 
 /// The bytes as rows of 16, each with its offset.
 export function hexDump(base64: string): string {
-  const bytes = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
+  const bytes = fromBase64(base64);
   const rows = Array.from({ length: Math.ceil(bytes.length / 16) }, (_, row) => {
     const slice = Array.from(bytes.slice(row * 16, row * 16 + 16));
     const hex = slice.map((byte) => byte.toString(16).padStart(2, "0")).join(" ");

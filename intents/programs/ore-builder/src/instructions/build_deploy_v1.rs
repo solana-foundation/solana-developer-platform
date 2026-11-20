@@ -8,6 +8,7 @@ use pinocchio::address::Address;
 use pinocchio::sysvars::clock::Clock;
 use pinocchio::sysvars::rent::Rent;
 use pinocchio::sysvars::Sysvar;
+use sdp_intents_builder::account::{self, is_uninitialized, read, Slot};
 use sdp_intents_builder::programs::SYSTEM;
 use sdp_intents_builder::{Build, Meta};
 
@@ -15,7 +16,7 @@ use crate::refusals::{
     Refusal, ALREADY_DEPLOYED, AUTOMATION_ACTIVE, INSUFFICIENT_BALANCE, INVALID_SQUARES, MAX_SPEND_EXCEEDED,
     NOT_A_MINER, NOT_THE_BOARD, ROUND_CLOSED, ZERO_AMOUNT,
 };
-use crate::state::{read, BoardV1, MinerHeadV1, MINER_LEN, SQUARES};
+use crate::state::{BoardV1, MinerHeadV1, MINER_LEN, SQUARES};
 use crate::{CONFIG, ENTROPY_PROGRAM, ENTROPY_VAR, ORE_PROGRAM, TREASURY};
 
 const CHECKPOINT: u8 = 2;
@@ -90,13 +91,14 @@ fn plan(
         return Err(ROUND_CLOSED);
     }
 
-    if accounts.automation.lamports() > 0 {
+    if !is_uninitialized(&accounts.automation) {
         return Err(AUTOMATION_ACTIVE);
     }
 
-    let miner = match accounts.miner.lamports() {
-        0 => None,
-        _ => Some(read::<MinerHeadV1>(&accounts.miner).ok_or(NOT_A_MINER)?),
+    let miner = match account::slot::<MinerHeadV1>(&accounts.miner) {
+        Slot::Uninitialized => None,
+        Slot::Initialized(miner) => Some(miner),
+        Slot::Foreign => return Err(NOT_A_MINER),
     };
 
     let current = board.round_id();
@@ -119,7 +121,10 @@ fn plan(
         .filter(|spend| *spend <= deploy.max_spend)
         .ok_or(MAX_SPEND_EXCEEDED)?;
 
-    if accounts.owner.lamports() < spend {
+    #[allow(clippy::disallowed_methods, reason = "the owner's balance pays the deploy")]
+    let balance = accounts.owner.lamports();
+
+    if balance < spend {
         return Err(INSUFFICIENT_BALANCE);
     }
 

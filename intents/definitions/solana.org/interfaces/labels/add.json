@@ -1,0 +1,21 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/labels.add",
+  "version": "1.0.0",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": { "solana.org/sdp.labels.add": ["1.0.0"] }
+  },
+  "inputs": [
+    { "name": "owner", "type": "address", "signer": true },
+    { "name": "addresses", "type": { "array": "address" } },
+    { "name": "labels", "type": { "array": "string" } },
+    { "name": "kinds", "type": { "array": "string" } }
+  ],
+  "outputs": [],
+  "display": "Label {inputs.addresses} as {inputs.labels}",
+  "postConditions": [
+    { "noOtherOutflows": { "from": "{inputs.owner}" }, "message": "nothing leaves {inputs.owner}" }
+  ]
+}

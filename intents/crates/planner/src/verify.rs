@@ -2,33 +2,20 @@
 //! of `DESIGN.md`, section 4.5. Each check compares an account before the transaction with the
 //! same account after it.
 
-use sdp_intents_engine::{AccountData, Chain, Recipe};
+use sdp_intents_engine::{NoAccounts, Recipe};
 use sdp_intents_spec::wire::{PostConditionV1, RangeV1};
-use sdp_intents_spec::{Address, CheckKind, SpecError, ValueRef, ValueSource};
+use sdp_intents_spec::{Address, CheckKind, RecipeKind, SpecError, ValueRef};
 
-use crate::programs::{ASSOCIATED_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM};
+use crate::remote::signer_inputs;
 use crate::{Account, Instruction, PlanError};
+use sdp_intents_engine::payers::is_funder_slot;
+use sdp_intents_engine::token::{is_token_account, AMOUNT, CLOSE_AUTHORITY, DELEGATE, DELEGATED_AMOUNT, MINT, OWNER};
 use sdp_intents_render::{Table, Values};
 
-const TOKEN_ACCOUNT_LEN: usize = 165;
 /// The rent-exempt minimum is 6,960 lamports for each byte of data and for the 128 bytes that the
 /// runtime adds: 3,480 lamports a byte-year, for two years.
 const RENT_LAMPORTS_PER_BYTE: u64 = 6_960;
 const ACCOUNT_STORAGE_OVERHEAD: u64 = 128;
-
-/// An ATA `Create` or `CreateIdempotent`. The ATA program uses the funder only to pay for the
-/// account that it creates, so an idempotent create of an account that exists takes nothing.
-fn funds_only(instruction: &Instruction) -> bool {
-    instruction.program == ASSOCIATED_TOKEN_PROGRAM && matches!(instruction.data.as_slice(), [] | [0] | [1])
-}
-
-/// The rent of the accounts that the snapshots show as new, and of the growth of accounts whose data
-/// grew, such as a multisig that adds a member. Each is the rise in the rent-exempt minimum, or the
-/// lamports that the account gained when they are fewer. Lamports above that minimum are a transfer,
-/// not rent.
-fn funded_rent(snapshots: &[Snapshot]) -> u64 {
-    snapshots.iter().map(Snapshot::funded_rent).fold(0u64, u64::saturating_add)
-}
 
 fn rent_exempt_minimum(len: usize) -> u64 {
     let len = u64::try_from(len).unwrap_or(u64::MAX);
@@ -61,8 +48,7 @@ impl Snapshot {
     }
 }
 
-/// The fields of a token account that the checks read, at the offsets of SPL Token. Token-2022
-/// keeps the same offsets and puts its extensions after them.
+/// The fields of a token account that the checks read.
 struct TokenAccount {
     mint: Address,
     authority: Address,
@@ -73,43 +59,37 @@ struct TokenAccount {
 }
 
 fn token_account(account: &Account) -> Option<TokenAccount> {
-    if !(account.owner == TOKEN_PROGRAM || account.owner == TOKEN_2022_PROGRAM)
-        || account.data.len() < TOKEN_ACCOUNT_LEN
-    {
+    if !is_token_account(&account.owner, &account.data) {
         return None;
     }
 
     let address = |offset: usize| account.data.get(offset..)?.first_chunk::<32>().map(|bytes| Address(*bytes));
-    let optional = |tag: usize| match account.data.get(tag..)?.first_chunk::<4>()? {
+    let optional = |field: core::ops::Range<usize>| match account.data.get(field.start..)?.first_chunk::<4>()? {
         [0, 0, 0, 0] => Some(None),
-        _ => address(tag.checked_add(4)?).map(Some),
+        _ => address(field.start.checked_add(4)?).map(Some),
     };
+    let integer = |field: core::ops::Range<usize>| account.data.get(field)?.try_into().ok().map(u64::from_le_bytes);
 
     Some(TokenAccount {
-        mint: address(0)?,
-        authority: address(32)?,
-        amount: u64::from_le_bytes(*account.data.get(64..)?.first_chunk::<8>()?),
-        delegate: optional(72)?,
-        delegated_amount: u64::from_le_bytes(*account.data.get(121..)?.first_chunk::<8>()?),
-        close_authority: optional(129)?,
+        mint: address(MINT.start)?,
+        authority: address(OWNER.start)?,
+        amount: integer(AMOUNT)?,
+        delegate: optional(DELEGATE)?,
+        delegated_amount: integer(DELEGATED_AMOUNT)?,
+        close_authority: optional(CLOSE_AUTHORITY)?,
     })
 }
 
+/// Verification reads accounts from the snapshots, never through the chain. The values that it
+/// reads are addresses and amounts, which need no account data.
 pub(crate) struct Verification<'v, 'a> {
     values: Values<'v, 'a, NoAccounts>,
     snapshots: &'v [Snapshot],
     instructions: &'v [Instruction],
     fee: u64,
-}
-
-/// Verification reads accounts from the snapshots, never through the chain. The values that it
-/// reads are addresses and amounts, which need no account data.
-struct NoAccounts;
-
-impl Chain for NoAccounts {
-    fn account(&self, _: &Address) -> Option<AccountData<'_>> {
-        None
-    }
+    /// The interface requires these signers and the postconditions guard them, so a payer that is
+    /// one may sit anywhere and fund an account in any instruction.
+    signer_inputs: Vec<Address>,
 }
 
 /// One postcondition, with the document whose addresses and text it names.
@@ -125,13 +105,10 @@ impl<'v, 'a> Verification<'v, 'a> {
         snapshots: &'v [Snapshot],
         instructions: &'v [Instruction],
         fee: u64,
-    ) -> Self {
-        Self {
-            values: Values { recipe, chain: &NoAccounts, outputs, intents: &[], stated_intent: None, names: &[] },
-            snapshots,
-            instructions,
-            fee,
-        }
+    ) -> Result<Self, PlanError> {
+        let values = Values { outputs, ..Values::new(recipe, &NoAccounts) };
+
+        Ok(Self { values, snapshots, instructions, fee, signer_inputs: signer_inputs(recipe)? })
     }
 
     /// `guarantees` holds the message of each postcondition, in the order of `conditions`, for the
@@ -151,9 +128,9 @@ impl<'v, 'a> Verification<'v, 'a> {
         })
     }
 
-    /// The fee payer loses at most the fee, the rent of the accounts that the transaction creates,
-    /// and the SOL that an outflow postcondition lets it send, and an instruction names a payer only
-    /// where it creates an account. A payer that is also a signer input can be named anywhere,
+    /// The fee payer loses at most the fee, the rent of the accounts that it funds, and the SOL that
+    /// an outflow postcondition lets it send, and an instruction names a payer only in a funder slot
+    /// (`sdp_intents_engine::payers`). A payer that is also a signer input can be named anywhere,
     /// because the interface requires that signer, and the postconditions guard it.
     fn check_payers(&self) -> Result<(), PlanError> {
         let payers = self.values.recipe.payers();
@@ -178,38 +155,36 @@ impl<'v, 'a> Verification<'v, 'a> {
             )));
         }
 
-        let signers = self.signer_inputs()?;
         let guarded_payers: Vec<Address> =
-            [fee_payer, rent_payer].into_iter().filter(|payer| !signers.contains(payer)).collect();
-        let names_payer =
-            |instruction: &Instruction| instruction.accounts.iter().any(|meta| guarded_payers.contains(&meta.address));
-        let creates = |instruction: &Instruction| {
-            funds_only(instruction) || instruction.accounts.iter().any(|meta| self.funded(&meta.address))
+            [fee_payer, rent_payer].into_iter().filter(|payer| !self.signer_inputs.contains(payer)).collect();
+        let outside_a_funder_slot = |instruction: &Instruction| {
+            instruction.accounts.iter().enumerate().any(|(index, meta)| {
+                guarded_payers.contains(&meta.address)
+                    && !is_funder_slot(&instruction.program, &instruction.data, index)
+            })
         };
 
-        if self.instructions.iter().any(|instruction| names_payer(instruction) && !creates(instruction)) {
-            return Err(PlanError::CheckFailed("an instruction names a payer and creates no account".into()));
+        // The planner chooses a remote or a shielded span's instructions, so `verify_intent` holds
+        // its payers to funder slots too. An approved implementation or the builder library writes
+        // the instructions of any other recipe.
+        let planned_span = match self.values.recipe.implementation().recipe()? {
+            RecipeKind::Remote | RecipeKind::Shielded => true,
+            RecipeKind::Static
+            | RecipeKind::Program
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::Flow
+            | RecipeKind::Read
+            | RecipeKind::RemoteOutputs => false,
+        };
+
+        if planned_span && self.instructions.iter().any(outside_a_funder_slot) {
+            return Err(PlanError::CheckFailed("an instruction names a payer outside a funder slot".into()));
         }
 
         Ok(())
     }
 
     /// The address of each signer input of the interface.
-    fn signer_inputs(&self) -> Result<Vec<Address>, PlanError> {
-        let inputs = self.values.recipe.interface().inputs()?;
-
-        inputs
-            .iter()
-            .zip(0u8..)
-            .filter(|(input, _)| input.signer())
-            .map(|(_, index)| {
-                self.values
-                    .address(ValueRef { source: ValueSource::Input, index }, Table::Interface)
-                    .map_err(PlanError::from)
-            })
-            .collect()
-    }
-
     /// Rule 3 holds for every signer input, whether or not a postcondition states it: no delegate,
     /// close authority, or owner of its token accounts changes.
     fn check_signer_authorities(&self) -> Result<(), PlanError> {
@@ -417,8 +392,31 @@ impl<'v, 'a> Verification<'v, 'a> {
         fee.saturating_add(rent)
     }
 
+    /// The rent of the accounts that a payer funds: the new accounts, and the growth of accounts
+    /// whose data grew, such as a multisig that adds a member, of each instruction that names a payer
+    /// in a funder slot. Each is the rise in the rent-exempt minimum, or the lamports that the account
+    /// gained when they are fewer. Lamports above that minimum are a transfer, not rent. A payer in no
+    /// funder slot funds nothing, unless it is a signer input, so another account's rent credits no
+    /// payer (F33).
     fn funded_rent(&self) -> u64 {
-        funded_rent(self.snapshots)
+        let payers = self.values.recipe.payers();
+        let funded_by_payer = |address: &Address| {
+            self.instructions.iter().any(|instruction| {
+                let funds = instruction.accounts.iter().enumerate().any(|(index, meta)| {
+                    (meta.address == *payers.fee || meta.address == *payers.rent)
+                        && (self.signer_inputs.contains(&meta.address)
+                            || is_funder_slot(&instruction.program, &instruction.data, index))
+                });
+
+                funds && instruction.accounts.iter().any(|meta| meta.address == *address)
+            })
+        };
+
+        self.snapshots
+            .iter()
+            .filter(|snapshot| funded_by_payer(&snapshot.address))
+            .map(Snapshot::funded_rent)
+            .fold(0u64, u64::saturating_add)
     }
 
     /// What the rent payer can spend on rent onchain: the new accounts' rent, but no more than the
@@ -430,11 +428,6 @@ impl<'v, 'a> Verification<'v, 'a> {
         let rent_payer_spend = self.lamport_loss(rent_payer).saturating_sub(fee);
 
         self.funded_rent().min(rent_payer_spend)
-    }
-
-    /// The account is new, or its data grew, so a payer funded its rent.
-    fn funded(&self, address: &Address) -> bool {
-        self.snapshot(address).is_some_and(|snapshot| snapshot.funded_rent() > 0)
     }
 
     fn lamport_loss(&self, address: &Address) -> u64 {

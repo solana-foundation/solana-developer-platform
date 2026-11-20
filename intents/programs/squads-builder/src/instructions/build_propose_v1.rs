@@ -3,6 +3,7 @@
 use alloc::vec::Vec;
 
 use anchor_lang::prelude::*;
+use sdp_intents_builder::payer::{payer_for, SquadsV4};
 use sdp_intents_builder::programs::SYSTEM;
 use sdp_intents_builder::{Build, Meta};
 
@@ -71,7 +72,7 @@ impl Proposed<'_> {
         }
 
         let vault_seeds: [&[u8]; 4] = [b"multisig", multisig.address().as_ref(), b"vault", &[0]];
-        let vault = build.program_address(&vault_seeds, &SQUADS).map_err(|error| Stop::Failed(error.into()))?;
+        let vault = build.program_address(&vault_seeds, &SQUADS)?;
 
         if vault != *accounts.vault.address() {
             return Err(Refusal::NotTheVault.into());
@@ -95,7 +96,7 @@ impl Proposed<'_> {
         let accounts = self.accounts;
         let earlier = self.remaining.split_last().map_or(&[][..], |(_, earlier)| earlier);
         let earlier_addresses: Vec<Address> = earlier.iter().map(|view| *view.address()).collect();
-        build.require_accounts(&earlier_addresses).map_err(|error| Stop::Failed(error.into()))?;
+        build.require_accounts(&earlier_addresses)?;
 
         let named = [
             &accounts.multisig,
@@ -117,7 +118,7 @@ impl Proposed<'_> {
             Resolved::MoreAccounts(addresses) => {
                 let addresses: Vec<Address> =
                     addresses.iter().map(|address| Address::new_from_array(address.0)).collect();
-                build.require_accounts(&addresses).map_err(|error| Stop::Failed(error.into()))?;
+                build.require_accounts(&addresses)?;
 
                 Ok(None)
             }
@@ -129,22 +130,23 @@ impl Proposed<'_> {
         let message_len = u32::try_from(message.len()).map_err(|_| Refusal::TooLarge)?;
         let create_data = [&VAULT_TRANSACTION_CREATE[..], &[0, 0], &message_len.to_le_bytes(), message, &[0]].concat();
         let proposal_data = [&PROPOSAL_CREATE[..], &self.args.transaction_index.to_le_bytes(), &[0]].concat();
+        let rent_payer = Meta::writable_signer(&payer_for::<SquadsV4>());
         let create = [
             Meta::writable(accounts.multisig.address()),
             Meta::writable(accounts.transaction.address()),
             Meta::signer(accounts.member.address()),
-            Meta::rent_payer(),
+            rent_payer,
             Meta::readonly(&SYSTEM),
         ];
         let proposal = [
             Meta::readonly(accounts.multisig.address()),
             Meta::writable(accounts.proposal.address()),
             Meta::signer(accounts.member.address()),
-            Meta::rent_payer(),
+            rent_payer,
             Meta::readonly(&SYSTEM),
         ];
 
-        build.instruction(&SQUADS, &create, &create_data).map_err(|error| Stop::Failed(error.into()))?;
-        build.instruction(&SQUADS, &proposal, &proposal_data).map_err(|error| Stop::Failed(error.into()))
+        build.instruction(&SQUADS, &create, &create_data)?;
+        Ok(build.instruction(&SQUADS, &proposal, &proposal_data)?)
     }
 }

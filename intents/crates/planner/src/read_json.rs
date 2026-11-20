@@ -6,7 +6,7 @@ use serde_json::{Map, Value};
 use sdp_intents_render::{Reader, Value as Read};
 use sdp_intents_spec::{BaseType, Interface, ValueType};
 
-use crate::json::{base58, hex};
+use crate::json::{base58, from_base58, hex};
 use crate::read::ReadAmount;
 use crate::PlanError;
 
@@ -95,15 +95,20 @@ fn encode(value: &Value, value_type: ValueType) -> Option<Vec<u8>> {
 fn encode_base(value: &Value, base: BaseType) -> Option<Vec<u8>> {
     match base {
         BaseType::Bool => Some(vec![u8::from(value.as_bool()?)]),
-        BaseType::Address | BaseType::Mint => {
-            let bytes = bs58::decode(value.as_str()?).into_vec().ok()?;
-
-            (bytes.len() == 32).then_some(bytes)
-        }
+        BaseType::Address | BaseType::Mint => from_base58(value.as_str()?).map(|address| address.0.to_vec()),
         BaseType::String => prefixed(value.as_str()?.as_bytes()),
         BaseType::Bytes => prefixed(&decode_hex(value.as_str()?)?),
         BaseType::Intent | BaseType::StatedIntent => None,
-        integer => encode_integer(value.as_str()?, integer),
+        integer @ (BaseType::U8
+        | BaseType::U16
+        | BaseType::U32
+        | BaseType::U64
+        | BaseType::U128
+        | BaseType::I8
+        | BaseType::I16
+        | BaseType::I32
+        | BaseType::I64
+        | BaseType::I128) => encode_integer(value.as_str()?, integer),
     }
 }
 
@@ -120,7 +125,13 @@ fn encode_integer(text: &str, base: BaseType) -> Option<Vec<u8>> {
         BaseType::I32 => text.parse::<i32>().ok()?.to_le_bytes().to_vec(),
         BaseType::I64 => text.parse::<i64>().ok()?.to_le_bytes().to_vec(),
         BaseType::I128 => text.parse::<i128>().ok()?.to_le_bytes().to_vec(),
-        _ => return None,
+        BaseType::Bool
+        | BaseType::Address
+        | BaseType::Mint
+        | BaseType::String
+        | BaseType::Bytes
+        | BaseType::Intent
+        | BaseType::StatedIntent => return None,
     })
 }
 

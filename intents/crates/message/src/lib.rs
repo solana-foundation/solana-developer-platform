@@ -18,6 +18,8 @@ use solana_message::v1::TransactionConfig;
 use solana_message::{legacy, v0, v1, AddressLookupTableAccount, MessageHeader, VersionedMessage};
 use solana_transaction::versioned::VersionedTransaction;
 
+use sdp_intents_engine::{MessageKey, ResolvedKeys, TableLookup};
+use sdp_intents_planner::json::base58;
 use sdp_intents_planner::{
     Account, AccountMeta, Budget, Instruction, Limit, PlanError, Transaction, COMPUTE_BUDGET_PROGRAM,
 };
@@ -119,10 +121,6 @@ pub fn solana_address(address: Address) -> solana_address::Address {
     solana_address::Address::new_from_array(address.0)
 }
 
-fn base58(address: Address) -> String {
-    bs58::encode(address.0).into_string()
-}
-
 /// The v1 message of a transaction: what its signers sign.
 pub fn v1_message(transaction: &Transaction, blockhash: Hash) -> Result<v1::Message, MessageError> {
     let instructions: Vec<solana_instruction::Instruction> =
@@ -138,7 +136,7 @@ pub fn v1_message(transaction: &Transaction, blockhash: Hash) -> Result<v1::Mess
         .map_err(|error| MessageError::Compile(format!("{error:?}")))
 }
 
-fn solana_instruction(instruction: &Instruction) -> solana_instruction::Instruction {
+pub fn solana_instruction(instruction: &Instruction) -> solana_instruction::Instruction {
     let accounts = instruction
         .accounts
         .iter()
@@ -154,6 +152,20 @@ fn solana_instruction(instruction: &Instruction) -> solana_instruction::Instruct
         accounts,
         data: instruction.data.clone(),
     }
+}
+
+/// The inverse of [`solana_instruction()`].
+pub fn planner_instruction(instruction: &solana_instruction::Instruction) -> Instruction {
+    let accounts = instruction
+        .accounts
+        .iter()
+        .map(|meta| AccountMeta {
+            address: Address(meta.pubkey.to_bytes()),
+            role: AccountRole::new(meta.is_writable, meta.is_signer),
+        })
+        .collect();
+
+    Instruction { program: Address(instruction.program_id.to_bytes()), accounts, data: instruction.data.clone() }
 }
 
 impl WireMessage {
@@ -228,7 +240,7 @@ impl WireMessage {
 
         let funded = match &self.message {
             VersionedMessage::V1(message) => v1_budget(&message.config),
-            _ => instructions
+            VersionedMessage::Legacy(_) | VersionedMessage::V0(_) => instructions
                 .iter()
                 .filter(|instruction| instruction.is_budget())
                 .try_fold(BudgetRequests::default(), |requests, instruction| requests.with(&instruction.data))?
@@ -248,15 +260,22 @@ impl WireMessage {
     fn account_keys(&self, tables: &[LookupTable]) -> Result<Vec<AccountMeta>, MessageError> {
         let statics = self.message.static_account_keys();
         let header = self.message.header();
-        let static_keys = statics.iter().enumerate().map(|(index, key)| AccountMeta {
+        let static_keys = statics.iter().enumerate().map(|(index, key)| MessageKey {
             address: Address(key.to_bytes()),
             role: static_role(header, statics.len(), index),
         });
         let lookups = self.message.address_table_lookups().unwrap_or_default();
-        let writable = loaded(lookups, tables, Loaded::Writable)?;
-        let readonly = loaded(lookups, tables, Loaded::Readonly)?;
+        let table_lookups = lookups.iter().map(|lookup| table_lookup(lookup, tables)).collect::<Result<Vec<_>, _>>()?;
+        let resolved = ResolvedKeys::resolve(static_keys, &table_lookups).map_err(|missing| {
+            let table = lookups.get(missing.lookup).map(|lookup| base58(&Address(lookup.account_key.to_bytes())));
+            MessageError::Decode(format!(
+                "the lookup table {} has no index {}",
+                table.unwrap_or_default(),
+                missing.index
+            ))
+        })?;
 
-        Ok(static_keys.chain(writable).chain(readonly).collect())
+        Ok(resolved.keys().iter().map(|key| AccountMeta { address: key.address, role: key.role }).collect())
     }
 
     /// The message of `transaction` at `blockhash`. A legacy or v0 message sets the budget and the
@@ -307,7 +326,7 @@ impl WireMessage {
         let signature_bytes = signatures.saturating_mul(SIGNATURE_SIZE);
         let (size, max) = match self.version() {
             MessageVersion::V1 => (self.bytes.len().saturating_add(signature_bytes), v1::MAX_TRANSACTION_SIZE),
-            _ => {
+            MessageVersion::Legacy | MessageVersion::V0 => {
                 (compact_len(signatures).saturating_add(signature_bytes).saturating_add(self.bytes.len()), PACKET_SIZE)
             }
         };
@@ -379,7 +398,7 @@ pub fn read_transaction(bytes: &[u8]) -> Result<SignedMessage, MessageError> {
 impl LookupTable {
     /// The table at `address`, as `getMultipleAccounts` returned it.
     pub fn read(address: Address, account: Option<&Account>) -> Result<Self, MessageError> {
-        let invalid = |reason: &str| MessageError::Decode(format!("the lookup table {} {reason}", base58(address)));
+        let invalid = |reason: &str| MessageError::Decode(format!("the lookup table {} {reason}", base58(&address)));
         let account = account.ok_or_else(|| invalid("does not exist"))?;
 
         if account.owner != LOOKUP_TABLE_PROGRAM || account.data.get(..4) != Some(&LOOKUP_TABLE_TAG[..]) {
@@ -404,48 +423,22 @@ impl LookupTable {
     }
 }
 
-#[derive(Clone, Copy)]
-enum Loaded {
-    Writable,
-    Readonly,
-}
-
-fn loaded(
-    lookups: &[MessageAddressTableLookup],
-    tables: &[LookupTable],
-    kind: Loaded,
-) -> Result<Vec<AccountMeta>, MessageError> {
-    let role = match kind {
-        Loaded::Writable => AccountRole::Writable,
-        Loaded::Readonly => AccountRole::Readonly,
-    };
-
-    lookups
+/// The table that `lookup` names, from `tables`, with the indexes that it loads.
+fn table_lookup<'t>(
+    lookup: &'t MessageAddressTableLookup,
+    tables: &'t [LookupTable],
+) -> Result<TableLookup<'t>, MessageError> {
+    let address = Address(lookup.account_key.to_bytes());
+    let table = tables
         .iter()
-        .map(|lookup| {
-            let address = Address(lookup.account_key.to_bytes());
-            let table = tables
-                .iter()
-                .find(|table| table.address == address)
-                .ok_or_else(|| MessageError::Decode(format!("the lookup table {} was not fetched", base58(address))))?;
-            let indexes = match kind {
-                Loaded::Writable => &lookup.writable_indexes,
-                Loaded::Readonly => &lookup.readonly_indexes,
-            };
+        .find(|table| table.address == address)
+        .ok_or_else(|| MessageError::Decode(format!("the lookup table {} was not fetched", base58(&address))))?;
 
-            indexes
-                .iter()
-                .map(|index| {
-                    let address = table.addresses.get(usize::from(*index)).copied().ok_or_else(|| {
-                        MessageError::Decode(format!("the lookup table {} has no index {index}", base58(address)))
-                    })?;
-
-                    Ok(AccountMeta { address, role })
-                })
-                .collect::<Result<Vec<_>, MessageError>>()
-        })
-        .collect::<Result<Vec<_>, _>>()
-        .map(|per_table| per_table.concat())
+    Ok(TableLookup {
+        addresses: &table.addresses,
+        writable: &lookup.writable_indexes,
+        readonly: &lookup.readonly_indexes,
+    })
 }
 
 /// The header gives each static key's role: the signers come first, writable before readonly, then
@@ -636,6 +629,13 @@ mod tests {
             assert_eq!(decoded.budget, original.budget);
             assert_eq!(decoded.priority_fee_lamports, 5_000);
         }
+
+        let round_trip: Vec<Instruction> = original
+            .instructions
+            .iter()
+            .map(|instruction| planner_instruction(&solana_instruction(instruction)))
+            .collect();
+        assert_eq!(round_trip, original.instructions);
     }
 
     /// A v0 message reads the accounts of its table after its static keys, and none of them signs.
@@ -655,6 +655,27 @@ mod tests {
 
         assert_eq!(own, transaction(0).instructions);
         assert!(message.decode(&[]).is_err());
+    }
+
+    /// Solana compiles the writable key of the second table before the readonly key of the first,
+    /// and the decode reads them back in that order.
+    #[test]
+    fn a_v0_message_reads_writable_keys_of_every_table_before_readonly_keys() {
+        let first = LookupTable { address: Address([5; 32]), addresses: vec![Address([4; 32])] };
+        let second = LookupTable { address: Address([6; 32]), addresses: vec![Address([3; 32])] };
+        let tables = [first.clone(), second.clone()];
+        let message = WireMessage::compile(&transaction(0), Hash::default(), MessageVersion::V0, &tables).unwrap();
+        let read = [
+            LookupTable::read(first.address, Some(&table_account(&first))).unwrap(),
+            LookupTable::read(second.address, Some(&table_account(&second))).unwrap(),
+        ];
+
+        let decoded = message.decode(&read).unwrap();
+        let own: Vec<Instruction> =
+            decoded.instructions.into_iter().filter(|instruction| !instruction.is_budget()).collect();
+
+        assert_eq!(message.lookup_tables().len(), 2);
+        assert_eq!(own, transaction(0).instructions);
     }
 
     #[test]

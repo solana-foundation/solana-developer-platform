@@ -1,7 +1,7 @@
 //! An implementation's event layouts and landed bindings, as `implementation/landed.rs` reads them.
 
 use sdp_intents_spec::wire::{EventFieldV1, EventV1, RangeV1};
-use sdp_intents_spec::{EventType, LandedSource, ValueRef, ValueSource, PATH_SEPARATOR};
+use sdp_intents_spec::{EventLayout, EventType, LandedSource, ValueRef, ValueSource, PATH_SEPARATOR};
 use serde_json::{Map, Value};
 
 use super::implementation::Document;
@@ -23,43 +23,53 @@ impl Document<'_, '_> {
         let program = ValueRef::try_from(event.program)?;
         let program = match program.source {
             ValueSource::Address => self.names.address(program.index)?,
-            _ => self.names.reference(program)?,
+            ValueSource::None
+            | ValueSource::Input
+            | ValueSource::Output
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => self.names.reference(program)?,
         };
         let stated = (event.discriminator != discriminator(&name)).then(|| Value::from(hex(&event.discriminator)));
         let entry = sparse_object([
             ("program", Some(Value::from(program))),
-            ("fields", Some(self.fields(event.fields)?)),
+            ("fields", Some(self.fields(&self.view.event_layout()?, event.fields)?)),
             ("discriminator", stated),
         ]);
 
         Ok((name, entry))
     }
 
-    /// `[["name", <type>], …]`.
-    fn fields(&self, fields: RangeV1) -> Result<Value, DecompileError> {
-        let fields: Vec<Value> = self
-            .view
-            .event_fields(fields)?
+    /// `[["name", <type>], …]`. [`EventLayout`] bounds the nodes that the walk writes.
+    fn fields(&self, layout: &EventLayout<'_>, fields: RangeV1) -> Result<Value, DecompileError> {
+        let fields: Vec<Value> = layout
+            .fields(fields)?
             .iter()
             .map(|field: &EventFieldV1| {
-                let name = utf8(self.view.text(field.name)?)?;
+                let name = utf8(layout.field_name(field)?)?;
 
-                Ok(Value::Array(vec![Value::from(name), self.event_type(field.field_type)?]))
+                Ok(Value::Array(vec![Value::from(name), self.event_type(layout, field.field_type)?]))
             })
             .collect::<Result<_, DecompileError>>()?;
 
         Ok(Value::Array(fields))
     }
 
-    fn event_type(&self, index: u8) -> Result<Value, DecompileError> {
-        Ok(match self.view.event_type(index)? {
+    fn event_type(&self, layout: &EventLayout<'_>, index: u8) -> Result<Value, DecompileError> {
+        Ok(match layout.event_type(index)? {
             EventType::Scalar(base) => Value::from(crate::value_type::name(base)),
             EventType::Array { element, len } => {
-                object([("array", Value::Array(vec![self.event_type(element)?, Value::from(len)]))])
+                object([("array", Value::Array(vec![self.event_type(layout, element)?, Value::from(len)]))])
             }
-            EventType::Option(element) => object([("option", self.event_type(element)?)]),
-            EventType::Vec(element) => object([("vec", self.event_type(element)?)]),
-            EventType::Struct(fields) => object([("struct", self.fields(fields)?)]),
+            EventType::Option(element) => object([("option", self.event_type(layout, element)?)]),
+            EventType::Vec(element) => object([("vec", self.event_type(layout, element)?)]),
+            EventType::Struct(fields) => object([("struct", self.fields(layout, fields)?)]),
         })
     }
 

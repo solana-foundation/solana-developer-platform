@@ -12,7 +12,8 @@ name = "sdp-intents-service"
 path = "src/main.rs"
 
 # `axum` serves the HTTP API, over the `hyper`, `tower`, and `tokio` versions that the Solana RPC
-# client already uses. The other Solana crates are the types that the clients take and return.
+# client already uses. `tower`'s limit, load-shed, and timeout layers bound every API request. The
+# other Solana crates are the types that the clients take and return.
 [dependencies]
 axum = { version = "=0.8.9", default-features = false, features = ["http1", "json", "tokio"] }
 base64.workspace = true
@@ -35,11 +36,18 @@ serde_json.workspace = true
 solana-address.workspace = true
 solana-instruction = "=3.5.1"
 solana-signature = "=3.5.2"
+solana-transaction = "=4.3.0"
+wincode = "=0.6.3"
 spr-client = { version = "=0.10.0", features = ["client"] }
 spr-interface = "=0.10.0"
 spr-keypair = "=0.10.0"
 spr-transaction = "=0.10.0"
-tokio = { version = "=1.54.1", features = ["macros", "net", "rt-multi-thread", "signal", "sync"] }
+tokio = { version = "=1.54.1", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tower = { version = "=0.5.3", features = ["limit", "load-shed", "timeout", "util"] }
+
+[dev-dependencies]
+solana-rpc-client = "=4.3.2"
+solana-rpc-client-api = "=4.3.2"
 
 [lints]
 workspace = true

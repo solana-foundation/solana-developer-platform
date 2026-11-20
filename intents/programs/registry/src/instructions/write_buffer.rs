@@ -3,7 +3,7 @@ use anchor_lang::prelude::*;
 use crate::error::RegistryError;
 use crate::state::buffer::{self, BufferV1, FIXED_LEN, MAX_DOCUMENT_LEN};
 use crate::state::wire::PodU16;
-use crate::state::{owned_data_mut, BUFFER_SEED};
+use crate::state::{owned_data_mut, write_fixed, BUFFER_SEED};
 
 /// The first write creates the buffer at the size of the whole document, and the writer pays its
 /// rent. Each later write must come from the same writer and name the same length. The handler
@@ -74,8 +74,6 @@ fn create(accounts: &WriteBuffer, args: &WriteBufferArgs<'_>, bump: u8) -> Resul
     let header = BufferV1 { authority: *accounts.writer.address(), document_len: PodU16::from(args.document_len) };
     let mut view = *accounts.buffer.account();
     let mut data = view.try_borrow_mut()?;
-    data.get_mut(..8).ok_or(RegistryError::WrongAccount)?.copy_from_slice(BufferV1::DISCRIMINATOR);
-    data.get_mut(8..FIXED_LEN).ok_or(RegistryError::WrongAccount)?.copy_from_slice(bytemuck::bytes_of(&header));
 
-    Ok(())
+    write_fixed(&mut data, BufferV1::DISCRIMINATOR, &header)
 }

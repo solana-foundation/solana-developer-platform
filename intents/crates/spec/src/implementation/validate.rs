@@ -2,19 +2,18 @@
 //! `Ok`, and every index that an entry holds names an entry that exists.
 
 use super::account::AddressSource;
-use super::landed::{LandedDocV1, LANDED_MINOR};
-use super::names::{NameV1, NamesDocV1, NAMES_MINOR};
+use super::landed::LandedDocV1;
+use super::names::{NameV1, NamesDocV1};
 use super::segment::Segment;
 use super::shielded::ShieldedEntry;
 use super::view::Implementation;
 use super::wire::{AccountV1, AppliesKind, AppliesV1, InstructionV1, RecipeKind, SegmentV1, MAX_DISCRIMINATOR};
 use crate::counts::{check_index, Counts};
-use crate::{CheckKind, PostConditionV1, SpecError, ValueRef, ValueSource};
+use crate::{CheckKind, PostConditionV1, SpecError, ValueRef, ValueSource, EXTENSION_MINOR, LANDED_MINOR, NAMES_MINOR};
 
 impl Implementation<'_> {
     pub(super) fn validate(&self) -> Result<(), SpecError> {
-        self.name()?;
-        self.message()?;
+        crate::name::check_id_part(self.name()?)?;
         self.validate_recipe()?;
         self.validate_extension()?;
 
@@ -27,6 +26,8 @@ impl Implementation<'_> {
             bumps: false,
         };
 
+        self.message()?.check(counts)?;
+        self.check_url()?;
         self.accounts()?
             .iter()
             .enumerate()
@@ -59,8 +60,16 @@ impl Implementation<'_> {
         }
     }
 
+    /// A signer reads the URL of a remote recipe, so it is a signable literal.
+    fn check_url(&self) -> Result<(), SpecError> {
+        match crate::text::signable_literal(self.url()?) {
+            true => Ok(()),
+            false => Err(SpecError::BadText),
+        }
+    }
+
     fn check_name(&self, counts: Counts, name: &NameV1) -> Result<(), SpecError> {
-        self.text(name.label)?;
+        self.name_label(name)?.check(counts)?;
 
         match name.address()? {
             AddressSource::Pda { program, seeds } => {
@@ -68,7 +77,9 @@ impl Implementation<'_> {
                 self.seeds(seeds)?.iter().try_for_each(|seed| self.check_segment(counts, seed))
             }
             AddressSource::Value(value) => counts.check_value(value),
-            _ => Err(SpecError::BadCode),
+            AddressSource::Static { .. } | AddressSource::Ata { .. } | AddressSource::HasOne { .. } => {
+                Err(SpecError::BadCode)
+            }
         }
     }
 
@@ -112,7 +123,7 @@ impl Implementation<'_> {
         let landed_len = from_minor(LANDED_MINOR, core::mem::size_of::<LandedDocV1>());
         let expected_len = recipe_len.saturating_add(names_len).saturating_add(landed_len);
 
-        if self.extension().len() != expected_len || (recipe_len > 0 && self.spec_minor() < 1) {
+        if self.extension().len() != expected_len || (recipe_len > 0 && self.spec_minor() < EXTENSION_MINOR) {
             return Err(SpecError::BadRecipe);
         }
 
@@ -205,7 +216,7 @@ impl Implementation<'_> {
     }
 
     fn check_post_condition(&self, counts: Counts, condition: &PostConditionV1) -> Result<(), SpecError> {
-        self.text(condition.message)?;
+        self.post_condition_message(condition)?.check(counts)?;
         condition.args.iter().try_for_each(|arg| counts.check_value(ValueRef::try_from(*arg)?))?;
 
         match CheckKind::try_from(condition.check)? {
@@ -213,7 +224,13 @@ impl Implementation<'_> {
                 condition.programs.within(counts.addresses)?;
             }
             CheckKind::Delegates => counts.check_value(ValueRef::try_from(condition.delegate())?)?,
-            _ => {}
+            _ if condition.programs.count != 0 => return Err(SpecError::BadCode),
+            CheckKind::Outflow
+            | CheckKind::Inflow
+            | CheckKind::NoOtherOutflows
+            | CheckKind::NoAuthorityChange
+            | CheckKind::NoDelegate
+            | CheckKind::NoOutflow => {}
         }
 
         Ok(())
@@ -251,7 +268,28 @@ fn check_input(value: ValueRef) -> Result<(), SpecError> {
 #[cfg(test)]
 mod tests {
     use crate::test_support::Fixture;
-    use crate::{AccountSourceKind, Implementation, InstructionV1, RangeV1, RecipeKind, SpecError};
+    use crate::{
+        AccountSourceKind, CheckKind, Implementation, InstructionV1, PostConditionV1, RangeV1, RecipeKind, SpecError,
+        ValueRefV1,
+    };
+
+    #[test]
+    fn refuses_a_program_range_on_a_check_that_names_no_programs() {
+        let mut fixture = Fixture::system_transfer();
+        let input = ValueRefV1 { source: 1, index: 0 };
+        let none = ValueRefV1 { source: 0, index: 0 };
+        let condition = PostConditionV1 {
+            check: CheckKind::NoOtherOutflows.into(),
+            args: [input, none, none],
+            programs: RangeV1::default(),
+            message: fixture.message,
+        };
+        fixture.post_conditions = vec![condition];
+        assert!(Implementation::parse(&fixture.build()).is_ok());
+
+        fixture.post_conditions = vec![PostConditionV1 { programs: RangeV1 { first: 0, count: 1 }, ..condition }];
+        assert_eq!(Implementation::parse(&fixture.build()).err(), Some(SpecError::BadCode));
+    }
 
     #[test]
     fn refuses_an_instruction_account_outside_the_table() {

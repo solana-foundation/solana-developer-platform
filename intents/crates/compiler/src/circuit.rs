@@ -31,10 +31,7 @@ pub(crate) fn compile_circuit(text: &str, catalog: &Catalog) -> Result<CompiledC
     let mut sink = Sink::default();
     let compiled = read_circuit(&value, catalog, &mut sink);
 
-    match compiled {
-        Some(compiled) if sink.is_empty() => Ok(compiled),
-        _ => Err(Report { diagnostics: sink.into_diagnostics(), syntax: None }),
-    }
+    sink.into_result(compiled)
 }
 
 fn read_circuit(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<CompiledCircuit> {
@@ -75,10 +72,13 @@ fn read_circuit(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Com
         ..CircuitDocV1::default()
     };
     let header = sdp_intents_spec::wire::DocumentHeaderV1 { spec_minor: 1, ..writer.header(DocumentKind::Circuit) };
-    let bytes = writer.finish(&CircuitDocV1 { header, ..fixed });
+    let bytes = limits::written(writer.finish(&CircuitDocV1 { header, ..fixed }), sink)?;
 
-    if let Err(error) = Circuit::parse(&bytes) {
-        sink.push(Diagnostic::new(Code::Internal, "", format!("the compiled circuit does not parse: {error}")));
+    match Circuit::parse(&bytes) {
+        Ok(circuit) => limits::check_spec(sdp_intents_spec::limits::check_circuit(&circuit), sink),
+        Err(error) => {
+            sink.push(Diagnostic::new(Code::Internal, "", format!("the compiled circuit does not parse: {error}")))
+        }
     }
 
     sink.is_empty().then_some(CompiledCircuit {

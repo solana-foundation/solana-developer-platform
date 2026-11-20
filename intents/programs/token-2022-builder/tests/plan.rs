@@ -10,6 +10,7 @@ use spl_token_2022_interface::extension::{BaseStateWithExtensions, StateWithExte
 use spl_token_2022_interface::state::Account as TokenAccountState;
 use spl_token_2022_interface::{instruction as token_instruction, ID as TOKEN_2022};
 
+use support::hook::ExtraMeta;
 use support::{ata, create_ata, hook, Chain, MintExtension, ASSOCIATED_TOKEN, HOOK_PROGRAM_ID, MEMO};
 
 const FUNDED: u64 = 1_000_000;
@@ -123,6 +124,42 @@ fn a_transfer_hook_resolves_its_accounts_in_rounds() {
     assert_eq!(appended[3..], [HOOK_PROGRAM_ID.to_bytes(), hook_accounts.meta_list.to_bytes()]);
     assert_eq!(counter, 1u64.to_le_bytes());
     assert_eq!(chain.token_amount(&ata(&chain.wallets.to.pubkey(), &mint)), Ok(AMOUNT));
+}
+
+/// A hook meta that reads the destination's owner resolves against the token account that the ATA
+/// program creates in the same transaction, and against an existing one.
+#[test]
+fn a_transfer_hook_reads_the_owner_of_a_destination_that_exists_or_that_the_transfer_creates() {
+    for destination_exists in [false, true] {
+        let mut chain = Chain::new().unwrap();
+        let mint = funded_mint(&mut chain, &[MintExtension::TransferHook(Some(HOOK_PROGRAM_ID))]).unwrap();
+        let hook_accounts = hook::install_with(&mut chain, &mint, &[ExtraMeta::DestinationOwnerPda]).unwrap();
+        let to = chain.wallets.to.pubkey();
+
+        if destination_exists {
+            chain.fund(&to, &mint, 0).unwrap();
+        }
+
+        let sent = chain.transfer(&mint, AMOUNT, None).unwrap();
+
+        let transfer = built(&sent.plan).last().unwrap();
+        let appended: Vec<[u8; 32]> = transfer.accounts[4..].iter().map(|meta| meta.address.0).collect();
+        assert_eq!(appended[3], hook::allow_address(&to).to_bytes(), "destination exists: {destination_exists}");
+        assert_eq!(chain.svm.get_account(&hook_accounts.counter).unwrap().data, 1u64.to_le_bytes());
+        assert_eq!(chain.token_amount(&ata(&to, &mint)), Ok(AMOUNT));
+    }
+}
+
+/// Token-2022 passes no extra account as a signer, so a hook that asks for one cannot run, and the
+/// builder never names a signer of the transaction for the hook.
+#[test]
+fn a_transfer_hook_that_asks_for_a_signer_is_refused() {
+    let mut chain = Chain::new().unwrap();
+    let mint = funded_mint(&mut chain, &[MintExtension::TransferHook(Some(HOOK_PROGRAM_ID))]).unwrap();
+    let fee_payer = chain.wallets.fee_payer.pubkey();
+    hook::install_with(&mut chain, &mint, &[ExtraMeta::Signer(fee_payer)]).unwrap();
+
+    assert_eq!(chain.refusal(&mint, AMOUNT, None), Ok("hookNeedsSigner".into()));
 }
 
 #[test]

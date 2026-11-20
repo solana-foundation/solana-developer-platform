@@ -8,6 +8,7 @@ use registry::RegistryError;
 use sdp_intents_planner::Plan;
 use sdp_intents_program_testing::{definitions, prepare};
 
+use crate::client::system_program;
 use crate::intents::{around, built_count, publish_transfer, system_transfer, unguarded, with_verify, Published};
 use crate::svm::{funded, send_plan, svm, units_consumed, Failure, SOL};
 use crate::token::{associated_token_account, set_mint, set_token_account, token_amount};
@@ -71,19 +72,15 @@ fn plan_and_verify(setup: &Setup, implementation: &str, mint: &Address, amount: 
     Ok(Verified { plan, verify })
 }
 
-fn system_program() -> Address {
-    crate::client::system_program()
-}
-
 #[test]
 fn verifies_a_system_transfer() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER, true).unwrap();
-    let verified = plan_and_verify(&setup, "system-transfer", &system_program(), 2 * SOL).unwrap();
+    let verified = plan_and_verify(&setup, "system.token.transfer", &system_program(), 2 * SOL).unwrap();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
 
     let sent = send_plan(&mut setup.svm, &with_verify(&verified.plan, verified.verify), &signers).unwrap();
     let units = units_consumed(&sent.logs, &registry::ID).unwrap();
-    println!("verify_intent, system-transfer: {units} CU");
+    println!("verify_intent, system.token.transfer: {units} CU");
 
     assert_eq!(setup.svm.get_account(&setup.wallets.to.pubkey()).map(|account| account.lamports), Some(2 * SOL));
     assert!(units < 15_000, "verify_intent used {units} CU");
@@ -92,7 +89,7 @@ fn verifies_a_system_transfer() {
 #[test]
 fn refuses_a_system_transfer_of_another_amount_or_to_another_wallet() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER, true).unwrap();
-    let verified = plan_and_verify(&setup, "system-transfer", &system_program(), 2 * SOL).unwrap();
+    let verified = plan_and_verify(&setup, "system.token.transfer", &system_program(), 2 * SOL).unwrap();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
 
     let mut more = verified.plan.clone();
@@ -113,7 +110,7 @@ fn refuses_a_system_transfer_of_another_amount_or_to_another_wallet() {
 #[test]
 fn verifies_a_span_between_unverified_instructions() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER, true).unwrap();
-    let verified = plan_and_verify(&setup, "system-transfer", &system_program(), 2 * SOL).unwrap();
+    let verified = plan_and_verify(&setup, "system.token.transfer", &system_program(), 2 * SOL).unwrap();
     let fee_payer = setup.wallets.fee_payer.pubkey();
     let from = setup.wallets.from.pubkey();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
@@ -129,7 +126,7 @@ fn verifies_a_span_between_unverified_instructions() {
 #[test]
 fn refuses_a_span_that_runs_past_the_transaction() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER, true).unwrap();
-    let verified = plan_and_verify(&setup, "system-transfer", &system_program(), SOL).unwrap();
+    let verified = plan_and_verify(&setup, "system.token.transfer", &system_program(), SOL).unwrap();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
 
     let mut last = verified.plan.clone();
@@ -144,7 +141,7 @@ fn refuses_a_span_that_runs_past_the_transaction() {
 #[test]
 fn refuses_a_registry_instruction_in_the_span() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER, true).unwrap();
-    let verified = plan_and_verify(&setup, "system-transfer", &system_program(), SOL).unwrap();
+    let verified = plan_and_verify(&setup, "system.token.transfer", &system_program(), SOL).unwrap();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
 
     let once = with_verify(&verified.plan, verified.verify.clone());
@@ -153,32 +150,19 @@ fn refuses_a_registry_instruction_in_the_span() {
     assert!(failed.is(RegistryError::RegistryInstructionInSpan), "{failed}");
 }
 
+/// No intent option waives approval (F44), so an unapproved implementation never passes.
 #[test]
-fn refuses_an_unapproved_implementation_unless_the_intent_allows_it() {
+fn refuses_an_unapproved_implementation() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER, false).unwrap();
-    let verified = plan_and_verify(&setup, "system-transfer", &system_program(), SOL).unwrap();
+    let verified = plan_and_verify(&setup, "system.token.transfer", &system_program(), SOL).unwrap();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
 
     let failed = send_plan(&mut setup.svm, &with_verify(&verified.plan, verified.verify), &signers).unwrap_err();
     assert!(failed.is(RegistryError::NotApproved), "{failed}");
 
-    let allowing = |options: &str| options.replace("{ ", r#"{ "allowUnapproved": true, "#);
-    let to = intent("system-transfer", &setup.wallets, &system_program(), SOL, &allowing(PLANNED));
-    let planned = setup.published.compile(&to, &setup.wallets.fee_payer.pubkey()).unwrap();
-    let verified = setup
-        .published
-        .compile(
-            &intent("system-transfer", &setup.wallets, &system_program(), SOL, &allowing(VERIFIED)),
-            &setup.wallets.fee_payer.pubkey(),
-        )
-        .unwrap();
-    let plan = prepare(&setup.svm, &planned).unwrap();
-    let verify = setup
-        .published
-        .verify_instruction(&setup.svm, &verified, &[], &[], unguarded(&setup.svm, built_count(&plan), 0))
-        .unwrap();
-
-    send_plan(&mut setup.svm, &with_verify(&plan, verify), &signers).unwrap();
+    let waiving = PLANNED.replace("{ ", r#"{ "allowUnapproved": true, "#);
+    let to = intent("system.token.transfer", &setup.wallets, &system_program(), SOL, &waiving);
+    assert!(setup.published.compile(&to, &setup.wallets.fee_payer.pubkey()).is_err());
 }
 
 #[test]
@@ -187,7 +171,7 @@ fn refuses_an_intent_that_turns_verification_off() {
     let planned = setup
         .published
         .compile(
-            &intent("system-transfer", &setup.wallets, &system_program(), SOL, PLANNED),
+            &intent("system.token.transfer", &setup.wallets, &system_program(), SOL, PLANNED),
             &setup.wallets.fee_payer.pubkey(),
         )
         .unwrap();
@@ -206,7 +190,7 @@ fn refuses_an_intent_that_turns_verification_off() {
 #[test]
 fn refuses_payer_registry_and_implementation_accounts_that_do_not_fit_the_intent() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER, true).unwrap();
-    let verified = plan_and_verify(&setup, "system-transfer", &system_program(), SOL).unwrap();
+    let verified = plan_and_verify(&setup, "system.token.transfer", &system_program(), SOL).unwrap();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
 
     let mut unsigned_fee_payer = verified.verify.clone();
@@ -250,12 +234,12 @@ fn token_accounts(setup: &mut Setup) -> Result<TokenAccounts, Failure> {
 fn verifies_an_spl_token_transfer() {
     let mut setup = setup(definitions::SPL_TOKEN_TRANSFER, true).unwrap();
     let tokens = token_accounts(&mut setup).unwrap();
-    let verified = plan_and_verify(&setup, "spl-token-transfer", &tokens.mint, 100_000_000).unwrap();
+    let verified = plan_and_verify(&setup, "splToken.transfer", &tokens.mint, 100_000_000).unwrap();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
 
     let sent = send_plan(&mut setup.svm, &with_verify(&verified.plan, verified.verify), &signers).unwrap();
     let units = units_consumed(&sent.logs, &registry::ID).unwrap();
-    println!("verify_intent, spl-token-transfer: {units} CU");
+    println!("verify_intent, splToken.transfer: {units} CU");
 
     assert_eq!(token_amount(&setup.svm, &tokens.destination), Some(100_000_000));
     assert_eq!(token_amount(&setup.svm, &tokens.source), Some(400_000_000));
@@ -268,7 +252,7 @@ fn verifies_an_spl_token_transfer() {
 fn refuses_an_spl_token_transfer_with_other_decimals() {
     let mut setup = setup(definitions::SPL_TOKEN_TRANSFER, true).unwrap();
     let tokens = token_accounts(&mut setup).unwrap();
-    let verified = plan_and_verify(&setup, "spl-token-transfer", &tokens.mint, 100_000_000).unwrap();
+    let verified = plan_and_verify(&setup, "splToken.transfer", &tokens.mint, 100_000_000).unwrap();
     let signers = [&setup.wallets.fee_payer, &setup.wallets.from];
 
     let mut tampered = verified.plan.clone();
@@ -283,12 +267,14 @@ fn refuses_an_spl_token_transfer_with_other_decimals() {
     assert!(failed.is(RegistryError::WrongRole), "{failed}");
 }
 
-/// The receiver signs a transfer before the span, so the unverified transfer explains its role.
+/// The receiver signs a transfer outside the span, so its key signs in the span too, where the
+/// implementation names it readonly. No postcondition of the intent bounds what that key
+/// authorizes, so `verify_intent` refuses the raised signature (F1).
 #[test]
-fn accepts_a_role_that_an_unverified_instruction_explains() {
+fn refuses_a_signature_that_an_instruction_outside_the_span_raises() {
     let mut setup = setup(definitions::SPL_TOKEN_TRANSFER, true).unwrap();
     let tokens = token_accounts(&mut setup).unwrap();
-    let verified = plan_and_verify(&setup, "spl-token-transfer", &tokens.mint, 100_000_000).unwrap();
+    let verified = plan_and_verify(&setup, "splToken.transfer", &tokens.mint, 100_000_000).unwrap();
     let to = setup.wallets.to.pubkey();
     let fee_payer = setup.wallets.fee_payer.pubkey();
     setup.svm.airdrop(&to, SOL).unwrap();
@@ -296,9 +282,10 @@ fn accepts_a_role_that_an_unverified_instruction_explains() {
     let plan = with_verify(&verified.plan, verified.verify);
     let signed_by_receiver = around(&plan, system_transfer(&to, &fee_payer, 1), system_transfer(&to, &fee_payer, 1));
     let signers = [&setup.wallets.to, &setup.wallets.from, &setup.wallets.fee_payer];
-    send_plan(&mut setup.svm, &signed_by_receiver, &signers).unwrap();
+    let failed = send_plan(&mut setup.svm, &signed_by_receiver, &signers).unwrap_err();
 
-    assert_eq!(token_amount(&setup.svm, &tokens.destination), Some(100_000_000));
+    assert!(failed.is(RegistryError::WrongRole), "{failed}");
+    assert_eq!(token_amount(&setup.svm, &tokens.destination), None);
 }
 
 /// The transfer names the sender as a readonly signer, and the fee payer slot makes it a writable
@@ -308,7 +295,7 @@ fn verifies_an_spl_token_transfer_whose_sender_pays_the_fee() {
     let mut setup = setup(definitions::SPL_TOKEN_TRANSFER, true).unwrap();
     setup.wallets.fee_payer = setup.wallets.from.insecure_clone();
     let tokens = token_accounts(&mut setup).unwrap();
-    let verified = plan_and_verify(&setup, "spl-token-transfer", &tokens.mint, 100_000_000).unwrap();
+    let verified = plan_and_verify(&setup, "splToken.transfer", &tokens.mint, 100_000_000).unwrap();
 
     send_plan(&mut setup.svm, &with_verify(&verified.plan, verified.verify), &[&setup.wallets.from]).unwrap();
 
@@ -321,7 +308,7 @@ fn verifies_an_spl_token_transfer_whose_sender_pays_the_fee() {
 fn refuses_a_role_that_no_built_instruction_explains() {
     let mut setup = setup(definitions::SPL_TOKEN_TRANSFER, true).unwrap();
     let tokens = token_accounts(&mut setup).unwrap();
-    let verified = plan_and_verify(&setup, "spl-token-transfer", &tokens.mint, 100_000_000).unwrap();
+    let verified = plan_and_verify(&setup, "splToken.transfer", &tokens.mint, 100_000_000).unwrap();
     setup.svm.airdrop(&setup.wallets.to.pubkey(), SOL).unwrap();
 
     let mut paid_by_receiver = with_verify(&verified.plan, verified.verify);
@@ -341,7 +328,7 @@ fn a_sender_that_pays_its_own_fee_sends_to_an_existing_account() {
     let tokens = token_accounts(&mut setup).unwrap();
     set_token_account(&mut setup.svm, &tokens.destination, &tokens.mint, &setup.wallets.to.pubkey(), 0).unwrap();
 
-    let verified = plan_and_verify(&setup, "spl-token-transfer", &tokens.mint, 100_000_000).unwrap();
+    let verified = plan_and_verify(&setup, "splToken.transfer", &tokens.mint, 100_000_000).unwrap();
     send_plan(&mut setup.svm, &with_verify(&verified.plan, verified.verify), &[&setup.wallets.from]).unwrap();
 
     assert_eq!(token_amount(&setup.svm, &tokens.destination), Some(100_000_000));

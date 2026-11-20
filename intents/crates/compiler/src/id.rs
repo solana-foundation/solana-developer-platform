@@ -3,9 +3,18 @@
 use sha2::{Digest, Sha256};
 
 use sdp_intents_spec::wire::{DocumentIdV1, PodU16, SemverV1};
-use sdp_intents_spec::Address;
+use sdp_intents_spec::{Address, NameHasher};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// SHA-256 through `sha2`, which binds a document's name to its id's name hash.
+pub struct Sha256Hasher;
+
+impl NameHasher for Sha256Hasher {
+    fn sha256(bytes: &[u8]) -> [u8; 32] {
+        Sha256::digest(bytes).into()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id {
     pub organization: String,
     pub name: String,
@@ -18,10 +27,7 @@ impl Id {
         })?;
 
         [organization, name].iter().try_for_each(|part| {
-            let valid =
-                !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-
-            if valid {
+            if sdp_intents_spec::is_id_part(part.as_bytes()) {
                 Ok(())
             } else {
                 Err(format!("`{part}` in `{text}` can hold only letters, digits, `.`, `-`, and `_`"))
@@ -32,7 +38,7 @@ impl Id {
     }
 
     pub fn name_hash(&self) -> [u8; 32] {
-        Sha256::digest(self.name.as_bytes()).into()
+        <Sha256Hasher as NameHasher>::sha256(self.name.as_bytes())
     }
 
     pub fn document_id(&self, publisher: Address, version: SemverV1) -> DocumentIdV1 {
@@ -98,18 +104,8 @@ impl IdRange {
             return version == self.lowest;
         }
 
-        caret_covers(self.lowest, version)
+        self.lowest.caret_accepts(version)
     }
-}
-
-/// Whether `^lowest` accepts `version`: the same major version, and no lower.
-pub fn caret_covers(lowest: SemverV1, version: SemverV1) -> bool {
-    version.major == lowest.major
-        && (version.minor.get(), version.patch.get()) >= (lowest.minor.get(), lowest.patch.get())
-}
-
-pub fn format_version(version: SemverV1) -> String {
-    format!("{}.{}.{}", version.major.get(), version.minor.get(), version.patch.get())
 }
 
 fn number(part: &str, text: &str) -> Result<PodU16, String> {
@@ -126,9 +122,9 @@ mod tests {
 
         assert_eq!(id.organization, "solana.org");
         assert_eq!(id.name, "token.transfer");
-        assert_eq!(format_version(parse_version("1.2.3").unwrap()), "1.2.3");
-        assert_eq!(format_version(parse_range("^1").unwrap()), "1.0.0");
-        assert_eq!(format_version(parse_range("^1.4").unwrap()), "1.4.0");
+        assert_eq!(parse_version("1.2.3").unwrap().to_string(), "1.2.3");
+        assert_eq!(parse_range("^1").unwrap().to_string(), "1.0.0");
+        assert_eq!(parse_range("^1.4").unwrap().to_string(), "1.4.0");
     }
 
     #[test]

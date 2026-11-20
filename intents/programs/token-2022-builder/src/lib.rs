@@ -1,4 +1,4 @@
-//! The builder of `solana.org/token-2022-transfer`. `build_transfer_v1` returns a Token-2022
+//! The builder of `solana.org/token2022.transfer`. `build_transfer_v1` returns a Token-2022
 //! `transferChecked` from the ATA of `from` to the ATA of `to`, with what the mint's extensions need:
 //!
 //! - The destination ATA, when it does not exist. The rent payer funds it.

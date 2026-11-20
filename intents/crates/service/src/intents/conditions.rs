@@ -4,6 +4,7 @@
 use serde_json::{Map, Value};
 
 use sdp_intents_chain::Freshness;
+use sdp_intents_client::json::from_base58;
 use sdp_intents_spec::Address;
 
 use crate::error::ServiceError;
@@ -68,14 +69,9 @@ impl Bound {
     }
 }
 
-fn bytes32(value: Option<&Value>) -> Result<[u8; 32], ServiceError> {
+fn address(value: Option<&Value>) -> Result<Address, ServiceError> {
     value
         .and_then(Value::as_str)
-        .and_then(|text| bs58::decode(text).into_vec().ok())
-        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        .and_then(from_base58)
         .ok_or_else(|| ServiceError::refused("flow", "a condition value is not a base58 address"))
-}
-
-fn address(value: Option<&Value>) -> Result<Address, ServiceError> {
-    bytes32(value).map(Address)
 }

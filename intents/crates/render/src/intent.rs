@@ -6,6 +6,7 @@ use alloc::string::{String, ToString};
 use alloc::vec::Vec;
 
 use sdp_intents_engine::Chain;
+use sdp_intents_spec::mint::NATIVE_MINT_DECIMALS;
 use sdp_intents_spec::{Implementation, IntentOptions, RecipeKind};
 
 use crate::template::{with_decimals, Column};
@@ -45,7 +46,7 @@ pub fn flow_text(outcome: &str, steps: &[String]) -> String {
 
 /// Lamports as SOL, such as `0.00148844`.
 pub fn sol(lamports: u64) -> String {
-    with_decimals(lamports.to_string(), Some(9))
+    with_decimals(lamports.to_string(), Some(NATIVE_MINT_DECIMALS))
 }
 
 /// Who built the instructions, when the registry did not, and what the chain checks, in words a
@@ -91,9 +92,10 @@ impl<C: Chain> Values<'_, '_, C> {
     pub fn guarantees(&self) -> Result<Vec<String>, RenderError> {
         let interface = self.recipe.interface();
         let implementation = self.recipe.implementation();
-        let interface_messages = interface.post_conditions()?.iter().map(|condition| interface.text(condition.message));
+        let interface_messages =
+            interface.post_conditions()?.iter().map(|condition| interface.post_condition_message(condition));
         let implementation_messages =
-            implementation.post_conditions()?.iter().map(|condition| implementation.text(condition.message));
+            implementation.post_conditions()?.iter().map(|condition| implementation.post_condition_message(condition));
 
         interface_messages
             .chain(implementation_messages)
@@ -103,7 +105,7 @@ impl<C: Chain> Values<'_, '_, C> {
 
     /// The intent's part of the message. The outcome is the implementation's message. The details
     /// are `<implementation id> | <who built it, and what the chain checks>`. An id is the
-    /// organization, the name, and the version, such as `solana.org/spl-token-transfer@1.0.0`. The
+    /// organization, the name, and the version, such as `solana.org/splToken.transfer@1.0.0`. The
     /// implementation names its one interface and that interface's major version, and a later
     /// minor version only tightens the guarantees, so the message leaves the interface out. The
     /// caller reads `organization`, the publisher's name, from the publisher's account.
@@ -112,14 +114,13 @@ impl<C: Chain> Values<'_, '_, C> {
         let implementation = self.recipe.implementation();
         let rendered = self.render(implementation.message()?, Column::Message)?;
         let id = implementation.id();
-        let version = format!("{}.{}.{}", id.version.major.get(), id.version.minor.get(), id.version.patch.get());
 
         let checks = checks_text(*implementation, self.recipe.intent().options()?)?;
         let settlement = if interface.settles_later() { " | settles later" } else { "" };
 
         Ok(MessagePart {
             outcome: format!("{rendered}{settlement}"),
-            details: format!("{organization}/{}@{version} | {checks}", printable(implementation.name()?)?),
+            details: format!("{organization}/{}@{} | {checks}", printable(implementation.name()?)?, id.version),
         })
     }
 }

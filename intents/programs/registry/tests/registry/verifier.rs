@@ -35,7 +35,7 @@ fn intent(setup: &Setup, amount: u64, options: &str) -> String {
   "spec": "sdp-intents@1.0",
   "kind": "intent",
   "interface": "solana.org/token.transfer@^1",
-  "implementation": "solana.org/system-transfer@^1",
+  "implementation": "solana.org/system.token.transfer@^1",
   "inputs": {{ "from": "{}", "to": "{}", "mint": "11111111111111111111111111111111", "amount": "{amount}" }},
   "options": {options}
 }}"#,
@@ -65,8 +65,9 @@ fn renders_the_message_of_a_plan_of_two_intents() {
     let verified_spans: Vec<_> = verified.intents.iter().map(|intent| intent.built.clone()).collect();
     let planned_spans: Vec<_> = plan.intents.iter().map(|intent| intent.span.clone()).collect();
     assert_eq!(verified_spans, planned_spans);
-    // Each SOL transfer's segment: `verify_intent`, two snapshots, the transfer, and two checks.
-    assert_eq!(verified.intents.iter().map(|intent| intent.verify).collect::<Vec<_>>(), [0, 7]);
+    // Each SOL transfer's segment: `verify_intent`, two snapshots, the transfer, two checks, the
+    // signing sender's frame, and the close.
+    assert_eq!(verified.intents.iter().map(|intent| intent.verify).collect::<Vec<_>>(), [0, 8]);
     assert_eq!(verified.intents.last().map(|intent| intent.segment.end), Some(plan.transaction.instructions.len()));
     assert!(verified.unverified.is_empty());
 }
@@ -95,7 +96,7 @@ fn an_intent_without_verify_intent_is_not_in_the_message() {
 
     assert_ne!(verified.message, plan.message);
     assert_eq!(verified.message.matches(" || ").count(), 2);
-    assert_eq!(verified.unverified, (7..plan.transaction.instructions.len()).collect::<Vec<_>>());
+    assert_eq!(verified.unverified, (8..plan.transaction.instructions.len()).collect::<Vec<_>>());
 }
 
 /// The documents come from the registry's version accounts, so an account in their place that is
@@ -177,17 +178,18 @@ fn verify_intent_refuses_an_expired_intent() {
 }
 
 /// A flow's step names the flow in its message, and `verify_intent` refuses the step when its
-/// flow context names a step that the flow does not have.
+/// flow context names a step that the flow does not have, or a flow that is not approved (F7).
 #[test]
 fn verify_intent_checks_a_step_against_its_flow() {
     let mut setup = setup().unwrap();
     let organization = &setup.published.organization;
     let interface_index = setup.published.accounts.interface_index;
-    organization.create_implementation(&mut setup.svm, "flow-transfer", &interface_index).unwrap();
+    let flow_index = organization.create_implementation(&mut setup.svm, "flow-transfer", &interface_index).unwrap();
     let (catalog, flow) = crate::flows::flow_catalog(organization, "1.0.0", false).unwrap();
     organization.publish(&mut setup.svm, "flow-transfer", &flow, Some(interface_index)).unwrap();
 
-    let flow_text = intent(&setup, SOL, "{}").replace("solana.org/system-transfer@^1", "solana.org/flow-transfer@^1");
+    let flow_text =
+        intent(&setup, SOL, "{}").replace("solana.org/system.token.transfer@^1", "solana.org/flow-transfer@^1");
     let flow_intent = catalog.compile_intent(&flow_text).unwrap().bytes;
     let step = setup.published.compile(&intent(&setup, SOL, "{}"), &setup.fee_payer.pubkey()).unwrap();
     let context = sdp_intents_planner::FlowStep {
@@ -197,6 +199,11 @@ fn verify_intent_checks_a_step_against_its_flow() {
         step: 0,
         recovery: false,
     };
+    let unapproved = sdp_intents_program_testing::prepare_flow_step(&setup.svm, &step, context).unwrap_err();
+    assert!(format!("{unapproved:?}").contains("Custom(6016)"), "{unapproved:?}");
+
+    let version = crate::fixture::DocumentTarget::of(&flow).unwrap().version;
+    organization.approve(&mut setup.svm, &organization.approval(&interface_index, &flow_index), &version).unwrap();
     let plan = sdp_intents_program_testing::prepare_flow_step(&setup.svm, &step, context).unwrap();
     assert!(plan.message.starts_with("step 1 of 1: transfer 1 SOL from "), "{}", plan.message);
     assert!(plan.message.contains(" || flow solana.org/flow-transfer@1.0.0: transfer 1 of "), "{}", plan.message);
@@ -204,6 +211,13 @@ fn verify_intent_checks_a_step_against_its_flow() {
     let known = [flow_intent.as_slice()];
     let verified = sdp_intents_program_testing::verify_known(&setup.svm, &plan.transaction, &known).unwrap();
     assert_eq!(verified.message, plan.message);
+
+    // `check_intent` takes no flow context, so a bunker cannot run a flow step. Before the refusal,
+    // the call placed the guarded accounts one slot off, and the registry refused it after the
+    // owner signed.
+    use sdp_intents_check_call::check_call::{CheckCall, CheckInstruction};
+    let refused = CheckCall::from_plan(&plan, CheckInstruction::CheckIntentDigest, &[]).unwrap_err();
+    assert!(refused.contains("flow"), "{refused}");
 
     let signers = [&setup.fee_payer, &setup.from];
     let mut another_step = plan.clone();

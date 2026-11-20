@@ -1,7 +1,8 @@
 // The intent form's state, and the intent and plan request that it writes (`DESIGN.md`, 4.1).
 
 import type { InterfaceDocument, ListedInterface, Wallet } from "@/api";
-import { MINTS, shortAddress, VAULTS } from "@/known";
+import { shortAddress } from "@/known";
+import { nameOf } from "@/message";
 
 /// What the person typed into each input, by input name. An amount is a decimal.
 export type FormValues = Record<string, string>;
@@ -9,7 +10,6 @@ export type FormValues = Record<string, string>;
 export interface IntentOptions {
   verifyIntent: boolean;
   assertions: boolean;
-  allowUnapproved: boolean;
 }
 
 /// An amount as a decimal, which the service converts to the base units of its mint.
@@ -78,9 +78,7 @@ export function intentJson(
   implementation: { id: string; version: string } | null,
   options: IntentOptions
 ) {
-  const changed = Object.entries(options).filter(([name, value]) =>
-    name === "allowUnapproved" ? value : !value
-  );
+  const changed = Object.entries(options).filter(([, value]) => !value);
 
   return {
     spec: "sdp-intents@1.0",
@@ -126,11 +124,7 @@ export function renderTemplate(template: string, values: FormValues, wallets: Wa
       return reference;
     }
 
-    const known =
-      wallets.find((wallet) => wallet.address === value)?.name ??
-      MINTS.find((mint) => mint.address === value)?.symbol ??
-      VAULTS.find((vault) => vault.address === value)?.name ??
-      statedInterface(value);
+    const known = nameOf(value, wallets) ?? statedInterface(value);
 
     return known ?? (value.length > 30 ? shortAddress(value) : value);
   });

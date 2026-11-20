@@ -44,12 +44,15 @@ impl Budget {
         heap_size: 256 * 1024,
     };
 
-    /// What a simulation used, with a tenth more, because state can change before the transaction
-    /// lands. `verify_intent` runs a program recipe's builder by CPI, so such a transaction keeps the
+    /// What a simulation used, with a fifth more compute and a tenth more loaded data. State can
+    /// change before the transaction lands, and the service's LiteSVM charges some programs less
+    /// compute than a cluster does, such as a Kamino vault withdrawal by about a tenth. `verify_intent` runs a program recipe's builder by CPI, so such a transaction keeps the
     /// simulation's heap. Any other transaction needs the smallest.
     pub(crate) fn measured(units_consumed: u64, loaded_accounts_data_size: Option<u32>, builder_runs: bool) -> Self {
+        let units = u32::try_from(units_consumed.saturating_add(units_consumed / 5))
+            .unwrap_or(MAX_COMPUTE_UNITS)
+            .min(MAX_COMPUTE_UNITS);
         let with_margin = |used: u64| used.saturating_add(used / 10);
-        let units = u32::try_from(with_margin(units_consumed)).unwrap_or(MAX_COMPUTE_UNITS).min(MAX_COMPUTE_UNITS);
         let loaded = loaded_accounts_data_size.map_or(Self::MAXIMUM.loaded_accounts_data_size_limit, |size| {
             u32::try_from(with_margin(u64::from(size))).unwrap_or(Self::MAXIMUM.loaded_accounts_data_size_limit)
         });
@@ -88,6 +91,28 @@ impl Transaction {
         });
 
         unique(core::iter::once(self.fee_payer).chain(named))
+    }
+
+    /// The accounts that these instructions can change after `earlier`: the fee payer, every
+    /// account that they name writable, and every account that they name readonly and another
+    /// instruction names writable, because a transaction makes an account writable everywhere.
+    /// `written_later` holds the accounts that a later instruction writes. `verify_intent` guards
+    /// the same accounts, from the roles in the instructions sysvar.
+    pub fn changeable_after(&self, earlier: &[crate::Instruction], written_later: &[Address]) -> Vec<Address> {
+        let written_elsewhere = |address: &Address| {
+            written_later.contains(address)
+                || earlier
+                    .iter()
+                    .flat_map(|instruction| &instruction.accounts)
+                    .any(|meta| meta.address == *address && meta.role.writable())
+        };
+        let raised = self
+            .instructions
+            .iter()
+            .flat_map(|instruction| &instruction.accounts)
+            .filter_map(|meta| (!meta.role.writable() && written_elsewhere(&meta.address)).then_some(meta.address));
+
+        unique(self.writable_accounts().into_iter().chain(raised))
     }
 
     /// The fee payer, then every account that an instruction can write, each once. Only these can
@@ -166,7 +191,7 @@ mod tests {
     fn a_measured_budget_keeps_a_margin_under_the_limit() {
         let budget = Budget::measured(60_000, Some(100_000), false);
 
-        assert_eq!(budget.compute_unit_limit, 66_000);
+        assert_eq!(budget.compute_unit_limit, 72_000);
         assert_eq!(budget.loaded_accounts_data_size_limit, 110_000);
         assert_eq!(Budget::measured(1_390_000, None, false).compute_unit_limit, MAX_COMPUTE_UNITS);
         assert_eq!(Budget::measured(60_000, None, true).heap_size, Budget::MAXIMUM.heap_size);

@@ -1,7 +1,7 @@
-//! Program administration. `solana.org/bpf-upgrade`: the upgrade authority swaps a program's
+//! Program administration. `solana.org/bpf.program.upgrade`: the upgrade authority swaps a program's
 //! executable for a buffer's, and the message names the buffer's executable hash, which the builder
 //! computes from the buffer, and the repository and the commit that the authority's verify record
-//! names. `solana.org/program-metadata-idl`: the upgrade authority sets the program's IDL in the
+//! names. `solana.org/pmp.program.setIdl`: the upgrade authority sets the program's IDL in the
 //! program metadata program from a buffer, and the message names the SHA-256 of the stored bytes.
 
 use anchor_lang::Address;
@@ -10,13 +10,12 @@ use anchor_v2_testing::{Keypair, Signer};
 use sdp_intents_program_testing::{prepare, Documents};
 
 use crate::fixture::{DocumentTarget, Organization};
-use crate::intents::{catalog, report, spec_address};
+use crate::intents::{catalog, intent_text, read, report};
 use crate::svm::{failure, funded, send_plan, svm, Failure, SOL};
 
 const PROGRAM_BUILDER: &[u8] = include_bytes!("../../../target/deploy/program_builder.so");
 const OLD_EXECUTABLE: &[u8] = include_bytes!("../../../target/deploy/test_builder.so");
 const NEW_EXECUTABLE: &[u8] = include_bytes!("../../../target/deploy/test_transfer_hook.so");
-const DEFINITIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../definitions/solana.org");
 const LOADER: &str = "BPFLoaderUpgradeab1e11111111111111111111111";
 const VERIFY_PROGRAM: &str = "verifycLy8mB96wd9wqq3WDXQwM4oU6r42Th37Db9fC";
 const BUILD_PARAMS_DISCRIMINATOR: [u8; 8] = [0xce, 0x65, 0xc2, 0x88, 0x87, 0x71, 0x73, 0x0c];
@@ -32,10 +31,6 @@ const OLD_IDL: &[u8] = br#"{"name":"example","version":"0.1.0"}"#;
 const NEW_IDL: &[u8] = br#"{"name":"example","version":"0.2.0","instructions":[]}"#;
 const REPOSITORY: &str = "https://github.com/solana-foundation/example";
 const COMMIT: &str = "0123456789abcdef0123456789abcdef01234567";
-
-fn read(path: &str) -> Result<String, Failure> {
-    std::fs::read_to_string(format!("{DEFINITIONS}/{path}/1.0.0.json")).map_err(|error| failure(error.to_string()))
-}
 
 fn address(text: &str) -> Address {
     text.parse().unwrap_or_default()
@@ -61,9 +56,9 @@ struct Setup {
 /// Each interface with its implementation. The release flow comes last, because its steps name
 /// the others.
 const DOCUMENTS: [(&str, &str); 3] = [
-    ("program.upgrade", "bpf-upgrade"),
-    ("program.setIdl", "program-metadata-idl"),
-    ("program.release", "bpf-upgrade-and-idl"),
+    ("program.upgrade", "bpf.program.upgrade"),
+    ("program.setIdl", "pmp.program.setIdl"),
+    ("program.release", "bpf.program.release"),
 ];
 
 /// Every document of `DOCUMENTS`, compiled in order.
@@ -241,27 +236,10 @@ fn metadata_data(discriminator: u8, program: &Address, authority: &Address, data
 }
 
 fn intent_documents(setup: &Setup, interface: &str, implementation: &str, inputs: &str) -> Result<Documents, Failure> {
-    let id = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
-    let intent = format!(
-        r#"{{
-  "spec": "sdp-intents@1.0",
-  "kind": "intent",
-  "interface": "solana.org/{}@^1",
-  "implementation": "solana.org/{}@^1",
-  "inputs": {inputs}
-}}"#,
-        id(interface),
-        id(implementation),
-    );
     let catalog = compiled(&setup.organization)?;
-    let compiled = catalog.compile_intent(&intent).map_err(report)?;
+    let compiled = catalog.compile_intent(&intent_text(interface, implementation, inputs)).map_err(report)?;
 
-    Ok(Documents {
-        interface: compiled.interface.bytes.clone(),
-        implementation: compiled.implementation.bytes.clone(),
-        intent: compiled.bytes,
-        fee_payer: spec_address(&setup.authority.pubkey()),
-    })
+    Ok(Documents::from_compiled(compiled, &setup.authority.pubkey()))
 }
 
 fn upgrade_documents(setup: &Setup) -> Result<Documents, Failure> {
@@ -272,7 +250,7 @@ fn upgrade_documents(setup: &Setup) -> Result<Documents, Failure> {
         setup.release.buffer
     );
 
-    intent_documents(setup, "interfaces/program.upgrade", "implementations/bpf-upgrade", &inputs)
+    intent_documents(setup, "program.upgrade", "bpf.program.upgrade", &inputs)
 }
 
 /// The SHA-256 of `bytes` in hexadecimal, as a message names it.
@@ -294,7 +272,7 @@ fn idl_documents(setup: &Setup, buffer: &Address) -> Result<Documents, Failure> 
         setup.release.program
     );
 
-    intent_documents(setup, "interfaces/program.setIdl", "implementations/program-metadata-idl", &inputs)
+    intent_documents(setup, "program.setIdl", "pmp.program.setIdl", &inputs)
 }
 
 #[test]
@@ -344,8 +322,7 @@ fn the_authority_upgrades_a_program_to_the_executable_that_the_message_names() {
 fn one_transaction_runs_both_steps_of_a_release() {
     let mut setup = setup().unwrap();
     let inputs = setup.release.release_inputs(&setup.authority.pubkey());
-    let release =
-        intent_documents(&setup, "interfaces/program.release", "implementations/bpf-upgrade-and-idl", &inputs).unwrap();
+    let release = intent_documents(&setup, "program.release", "bpf.program.release", &inputs).unwrap();
     let steps = [upgrade_documents(&setup).unwrap(), idl_documents(&setup, &setup.release.idl_buffer).unwrap()];
     let flow = sdp_intents_planner::FlowStep {
         interface: &release.interface,
@@ -362,7 +339,7 @@ fn one_transaction_runs_both_steps_of_a_release() {
         plan.message
     );
     assert!(plan.message.contains(&format!(" || 2: {}", setup.release.idl_text())), "{}", plan.message);
-    assert!(plan.message.contains(" || flow solana.org/bpf-upgrade-and-idl@1.0.0: release | "), "{}", plan.message);
+    assert!(plan.message.contains(" || flow solana.org/bpf.program.release@1.0.0: release | "), "{}", plan.message);
     assert_eq!(plan.intents.iter().filter(|intent| intent.verify.is_some()).count(), 2);
 
     let known = [release.intent.as_slice()];

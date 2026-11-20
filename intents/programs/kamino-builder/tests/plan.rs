@@ -13,14 +13,17 @@ use solana_instruction::{AccountMeta, Instruction};
 
 use common::*;
 use kamino_builder::Refusal;
+use sdp_intents_builder::refusal::Refusal as _;
 
 const USDC_UNIT: u64 = 1_000_000;
 const SHARE_UNIT: u64 = 1_000_000;
+/// The rent-exempt minimum of an account with no data.
+const PREFUNDED_LAMPORTS: u64 = 890_880;
 
 const KVAULT: &str = "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd";
 const ASSOCIATED_TOKEN: &str = "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 
-/// The discriminator of `build_deposit_v1`, as `kamino-deposit` encodes it.
+/// The discriminator of `build_deposit_v1`, as `kamino.vault.deposit` encodes it.
 const DEPOSIT_DISCRIMINATOR: [u8; 8] = [0x3b, 0x3e, 0xa1, 0x55, 0xee, 0xc4, 0xff, 0x43];
 
 /// The kvault error `SharesOutBelowMinimum`.
@@ -69,8 +72,10 @@ fn landed_values(
     documents: &Documents,
     plan: &Plan,
     metadata: &anchor_v2_testing::litesvm::types::TransactionMetadata,
-) -> Vec<(String, Option<u64>)> {
-    let intent = &plan.intents[0];
+) -> Result<Vec<(String, Option<u64>)>, String> {
+    let [intent] = plan.intents.as_slice() else {
+        return Err(format!("the plan holds {} intents", plan.intents.len()));
+    };
     let landed_intent = LandedIntent {
         interface: &documents.interface,
         implementation: &documents.implementation,
@@ -79,13 +84,14 @@ fn landed_values(
         span: intent.span.clone(),
         shared: false,
     };
-    let transaction = landed(plan, metadata).unwrap();
+    let transaction = landed(plan, metadata)?;
     let value = |landed: Landed| match landed {
-        Landed::Value(scalar) => Some(u64::from_le_bytes(scalar.as_slice().try_into().unwrap())),
+        Landed::Value(scalar) => scalar.as_slice().try_into().ok().map(u64::from_le_bytes),
         Landed::Absent(_) => None,
     };
+    let outputs = landed_outputs(&landed_intent, &transaction).map_err(|error| error.to_string())?;
 
-    landed_outputs(&landed_intent, &transaction).unwrap().into_iter().map(|output| (output.name, value(output.value))).collect()
+    Ok(outputs.into_iter().map(|output| (output.name, value(output.value))).collect())
 }
 
 fn refused(code: Refusal) -> Option<PlanError> {
@@ -116,8 +122,23 @@ fn deposits_in_two_rounds_and_creates_the_share_account() {
     // and its two token amounts add up to the USDC that left the owner.
     assert_eq!(
         landed_values(&documents, &measured.plan, &metadata),
-        [("sharesMinted".to_owned(), Some(shares)), ("assetsDeposited".to_owned(), Some(100 * USDC_UNIT))]
+        Ok(vec![("sharesMinted".to_owned(), Some(shares)), ("assetsDeposited".to_owned(), Some(100 * USDC_UNIT))])
     );
+}
+
+/// Anyone can send lamports to the owner's share account before it exists. The account is still
+/// not created, so the build creates it, and the ATA program creates it over the lamports.
+#[test]
+fn deposits_into_a_share_account_that_holds_only_lamports() {
+    let Setup { mut svm, wallets } = setup(Holdings { usdc: 1_000 * USDC_UNIT, shares: 0 }).unwrap();
+    let owner = wallets.owner.pubkey();
+    svm.airdrop(&token_address(&owner, &SHARE_MINT).unwrap(), PREFUNDED_LAMPORTS).unwrap();
+
+    let measured = prepare(&svm, &deposit_documents(&wallets, 100 * USDC_UNIT, 90 * SHARE_UNIT).unwrap()).unwrap();
+    assert_eq!(programs(&measured.plan), [ASSOCIATED_TOKEN, KVAULT]);
+
+    send(&mut svm, &measured.plan, &[&wallets.fee_payer, &wallets.owner]).unwrap();
+    assert!(balance(&svm, &owner, &SHARE_MINT).unwrap() >= 90 * SHARE_UNIT);
 }
 
 #[test]
@@ -177,7 +198,7 @@ fn withdraws_across_two_reserves_from_live_liquidity() {
     // over both: all the shares, and what the owner's USDC account gained.
     assert_eq!(
         landed_values(&documents, &measured.plan, &metadata),
-        [("sharesBurned".to_owned(), Some(shares)), ("assetsPaid".to_owned(), Some(paid))]
+        Ok(vec![("sharesBurned".to_owned(), Some(shares)), ("assetsPaid".to_owned(), Some(paid))])
     );
 }
 

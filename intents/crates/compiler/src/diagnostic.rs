@@ -32,6 +32,9 @@ pub enum Code {
     StatedPayer,
     LimitExceeded,
     PathMismatch,
+    DuplicateVersion,
+    IncompatibleVersion,
+    UnprintedWritableInput,
     Internal,
 }
 
@@ -61,6 +64,9 @@ impl Code {
             Self::StatedPayer => "statedPayer",
             Self::LimitExceeded => "limitExceeded",
             Self::PathMismatch => "pathMismatch",
+            Self::DuplicateVersion => "duplicateVersion",
+            Self::IncompatibleVersion => "incompatibleVersion",
+            Self::UnprintedWritableInput => "unprintedWritableInput",
             Self::Internal => "internal",
         }
     }

@@ -13,9 +13,13 @@ use sdp_intents_planner::{
 };
 use sdp_intents_spec::{AccountRole, Address};
 
-use crate::json::base58;
+use crate::json::{base58, from_base58, hex};
 use crate::message::{read_transaction, LookupTable, SignedMessage, WireMessage};
 use crate::{Client, ClientError};
+
+mod transport;
+
+pub use transport::{is_public, EndpointPolicy, RemoteEndpoint, RemoteReply, RemoteTransport, MAX_ANSWER_BYTES};
 
 /// What an endpoint answered. A provider's transaction can name accounts through lookup tables, so
 /// the planner reads it only after the caller fetches them.
@@ -37,9 +41,7 @@ impl Answer {
     pub fn read(self, tables: &[LookupTable]) -> Result<RemoteAnswer, ClientError> {
         match self {
             Self::Instructions(answer) => Ok(answer),
-            Self::Transaction { signed, outputs } => {
-                Ok(RemoteAnswer { instructions: Vec::new(), outputs, frozen: Some(frozen(&signed, tables)?) })
-            }
+            Self::Transaction { signed, outputs } => Ok(RemoteAnswer::transaction(frozen(&signed, tables)?, outputs)),
         }
     }
 }
@@ -77,11 +79,7 @@ pub fn read_request_body(call: &RemoteCall) -> Value {
 /// The `outputs` of a remote read's answer, `{ "kind": "outputs", "outputs": { … } }`, or the
 /// endpoint's `error` when its status is not a success.
 pub fn read_outputs(status: u16, answer: &Value) -> Result<Map<String, Value>, ClientError> {
-    if !(200..300).contains(&status) {
-        let error = answer.get("error").and_then(Value::as_str).unwrap_or("no error message");
-
-        return Err(ClientError::Remote(format!("the endpoint answered {status}: {error}")));
-    }
+    succeeded(status, answer)?;
 
     match (answer.get("kind").and_then(Value::as_str), answer.get("outputs").and_then(Value::as_object)) {
         (Some("outputs"), Some(outputs)) => Ok(outputs.clone()),
@@ -119,7 +117,7 @@ pub fn read_answer(answer: &Value) -> Result<Answer, ClientError> {
         .iter()
         .map(instruction)
         .collect::<Result<Vec<_>, _>>()?;
-    Ok(Answer::Instructions(RemoteAnswer { instructions, outputs, frozen: None }))
+    Ok(Answer::Instructions(RemoteAnswer::instructions(instructions, outputs)))
 }
 
 fn outputs(answer: &Value) -> Result<Vec<RemoteOutput>, ClientError> {
@@ -174,19 +172,11 @@ pub fn frozen_from_parts(
 }
 
 impl Client {
+    /// The endpoint policy follows the client's cluster ([`EndpointPolicy::for_cluster`]).
     pub(crate) fn call_remote(&self, call: &RemoteCall) -> Result<RemoteAnswer, ClientError> {
-        let http = reqwest::blocking::Client::builder()
-            .timeout(CALL_TIMEOUT)
-            .build()
-            .map_err(|error| ClientError::Remote(error.to_string()))?;
-        let response = http
-            .post(&call.url)
-            .json(&request_body(call))
-            .send()
-            .map_err(|error| ClientError::Remote(error.to_string()))?;
-        let status = response.status();
-        let answer: Value = response.json().map_err(|error| ClientError::Remote(error.to_string()))?;
-        let answer = answered(status.as_u16(), &answer)?;
+        let transport = transport::BlockingTransport::shared(EndpointPolicy::for_cluster(&self.rpc.url()))?;
+        let reply = transport.post_json(&call.url, &request_body(call))?;
+        let answer = answered(reply.status, &reply.answer)?;
         let tables = self.lookup_tables(&answer.lookup_tables())?;
 
         answer.read(&tables)
@@ -203,13 +193,20 @@ impl Client {
 
 /// The answer, or the endpoint's `error` when its status is not a success.
 pub fn answered(status: u16, answer: &Value) -> Result<Answer, ClientError> {
-    if !(200..300).contains(&status) {
-        let error = answer.get("error").and_then(Value::as_str).unwrap_or("no error message");
-
-        return Err(ClientError::Remote(format!("the endpoint answered {status}: {error}")));
-    }
+    succeeded(status, answer)?;
 
     read_answer(answer)
+}
+
+/// The endpoint's `error`, shortened, when `status` is not a success.
+fn succeeded(status: u16, answer: &Value) -> Result<(), ClientError> {
+    if (200..300).contains(&status) {
+        return Ok(());
+    }
+
+    let error = answer.get("error").and_then(Value::as_str).unwrap_or("no error message");
+
+    Err(ClientError::Remote(format!("the endpoint answered {status}: {}", transport::shortened(error))))
 }
 
 fn input_json(value: &InputValue) -> Value {
@@ -220,7 +217,7 @@ fn input_json(value: &InputValue) -> Value {
         InputValue::Bool(flag) => Value::Bool(*flag),
         InputValue::Address(address) => Value::String(base58(address)),
         InputValue::Text(text) => Value::String(text.clone()),
-        InputValue::Bytes(bytes) => Value::String(bytes.iter().map(|byte| format!("{byte:02x}")).collect()),
+        InputValue::Bytes(bytes) => Value::String(hex(bytes)),
         InputValue::List(items) => Value::Array(items.iter().map(input_json).collect()),
     }
 }
@@ -256,14 +253,14 @@ pub fn instruction(value: &Value) -> Result<Instruction, ClientError> {
 fn parse_address(value: &Value) -> Result<Address, ClientError> {
     value
         .as_str()
-        .and_then(|text| bs58::decode(text).into_vec().ok())
-        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-        .map(Address)
+        .and_then(from_base58)
         .ok_or_else(|| ClientError::Remote(format!("`{value}` is not a base58 address")))
 }
 
 #[cfg(test)]
 mod tests {
+    use sdp_intents_planner::RemoteBody;
+
     use super::*;
 
     /// An answer reads back to the instructions of the plan's shape.
@@ -286,7 +283,7 @@ mod tests {
             panic!("the answer is not instructions")
         };
 
-        assert_eq!(read.instructions, [instruction]);
+        assert_eq!(read.body, RemoteBody::Instructions(vec![instruction]));
         assert_eq!(read.outputs, [RemoteOutput { name: "shareMint".into(), address: program }]);
     }
 
@@ -317,6 +314,15 @@ mod tests {
         signature[0] ^= u8::from(corrupt);
 
         [&message[..], &[0; 64], &signature].concat()
+    }
+
+    /// An endpoint's error text reaches the caller, but never more than a short line of it.
+    #[test]
+    fn an_endpoint_error_is_shortened() {
+        let answer = json!({ "error": "x".repeat(100_000) });
+        let Err(ClientError::Remote(message)) = read_outputs(500, &answer) else { panic!("the answer succeeded") };
+
+        assert!(message.len() < 400, "{} bytes", message.len());
     }
 
     #[test]

@@ -67,7 +67,7 @@ impl Build<'_, '_> {
             kind: AppliesKind::Owner.into(),
             value: value?,
             owner: owner?,
-            discriminator_len: u8::try_from(discriminator.len()).ok()?,
+            discriminator_len: self.fit(discriminator.len(), "bytes of a discriminator")?,
             discriminator: bytes,
         })
     }
@@ -93,7 +93,7 @@ impl Build<'_, '_> {
 
         let reference = match reported(parse_value(text), node, self.sink)? {
             ValueText::Reference(reference) if reference.scope == Scope::Inputs => reference,
-            _ => {
+            ValueText::Reference(_) | ValueText::Literal(_) => {
                 self.sink.push(
                     Diagnostic::new(Code::InvalidValue, &node.pointer, "an `applies` hint can name only an input")
                         .help("name an input, such as `{inputs.mint}`"),

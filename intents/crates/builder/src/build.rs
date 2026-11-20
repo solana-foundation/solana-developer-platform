@@ -8,7 +8,8 @@ use sdp_intents_spec::builder::ResultKind;
 use solana_instruction::syscalls::get_stack_height;
 
 use crate::layout::{self, Section};
-use crate::{BuildError, Meta, RENT_PAYER};
+use crate::meta::RENT_PAYER;
+use crate::{BuildError, Meta};
 
 /// The stack height of a top-level instruction. A builder runs there only in a simulation.
 const TRANSACTION_LEVEL_STACK_HEIGHT: usize = 1;
@@ -158,6 +159,15 @@ impl<'a> Build<'a> {
     /// Adds to the interface's outputs, which the builder writes in order, in borsh.
     pub fn output(&mut self, bytes: &[u8]) {
         self.outputs.extend_from_slice(bytes);
+    }
+
+    /// Adds a `bytes` or a `string` output in borsh: a `u32` length, then the bytes.
+    pub fn output_bytes(&mut self, bytes: &[u8]) -> Result<(), BuildError> {
+        let len = u32::try_from(bytes.len()).map_err(|_| BuildError::TooLarge)?;
+        self.outputs.extend_from_slice(&len.to_le_bytes());
+        self.outputs.extend_from_slice(bytes);
+
+        Ok(())
     }
 
     /// Writes `MoreAccounts` when the builder asked for accounts, and the instructions otherwise.

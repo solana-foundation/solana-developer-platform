@@ -1,10 +1,12 @@
 //! Names in place of positions: a `ValueRef` becomes `{inputs.amount}`, and a compiled template
 //! becomes the template that JSON writes.
 
-use sdp_intents_spec::{Address, Interface, SpecError, ValueRef, ValueSource};
+use sdp_intents_spec::{Address, Interface, Placeholder, SpecError, Template, TemplatePart, ValueRef, ValueSource};
 
-use super::json::{base58, utf8};
+use super::json::utf8;
 use super::DecompileError;
+use crate::encoding::base58;
+use crate::reference::is_name;
 
 const PAYERS: [&str; 2] = ["fee", "rent"];
 
@@ -70,7 +72,18 @@ impl<'d> Names<'d> {
     pub(super) fn value(&self, value: ValueRef) -> Result<String, DecompileError> {
         match value.source {
             ValueSource::Address => self.address(value.index),
-            _ => self.reference(value),
+            ValueSource::None
+            | ValueSource::Input
+            | ValueSource::Output
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => self.reference(value),
         }
     }
 
@@ -94,67 +107,30 @@ impl<'d> Names<'d> {
 
     /// Turns `{i3}` back into `{inputs.amount}`. The compiler writes literal braces as `{{` and `}}`,
     /// and a template keeps them so.
-    pub(super) fn template(&self, bytes: &[u8]) -> Result<String, DecompileError> {
-        let mut rest = utf8(bytes)?;
-        let mut template = String::with_capacity(rest.len());
-
-        while let Some(at) = rest.find(['{', '}']) {
-            let (text, tail) = rest.split_at_checked(at).ok_or(DecompileError::BadTemplate)?;
-            template.push_str(text);
-
-            if let Some(after) = tail.strip_prefix("{{").or_else(|| tail.strip_prefix("}}")) {
-                template.push_str(tail.get(..2).unwrap_or_default());
-                rest = after;
-                continue;
+    pub(super) fn template(&self, template: Template<'_>) -> Result<String, DecompileError> {
+        template.parts().try_fold(String::with_capacity(template.as_bytes().len()), |mut text, part| {
+            match part.map_err(|_| DecompileError::BadTemplate)? {
+                TemplatePart::Literal(literal) => text.push_str(literal),
+                TemplatePart::Brace(brace) => text.extend([brace, brace]),
+                TemplatePart::Placeholder(placeholder) => text.push_str(&self.placeholder(placeholder)?),
             }
 
-            let opened = tail.strip_prefix('{').ok_or(DecompileError::BadTemplate)?;
-            let (placeholder, after) = opened.split_once('}').ok_or(DecompileError::BadTemplate)?;
-            template.push_str(&self.placeholder(placeholder)?);
-            rest = after;
-        }
-
-        template.push_str(rest);
-
-        Ok(template)
+            Ok(text)
+        })
     }
-}
 
-impl Names<'_> {
-    /// `e.<path>` is a field of a condition's event, and `l3` is landed output 3.
-    fn placeholder(&self, placeholder: &str) -> Result<String, DecompileError> {
-        if let Some(path) = placeholder.strip_prefix("e.") {
-            return Ok(format!("{{event.{path}}}"));
+    /// `{e.<path>}` is a field of a condition's event, and `{l3}` is landed output 3.
+    fn placeholder(&self, placeholder: Placeholder<'_>) -> Result<String, DecompileError> {
+        let value = |source, index| self.reference(ValueRef { source, index });
+
+        match placeholder {
+            Placeholder::Event(path) => Ok(format!("{{event.{path}}}")),
+            Placeholder::Landed(index) => scoped("landed", &self.landed, index),
+            Placeholder::Input(index) => value(ValueSource::Input, index),
+            Placeholder::Output(index) => value(ValueSource::Output, index),
+            Placeholder::Payer(role) => value(ValueSource::Payer, role.index()),
+            Placeholder::Account(index) => value(ValueSource::Account, index),
         }
-
-        if let Some(digits) = placeholder.strip_prefix('l') {
-            return scoped("landed", &self.landed, decimal(digits)?);
-        }
-
-        self.reference(placeholder_value(placeholder)?)
-    }
-}
-
-/// `i3` is input 3. The compiler writes the index in decimal with no leading zero.
-fn placeholder_value(placeholder: &str) -> Result<ValueRef, DecompileError> {
-    let mut chars = placeholder.chars();
-    let source = match chars.next() {
-        Some('i') => ValueSource::Input,
-        Some('o') => ValueSource::Output,
-        Some('p') => ValueSource::Payer,
-        Some('a') => ValueSource::Account,
-        _ => return Err(DecompileError::BadTemplate),
-    };
-
-    Ok(ValueRef { source, index: decimal(chars.as_str())? })
-}
-
-fn decimal(digits: &str) -> Result<u8, DecompileError> {
-    let index: u8 = digits.parse().map_err(|_| DecompileError::BadTemplate)?;
-
-    match index.to_string() == digits {
-        true => Ok(index),
-        false => Err(DecompileError::BadTemplate),
     }
 }
 
@@ -174,9 +150,9 @@ fn unique_name(names: &[String], index: u8) -> Result<&str, DecompileError> {
 fn scoped(scope: &str, names: &[String], index: u8) -> Result<String, DecompileError> {
     let name = unique_name(names, index)?;
 
-    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if !is_name(name) {
         return Err(DecompileError::Unrepresentable(
-            "a reference to a name with a character other than a letter, a digit, or `_`",
+            "a reference to a name that is empty or has a character other than a letter, a digit, or `_`",
         ));
     }
 
@@ -186,6 +162,20 @@ fn scoped(scope: &str, names: &[String], index: u8) -> Result<String, DecompileE
 #[cfg(test)]
 mod tests {
     use super::*;
+    use sdp_intents_spec::TemplateScope;
+
+    impl Names<'_> {
+        fn text(&self, bytes: &[u8]) -> Result<String, DecompileError> {
+            self.template(Template::parse(bytes, TemplateScope::CONDITION).map_err(|_| DecompileError::BadTemplate)?)
+        }
+
+        fn accounts_text(&self, bytes: &[u8]) -> Result<String, DecompileError> {
+            let template =
+                Template::parse(bytes, TemplateScope::VALUES_AND_ACCOUNTS).map_err(|_| DecompileError::BadTemplate)?;
+
+            self.template(template)
+        }
+    }
 
     fn names(accounts: &[&str]) -> Names<'static> {
         Names {
@@ -201,29 +191,30 @@ mod tests {
     fn a_template_gets_its_names_and_keeps_its_escapes() {
         let names = names(&["vault"]);
 
-        assert_eq!(names.template(b"{{x}} {i0} to {a0}").unwrap(), "{{x}} {inputs.amount} to {accounts.vault}");
-        assert_eq!(names.template(b"{p1}").unwrap(), "{payers.rent}");
-        assert_eq!(names.template(b"{e.amounts.shares} {l0}").unwrap(), "{event.amounts.shares} {landed.paid}");
+        assert_eq!(names.accounts_text(b"{{x}} {i0} to {a0}").unwrap(), "{{x}} {inputs.amount} to {accounts.vault}");
+        assert_eq!(names.text(b"{p1}").unwrap(), "{payers.rent}");
+        assert_eq!(names.text(b"{e.amounts.shares} {l0}").unwrap(), "{event.amounts.shares} {landed.paid}");
     }
 
     #[test]
     fn refuses_a_placeholder_that_templates_do_not_have() {
         let names = names(&[]);
 
-        assert_eq!(names.template(b"{x0}"), Err(DecompileError::BadTemplate));
-        assert_eq!(names.template(b"{i01}"), Err(DecompileError::BadTemplate));
-        assert_eq!(names.template(b"a } b"), Err(DecompileError::BadTemplate));
-        assert_eq!(names.template(b"{i0"), Err(DecompileError::BadTemplate));
-        assert_eq!(names.template(b"{i1}"), Err(DecompileError::Spec(SpecError::BadIndex)));
+        assert_eq!(names.text(b"{x0}"), Err(DecompileError::BadTemplate));
+        assert_eq!(names.text(b"{i01}"), Err(DecompileError::BadTemplate));
+        assert_eq!(names.text(b"a } b"), Err(DecompileError::BadTemplate));
+        assert_eq!(names.text(b"{i0"), Err(DecompileError::BadTemplate));
+        assert_eq!(names.text(b"{i1}"), Err(DecompileError::Spec(SpecError::BadIndex)));
     }
 
     #[test]
     fn refuses_a_reference_that_resolves_to_an_earlier_entry() {
-        let names = names(&["vault", "vault", "my-vault"]);
+        let names = names(&["vault", "vault", "my-vault", ""]);
 
-        assert!(names.template(b"{a0}").is_ok());
-        assert!(matches!(names.template(b"{a1}"), Err(DecompileError::Unrepresentable(_))));
-        assert!(matches!(names.template(b"{a2}"), Err(DecompileError::Unrepresentable(_))));
+        assert!(names.accounts_text(b"{a0}").is_ok());
+        assert!(matches!(names.accounts_text(b"{a1}"), Err(DecompileError::Unrepresentable(_))));
+        assert!(matches!(names.accounts_text(b"{a2}"), Err(DecompileError::Unrepresentable(_))));
+        assert!(matches!(names.accounts_text(b"{a3}"), Err(DecompileError::Unrepresentable(_))));
         assert_eq!(names.account(2), Ok("my-vault"));
     }
 }

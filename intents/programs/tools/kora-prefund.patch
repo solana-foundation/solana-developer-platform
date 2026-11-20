@@ -1,0 +1,76 @@
+diff --git a/crates/lib/src/transaction/instruction_util/reconstruct.rs b/crates/lib/src/transaction/instruction_util/reconstruct.rs
+index 419648e..60301c7 100644
+--- a/crates/lib/src/transaction/instruction_util/reconstruct.rs
++++ b/crates/lib/src/transaction/instruction_util/reconstruct.rs
+@@ -537,6 +537,28 @@ impl IxUtils {
+         let number = |field: &str| Self::get_field_as_u64(info, field);
+         let seed = |field: &str| Self::get_field_as_str(info, field).map(str::to_string);
+ 
++        if instruction_type == "createAccountAllowPrefund" {
++            let lamports = match info.get(PARSED_DATA_FIELD_LAMPORTS) {
++                Some(_) => number(PARSED_DATA_FIELD_LAMPORTS)?,
++                None => 0,
++            };
++            let accounts = if lamports == 0 {
++                vec![index(PARSED_DATA_FIELD_NEW_ACCOUNT)?]
++            } else {
++                vec![index(PARSED_DATA_FIELD_NEW_ACCOUNT)?, index(PARSED_DATA_FIELD_SOURCE)?]
++            };
++            let tag = crate::constant::instruction_indexes::system_create_account_allow_prefund::DISCRIMINATOR;
++            let data = bincode::serialize(&(
++                tag,
++                lamports,
++                number(PARSED_DATA_FIELD_SPACE)?,
++                pubkey(PARSED_DATA_FIELD_OWNER)?,
++            ))
++            .map_err(|error| KoraError::SerializationError(error.to_string()))?;
++
++            return Ok(CompiledInstruction { program_id_index, accounts, data });
++        }
++
+         let (system_instruction, accounts) = match instruction_type {
+             PARSED_DATA_FIELD_TRANSFER => (
+                 SystemInstruction::Transfer { lamports: number(PARSED_DATA_FIELD_LAMPORTS)? },
+diff --git a/crates/lib/src/transaction/instruction_util/tests.rs b/crates/lib/src/transaction/instruction_util/tests.rs
+index b8e1a65..aaacf0a 100644
+--- a/crates/lib/src/transaction/instruction_util/tests.rs
++++ b/crates/lib/src/transaction/instruction_util/tests.rs
+@@ -3953,3 +3953,38 @@ fn test_reconstruct_parsed_ata_create_idempotent_matches_compiled() {
+     assert_eq!(reconstructed, compiled);
+     assert_eq!(reconstructed.data, vec![1]);
+ }
++
++#[test]
++fn reconstruct_create_account_allow_prefund() {
++    use solana_transaction_status_client_types::ParsedInstruction;
++    use std::collections::HashMap;
++
++    let new_account = Pubkey::new_unique();
++    let payer = Pubkey::new_unique();
++    let owner = Pubkey::new_unique();
++    let system = solana_system_interface::program::ID;
++    let keys = HashMap::from([(system, 0), (new_account, 1), (payer, 2)]);
++
++    for funding in [None, Some(5000u64)] {
++        let mut info = serde_json::json!({ "newAccount": new_account.to_string(), "space": 64, "owner": owner.to_string() });
++        if let Some(lamports) = funding {
++            info["lamports"] = serde_json::json!(lamports);
++            info["source"] = serde_json::json!(payer.to_string());
++        }
++
++        let parsed = ParsedInstruction {
++            program: "system".into(),
++            program_id: system.to_string(),
++            parsed: serde_json::json!({ "type": "createAccountAllowPrefund", "info": info }),
++            stack_height: Some(2),
++        };
++        let reconstructed = IxUtils::reconstruct_system_instruction(&parsed, &keys).unwrap();
++        let expected_accounts = if funding.is_some() { vec![1, 2] } else { vec![1] };
++        assert_eq!(reconstructed.program_id_index, 0);
++        assert_eq!(reconstructed.accounts, expected_accounts);
++        assert_eq!(
++            reconstructed.data,
++            bincode::serialize(&(13u32, funding.unwrap_or(0), 64u64, owner)).unwrap()
++        );
++    }
++}

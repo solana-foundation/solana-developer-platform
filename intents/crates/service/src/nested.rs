@@ -10,6 +10,7 @@
 use serde_json::{json, Map, Value};
 
 use sdp_intents_chain::CachedRpc;
+use sdp_intents_client::json::from_base58;
 use sdp_intents_compiler::{Catalog, IdRange};
 use sdp_intents_spec::{Address, RecipeKind};
 
@@ -74,12 +75,10 @@ pub async fn step_intents(chain: &CachedRpc, nested: &Value) -> Result<Vec<Value
     let reference = reference(nested, 0)?;
     let documents = Registry { chain }.intent_documents(core::slice::from_ref(&reference)).await?;
     let Some(documents) = documents.first() else { return Ok(Vec::new()) };
-    let implementation = sdp_intents_spec::Implementation::parse(&documents.implementation.bytes)
-        .map_err(|error| ServiceError::refused("badDocument", error.to_string()))?;
+    let implementation =
+        sdp_intents_spec::Implementation::parse(&documents.implementation.bytes).map_err(ServiceError::bad_document)?;
 
-    if implementation.recipe().map_err(|error| ServiceError::refused("badDocument", error.to_string()))?
-        != RecipeKind::Flow
-    {
+    if implementation.recipe().map_err(ServiceError::bad_document)? != RecipeKind::Flow {
         return Ok(Vec::new());
     }
 
@@ -125,7 +124,7 @@ fn bind(value: &Value, inputs: &Map<String, Value>) -> Result<Value, ServiceErro
             .map(|(key, item)| Ok((key.clone(), bind(item, inputs)?)))
             .collect::<Result<Map<_, _>, ServiceError>>()
             .map(Value::Object),
-        other => Ok(other.clone()),
+        other @ (Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_)) => Ok(other.clone()),
     }
 }
 
@@ -200,12 +199,8 @@ pub fn compile_witnesses(
         .iter()
         .zip(steps.iter().map(Vec::as_slice).chain(core::iter::repeat(&[][..])))
         .map(|(witness, steps)| {
-            let rent_payer = witness
-                .get("rentPayer")
-                .and_then(Value::as_str)
-                .and_then(|text| bs58::decode(text).into_vec().ok())
-                .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-                .ok_or_else(|| {
+            let rent_payer =
+                witness.get("rentPayer").and_then(Value::as_str).and_then(from_base58).ok_or_else(|| {
                     ServiceError::invalid_request("a witness needs `rentPayer`, the account that pays its rent")
                 })?;
             let text = json!({
@@ -223,7 +218,7 @@ pub fn compile_witnesses(
                 interface: compiled.interface.bytes.clone(),
                 implementation: compiled.implementation.bytes.clone(),
                 intent: compiled.bytes,
-                rent_payer: Address(rent_payer),
+                rent_payer,
                 steps: compile_steps(catalog, steps)?,
             })
         })

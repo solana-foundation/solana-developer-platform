@@ -1,4 +1,4 @@
-//! `solana.org/registry-set-head`: the update authority makes a published version the head of its
+//! `solana.org/sdp.registry.setHead`: the update authority makes a published version the head of its
 //! document. The message names the head that it replaces.
 
 use anchor_lang::prelude::*;
@@ -9,10 +9,10 @@ use super::build_approve_v1::BuildRegistryChangeV1;
 use crate::builder::accounts::{push_instruction, Located};
 use crate::builder::document_id::DocumentId;
 use crate::builder::refusal::{finish, Refusal, Stop};
-use crate::builder::text::{kind_text, output_text, version_text};
+use crate::builder::text::{kind_text, version_text};
 use crate::builder::version_args;
 
-/// A change to one version, such as `solana.org/bpf-upgrade@1.1.0`.
+/// A change to one version, such as `solana.org/bpf.program.upgrade@1.1.0`.
 #[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
 pub struct BuildVersionChangeV1Args<'a> {
     pub document: &'a [u8],
@@ -39,8 +39,8 @@ fn set_head(build: &mut Build<'_>, authority: &Address, document: &[u8]) -> core
         false => "none".into(),
     };
 
-    output_text(build, kind_text(located.kind))?;
-    output_text(build, &previous)?;
+    build.output_bytes(kind_text(located.kind).as_bytes())?;
+    build.output_bytes(previous.as_bytes())?;
     let accounts = crate::accounts::UpdateAuthorityChange {
         authority: *authority,
         organization: *located.organization.address(),

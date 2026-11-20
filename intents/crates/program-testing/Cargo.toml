@@ -12,6 +12,7 @@ rust-version.workspace = true
 # `precompiles` loads the Ed25519 program, which a bunker's signed message runs through.
 [dependencies]
 anchor-v2-testing.workspace = true
+base64 = "=0.22.1"
 bs58 = "=0.5.1"
 litesvm = { version = "=0.18.2", default-features = false, features = ["precompiles"] }
 solana-account = "=4.7.0"

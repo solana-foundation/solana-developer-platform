@@ -4,6 +4,7 @@
 
 mod addresses;
 mod instructions;
+mod labels;
 mod state;
 
 use sdp_intents_spec::{AccountRole, Address};
@@ -13,10 +14,12 @@ pub use addresses::{
     program_data_address, version_address, UPGRADEABLE_LOADER,
 };
 pub use instructions::{
-    create_circuit, create_implementation, create_interface, create_organization, initialize_config,
-    set_organization_authority, set_organizations_gated, set_registry_admin, write_buffer, Approval, IndexAuthorities,
-    IndexChange, NewCircuit, NewImplementation, NewInterface, Publication,
+    account_discriminator, borsh_bytes, create_circuit, create_implementation, create_interface, create_organization,
+    initialize_config, instruction_discriminator, set_organization_authority, set_organizations_gated,
+    set_registry_admin, write_buffer, Approval, IndexAuthorities, IndexChange, NewCircuit, NewImplementation,
+    NewInterface, Publication,
 };
+pub use labels::{add_labels, labels_address, remove_labels, LabelEntry};
 pub use state::{
     ConfigView, Deprecation, IndexView, OrganizationView, VersionEntry, CIRCUIT_DISCRIMINATOR, CONFIG_DISCRIMINATOR,
     IMPLEMENTATION_DISCRIMINATOR, INDEX_DISCRIMINATOR, INTERFACE_DISCRIMINATOR, ORGANIZATION_DISCRIMINATOR,

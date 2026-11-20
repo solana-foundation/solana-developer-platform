@@ -6,7 +6,7 @@ use crate::state::index::VersionIndexV1;
 use crate::state::organization::OrganizationV1;
 use crate::state::INDEX_SEED;
 
-pub const CIRCUIT_KIND_SEED: &[u8] = &[DocumentKind::Circuit as u8];
+pub const CIRCUIT_KIND_SEED: &[u8] = &[DocumentKind::Circuit.code()];
 
 /// A circuit that shielded recipes name at an exact version (`DESIGN.md`, 4.17). Nothing approves a
 /// circuit: a recipe pins one version, which never changes.
@@ -38,11 +38,8 @@ pub struct CreateCircuitArgs {
 
 pub fn create_circuit(ctx: &mut Context<CreateCircuit>, args: CreateCircuitArgs) -> Result<()> {
     let organization = *ctx.accounts.organization.address();
-    let index = &mut *ctx.accounts.index;
-    index.kind = DocumentKind::Circuit.into();
-    index.organization = organization;
-    index.name_hash = args.name_hash;
-    index.update_authority = args.update_authority;
+    *ctx.accounts.index =
+        VersionIndexV1::new(DocumentKind::Circuit, organization, args.name_hash, args.update_authority);
 
     Ok(())
 }

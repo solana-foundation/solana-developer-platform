@@ -54,7 +54,12 @@ impl StatedBuilds<'_, '_> {
                 Ok(())
             }
             RecipeKind::Program => self.check_program(documents, intent, build),
-            _ => Err(RegistryError::WrongRecipeKind.into()),
+            RecipeKind::Remote
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::Shielded
+            | RecipeKind::Flow
+            | RecipeKind::Read
+            | RecipeKind::RemoteOutputs => Err(RegistryError::WrongRecipeKind.into()),
         }
     }
 

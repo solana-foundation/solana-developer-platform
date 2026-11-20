@@ -27,6 +27,11 @@ impl AccountRole {
     pub fn signer(self) -> bool {
         matches!(self, Self::ReadonlySigner | Self::WritableSigner)
     }
+
+    /// The role that grants each flag that either role grants.
+    pub fn union(self, other: Self) -> Self {
+        Self::new(self.writable() || other.writable(), self.signer() || other.signer())
+    }
 }
 
 #[cfg(test)]
@@ -38,5 +43,6 @@ mod tests {
         assert_eq!(u8::from(AccountRole::new(true, true)), 3);
         assert_eq!(u8::from(AccountRole::new(false, true)), 2);
         assert!(AccountRole::Writable.writable() && !AccountRole::Writable.signer());
+        assert_eq!(AccountRole::Writable.union(AccountRole::ReadonlySigner), AccountRole::WritableSigner);
     }
 }

@@ -8,12 +8,13 @@ use std::path::{Path, PathBuf};
 use base64::Engine as _;
 use serde_json::Value;
 
-use sdp_intents_client::{read_keypair_file, remote, Client, Keypair, MessageVersion};
+use sdp_intents_client::{json, plan_request, remote, Client, Keypair, MessageVersion};
+use sdp_intents_planner::json::presigned_from_json;
 use sdp_intents_planner::{Budget, ProviderSignature, Transaction, VerifiedTransaction};
 use sdp_intents_spec::Address;
 
-use crate::lint::{compile_tree, Outcome};
-use crate::prepare::plan_request;
+use crate::args::{address, keypair};
+use crate::lint::Outcome;
 use crate::tree::Tree;
 
 #[derive(clap::Args)]
@@ -40,7 +41,7 @@ pub struct CompileArgs {
     version: MessageVersion,
 
     /// A lookup table of a v0 transaction. Repeat it for each table.
-    #[arg(long = "lookup-table", value_parser = parse_address)]
+    #[arg(long = "lookup-table", value_parser = address)]
     lookup_tables: Vec<Address>,
 }
 
@@ -80,29 +81,34 @@ struct PlanFile {
     intents: Vec<Vec<u8>>,
 }
 
+/// What the signer reviewed: the outcome, and the bytes and the provider's signatures that the
+/// review covers. `send` signs these bytes, never the plan file's.
+struct Reviewed {
+    outcome: Outcome,
+    message: Vec<u8>,
+    presigned: Vec<ProviderSignature>,
+}
+
 pub fn verify(args: &VerifyArgs) -> Result<Outcome, String> {
     let client = Client::new(&args.rpc);
     let plan = read_plan(&args.plan, &client, &args.compile)?;
 
-    verified(&plan, &client, &args.root)
+    Ok(reviewed(plan, &client, &args.root)?.outcome)
 }
 
 pub fn send(args: &SendArgs) -> Result<Outcome, String> {
     let client = Client::new(&args.rpc);
     let plan = read_plan(&args.plan, &client, &args.compile)?;
+    let reviewed = reviewed(plan, &client, &args.root)?;
 
-    if verified(&plan, &client, &args.root)? == Outcome::Findings && !args.allow_unverified {
+    if reviewed.outcome == Outcome::Findings && !args.allow_unverified {
         return Err("the transaction does not prove the plan. Pass --allow-unverified to send it anyway.".into());
     }
 
-    let keypairs = args
-        .keypairs
-        .iter()
-        .map(|path| read_keypair_file(path).map_err(|error| format!("cannot read `{}`: {error}", path.display())))
-        .collect::<Result<Vec<Keypair>, _>>()?;
+    let keypairs = args.keypairs.iter().map(|path| keypair(path)).collect::<Result<Vec<Keypair>, _>>()?;
     let signers: Vec<&Keypair> = keypairs.iter().collect();
     let signature =
-        client.send_presigned(&plan.compiled, &signers, &plan.presigned).map_err(|error| error.to_string())?;
+        client.send_presigned(&reviewed.message, &signers, &reviewed.presigned).map_err(|error| error.to_string())?;
 
     println!("sent {signature}");
 
@@ -111,33 +117,44 @@ pub fn send(args: &SendArgs) -> Result<Outcome, String> {
 
 /// A provider's transaction holds no `verify_intent`, so the signer plans the request again with the
 /// transaction as the endpoint's answer, which checks every postcondition in a new simulation.
-/// Any other transaction proves its message through its `verify_intent`.
-fn verified(plan: &PlanFile, client: &Client, root: &Path) -> Result<Outcome, String> {
+/// That replan fails unless the request's recipe consumes these exact bytes, so a plan file that
+/// claims provider signatures cannot pass off a request that plans without them. Any other
+/// transaction proves its message through its `verify_intent`.
+fn reviewed(plan: PlanFile, client: &Client, root: &Path) -> Result<Reviewed, String> {
     if plan.presigned.is_empty() {
         let known: Vec<&[u8]> = plan.intents.iter().map(Vec::as_slice).collect();
-        let verified = client.verify_message(&plan.compiled, &known).map_err(|error| error.to_string())?;
+        let book = sdp_intents_client::json::book(plan.request.as_ref().and_then(|request| request.get("labels")))?;
+        let verified =
+            client.verify_message(&plan.compiled, &known, book.as_ref()).map_err(|error| error.to_string())?;
+        let outcome = report(&plan, &verified);
 
-        return Ok(report(plan, &verified));
+        return Ok(Reviewed { outcome, message: plan.compiled, presigned: Vec::new() });
     }
 
     let request = plan.request.as_ref().ok_or("the plan of a provider's transaction has no request")?;
     let text = serde_json::to_string(request).map_err(|error| error.to_string())?;
     let tree = Tree::read(root)?;
-    let compiled = compile_tree(&tree);
-    let text = match crate::prepare::in_base_units(client, &compiled.catalog, &text)? {
+    let checked = crate::lint::check(&tree).map_err(|findings| findings.render(crate::output::Format::Human))?;
+    let catalog = checked.catalog();
+    let text = match crate::prepare::in_base_units(client, catalog, &text)? {
         crate::prepare::BaseUnits::Rewritten(text) => text,
         crate::prepare::BaseUnits::Findings(report) => return Err(report.render("request", &text)),
     };
-    let compiled_request = compiled.catalog.compile_plan(&text).map_err(|report| report.render("request", &text))?;
-    let frozen = client.frozen(&plan.compiled, plan.presigned.clone()).map_err(|error| error.to_string())?;
-    let replanned = client.replan(&plan_request(&compiled_request), frozen).map_err(|error| error.to_string())?;
-    let matches = replanned.message == plan.message;
+    let compiled_request = catalog.compile_plan(&text).map_err(|report| report.render("request", &text))?;
+    let verified = client
+        .verify_provider_transaction(&plan_request(&compiled_request), &plan.compiled, plan.presigned)
+        .map_err(|error| error.to_string())?;
+    let matches = verified.message() == plan.message;
 
-    println!("{}", replanned.message);
+    println!("{}", verified.message());
     println!("A new simulation of the provider's transaction checks every guarantee. Nothing onchain checks them.");
     println!("{}", if matches { "The message matches the plan." } else { "The message differs from the plan." });
 
-    Ok(if matches { Outcome::Clean } else { Outcome::Findings })
+    Ok(Reviewed {
+        outcome: if matches { Outcome::Clean } else { Outcome::Findings },
+        message: verified.signable_message().to_vec(),
+        presigned: verified.presigned().to_vec(),
+    })
 }
 /// Prints what the transaction proves. A message that differs from the plan's, or an instruction
 /// that no segment holds, is a finding.
@@ -167,7 +184,7 @@ fn read_plan(path: &Path, client: &Client, compile: &CompileArgs) -> Result<Plan
         let transaction = planned_transaction(&value)?;
         let compiled =
             client.compile(&transaction, compile.version, &compile.lookup_tables).map_err(|error| error.to_string())?;
-        println!("messageBytes {}", base64::engine::general_purpose::STANDARD.encode(compiled.bytes()));
+        println!("messageBytes {}", json::base64(compiled.bytes()));
 
         return Ok(PlanFile {
             message: message.to_owned(),
@@ -183,12 +200,7 @@ fn read_plan(path: &Path, client: &Client, compile: &CompileArgs) -> Result<Plan
     }
 
     let compiled = base64::engine::general_purpose::STANDARD.decode(compiled).map_err(|error| error.to_string())?;
-    let presigned = value
-        .pointer("/transaction/presigned")
-        .and_then(Value::as_array)
-        .map(|listed| listed.iter().map(provider_signature).collect::<Result<Vec<_>, _>>())
-        .transpose()?
-        .unwrap_or_default();
+    let presigned = presigned_from_json(value.pointer("/transaction/presigned"))?;
 
     Ok(PlanFile { message: message.to_owned(), compiled, presigned, request, intents })
 }
@@ -210,7 +222,7 @@ fn planned_transaction(plan: &Value) -> Result<Transaction, String> {
         .map_err(|error| error.to_string())?;
 
     Ok(Transaction {
-        fee_payer: parse_address(text("/request/payers/fee")?)?,
+        fee_payer: address(text("/request/payers/fee")?)?,
         instructions,
         budget: Budget {
             compute_unit_limit: limit("/computeBudget/unitLimit")?,
@@ -223,21 +235,4 @@ fn planned_transaction(plan: &Value) -> Result<Transaction, String> {
 
 fn parse_version(text: &str) -> Result<MessageVersion, String> {
     MessageVersion::parse(text).ok_or_else(|| "the version is `legacy`, `0`, or `1`".to_owned())
-}
-
-fn parse_address(text: &str) -> Result<Address, String> {
-    let bytes = bs58::decode(text).into_vec().map_err(|_| format!("`{text}` is not base58"))?;
-
-    <[u8; 32]>::try_from(bytes).map(Address).map_err(|_| format!("`{text}` is not an address"))
-}
-
-fn provider_signature(entry: &Value) -> Result<ProviderSignature, String> {
-    let decode = |key: &str| entry.get(key).and_then(Value::as_str).and_then(|text| bs58::decode(text).into_vec().ok());
-    let signer = decode("address").and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
-    let signature = decode("signature").and_then(|bytes| <[u8; 64]>::try_from(bytes).ok());
-
-    match (signer, signature) {
-        (Some(signer), Some(signature)) => Ok(ProviderSignature { signer: Address(signer), signature }),
-        _ => Err("each `presigned` entry has a base58 address and signature".into()),
-    }
 }

@@ -20,8 +20,8 @@ const PROVE_TIMEOUT: Duration = Duration::from_secs(600);
 /// Proving uses every core of the prover, so more calls at once only queue there and hold memory.
 const CONCURRENT_PROOFS: usize = 4;
 
-/// The route refuses a larger body. It equals axum's default, which the e2e's service-proved spend
-/// fits under.
+/// The route refuses a larger body, and the service relays no larger answer. It equals axum's
+/// default, which the e2e's service-proved spend fits under. A proof answer is a few kilobytes.
 pub const BODY_LIMIT: usize = 2 * 1024 * 1024;
 
 /// The service's prover.
@@ -32,6 +32,8 @@ pub struct Prover {
 }
 
 impl Prover {
+    /// The prover is the operator's, so its client is its own, with no redirects.
+    #[allow(clippy::disallowed_methods, reason = "the prover's URL is operator configuration, not a document's")]
     pub fn new(url: &str) -> Result<Self, String> {
         let http = reqwest::Client::builder()
             .timeout(PROVE_TIMEOUT)
@@ -104,12 +106,43 @@ async fn relay(prover: Option<&Prover>, forwarded: Forwarded) -> Result<Response
         .into_iter()
         .filter_map(|name| answer.headers().get(&name).cloned().map(|value| (name, value)))
         .collect();
-    let bytes = answer.bytes().await.map_err(unavailable)?;
+    let bytes = capped(answer).await.map_err(|error| match error {
+        Capped::TooLarge => {
+            ServiceError::new(StatusCode::BAD_GATEWAY, "proverUnavailable", "the prover's answer is too large")
+        }
+        Capped::Failed(error) => unavailable(error),
+    })?;
 
     let mut response = (status, bytes).into_response();
     response.headers_mut().extend(kept);
 
     Ok(response)
+}
+
+enum Capped {
+    TooLarge,
+    Failed(reqwest::Error),
+}
+
+/// The answer's body, read chunk by chunk up to [`BODY_LIMIT`].
+async fn capped(mut answer: reqwest::Response) -> Result<Vec<u8>, Capped> {
+    let limit = u64::try_from(BODY_LIMIT).unwrap_or(u64::MAX);
+
+    if answer.content_length().is_some_and(|length| length > limit) {
+        return Err(Capped::TooLarge);
+    }
+
+    let mut bytes = Vec::new();
+
+    while let Some(chunk) = answer.chunk().await.map_err(Capped::Failed)? {
+        if bytes.len().saturating_add(chunk.len()) > BODY_LIMIT {
+            return Err(Capped::TooLarge);
+        }
+
+        bytes.extend_from_slice(&chunk);
+    }
+
+    Ok(bytes)
 }
 
 /// Every permit is in use. The caller retries, or proves in its own host.

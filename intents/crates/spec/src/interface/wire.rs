@@ -106,6 +106,27 @@ impl OutputV1 {
     }
 }
 
+/// Spec 1.4 adds it after `InterfaceLandedV1`: the labels list that suggests values for the inputs,
+/// and the kind of entry that each input takes. A UI lists them. No message prints them, because the
+/// list's owner can change them (`DESIGN.md`, 4.5).
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct InterfaceSuggestionsV1 {
+    /// The organization that owns the list, or zero when the interface names none.
+    pub owner: crate::Address,
+    /// The list's name. Its SHA-256 is a seed of the list's address.
+    pub name: PoolRefV1,
+    pub input_kinds: TableRefV1,
+}
+
+/// The kind of the suggestions for one input, such as `kamino.vault`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Pod, Zeroable)]
+pub struct InputKindV1 {
+    pub input: u8,
+    pub kind: PoolRefV1,
+}
+
 impl LandedOutputV1 {
     pub fn value_type(&self) -> Result<ValueType, SpecError> {
         ValueType::try_from(self.value_type)
@@ -128,5 +149,7 @@ mod tests {
         assert_eq!(size_of::<InterfaceExtensionV1>(), 3);
         assert_eq!(size_of::<InterfaceLandedV1>(), 3);
         assert_eq!(size_of::<LandedOutputV1>(), 7);
+        assert_eq!(size_of::<InterfaceSuggestionsV1>(), 39);
+        assert_eq!(size_of::<InputKindV1>(), 5);
     }
 }

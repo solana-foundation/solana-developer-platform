@@ -1,27 +1,27 @@
 //! The registry as JSON resources: organizations, interfaces, implementations, and each published
 //! version with its document in the definition format that `intents/definitions` uses.
 //!
-//! A list reads two `getProgramAccounts` calls, filtered by discriminator, and one
-//! `getMultipleAccounts` call for the documents that name each index. A single index or version
-//! reads only the addresses that its organization, name, and version derive.
+//! A list reads the organizations and indexes of the registry listing (`listing.rs`) through the
+//! cache, then the document that names each index. The follower keeps the first two current and the
+//! documents are pinned, so a list after the start-up read makes no RPC call. A single index or
+//! version reads only the addresses that its organization, name, and version derive.
 
 use std::collections::HashMap;
 
-use base64::Engine as _;
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
 use sdp_intents_chain::{CachedRpc, Freshness, ProgramAccount};
-use sdp_intents_compiler::{
-    decompile_circuit, decompile_implementation, decompile_interface, format_version, Id, Organizations,
-};
+use sdp_intents_client::json::{base58, base64};
+use sdp_intents_compiler::{decompile_circuit, decompile_implementation, decompile_interface, Id, Organizations};
 use sdp_intents_registry_client::{
     version_address, Deprecation, IndexView, OrganizationView, VersionEntry, INDEX_DISCRIMINATOR,
     ORGANIZATION_DISCRIMINATOR, REGISTRY_PROGRAM,
 };
+
+use crate::listing::RegistryListing;
 use sdp_intents_spec::wire::{DocumentKind, SemverV1};
 use sdp_intents_spec::{Address, Circuit, Implementation, Interface};
 
-use crate::describe::base58;
 use crate::error::ServiceError;
 use crate::registry::{released, IndexKey, Registry, VersionChoice};
 
@@ -38,8 +38,8 @@ struct NamedIndex {
 }
 
 /// `GET /v1/registry`: every organization, interface, and implementation, without documents.
-pub async fn registry(chain: &CachedRpc) -> Result<Value, ServiceError> {
-    let snapshot = Snapshot::read(chain).await?;
+pub async fn registry(chain: &CachedRpc, listing: &RegistryListing) -> Result<Value, ServiceError> {
+    let snapshot = Snapshot::read(chain, listing).await?;
 
     Ok(json!({
         "organizations": snapshot.organizations(),
@@ -49,24 +49,32 @@ pub async fn registry(chain: &CachedRpc) -> Result<Value, ServiceError> {
     }))
 }
 
-pub async fn organizations(chain: &CachedRpc) -> Result<Value, ServiceError> {
-    let organizations = chain.program_accounts(&REGISTRY_PROGRAM, &ORGANIZATION_DISCRIMINATOR).await?;
+pub async fn organizations(chain: &CachedRpc, listing: &RegistryListing) -> Result<Value, ServiceError> {
+    let organizations = listed(chain, &listing.get()?.organizations, &ORGANIZATION_DISCRIMINATOR).await?;
 
     Ok(json!({ "organizations": organizations.iter().filter_map(organization_json).collect::<Vec<_>>() }))
 }
 
-pub async fn kind_list(chain: &CachedRpc, kind: DocumentKind) -> Result<Value, ServiceError> {
-    let snapshot = Snapshot::read(chain).await?;
+pub async fn kind_list(
+    chain: &CachedRpc,
+    listing: &RegistryListing,
+    kind: DocumentKind,
+) -> Result<Value, ServiceError> {
+    let snapshot = Snapshot::read(chain, listing).await?;
 
     Ok(json!({ list_key(kind): snapshot.summaries(kind, None) }))
 }
 
 /// The implementations of one interface, approved or not, each with whether the interface approves it.
-pub async fn implementations_of(chain: &CachedRpc, interface: &Id) -> Result<Value, ServiceError> {
+pub async fn implementations_of(
+    chain: &CachedRpc,
+    listing: &RegistryListing,
+    interface: &Id,
+) -> Result<Value, ServiceError> {
     let index = Registry { chain }.indexes(vec![IndexKey::interface(interface)]).await?;
     let address =
         index.first().map(|index| index.address).ok_or_else(|| unknown(DocumentKind::Interface, interface))?;
-    let snapshot = Snapshot::read(chain).await?;
+    let snapshot = Snapshot::read(chain, listing).await?;
 
     Ok(json!({ "implementations": snapshot.summaries(DocumentKind::Implementation, Some(&address)) }))
 }
@@ -84,7 +92,7 @@ pub async fn index(chain: &CachedRpc, key: IndexKey) -> Result<Value, ServiceErr
     let mut summary = match kind {
         DocumentKind::Interface => interface_summary(&id, &index.address, &view),
         DocumentKind::Circuit => circuit_summary(&id, &index.address, &view),
-        _ => {
+        DocumentKind::Implementation | DocumentKind::Intent => {
             let interface = interface_of(chain, &view, &index.address).await?;
 
             implementation_summary(&id, &index.address, &view, interface.as_ref())
@@ -138,7 +146,7 @@ pub async fn version(chain: &CachedRpc, key: IndexKey, version: SemverV1) -> Res
     let entry = view.entry(&version).ok_or_else(|| no_version(&id, version))?;
 
     if entry.removed {
-        return Err(ServiceError::refused("removed", format!("{id}@{} was removed", format_version(version))));
+        return Err(ServiceError::refused("removed", format!("{id}@{} was removed", version)));
     }
 
     let replacement: Vec<Address> =
@@ -150,12 +158,14 @@ pub async fn version(chain: &CachedRpc, key: IndexKey, version: SemverV1) -> Res
     let document = match kind {
         DocumentKind::Interface => interface_document(&bytes, &id, &view)?,
         DocumentKind::Circuit => circuit_document(&bytes, &id, &view)?,
-        _ => implementation_document(chain, &bytes, &id, &view).await?,
+        DocumentKind::Implementation | DocumentKind::Intent => {
+            implementation_document(chain, &bytes, &id, &view).await?
+        }
     };
 
     Ok(json!({
         "id": id.to_string(),
-        "version": format_version(version),
+        "version": version.to_string(),
         "address": base58(&address),
         "publishSlot": entry.publish_slot.to_string(),
         "approved": entry.approved,
@@ -170,13 +180,13 @@ pub async fn version(chain: &CachedRpc, key: IndexKey, version: SemverV1) -> Res
 fn circuit_document(bytes: &[u8], id: &Id, view: &IndexView<'_>) -> Result<Value, ServiceError> {
     let organizations = Organizations::from([(*view.organization(), id.organization.clone())]);
 
-    decompile_circuit(bytes, &organizations).map_err(|error| ServiceError::refused("badDocument", error.to_string()))
+    decompile_circuit(bytes, &organizations).map_err(ServiceError::bad_document)
 }
 
 fn interface_document(bytes: &[u8], id: &Id, view: &IndexView<'_>) -> Result<Value, ServiceError> {
     let organizations = Organizations::from([(*view.organization(), id.organization.clone())]);
 
-    decompile_interface(bytes, &organizations).map_err(|error| ServiceError::refused("badDocument", error.to_string()))
+    decompile_interface(bytes, &organizations).map_err(ServiceError::bad_document)
 }
 
 /// An implementation names its interface's inputs by position, so the interface version that it
@@ -187,8 +197,7 @@ async fn implementation_document(
     id: &Id,
     view: &IndexView<'_>,
 ) -> Result<Value, ServiceError> {
-    let implementation =
-        Implementation::parse(bytes).map_err(|error| ServiceError::refused("badDocument", error.to_string()))?;
+    let implementation = Implementation::parse(bytes).map_err(ServiceError::bad_document)?;
     let implements = implementation.implements();
     let interface_address =
         version_address(DocumentKind::Interface, &implements.publisher, &implements.name_hash, &implements.version)
@@ -213,15 +222,15 @@ async fn implementation_document(
         .chain(circuit_publisher.zip(circuit_organization))
         .collect();
 
-    decompile_implementation(bytes, &interface, &organizations)
-        .map_err(|error| ServiceError::refused("badDocument", error.to_string()))
+    decompile_implementation(bytes, &interface, &organizations).map_err(ServiceError::bad_document)
 }
 
 impl Snapshot {
     /// The organizations and indexes, then one read of the document that names each index.
-    async fn read(chain: &CachedRpc) -> Result<Self, ServiceError> {
-        let organizations = chain.program_accounts(&REGISTRY_PROGRAM, &ORGANIZATION_DISCRIMINATOR).await?;
-        let indexes = chain.program_accounts(&REGISTRY_PROGRAM, &INDEX_DISCRIMINATOR).await?;
+    async fn read(chain: &CachedRpc, listing: &RegistryListing) -> Result<Self, ServiceError> {
+        let listed_now = listing.get()?;
+        let organizations = listed(chain, &listed_now.organizations, &ORGANIZATION_DISCRIMINATOR).await?;
+        let indexes = listed(chain, &listed_now.indexes, &INDEX_DISCRIMINATOR).await?;
         let names: HashMap<Address, String> = organizations
             .iter()
             .filter_map(|listed| Some((listed.address, organization_name(&listed.account.data)?)))
@@ -270,7 +279,7 @@ impl Snapshot {
                 let mut summary = match kind {
                     DocumentKind::Interface => interface_summary(id, &index.address, &view),
                     DocumentKind::Circuit => circuit_summary(id, &index.address, &view),
-                    _ => implementation_summary(
+                    DocumentKind::Implementation | DocumentKind::Intent => implementation_summary(
                         id,
                         &index.address,
                         &view,
@@ -299,14 +308,56 @@ impl Snapshot {
     }
 }
 
-/// The id of each index at `addresses`, from a read of the registry. It reads nothing when
-/// `addresses` is empty, so a request that names no deprecated document pays nothing.
+/// The accounts at `addresses` that the registry owns and whose data starts with `discriminator`.
+async fn listed(
+    chain: &CachedRpc,
+    addresses: &[Address],
+    discriminator: &[u8],
+) -> Result<Vec<ProgramAccount>, ServiceError> {
+    let accounts = chain.accounts(addresses, Freshness::Live).await?;
+
+    Ok(addresses
+        .iter()
+        .zip(accounts)
+        .filter_map(|(address, account)| Some(ProgramAccount { address: *address, account: account? }))
+        .filter(|listed| listed.account.owner == REGISTRY_PROGRAM && listed.account.data.starts_with(discriminator))
+        .collect())
+}
+
+/// The id of each index at `addresses`: one read of the indexes, then one of their organizations
+/// and shown documents. It reads nothing when `addresses` is empty, so a request that names no
+/// deprecated document pays nothing.
 pub async fn index_ids(chain: &CachedRpc, addresses: &[Address]) -> Result<HashMap<Address, Id>, ServiceError> {
     if addresses.is_empty() {
         return Ok(HashMap::new());
     }
 
-    Ok(Snapshot::read(chain).await?.ids())
+    let indexes = listed(chain, addresses, &INDEX_DISCRIMINATOR).await?;
+    let choices: Vec<(Address, Address, VersionChoice)> = indexes
+        .iter()
+        .filter_map(|index| {
+            let view = IndexView::parse(&index.account.data).ok()?;
+
+            Some((index.address, *view.organization(), VersionChoice::of(&view, &shown(&view)?).ok()?))
+        })
+        .collect();
+    let reads = choices
+        .iter()
+        .map(|(_, organization, choice)| Ok([*organization, choice.address()?]))
+        .collect::<Result<Vec<_>, ServiceError>>()?
+        .concat();
+    let accounts = chain.accounts(&reads, Freshness::Published).await?;
+
+    Ok(choices
+        .iter()
+        .zip(accounts.as_chunks::<2>().0)
+        .filter_map(|((address, _, choice), [organization, version])| {
+            let organization = organization_name(&organization.as_ref()?.data)?;
+            let name = document_name(&choice.document(version.clone()).ok()?)?;
+
+            Some((*address, Id { organization, name }))
+        })
+        .collect())
 }
 
 /// `null`, or the replacement's id and the end of life as a UTC time.
@@ -342,29 +393,29 @@ async fn documents(chain: &CachedRpc, choices: &[Option<VersionChoice>]) -> Resu
 }
 
 fn interface_summary(id: &Id, address: &Address, view: &IndexView<'_>) -> Value {
-    json!({
-        "id": id.to_string(),
-        "organization": id.organization,
-        "name": id.name,
-        "address": base58(address),
-        "head": view.head().map(format_version),
-        "versions": view.versions().map(version_json).collect::<Vec<_>>(),
-        "updateAuthority": base58(view.update_authority()),
-        "approveAuthority": base58(view.approve_authority()),
-        "approveNewVersions": view.approve_new_versions(),
-    })
+    let mut summary = index_fields(id, address, view);
+    summary.insert("approveAuthority".to_owned(), json!(base58(view.approve_authority())));
+    summary.insert("approveNewVersions".to_owned(), json!(view.approve_new_versions()));
+
+    Value::Object(summary)
 }
 
 fn circuit_summary(id: &Id, address: &Address, view: &IndexView<'_>) -> Value {
-    json!({
-        "id": id.to_string(),
-        "organization": id.organization,
-        "name": id.name,
-        "address": base58(address),
-        "head": view.head().map(format_version),
-        "versions": view.versions().map(version_json).collect::<Vec<_>>(),
-        "updateAuthority": base58(view.update_authority()),
-    })
+    Value::Object(index_fields(id, address, view))
+}
+
+fn index_fields(id: &Id, address: &Address, view: &IndexView<'_>) -> Map<String, Value> {
+    let fields = [
+        ("id", json!(id.to_string())),
+        ("organization", json!(id.organization)),
+        ("name", json!(id.name)),
+        ("address", json!(base58(address))),
+        ("head", json!(view.head().map(|version| version.to_string()))),
+        ("versions", json!(view.versions().map(version_json).collect::<Vec<_>>())),
+        ("updateAuthority", json!(base58(view.update_authority()))),
+    ];
+
+    fields.into_iter().map(|(key, value)| (key.to_owned(), value)).collect()
 }
 
 fn implementation_summary(
@@ -380,7 +431,7 @@ fn implementation_summary(
         "address": base58(address),
         "interface": interface.map(|interface| interface.id.to_string()),
         "approved": interface.is_some_and(|interface| interface.approves),
-        "head": view.head().map(format_version),
+        "head": view.head().map(|version| version.to_string()),
         "versions": view.versions().map(version_json).collect::<Vec<_>>(),
         "updateAuthority": base58(view.update_authority()),
     })
@@ -415,7 +466,7 @@ pub(crate) fn organization_name(data: &[u8]) -> Option<String> {
 
 fn version_json(entry: VersionEntry) -> Value {
     json!({
-        "version": format_version(entry.version),
+        "version": entry.version.to_string(),
         "publishSlot": entry.publish_slot.to_string(),
         "approved": entry.approved,
         "removed": entry.removed,
@@ -427,7 +478,7 @@ fn list_key(kind: DocumentKind) -> &'static str {
     match kind {
         DocumentKind::Interface => "interfaces",
         DocumentKind::Circuit => "circuits",
-        _ => "implementations",
+        DocumentKind::Implementation | DocumentKind::Intent => "implementations",
     }
 }
 
@@ -435,22 +486,18 @@ fn unknown(kind: DocumentKind, id: &Id) -> ServiceError {
     let (code, noun) = match kind {
         DocumentKind::Interface => ("unknownInterface", "interface"),
         DocumentKind::Circuit => ("unknownCircuit", "circuit"),
-        _ => ("unknownImplementation", "implementation"),
+        DocumentKind::Implementation | DocumentKind::Intent => ("unknownImplementation", "implementation"),
     };
 
     ServiceError::not_found(code, format!("the registry holds no {noun} `{id}`"))
 }
 
 fn no_version(id: &Id, version: SemverV1) -> ServiceError {
-    ServiceError::not_found("noVersion", format!("the registry holds no version {} of {id}", format_version(version)))
+    ServiceError::not_found("noVersion", format!("the registry holds no version {} of {id}", version))
 }
 
 fn text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes).into_owned()
-}
-
-fn base64(bytes: &[u8]) -> String {
-    base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 #[cfg(test)]

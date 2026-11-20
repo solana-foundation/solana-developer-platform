@@ -8,15 +8,11 @@ use alloc::vec::Vec;
 
 use sdp_intents_builder::stated::expand_section;
 use sdp_intents_engine::Recipe;
-use sdp_intents_spec::builder::StatedBuild;
-use sdp_intents_spec::{AccountRole, Address};
+use sdp_intents_spec::builder::{ReadyInstruction, ReadyInstructions, StatedBuild};
+use sdp_intents_spec::{Address, SpecError};
 
 use crate::compile::BuiltInstruction;
 use crate::refusal::{Refusal, Stop};
-use crate::view_chain::ViewChain;
-
-const HEADER_LEN: usize = 32 + 1 + 2;
-const META_LEN: usize = 32 + 1;
 
 /// The accounts of the build's last `MoreAccounts` round.
 pub fn extra_accounts(build: &StatedBuild<'_>) -> Vec<Address> {
@@ -28,48 +24,28 @@ pub fn extra_accounts(build: &StatedBuild<'_>) -> Vec<Address> {
 pub fn instructions(
     build: &StatedBuild<'_>,
     recipe: &Recipe<'_>,
-    chain: &ViewChain<'_>,
+    called: &[Address],
     vault: &Address,
 ) -> Result<Vec<BuiltInstruction>, Stop> {
-    let extra = extra_accounts(build);
-    let call = recipe.builder_call(chain, &extra).map_err(|_| Refusal::BadIntent)?;
-    let called = call.accounts().map(|account| account.map(|account| *account.address));
-    let called = called.collect::<Result<Vec<_>, _>>().map_err(|_| Refusal::BadIntent)?;
     let addresses = recipe.implementation().addresses().map_err(|_| Refusal::BadIntent)?;
-    let references: Vec<Address> = called.into_iter().chain([*vault]).chain(addresses.iter().copied()).collect();
+    let references: Vec<Address> = called.iter().chain([vault]).chain(addresses.iter()).copied().collect();
     let section = expand_section(build.section, &references).map_err(|_| Refusal::BadBuild)?;
 
     read_section(&section)
 }
 
 /// The instructions of a section: each header, its account metas, and its data.
-fn read_section(mut bytes: &[u8]) -> Result<Vec<BuiltInstruction>, Stop> {
-    let mut instructions = Vec::new();
-
-    while !bytes.is_empty() {
-        let (header, rest) = bytes.split_first_chunk::<HEADER_LEN>().ok_or(Refusal::BadBuild)?;
-        let (program, counts) = header.split_first_chunk::<32>().ok_or(Refusal::BadBuild)?;
-        let [num_accounts, low, high] = *counts.first_chunk::<3>().ok_or(Refusal::BadBuild)?;
-        let metas_len = usize::from(num_accounts).checked_mul(META_LEN).ok_or(Refusal::BadBuild)?;
-        let (metas, rest) = rest.split_at_checked(metas_len).ok_or(Refusal::BadBuild)?;
-        let (data, rest) =
-            rest.split_at_checked(usize::from(u16::from_le_bytes([low, high]))).ok_or(Refusal::BadBuild)?;
-
-        let accounts = metas
-            .as_chunks::<META_LEN>()
-            .0
+fn read_section(section: &[u8]) -> Result<Vec<BuiltInstruction>, Stop> {
+    let read = |instruction: Result<ReadyInstruction<'_>, SpecError>| {
+        let instruction = instruction.map_err(|_| Refusal::BadBuild)?;
+        let accounts = instruction
+            .accounts
             .iter()
-            .map(|meta| {
-                let (address, role) = meta.split_first_chunk::<32>().ok_or(Refusal::BadBuild)?;
-                let role = role.first().and_then(|role| AccountRole::try_from(*role).ok()).ok_or(Refusal::BadBuild)?;
-
-                Ok((Address(*address), role))
-            })
+            .map(|meta| meta.role().map(|role| (meta.address, role)).map_err(|_| Refusal::BadBuild))
             .collect::<Result<Vec<_>, Refusal>>()?;
 
-        instructions.push(BuiltInstruction { program: Address(*program), accounts, data: data.to_vec() });
-        bytes = rest;
-    }
+        Ok(BuiltInstruction { program: *instruction.program, accounts, data: instruction.data.to_vec() })
+    };
 
-    Ok(instructions)
+    Ok(ReadyInstructions::until_end(section).map(read).collect::<Result<_, Refusal>>()?)
 }

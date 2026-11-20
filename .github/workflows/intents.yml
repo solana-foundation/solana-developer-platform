@@ -1,0 +1,159 @@
+name: Intents
+
+# The intents prototype's checks: both Rust workspaces, the definitions, and the TypeScript of the
+# verifier package and the playground. A lint or a check that no job runs holds only while someone
+# remembers it, so every rule that the code relies on runs here.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    paths:
+      - "intents/**"
+      - "packages/sdp-intents/**"
+      - "packages/sdp-intents-verifier/**"
+      - "apps/intents-playground/**"
+      - ".github/workflows/intents.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "intents/**"
+      - "packages/sdp-intents/**"
+      - "packages/sdp-intents-verifier/**"
+      - "apps/intents-playground/**"
+      - ".github/workflows/intents.yml"
+
+concurrency:
+  group: intents-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  crates:
+    name: Intents crates
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: intents
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Clippy with every target
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        run: cargo test --workspace
+
+      # The engine runs onchain, so it builds with no `std` and no heap.
+      - name: Engine without std
+        run: cargo build -q -p sdp-intents-engine --target thumbv7em-none-eabi
+
+      - name: Verifier for WebAssembly
+        run: cargo build -q -p sdp-intents-verifier-wasm --target wasm32-unknown-unknown
+
+      - name: Docs
+        run: cargo doc -q --no-deps --workspace
+        env:
+          RUSTDOCFLAGS: -D warnings
+
+      - name: Definitions
+        run: cargo run -q -p sdp-intents-cli -- lint
+
+  programs:
+    name: Intents programs
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: intents
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the toolchain of rust-toolchain.toml
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - name: Install Agave 4.3.2
+        run: |
+          sh -c "$(curl -sSfL https://release.anza.xyz/v4.3.2/install)"
+          echo "$HOME/.local/share/solana/install/active_release/bin" >> "$GITHUB_PATH"
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.22.1
+
+      - name: Format
+        working-directory: intents/programs
+        run: cargo fmt --all -- --check
+
+      # The tests load each program's build and the mainnet programs, checked against pinned hashes.
+      - name: Build the programs
+        run: |
+          cd programs
+          for manifest in */Cargo.toml; do
+            if grep -q cdylib "$manifest"; then cargo build-sbf --manifest-path "$manifest"; fi
+          done
+          cargo build-sbf --manifest-path private-earn/Cargo.toml --features private --sbf-out-dir target/deploy/private
+
+      - name: Fetch the mainnet programs
+        run: node programs/tools/fetch-programs.mjs
+
+      - name: Clippy with every target
+        working-directory: intents/programs
+        run: cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Tests
+        working-directory: intents/programs
+        run: cargo test --workspace
+
+      - name: Tests of the private build
+        working-directory: intents/programs
+        run: cargo test -p private-earn --features private
+
+  typescript:
+    name: Intents TypeScript
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@ea17c68df8912ef543352723c149a84f56e3d413
+        with:
+          version: 10.16.0
+
+      - name: Setup Node
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24.22.1
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Verifier package
+        run: |
+          pnpm --filter @sdp/intents-verifier exec tsc --noEmit -p .
+          pnpm --filter @sdp/intents-verifier lint
+
+      - name: Playground
+        run: |
+          pnpm --filter intents-playground exec tsc --noEmit -p .
+          pnpm --filter intents-playground lint
+
+      # Untrusted data never chooses what a wallet signs, so no service field reaches the wallet as
+      # the list of instructions to accept unverified.
+      - name: No service field chooses what the wallet signs
+        run: |
+          if grep -rnE 'step\.unverified|unverified:\s*step\.|Array\.from\(\{ length: built\.instructions' apps/intents-playground/src; then
+            echo "a service field reaches the wallet's list of unverified instructions" >&2
+            exit 1
+          fi

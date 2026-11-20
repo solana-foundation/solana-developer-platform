@@ -1,6 +1,6 @@
 [package]
 name = "token-2022-builder"
-description = "The builder of solana.org/token-2022-transfer: a Token-2022 transfer, with what the mint's extensions need"
+description = "The builder of solana.org/token2022.transfer: a Token-2022 transfer, with what the mint's extensions need"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -22,6 +22,8 @@ anchor-lang.workspace = true
 bytemuck.workspace = true
 pinocchio.workspace = true
 sdp-intents-builder = { path = "../../crates/builder" }
+sdp-intents-engine = { path = "../../crates/engine" }
+sdp-intents-spec.workspace = true
 
 # The tests create mints with the instructions of the interface crate, and check the layouts that
 # the builder reads against its types. The Solana crates are the versions that LiteSVM 0.18 uses.

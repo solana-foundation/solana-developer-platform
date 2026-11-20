@@ -194,8 +194,8 @@ mod tests {
 
     #[test]
     fn escapes_slashes_in_keys() {
-        let index = SpanIndex::build(r#"{ "approvals": { "solana.org/spl-token-transfer": ["1.0.0"] } }"#);
+        let index = SpanIndex::build(r#"{ "approvals": { "solana.org/splToken.transfer": ["1.0.0"] } }"#);
 
-        assert!(index.value("/approvals/solana.org~1spl-token-transfer/0").is_some());
+        assert!(index.value("/approvals/solana.org~1splToken.transfer/0").is_some());
     }
 }

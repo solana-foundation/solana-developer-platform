@@ -8,12 +8,13 @@
 use anchor_lang::prelude::*;
 use bytemuck::{bytes_of, Pod, Zeroable};
 use pinocchio::account::{Ref, RefMut};
+use sdp_intents_spec::account_fixed;
 use sdp_intents_spec::wire::DocumentKind;
 
 use crate::error::RegistryError;
 use crate::state::validated::{Layout, Validated};
 use crate::state::wire::{PodBool, PodU32, PodU64, SemverV1};
-use crate::state::{compare_versions, owned_data, owned_data_mut};
+use crate::state::{compare_versions, owned_data, owned_fixed_mut};
 
 #[account]
 pub struct VersionIndexV1 {
@@ -38,6 +39,13 @@ pub struct VersionIndexV1 {
     pub replaced_by: Address,
     /// The Unix time after which the publisher stops supporting the document, or zero.
     pub end_of_life: PodU64,
+}
+
+impl VersionIndexV1 {
+    /// A new index of `kind`. Every other field starts at zero.
+    pub fn new(kind: DocumentKind, organization: Address, name_hash: [u8; 32], update_authority: Address) -> Self {
+        Self { kind: kind.into(), organization, name_hash, update_authority, ..Self::zeroed() }
+    }
 }
 
 #[repr(C)]
@@ -67,9 +75,7 @@ pub struct Index<'a> {
 impl<'a> Index<'a> {
     /// The account must be exactly the fixed part and the two lists that the counts give.
     pub fn parse(data: &'a [u8]) -> Result<Self> {
-        let header: &VersionIndexV1 =
-            bytemuck::try_from_bytes(data.get(8..FIXED_LEN).ok_or(RegistryError::WrongAccount)?)
-                .map_err(|_| RegistryError::WrongAccount)?;
+        let header: &VersionIndexV1 = account_fixed(data).ok_or(RegistryError::WrongAccount)?;
         let versions_end = approved_offset(header.version_count.get(), 0)?;
         let end = approved_offset(header.version_count.get(), header.approved_count.get())?;
 
@@ -116,6 +122,24 @@ impl<'a> Index<'a> {
     pub fn approves(&self, implementation_index: &Address) -> bool {
         self.approved.contains(implementation_index)
     }
+
+    /// The live versions next to `version` in its major: the highest one below it and the lowest
+    /// one above it. A removed version has no account, and nothing binds to it.
+    pub fn neighbours(&self, version: &SemverV1) -> Neighbours<'a> {
+        let position = self.find(version).unwrap_or_else(|position| position);
+        let (below, above) = self.versions.split_at(position.min(self.versions.len()));
+        let live = |entry: &&VersionEntryV1| entry.version.major == version.major && !entry.removed.get();
+        let above = above.iter().skip_while(|entry| compare_versions(&entry.version, version).is_eq());
+
+        Neighbours { lower: below.iter().rev().find(live), higher: above.into_iter().find(live) }
+    }
+}
+
+/// The live versions on each side of a version in its major.
+#[derive(Clone, Copy)]
+pub struct Neighbours<'a> {
+    pub lower: Option<&'a VersionEntryV1>,
+    pub higher: Option<&'a VersionEntryV1>,
 }
 
 pub fn load(view: &AccountView) -> Result<Ref<'_, [u8]>> {
@@ -133,10 +157,7 @@ pub type IndexAccount = Validated<VersionIndexV1>;
 impl Validated<VersionIndexV1> {
     /// The fixed part, for one read.
     pub fn header(&self) -> Result<Ref<'_, VersionIndexV1>> {
-        Ref::try_map(self.data()?, |data| {
-            data.get(8..FIXED_LEN).and_then(|bytes| bytemuck::try_from_bytes(bytes).ok()).ok_or(())
-        })
-        .map_err(|_| RegistryError::WrongAccount.into())
+        Ref::try_map(self.data()?, |data| account_fixed(data).ok_or(())).map_err(|_| RegistryError::WrongAccount.into())
     }
 
     pub fn kind(&self) -> Result<DocumentKind> {
@@ -280,15 +301,8 @@ struct Gap {
     len: usize,
 }
 
-/// The fixed part without the length checks, because a change resizes the account before it updates
-/// the counts.
 fn header_during_change(view: &mut AccountView) -> Result<RefMut<'_, VersionIndexV1>> {
-    let data = owned_data_mut(view, VersionIndexV1::DISCRIMINATOR)?;
-
-    RefMut::try_map(data, |data| {
-        data.get_mut(8..FIXED_LEN).and_then(|bytes| bytemuck::try_from_bytes_mut(bytes).ok()).ok_or(())
-    })
-    .map_err(|_| RegistryError::WrongAccount.into())
+    owned_fixed_mut(view, VersionIndexV1::DISCRIMINATOR)
 }
 
 fn entry_offset(position: usize) -> Result<usize> {

@@ -38,32 +38,5 @@ fn refuses_a_signature_of_other_text() {
 #[test]
 #[ignore]
 fn write_inputs() {
-    use bunker_testing::json;
-    use bunker_testing::{Note, Tree, Wallet, spend, text_commitment, text_words};
-
-    let alice = Wallet::new(7);
-    let (padded, words) = text_words::<TEXT_WORDS>(&inputs_text());
-    let spend = spend(
-        &alice,
-        &Tree::new(vec![alice.leaf()]),
-        0,
-        &[Note::of(&alice, 100, 1)],
-        &[Note::of(&alice, 60, 2)],
-        text_commitment(&padded),
-    );
-    let inputs = format!(
-        r#"{{"owner":{},"signature":{},"text":{},"keys":{},"notes":{},"transfer":{},"statement":{}}}"#,
-        json::hex(&alice.public_key()),
-        json::hex(&alice.sign(&padded)),
-        json::words(&words),
-        json::keys(&spend.keys),
-        json::notes(&spend.notes),
-        json::transfer(&spend.transfer),
-        json::statement(&spend.statement),
-    );
-    std::fs::write("target/inputs.json", inputs).unwrap();
-    std::fs::write("target/text.txt", &padded).unwrap();
-}
-fn inputs_text() -> String {
-    text()
+    bunker_testing::json::write_spend_inputs::<TEXT_WORDS>(&text());
 }

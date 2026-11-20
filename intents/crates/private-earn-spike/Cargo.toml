@@ -15,7 +15,6 @@ sdp-intents-compiler.workspace = true
 sdp-intents-planner.workspace = true
 sdp-intents-registry-client.workspace = true
 sdp-intents-bunker-text.workspace = true
-sdp-intents-render.workspace = true
 sdp-intents-spec.workspace = true
 tokio = { version = "=1.54.1", features = ["rt-multi-thread"] }
 sdp-intents-privacy-rings.workspace = true
@@ -30,6 +29,7 @@ solana-keypair = "=3.1.2"
 solana-message = "=4.6.0"
 solana-rpc-client = "=4.3.2"
 solana-rpc-client-api = "=4.3.2"
+solana-signature = "=3.5.2"
 solana-signer = "=3.0.1"
 solana-transaction = "=4.3.0"
 spr-client = { version = "=0.10.0", features = ["client"] }
@@ -43,6 +43,8 @@ bunker-gadgets = { path = "../../circuits/bunker-gadgets" }
 bunker-register = { path = "../../circuits/bunker-register" }
 bunker-spend-large = { path = "../../circuits/bunker-spend-large" }
 bunker-spend-small = { path = "../../circuits/bunker-spend-small" }
+# The text commitment and the text sizes that the ring program checks.
+sdp-intents-bunker-proof = { path = "../bunker-proof" }
 bs58.workspace = true
 # Checks that 32 bytes are an Ed25519 point before xark's conversion, which panics on any other bytes.
 curve25519-dalek = "=4.1.3"

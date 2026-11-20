@@ -10,13 +10,14 @@
 //! let prepared = client.prepare(request)?;
 //! let compiled = prepared.compiled.as_ref().ok_or(sdp_intents_client::ClientError::Decode("no message".into()))?;
 //! let known: Vec<&[u8]> = prepared.plan.intents.iter().map(|intent| intent.intent.as_slice()).collect();
-//! let verified = client.verify_message(compiled.message.bytes(), &known)?;
+//! let verified = client.verify_message(compiled.message.bytes(), &known, request.labels.as_ref())?;
 //! assert_eq!(verified.message, prepared.plan.message);
 //! # Ok(())
 //! # }
 //! ```
 
 pub mod json;
+pub mod relay;
 pub mod remote;
 pub mod rpc;
 mod send;
@@ -29,9 +30,10 @@ use solana_commitment_config::CommitmentConfig;
 use solana_hash::Hash;
 use solana_rpc_client::rpc_client::RpcClient;
 
+use sdp_intents_compiler::CompiledPlan;
 use sdp_intents_planner::{
-    Account, AccountMap, FrozenTransaction, Plan, PlanError, PlanRequest, Planner, RemoteAnswer, Simulation,
-    SimulationResult, Step,
+    Account, AccountMap, IntentDocuments, Payers, Plan, PlanError, PlanRequest, Planner, ProviderSignature,
+    RemoteAnswer, Simulation, SimulationResult, Step, VerifiedProvider,
 };
 use sdp_intents_spec::Address;
 
@@ -87,11 +89,20 @@ impl Client {
         instructions_only(self.plan(request, None)?)
     }
 
-    /// Plans `request` again with `frozen` as the endpoint's answer, as the signer of a provider's
-    /// transaction verifies it: every postcondition and payer rule is checked in a new simulation.
-    /// The plan's message must be the one that the signer was shown.
-    pub fn replan(&self, request: &PlanRequest<'_>, frozen: FrozenTransaction) -> Result<Plan, ClientError> {
-        self.plan(request, Some(RemoteAnswer { frozen: Some(frozen), ..RemoteAnswer::default() }))
+    /// Plans `request` again with the provider's transaction as the endpoint's answer, as its signer
+    /// verifies it: every postcondition and payer rule is checked in a new simulation. The result
+    /// exists only when the plan consumed exactly `message`. Its message must be the one that the
+    /// signer was shown.
+    pub fn verify_provider_transaction(
+        &self,
+        request: &PlanRequest<'_>,
+        message: &[u8],
+        presigned: Vec<ProviderSignature>,
+    ) -> Result<VerifiedProvider, ClientError> {
+        let frozen = self.frozen(message, presigned)?;
+        let plan = self.plan(request, Some(RemoteAnswer::transaction(frozen, Vec::new())))?;
+
+        Ok(VerifiedProvider::of(plan, message)?)
     }
 
     /// The planner's loop. A remote call takes `answer` when it is set, and the endpoint otherwise.
@@ -187,6 +198,28 @@ pub fn instructions_only(plan: Plan) -> Result<Prepared, ClientError> {
     Ok(Prepared { plan, compiled: None })
 }
 
+/// The planner's request for a compiled plan request.
+pub fn plan_request<'a>(request: &'a CompiledPlan<'_>) -> PlanRequest<'a> {
+    PlanRequest {
+        intents: request
+            .intents
+            .iter()
+            .map(|intent| IntentDocuments {
+                interface: &intent.interface.bytes,
+                implementation: &intent.implementation.bytes,
+                intent: &intent.bytes,
+                witnesses: &[],
+                stated_steps: &[],
+            })
+            .collect(),
+        payers: Payers { fee: &request.payers.fee, rent: &request.payers.rent },
+        priority_fee_lamports: request.priority_fee_lamports,
+        valid_for_seconds: request.valid_for_seconds,
+        flow: None,
+        labels: request.labels,
+    }
+}
+
 /// A scratch address that others cannot predict, so that no one can create an account there
 /// first. Each `RandomState` hashes with new random keys.
 pub fn fresh_address() -> Address {
@@ -213,6 +246,8 @@ pub enum ClientError {
     MissingSigner(String),
     /// A remote recipe's endpoint did not answer, or answered with an error status.
     Remote(String),
+    /// A transaction calls a relay program and is not in the shape that a relayer signs.
+    Relay(String),
 }
 
 impl From<PlanError> for ClientError {
@@ -259,6 +294,7 @@ impl fmt::Display for ClientError {
             Self::Verify(error) => write!(f, "the transaction does not verify: {error}"),
             Self::MissingSigner(address) => write!(f, "no signer holds the key of {address}"),
             Self::Remote(error) => write!(f, "the remote endpoint failed: {error}"),
+            Self::Relay(error) => write!(f, "the relayed transaction is refused: {error}"),
         }
     }
 }
@@ -268,7 +304,6 @@ impl std::error::Error for ClientError {}
 #[cfg(test)]
 mod tests {
     use sdp_intents_compiler::Catalog;
-    use sdp_intents_planner::{IntentDocuments, Payers};
 
     use super::*;
 
@@ -285,33 +320,16 @@ mod tests {
         let url = std::env::var("SDP_INTENTS_RPC_URL").unwrap();
         let mut catalog = Catalog::default().with_publisher("solana.org", Address([7; 32]));
         catalog
-            .compile_interface(include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json"))
+            .compile_interface(include_str!("../../../definitions/solana.org/interfaces/token/transfer.json"))
             .unwrap();
         catalog
             .compile_implementation(include_str!(
-                "../../../definitions/solana.org/implementations/spl-token-transfer/1.0.0.json"
+                "../../../definitions/solana.org/implementations/splToken/transfer.json"
             ))
             .unwrap();
         let plan = catalog.compile_plan(include_str!("../../../fixtures/plans/mainnet/usdc-transfer.json")).unwrap();
-        let request = PlanRequest {
-            intents: plan
-                .intents
-                .iter()
-                .map(|intent| IntentDocuments {
-                    interface: &intent.interface.bytes,
-                    implementation: &intent.implementation.bytes,
-                    intent: &intent.bytes,
-                    witnesses: &[],
-                    stated_steps: &[],
-                })
-                .collect(),
-            payers: Payers { fee: &plan.payers.fee, rent: &plan.payers.rent },
-            priority_fee_lamports: plan.priority_fee_lamports,
-            valid_for_seconds: plan.valid_for_seconds,
-            flow: None,
-        };
 
-        let prepared = Client::new(url).prepare(&request).unwrap();
+        let prepared = Client::new(url).prepare(&plan_request(&plan)).unwrap();
 
         assert_eq!(prepared.plan.intents[0].span.len(), 2);
         assert_eq!(prepared.compiled.unwrap().message.version(), MessageVersion::V1);

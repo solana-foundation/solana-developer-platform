@@ -1,5 +1,5 @@
-//! `solana.org/registry-unapprove`: the interface's approve authority withdraws an approval. An id
-//! with a version, such as `solana.org/bpf-upgrade@1.1.0`, withdraws that version's approval. An id
+//! `solana.org/sdp.registry.unapprove`: the interface's approve authority withdraws an approval. An id
+//! with a version, such as `solana.org/bpf.program.upgrade@1.1.0`, withdraws that version's approval. An id
 //! without one takes the implementation off the interface's list, so no version stays approved, and
 //! the rent of its place in the list goes to the authority.
 
@@ -12,7 +12,7 @@ use super::build_approve_v1::{Approval, BuildApprovalV1Args};
 use crate::builder::accounts::push_instruction;
 use crate::builder::document_id::DocumentId;
 use crate::builder::refusal::{finish, Refusal, Stop};
-use crate::builder::text::{approved_text, output_text};
+use crate::builder::text::approved_text;
 use crate::builder::version_args;
 
 pub fn build_unapprove_v1(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildApprovalV1Args<'_>) -> Result<()> {
@@ -40,7 +40,7 @@ fn unapprove(
             return Err(Refusal::NotApproved.into());
         }
 
-        output_text(build, &approved_text(&implementation, false, |_, approved| approved))?;
+        build.output_bytes(approved_text(&implementation, false, |_, approved| approved).as_bytes())?;
         let accounts = crate::accounts::UnapproveImplementation {
             authority: *authority,
             organization: *approval.organization.address(),
@@ -54,13 +54,15 @@ fn unapprove(
 
     let entry = implementation.live_entry(&version).map_err(|_| Refusal::VersionNotLive)?;
 
-    if !(listed && entry.approved.get()) {
+    // An implementation off the list keeps the approved bit of each version, which a later approval
+    // of any version would revive. So a set bit is clearable whether or not the list holds it (F10).
+    if !entry.approved.get() {
         return Err(Refusal::NotApproved.into());
     }
 
     let approved =
         approved_text(&implementation, true, |entry_version, approved| approved && *entry_version != version);
-    output_text(build, &approved)?;
+    build.output_bytes(approved.as_bytes())?;
     let data = crate::instruction::UnapproveVersion { args: version_args(&version) }.data();
 
     push_instruction(build, &approval.version_accounts(authority), &data)

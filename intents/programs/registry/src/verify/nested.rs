@@ -185,7 +185,7 @@ impl Part<'_> {
         .map_err(refused)?;
         recipe.state_bumps(self.bumps).map_err(refused)?;
         recipe.state_builder_bumps(self.builder_bumps).map_err(refused)?;
-        registry::check_passed_indexes(interface_index, implementation_index, &recipe)?;
+        registry::check_passed_indexes(interface_index, implementation_index, registry::DocumentIds::of(&recipe))?;
         let nested = intent_outputs(&recipe, self.outputs).map_err(|_| RegistryError::WrongOutputs)?;
         require!(nested.is_empty(), RegistryError::NestedIntent);
 
@@ -218,6 +218,7 @@ impl Part<'_> {
             intents: &[],
             stated_intent: None,
             names,
+            unbound: 0,
         };
         let template = recipe.implementation().message().map_err(|error| refused(error.into()))?;
 
@@ -251,7 +252,12 @@ impl Part<'_> {
                     RegistryError::WrongInstructionsHash
                 );
             }
-            _ => return Err(RegistryError::WrongRecipeKind.into()),
+            RecipeKind::Remote
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::Shielded
+            | RecipeKind::Flow
+            | RecipeKind::Read
+            | RecipeKind::RemoteOutputs => return Err(RegistryError::WrongRecipeKind.into()),
         }
 
         Ok(())

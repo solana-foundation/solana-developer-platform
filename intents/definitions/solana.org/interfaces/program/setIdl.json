@@ -1,0 +1,46 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/program.setIdl",
+  "version": "1.0.0",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": {
+      "solana.org/pmp.program.setIdl": ["1.0.0"]
+    }
+  },
+  "inputs": [
+    {
+      "name": "authority",
+      "type": "address",
+      "signer": true
+    },
+    {
+      "name": "program",
+      "type": "address"
+    },
+    {
+      "name": "buffer",
+      "type": "address"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "idlHash",
+      "type": "bytes"
+    },
+    {
+      "name": "format",
+      "type": "string"
+    }
+  ],
+  "display": "Set the IDL of {inputs.program} to {outputs.idlHash}",
+  "postConditions": [
+    {
+      "noOtherOutflows": {
+        "from": "{inputs.authority}"
+      },
+      "message": "nothing leaves {inputs.authority}"
+    }
+  ]
+}

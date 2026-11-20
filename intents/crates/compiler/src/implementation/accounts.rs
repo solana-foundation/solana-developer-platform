@@ -1,6 +1,6 @@
 //! The account table, and the address sources that its entries use.
 
-use sdp_intents_spec::wire::{AccountV1, RangeV1};
+use sdp_intents_spec::wire::AccountV1;
 use sdp_intents_spec::{AddressSource, BaseType, ValueRef, ValueSource};
 
 use super::Build;
@@ -140,10 +140,7 @@ impl Build<'_, '_> {
         let seeds: Vec<_> = seeds?.iter().filter_map(|seed| self.read_segment(seed, visible, false)).collect();
         self.seeds.extend(seeds);
 
-        let range = RangeV1 {
-            first: u8::try_from(first).ok()?,
-            count: u8::try_from(self.seeds.len().saturating_sub(first)).ok()?,
-        };
+        let range = self.range(first, self.seeds.len(), "seeds")?;
 
         Some(AddressSource::Pda { program: program?, seeds: range })
     }
@@ -228,7 +225,7 @@ impl Build<'_, '_> {
 
         let reference = match reported(parse_value(text), node, self.sink)? {
             ValueText::Reference(reference) if reference.scope == Scope::Accounts => reference,
-            _ => {
+            ValueText::Reference(_) | ValueText::Literal(_) => {
                 self.sink.push(
                     Diagnostic::new(Code::InvalidValue, &node.pointer, "this must name an account")
                         .help("name an earlier account, such as `{accounts.vault}`"),

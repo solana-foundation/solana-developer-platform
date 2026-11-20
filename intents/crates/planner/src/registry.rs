@@ -3,9 +3,9 @@
 
 use sha2::{Digest as _, Sha256};
 
-use sdp_intents_engine::Recipe;
+use sdp_intents_engine::{AccountData, Chain, Recipe};
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
-use sdp_intents_spec::{AccountRole, Address};
+use sdp_intents_spec::{AccountRole, Address, Intent};
 
 use crate::witness::PlannedWitness;
 use crate::{AccountMeta, Instruction, Limit, PlanError};
@@ -41,6 +41,10 @@ pub(crate) struct VerifyIntent<'v> {
     pub(crate) flow: &'v [u8],
     /// The accounts that the span can change, which the assertions guard.
     pub(crate) guarded: &'v [Address],
+    /// The guarded accounts that a later segment writes. `verify_intent` names them writable, so
+    /// every simulation of a prefix of the transaction gives them the role that the whole
+    /// transaction gives them.
+    pub(crate) written_later: &'v [Address],
     pub(crate) counts: SegmentCounts,
     /// The witness of each intent output, whose accounts end the accounts.
     pub(crate) witnesses: &'v [PlannedWitness],
@@ -62,19 +66,19 @@ pub(crate) struct SegmentCounts {
 impl VerifyIntent<'_> {
     /// The accounts are the instructions sysvar, the fee payer, the rent payer, the two indexes, the
     /// two version accounts, the implementation's account table, the extra accounts, and the guarded
-    /// accounts. Each one is readonly.
+    /// accounts. Each one is readonly, but a guarded account that a later segment writes.
     pub(crate) fn instruction(&self, recipe: &Recipe<'_>) -> Result<Instruction, PlanError> {
-        let interface = recipe.interface().id();
-        let implementation = recipe.implementation().id();
         let payers = recipe.payers();
+        let [interface_index, implementation_index, interface_version, implementation_version] =
+            fixed_accounts(recipe)?;
         let registry = [
             INSTRUCTIONS_SYSVAR,
             *payers.fee,
             *payers.rent,
-            index_address(DocumentKind::Interface, interface)?,
-            index_address(DocumentKind::Implementation, implementation)?,
-            version_address(DocumentKind::Interface, interface)?,
-            version_address(DocumentKind::Implementation, implementation)?,
+            interface_index,
+            implementation_index,
+            interface_version,
+            implementation_version,
         ];
         let stated_indexes = stated_indexes(recipe, self.stated_steps)?;
         let table_len = recipe.implementation().accounts()?.len();
@@ -83,23 +87,36 @@ impl VerifyIntent<'_> {
             .map(|account| recipe.address(account).copied().ok_or(PlanError::Unresolved))
             .collect::<Result<Vec<_>, _>>()?;
 
-        let flow_version = match self.flow.split_first() {
+        let flow_accounts = match self.flow.split_first() {
             Some((_, flow_intent)) => {
                 let flow_intent = sdp_intents_spec::Intent::parse(flow_intent)?;
 
-                Some(version_address(DocumentKind::Implementation, flow_intent.implementation())?)
+                vec![
+                    version_address(DocumentKind::Implementation, flow_intent.implementation())?,
+                    index_address(DocumentKind::Interface, flow_intent.interface())?,
+                    index_address(DocumentKind::Implementation, flow_intent.implementation())?,
+                ]
             }
-            None => None,
+            None => Vec::new(),
         };
+        let readonly = |address: Address| AccountMeta { address, role: AccountRole::Readonly };
+        let guarded = self.guarded.iter().map(|address| match self.written_later.contains(address) {
+            true => AccountMeta { address: *address, role: AccountRole::Writable },
+            false => readonly(*address),
+        });
         let accounts = registry
             .into_iter()
             .chain(table)
             .chain(self.extra_accounts.iter().copied())
-            .chain(self.guarded.iter().copied())
-            .chain(flow_version)
-            .chain(self.witnesses.iter().flat_map(|witness| witness.accounts.iter().copied()))
-            .chain(stated_indexes.iter().flatten().copied())
-            .map(|address| AccountMeta { address, role: AccountRole::Readonly })
+            .map(readonly)
+            .chain(guarded)
+            .chain(
+                flow_accounts
+                    .into_iter()
+                    .chain(self.witnesses.iter().flat_map(|witness| witness.accounts.iter().copied()))
+                    .chain(stated_indexes.iter().flatten().copied())
+                    .map(readonly),
+            )
             .collect();
 
         Ok(Instruction { program: REGISTRY_PROGRAM, accounts, data: self.data(stated_indexes.len())? })
@@ -110,13 +127,7 @@ impl VerifyIntent<'_> {
     /// accounts, the counts of the segment, and the expiry, then the flow context and the witnesses,
     /// each as a `Vec<u8>`. The witnesses are their count, then each one, or nothing.
     fn data(&self, stated_intents: usize) -> Result<Vec<u8>, PlanError> {
-        let length = |bytes: &[u8]| {
-            u32::try_from(bytes.len()).map_err(|_| PlanError::DoesNotFit {
-                limit: Limit::Bytes,
-                used: bytes.len(),
-                max: u32::MAX as usize,
-            })
-        };
+        let length = |bytes: &[u8]| u32::try_from(bytes.len()).map_err(|_| PlanError::too_long(bytes.len()));
         let discriminator = verify_intent_discriminator();
         let guarded = u8::try_from(self.guarded.len()).map_err(|_| PlanError::DoesNotFit {
             limit: Limit::Accounts,
@@ -192,6 +203,39 @@ pub(crate) fn verify_intent_discriminator() -> [u8; 8] {
     let [discriminator, ..] = digest.as_chunks::<8>().0 else { return [0; 8] };
 
     *discriminator
+}
+
+/// The document in a version account, or `None` when the registry does not own the account.
+pub(crate) fn version_document<'c>(account: &AccountData<'c>) -> Option<&'c [u8]> {
+    account.data.get(VERSION_HEADER_LEN..).filter(|_| *account.owner == REGISTRY_PROGRAM)
+}
+
+/// The document in the version account at `address`, which the chain holds.
+pub(crate) fn read_version<'c, C: Chain>(chain: &'c C, address: &Address) -> Result<&'c [u8], PlanError> {
+    let account = chain.account(address).ok_or(PlanError::Unresolved)?;
+
+    version_document(&account).ok_or(PlanError::NotAVersion(*address))
+}
+
+/// An intent's two indexes and two versions.
+pub(crate) fn fixed_accounts(recipe: &Recipe<'_>) -> Result<[Address; 4], PlanError> {
+    let interface = recipe.interface().id();
+    let implementation = recipe.implementation().id();
+
+    Ok([
+        index_address(DocumentKind::Interface, interface)?,
+        index_address(DocumentKind::Implementation, implementation)?,
+        version_address(DocumentKind::Interface, interface)?,
+        version_address(DocumentKind::Implementation, implementation)?,
+    ])
+}
+
+/// The version accounts of the interface and the implementation that an intent names.
+pub(crate) fn intent_versions(intent: &Intent<'_>) -> Result<[Address; 2], PlanError> {
+    Ok([
+        version_address(DocumentKind::Interface, intent.interface())?,
+        version_address(DocumentKind::Implementation, intent.implementation())?,
+    ])
 }
 
 pub(crate) fn index_address(kind: DocumentKind, id: &DocumentIdV1) -> Result<Address, PlanError> {

@@ -25,39 +25,36 @@ use anchor_v2_testing::litesvm::LiteSVM;
 use anchor_v2_testing::{Keypair, Message, VersionedMessage, VersionedTransaction};
 use solana_signature::Signature;
 
-use sdp_intents_compiler::Catalog;
-use sdp_intents_message::{MessageVersion, WireMessage};
+use base64::Engine as _;
+use sdp_intents_compiler::{Catalog, CompiledIntent};
+use sdp_intents_message::{solana_address, MessageVersion, WireMessage};
 use sdp_intents_planner::{
-    verify_transaction, Account, AccountMap, FlowStep, Instruction, IntentDocuments, Payers, Plan, PlanError,
+    verify_transaction_labeled, Account, AccountMap, FlowStep, Instruction, IntentDocuments, Payers, Plan, PlanError,
     PlanRequest, Planner, RemoteAnswer, ReturnData, Simulation, SimulationResult, Step, Transaction,
     VerifiedTransaction, VerifyError, VerifyStep, Witness,
 };
 use sdp_intents_spec::Address;
 
-use crate::convert::{instructions, solana_address};
+use crate::convert::instructions;
 
 /// The definitions of this repository, for a test catalog.
 pub mod definitions {
-    pub const TOKEN_TRANSFER: &str =
-        include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json");
+    pub const TOKEN_TRANSFER: &str = include_str!("../../../definitions/solana.org/interfaces/token/transfer.json");
     pub const SYSTEM_TRANSFER: &str =
-        include_str!("../../../definitions/solana.org/implementations/system-transfer/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/system/token/transfer.json");
     pub const SPL_TOKEN_TRANSFER: &str =
-        include_str!("../../../definitions/solana.org/implementations/spl-token-transfer/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/splToken/transfer.json");
     pub const TOKEN_2022_TRANSFER: &str =
-        include_str!("../../../definitions/solana.org/implementations/token-2022-transfer/1.0.0.json");
-    pub const MULTISIG_APPROVE: &str =
-        include_str!("../../../definitions/solana.org/interfaces/multisig.approve/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/token2022/transfer.json");
+    pub const MULTISIG_APPROVE: &str = include_str!("../../../definitions/solana.org/interfaces/multisig/approve.json");
     pub const SQUADS_V4_APPROVE: &str =
-        include_str!("../../../definitions/solana.org/implementations/squads-v4-approve/1.0.0.json");
-    pub const MULTISIG_PROPOSE: &str =
-        include_str!("../../../definitions/solana.org/interfaces/multisig.propose/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/squads/v4/approve.json");
+    pub const MULTISIG_PROPOSE: &str = include_str!("../../../definitions/solana.org/interfaces/multisig/propose.json");
     pub const SQUADS_V4_PROPOSE: &str =
-        include_str!("../../../definitions/solana.org/implementations/squads-v4-propose/1.0.0.json");
-    pub const MULTISIG_EXECUTE: &str =
-        include_str!("../../../definitions/solana.org/interfaces/multisig.execute/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/squads/v4/propose.json");
+    pub const MULTISIG_EXECUTE: &str = include_str!("../../../definitions/solana.org/interfaces/multisig/execute.json");
     pub const SQUADS_V4_EXECUTE: &str =
-        include_str!("../../../definitions/solana.org/implementations/squads-v4-execute/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/squads/v4/execute.json");
 }
 
 /// A mainnet program that a test runs, from `<crate_dir>/fixtures/<file>`. The binaries stay out of
@@ -77,7 +74,7 @@ const SCRATCH: Address = Address([0x5c; 32]);
 pub fn svm() -> Result<LiteSVM, String> {
     let mut svm = LiteSVM::new().with_sigverify(false);
     let lighthouse = fixture_program(env!("CARGO_MANIFEST_DIR"), "lighthouse.so")?;
-    let address = solana_address(&sdp_intents_lighthouse::LIGHTHOUSE_PROGRAM);
+    let address = solana_address(sdp_intents_lighthouse::LIGHTHOUSE_PROGRAM);
     svm.add_program(address, &lighthouse).map_err(|error| format!("{error:?}"))?;
 
     Ok(svm)
@@ -116,12 +113,17 @@ impl Documents {
 
         let compiled = catalog.compile_intent(intent).map_err(|report| report.render("intent.json", intent))?;
 
-        Ok(Self {
+        Ok(Self::from_compiled(compiled, fee_payer))
+    }
+
+    /// The documents of `compiled`. `fee_payer` pays the fee and the rent of the plan.
+    pub fn from_compiled(compiled: CompiledIntent<'_>, fee_payer: &solana_address::Address) -> Self {
+        Self {
             interface: compiled.interface.bytes.clone(),
             implementation: compiled.implementation.bytes.clone(),
             intent: compiled.bytes,
             fee_payer: Address(fee_payer.to_bytes()),
-        })
+        }
     }
 
     /// A plan of this intent alone. The fee payer pays the fee and the rent, with no priority fee.
@@ -132,6 +134,7 @@ impl Documents {
             priority_fee_lamports: 0,
             valid_for_seconds: sdp_intents_compiler::DEFAULT_VALID_FOR_SECONDS,
             flow: None,
+            labels: None,
         }
     }
 
@@ -220,19 +223,55 @@ pub fn prepare_request(
     request: &PlanRequest<'_>,
     answers: Vec<RemoteAnswer>,
 ) -> Result<Plan, PlanError> {
+    prepare_request_recorded(svm, request, answers).map(|prepared| prepared.plan)
+}
+
+/// One simulation that the planner asked for, and the number of accounts in its transaction.
+pub struct PreparedSimulation {
+    pub result: SimulationResult,
+    pub transaction_accounts: usize,
+}
+
+/// A plan, with the number of fetch rounds and each simulation in order.
+pub struct Prepared {
+    pub plan: Plan,
+    pub fetches: usize,
+    pub simulations: Vec<PreparedSimulation>,
+}
+
+/// [`prepare`] that also returns each fetch round and each simulation.
+pub fn prepare_recorded(svm: &LiteSVM, documents: &Documents) -> Result<Prepared, PlanError> {
+    prepare_request_recorded(svm, &documents.request(), Vec::new())
+}
+
+/// [`prepare_request`] that also returns each fetch round and each simulation.
+fn prepare_request_recorded(
+    svm: &LiteSVM,
+    request: &PlanRequest<'_>,
+    answers: Vec<RemoteAnswer>,
+) -> Result<Prepared, PlanError> {
     let mut answers = answers.into_iter();
     let mut planner = Planner::new(request, SCRATCH)?;
     let mut accounts = AccountMap::default();
 
+    let mut fetches = 0usize;
+    let mut simulations = Vec::new();
+
     loop {
         match planner.next(&accounts)? {
             Step::Fetch(addresses) => {
+                fetches = fetches.saturating_add(1);
                 let fetched = addresses.iter().map(|address| fetch(svm, address)).collect();
                 accounts.insert_fetched(&addresses, fetched);
             }
-            Step::Simulate(simulation) => planner.simulated(simulate(svm, &simulation))?,
+            Step::Simulate(simulation) => {
+                let result = simulate(svm, &simulation);
+                let transaction_accounts = simulation.transaction.accounts().len();
+                simulations.push(PreparedSimulation { result: result.clone(), transaction_accounts });
+                planner.simulated(result)?;
+            }
             Step::Call(_) | Step::Shield(_) => planner.called(answers.next().ok_or(PlanError::OutOfOrder)?)?,
-            Step::Done(plan) => return Ok(*plan),
+            Step::Done(plan) => return Ok(Prepared { plan: *plan, fetches, simulations }),
         }
     }
 }
@@ -249,10 +288,20 @@ pub fn verify_known(
     transaction: &Transaction,
     known: &[&[u8]],
 ) -> Result<VerifiedTransaction, VerifyError> {
+    verify_labeled(svm, transaction, known, None)
+}
+
+/// [`verify_known`] for a signer whose messages print the labels of `book`.
+pub fn verify_labeled(
+    svm: &LiteSVM,
+    transaction: &Transaction,
+    known: &[&[u8]],
+    book: Option<&sdp_intents_spec::Address>,
+) -> Result<VerifiedTransaction, VerifyError> {
     let mut accounts = AccountMap::default();
 
     loop {
-        match verify_transaction(transaction, &accounts, known)? {
+        match verify_transaction_labeled(transaction, &accounts, known, book)? {
             VerifyStep::Fetch(addresses) => {
                 let fetched = addresses.iter().map(|address| fetch(svm, address)).collect();
                 accounts.insert_fetched(&addresses, fetched);
@@ -265,13 +314,59 @@ pub fn verify_known(
 /// The account at `address` in `svm`. A chain that holds no registry answers for `solana.org`
 /// with the organization account that the registry would hold.
 pub fn fetch(svm: &LiteSVM, address: &Address) -> Option<Account> {
-    let account = svm.get_account(&solana_address(address)).map(|account| Account {
+    let account = svm.get_account(&solana_address(*address)).map(|account| Account {
         owner: Address(account.owner.to_bytes()),
         lamports: account.lamports,
         data: account.data,
     });
 
     account.or_else(|| organization(address))
+}
+
+/// Sets each account of `json` in `svm`: a list of `{ pubkey, account }` entries as RPC returns
+/// them, with base64 data.
+pub fn load_fixture_accounts(svm: &mut LiteSVM, json: &str) -> Result<(), String> {
+    let entries: serde_json::Value = serde_json::from_str(json).map_err(debug)?;
+    let entries = entries.as_array().ok_or("the fixture is not a list")?;
+
+    entries.iter().try_for_each(|entry| {
+        let text = |value: &serde_json::Value| value.as_str().map(str::to_owned).ok_or("a field is not a string");
+        let account = &entry["account"];
+        let encoded = account["data"].get(0).ok_or("an account has no data")?;
+        let data = base64::engine::general_purpose::STANDARD.decode(text(encoded)?).map_err(debug)?;
+        let owner: solana_address::Address = text(&account["owner"])?.parse().map_err(debug)?;
+        let lamports = account["lamports"].as_u64().ok_or("lamports are not a number")?;
+        let address: solana_address::Address = text(&entry["pubkey"])?.parse().map_err(debug)?;
+        let account = solana_account::Account { lamports, data, owner, executable: false, rent_epoch: 0 };
+
+        svm.set_account(address, account).map_err(debug)
+    })
+}
+
+fn debug(error: impl core::fmt::Debug) -> String {
+    format!("{error:?}")
+}
+
+/// The rent-exempt balance of a 165-byte token account.
+const TOKEN_ACCOUNT_RENT: u64 = 2_039_280;
+
+/// An initialized SPL Token account of `owner` that holds `amount` of `mint`.
+pub fn spl_token_account(
+    mint: &solana_address::Address,
+    owner: &solana_address::Address,
+    amount: u64,
+) -> solana_account::Account {
+    let initialized = [1];
+    let data = [mint.as_ref(), owner.as_ref(), &amount.to_le_bytes(), &[0; 36], &initialized, &[0; 56]].concat();
+    let token_program = solana_address(sdp_intents_planner::TOKEN_PROGRAM);
+
+    solana_account::Account {
+        lamports: TOKEN_ACCOUNT_RENT,
+        data,
+        owner: token_program,
+        executable: false,
+        rent_epoch: 0,
+    }
 }
 
 /// The organizations of `intents/definitions`, which publish the test documents.
@@ -356,7 +451,7 @@ pub fn send(svm: &mut LiteSVM, plan: &Plan, signers: &[&Keypair]) -> Result<Tran
     let blockhash = svm.latest_blockhash();
     let message = Message::new_with_blockhash(
         &instructions(&plan.transaction),
-        Some(&solana_address(&plan.transaction.fee_payer)),
+        Some(&solana_address(plan.transaction.fee_payer)),
         &blockhash,
     );
     let transaction = VersionedTransaction::try_new(VersionedMessage::Legacy(message), signers)
@@ -369,7 +464,7 @@ pub fn send(svm: &mut LiteSVM, plan: &Plan, signers: &[&Keypair]) -> Result<Tran
 /// instructions that LiteSVM recorded, over the keys of the message that [`send`] signed. LiteSVM
 /// records no token balances, so the transaction holds none.
 pub fn landed(plan: &Plan, metadata: &TransactionMetadata) -> Result<sdp_intents_planner::LandedTransaction, String> {
-    let message = Message::new(&instructions(&plan.transaction), Some(&solana_address(&plan.transaction.fee_payer)));
+    let message = Message::new(&instructions(&plan.transaction), Some(&solana_address(plan.transaction.fee_payer)));
     let keys: Vec<Address> = message.account_keys.iter().map(|key| Address(key.to_bytes())).collect();
     let programs: Vec<Address> = message
         .instructions
@@ -422,7 +517,7 @@ pub fn send_instructions(
     check_v1_size(&transaction)?;
     let message = Message::new_with_blockhash(
         &self::instructions(&transaction),
-        Some(&solana_address(fee_payer)),
+        Some(&solana_address(*fee_payer)),
         &svm.latest_blockhash(),
     );
     let transaction = VersionedTransaction::try_new(VersionedMessage::Legacy(message), signers)
@@ -452,7 +547,7 @@ fn unsigned(svm: &LiteSVM, transaction: &sdp_intents_planner::Transaction) -> Ve
     let blockhash = svm.latest_blockhash();
     let message = Message::new_with_blockhash(
         &instructions(transaction),
-        Some(&solana_address(&transaction.fee_payer)),
+        Some(&solana_address(transaction.fee_payer)),
         &blockhash,
     );
     let signatures = vec![Signature::default(); usize::from(message.header.num_required_signatures)];

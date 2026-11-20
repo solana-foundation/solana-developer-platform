@@ -1,4 +1,4 @@
-//! `solana.org/registry-set-authority`: an authority hands its role to another key. The role is
+//! `solana.org/sdp.registry.setAuthority`: an authority hands its role to another key. The role is
 //! `update` or `approve` of a document, or `organization` of an organization, which the document
 //! argument then names, such as `solana.org`. An index whose new authority is absent follows the
 //! organization authority, and the message says so.
@@ -12,7 +12,7 @@ use super::build_approve_v1::BuildRegistryChangeV1;
 use crate::builder::accounts::{organization_address, push_instruction, require_authority, Located, Organization};
 use crate::builder::document_id::{organization_name, DocumentId};
 use crate::builder::refusal::{finish, Refusal, Stop};
-use crate::builder::text::{address_text, authority_text, kind_text, output_text};
+use crate::builder::text::{address_text, authority_text, kind_text};
 
 #[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
 pub struct BuildSetAuthorityV1Args<'a> {
@@ -61,9 +61,9 @@ fn set_organization_authority(
     let previous = organization.authority()?;
     require_authority(previous == *authority)?;
 
-    output_text(build, "organization")?;
-    output_text(build, &address_text(&previous))?;
-    output_text(build, &address_text(&new_authority))?;
+    build.output_bytes(b"organization")?;
+    build.output_bytes(address_text(&previous).as_bytes())?;
+    build.output_bytes(address_text(&new_authority).as_bytes())?;
     let accounts = crate::accounts::SetOrganizationAuthority { organization: address, authority: *authority };
 
     push_instruction(build, &accounts, &crate::instruction::SetOrganizationAuthority { new_authority }.data())
@@ -87,9 +87,9 @@ fn set_index_authority(
     require_authority(located.organization.authorizes(&stored, authority)?)?;
 
     let new_authority = args.new_authority.unwrap_or_default();
-    output_text(build, kind_text(located.kind))?;
-    output_text(build, &authority_text(&stored, &located.organization)?)?;
-    output_text(build, &authority_text(&new_authority, &located.organization)?)?;
+    build.output_bytes(kind_text(located.kind).as_bytes())?;
+    build.output_bytes(authority_text(&stored, &located.organization)?.as_bytes())?;
+    build.output_bytes(authority_text(&new_authority, &located.organization)?.as_bytes())?;
 
     let accounts = crate::accounts::UpdateAuthorityChange {
         authority: *authority,

@@ -1,0 +1,83 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/pmp.program.setIdl",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/program.setIdl@^1",
+  "applies": [
+    {
+      "account": "{inputs.buffer}",
+      "owner": "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S"
+    }
+  ],
+  "message": "set the IDL of program {inputs.program} to the {outputs.format} bytes whose SHA-256 is {outputs.idlHash}, from metadata buffer {inputs.buffer}",
+  "recipe": {
+    "kind": "program",
+    "program": "Ecgr4K3WxTw2DCXZ592LjkHTS9vuU2vVqW4QNEoeMSwq",
+    "accounts": [
+      {
+        "name": "authority",
+        "address": "{inputs.authority}"
+      },
+      {
+        "name": "program",
+        "address": "{inputs.program}"
+      },
+      {
+        "name": "buffer",
+        "address": "{inputs.buffer}"
+      },
+      {
+        "name": "metadata",
+        "address": {
+          "pda": {
+            "program": "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S",
+            "seeds": [
+              {
+                "value": "{inputs.program}",
+                "encoding": "address"
+              },
+              {
+                "value": "69646c00000000000000000000000000",
+                "encoding": "hex"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "programData",
+        "address": {
+          "pda": {
+            "program": "BPFLoaderUpgradeab1e11111111111111111111111",
+            "seeds": [
+              {
+                "value": "{inputs.program}",
+                "encoding": "address"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "data": [
+      {
+        "value": "ad991718e932529e",
+        "encoding": "hex"
+      },
+      {
+        "value": "{builder.bumps}",
+        "encoding": "borsh"
+      }
+    ]
+  },
+  "postConditions": [
+    {
+      "invokesOnly": [
+        "ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S"
+      ],
+      "message": "only the program metadata program runs"
+    }
+  ]
+}

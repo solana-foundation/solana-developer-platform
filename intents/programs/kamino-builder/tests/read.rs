@@ -12,9 +12,9 @@ use common::*;
 
 const SHARE_UNIT: u64 = 1_000_000;
 
-const POSITION_INTERFACE: &str = include_str!("../../../definitions/solana.org/interfaces/vault.position/1.0.0.json");
+const POSITION_INTERFACE: &str = include_str!("../../../definitions/solana.org/interfaces/vault/position.json");
 const POSITION_IMPLEMENTATION: &str =
-    include_str!("../../../definitions/solana.org/implementations/kamino-position/1.0.0.json");
+    include_str!("../../../definitions/solana.org/implementations/kamino/vault/position.json");
 
 /// The builder simulations of the read, and its result.
 struct Read {
@@ -25,7 +25,7 @@ struct Read {
 fn read_position(setup: &Setup) -> Result<Read, String> {
     let intent = format!(
         r#"{{ "spec": "sdp-intents@1.0", "kind": "intent", "interface": "solana.org/vault.position@^1",
-             "implementation": "solana.org/kamino-position@^1",
+             "implementation": "solana.org/kamino.vault.position@^1",
              "inputs": {{ "owner": "{}", "vault": "{VAULT}" }} }}"#,
         setup.wallets.owner.pubkey(),
     );

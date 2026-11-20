@@ -1,0 +1,169 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/squads.v4.proposeAddMember",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/multisig.proposeAddMember@^1",
+  "applies": [
+    {
+      "account": "{inputs.multisig}",
+      "owner": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+      "discriminator": "e07479ba44a14fec"
+    }
+  ],
+  "message": "propose Squads config transaction {inputs.transactionIndex} of {inputs.multisig} as {inputs.member}: add {inputs.newMember} with permission mask {inputs.permissions} (1 initiate, 2 vote, 4 execute)",
+  "recipe": {
+    "kind": "static",
+    "accounts": [
+      {
+        "name": "multisig",
+        "address": "{inputs.multisig}",
+        "writable": true
+      },
+      {
+        "name": "member",
+        "address": "{inputs.member}",
+        "signer": true
+      },
+      {
+        "name": "rentPayer",
+        "address": "{payers.rent}",
+        "writable": true,
+        "signer": true
+      },
+      {
+        "name": "systemProgram",
+        "address": "11111111111111111111111111111111"
+      },
+      {
+        "name": "transaction",
+        "writable": true,
+        "address": {
+          "pda": {
+            "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+            "seeds": [
+              {
+                "value": "multisig",
+                "encoding": "utf8"
+              },
+              {
+                "value": "{inputs.multisig}",
+                "encoding": "address"
+              },
+              {
+                "value": "transaction",
+                "encoding": "utf8"
+              },
+              {
+                "value": "{inputs.transactionIndex}",
+                "encoding": "u64le"
+              }
+            ]
+          }
+        }
+      },
+      {
+        "name": "proposal",
+        "writable": true,
+        "address": {
+          "pda": {
+            "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+            "seeds": [
+              {
+                "value": "multisig",
+                "encoding": "utf8"
+              },
+              {
+                "value": "{inputs.multisig}",
+                "encoding": "address"
+              },
+              {
+                "value": "transaction",
+                "encoding": "utf8"
+              },
+              {
+                "value": "{inputs.transactionIndex}",
+                "encoding": "u64le"
+              },
+              {
+                "value": "proposal",
+                "encoding": "utf8"
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "instructions": [
+      {
+        "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+        "accounts": [
+          "multisig",
+          "transaction",
+          "member",
+          "rentPayer",
+          "systemProgram"
+        ],
+        "data": [
+          {
+            "value": "9bec57e4894b5127",
+            "encoding": "hex"
+          },
+          {
+            "value": "01000000",
+            "encoding": "hex"
+          },
+          {
+            "value": "00",
+            "encoding": "hex"
+          },
+          {
+            "value": "{inputs.newMember}",
+            "encoding": "address"
+          },
+          {
+            "value": "{inputs.permissions}",
+            "encoding": "u8"
+          },
+          {
+            "value": "00",
+            "encoding": "hex"
+          }
+        ]
+      },
+      {
+        "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf",
+        "accounts": [
+          "multisig",
+          "proposal",
+          "member",
+          "rentPayer",
+          "systemProgram"
+        ],
+        "data": [
+          {
+            "value": "dc3c49e01e6c4f9f",
+            "encoding": "hex"
+          },
+          {
+            "value": "{inputs.transactionIndex}",
+            "encoding": "u64le"
+          },
+          {
+            "value": "00",
+            "encoding": "hex"
+          }
+        ]
+      }
+    ]
+  },
+  "postConditions": [
+    {
+      "invokesOnly": [
+        "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"
+      ],
+      "message": "only Squads instructions run"
+    }
+  ]
+}

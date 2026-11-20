@@ -6,6 +6,8 @@
 use bunker_gadgets::notes::Notes;
 use bunker_gadgets::statement::{Keys, Statement};
 use bunker_gadgets::transfer::{Transfer, AMOUNT_DIGITS, MINT_BYTES, MINT_DIGITS};
+use sdp_intents_bunker_proof::PaddedText;
+use solana_address::Address;
 use spr_hasher::hash_chain::create_nonzero_hash_chain_from_slice;
 use spr_instruction::{derive_private_tx_blinding, PrivateTxHash};
 use spr_keypair::hash::owner_hash;
@@ -14,19 +16,15 @@ use spr_transaction::instructions::transact::SppProofInputs;
 use spr_transaction::utxo::SppProofInputUtxo;
 use xark::Field;
 
-use super::field::{field, poseidon};
+use super::field::field;
 use super::notes::{recovery_hash, recovery_records, BunkerNote, Records, SLOTS};
 use super::owner::{number, BunkerOwner};
-use super::program::shared_owner;
+use super::program::{registration, shared_owner};
 use super::tree::UserTree;
 use crate::ring::RingSpend;
+use crate::text;
 
-/// The text sizes of the two spend circuits, after padding with spaces.
-pub const SMALL_TEXT: usize = 552;
-pub const LARGE_TEXT: usize = 1_224;
-const ELEMENT_TEXT: usize = 24;
-const FIRST_FOLD: usize = 12;
-const NEXT_FOLD: usize = 11;
+pub use sdp_intents_bunker_proof::{LARGE_TEXT, SMALL_TEXT};
 
 pub struct SpendWitness {
     pub keys: Keys,
@@ -34,6 +32,8 @@ pub struct SpendWitness {
     pub transfer: Transfer,
     pub statement: Statement,
     pub users_root: [u8; 32],
+    /// The registration that keeps `users_root`, which the spend passes.
+    pub root_registration: Address,
     pub records: Records,
     /// The spend's new notes, in the order that the spend appends them: the owner's, and a
     /// transfer's note to its recipient.
@@ -42,32 +42,18 @@ pub struct SpendWitness {
 
 /// `text` padded with spaces to the size of the circuit that signs it.
 pub fn padded_text(text: &str) -> Result<Vec<u8>, String> {
-    let size = match text.len() {
-        len if len <= SMALL_TEXT => SMALL_TEXT,
-        len if len <= LARGE_TEXT => LARGE_TEXT,
-        len => return Err(format!("the text has {len} bytes, and a bunker signs at most {LARGE_TEXT}")),
-    };
-    let mut padded = text.as_bytes().to_vec();
-    padded.resize(size, b' ');
+    let len = text.len();
+    let padded = PaddedText::of(text.as_bytes())
+        .map_err(|_| format!("the text has {len} bytes, and a bunker signs at most {LARGE_TEXT}"))?;
 
-    Ok(padded)
+    Ok(padded.as_bytes().to_vec())
 }
 
-/// The commitment that the program recomputes with `sol_poseidon`: each 24 bytes after 8 zero
-/// bytes as an element, 12 elements folded, then the result and up to 11 more each time.
-pub fn text_commitment(padded: &[u8]) -> Result<[u8; 32], String> {
-    let elements: Vec<[u8; 32]> = padded
-        .chunks(ELEMENT_TEXT)
-        .map(|chunk| {
-            let mut element = [0u8; 32];
-            element.get_mut(32 - ELEMENT_TEXT..).ok_or("an element has 32 bytes")?.copy_from_slice(chunk);
-            Ok(element)
-        })
-        .collect::<Result<_, String>>()?;
-    let (first, rest) = elements.split_at_checked(FIRST_FOLD).ok_or("the text is too short")?;
+/// The commitment that the program recomputes with `sol_poseidon`, as the circuit's field element.
+pub fn text_commitment(padded: &[u8]) -> Result<Field, String> {
+    let commitment = sdp_intents_bunker_proof::text_commitment(padded).map_err(|cause| format!("{cause:?}"))?;
 
-    rest.chunks(NEXT_FOLD)
-        .try_fold(poseidon(first)?, |commitment, chunk| poseidon(&[&[commitment][..], chunk].concat()))
+    Ok(Field::from_le_bytes(&commitment))
 }
 
 impl SpendWitness {
@@ -85,6 +71,7 @@ impl SpendWitness {
         let index = tree.position(&leaf).ok_or("the owner is not registered")?;
         let path = tree.path(index)?;
         let users_root = tree.root()?;
+        let root_registration = registration(tree.newest_leaf().ok_or("the tree holds no leaf")?);
 
         let inputs = published_inputs(&spend.proof_inputs.input_utxos)?;
         let outputs = published_outputs(owner, recipient, &spend.proof_inputs)?;
@@ -102,7 +89,7 @@ impl SpendWitness {
             _ => return Err("a transfer pays its recipient one output".to_owned()),
         };
         let statement = Statement {
-            text_commitment: field(&text_commitment(public)?),
+            text_commitment: text_commitment(public)?,
             private_tx_hash: field(&spend.private_tx_hash),
             users_root: field(&users_root),
             identity: field(&identity),
@@ -120,6 +107,7 @@ impl SpendWitness {
             transfer: paid.map_or_else(no_transfer, |note| transfer_values(&note)),
             statement,
             users_root,
+            root_registration,
             records,
             outputs: notes_out,
         })
@@ -319,8 +307,4 @@ fn tx_hash_parts(spend: &RingSpend) -> Result<TxHashParts, String> {
     let address_chain = create_nonzero_hash_chain_from_slice(&address_nullifiers).map_err(text)?;
 
     Ok(TxHashParts { address_chain, blinding })
-}
-
-fn text(cause: impl core::fmt::Display) -> String {
-    cause.to_string()
 }

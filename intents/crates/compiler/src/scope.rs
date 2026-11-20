@@ -75,7 +75,11 @@ impl<'s> Names<'s> {
         let index = self.schema.landed.iter().position(|field| field.name == name);
 
         match index {
-            Some(index) if self.landed.iter().any(|known| known == name) => Some(format!("{{l{index}}}")),
+            Some(index) if self.landed.iter().any(|known| known == name) => {
+                let index = crate::limits::fit_u8(index, pointer, "landed outputs", sink)?;
+
+                Some(sdp_intents_spec::Placeholder::Landed(index).to_string())
+            }
             Some(_) => {
                 sink.push(
                     Diagnostic::new(
@@ -99,7 +103,7 @@ impl<'s> Names<'s> {
         let event = self.event?;
 
         match event.path_type(path) {
-            Ok(_) => Some(format!("{{e.{path}}}")),
+            Ok(_) => Some(sdp_intents_spec::Placeholder::Event(path).to_string()),
             Err(reason) => {
                 sink.push(Diagnostic::new(Code::UnknownReference, pointer, reason));
                 None
@@ -171,7 +175,7 @@ impl<'s> Names<'s> {
                 "`{{landed.{}}}` is known only after the transaction lands, and nothing checks it. Only an outcome's message can name it",
                 reference.name
             ),
-            _ => format!(
+            Scope::Inputs | Scope::Outputs | Scope::Payers | Scope::Accounts | Scope::Builder | Scope::Event => format!(
                 "`{{event.{}}}` is known only after an event lands. Only an event condition's message, or its outcome, can name it",
                 reference.name
             ),

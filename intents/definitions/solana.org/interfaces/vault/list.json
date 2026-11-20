@@ -1,0 +1,21 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/vault.list",
+  "version": "1.0.0",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": {
+      "solana.org/kamino.vault.list": ["1.0.0"]
+    }
+  },
+  "read": true,
+  "inputs": [
+    { "name": "asset", "type": "mint" }
+  ],
+  "outputs": [
+    { "name": "vaults", "type": { "array": "address" } }
+  ],
+  "display": "Vaults of {inputs.asset}",
+  "postConditions": []
+}

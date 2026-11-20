@@ -1,0 +1,51 @@
+{
+  "spec": "sdp-intents@1.2",
+  "kind": "implementation",
+  "id": "solana.org/squads.v4.approve",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/multisig.approve@^1",
+  "applies": [
+    { "account": "{inputs.multisig}", "owner": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", "discriminator": "e07479ba44a14fec" }
+  ],
+  "message": "approve Squads transaction {inputs.transactionIndex} of {inputs.multisig} as {inputs.member}: {outputs.transaction}",
+  "recipe": {
+    "kind": "program",
+    "program": "Fyd2Z6C4cPo2MehvavrEVwfn5tAEmRHrbvv7mc8LmoWC",
+    "accounts": [
+      { "name": "multisig", "address": "{inputs.multisig}" },
+      { "name": "member", "address": "{inputs.member}" },
+      { "name": "transaction", "address": { "pda": { "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", "seeds": [
+        { "value": "multisig", "encoding": "utf8" },
+        { "value": "{inputs.multisig}", "encoding": "address" },
+        { "value": "transaction", "encoding": "utf8" },
+        { "value": "{inputs.transactionIndex}", "encoding": "u64le" }
+      ] } } },
+      { "name": "proposal", "address": { "pda": { "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", "seeds": [
+        { "value": "multisig", "encoding": "utf8" },
+        { "value": "{inputs.multisig}", "encoding": "address" },
+        { "value": "transaction", "encoding": "utf8" },
+        { "value": "{inputs.transactionIndex}", "encoding": "u64le" },
+        { "value": "proposal", "encoding": "utf8" }
+      ] } } }
+    ],
+    "data": [
+      { "value": "5405ee4cfba94eeb", "encoding": "hex" },
+      { "value": "{inputs.transactionIndex}", "encoding": "u64le" },
+      { "value": "{builder.bumps}", "encoding": "borsh" }
+    ]
+  },
+  "postConditions": [
+    { "invokesOnly": ["SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf"],
+      "message": "only Squads instructions run" }
+  ],
+  "names": [
+    { "address": { "pda": { "program": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", "seeds": [
+        { "value": "multisig", "encoding": "utf8" },
+        { "value": "{inputs.multisig}", "encoding": "address" },
+        { "value": "vault", "encoding": "utf8" },
+        { "value": "00", "encoding": "hex" }
+      ] } },
+      "label": "the multisig's vault 0" }
+  ]
+}

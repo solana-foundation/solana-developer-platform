@@ -2,6 +2,9 @@
 // registers, connects one account, and asks it to sign. The wallet sees the transaction bytes, not
 // the intent's message, so the page shows the message and the chain checks it.
 
+import { base58 } from "@/encoding";
+import { createStore } from "@/store";
+
 const CHAIN = "solana:mainnet";
 
 interface StandardAccount {
@@ -112,6 +115,22 @@ export async function signMessage(connected: Connected, message: Uint8Array): Pr
 
   if (!(signature instanceof Uint8Array) || signature.length !== 64) {
     throw new Error(`${connected.wallet.name} returned no signature`);
+  }
+
+  return signature;
+}
+
+/// The wallet's signature over `message`, checked against the account's key. The error of a wallet
+/// that signs other bytes says "signed other bytes than `expected`".
+export async function signMessageChecked(
+  connected: Connected,
+  message: Uint8Array,
+  expected: string
+): Promise<Uint8Array> {
+  const signature = await signMessage(connected, message);
+
+  if (!(await verifySignature(connected.account.publicKey, message, signature))) {
+    throw new Error(`${connected.wallet.name} signed other bytes than ${expected}`);
   }
 
   return signature;
@@ -269,18 +288,6 @@ function equal(left: Uint8Array, right: Uint8Array): boolean {
   return left.length === right.length && left.every((byte, index) => byte === right[index]);
 }
 
-// biome-ignore lint/security/noSecrets: the base58 alphabet.
-const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-export function base58(bytes: Uint8Array): string {
-  const value = bytes.reduce((total, byte) => total * 256n + BigInt(byte), 0n);
-  const digits = (rest: bigint): string =>
-    rest === 0n ? "" : digits(rest / 58n) + ALPHABET.charAt(Number(rest % 58n));
-  const zeros = bytes.findIndex((byte) => byte !== 0);
-
-  return "1".repeat(zeros < 0 ? bytes.length : zeros) + digits(value);
-}
-
 /// `sha256("TSPP/derive/v1")`: the application domain of the Privacy Rings key derivation.
 const DERIVATION_DOMAIN = Uint8Array.from([
   0x1d, 0x32, 0xa8, 0x85, 0x33, 0xaf, 0x12, 0xd3, 0x5e, 0x5a, 0xc6, 0xfc, 0xe8, 0x17, 0xa4, 0xcb,
@@ -321,38 +328,5 @@ export async function verifySignature(
   return crypto.subtle.verify("Ed25519", key, Uint8Array.from(signature), Uint8Array.from(message));
 }
 
-type ConnectedListener = (connected: Connected | null) => void;
-
-let current: Connected | null = null;
-const connectedListeners = new Set<ConnectedListener>();
-
 /// The page's connected wallet, which every component reads through `useConnectedWallet`.
-export const connectedWallet = {
-  get: (): Connected | null => current,
-  set: (connected: Connected | null) => {
-    current = connected;
-    for (const listener of connectedListeners) listener(connected);
-  },
-  subscribe: (listener: ConnectedListener) => {
-    connectedListeners.add(listener);
-
-    return () => connectedListeners.delete(listener);
-  },
-};
-
-export function fromBase58(text: string): Uint8Array {
-  const value = [...text].reduce((total, character) => {
-    const digit = ALPHABET.indexOf(character);
-
-    if (digit < 0) throw new Error(`\`${text}\` is not base58`);
-
-    return total * 58n + BigInt(digit);
-  }, 0n);
-  const bytes: number[] = [];
-
-  for (let rest = value; rest > 0n; rest /= 256n) bytes.unshift(Number(rest % 256n));
-
-  const zeros = [...text].findIndex((character) => character !== "1");
-
-  return Uint8Array.from([...new Array(zeros < 0 ? text.length : zeros).fill(0), ...bytes]);
-}
+export const connectedWallet = createStore<Connected | null>(null);

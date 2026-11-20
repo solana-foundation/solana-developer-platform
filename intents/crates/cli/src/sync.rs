@@ -9,23 +9,28 @@
 //! created with the authority that runs `apply`, and the authorities that the files name move last,
 //! because each earlier step needs that authority.
 //!
-//! The catalog holds one version of each id, so a step publishes at most one version of a document.
+//! The catalog holds every version of each id, and the steps publish them lowest first. `publish`
+//! checks a new interface version against the live versions beside it in its major, so a step names
+//! them from the registry and from the versions that earlier steps publish.
 
 use std::collections::HashMap;
 
 use sha2::{Digest as _, Sha256};
 
+use sdp_intents_client::json::base58;
 use sdp_intents_compiler::{Catalog, CompiledCircuit, CompiledImplementation, CompiledInterface, Id};
 use sdp_intents_planner::Account;
 use sdp_intents_registry_client::{
-    self as registry, Approval, Deprecation, IndexAuthorities, IndexChange, IndexView, NewCircuit, NewImplementation,
-    NewInterface, OrganizationView, Publication, RegistryInstruction, VERSION_DOCUMENT_OFFSET,
+    self as registry, Approval, Deprecation, IndexAuthorities, IndexChange, IndexView, LabelEntry, NewCircuit,
+    NewImplementation, NewInterface, OrganizationView, Publication, RegistryInstruction, VERSION_DOCUMENT_OFFSET,
 };
+use sdp_intents_spec::labels::Labels;
 use sdp_intents_spec::wire::{DocumentKind, SemverV1};
 use sdp_intents_spec::Address;
 
+use crate::labels::LabelsList;
 use crate::lint::publisher;
-use crate::settings::{version_text, IndexSettings, OrganizationSettings};
+use crate::settings::{IndexSettings, OrganizationSettings};
 use crate::tree::Kind;
 
 /// A buffer write holds at most 800 bytes of the document, so the transaction stays under its size
@@ -41,6 +46,13 @@ pub struct Step {
 pub struct StepTransaction {
     pub signer: StepSigner,
     pub instructions: Vec<RegistryInstruction>,
+}
+
+/// Which neighbour of a new version a publish names.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Side {
+    Lower,
+    Higher,
 }
 
 /// Who signs a transaction of a step.
@@ -59,6 +71,8 @@ pub struct Sync<'s> {
     pub catalog: &'s Catalog,
     pub organizations: &'s [OrganizationSettings],
     pub indexes: &'s [IndexSettings],
+    /// The organizations' labels lists, which the registry must hold as the files state them.
+    pub lists: &'s [LabelsList],
     pub accounts: &'s HashMap<Address, Account>,
     pub writer: Address,
     pub authority: Address,
@@ -78,6 +92,7 @@ struct Document<'d> {
     bytes: &'d [u8],
     at: Place,
     interface_index: Option<Address>,
+    kind: DocumentKind,
 }
 
 impl Sync<'_> {
@@ -108,6 +123,11 @@ impl Sync<'_> {
         ))
     }
 
+    /// The account of each labels list.
+    pub fn list_addresses(lists: &[LabelsList]) -> Result<Vec<Address>, String> {
+        lists.iter().map(list_address).collect()
+    }
+
     pub fn steps(&self) -> Result<Vec<Step>, String> {
         let circuits = sorted_circuits(self.catalog);
         let interfaces = sorted_interfaces(self.catalog);
@@ -134,6 +154,7 @@ impl Sync<'_> {
         let implementation_tails = all(implementations
             .iter()
             .map(|implementation| self.index_tail(Kind::Implementation, &implementation.id)))?;
+        let lists = all(self.lists.iter().map(|list| self.list_steps(list)))?;
         let moved =
             names.iter().filter_map(|name| self.move_organization_authority(name)).collect::<Result<Vec<_>, _>>()?;
 
@@ -150,6 +171,7 @@ impl Sync<'_> {
             deprecations,
             interface_tails,
             implementation_tails,
+            lists,
             moved,
         ];
 
@@ -258,6 +280,7 @@ impl Sync<'_> {
             bytes: &interface.bytes,
             at,
             interface_index: None,
+            kind: DocumentKind::Interface,
         };
 
         Ok(index.into_iter().chain(self.publish_step(&document)?).collect())
@@ -276,8 +299,14 @@ impl Sync<'_> {
 
             step(format!("create the circuit index {}", circuit.id), vec![instruction])
         });
-        let document =
-            Document { id: &circuit.id, version: &circuit.version, bytes: &circuit.bytes, at, interface_index: None };
+        let document = Document {
+            id: &circuit.id,
+            version: &circuit.version,
+            bytes: &circuit.bytes,
+            at,
+            interface_index: None,
+            kind: DocumentKind::Circuit,
+        };
 
         Ok(index.into_iter().chain(self.publish_step(&document)?).collect())
     }
@@ -309,6 +338,7 @@ impl Sync<'_> {
             bytes: &implementation.bytes,
             at: place(DocumentKind::Implementation, &implementation.id, &implementation.version)?,
             interface_index: Some(implemented_index(implementation)?),
+            kind: DocumentKind::Implementation,
         };
 
         self.publish_step(&document)
@@ -317,7 +347,7 @@ impl Sync<'_> {
     /// Writes the document to a buffer in parts, then publishes it. A version that the registry
     /// holds must hold the same document, because a version never changes.
     fn publish_step(&self, document: &Document<'_>) -> Result<Option<Step>, String> {
-        let label = format!("{}@{}", document.id, version_text(document.version));
+        let label = format!("{}@{}", document.id, *document.version);
         let at = &document.at;
 
         if let Some(account) = self.accounts.get(&at.version) {
@@ -349,6 +379,8 @@ impl Sync<'_> {
             buffer_writer: self.writer,
             version: at.version,
             interface_index: document.interface_index,
+            lower_version: self.neighbour(document, Side::Lower)?,
+            higher_version: self.neighbour(document, Side::Higher)?,
         };
 
         let publish = StepTransaction {
@@ -358,6 +390,32 @@ impl Sync<'_> {
         let transactions = writes.into_iter().chain([publish]).collect();
 
         Ok(Some(Step { description: format!("publish {label}"), transactions }))
+    }
+
+    /// The version account of the live version beside an interface's new version in its major: the
+    /// highest one below it, or the lowest one above it. A version below it is live when the
+    /// registry holds it or an earlier step publishes it, because the steps publish in order. A
+    /// version above it is live only when the registry holds it.
+    fn neighbour(&self, document: &Document<'_>, side: Side) -> Result<Option<Address>, String> {
+        if document.kind != DocumentKind::Interface {
+            return Ok(None);
+        }
+
+        let version = *document.version;
+        let held = self.index(&document.at.index)?.map(|index| {
+            index.versions().filter(|entry| !entry.removed).map(|entry| entry.version).collect::<Vec<_>>()
+        });
+        let planned = self.catalog.interface_versions(document.id).map(|interface| interface.version);
+        let candidates = held.into_iter().flatten().chain(planned.filter(|_| side == Side::Lower));
+        let same_major = candidates.filter(|candidate| candidate.major == version.major);
+        let neighbour = match side {
+            Side::Lower => same_major.filter(|candidate| *candidate < version).max(),
+            Side::Higher => same_major.filter(|candidate| *candidate > version).min(),
+        };
+
+        neighbour
+            .map(|neighbour| place(DocumentKind::Interface, document.id, &neighbour).map(|at| at.version))
+            .transpose()
     }
 
     fn policy_step(&self, interface: &Id) -> Result<Option<Step>, String> {
@@ -411,7 +469,7 @@ impl Sync<'_> {
                     continue;
                 }
 
-                let description = format!("approve {}@{}", implementation.id, version_text(version));
+                let description = format!("approve {}@{}", implementation.id, *version);
                 steps.push(step(description, vec![approval.approve_version(version)]));
             }
         }
@@ -430,7 +488,7 @@ impl Sync<'_> {
         let head = settings
             .head
             .filter(|head| current_head != Some(*head))
-            .map(|head| step(format!("set the head of {id} to {}", version_text(&head)), vec![change.set_head(&head)]));
+            .map(|head| step(format!("set the head of {id} to {}", head), vec![change.set_head(&head)]));
 
         let update = view.as_ref().map_or(Address::default(), |view| *view.update_authority());
         let update_step = (update != settings.update_authority).then(|| {
@@ -511,6 +569,74 @@ impl Sync<'_> {
     }
 }
 
+/// How many entries one transaction adds or removes, so that it fits 1,232 bytes with a label of
+/// 30 bytes and a kind of 31.
+const LIST_BATCH: usize = 8;
+
+impl Sync<'_> {
+    fn list_steps(&self, list: &LabelsList) -> Result<Vec<Step>, String> {
+        let owner = publisher(&list.organization);
+        let held = match self.accounts.get(&list_address(list)?) {
+            Some(account) => held_entries(&account.data)?,
+            None => Vec::new(),
+        };
+        let ListChanges { removed, added } = list_changes(&held, &list.entries);
+        let id = format!("{}/{}", list.organization, list.name);
+
+        let removals = removed.chunks(LIST_BATCH).map(|chunk| {
+            let instruction = registry::remove_labels(&self.authority, &self.authority, &owner, &list.name, chunk)
+                .map_err(|error| error.to_string())?;
+
+            Ok(step(format!("remove {} labels from {id}", chunk.len()), vec![instruction]))
+        });
+        let additions = added.chunks(LIST_BATCH).map(|chunk| {
+            let instruction = registry::add_labels(&self.authority, &self.authority, &owner, &list.name, chunk)
+                .map_err(|error| error.to_string())?;
+
+            Ok(step(format!("label {} addresses in {id}", chunk.len()), vec![instruction]))
+        });
+
+        removals.chain(additions).collect()
+    }
+}
+
+/// The removals, which run first, and the adds that make a held list the wanted one.
+struct ListChanges {
+    removed: Vec<Address>,
+    added: Vec<LabelEntry>,
+}
+
+/// The registry refuses an add of a label that another address holds at that moment, so every held
+/// entry that differs from the file goes first. Each held entry left is then one that the file
+/// states, the file holds each label once, and no add in any order meets a label that another
+/// address holds.
+fn list_changes(held: &[LabelEntry], wanted: &[LabelEntry]) -> ListChanges {
+    ListChanges {
+        removed: held.iter().filter(|entry| !wanted.contains(entry)).map(|entry| entry.address).collect(),
+        added: wanted.iter().filter(|entry| !held.contains(entry)).cloned().collect(),
+    }
+}
+
+fn list_address(list: &LabelsList) -> Result<Address, String> {
+    registry::labels_address(&publisher(&list.organization), &list.name).map_err(|error| error.to_string())
+}
+
+/// The entries that a list account holds, with their kinds as text.
+fn held_entries(data: &[u8]) -> Result<Vec<LabelEntry>, String> {
+    let labels = Labels::parse(data).map_err(|error| format!("a labels list does not parse: {error}"))?;
+
+    labels
+        .entries
+        .iter()
+        .map(|entry| {
+            let label = entry.label().map_err(|error| error.to_string())?.to_owned();
+            let kind = labels.kind(entry).map_err(|error| error.to_string())?.to_owned();
+
+            Ok(LabelEntry { address: entry.address, label, kind })
+        })
+        .collect()
+}
+
 /// The steps of each item, in order, or the first failure.
 fn all<S: IntoIterator<Item = Step>>(results: impl Iterator<Item = Result<S, String>>) -> Result<Vec<Step>, String> {
     results.collect::<Result<Vec<_>, _>>().map(|steps| steps.into_iter().flatten().collect())
@@ -572,7 +698,7 @@ fn implemented_index(implementation: &CompiledImplementation) -> Result<Address,
 
 fn sorted_circuits(catalog: &Catalog) -> Vec<&CompiledCircuit> {
     let mut circuits: Vec<_> = catalog.circuits().collect();
-    circuits.sort_by_key(|circuit| (circuit.id.to_string(), version_text(&circuit.version)));
+    circuits.sort_by_key(|circuit| (circuit.id.to_string(), circuit.version.to_string()));
 
     circuits
 }
@@ -589,10 +715,6 @@ fn sorted_implementations(catalog: &Catalog) -> Vec<&CompiledImplementation> {
     implementations.sort_by_key(|implementation| implementation.id.to_string());
 
     implementations
-}
-
-fn base58(address: &Address) -> String {
-    bs58::encode(address.0).into_string()
 }
 
 #[cfg(test)]
@@ -626,6 +748,7 @@ mod tests {
             catalog: &compiled.catalog,
             organizations: &settings.organizations,
             indexes: &settings.indexes,
+            lists: &[],
             accounts: &accounts,
             writer: SIGNER,
             authority: SIGNER,
@@ -642,6 +765,7 @@ mod tests {
             catalog: &compiled.catalog,
             organizations: &settings.organizations,
             indexes: &settings.indexes,
+            lists: &[],
             accounts,
             writer: SIGNER,
             authority,
@@ -673,14 +797,68 @@ mod tests {
         assert!(!rest.iter().any(|step| step.starts_with("create the organization ")));
         assert!(
             position("publish solana.org/token.transfer@1.0.0")
-                < position("create the implementation index solana.org/system-transfer")
+                < position("create the implementation index solana.org/system.token.transfer")
         );
         assert!(
-            position("approve solana.org/system-transfer for solana.org/token.transfer")
-                < position("publish solana.org/system-transfer@1.0.0")
+            position("approve solana.org/system.token.transfer for solana.org/token.transfer")
+                < position("publish solana.org/system.token.transfer@1.0.0")
         );
         assert!(steps.last().is_some_and(|step| step.starts_with("set the head of ")));
         assert_eq!(steps.iter().collect::<std::collections::HashSet<_>>().len(), steps.len());
+    }
+
+    /// The registry's rule, applied as a sync's steps apply it: each removal, then each add, which
+    /// fails on a label that another address holds.
+    fn apply_list(held: &[LabelEntry], changes: &ListChanges) -> Result<Vec<LabelEntry>, String> {
+        let mut list: Vec<LabelEntry> =
+            held.iter().filter(|entry| !changes.removed.contains(&entry.address)).cloned().collect();
+
+        for entry in &changes.added {
+            let holders = list.iter().map(|held| (held.address, held.label.as_str()));
+
+            if sdp_intents_spec::labels::label_taken(holders, &entry.address, &entry.label) {
+                return Err(format!("`{}` is taken", entry.label));
+            }
+
+            list.retain(|held| held.address != entry.address);
+            list.push(entry.clone());
+        }
+
+        Ok(list)
+    }
+
+    fn entry(byte: u8, label: &str) -> LabelEntry {
+        LabelEntry { address: Address([byte; 32]), label: label.to_owned(), kind: "mint".to_owned() }
+    }
+
+    /// Before the removals took every changed entry, a swap of two labels between addresses that
+    /// stay in the list failed at its first add.
+    #[test]
+    fn a_sync_swaps_two_labels() {
+        let held = [entry(1, "USDC"), entry(2, "USDC.e")];
+        let wanted = [entry(1, "USDC.e"), entry(2, "USDC")];
+
+        let mut synced = apply_list(&held, &list_changes(&held, &wanted)).unwrap();
+        synced.sort_by_key(|entry| entry.address.0);
+        assert_eq!(synced, wanted);
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn a_sync_reaches_any_list_from_any_list(
+            held in proptest::collection::btree_map(0u8..8, 0u8..8, 0..8),
+            wanted in proptest::collection::btree_map(0u8..8, 0u8..8, 0..8),
+        ) {
+            let unique = |list: &std::collections::BTreeMap<u8, u8>| {
+                let mut seen = std::collections::BTreeSet::new();
+                list.iter().filter(|(_, label)| seen.insert(**label)).map(|(address, label)| entry(*address, &label.to_string())).collect::<Vec<_>>()
+            };
+            let (held, wanted) = (unique(&held), unique(&wanted));
+
+            let mut synced = apply_list(&held, &list_changes(&held, &wanted)).unwrap();
+            synced.sort_by_key(|entry| entry.address.0);
+            proptest::prop_assert_eq!(synced, wanted);
+        }
     }
 
     /// Every step before the moves needs the signer to be the authority.
@@ -694,7 +872,7 @@ mod tests {
         let token_transfer = settings.indexes.iter_mut().find(|index| index.id.name == "token.transfer").unwrap();
         token_transfer.approve_authority = VAULT;
         let steps = descriptions(&tree, &settings);
-        let vault = bs58::encode(VAULT.0).into_string();
+        let vault = base58(&VAULT);
 
         let [.., approve_move, organization_move] = steps.as_slice() else { panic!("the plan has no moves") };
 

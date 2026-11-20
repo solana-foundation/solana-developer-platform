@@ -1,4 +1,4 @@
-//! `solana.org/registry-remove`: the update authority revokes a version. The registry closes the
+//! `solana.org/sdp.registry.remove`: the update authority revokes a version. The registry closes the
 //! version's account, so the version no longer plans, and keeps its entry, so the version cannot be
 //! published again. The rent goes to the authority.
 
@@ -11,7 +11,7 @@ use super::build_set_head_v1::BuildVersionChangeV1Args;
 use crate::builder::accounts::{push_instruction, version_address, Located};
 use crate::builder::document_id::DocumentId;
 use crate::builder::refusal::{finish, Refusal, Stop};
-use crate::builder::text::{kind_text, output_text};
+use crate::builder::text::kind_text;
 use crate::builder::version_args;
 
 pub fn build_remove_v1(ctx: &mut Context<BuildRegistryChangeV1>, args: BuildVersionChangeV1Args<'_>) -> Result<()> {
@@ -36,7 +36,7 @@ fn remove(build: &mut Build<'_>, authority: &Address, document: &[u8]) -> core::
 
     let version_account =
         version_address(build, located.kind, located.organization.address(), &id.name_hash(), &version)?;
-    output_text(build, kind_text(located.kind))?;
+    build.output_bytes(kind_text(located.kind).as_bytes())?;
     let accounts = crate::accounts::Remove {
         authority: *authority,
         organization: *located.organization.address(),

@@ -2,7 +2,8 @@
 //!
 //! Each guarded value takes one slot of memory. A lamport slot holds 8 bytes. A token slot holds
 //! the amount, or bytes 32 to 165 of the account when its authorities are fixed: the owner, the
-//! amount, the delegate, and the close authority. The snapshots write the highest slot first, so
+//! amount, the delegate, and the close authority. An authority slot holds one authority field of
+//! another account kind. The snapshots write the highest slot first, so
 //! the first write creates memory at its full size, and no later write charges the fee payer.
 
 use alloc::vec::Vec;
@@ -10,9 +11,11 @@ use alloc::vec::Vec;
 use sdp_intents_engine::Recipe;
 use sdp_intents_spec::Address;
 
+use crate::controlled::AuthorityField;
 use crate::guards::{GuardInputs, GuardedAccount, Guards, TokenGuard};
 use crate::wire::{
-    amount_at_least, delegate_is, delegated_at_most, LighthouseInstruction, Memory, Source, TOKEN_AMOUNT_OFFSET,
+    amount_at_least, delegate_is, delegated_at_most, system_frame, LighthouseInstruction, Memory, Source,
+    TOKEN_AMOUNT_OFFSET,
 };
 use crate::GuardError;
 
@@ -44,6 +47,8 @@ pub struct Guard<'g, 'a> {
     /// The most that the rent payer spends on new accounts in the segment.
     pub rent_cap: u64,
     pub memory: Memory,
+    /// The accounts that sign in the span, from [`crate::span_signers`].
+    pub signers: &'g [Address],
 }
 
 /// The instructions before the built instructions, and the ones after them.
@@ -80,9 +85,20 @@ impl Guard<'_, '_> {
             .zip(slots.iter().skip(guards.lamports.len()))
             .flat_map(|(guard, slot)| self.token_checks(guard, slot.offset));
         let new_account_checks = guards.new_accounts.iter().map(|guard| amount_at_least(&guard.address, guard.min));
+        let frame_checks = guards.frames.iter().map(|guard| system_frame(&guard.address, guard.data_len));
+        let authority_slots = slots.iter().skip(guards.lamports.len().saturating_add(guards.tokens.len()));
+        let authority_checks = authority_fields(&guards).zip(authority_slots).map(|((address, field), slot)| {
+            self.memory.bytes_unchanged(address, slot.offset, field.bytes.start, field_len(field))
+        });
         let close = (!slots.is_empty()).then(|| self.memory.close(payer));
 
-        let checks = lamport_checks.chain(token_checks).chain(new_account_checks).chain(close).collect();
+        let checks = lamport_checks
+            .chain(token_checks)
+            .chain(authority_checks)
+            .chain(new_account_checks)
+            .chain(frame_checks)
+            .chain(close)
+            .collect();
 
         Ok(Assertions { snapshots, checks })
     }
@@ -100,6 +116,7 @@ impl Guard<'_, '_> {
             named_atas,
             payers: self.recipe.payers(),
             rent_cap: self.rent_cap,
+            signers: self.signers,
         })
     }
 
@@ -125,14 +142,26 @@ impl Guard<'_, '_> {
     }
 }
 
-/// The lamport slots, then the token slots, in the order of the guards.
+/// Each authority field of each authority guard, in order.
+fn authority_fields(guards: &Guards) -> impl Iterator<Item = (&Address, &AuthorityField)> {
+    guards.authorities.iter().flat_map(|guard| guard.fields.iter().map(move |field| (&guard.address, field)))
+}
+
+fn field_len(field: &AuthorityField) -> u16 {
+    field.bytes.end.saturating_sub(field.bytes.start)
+}
+
+/// The lamport slots, then the token slots, then the authority slots, in the order of the guards.
 fn layout(guards: &Guards) -> Result<Vec<Slot>, GuardError> {
     let lamports = guards.lamports.iter().map(|guard| (guard.address, Source::Lamports));
     let tokens = guards.tokens.iter().map(|guard| (guard.address, token_source(guard)));
+    let authorities = authority_fields(guards)
+        .map(|(address, field)| (*address, Source::AccountData { offset: field.bytes.start, len: field_len(field) }));
     let mut next = 0u64;
 
     lamports
         .chain(tokens)
+        .chain(authorities)
         .map(|(address, source)| {
             let offset = next;
             next = offset.checked_add(source_len(source)).ok_or(GuardError::Overflow)?;
@@ -184,13 +213,13 @@ mod tests {
     fn spl_transfer() -> Documents {
         let mut catalog = Catalog::default().with_publisher("solana.org", Address([7; 32]));
         let interface = catalog
-            .compile_interface(include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json"))
+            .compile_interface(include_str!("../../../definitions/solana.org/interfaces/token/transfer.json"))
             .unwrap()
             .bytes
             .clone();
         let implementation = catalog
             .compile_implementation(include_str!(
-                "../../../definitions/solana.org/implementations/spl-token-transfer/1.0.0.json"
+                "../../../definitions/solana.org/implementations/splToken/transfer.json"
             ))
             .unwrap()
             .bytes
@@ -216,8 +245,9 @@ mod tests {
         let payers = Payers { fee: &Address(PAYER), rent: rent_payer };
         let recipe = Recipe::parse(&documents.interface, &documents.implementation, &documents.intent, payers).unwrap();
         let memory = Memory { address: Address([9; 32]), id: 0, bump: 255 };
+        let signers = [Address(PAYER), Address(FROM)];
 
-        Guard { recipe: &recipe, outputs: &[], accounts, rent_cap: 2_039_280, memory }.assertions()
+        Guard { recipe: &recipe, outputs: &[], accounts, rent_cap: 2_039_280, memory, signers: &signers }.assertions()
     }
 
     #[test]
@@ -234,8 +264,13 @@ mod tests {
 
         assert_eq!(built.snapshots.len(), 2);
         // The outflow, three checks of rule 3 on the owner, the delegate, and the close authority,
-        // the inflow to the recipient's token account, and the payer's lamports.
-        assert_eq!(built.checks.len(), 6);
+        // the inflow to the recipient's token account, the payer's lamports, and the payer's frame.
+        assert_eq!(built.checks.len(), 7);
+        let frame = [&[6u8, 0, 2, 3, 0, 0, 1][..], &0u64.to_le_bytes(), &[0]].concat();
+        assert!(built
+            .checks
+            .iter()
+            .any(|check| check.data() == frame && check.accounts()[0].address == Address(PAYER)));
         // The source's snapshot reads the owner through the close authority, bytes 32 to 165.
         assert!(built.snapshots.iter().any(|snapshot| snapshot.data() == [0, 0, 255, 0, 0, 32, 0, 133, 0]));
         assert_eq!(
@@ -285,8 +320,66 @@ mod tests {
         let payers = Payers { fee: &Address(PAYER), rent: &Address(PAYER) };
         let recipe = Recipe::parse(&documents.interface, &documents.implementation, &documents.intent, payers).unwrap();
         let memory = Memory { address: Address([0; 32]), id: 0, bump: 0 };
+        let signers = [Address(PAYER)];
 
-        Guard { recipe: &recipe, outputs: &[], accounts: before, rent_cap: 2_039_280, memory }.holds(after)
+        Guard { recipe: &recipe, outputs: &[], accounts: before, rent_cap: 2_039_280, memory, signers: &signers }
+            .holds(after)
+    }
+
+    /// The payer signs, so the span can neither assign it to another program nor allocate it (F3).
+    #[test]
+    fn a_signer_keeps_its_owner_and_its_data_length() {
+        let source = token_account(FROM, 300_000_000);
+        let source_after = token_account(FROM, 200_000_000);
+        let destination = token_account(TO, 7);
+        let destination_after = token_account(TO, 100_000_007);
+        let token = |address: [u8; 32], data| GuardedAccount {
+            address: Address(address),
+            owner: token_program(),
+            lamports: 1,
+            data,
+        };
+        let payer = |owner: Address, data| GuardedAccount { address: Address(PAYER), owner, lamports: 10, data };
+        let before = [token([4; 32], &source), token([8; 32], &destination), payer(Address::default(), &[])];
+        let after = |payer_after| [token([4; 32], &source_after), token([8; 32], &destination_after), payer_after];
+
+        assert_eq!(holds(&before, &after(payer(Address::default(), &[]))), Ok(()));
+        assert_eq!(holds(&before, &after(payer(Address([5; 32]), &[]))), Err(GuardError::Violated));
+        assert_eq!(holds(&before, &after(payer(Address::default(), &[0; 8]))), Err(GuardError::Violated));
+    }
+
+    /// The sender is a signer input, so rule 3 keeps the authority of the mint that it controls,
+    /// while the supply may change (F3).
+    #[test]
+    fn a_signers_mint_authority_does_not_change() {
+        let source = token_account(FROM, 300_000_000);
+        let source_after = token_account(FROM, 200_000_000);
+        let destination = token_account(TO, 7);
+        let destination_after = token_account(TO, 100_000_007);
+        let mint = |authority: [u8; 32], supply: u64| {
+            [&[1u8, 0, 0, 0][..], &authority, &supply.to_le_bytes(), &[6, 1], &[0; 36]].concat()
+        };
+        let (held, minted, taken) = (mint(FROM, 5), mint(FROM, 9), mint([5; 32], 5));
+        let token = |address: [u8; 32], data| GuardedAccount {
+            address: Address(address),
+            owner: token_program(),
+            lamports: 1,
+            data,
+        };
+        let payer = GuardedAccount { address: Address(PAYER), owner: Address::default(), lamports: 10, data: &[] };
+        let before = [token([4; 32], &source), token([8; 32], &destination), token([3; 32], &held), payer];
+        let after = |mint_after| {
+            [token([4; 32], &source_after), token([8; 32], &destination_after), token([3; 32], mint_after), payer]
+        };
+
+        assert_eq!(holds(&before, &after(&minted)), Ok(()));
+        assert_eq!(holds(&before, &after(&taken)), Err(GuardError::Violated));
+
+        let built = assertions(&before, &Address(PAYER)).unwrap();
+        let keeps_the_authority = |check: &LighthouseInstruction| {
+            check.accounts().get(1).is_some_and(|meta| meta.address == Address([3; 32]))
+        };
+        assert_eq!(built.checks.iter().filter(|check| keeps_the_authority(check)).count(), 2);
     }
 
     fn transfer(source_after: u64, destination_after: u64, source_owner_after: [u8; 32]) -> Result<(), GuardError> {

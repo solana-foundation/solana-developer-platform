@@ -19,7 +19,7 @@ import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { REGISTRY, base58, cli, fromBase58, keypair, rpcClient } from "./surfnet.mjs";
+import { SYSTEM, call, cli, expect, fromBase58, intentsOf, keypair, poll, publishDefinitions, rpcClient, textSigner } from "./surfnet.mjs";
 
 const RPC = process.argv[2] ?? "http://127.0.0.1:8899";
 const SERVICE_PORT = process.env.SERVICE_PORT ?? "8787";
@@ -38,29 +38,10 @@ const WS = (() => {
   return url.toString();
 })();
 
-function expect(condition, text) {
-  if (!condition) throw new Error(`FAILED: ${text}`);
-
-  console.log(`  ok: ${text}`);
-}
-
-async function call(base, path, body) {
-  const init = { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
-  const answer = await (await fetch(`${base}${path}`, body === undefined ? {} : init)).json();
-
-  if (answer.error) throw new Error(`${path}: ${answer.error.message}`);
-
-  return answer;
-}
-
 async function waitFor(url) {
-  for (let attempt = 0; attempt < 120; attempt += 1) {
-    if (await fetch(url).then(() => true, () => false)) return;
+  const up = await poll(() => fetch(url).then(() => true, () => false), (answered) => answered, { attempts: 120, intervalMs: 500 });
 
-    await sleep(500);
-  }
-
-  throw new Error(`${url} did not start`);
+  if (up === undefined) throw new Error(`${url} did not start`);
 }
 
 async function lamports(address) {
@@ -83,15 +64,7 @@ for (const { address } of [authority, treasury, proposer]) {
   await rpc("surfnet_setAccount", [address, { lamports: 100_000_000_000 }]);
 }
 
-const registry = ["--rpc", RPC, "--keypair", authority.path];
-await rpc("surfnet_setProgramAuthority", [REGISTRY, authority.address]);
-cli("init-registry", ...registry, "--admin", authority.address);
-
-if (!cli("plan", ...registry).includes("holds every definition")) {
-  cli("apply", ...registry);
-}
-
-console.log("the registry holds every definition");
+await publishDefinitions(rpc, RPC, authority);
 
 const children = [
   spawn(new URL("../target/debug/sdp-intents-service", import.meta.url).pathname, ["--rpc", RPC, "--ws", WS, "--listen", `127.0.0.1:${SERVICE_PORT}`], {
@@ -107,11 +80,16 @@ process.on("exit", () => children.forEach((child) => child.kill()));
 await waitFor(`${SERVICE}/health`);
 await waitFor(`${WALLET}/wallets`);
 
-const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-const owner = base58(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
-const sign = async (text) =>
-  base58(new Uint8Array(await crypto.subtle.sign("Ed25519", keys.privateKey, new TextEncoder().encode(text))));
+const { address: owner, signText } = await textSigner();
 const bunker = await call(SERVICE, `/v1/bunker/${owner}`);
+const setup = await call(SERVICE, "/v1/wallets", {
+  type: "bunker", owner, payers: { fee: treasury.address },
+});
+if (setup.transaction) {
+  await call(WALLET, "/send", { message: setup.transaction.messageBytes, presigned: [] });
+}
+await poll(() => call(SERVICE, `/v1/bunker/${owner}`), (wallet) => wallet.walletRegistered, { attempts: 40, intervalMs: 100 });
+
 await rpc("surfnet_setAccount", [bunker.vault, { lamports: 1_000_000_000 }]);
 
 const created = cli("squads-create", "--rpc", RPC, "--keypair", proposer.path, "--member", `${bunker.vault}:7`);
@@ -122,8 +100,8 @@ console.log(`multisig ${multisig}, its vault ${vault}, the bunker's vault ${bunk
 
 const transfer = {
   interface: "solana.org/token.transfer@^1",
-  implementation: "solana.org/system-transfer@^1",
-  inputs: { from: vault, to: bob.address, mint: "11111111111111111111111111111111", amount: (SOL / 10n).toString(), memo: null },
+  implementation: "solana.org/system.token.transfer@^1",
+  inputs: { from: vault, to: bob.address, mint: SYSTEM, amount: (SOL / 10n).toString(), memo: null },
 };
 
 /// A plan of one intent that the bunker's vault signs and the treasury pays for.
@@ -138,12 +116,12 @@ const plan = (intent) => ({
 /// Runs the loop for `request` with the bunker as its signer: the owner signs the step's text, and
 /// the wallet sends the transaction that carries the signature.
 async function send(request) {
-  const started = await call(SERVICE, "/v1/intents", { ...request, signer: { bunker: owner } });
+  const started = await call(SERVICE, "/v1/intents", { ...request, wallet: { address: bunker.vault, type: "bunker" } });
   const [step] = started.next.steps;
-  const signature = await sign(step.text);
+  const signature = await signText(step.text);
   const answer = await call(SERVICE, "/v1/intents/continue", { progress: started.progress, signatures: [signature] });
   const [built] = answer.next.steps;
-  const sent = await call(WALLET, "/send", { message: built.transaction.messageBytes, presigned: [], unverified: built.unverified });
+  const sent = await call(WALLET, "/send", { message: built.transaction.messageBytes, presigned: [] });
   await confirmed(sent.signature);
 
   return { text: step.text, signature: sent.signature };
@@ -153,20 +131,16 @@ async function send(request) {
 /// service serves an account that it read as absent for 400 ms more (`DEFAULT_MAX_AGE`), so the wait
 /// lasts past that too.
 async function confirmed(signature) {
-  for (let attempt = 0; attempt < 60; attempt += 1) {
-    const [status] = (await rpc("getSignatureStatuses", [[signature]])).value;
+  const status = await poll(
+    async () => (await rpc("getSignatureStatuses", [[signature]])).value[0],
+    (seen) => Boolean(seen?.err) || seen?.confirmationStatus === "confirmed" || seen?.confirmationStatus === "finalized",
+    { attempts: 60, intervalMs: 500 },
+  );
 
-    if (status?.err) throw new Error(`${signature} failed: ${JSON.stringify(status.err)}`);
-    if (status?.confirmationStatus === "confirmed" || status?.confirmationStatus === "finalized") {
-      await sleep(500);
+  if (status === undefined) throw new Error(`${signature} did not confirm`);
+  if (status.err) throw new Error(`${signature} failed: ${JSON.stringify(status.err)}`);
 
-      return;
-    }
-
-    await sleep(500);
-  }
-
-  throw new Error(`${signature} did not confirm`);
+  await sleep(500);
 }
 
 const index = ((await lastIndex(multisig)) + 1n).toString();
@@ -174,7 +148,7 @@ const member = { member: bunker.vault, multisig, transactionIndex: index };
 
 console.log("the bunker proposes the transfer");
 const proposed = await send(
-  plan({ interface: "solana.org/multisig.propose@^1", implementation: "solana.org/squads-v4-propose@^1", inputs: { ...member, transaction: transfer } }),
+  plan({ interface: "solana.org/multisig.propose@^1", implementation: "solana.org/squads.v4.propose@^1", inputs: { ...member, transaction: transfer } }),
 );
 console.log(`  text: ${proposed.text}`);
 const VAULT_LABEL = "the multisig's vault 0";
@@ -184,13 +158,13 @@ expect(proposed.text.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.add
 /// A vote names the stored transaction only. The service finds the stored intent from the proposal.
 const vote = (verb, inputs = member) => ({
   interface: `solana.org/multisig.${verb}@^1`,
-  implementation: `solana.org/squads-v4-${verb}@^1`,
+  implementation: `solana.org/squads.v4.${verb}@^1`,
   inputs,
 });
 
 const previewed = await call(SERVICE, "/v1/prepare", plan(vote("approve")));
 const [found] = previewed.intents[0].foundWitnesses ?? [];
-expect(found?.implementation === "solana.org/system-transfer@1.0.0" && found?.inputs.to === bob.address, "the service finds the transfer from the proposal");
+expect(found?.implementation === "solana.org/system.token.transfer@1.0.0" && found?.inputs.to === bob.address, "the service finds the transfer from the proposal");
 expect(found?.rentPayer === vault, "the multisig's vault pays the witness's rent");
 expect(previewed.message.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address}`), "the vote's message shows the transfer");
 
@@ -262,7 +236,7 @@ async function released({ programData, metadata }) {
 
 const releaseIntent = (release, authority) => ({
   interface: "solana.org/program.release@^1",
-  implementation: "solana.org/bpf-upgrade-and-idl@^1",
+  implementation: "solana.org/bpf.program.release@^1",
   inputs: { authority, program: release.program, buffer: release.buffer, spill: authority, idlBuffer: release.idlBuffer },
 });
 
@@ -273,7 +247,7 @@ const releaseMember = { ...member, transactionIndex: releaseIndex };
 const proposedRelease = await send(
   plan({
     interface: "solana.org/multisig.propose@^1",
-    implementation: "solana.org/squads-v4-propose@^1",
+    implementation: "solana.org/squads.v4.propose@^1",
     inputs: { ...releaseMember, transaction: releaseIntent(throughVault, vault) },
   }),
 );
@@ -299,8 +273,7 @@ for (let turn = 0; turn < 10 && answer.next.kind !== "done"; turn += 1) {
   const signatures = [];
 
   for (const step of answer.next.steps ?? []) {
-    const intents = [...step.intents.map((planned) => planned.intent), ...(step.flowIntent ? [step.flowIntent] : [])];
-    const sent = await call(WALLET, "/send", { message: step.transaction.messageBytes, intents });
+    const sent = await call(WALLET, "/send", { message: step.transaction.messageBytes, intents: intentsOf(step) });
     await confirmed(sent.signature);
     signatures.push(sent.signature);
   }

@@ -13,10 +13,10 @@ use sdp_intents_spec::wire::{DocumentKind, SemverV1};
 use crate::client::{self, IndexChange, Removal};
 use crate::fixture::{write_buffer, DocumentTarget, Organization};
 use crate::intents::{catalog, report};
-use crate::svm::{failure, funded, registry_admin, send, svm, unconfigured_svm, Failure, SOL};
+use crate::svm::{failure, funded, lamports, registry_admin, send, svm, unconfigured_svm, Failure, SOL};
 
 const INTERFACE: &str = "token.transfer";
-const IMPLEMENTATION: &str = "system-transfer";
+const IMPLEMENTATION: &str = "system.token.transfer";
 
 fn interface_document(organization: &Organization, version: &str) -> Result<Vec<u8>, Failure> {
     let text = definitions::TOKEN_TRANSFER.replace(r#""version": "1.0.0""#, &format!(r#""version": "{version}""#));
@@ -38,10 +38,6 @@ fn index_data(svm: &LiteSVM, index: &Address) -> Result<Vec<u8>, Failure> {
 
 fn version(major: u16, minor: u16, patch: u16) -> SemverV1 {
     registry::state::semver(major, minor, patch)
-}
-
-fn lamports(svm: &LiteSVM, address: &Address) -> u64 {
-    svm.get_account(address).map_or(0, |account| account.lamports)
 }
 
 #[test]
@@ -205,6 +201,8 @@ fn publish_refuses_a_wrong_hash_a_wrong_signer_and_another_name() {
         buffer_writer: authority,
         version: client::version_address(DocumentKind::Interface, &organization.address, INTERFACE, &version(1, 0, 0)),
         interface_index: None,
+        lower_version: None,
+        higher_version: None,
     };
     let wrong_hash = send(&mut svm, &[client::publish(&publication, [7; 32])], &[&organization.authority]).unwrap_err();
     assert!(wrong_hash.is(RegistryError::WrongDocumentHash), "{wrong_hash}");
@@ -336,7 +334,7 @@ fn authorities_of_default_follow_the_organization_authority() {
     assert!(refused.is(RegistryError::WrongAuthority), "{refused}");
 }
 
-/// The interface `token.transfer` 1.0.0 and the implementation `system-transfer` 1.0.0, neither
+/// The interface `token.transfer` 1.0.0 and the implementation `system.token.transfer` 1.0.0, neither
 /// approved.
 struct Implemented {
     svm: LiteSVM,
@@ -356,6 +354,57 @@ fn implemented() -> Result<Implemented, Failure> {
     organization.publish(&mut svm, IMPLEMENTATION, &document, Some(interface_index))?;
 
     Ok(Implemented { svm, organization, interface_index, implementation_index })
+}
+
+/// Every message prints a document's name, and every seed uses its hash, so `publish` refuses a
+/// name that does not hash to the id's name hash. Before, a document could carry any name text.
+#[test]
+fn publish_refuses_a_name_that_is_not_its_ids() {
+    let Implemented { mut svm, organization, interface_index, .. } = implemented().unwrap();
+    let document = implementation_document(&organization, "1.0.1").unwrap();
+    let name = sdp_intents_spec::Implementation::parse(&document).unwrap().name().unwrap();
+    let last = name.as_ptr().addr() - document.as_ptr().addr() + name.len() - 1;
+    let mut renamed = document.clone();
+    renamed[last] = b'x';
+    assert!(sdp_intents_spec::Implementation::parse(&renamed).is_ok());
+
+    let failed = organization.publish(&mut svm, IMPLEMENTATION, &renamed, Some(interface_index)).unwrap_err();
+    assert!(failed.is(RegistryError::WrongNameHash), "{failed}");
+    organization.publish(&mut svm, IMPLEMENTATION, &document, Some(interface_index)).unwrap();
+}
+
+/// `token.transfer` at `version`, with its first two inputs swapped.
+fn swapped_interface_document(organization: &Organization, version: &str) -> Result<Vec<u8>, Failure> {
+    let text =
+        definitions::TOKEN_TRANSFER.replace(r#""version": "1.0.0""#, &format!(r#""version": "{version}""#)).replace(
+            r#"{ "name": "from", "type": "address", "signer": true },
+    { "name": "to", "type": "address" },"#,
+            r#"{ "name": "to", "type": "address" },
+    { "name": "from", "type": "address", "signer": true },"#,
+        );
+
+    Ok(catalog(organization).compile_interface(&text).map_err(report)?.bytes.clone())
+}
+
+/// Implementations bind an interface's inputs by position across its major. Before `publish`
+/// checked the versions beside a new one, a minor version could swap two inputs, and every approved
+/// implementation passed each value where the other belongs.
+#[test]
+fn publish_keeps_the_inputs_of_the_versions_beside_an_interface_version() {
+    let Implemented { mut svm, organization, .. } = implemented().unwrap();
+
+    let swapped = swapped_interface_document(&organization, "1.1.0").unwrap();
+    let failed = organization.publish(&mut svm, INTERFACE, &swapped, None).unwrap_err();
+    assert!(failed.is(RegistryError::IncompatibleVersion), "{failed}");
+
+    organization.publish(&mut svm, INTERFACE, &interface_document(&organization, "1.2.0").unwrap(), None).unwrap();
+    let between = swapped_interface_document(&organization, "1.1.5").unwrap();
+    let failed = organization.publish(&mut svm, INTERFACE, &between, None).unwrap_err();
+    assert!(failed.is(RegistryError::IncompatibleVersion), "{failed}");
+
+    let next_major = swapped_interface_document(&organization, "2.0.0").unwrap();
+    organization.publish(&mut svm, INTERFACE, &next_major, None).unwrap();
+    organization.publish(&mut svm, INTERFACE, &interface_document(&organization, "1.1.0").unwrap(), None).unwrap();
 }
 
 #[test]
@@ -450,11 +499,11 @@ fn the_approval_policy_approves_new_versions_of_an_approved_implementation() {
     assert_eq!(approved, [true, false, false, true]);
 }
 
-/// `system-transfer` as an endpoint's instructions, at tier 2.
+/// `system.token.transfer` as an endpoint's instructions, at tier 2.
 fn remote_text(version: &str) -> String {
     format!(
         r#"{{
-  "spec": "sdp-intents@1.0", "kind": "implementation", "id": "solana.org/system-transfer", "version": "{version}",
+  "spec": "sdp-intents@1.0", "kind": "implementation", "id": "solana.org/system.token.transfer", "version": "{version}",
   "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", "implements": "solana.org/token.transfer@^1",
   "message": "transfer {{inputs.amount}} of {{inputs.mint}} by an endpoint",
   "recipe": {{ "kind": "remote", "url": "https://example.invalid", "returns": "instructions" }},
@@ -498,7 +547,7 @@ fn the_approval_policy_keeps_a_version_at_its_tier() {
     assert_eq!(tiers, [1, 1, 2]);
 }
 
-/// `token.transfer` as a flow of one step that pins `system-transfer`, which the catalog defines as
+/// `token.transfer` as a flow of one step that pins `system.token.transfer`, which the catalog defines as
 /// the static builder or as `remote_text`'s endpoint.
 pub fn flow_document(organization: &Organization, version: &str, remote_step: bool) -> Result<Vec<u8>, Failure> {
     Ok(flow_catalog(organization, version, remote_step)?.1)
@@ -516,7 +565,7 @@ pub fn flow_catalog(
   "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d", "implements": "solana.org/token.transfer@^1",
   "message": "transfer {{inputs.amount}} of {{inputs.mint}} in one step",
   "recipe": {{ "kind": "flow", "steps": [{{ "name": "pay", "intent": {{
-    "interface": "solana.org/token.transfer@^1", "implementation": "solana.org/system-transfer@^1",
+    "interface": "solana.org/token.transfer@^1", "implementation": "solana.org/system.token.transfer@^1",
     "inputs": {{ "from": "{{inputs.from}}", "to": "{{inputs.to}}", "mint": "{{inputs.mint}}", "amount": "{{inputs.amount}}" }}
   }} }}] }}
 }}"#
@@ -531,10 +580,11 @@ pub fn flow_catalog(
     Ok((catalog, bytes))
 }
 
-/// A flow's tier is the worst tier of its steps, so a flow whose step became an endpoint needs its
-/// own approval.
+/// A flow's tier is the worst tier of its step implementations, which other documents hold, and the
+/// flow only states it. So the policy never approves a flow version: the approve authority approves
+/// each one. Before, a flow that stated tier 1 over an endpoint step was approved.
 #[test]
-fn the_approval_policy_keeps_a_flow_at_the_tier_of_its_steps() {
+fn the_approval_policy_never_approves_a_flow_on_its_stated_tier() {
     let Implemented { mut svm, organization, interface_index, .. } = implemented().unwrap();
     let flow_index = organization.create_implementation(&mut svm, "flow-transfer", &interface_index).unwrap();
     let change = IndexChange {
@@ -551,15 +601,22 @@ fn the_approval_policy_keeps_a_flow_at_the_tier_of_its_steps() {
     let same_tier = flow_document(&organization, "1.0.1", false).unwrap();
     organization.publish(&mut svm, "flow-transfer", &same_tier, Some(interface_index)).unwrap();
     let remote_step = flow_document(&organization, "1.0.2", true).unwrap();
-    organization.publish(&mut svm, "flow-transfer", &remote_step, Some(interface_index)).unwrap();
+    let parsed = sdp_intents_spec::Implementation::parse(&remote_step).unwrap();
+    let flow_start = core::ptr::from_ref(parsed.flow().unwrap().unwrap()).addr() - remote_step.as_ptr().addr();
+    let tier_offset = flow_start + core::mem::offset_of!(sdp_intents_spec::wire::FlowDocV1, max_tier);
+    let mut understated = remote_step.clone();
+    understated[tier_offset] = 1;
+    assert_eq!(
+        sdp_intents_spec::Implementation::parse(&understated).unwrap().declared_flow_tier().unwrap().unwrap().claimed(),
+        1
+    );
+    organization.publish(&mut svm, "flow-transfer", &understated, Some(interface_index)).unwrap();
 
     let data = index_data(&svm, &flow_index).unwrap();
     let entries = Index::parse(&data).unwrap().versions;
     let approved: Vec<bool> = entries.iter().map(|entry| entry.approved.get()).collect();
-    let tiers: Vec<u8> = entries.iter().map(|entry| entry.tier).collect();
 
-    assert_eq!(approved, [true, true, false]);
-    assert_eq!(tiers, [1, 1, 2]);
+    assert_eq!(approved, [true, false, false]);
 }
 
 /// The update authority deprecates an implementation in favor of another of the same interface, and

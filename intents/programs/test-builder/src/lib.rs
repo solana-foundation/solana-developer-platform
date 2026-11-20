@@ -22,8 +22,8 @@ pub mod test_builder {
         instructions::transfer::build_transfer(ctx, args)
     }
 
-    /// One round: a System transfer of nothing from the rent payer, which names the rent payer as an
-    /// account creation does, then the transfer of `amount`.
+    /// The rent payer funds an account of the builder at a seed of `from`, when it does not exist
+    /// yet, then `from` transfers `amount`. A round asks for that account.
     pub fn build_paid_transfer_v1(ctx: &mut Context<BuildTransferV1>, args: BuildTransferV1Args<'_>) -> Result<()> {
         instructions::transfer::build_paid_transfer(ctx, args)
     }

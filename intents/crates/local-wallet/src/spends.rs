@@ -3,8 +3,9 @@
 //! spend that it builds, so that it signs only those (`send.rs`).
 
 use serde_json::{json, Value};
+use solana_keypair::Keypair;
 
-use sdp_intents_client::json::{base58, instruction as instruction_json};
+use sdp_intents_client::json::{base58, from_base58, instruction as instruction_json};
 use sdp_intents_client::message::WireMessage;
 use sdp_intents_planner::{
     AccountMeta, Instruction, ShieldedCircuit, ShieldedLeg, ShieldedNote, ShieldedSpend, ASSOCIATED_TOKEN_PROGRAM,
@@ -174,9 +175,7 @@ impl Wallet {
 
         mints.iter().try_for_each(|mint| {
             let mint = mint.parse().map_err(|_| WalletError::invalid_request(format!("`{mint}` is not an address")))?;
-            ring.register_asset(payer, mint)?;
-
-            self.remember_asset(mint)
+            self.register_and_remember_asset(&ring, payer, mint)
         })?;
 
         Ok(mints.len())
@@ -191,13 +190,20 @@ impl Wallet {
             WalletError::refused("unknownKey", format!("the wallet holds no key for {}", base58(&payer)))
         })?;
 
-        Shielded::connect(&self.endpoints()?).register_asset(keypair, solana(mint))?;
-        self.remember_asset(solana(mint))?;
+        self.register_and_remember_asset(&Shielded::connect(&self.endpoints()?), keypair, solana(mint))?;
 
         Ok(json!({ "mint": base58(&mint) }))
     }
 
-    fn remember_asset(&self, mint: solana_address::Address) -> Result<(), WalletError> {
+    /// Creates the pool's SPL interface for `mint`, and adds the mint to the wallet's assets.
+    fn register_and_remember_asset(
+        &self,
+        ring: &Shielded,
+        payer: &Keypair,
+        mint: solana_address::Address,
+    ) -> Result<(), WalletError> {
+        ring.register_asset(payer, mint)?;
+
         let mut assets =
             self.assets.lock().map_err(|_| WalletError::failed("wallet", "the list of assets is poisoned"))?;
 
@@ -373,9 +379,7 @@ fn hex(value: Option<&Value>, name: &str) -> Result<Vec<u8>, WalletError> {
 fn address(value: Option<&Value>, name: &str) -> Result<Address, WalletError> {
     value
         .and_then(Value::as_str)
-        .and_then(|text| bs58::decode(text).into_vec().ok())
-        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-        .map(Address)
+        .and_then(from_base58)
         .ok_or_else(|| WalletError::invalid_request(format!("`{name}` is a base58 address")))
 }
 

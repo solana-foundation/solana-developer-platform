@@ -1,7 +1,9 @@
 //! Compiles a template to its binary text: each reference becomes a position, such as `{i3}` for
-//! input 3, and literal braces stay escaped.
+//! input 3, and literal braces stay escaped. `sdp_intents_spec::template` owns the placeholder
+//! grammar, so the compiler writes each placeholder through it.
 
-use sdp_intents_spec::ValueSource;
+use sdp_intents_spec::text::signable_value;
+use sdp_intents_spec::Placeholder;
 
 use crate::diagnostic::{Code, Diagnostic};
 use crate::limits;
@@ -24,6 +26,13 @@ pub fn compile_template(node: &Node<'_>, names: &Names<'_>, sink: &mut Sink) -> 
     let compiled: Option<String> = parts
         .iter()
         .map(|part| match part {
+            TemplatePart::Text(text) if !signable_value(text.as_bytes()) || text.contains('|') => {
+                sink.push(
+                    Diagnostic::new(Code::BadTemplate, &node.pointer, "a template's text is printable ASCII")
+                        .help("a signer reads it, so it holds no line break, no character outside ASCII, and no `|`"),
+                );
+                None
+            }
             TemplatePart::Text(text) => Some(text.replace('{', "{{").replace('}', "}}")),
             TemplatePart::Reference(reference) if reference.scope == Scope::Event && names.event.is_some() => {
                 names.event_placeholder(reference.name, &node.pointer, sink)
@@ -33,14 +42,21 @@ pub fn compile_template(node: &Node<'_>, names: &Names<'_>, sink: &mut Sink) -> 
             }
             TemplatePart::Reference(reference) => {
                 let resolved = names.resolve(*reference, &node.pointer, sink)?;
-                let letter = match ValueSource::try_from(resolved.value.source).ok()? {
-                    ValueSource::Input => 'i',
-                    ValueSource::Output => 'o',
-                    ValueSource::Payer => 'p',
-                    _ => 'a',
-                };
 
-                Some(format!("{{{letter}{}}}", resolved.value.index))
+                match sdp_intents_spec::ValueRef::try_from(resolved.value).and_then(Placeholder::try_from) {
+                    Ok(placeholder) => Some(placeholder.to_string()),
+                    Err(_) => {
+                        sink.push(
+                            Diagnostic::new(
+                                Code::ReferenceNotAllowed,
+                                &node.pointer,
+                                format!("a template cannot print `{}`", reference.name),
+                            )
+                            .help("a template prints an input, an output, a payer, or an account"),
+                        );
+                        None
+                    }
+                }
             }
         })
         .collect::<Vec<_>>()
@@ -77,5 +93,41 @@ mod tests {
 
         assert_eq!(compiled, b"Send to {i1} {{not a reference}}".to_vec());
         assert!(sink.is_empty());
+    }
+
+    fn compiled_codes(template: &str) -> Vec<Code> {
+        let address = |name: &str| Field {
+            name: name.to_owned(),
+            shape: Shape { value_type: ValueType { base: BaseType::Address, array: false }, optional: false },
+        };
+        let stated = Field {
+            name: "transaction".to_owned(),
+            shape: Shape { value_type: ValueType { base: BaseType::StatedIntent, array: false }, optional: false },
+        };
+        let schema =
+            Schema { inputs: vec![address("to"), stated], outputs: Vec::new(), landed: Vec::new(), read: false };
+        let names = Names::new(&schema, &[], Allowed { payers: false, accounts: false, builder: false });
+        let mut sink = Sink::default();
+        let value = json!(template);
+        let compiled = compile_template(&Node::root(&value), &names, &mut sink);
+
+        assert_eq!(compiled.is_none(), !sink.is_empty());
+        sink.into_result(Some(())).err().map(|report| report.codes()).unwrap_or_default()
+    }
+
+    /// A stated intent's interface is a version account, which no placeholder prints. Before the
+    /// placeholder had one owner, it compiled to `{a1}`, which prints account 1.
+    #[test]
+    fn a_template_refuses_a_value_that_it_cannot_print() {
+        assert_eq!(compiled_codes("under {inputs.transaction.interface}"), [Code::ReferenceNotAllowed]);
+        assert_eq!(compiled_codes("under {inputs.transaction.implementation}"), [Code::ReferenceNotAllowed]);
+        assert!(compiled_codes("to {inputs.to}").is_empty());
+    }
+
+    #[test]
+    fn a_template_refuses_text_that_can_forge_a_message() {
+        for text in ["to {inputs.to}\n\nmore", "to {inputs.to} || checked onchain", "pay \u{202e}{inputs.to}"] {
+            assert_eq!(compiled_codes(text), [Code::BadTemplate], "{text}");
+        }
     }
 }

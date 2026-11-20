@@ -1,0 +1,41 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/sdp.registry.remove",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/registry.remove@^1",
+  "message": "remove {outputs.kind} {inputs.document} as {inputs.authority}: it no longer plans, it cannot be published again, and its rent goes to {inputs.authority}",
+  "recipe": {
+    "kind": "program",
+    "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
+    "accounts": [
+      {
+        "name": "authority",
+        "address": "{inputs.authority}"
+      }
+    ],
+    "data": [
+      {
+        "value": "e26af7b2fc4ec8b2",
+        "encoding": "hex"
+      },
+      {
+        "value": "{inputs.document}",
+        "encoding": "borsh"
+      },
+      {
+        "value": "{builder.bumps}",
+        "encoding": "borsh"
+      }
+    ]
+  },
+  "postConditions": [
+    {
+      "invokesOnly": [
+        "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp"
+      ],
+      "message": "only registry instructions run"
+    }
+  ]
+}

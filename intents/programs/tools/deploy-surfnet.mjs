@@ -16,23 +16,12 @@
 
 import { existsSync, readdirSync, readFileSync } from "node:fs";
 
+import { rpcClient } from "../../e2e/surfnet.mjs";
 import { idlAccount } from "./anchor-idl.mjs";
 
 const RPC = process.argv[2] ?? "http://127.0.0.1:8899";
 const LAMPORTS = 10_000_000_000;
-
-async function rpc(method, params) {
-  const response = await fetch(RPC, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-  const { result, error } = await response.json();
-
-  if (error) throw new Error(`${method}: ${JSON.stringify(error)}`);
-
-  return result;
-}
+const rpc = rpcClient(RPC);
 
 const programs = readdirSync(new URL("..", import.meta.url), { withFileTypes: true })
   .filter((entry) => entry.isDirectory() && existsSync(new URL(`../${entry.name}/src/lib.rs`, import.meta.url)))

@@ -35,6 +35,26 @@ pub enum Destination {
     Exists,
 }
 
+/// The first bytes of the destination that the transfer creates: the mint and the owner, as the ATA
+/// program writes them. They never change for the account's life, so a hook reads the same bytes
+/// when the transfer runs. A hook that reads any later byte of a new destination is unresolvable.
+pub struct CreatedDestination([u8; 64]);
+
+impl CreatedDestination {
+    pub fn new(mint: &Address, owner: &Address) -> Self {
+        let mut bytes = [0; 64];
+        let (mint_bytes, owner_bytes) = bytes.split_at_mut(32);
+        mint_bytes.copy_from_slice(mint.as_ref());
+        owner_bytes.copy_from_slice(owner.as_ref());
+
+        Self(bytes)
+    }
+
+    pub fn bytes(&self) -> &[u8] {
+        &self.0
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Preconditions {
     pub decimals: u8,

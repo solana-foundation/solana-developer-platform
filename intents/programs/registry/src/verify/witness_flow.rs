@@ -52,7 +52,7 @@ pub(crate) fn check(
         Payers { fee: &payer, rent: &payer },
     )
     .map_err(refused)?;
-    registry::check_passed_indexes(interface_index, implementation_index, &recipe)?;
+    registry::check_passed_indexes(interface_index, implementation_index, registry::DocumentIds::of(&recipe))?;
 
     let implementation = recipe.implementation();
     let kind = implementation.recipe().map_err(|error| refused(error.into()))?;
@@ -100,7 +100,7 @@ pub(crate) fn check(
     require!(remaining.is_empty() && reader.0.is_empty(), RegistryError::WrongWitness);
 
     let chain = PassedAccounts::borrow(accounts)?;
-    let values = Values { recipe: &recipe, chain: &chain, outputs: &[], intents: &[], stated_intent: None, names };
+    let values = Values { names, ..Values::new(&recipe, &chain) };
     let template = implementation.message().map_err(|error| refused(error.into()))?;
     let outcome = values.render(template, Column::Message).map_err(not_rendered)?;
 

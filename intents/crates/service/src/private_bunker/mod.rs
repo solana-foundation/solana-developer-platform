@@ -9,6 +9,12 @@
 //! | `POST /v1/bunker/private/transaction` | `{ call, proof, feePayer }` | The call with the proof, for the fee payer to sign |
 //! | `GET /v1/bunker/private/circuits/{circuit}/{file}` | | A circuit's `circuit.xbc`, `pk.bin`, or `schema.json` |
 //!
+//! The routes that read the chain run on their own blocking lane of [`CONCURRENT_READS`] threads,
+//! apart from the simulator's, and answer `503` when it is full. They read the ring program's
+//! histories incrementally (`ProgramHistories`), at most [`HISTORY`] per request. The circuit route
+//! streams each file from disk, at most [`CONCURRENT_DOWNLOADS`] at once, and only with
+//! `--ring-indexer`.
+//!
 //! `derivation` is the owner's signature of the derivation message. The service builds the pool's
 //! spend with the nullifier secret that it gives, so the page sends it only to a service that it
 //! runs. The page signs the text in the owner's wallet and proves in a worker. The service holds no
@@ -17,22 +23,27 @@
 
 mod prepare;
 
-use axum::body::Body;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
+
+use axum::body::{Body, Bytes};
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
 use serde_json::{json, Value};
+use tokio::io::AsyncReadExt as _;
+use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use sdp_intents_client::json::{base64, instruction};
-use sdp_intents_client::message::WireMessage;
+use sdp_intents_client::message::{planner_instruction, WireMessage};
 use sdp_intents_client::MessageVersion;
-use sdp_intents_planner::{AccountMeta, Budget, Instruction, Transaction};
-use sdp_intents_private_earn_spike::bunker::chain::{pool_mints, registered_leaves, unspent_notes};
+use sdp_intents_planner::{Budget, Transaction};
+use sdp_intents_private_earn_spike::bunker::chain::{pool_mints, HistoryLimit, ProgramHistories};
 use sdp_intents_private_earn_spike::bunker::owner::{derivation_message, BunkerOwner};
 use sdp_intents_private_earn_spike::bunker::program::{self as private, shared_owner, users};
-use sdp_intents_private_earn_spike::bunker::prove::{artifacts, CircuitInputs};
+use sdp_intents_private_earn_spike::bunker::prove::{artifacts, CircuitInputs, PROOF_LEN};
 use sdp_intents_private_earn_spike::Rpc;
-use sdp_intents_spec::{AccountRole, Address};
+use sdp_intents_spec::Address;
 use spr_client::SolanaRpc;
 
 use crate::bunker::instruction_of;
@@ -41,11 +52,23 @@ use crate::Service;
 
 /// A private call's compute: the proof check, the text commitment, and the pool's spend.
 const COMPUTE_UNITS: u32 = 1_400_000;
-const PROOF_LEN: usize = 256;
 /// The files of a circuit that a browser's prover reads.
 const CIRCUIT_FILES: [&str; 3] = ["circuit.xbc", "pk.bin", "schema.json"];
 
-/// Where the service reads the pool, and the cluster that the ring program's texts name.
+/// The requests that read the chain at once, each on a blocking thread of its own.
+pub const CONCURRENT_READS: usize = 2;
+/// A blocking read that runs longer gets `504`. Its thread finishes, and keeps its permit until then.
+const READ_TIMEOUT: Duration = Duration::from_secs(60);
+/// The new transactions of one history that one request reads.
+const HISTORY: HistoryLimit = HistoryLimit { pages: 10, reads: 200 };
+/// The circuit files that the service streams at once. A proving key holds up to 181 MB.
+pub const CONCURRENT_DOWNLOADS: usize = 4;
+const DOWNLOAD_CHUNK: usize = 64 * 1024;
+/// The pool registers a mint rarely, so its list serves for a minute.
+const MINTS_MAX_AGE: Duration = Duration::from_secs(60);
+
+/// Where the service reads the pool, the cluster that the ring program's texts name, and the state
+/// that the routes share.
 #[derive(Clone)]
 pub struct PrivateBunker {
     pub rpc: String,
@@ -53,6 +76,61 @@ pub struct PrivateBunker {
     pub prover: String,
     pub tree: solana_address::Address,
     pub cluster: String,
+    shared: Arc<Shared>,
+}
+
+struct Shared {
+    reads: Arc<Semaphore>,
+    downloads: Arc<Semaphore>,
+    histories: ProgramHistories,
+    mints: Mutex<Option<CachedMints>>,
+}
+
+struct CachedMints {
+    read_at: Instant,
+    mints: Vec<spr_transaction::Mint>,
+}
+
+impl PrivateBunker {
+    pub fn new(rpc: String, indexer: String, prover: String, tree: solana_address::Address, cluster: String) -> Self {
+        let shared = Shared {
+            reads: Arc::new(Semaphore::new(CONCURRENT_READS)),
+            downloads: Arc::new(Semaphore::new(CONCURRENT_DOWNLOADS)),
+            histories: ProgramHistories::default(),
+            mints: Mutex::new(None),
+        };
+
+        Self { rpc, indexer, prover, tree, cluster, shared: Arc::new(shared) }
+    }
+
+    fn registered_leaves(&self, rpc: &Rpc) -> Result<Vec<[u8; 32]>, String> {
+        self.shared.histories.registered_leaves(rpc, HISTORY)
+    }
+
+    fn unspent_notes(
+        &self,
+        rpc: &Rpc,
+        owner: &BunkerOwner,
+        mints: &[spr_transaction::Mint],
+        tree_id: u16,
+    ) -> Result<Vec<sdp_intents_private_earn_spike::bunker::notes::BunkerNote>, String> {
+        self.shared.histories.unspent_notes(rpc, owner, mints, tree_id, HISTORY)
+    }
+
+    /// The pool's mints, read again after [`MINTS_MAX_AGE`]. A failed read keeps nothing.
+    fn pool_mints(&self) -> Result<Vec<spr_transaction::Mint>, String> {
+        let mut cached = self.shared.mints.lock().unwrap_or_else(PoisonError::into_inner);
+
+        if let Some(cached) = cached.as_ref().filter(|cached| cached.read_at.elapsed() < MINTS_MAX_AGE) {
+            return Ok(cached.mints.clone());
+        }
+
+        let read_at = Instant::now();
+        let mints = pool_mints(&SolanaRpc::new(self.rpc.clone()))?;
+        *cached = Some(CachedMints { read_at, mints: mints.clone() });
+
+        Ok(mints)
+    }
 }
 
 pub async fn of(owner: &str) -> Result<Value, ServiceError> {
@@ -71,12 +149,13 @@ pub async fn notes(service: &Service, body: &Value) -> Result<Value, ServiceErro
     let config = config(service)?;
     let owner = owner_of(body)?;
 
-    blocking(move || {
+    let lane = config.clone();
+    blocking(&lane, move || {
         let rpc = Rpc::new(&config.rpc);
         let leaf = owner.leaf()?;
-        let registered = registered_leaves(&rpc)?.contains(&leaf);
-        let mints = pool_mints(&SolanaRpc::new(config.rpc.clone()))?;
-        let notes = unspent_notes(&rpc, &owner, &mints, prepare::tree_id(&config)?)?;
+        let registered = config.registered_leaves(&rpc)?.contains(&leaf);
+        let mints = config.pool_mints()?;
+        let notes = config.unspent_notes(&rpc, &owner, &mints, prepare::tree_id(&config)?)?;
         let notes: Vec<Value> = notes
             .iter()
             .map(|note| json!({ "mint": note.mint.asset.to_string(), "amount": note.amount.to_string() }))
@@ -87,13 +166,15 @@ pub async fn notes(service: &Service, body: &Value) -> Result<Value, ServiceErro
     .await
 }
 
-/// The inputs of the owner's registration, and the `register` call with no proof yet.
+/// The inputs of the owner's registration, and the `register` call with no proof yet. `feePayer`
+/// pays the registration's rent, so it signs the call.
 pub async fn register(service: &Service, body: &Value) -> Result<Value, ServiceError> {
     config(service)?;
     let owner = owner_of(body)?;
+    let fee_payer = solana_address(body.get("feePayer").unwrap_or(&Value::Null), "feePayer")?;
     let leaf = owner.leaf().map_err(refused)?;
     let inputs = CircuitInputs::registration(&owner).map_err(refused)?;
-    let call = private::register(&leaf, &[0; PROOF_LEN]).ok_or_else(|| refused("the call does not fit"))?;
+    let call = private::register(&fee_payer, &leaf, &[0; PROOF_LEN]).ok_or_else(|| refused("the call does not fit"))?;
 
     Ok(json!({
         "leaf": bs58::encode(leaf).into_string(),
@@ -106,8 +187,9 @@ pub async fn register(service: &Service, body: &Value) -> Result<Value, ServiceE
 pub async fn prepare(service: &Service, body: &Value) -> Result<Value, ServiceError> {
     let config = config(service)?;
     let request = prepare::Request::read(body)?;
+    let lane = config.clone();
 
-    blocking(move || request.prepare(&config)).await
+    blocking(&lane, move || request.prepare(&config)).await
 }
 
 /// The call with the proof in its place, compiled for the fee payer to sign. `proof` is the
@@ -145,18 +227,53 @@ pub async fn transaction(service: &Service, body: &Value) -> Result<Value, Servi
     }))
 }
 
-/// A circuit's file, which a browser's prover fetches once.
-pub async fn circuit_file(circuit: &str, file: &str) -> Response {
+/// A circuit's file, which a browser's prover fetches once. The body streams from disk in chunks, and
+/// holds its download permit until it ends.
+pub async fn circuit_file(service: &Service, circuit: &str, file: &str) -> Response {
+    let config = match config(service) {
+        Ok(config) => config,
+        Err(error) => return error.into_response(),
+    };
     let known = ["bunker-register", "bunker-spend-small", "bunker-spend-large"].contains(&circuit);
 
     if !known || !CIRCUIT_FILES.contains(&file) {
         return StatusCode::NOT_FOUND.into_response();
     }
 
-    match tokio::fs::read(format!("{}/{file}", artifacts(circuit))).await {
-        Ok(bytes) => ([(header::CONTENT_TYPE, "application/octet-stream")], Body::from(bytes)).into_response(),
+    let Ok(permit) = Arc::clone(&config.shared.downloads).try_acquire_owned() else {
+        return busy("the service streams its most circuit files").into_response();
+    };
+
+    match tokio::fs::File::open(format!("{}/{file}", artifacts(circuit))).await {
+        Ok(opened) => {
+            let body =
+                Body::from_stream(futures_util::stream::try_unfold(Download { file: opened, permit }, next_chunk));
+
+            ([(header::CONTENT_TYPE, "application/octet-stream")], body).into_response()
+        }
         Err(_) => (StatusCode::NOT_FOUND, "the circuit is not built: run `just bunker-keys`").into_response(),
     }
+}
+
+/// A file being streamed, with the permit that its stream holds.
+struct Download {
+    file: tokio::fs::File,
+    permit: OwnedSemaphorePermit,
+}
+
+async fn next_chunk(mut download: Download) -> std::io::Result<Option<(Bytes, Download)>> {
+    let mut chunk = vec![0; DOWNLOAD_CHUNK];
+    let read = download.file.read(&mut chunk).await?;
+
+    if read == 0 {
+        drop(download.permit);
+
+        return Ok(None);
+    }
+
+    chunk.truncate(read);
+
+    Ok(Some((Bytes::from(chunk), download)))
 }
 
 /// A call in the shape that `transaction` reads: the instruction, and where its proof goes, the
@@ -165,25 +282,6 @@ fn call_json(call: &solana_instruction::Instruction, proof_and_after: usize) -> 
     let at = call.data.len().checked_sub(proof_and_after).ok_or_else(|| refused("the call holds no proof"))?;
 
     Ok(json!({ "instruction": instruction(&planner_instruction(call)), "proofOffset": at }))
-}
-
-fn planner_instruction(call: &solana_instruction::Instruction) -> Instruction {
-    let role = |meta: &solana_instruction::AccountMeta| match (meta.is_signer, meta.is_writable) {
-        (true, true) => AccountRole::WritableSigner,
-        (true, false) => AccountRole::ReadonlySigner,
-        (false, true) => AccountRole::Writable,
-        (false, false) => AccountRole::Readonly,
-    };
-
-    Instruction {
-        program: Address(call.program_id.to_bytes()),
-        accounts: call
-            .accounts
-            .iter()
-            .map(|meta| AccountMeta { address: Address(meta.pubkey.to_bytes()), role: role(meta) })
-            .collect(),
-        data: call.data.clone(),
-    }
 }
 
 fn config(service: &Service) -> Result<PrivateBunker, ServiceError> {
@@ -213,10 +311,31 @@ fn parsed(json: &str) -> Result<Value, ServiceError> {
     serde_json::from_str(json).map_err(|error| refused(error.to_string()))
 }
 
+/// Runs `work` on the private bunker's lane: a blocking thread while the lane has a permit, and
+/// `503` when it has none.
+#[allow(clippy::disallowed_methods, reason = "the private bunker's lane bounds its blocking threads")]
 async fn blocking<T: Send + 'static>(
+    config: &PrivateBunker,
     work: impl FnOnce() -> Result<T, String> + Send + 'static,
 ) -> Result<T, ServiceError> {
-    tokio::task::spawn_blocking(work).await.map_err(|error| refused(error.to_string()))?.map_err(refused)
+    let permit =
+        Arc::clone(&config.shared.reads).try_acquire_owned().map_err(|_| busy("the private bunker reads its most"))?;
+    let task = tokio::task::spawn_blocking(move || {
+        let done = work();
+        drop(permit);
+
+        done
+    });
+
+    let joined = tokio::time::timeout(READ_TIMEOUT, task).await.map_err(|_| {
+        ServiceError::new(StatusCode::GATEWAY_TIMEOUT, "timeout", "the private bunker's read ran past its time")
+    })?;
+
+    joined.map_err(|error| refused(error.to_string()))?.map_err(refused)
+}
+
+fn busy(message: &str) -> ServiceError {
+    ServiceError::new(StatusCode::SERVICE_UNAVAILABLE, "busy", message)
 }
 
 fn invalid(name: &str) -> ServiceError {

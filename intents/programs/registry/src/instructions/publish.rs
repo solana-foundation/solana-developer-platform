@@ -1,14 +1,14 @@
 use anchor_lang::prelude::*;
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
-use sdp_intents_spec::{Circuit, Implementation, Interface};
+use sdp_intents_spec::{check_minor_successor, Circuit, Implementation, Interface};
 
 use crate::error::RegistryError;
 use crate::state::buffer::{BufferAccount, MAX_DOCUMENT_LEN};
 use crate::state::index::{self, Index, IndexAccount, VersionEntryV1};
 use crate::state::organization::OrganizationV1;
-use crate::state::version::{self, InterfaceV1, VersionSeeds};
+use crate::state::version::{self, version_id, InterfaceV1};
 use crate::state::wire::{PodBool, PodU64, SemverV1};
-use crate::state::{spec_address, stored_version};
+use crate::state::{spec_address, stored_version, write_fixed, ProgramHasher};
 
 /// Publishes the document in `buffer` as a new version of `index`, and closes the buffer. The head
 /// does not move. `interface_index` is the interface's index when `index` is an implementation's.
@@ -35,6 +35,10 @@ pub struct Publish {
     pub version: UncheckedAccount,
     pub interface_index: Option<IndexAccount>,
     pub system_program: Program<System>,
+    /// For an interface, the version accounts of its live versions on each side of the new one in
+    /// its major. The handler derives their addresses from the index.
+    pub lower_version: Option<UncheckedAccount>,
+    pub higher_version: Option<UncheckedAccount>,
 }
 
 /// What the index says about the document that it takes.
@@ -80,6 +84,15 @@ pub fn publish(ctx: &mut Context<Publish>, document_hash: [u8; 32]) -> Result<()
     index::insert_version(&mut index_view, accounts.payer.account(), entry)
 }
 
+/// The tier that a flow states. A flow's real tier is the worst tier of its step implementations,
+/// which other documents hold, so the registry stores the claim and the policy never approves a flow
+/// on it: the approve authority approves each flow version.
+fn declared_flow_tier(implementation: &Implementation<'_>) -> Result<u8> {
+    let declared = implementation.declared_flow_tier().map_err(|_| RegistryError::BadDocument)?;
+
+    Ok(declared.ok_or(RegistryError::BadDocument)?.claimed())
+}
+
 /// An implementation's index needs its interface's index. Another kind needs none.
 fn names_interface(index: &IndexAccount, interface_index: Option<&IndexAccount>) -> Result<bool> {
     let header = index.header()?;
@@ -92,25 +105,37 @@ fn names_interface(index: &IndexAccount, interface_index: Option<&IndexAccount>)
 
 impl Publish {
     /// Validates the document with its view and the limits, and checks that its id names the index.
+    /// Every message prints the document's name, and every seed uses its hash, so the name must
+    /// hash to the id's name hash.
     fn check_document(&self, target: &Target, document: &[u8]) -> Result<Published> {
         let (id, approved, tier) = match target.kind {
             DocumentKind::Interface => {
                 let interface = Interface::parse(document).map_err(|_| RegistryError::BadDocument)?;
                 crate::limits::check_interface(&interface)?;
+                interface.bound_name::<ProgramHasher>().map_err(|_| RegistryError::WrongNameHash)?;
+                self.check_neighbours(target, &interface)?;
 
                 (*interface.id(), false, 0)
             }
             DocumentKind::Implementation => {
                 let implementation = Implementation::parse(document).map_err(|_| RegistryError::BadDocument)?;
                 crate::limits::check_implementation(&implementation)?;
+                implementation.bind_names::<ProgramHasher>().map_err(|_| RegistryError::WrongNameHash)?;
                 require!(*implementation.cluster() == crate::CLUSTER, RegistryError::WrongCluster);
-                let tier = implementation.tier().map_err(|_| RegistryError::BadDocument)?;
                 let policy_approves = self.check_implements(&implementation)?;
+                let (tier, approved) = match implementation.fixed_tier().map_err(|_| RegistryError::BadDocument)? {
+                    Some(tier) => (tier, policy_approves && self.keeps_tier(tier)?),
+                    None => (declared_flow_tier(&implementation)?, false),
+                };
 
-                (*implementation.id(), policy_approves && self.keeps_tier(tier)?, tier)
+                (*implementation.id(), approved, tier)
             }
             DocumentKind::Circuit => {
-                (*Circuit::parse(document).map_err(|_| RegistryError::BadDocument)?.id(), false, 0)
+                let circuit = Circuit::parse(document).map_err(|_| RegistryError::BadDocument)?;
+                crate::limits::check_circuit(&circuit)?;
+                circuit.bound_name::<ProgramHasher>().map_err(|_| RegistryError::WrongNameHash)?;
+
+                (*circuit.id(), false, 0)
             }
             DocumentKind::Intent => return Err(RegistryError::WrongIndexKind.into()),
         };
@@ -118,6 +143,47 @@ impl Publish {
         self.check_id(target, &id)?;
 
         Ok(Published { version: stored_version(&id.version), approved, tier })
+    }
+
+    /// Implementations bind an interface's inputs and outputs by position across its major, so the
+    /// new version must keep the layout of the version below it, and the version above it must keep
+    /// the new one's.
+    fn check_neighbours(&self, target: &Target, interface: &Interface<'_>) -> Result<()> {
+        let data = self.index.data()?;
+        let neighbours = Index::parse(&data)?.neighbours(&stored_version(&interface.id().version));
+        let lower = self.neighbour(target, neighbours.lower, self.lower_version.as_ref())?;
+        let higher = self.neighbour(target, neighbours.higher, self.higher_version.as_ref())?;
+
+        if let Some(lower) = lower {
+            let lower =
+                Interface::parse_published(version::document(&lower)?).map_err(|_| RegistryError::BadDocument)?;
+            check_minor_successor(&lower, interface).map_err(|_| RegistryError::IncompatibleVersion)?;
+        }
+
+        if let Some(higher) = higher {
+            let higher =
+                Interface::parse_published(version::document(&higher)?).map_err(|_| RegistryError::BadDocument)?;
+            check_minor_successor(interface, &higher).map_err(|_| RegistryError::IncompatibleVersion)?;
+        }
+
+        Ok(())
+    }
+
+    /// The data of the version account of `entry`, which must be the account at `passed`.
+    fn neighbour<'a>(
+        &self,
+        target: &Target,
+        entry: Option<&VersionEntryV1>,
+        passed: Option<&'a UncheckedAccount>,
+    ) -> Result<Option<pinocchio::account::Ref<'a, [u8]>>> {
+        let Some(entry) = entry else { return Ok(None) };
+        let passed = passed.ok_or(RegistryError::WrongAccount)?;
+        let id = version_id(self.organization.address(), &target.name_hash, &entry.version);
+        let seeds = sdp_intents_spec::version_seeds(target.kind, &id).ok_or(RegistryError::WrongIndexKind)?;
+        let (address, _) = anchor_lang::find_program_address(&seeds, &crate::ID);
+        require!(address == *passed.address(), RegistryError::WrongAccount);
+
+        version::load(passed.account(), target.kind).map(Some)
     }
 
     fn check_id(&self, target: &Target, id: &DocumentIdV1) -> Result<()> {
@@ -152,9 +218,9 @@ impl Publish {
         Ok(interface.header.approve_new_versions.get() && interface.approves(self.index.address()))
     }
 
-    /// The policy carries an approval to a new version only when its tier is no worse than the tier
-    /// of the highest approved version. With no approved version, a new version needs its own
-    /// approval.
+    /// The policy carries an approval to a new version only when its tier, which its recipe kind
+    /// fixes, is no worse than the tier of the highest approved version. With no approved version, a
+    /// new version needs its own approval.
     fn keeps_tier(&self, tier: u8) -> Result<bool> {
         let data = self.index.data()?;
         let index = Index::parse(&data)?;
@@ -164,16 +230,8 @@ impl Publish {
     }
 
     fn create_version(&self, target: &Target, version: &SemverV1, publish_slot: u64, document: &[u8]) -> Result<()> {
-        let seeds = VersionSeeds::new(version);
-        let organization = self.organization.address();
-        let address_seeds: [&[u8]; 6] = [
-            version::seed(target.kind)?,
-            organization.as_ref(),
-            &target.name_hash,
-            &seeds.major,
-            &seeds.minor,
-            &seeds.patch,
-        ];
+        let id = version_id(self.organization.address(), &target.name_hash, version);
+        let address_seeds = sdp_intents_spec::version_seeds(target.kind, &id).ok_or(RegistryError::WrongIndexKind)?;
 
         let (address, bump) = anchor_lang::find_program_address(&address_seeds, &crate::ID);
 
@@ -196,10 +254,7 @@ impl Publish {
         let mut view = *self.version.account();
         let mut data = view.try_borrow_mut()?;
 
-        data.get_mut(..8).ok_or(RegistryError::WrongAccount)?.copy_from_slice(discriminator);
-        data.get_mut(8..version::FIXED_LEN)
-            .ok_or(RegistryError::WrongAccount)?
-            .copy_from_slice(bytemuck::bytes_of(&header));
+        write_fixed(&mut data, discriminator, &header)?;
         data.get_mut(version::FIXED_LEN..).ok_or(RegistryError::WrongAccount)?.copy_from_slice(document);
 
         Ok(())

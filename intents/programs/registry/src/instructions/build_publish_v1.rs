@@ -1,4 +1,4 @@
-//! `solana.org/registry-publish`: the update authority publishes the document in a buffer as a new
+//! `solana.org/sdp.registry.publish`: the update authority publishes the document in a buffer as a new
 //! version. A writer fills the buffer first, over several transactions, and the registry checks no
 //! authority there, so only the publish is an intent. The builder reads the document from the buffer,
 //! so the message names its id and its SHA-256. A change to the buffer after the plan changes the
@@ -13,23 +13,24 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::state::buffer::{self, BufferV1, MAX_DOCUMENT_LEN};
-use crate::state::stored_version;
 use crate::state::version::{self as version_account, InterfaceV1};
 use crate::state::wire::SemverV1;
+use crate::state::{owned_data, stored_version, ProgramHasher};
 use crate::{CreateCircuitArgs, CreateImplementationArgs, CreateInterfaceArgs};
 use anchor_lang::prelude::*;
 use anchor_lang::{Discriminator, InstructionData};
 use pinocchio::account::AccountView;
+use sdp_intents_builder::payer::{payer_for, Registry};
 use sdp_intents_builder::programs::SYSTEM;
-use sdp_intents_builder::{Build, RENT_PAYER};
+use sdp_intents_builder::Build;
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
-use sdp_intents_spec::{Circuit, Implementation, Interface};
+use sdp_intents_spec::{check_minor_successor, Circuit, DocumentName, Implementation, Interface};
 
 use crate::builder::accounts::{
-    index_address, owned_data, push_instruction, require_authority, version_address, IndexAccount, Organization,
+    index_address, push_instruction, require_authority, version_address, IndexAccount, Organization,
 };
 use crate::builder::refusal::{finish, Refusal, Stop};
-use crate::builder::text::{id_text, kind_text, output_bytes, output_text, version_text};
+use crate::builder::text::{id_text, kind_text, version_text};
 
 #[derive(Accounts)]
 pub struct BuildPublishV1 {
@@ -51,7 +52,7 @@ pub fn build_publish_v1(ctx: &mut Context<BuildPublishV1>, args: BuildPublishV1A
 
 fn publish(build: &mut Build<'_>, accounts: &BuildPublishV1) -> core::result::Result<(), Stop> {
     let buffer_view = accounts.buffer.account();
-    let buffer_data = owned_data(buffer_view, BufferV1::DISCRIMINATOR).ok_or(Refusal::NotABuffer)?;
+    let buffer_data = owned_data(buffer_view, BufferV1::DISCRIMINATOR).map_err(|_| Refusal::NotABuffer)?;
     let writer = buffer::fixed(&buffer_data).map_err(|_| Refusal::NotABuffer)?.authority;
     let bytes = buffer_data.get(buffer::FIXED_LEN..).ok_or(Refusal::NotABuffer)?;
     let document = Document::parse(bytes)?;
@@ -59,19 +60,21 @@ fn publish(build: &mut Build<'_>, accounts: &BuildPublishV1) -> core::result::Re
     let Some(target) = Target::find(build, &document)? else { return Ok(()) };
     let authority = accounts.authority.address();
     target.require_publishable(authority, &document.version())?;
+    let Some(neighbours) = target.neighbour_versions(build, &document, bytes)? else { return Ok(()) };
 
     let document_hash = anchor_lang::sha256(bytes);
-    output_text(build, kind_text(document.kind))?;
-    output_text(build, &id_text(target.organization.name()?, document.name, Some(&document.version())))?;
-    output_bytes(build, &document_hash)?;
-    output_text(build, &target.effects(&document)?)?;
+    build.output_bytes(kind_text(document.kind).as_bytes())?;
+    let id = id_text(target.organization.name()?, document.name.as_str().as_bytes(), Some(&document.version()));
+    build.output_bytes(id.as_bytes())?;
+    build.output_bytes(&document_hash)?;
+    build.output_bytes(target.effects(&document)?.as_bytes())?;
 
     if target.index.is_none() {
         target.push_create(build, &document, authority)?;
     }
 
     let publication = crate::accounts::Publish {
-        payer: RENT_PAYER,
+        payer: payer_for::<Registry>(),
         authority: *authority,
         organization: *target.organization.address(),
         index: target.index_address,
@@ -80,18 +83,22 @@ fn publish(build: &mut Build<'_>, accounts: &BuildPublishV1) -> core::result::Re
         version: target.version_address,
         interface_index: target.interface.as_ref().map(|interface| *interface.index.address()),
         system_program: SYSTEM,
+        lower_version: neighbours.lower,
+        higher_version: neighbours.higher,
     };
 
     push_instruction(build, &publication, &crate::instruction::Publish { document_hash }.data())
 }
 
-/// The document in a buffer, read in place.
+/// The document in a buffer, read in place. Its name is bound to its id's name hash, which the
+/// accounts derive from, so the message names the document that the change touches.
 struct Document<'a> {
     kind: DocumentKind,
     id: &'a DocumentIdV1,
-    name: &'a [u8],
-    /// The interface that an implementation names, and the implementation's trust tier.
-    implements: Option<(&'a DocumentIdV1, u8)>,
+    name: DocumentName<'a>,
+    /// The interface that an implementation names, and the implementation's trust tier: the tier
+    /// that its recipe kind fixes, or `None` for a flow, whose tier no document proves.
+    implements: Option<(&'a DocumentIdV1, Option<u8>)>,
 }
 
 impl<'a> Document<'a> {
@@ -103,19 +110,20 @@ impl<'a> Document<'a> {
         let bad = |_| Stop::from(Refusal::BadDocument);
 
         if let Ok(interface) = Interface::parse(bytes) {
-            let name = interface.name().map_err(bad)?;
+            let name = interface.bound_name::<ProgramHasher>().map_err(bad)?;
             return Ok(Self { kind: DocumentKind::Interface, id: interface.id(), name, implements: None });
         }
 
         if let Ok(implementation) = Implementation::parse(bytes) {
-            let implements = Some((implementation.implements(), implementation.tier().map_err(bad)?));
-            let name = implementation.name().map_err(bad)?;
+            let implements = Some((implementation.implements(), implementation.fixed_tier().map_err(bad)?));
+            let name = implementation.bind_names::<ProgramHasher>().map_err(bad)?;
             return Ok(Self { kind: DocumentKind::Implementation, id: implementation.id(), name, implements });
         }
 
         let circuit = Circuit::parse(bytes).map_err(bad)?;
+        let name = circuit.bound_name::<ProgramHasher>().map_err(bad)?;
 
-        Ok(Self { kind: DocumentKind::Circuit, id: circuit.id(), name: circuit.name().map_err(bad)?, implements: None })
+        Ok(Self { kind: DocumentKind::Circuit, id: circuit.id(), name, implements: None })
     }
 
     fn version(&self) -> SemverV1 {
@@ -125,6 +133,25 @@ impl<'a> Document<'a> {
     fn publisher(&self) -> Address {
         Address::new_from_array(self.id.publisher.0)
     }
+}
+
+fn neighbour_data(view: Option<&AccountView>) -> core::result::Result<pinocchio::account::Ref<'_, [u8]>, Stop> {
+    let view = view.ok_or(Refusal::IncompatibleVersion)?;
+
+    Ok(owned_data(view, InterfaceV1::DISCRIMINATOR).map_err(|_| Refusal::IncompatibleVersion)?)
+}
+
+fn published_interface(data: &[u8]) -> core::result::Result<Interface<'_>, Stop> {
+    let document = version_account::document(data).map_err(|_| Refusal::IncompatibleVersion)?;
+
+    Ok(Interface::parse_published(document).map_err(|_| Refusal::IncompatibleVersion)?)
+}
+
+/// The version accounts that `publish` checks a new interface version against.
+#[derive(Default)]
+struct NeighbourVersions {
+    lower: Option<Address>,
+    higher: Option<Address>,
 }
 
 /// The interface that an implementation implements: its index, and its id as the message names it.
@@ -204,6 +231,48 @@ impl<'a> Target<'a> {
         }
     }
 
+    /// For an interface, the live versions beside the new one in its major, which must keep its
+    /// layout as `publish` requires. `None` when the round asks for their accounts.
+    fn neighbour_versions(
+        &self,
+        build: &mut Build<'_>,
+        document: &Document<'_>,
+        bytes: &[u8],
+    ) -> core::result::Result<Option<NeighbourVersions>, Stop> {
+        let (DocumentKind::Interface, Some(index)) = (document.kind, &self.index) else {
+            return Ok(Some(NeighbourVersions::default()));
+        };
+        let neighbours = index.index()?.neighbours(&document.version());
+        let mut address = |entry: &crate::state::index::VersionEntryV1| {
+            version_address(
+                build,
+                DocumentKind::Interface,
+                &document.publisher(),
+                &document.id.name_hash,
+                &entry.version,
+            )
+        };
+        let lower = neighbours.lower.map(&mut address).transpose()?;
+        let higher = neighbours.higher.map(&mut address).transpose()?;
+        let wanted: Vec<Address> = lower.into_iter().chain(higher).collect();
+
+        let Some(views) = build.require_accounts(&wanted)? else { return Ok(None) };
+        let new = Interface::parse(bytes).map_err(|_| Refusal::BadDocument)?;
+        let mut views = views.iter();
+
+        if lower.is_some() {
+            let data = neighbour_data(views.next())?;
+            check_minor_successor(&published_interface(&data)?, &new).map_err(|_| Refusal::IncompatibleVersion)?;
+        }
+
+        if higher.is_some() {
+            let data = neighbour_data(views.next())?;
+            check_minor_successor(&new, &published_interface(&data)?).map_err(|_| Refusal::IncompatibleVersion)?;
+        }
+
+        Ok(Some(NeighbourVersions { lower, higher }))
+    }
+
     /// What the publish does besides adding the version, in words.
     fn effects(&self, document: &Document<'_>) -> core::result::Result<String, Stop> {
         let mut effects = Vec::new();
@@ -237,8 +306,9 @@ impl<'a> Target<'a> {
 
     /// The registry's rule: the interface's policy approves a new version when the interface approves
     /// the implementation, and the version's tier is no worse than the highest approved version's.
-    fn approval_text(&self, tier: u8) -> core::result::Result<&'static str, Stop> {
-        let (Some(interface), Some(index)) = (&self.interface, &self.index) else {
+    /// A flow's tier depends on other documents, so the policy never approves a flow version.
+    fn approval_text(&self, tier: Option<u8>) -> core::result::Result<&'static str, Stop> {
+        let (Some(interface), Some(index), Some(tier)) = (&self.interface, &self.index, tier) else {
             return Ok("it is not approved until the interface's approve authority approves it");
         };
         let interface_index = interface.index.index()?;
@@ -268,7 +338,7 @@ impl<'a> Target<'a> {
         match (document.kind, &self.interface) {
             (DocumentKind::Interface, _) => {
                 let accounts = crate::accounts::CreateInterface {
-                    payer: RENT_PAYER,
+                    payer: payer_for::<Registry>(),
                     organization,
                     authority: *authority,
                     index: self.index_address,
@@ -283,7 +353,7 @@ impl<'a> Target<'a> {
             }
             (DocumentKind::Implementation, Some(interface)) => {
                 let accounts = crate::accounts::CreateImplementation {
-                    payer: RENT_PAYER,
+                    payer: payer_for::<Registry>(),
                     organization,
                     authority: *authority,
                     interface_index: *interface.index.address(),
@@ -295,7 +365,7 @@ impl<'a> Target<'a> {
             }
             (DocumentKind::Circuit, _) => {
                 let accounts = crate::accounts::CreateCircuit {
-                    payer: RENT_PAYER,
+                    payer: payer_for::<Registry>(),
                     organization,
                     authority: *authority,
                     index: self.index_address,
@@ -321,12 +391,13 @@ impl<'a> InterfaceTarget<'a> {
         let lowest = stored_version(&implements.version);
         index.index()?.live_entry(&lowest).map_err(|_| Refusal::NoInterfaceVersion)?;
 
-        let version_data = owned_data(version, InterfaceV1::DISCRIMINATOR).ok_or(Refusal::NoInterfaceVersion)?;
+        let version_data = owned_data(version, InterfaceV1::DISCRIMINATOR).map_err(|_| Refusal::NoInterfaceVersion)?;
         let interface_document = version_account::document(&version_data).map_err(|_| Refusal::NoInterfaceVersion)?;
-        let name = Interface::parse(interface_document).and_then(|interface| interface.name());
+        let name = Interface::parse(interface_document).and_then(|interface| interface.bound_name::<ProgramHasher>());
         let name = name.map_err(|_| Refusal::NoInterfaceVersion)?;
         let organization = Organization::read(organization)?;
-        let id = format!("{}@^{}", id_text(organization.name()?, name, None), version_text(&lowest));
+        let id =
+            format!("{}@^{}", id_text(organization.name()?, name.as_str().as_bytes(), None), version_text(&lowest));
 
         Ok(Self { index, id })
     }

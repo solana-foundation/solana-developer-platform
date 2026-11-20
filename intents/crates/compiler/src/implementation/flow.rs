@@ -22,7 +22,8 @@ use crate::template::compile_template;
 const CONDITIONS: [&str; 5] = ["exists", "balance", "privateBalance", "spent", "event"];
 /// The keys of an outcome beside its condition.
 const OUTCOME_KEYS: [&str; 2] = ["message", "outputs"];
-const SUBMITTERS: [&str; 2] = ["owner", "anyone"];
+/// The JSON name of each submitter that a step can state. A step with no `submitter` is `Signer`.
+pub(crate) const SUBMITTERS: [(&str, Submitter); 2] = [("owner", Submitter::Owner), ("anyone", Submitter::Anyone)];
 /// The start of a reference to a step, and the end of a reference to its nullifiers.
 const STEP_REFERENCE: &str = "\x7bsteps.";
 const NULLIFIERS_END: &str = ".plan.nullifiers\x7d";
@@ -109,7 +110,7 @@ impl<'c> Build<'c, '_> {
         Some(OutcomeV1 {
             name: self.pool.add(name.as_bytes()),
             condition: index,
-            outputs: super::recipe::range(first, self.outcome_outputs.len())?,
+            outputs: self.range(first, self.outcome_outputs.len(), "outcome outputs")?,
         })
     }
 
@@ -209,7 +210,7 @@ impl<'c> Build<'c, '_> {
         for (key, _) in unpinned {
             self.sink.push(
                 Diagnostic::new(Code::MissingKey, &format!("{pointer}/{key}"), "the step names no implementation")
-                    .help("pin the implementation that the step runs, such as `\"implementation\": \"solana.org/system-transfer@^1\"`"),
+                    .help("pin the implementation that the step runs, such as `\"implementation\": \"solana.org/system.token.transfer@^1\"`"),
             );
         }
 
@@ -287,8 +288,12 @@ impl<'c> Build<'c, '_> {
         }
 
         // The catalog's version stands for the range. The service refuses a later version above the
-        // flow's tier, so a step publisher cannot raise it.
-        match sdp_intents_spec::Implementation::parse(&implementation.bytes).and_then(|step| step.tier()) {
+        // flow's tier, so a step publisher cannot raise it. A step is not a flow, so its kind fixes
+        // its tier.
+        let step_tier = sdp_intents_spec::Implementation::parse(&implementation.bytes)
+            .and_then(|step| step.fixed_tier()?.ok_or(sdp_intents_spec::SpecError::BadRecipe));
+
+        match step_tier {
             Ok(tier) => self.flow_tier = self.flow_tier.max(tier),
             Err(error) => {
                 self.sink.push(Diagnostic::new(
@@ -342,7 +347,7 @@ impl<'c> Build<'c, '_> {
         let first = self.step_inputs.len();
         self.step_inputs.extend(values);
 
-        super::recipe::range(first, self.step_inputs.len())
+        self.range(first, self.step_inputs.len(), "step inputs")
     }
 
     /// A step input names one of the flow's inputs or payers, of the same type as the step's input.
@@ -446,7 +451,7 @@ impl<'c> Build<'c, '_> {
         });
 
         let condition = ConditionV1 { message: self.pool.add(&message.unwrap_or_default()), ..condition? };
-        let index = u8::try_from(self.conditions.len()).ok()?;
+        let index = self.fit(self.conditions.len(), "conditions")?;
         self.conditions.push(condition);
 
         Some(ReadCondition { index, event })
@@ -477,7 +482,7 @@ impl<'c> Build<'c, '_> {
             return None;
         }
 
-        let filters = super::recipe::range(first, self.event_filters.len())?;
+        let filters = self.range(first, self.event_filters.len(), "event filters")?;
         let condition = EventCondition { event, filters };
 
         Some((
@@ -645,17 +650,18 @@ impl<'c> Build<'c, '_> {
     }
 
     fn read_submitter(&mut self, node: &Node<'_>) -> Option<Submitter> {
-        match node.str(self.sink)? {
-            "owner" => Some(Submitter::Owner),
-            "anyone" => Some(Submitter::Anyone),
-            other => {
-                self.sink.push(
-                    Diagnostic::new(Code::InvalidValue, &node.pointer, format!("`{other}` is not a submitter"))
-                        .help(format!("the submitters are {}", list(&SUBMITTERS))),
-                );
-                None
-            }
+        let text = node.str(self.sink)?;
+        let found = SUBMITTERS.iter().find(|(name, _)| *name == text).map(|(_, submitter)| *submitter);
+
+        if found.is_none() {
+            let names: Vec<&str> = SUBMITTERS.iter().map(|(name, _)| *name).collect();
+            self.sink.push(
+                Diagnostic::new(Code::InvalidValue, &node.pointer, format!("`{text}` is not a submitter"))
+                    .help(format!("the submitters are {}", list(&names))),
+            );
         }
+
+        found
     }
 }
 

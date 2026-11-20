@@ -3,8 +3,10 @@
 
 import { useSyncExternalStore } from "react";
 
-import { api } from "@/api";
+import { bunkerOf } from "@/bunker";
 import { MINTS } from "@/known";
+import { surfnetRpc } from "@/rpc";
+import { createStore } from "@/store";
 
 const FUNDED_LAMPORTS = 10_000_000_000;
 const FUNDED_TOKEN_UNITS = 1_000_000_000;
@@ -12,28 +14,22 @@ const FUNDED_TOKEN_UNITS = 1_000_000_000;
 const TOKEN_PROGRAM = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
 const FUNDED_TOKENS = ["USDC", "USDT"];
 
-type Listener = () => void;
-
-const funded = new Set<string>();
-const listeners = new Set<Listener>();
-
-function subscribe(listener: Listener) {
-  listeners.add(listener);
-
-  return () => listeners.delete(listener);
-}
+const funded = createStore<ReadonlySet<string>>(new Set());
 
 /// Whether the surfnet funded `address` in this page.
 export function useFunded(address: string | null): boolean {
-  return useSyncExternalStore(subscribe, () => address !== null && funded.has(address));
+  return useSyncExternalStore(
+    funded.subscribe,
+    () => address !== null && funded.get().has(address)
+  );
 }
 
 /// Funds the connected wallet's own account and its bunker's vault, so that it can spend in either
 /// mode. Each address is funded once in a page.
 export async function fundWallet(owner: string): Promise<void> {
-  const bunker = await api.bunker(owner);
+  const bunker = await bunkerOf(owner);
 
-  for (const address of [owner, bunker.vault].filter((address) => !funded.has(address))) {
+  for (const address of [owner, bunker.vault].filter((address) => !funded.get().has(address))) {
     await fundOnSurfnet(address);
   }
 }
@@ -50,17 +46,11 @@ export async function fundOnSurfnet(address: string): Promise<void> {
     ]);
   }
 
-  funded.add(address);
-  for (const listener of listeners) listener();
+  funded.set(new Set([...funded.get(), address]));
 }
 
 async function cheat(method: string, params: unknown[]) {
-  const response = await fetch("/rpc", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-  });
-  const body: unknown = await response.json();
+  const body = await surfnetRpc(method, params);
   const error = typeof body === "object" && body !== null ? Reflect.get(body, "error") : null;
 
   if (error !== null && error !== undefined) throw new Error(`${method}: ${JSON.stringify(error)}`);

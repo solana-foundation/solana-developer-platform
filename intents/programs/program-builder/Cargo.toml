@@ -1,6 +1,6 @@
 [package]
 name = "program-builder"
-description = "The builder of solana.org/bpf-upgrade: a program upgrade from a buffer, with the executable hash and the verify record in its message"
+description = "The builder of solana.org/bpf.program.upgrade: a program upgrade from a buffer, with the executable hash and the verify record in its message"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -28,6 +28,10 @@ solana-sha256-hasher.workspace = true
 
 [dev-dependencies]
 anchor-v2-testing.workspace = true
+sdp-intents-planner = { path = "../../crates/planner" }
+sdp-intents-program-testing = { path = "../../crates/program-testing" }
+solana-account = "=4.7.0"
+solana-address = { version = "=2.7.0", features = ["curve25519", "decode"] }
 
 [lints]
 workspace = true

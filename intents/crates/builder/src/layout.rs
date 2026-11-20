@@ -8,7 +8,9 @@ use sdp_intents_spec::builder::{
     AccountMetaV1, HashedReadyV1, InstructionHeaderV1, ReadyHeaderV1, ResultKind, ResultPointerV1, MAX_HASHED_TAIL,
 };
 use sdp_intents_spec::wire::{PodU16, PodU32};
+use sdp_intents_spec::AccountRole;
 
+use crate::meta::RENT_PAYER;
 use crate::{BuildError, Meta};
 
 /// The instruction section: each `InstructionHeaderV1`, its `AccountMetaV1` entries, and its data.
@@ -19,7 +21,8 @@ pub(crate) struct Section {
 }
 
 impl Section {
-    /// Writes `rent_payer` where a meta names [`crate::RENT_PAYER`].
+    /// Writes `rent_payer` where a meta names the rent payer. The rent payer stands only in the
+    /// funder slot of a library create or of a [`crate::payer::PayerProgram`], as a writable signer.
     pub(crate) fn push(
         &mut self,
         program: &Address,
@@ -36,15 +39,27 @@ impl Section {
         self.count = self.count.checked_add(1).ok_or(BuildError::TooLarge)?;
         self.bytes.extend_from_slice(bytes_of(&header));
 
-        for meta in metas {
-            let address = if meta.address == crate::RENT_PAYER { rent_payer } else { &meta.address };
-            let account = AccountMetaV1 { address: spec_address(address), role: meta.role.into() };
+        for (index, meta) in metas.iter().enumerate() {
+            let address = match *meta.address() == RENT_PAYER {
+                true => funder(program, data, index, meta).map(|()| rent_payer)?,
+                false => meta.address(),
+            };
+            let account = AccountMetaV1 { address: spec_address(address), role: meta.role().into() };
             self.bytes.extend_from_slice(bytes_of(&account));
         }
 
         self.bytes.extend_from_slice(data);
 
         Ok(())
+    }
+}
+
+fn funder(program: &Address, data: &[u8], index: usize, meta: &Meta) -> Result<(), BuildError> {
+    let in_funder_slot = meta.funds_a_create() || crate::payer::is_funder_slot(program, data, index);
+
+    match in_funder_slot && meta.role() == AccountRole::WritableSigner {
+        true => Ok(()),
+        false => Err(BuildError::PayerOutsideFunderSlot),
     }
 }
 
@@ -107,7 +122,7 @@ fn length(len: usize) -> Result<PodU16, BuildError> {
     u16::try_from(len).map(PodU16::new).map_err(|_| BuildError::TooLarge)
 }
 
-fn spec_address(address: &Address) -> sdp_intents_spec::Address {
+pub(crate) fn spec_address(address: &Address) -> sdp_intents_spec::Address {
     sdp_intents_spec::Address(address.to_bytes())
 }
 
@@ -116,15 +131,14 @@ mod tests {
     extern crate std;
 
     use sdp_intents_spec::builder::{HashedReady, Ready, StagedResult};
-    use sdp_intents_spec::AccountRole;
 
     use super::*;
-    use crate::RENT_PAYER;
+    use crate::payer::{payer_for, PayerProgram, SquadsV4};
 
     fn transfer_section() -> Section {
         let mut section = Section::default();
         let program = Address::new_from_array([1; 32]);
-        let metas = [Meta::writable(&Address::new_from_array([2; 32])), Meta::rent_payer()];
+        let metas = [Meta::writable(&Address::new_from_array([2; 32])), Meta::create_funder()];
         section.push(&program, &metas, &[12, 0], &RENT_PAYER).unwrap();
 
         section
@@ -135,7 +149,7 @@ mod tests {
         let mut section = Section::default();
         let rent_payer = Address::new_from_array([9; 32]);
         let owner = Address::new_from_array([2; 32]);
-        let metas = [Meta::writable_signer(&owner), Meta::rent_payer(), Meta::writable_signer(&rent_payer)];
+        let metas = [Meta::writable_signer(&owner), Meta::create_funder(), Meta::writable_signer(&rent_payer)];
         section.push(&Address::new_from_array([1; 32]), &metas, &[], &rent_payer).unwrap();
 
         let ready_bytes = ready(&section, &[], &[]).unwrap();
@@ -144,6 +158,30 @@ mod tests {
         let addresses: std::vec::Vec<[u8; 32]> = instruction.accounts.iter().map(|meta| meta.address.0).collect();
 
         assert_eq!(addresses, [[2; 32], [9; 32], [9; 32]]);
+    }
+
+    /// The rent payer's address from instruction data or a copied meta list is refused, so a
+    /// builder cannot put the rent payer where it does not fund an account.
+    #[test]
+    fn a_section_refuses_the_rent_payer_outside_a_funder_slot() {
+        let program = Address::new_from_array([1; 32]);
+        let push = |program: &Address, metas: &[Meta], data: &[u8]| {
+            Section::default().push(program, metas, data, &Address::new_from_array([9; 32]))
+        };
+        let copied = [Meta::writable(&RENT_PAYER)];
+        let squads_create = [0x30, 0xfa, 0x4e, 0xa8, 0xd0, 0xe2, 0xda, 0xd3];
+        let squads_payer = Meta::writable_signer(&payer_for::<SquadsV4>());
+        let elsewhere = [squads_payer, Meta::readonly(&program), Meta::readonly(&program), Meta::readonly(&program)];
+        let in_slot = [Meta::readonly(&program), Meta::readonly(&program), Meta::readonly(&program), squads_payer];
+
+        assert_eq!(push(&program, &copied, &[]), Err(BuildError::PayerOutsideFunderSlot));
+        assert_eq!(push(&program, &[squads_payer], &[]), Err(BuildError::PayerOutsideFunderSlot));
+        assert_eq!(push(&SquadsV4::ID, &elsewhere, &squads_create), Err(BuildError::PayerOutsideFunderSlot));
+        assert_eq!(push(&SquadsV4::ID, &in_slot, &[0; 8]), Err(BuildError::PayerOutsideFunderSlot));
+        assert_eq!(push(&SquadsV4::ID, &in_slot, &squads_create), Ok(()));
+
+        let readonly_in_slot = [in_slot[0], in_slot[1], in_slot[2], Meta::readonly(&RENT_PAYER)];
+        assert_eq!(push(&SquadsV4::ID, &readonly_in_slot, &squads_create), Err(BuildError::PayerOutsideFunderSlot));
     }
 
     #[test]

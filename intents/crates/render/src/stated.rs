@@ -10,7 +10,7 @@ use alloc::vec::Vec;
 
 use sdp_intents_engine::{Chain, Recipe};
 use sdp_intents_spec::builder::StepIntent;
-use sdp_intents_spec::{Address, DerivedStepIntent, Implementation, Intent};
+use sdp_intents_spec::{Address, DerivedStepIntent, Implementation, Intent, Template};
 
 use crate::{Column, Name, RenderError, Values};
 
@@ -38,7 +38,7 @@ pub fn stated_intent_message<C: Chain>(
         return Err(RenderError::BadTemplate);
     }
 
-    let values = Values { recipe: &recipe, chain, outputs: stated.outputs, intents: &[], stated_intent: None, names };
+    let values = Values { outputs: stated.outputs, names, ..Values::new(&recipe, chain) };
 
     render(&values, recipe.implementation().message()?)
 }
@@ -63,7 +63,7 @@ fn flow_outcome<C: Chain>(flow: &StatedIntent<'_>, chain: &C, names: &[Name]) ->
     let nobody = Address::default();
     let payers = sdp_intents_engine::Payers { fee: &nobody, rent: &nobody };
     let recipe = Recipe::parse_published(flow.interface, flow.implementation, flow.intent, payers)?;
-    let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None, names };
+    let values = Values { names, ..Values::new(&recipe, chain) };
 
     render(&values, recipe.implementation().message()?)
 }
@@ -92,9 +92,7 @@ pub fn stated_step_intent<'s>(
     Ok(Cow::Owned(bytes))
 }
 
-fn render<C: Chain>(values: &Values<'_, '_, C>, template: &[u8]) -> Result<String, RenderError> {
-    match template.windows(2).any(|pair| matches!(pair, [b'{', b'a' | b'p'])) {
-        true => Err(RenderError::BadTemplate),
-        false => values.render(template, Column::Message),
-    }
+/// An implementation's message names no account and no payer, which its template's place refuses.
+fn render<C: Chain>(values: &Values<'_, '_, C>, template: Template<'_>) -> Result<String, RenderError> {
+    values.render(template, Column::Message)
 }

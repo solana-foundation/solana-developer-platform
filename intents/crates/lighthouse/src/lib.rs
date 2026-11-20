@@ -24,6 +24,7 @@
 extern crate alloc;
 
 mod assertions;
+mod controlled;
 mod evaluate;
 mod guards;
 mod wire;
@@ -71,6 +72,21 @@ impl fmt::Display for GuardError {
 }
 
 impl core::error::Error for GuardError {}
+
+/// The accounts that sign in the span, each once: every account that an instruction names as a
+/// signer, and the fee payer.
+pub fn span_signers(named: impl IntoIterator<Item = Meta>, fee_payer: &Address) -> Vec<Address> {
+    named.into_iter().filter(|meta| meta.role.signer()).map(|meta| meta.address).fold(
+        alloc::vec![*fee_payer],
+        |mut signers, address| {
+            if !signers.contains(&address) {
+                signers.push(address);
+            }
+
+            signers
+        },
+    )
+}
 
 /// The accounts that the span can change, each once, in the order that the instructions name them:
 /// every account that an instruction names writable, and the fee payer, which the runtime makes

@@ -81,6 +81,26 @@ pub fn commit51(elements: [Field; 51]) -> Field {
     hash7(slice::<51, 7>(elements, 45, commitment, true))
 }
 
+/// The commitment of a text's elements, for each size that a spend circuit signs. Each `commitment`
+/// is inlined, as `crate::spend::SignedSpend::require` is.
+pub trait Commitment {
+    fn commitment(self) -> Field;
+}
+
+impl Commitment for [Field; 23] {
+    #[inline(always)]
+    fn commitment(self) -> Field {
+        commit23(self)
+    }
+}
+
+impl Commitment for [Field; 51] {
+    #[inline(always)]
+    fn commitment(self) -> Field {
+        commit51(self)
+    }
+}
+
 /// `N` hash inputs from `elements[from..]`, after `previous` when `chained`.
 fn slice<const ELEMENTS: usize, const N: usize>(
     elements: [Field; ELEMENTS],

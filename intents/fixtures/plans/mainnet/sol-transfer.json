@@ -5,7 +5,7 @@
   "intents": [
     {
       "interface": "solana.org/token.transfer@^1",
-      "implementation": "solana.org/system-transfer@^1",
+      "implementation": "solana.org/system.token.transfer@^1",
       "inputs": {
         "from": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
         "to": "5ZWj7a1f8tWkjBESHKgrLmXshuXxqeY9SYcfbshpAqPG",

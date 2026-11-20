@@ -20,5 +20,8 @@ solana-address.workspace = true
 solana-keypair = "=3.1.2"
 solana-signer = "=3.0.1"
 
+[dev-dependencies]
+sdp-intents-engine.workspace = true
+
 [lints]
 workspace = true

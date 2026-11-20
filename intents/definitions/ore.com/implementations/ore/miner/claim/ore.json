@@ -1,0 +1,67 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "ore.com/ore.miner.claim.ore",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "ore.com/miner.claim@^1",
+  "annotations": {
+    "release": "ORE 3.x, source commit 48c203bd75db3cc45105ec29d8f8db719e5a2263, which OtterSec verified against the mainnet program."
+  },
+  "applies": [
+    { "value": "{inputs.mint}", "equals": "oreoU2P8bN6jkk3jbaiVxYnG1dCXcYxwhwyK9jSybcp" }
+  ],
+  "message": "checkpoint the last ORE round of {inputs.owner}, then claim all of its ORE rewards for at least {inputs.minAmount} ORE. ORE keeps 10% of the unrefined rewards as a fee.",
+  "recipe": {
+    "kind": "static",
+    "accounts": [
+      { "name": "rentPayer", "address": "{payers.rent}", "writable": true, "signer": true },
+      { "name": "owner", "address": "{inputs.owner}", "writable": true, "signer": true },
+      { "name": "oreProgram", "address": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv" },
+      { "name": "systemProgram", "address": "11111111111111111111111111111111" },
+      { "name": "tokenProgram", "address": "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA" },
+      { "name": "associatedTokenProgram", "address": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL" },
+      { "name": "mint", "address": "{inputs.mint}", "writable": true },
+      { "name": "board", "address": "BrcSxdp1nXFzou1YyDnQJcPNBNHgoypZmTsyKBSLLXzi", "writable": true },
+      { "name": "treasury", "address": "45db2FSR4mcXdSVVZbKbwojU6uYDpMyhpEi7cC8nHaWG", "writable": true },
+      { "name": "treasuryOre", "writable": true, "address": { "ata": { "owner": "{accounts.treasury}", "mint": "{accounts.mint}", "tokenProgram": "{accounts.tokenProgram}" } } },
+      { "name": "ownerOre", "writable": true, "address": { "ata": { "owner": "{inputs.owner}", "mint": "{accounts.mint}", "tokenProgram": "{accounts.tokenProgram}" } } },
+      { "name": "miner", "writable": true, "address": { "pda": { "program": "{accounts.oreProgram}", "seeds": [
+        { "value": "miner", "encoding": "utf8" },
+        { "value": "{inputs.owner}", "encoding": "address" }
+      ] } } },
+      { "name": "automation", "writable": true, "address": { "pda": { "program": "{accounts.oreProgram}", "seeds": [
+        { "value": "automation", "encoding": "utf8" },
+        { "value": "{inputs.owner}", "encoding": "address" }
+      ] } } },
+      { "name": "lastRound", "writable": true, "address": { "pda": { "program": "{accounts.oreProgram}", "seeds": [
+        { "value": "round", "encoding": "utf8" },
+        { "read": { "account": "{accounts.miner}", "owner": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv", "offset": "664", "length": "8" } }
+      ] } } }
+    ],
+    "instructions": [
+      {
+        "program": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv",
+        "accounts": ["owner", "owner", "automation", "board", "miner", "lastRound", "treasury", "systemProgram"],
+        "data": [{ "value": "02", "encoding": "hex" }]
+      },
+      {
+        "program": "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL",
+        "accounts": ["rentPayer", "ownerOre", "owner", "mint", "systemProgram", "tokenProgram"],
+        "data": [{ "value": "01", "encoding": "hex" }]
+      },
+      {
+        "program": "oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv",
+        "accounts": ["owner", "board", "miner", "mint", "ownerOre", "treasury", "treasuryOre", "systemProgram", "tokenProgram", "associatedTokenProgram", "oreProgram"],
+        "data": [
+          { "value": "04", "encoding": "hex" },
+          { "value": "1027000000000000", "encoding": "hex" }
+        ]
+      }
+    ]
+  },
+  "postConditions": [
+    { "invokesOnly": ["oreV3EG1i9BEgiAJ8b177Z2S2rMarzak4NMv1kULvWv", "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL"],
+      "message": "only ORE and ATA instructions run" }
+  ]
+}

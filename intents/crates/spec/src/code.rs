@@ -22,9 +22,18 @@ macro_rules! wire_code {
             }
         }
 
+        impl $name {
+            /// The wire byte. It is a `const fn`, so that a constant such as a seed can hold it.
+            pub const fn code(self) -> u8 {
+                match self {
+                    $(Self::$variant => $value,)+
+                }
+            }
+        }
+
         impl From<$name> for u8 {
             fn from(code: $name) -> Self {
-                code as u8
+                code.code()
             }
         }
     };

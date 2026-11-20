@@ -28,7 +28,7 @@ impl<C: Chain> Values<'_, '_, C> {
             .names()?
             .iter()
             .map(|name| {
-                let label = unnamed.render(implementation.text(name.label)?, Column::Message)?;
+                let label = unnamed.render(implementation.name_label(name)?, Column::Message)?;
 
                 Ok(Name { address: self.recipe.name_address(name)?, label })
             })

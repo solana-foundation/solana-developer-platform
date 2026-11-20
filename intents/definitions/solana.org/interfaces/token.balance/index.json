@@ -1,8 +1,0 @@
-{
-  "head": "1.0.0",
-  "approveNewVersions": false,
-  "approvals": {
-    "solana.org/spl-token-balance": ["1.0.0"],
-    "solana.org/token-2022-balance": ["1.0.0"]
-  }
-}

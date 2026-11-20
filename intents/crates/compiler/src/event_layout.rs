@@ -10,24 +10,10 @@ use sdp_intents_spec::{BaseType, EventType};
 
 use crate::diagnostic::{Code, Diagnostic};
 use crate::reader::{list, Node, Sink};
+use crate::reference::is_name;
+use crate::value_type::BASE_TYPE_NAMES;
 use crate::writer::Pool;
 
-const SCALARS: [(&str, BaseType); 14] = [
-    ("u8", BaseType::U8),
-    ("u16", BaseType::U16),
-    ("u32", BaseType::U32),
-    ("u64", BaseType::U64),
-    ("u128", BaseType::U128),
-    ("i8", BaseType::I8),
-    ("i16", BaseType::I16),
-    ("i32", BaseType::I32),
-    ("i64", BaseType::I64),
-    ("i128", BaseType::I128),
-    ("bool", BaseType::Bool),
-    ("address", BaseType::Address),
-    ("string", BaseType::String),
-    ("bytes", BaseType::Bytes),
-];
 const COMPOSITES: [&str; 4] = ["array", "option", "vec", "struct"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -134,7 +120,7 @@ fn read_field(node: &Node<'_>, sink: &mut Sink) -> Option<EventField> {
     };
     let name = name.str(sink)?;
 
-    if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+    if !is_name(name) {
         sink.push(Diagnostic::new(Code::InvalidValue, &node.pointer, format!("`{name}` is not a field name")));
         return None;
     }
@@ -142,12 +128,17 @@ fn read_field(node: &Node<'_>, sink: &mut Sink) -> Option<EventField> {
     Some(EventField { name: name.to_owned(), field_type: read_type(field_type, sink)? })
 }
 
+/// The value types that an event field can hold.
+fn scalars() -> impl Iterator<Item = (&'static str, BaseType)> {
+    BASE_TYPE_NAMES.into_iter().filter(|(_, base)| !matches!(base, BaseType::Mint | BaseType::Intent))
+}
+
 fn read_type(node: &Node<'_>, sink: &mut Sink) -> Option<FieldType> {
     if let Some(text) = node.value.as_str() {
-        let scalar = SCALARS.iter().find(|(name, _)| *name == text).map(|(_, base)| FieldType::Scalar(*base));
+        let scalar = scalars().find(|(name, _)| *name == text).map(|(_, base)| FieldType::Scalar(base));
 
         if scalar.is_none() {
-            let names: Vec<&str> = SCALARS.iter().map(|(name, _)| *name).chain(COMPOSITES).collect();
+            let names: Vec<&str> = scalars().map(|(name, _)| name).chain(COMPOSITES).collect();
             sink.push(
                 Diagnostic::new(Code::InvalidValue, &node.pointer, format!("`{text}` is not an event field type"))
                     .help(format!("the types are {}", list(&names))),

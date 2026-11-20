@@ -12,11 +12,10 @@ use sha2::{Digest as _, Sha256};
 use sdp_intents_engine::{message_form, Chain, MessageInstruction, Payers, Recipe, Resolution};
 use sdp_intents_render::{intent_outputs, Column, Name, Values};
 use sdp_intents_spec::builder::{CARRIED, DERIVED};
-use sdp_intents_spec::wire::DocumentKind;
-use sdp_intents_spec::{AccountRole, Address, Intent, RecipeKind, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
+use sdp_intents_spec::{AccountRole, Address, Intent, RecipeKind};
 
 use crate::plan::Built;
-use crate::registry::{index_address, version_address};
+use crate::registry::{fixed_accounts, intent_versions, read_version};
 use crate::segment::{Earlier, MAX_BUILDER_SIMULATIONS};
 use crate::stated_build::derived_step_versions;
 use crate::{Instruction, PlanError, Simulation, SimulationResult, Witness};
@@ -98,16 +97,11 @@ impl<'a> WitnessPlanner<'a> {
             built: None,
         };
         let steps = witness.steps.iter().map(|intent| {
-            let parsed = Intent::parse(intent)?;
-
             Ok(PartPlan {
                 interface: Vec::new(),
                 implementation: Vec::new(),
                 intent: intent.clone(),
-                versions: Some([
-                    version_address(DocumentKind::Interface, parsed.interface())?,
-                    version_address(DocumentKind::Implementation, parsed.implementation())?,
-                ]),
+                versions: Some(intent_versions(&Intent::parse(intent)?)?),
                 extra_accounts: Vec::new(),
                 builder_simulations: 0,
                 built: None,
@@ -147,8 +141,8 @@ impl<'a> WitnessPlanner<'a> {
 
         for part in self.parts.iter_mut() {
             if let Some([interface, implementation]) = part.versions.take() {
-                part.interface = document(earlier.chain, &interface)?;
-                part.implementation = document(earlier.chain, &implementation)?;
+                part.interface = read_version(earlier.chain, &interface)?.to_vec();
+                part.implementation = read_version(earlier.chain, &implementation)?.to_vec();
             }
         }
 
@@ -207,7 +201,12 @@ impl<'a> WitnessPlanner<'a> {
 
                 Ok(WitnessStep::Simulate(simulation))
             }
-            _ => Err(PlanError::WitnessRecipe),
+            RecipeKind::Remote
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::Shielded
+            | RecipeKind::Flow
+            | RecipeKind::Read
+            | RecipeKind::RemoteOutputs => Err(PlanError::WitnessRecipe),
         }
     }
 
@@ -239,14 +238,7 @@ impl<'a> WitnessPlanner<'a> {
         for part in &self.parts {
             let recipe = part.resolved(&rent_payer, chain)?;
             let built = part.built.as_ref().ok_or(PlanError::OutOfOrder)?;
-            let values = Values {
-                recipe: &recipe,
-                chain: earlier.chain,
-                outputs: &built.outputs,
-                intents: &[],
-                stated_intent: None,
-                names: &self.names,
-            };
+            let values = Values { outputs: &built.outputs, names: &self.names, ..Values::new(&recipe, earlier.chain) };
             let accounts = values.message_accounts()?;
             let missing: Vec<Address> =
                 accounts.iter().filter(|address| earlier.chain.account(address).is_none()).copied().collect();
@@ -276,25 +268,10 @@ impl<'a> WitnessPlanner<'a> {
     fn flow_outcome<C: Chain>(&self, earlier: &Earlier<'_, C>) -> Result<String, PlanError> {
         let payers = Payers { fee: &self.witness.rent_payer, rent: &self.witness.rent_payer };
         let recipe = Recipe::parse(self.witness.interface, self.witness.implementation, self.witness.intent, payers)?;
-        let values = Values {
-            recipe: &recipe,
-            chain: earlier.chain,
-            outputs: &[],
-            intents: &[],
-            stated_intent: None,
-            names: &self.names,
-        };
+        let values = Values { names: &self.names, ..Values::new(&recipe, earlier.chain) };
 
         Ok(values.render(recipe.implementation().message()?, Column::Message)?)
     }
-}
-
-/// The document in a version account that the registry owns.
-fn document<C: Chain>(chain: &C, address: &Address) -> Result<Vec<u8>, PlanError> {
-    let account = chain.account(address).ok_or(PlanError::Unresolved)?;
-    let document = account.data.get(VERSION_HEADER_LEN..).filter(|_| *account.owner == REGISTRY_PROGRAM);
-
-    document.map(<[u8]>::to_vec).ok_or(PlanError::NotAVersion(*address))
 }
 
 /// A witness's accounts and indexed instructions. The accounts after the two indexes and the two
@@ -356,9 +333,7 @@ impl Encoded {
             false => places.first().map_or(0, |place| place.chain_len),
         };
         let stored: Vec<&Instruction> = stored.iter().flat_map(|part| part.iter()).collect();
-        let count = u8::try_from(stored.len()).map_err(|_| too_many(stored.len()))?;
-        let mut indexed = Indexed { addresses, bytes: vec![count] };
-        stored.iter().try_for_each(|instruction| indexed.push(instruction))?;
+        let mut indexed = IndexedInstructionsWriter::new(addresses, stored.iter().copied())?;
         message_accounts.iter().try_for_each(|address| indexed.index(*address).map(drop))?;
         let rent_payer = indexed.index(rent_payer)?;
 
@@ -441,34 +416,35 @@ impl Encoded {
     }
 }
 
-/// An intent's two indexes and two versions.
-fn fixed_accounts(recipe: &Recipe<'_>) -> Result<[Address; 4], PlanError> {
-    let interface = recipe.interface().id();
-    let implementation = recipe.implementation().id();
-
-    Ok([
-        index_address(DocumentKind::Interface, interface)?,
-        index_address(DocumentKind::Implementation, implementation)?,
-        version_address(DocumentKind::Interface, interface)?,
-        version_address(DocumentKind::Implementation, implementation)?,
-    ])
-}
-
 /// `bytes` behind a `u32` length.
 fn prefixed(bytes: &[u8]) -> Result<Vec<u8>, PlanError> {
-    let len = u32::try_from(bytes.len()).map_err(|_| too_many(bytes.len()))?;
+    let len = u32::try_from(bytes.len()).map_err(|_| PlanError::too_long(bytes.len()))?;
 
     Ok([&len.to_le_bytes()[..], bytes].concat())
 }
 
-/// `IndexedInstructions` over `addresses`, which grows by each address it does not hold.
-struct Indexed {
-    addresses: Vec<Address>,
-    bytes: Vec<u8>,
+/// `IndexedInstructions` (`sdp_intents_spec::builder`) over `addresses`, which grows by each
+/// address that it does not hold.
+pub struct IndexedInstructionsWriter {
+    pub addresses: Vec<Address>,
+    pub bytes: Vec<u8>,
 }
 
-impl Indexed {
-    fn index(&mut self, address: Address) -> Result<u8, PlanError> {
+impl IndexedInstructionsWriter {
+    /// The count of `instructions`, then each instruction.
+    pub fn new<'i>(
+        addresses: Vec<Address>,
+        instructions: impl ExactSizeIterator<Item = &'i Instruction>,
+    ) -> Result<Self, PlanError> {
+        let count = u8::try_from(instructions.len()).map_err(|_| too_many(instructions.len()))?;
+        let mut writer = Self { addresses, bytes: vec![count] };
+        instructions.into_iter().try_for_each(|instruction| writer.push(instruction))?;
+
+        Ok(writer)
+    }
+
+    /// The index of `address`, which it appends when `addresses` does not hold it.
+    pub fn index(&mut self, address: Address) -> Result<u8, PlanError> {
         let position = match self.addresses.iter().position(|known| *known == address) {
             Some(position) => position,
             None => {

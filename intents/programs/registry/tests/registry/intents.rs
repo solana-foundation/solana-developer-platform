@@ -14,6 +14,8 @@ use registry::SegmentLayout;
 use crate::fixture::{DocumentTarget, Organization};
 use crate::svm::{failure, Failure};
 
+const DEFINITIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../definitions/solana.org");
+
 /// The accounts of `verify_intent` before the implementation's.
 pub struct VerifyAccounts {
     pub interface_index: Address,
@@ -61,14 +63,8 @@ impl Published {
         let mut catalog = catalog(&self.organization);
         catalog.compile_interface(definitions::TOKEN_TRANSFER).map_err(report)?;
         catalog.compile_implementation(self.implementation).map_err(report)?;
-        let compiled = catalog.compile_intent(intent).map_err(report)?;
 
-        Ok(Documents {
-            interface: compiled.interface.bytes.clone(),
-            implementation: compiled.implementation.bytes.clone(),
-            intent: compiled.bytes,
-            fee_payer: spec_address(fee_payer),
-        })
+        Ok(Documents::from_compiled(catalog.compile_intent(intent).map_err(report)?, fee_payer))
     }
 
     /// `verify_intent` for `documents` with no guarded accounts: the payers, the registry's accounts,
@@ -223,4 +219,20 @@ pub fn catalog(organization: &Organization) -> Catalog {
 
 pub fn report(report: sdp_intents_compiler::diagnostic::Report) -> Failure {
     failure(format!("{report:?}"))
+}
+
+/// A definition of `solana.org`, such as `interfaces/program.upgrade`. Each dot names a folder.
+pub fn read(path: &str) -> Result<String, Failure> {
+    let folders = path.replace('.', "/");
+
+    std::fs::read_to_string(format!("{DEFINITIONS}/{folders}.json")).map_err(|error| failure(error.to_string()))
+}
+
+/// An intent of `solana.org/{interface}@^1` by `solana.org/{implementation}@^1`, with the JSON object
+/// `inputs`.
+pub fn intent_text(interface: &str, implementation: &str, inputs: &str) -> String {
+    format!(
+        r#"{{ "spec": "sdp-intents@1.0", "kind": "intent", "interface": "solana.org/{interface}@^1",
+            "implementation": "solana.org/{implementation}@^1", "inputs": {inputs} }}"#
+    )
 }

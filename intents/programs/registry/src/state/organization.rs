@@ -29,16 +29,21 @@ impl OrganizationV1 {
     pub fn authorizes(&self, stored: &Address, signer: &Address) -> bool {
         signer == self.resolve(stored)
     }
+
+    pub fn name(&self) -> Option<&[u8]> {
+        self.name.get(..usize::from(self.name_len))
+    }
 }
 
-/// A name holds 1 to `max_len` letters, digits, `.`, `-`, and `_`, as the compiler requires of the
-/// organization part of an id.
 pub fn check_name(name: &[u8], max_len: usize) -> Result<()> {
-    let valid_character = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_');
-
-    require!(!name.is_empty() && name.len() <= max_len && name.iter().all(valid_character), RegistryError::BadName);
+    require!(is_name(name, max_len), RegistryError::BadName);
 
     Ok(())
+}
+
+/// A name is a part of an id of at most `max_len` bytes.
+pub fn is_name(name: &[u8], max_len: usize) -> bool {
+    name.len() <= max_len && sdp_intents_spec::is_id_part(name)
 }
 
 #[cfg(test)]

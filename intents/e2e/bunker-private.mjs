@@ -9,31 +9,13 @@
 
 import { readFileSync } from "node:fs";
 
-import { base58, USDC } from "./surfnet.mjs";
+import { USDC, base58, call, expect, poll, textSigner } from "./surfnet.mjs";
 
 const SERVICE = "http://127.0.0.1:8787";
 const WALLET = "http://127.0.0.1:8794";
 const PROVER = new URL("../../apps/intents-playground/public/prover/", import.meta.url).pathname;
 const SHIELDED = 5_000_000n;
 const SENT = 2_000_000n;
-
-async function call(base, path, body) {
-  const init =
-    body === undefined
-      ? {}
-      : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) };
-  const answer = await (await fetch(`${base}${path}`, init)).json();
-
-  if (answer.error) throw new Error(`${path}: ${answer.error.message}`);
-
-  return answer;
-}
-
-function expect(condition, text) {
-  if (!condition) throw new Error(`FAILED: ${text}`);
-
-  console.log(`  ok: ${text}`);
-}
 
 const fromBase64 = (text) => new Uint8Array(Buffer.from(text, "base64"));
 const toBase64 = (bytes) => Buffer.from(bytes).toString("base64");
@@ -58,14 +40,12 @@ async function prove(circuit, inputs) {
 async function send(callToSend, proof, feePayer) {
   const built = await call(SERVICE, "/v1/bunker/private/transaction", { call: callToSend, proof: toBase64(proof), feePayer });
   const { transaction } = built;
-  const unverified = Array.from({ length: built.instructions }, (_, index) => index);
 
-  return (await call(WALLET, "/send", { message: transaction.messageBytes, presigned: transaction.presigned, unverified })).signature;
+  // The wallet reads the relay's shape itself, so the caller lists nothing unverified.
+  return (await call(WALLET, "/send", { message: transaction.messageBytes, presigned: transaction.presigned })).signature;
 }
 
-const keys = await crypto.subtle.generateKey({ name: "Ed25519" }, true, ["sign", "verify"]);
-const owner = base58(new Uint8Array(await crypto.subtle.exportKey("raw", keys.publicKey)));
-const sign = async (bytes) => new Uint8Array(await crypto.subtle.sign("Ed25519", keys.privateKey, bytes));
+const { address: owner, sign } = await textSigner();
 const { wallets } = await call(WALLET, "/wallets");
 const alice = wallets.find((wallet) => wallet.name === "alice").address;
 const bob = wallets.find((wallet) => wallet.name === "bob").address;
@@ -76,24 +56,19 @@ const derivation = base58(await sign(fromBase64(info.derivationMessage)));
 const notesOf = () => call(SERVICE, "/v1/bunker/private/notes", { owner, derivation });
 
 async function until(read, done, text) {
-  const deadline = Date.now() + 60_000;
+  const value = await poll(read, done, { attempts: 60, intervalMs: 1000 });
 
-  for (;;) {
-    const value = await read();
+  if (value === undefined) throw new Error(`FAILED: ${text}`);
 
-    if (done(value)) return value;
-
-    if (Date.now() > deadline) throw new Error(`FAILED: ${text}`);
-
-    await new Promise((resolve) => setTimeout(resolve, 1000));
-  }
+  return value;
 }
 
 const held = (notes) => notes.notes.reduce((total, note) => total + BigInt(note.amount), 0n);
 
 console.log("register");
 expect(!(await notesOf()).registered, "a new owner is not registered");
-const registration = await call(SERVICE, "/v1/bunker/private/register", { owner, derivation });
+// The fee payer also pays the rent of the registration's record, which makes a proof register once.
+const registration = await call(SERVICE, "/v1/bunker/private/register", { owner, derivation, feePayer: alice });
 await send(registration.call, await prove(registration.circuit, registration.inputs), alice);
 await until(notesOf, (notes) => notes.registered, "the owner's leaf is in the user tree");
 console.log("  ok: the owner's leaf is in the user tree, and it hides the owner");
@@ -114,10 +89,10 @@ await spend({ kind: "shield", mint: USDC, amount: SHIELDED.toString() });
 await until(notesOf, (notes) => held(notes) === SHIELDED, "the owner holds the shielded USDC privately");
 console.log("  ok: the owner's note comes back from the chain alone");
 
-const bobBefore = BigInt((await call(WALLET, "/ring")).wallets.find((wallet) => wallet.address === bob)?.tokens?.[USDC] ?? "0");
+const ringOf = async () => BigInt((await call(WALLET, "/ring")).wallets.find((wallet) => wallet.address === bob)?.tokens?.[USDC] ?? "0");
+const bobBefore = await ringOf();
 console.log(`send ${SENT} base units of USDC to bob privately`);
 await spend({ kind: "transfer", mint: USDC, amount: SENT.toString(), recipient: bob });
 await until(notesOf, (notes) => held(notes) === SHIELDED - SENT, "the owner keeps the change as a note");
-const ringOf = async () => BigInt((await call(WALLET, "/ring")).wallets.find((wallet) => wallet.address === bob)?.tokens?.[USDC] ?? "0");
 await until(ringOf, (amount) => amount === bobBefore + SENT, "bob holds the transfer privately");
 console.log("  ok: bob finds the note with his own keys, and the owner keeps the change");

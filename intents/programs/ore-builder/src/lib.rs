@@ -1,6 +1,6 @@
-//! Builds ORE deploys for the `ore.com/ore-deploy` implementation of `ore.com/miner.deploy`, with
+//! Builds ORE deploys for the `ore.com/ore.miner.deploy` implementation of `ore.com/miner.deploy`, with
 //! the instruction layouts of ORE at commit 48c203bd75db3cc45105ec29d8f8db719e5a2263. Builds ORE
-//! Stake deposits for `ore.com/ore-stake-deposit`, with the layouts of ORE Stake at commit
+//! Stake deposits for `ore.com/ore.stake.deposit`, with the layouts of ORE Stake at commit
 //! 7628af733d9338e9560b353ef731a66efe9db3c8.
 //!
 //! - ORE refuses a deploy from a miner that did not checkpoint its last round. The builder adds the

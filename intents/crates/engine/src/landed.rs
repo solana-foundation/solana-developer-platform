@@ -7,13 +7,15 @@
 //! check bounds, so a missing event leaves it absent, never zero.
 
 use sdp_intents_spec::wire::EventV1;
-use sdp_intents_spec::{Address, BaseType, EventType, Implementation, LandedSource, SpecError, ValueRef, ValueSource};
+use sdp_intents_spec::{
+    Address, BaseType, EventLayout, EventType, Implementation, LandedSource, SpecError, ValueRef, ValueSource,
+    ValueType,
+};
 
-use crate::borsh::integer_width;
+use crate::borsh::{unsigned, LENGTH_PREFIX};
 use crate::conditions::{ConditionValues, Table};
 use crate::{EngineError, Recipe};
 
-const LENGTH_PREFIX: usize = 4;
 const ADDRESS_LEN: usize = 32;
 
 /// An event in a landed transaction: the program that printed it, by the invocation stack, or that
@@ -109,7 +111,7 @@ impl Scalar {
 /// An event whose body fits its layout exactly.
 #[derive(Clone, Copy)]
 pub struct DecodedEvent<'i, 'd> {
-    implementation: Implementation<'i>,
+    layout: EventLayout<'i>,
     event: &'i EventV1,
     body: &'d [u8],
 }
@@ -131,10 +133,10 @@ pub fn decode_event<'i, 'd>(
 ) -> Result<Option<DecodedEvent<'i, 'd>>, EngineError> {
     let event = implementation.events()?.get(usize::from(index)).ok_or(SpecError::BadIndex)?;
     let Some(body) = data.strip_prefix(event.discriminator.as_slice()) else { return Ok(None) };
-    let layout = Layout { implementation: *implementation };
+    let layout = implementation.event_layout()?;
 
-    match layout.skip_fields(event.fields, body)? {
-        [] => Ok(Some(DecodedEvent { implementation: *implementation, event, body })),
+    match Layout(layout).skip_fields(event.fields, body)? {
+        [] => Ok(Some(DecodedEvent { layout, event, body })),
         _ => Err(EngineError::EventLayout),
     }
 }
@@ -142,24 +144,31 @@ pub fn decode_event<'i, 'd>(
 impl<'d> DecodedEvent<'_, 'd> {
     /// The field at `path`, such as `amounts.shares`. Only a scalar of fixed size has a value here.
     pub fn field(&self, path: &[u8]) -> Result<EventField<'d>, EngineError> {
-        let layout = Layout { implementation: self.implementation };
+        let layout = Layout(self.layout);
         let mut fields = self.event.fields;
         let mut rest = self.body;
         let mut segments = path.split(|byte| *byte == b'.').peekable();
 
         while let Some(segment) = segments.next() {
-            let (position, field) = self.implementation.event_field(fields, segment)?;
-            let earlier = self.implementation.event_fields(fields)?.get(..position).ok_or(SpecError::OutOfBounds)?;
+            let (position, field) = self.layout.field(fields, segment)?;
+            let earlier = self.layout.fields(fields)?.get(..position).ok_or(SpecError::OutOfBounds)?;
             rest = earlier.iter().try_fold(rest, |rest, earlier| layout.skip(earlier.field_type, rest))?;
 
-            match (self.implementation.event_type(field.field_type)?, segments.peek()) {
+            match (self.layout.event_type(field.field_type)?, segments.peek()) {
                 (EventType::Scalar(base), None) => {
                     let len = fixed_len(base).ok_or(EngineError::EventLayout)?;
 
                     return Ok(EventField { base, bytes: rest.get(..len).ok_or(EngineError::EventLayout)? });
                 }
                 (EventType::Struct(inner), Some(_)) => fields = inner,
-                _ => return Err(EngineError::EventLayout),
+                (
+                    EventType::Scalar(_)
+                    | EventType::Struct(_)
+                    | EventType::Array { .. }
+                    | EventType::Option(_)
+                    | EventType::Vec(_),
+                    _,
+                ) => return Err(EngineError::EventLayout),
             }
         }
 
@@ -169,7 +178,10 @@ impl<'d> DecodedEvent<'_, 'd> {
     /// The fields at the paths that `paths` joins with `+`, added up as unsigned integers.
     fn sum(&self, paths: &[u8]) -> Result<u128, EngineError> {
         paths.split(|byte| *byte == sdp_intents_spec::PATH_SEPARATOR).try_fold(0u128, |sum, path| {
-            sum.checked_add(unsigned(self.field(path)?)?).ok_or(EngineError::LandedOverflow)
+            let field = self.field(path)?;
+            let value = unsigned(field.base, field.bytes).ok_or(EngineError::EventLayout)?;
+
+            sum.checked_add(value).ok_or(EngineError::LandedOverflow)
         })
     }
 }
@@ -182,44 +194,47 @@ impl<'a> Recipe<'a> {
         let value_type = output.value_type()?;
         let binding = self.implementation().landed()?.iter().find(|binding| binding.output == index);
         let Some(binding) = binding else { return Ok(Landed::Absent(Absence::Unbound)) };
-        let width = || integer_width(value_type.base).ok_or(EngineError::BadCondition);
+        let width = || value_type.base.integer_len().ok_or(EngineError::BadCondition);
 
         match binding.source()? {
             LandedSource::Field { event, path } => {
                 let paths = self.implementation().text(path)?;
-                let matched = self.matching(landing, event)?;
 
-                match (matched.count, matched.first) {
-                    (0, _) => Ok(Landed::Absent(matched.absence(landing))),
-                    (1, Some(first)) if paths.contains(&sdp_intents_spec::PATH_SEPARATOR) => {
-                        Ok(Landed::Value(Scalar::integer(first.sum(paths)?, width()?)?))
+                match self.matching(landing, event)? {
+                    EventMatches::Complete(Matched { count: 1, first: Some(first) }) => {
+                        match paths.contains(&sdp_intents_spec::PATH_SEPARATOR) {
+                            true => Ok(Landed::Value(Scalar::integer(first.sum(paths)?, width()?)?)),
+                            false => Ok(Landed::Value(Scalar::of(first.field(paths)?.bytes)?)),
+                        }
                     }
-                    (1, Some(first)) => Ok(Landed::Value(Scalar::of(first.field(paths)?.bytes)?)),
-                    _ => Ok(Landed::Absent(Absence::Several)),
+                    EventMatches::Complete(Matched { count: 0, .. }) => Ok(Landed::Absent(Absence::NoEvent)),
+                    EventMatches::Complete(_) => Ok(Landed::Absent(Absence::Several)),
+                    EventMatches::Truncated(Matched { count: 2.., .. }) => Ok(Landed::Absent(Absence::Several)),
+                    EventMatches::Truncated(_) => Ok(Landed::Absent(Absence::Truncated)),
                 }
             }
             LandedSource::Sum { event, path } => {
                 let paths = self.implementation().text(path)?;
-                let matched = self.matching(landing, event)?;
 
-                if matched.count == 0 || matched.truncated {
-                    return Ok(Landed::Absent(matched.absence(landing)));
-                }
+                match self.matching(landing, event)? {
+                    EventMatches::Complete(Matched { count: 0, .. }) => Ok(Landed::Absent(Absence::NoEvent)),
+                    EventMatches::Complete(_) => {
+                        let total = self.events(landing, event).try_fold(0u128, |total, decoded| {
+                            total.checked_add(decoded?.sum(paths)?).ok_or(EngineError::LandedOverflow)
+                        })?;
 
-                let total = self.events(landing, event).try_fold(0u128, |total, decoded| {
-                    total.checked_add(decoded?.sum(paths)?).ok_or(EngineError::LandedOverflow)
-                })?;
-
-                Ok(Landed::Value(Scalar::integer(total, width()?)?))
-            }
-            LandedSource::Count { event } => {
-                let matched = self.matching(landing, event)?;
-
-                match matched.count == 0 || matched.truncated {
-                    true => Ok(Landed::Absent(matched.absence(landing))),
-                    false => Ok(Landed::Value(Scalar::integer(u128::from(matched.count), width()?)?)),
+                        Ok(Landed::Value(Scalar::integer(total, width()?)?))
+                    }
+                    EventMatches::Truncated(_) => Ok(Landed::Absent(Absence::Truncated)),
                 }
             }
+            LandedSource::Count { event } => match self.matching(landing, event)? {
+                EventMatches::Complete(Matched { count: 0, .. }) => Ok(Landed::Absent(Absence::NoEvent)),
+                EventMatches::Complete(matched) => {
+                    Ok(Landed::Value(Scalar::integer(u128::from(matched.count), width()?)?))
+                }
+                EventMatches::Truncated(_) => Ok(Landed::Absent(Absence::Truncated)),
+            },
             LandedSource::Increase { owner, mint } => {
                 self.balance_change(outputs, landing, [owner, mint], width()?, true)
             }
@@ -230,18 +245,23 @@ impl<'a> Recipe<'a> {
     }
 
     /// How many of the intent's events match layout `event`, and the first of them. A truncated log
-    /// leaves the count unknown unless every match came from an inner instruction.
-    fn matching<'d>(&self, landing: &Landing<'_, 'd>, event: u8) -> Result<Matched<'a, 'd>, EngineError> {
-        let mut matched = Matched { count: 0, first: None, truncated: false };
+    /// leaves the count unknown unless at least one event matched and every match came from an
+    /// inner instruction.
+    fn matching<'d>(&self, landing: &Landing<'_, 'd>, event: u8) -> Result<EventMatches<'a, 'd>, EngineError> {
+        let mut matched = Matched { count: 0, first: None };
+        let mut any_from_log = false;
 
         for (decoded, from_log) in self.events_with_source(landing, event) {
             let decoded = decoded?;
             matched.count = matched.count.saturating_add(1);
-            matched.truncated |= landing.logs_truncated && from_log;
             matched.first = matched.first.or(Some(decoded));
+            any_from_log |= from_log;
         }
 
-        Ok(matched)
+        match landing.logs_truncated && (any_from_log || matched.count == 0) {
+            true => Ok(EventMatches::Truncated(matched)),
+            false => Ok(EventMatches::Complete(matched)),
+        }
     }
 
     fn events<'s, 'd>(
@@ -317,55 +337,43 @@ impl<'a> Recipe<'a> {
     }
 }
 
+/// The events that match a layout. A count from truncated logs is a lower bound, so a reader of
+/// one event or of every event cannot take it as exact.
+enum EventMatches<'i, 'd> {
+    Complete(Matched<'i, 'd>),
+    Truncated(Matched<'i, 'd>),
+}
+
 struct Matched<'i, 'd> {
     count: u32,
     first: Option<DecodedEvent<'i, 'd>>,
-    truncated: bool,
-}
-
-impl Matched<'_, '_> {
-    fn absence(&self, landing: &Landing<'_, '_>) -> Absence {
-        match self.truncated || (self.count == 0 && landing.logs_truncated) {
-            true => Absence::Truncated,
-            false => Absence::NoEvent,
-        }
-    }
 }
 
 /// An input, an output, or an address of the implementation.
 fn balance_address(values: &ConditionValues<'_, '_>, value: ValueRef) -> Result<Address, EngineError> {
     match value.source {
         ValueSource::Input | ValueSource::Output | ValueSource::Address => values.address(value, Table::Implementation),
-        _ => Err(EngineError::BadCondition),
+        ValueSource::None
+        | ValueSource::Payer
+        | ValueSource::Account
+        | ValueSource::Literal
+        | ValueSource::Bumps
+        | ValueSource::StepOutput
+        | ValueSource::StepFact
+        | ValueSource::IntentInterface
+        | ValueSource::IntentImplementation
+        | ValueSource::StatedBuild => Err(EngineError::BadCondition),
     }
-}
-
-fn unsigned(field: EventField<'_>) -> Result<u128, EngineError> {
-    let width = integer_width(field.base).ok_or(EngineError::EventLayout)?;
-
-    if crate::borsh::is_signed(field.base) || field.bytes.len() != width {
-        return Err(EngineError::EventLayout);
-    }
-
-    let mut wide = [0u8; 16];
-    wide.get_mut(..width).ok_or(EngineError::EventLayout)?.copy_from_slice(field.bytes);
-
-    Ok(u128::from_le_bytes(wide))
 }
 
 fn fixed_len(base: BaseType) -> Option<usize> {
-    match base {
-        BaseType::Bool => Some(1),
-        BaseType::Address | BaseType::Mint => Some(ADDRESS_LEN),
-        integer => integer_width(integer),
-    }
+    ValueType { base, array: false }.fixed_len()
 }
 
-/// Walks borsh bytes by an event layout. Each type names only types before it, so the walk ends.
+/// Walks borsh bytes by an event layout. Each type names only types before it, so the walk ends,
+/// and [`EventLayout`] bounds the nodes that it visits for each byte.
 #[derive(Clone, Copy)]
-struct Layout<'i> {
-    implementation: Implementation<'i>,
-}
+struct Layout<'i>(EventLayout<'i>);
 
 impl Layout<'_> {
     fn skip_fields<'d>(
@@ -373,15 +381,12 @@ impl Layout<'_> {
         fields: sdp_intents_spec::wire::RangeV1,
         bytes: &'d [u8],
     ) -> Result<&'d [u8], EngineError> {
-        self.implementation
-            .event_fields(fields)?
-            .iter()
-            .try_fold(bytes, |rest, field| self.skip(field.field_type, rest))
+        self.0.fields(fields)?.iter().try_fold(bytes, |rest, field| self.skip(field.field_type, rest))
     }
 
     /// The bytes after one value of type `index`.
     fn skip<'d>(&self, index: u8, bytes: &'d [u8]) -> Result<&'d [u8], EngineError> {
-        match self.implementation.event_type(index)? {
+        match self.0.event_type(index)? {
             EventType::Scalar(BaseType::Bool) => match bytes.split_first() {
                 Some((0 | 1, rest)) => Ok(rest),
                 _ => Err(EngineError::EventLayout),
@@ -444,9 +449,9 @@ mod tests {
     use crate::Payers;
     use sdp_intents_compiler::Catalog;
 
-    const WITHDRAW: &str = include_str!("../../../definitions/solana.org/interfaces/vault.withdraw/1.0.0.json");
+    const WITHDRAW: &str = include_str!("../../../definitions/solana.org/interfaces/vault/withdraw.json");
     const KAMINO_WITHDRAW: &str =
-        include_str!("../../../definitions/solana.org/implementations/kamino-withdraw/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/kamino/vault/withdraw.json");
     const KVAULT: &str = "KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd";
     const VAULT: &str = "HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E";
     const SHARE_MINT: &str = "7D8C5pDFxug58L9zkwK7bCiDg4kD4AygzbcZUmf5usHS";
@@ -464,7 +469,7 @@ mod tests {
         let implementation = catalog.compile_implementation(KAMINO_WITHDRAW).unwrap().bytes.clone();
         let intent = format!(
             r#"{{ "spec": "sdp-intents@1.0", "kind": "intent", "interface": "solana.org/vault.withdraw@^1",
-                 "implementation": "solana.org/kamino-withdraw@^1",
+                 "implementation": "solana.org/kamino.vault.withdraw@^1",
                  "inputs": {{ "owner": "{FROM}", "vault": "{VAULT}", "asset": "{USDC}", "shares": "100", "minAmount": "90" }} }}"#
         );
         let intent = catalog.compile_intent(&intent).unwrap().bytes;
@@ -558,6 +563,38 @@ mod tests {
         assert_eq!(recipe.landed_output(&[], &truncated(&from_log), 0), Ok(Landed::Absent(Absence::Truncated)));
         assert_eq!(recipe.landed_output(&[], &truncated(&[]), 0), Ok(Landed::Absent(Absence::Truncated)));
         assert_eq!(u64_value(recipe.landed_output(&[], &truncated(&from_cpi), 0).unwrap()), 60);
+    }
+
+    /// Every binding of events, against the same four landings. A log-line event under truncated
+    /// logs, or no event under truncated logs, leaves each binding without a value.
+    #[test]
+    fn every_event_binding_refuses_a_value_under_truncated_logs() {
+        let bindings = [
+            r#"{ "event": "WithdrawResultEvent", "field": "sharesToBurn" }"#,
+            r#"{ "event": "WithdrawResultEvent", "field": ["sharesToBurn", "availableToSendToUser"] }"#,
+            r#"{ "event": "WithdrawResultEvent", "field": "sharesToBurn", "sum": true }"#,
+            r#"{ "event": "WithdrawResultEvent", "count": true }"#,
+        ];
+        let data = withdraw_event(60, 40, 7, 22);
+        let from_log = [Emitted { program: address(KVAULT), data: &data, from_log: true }];
+        let from_cpi = [Emitted { program: address(KVAULT), data: &data, from_log: false }];
+        let truncated = |events| Landing { logs_truncated: true, ..landing(events) };
+
+        for binding in bindings {
+            let mut catalog = Catalog::default().with_publisher("solana.org", Address([7; 32]));
+            catalog.compile_interface(WITHDRAW).unwrap();
+            let text = KAMINO_WITHDRAW
+                .replace(r#"{ "event": "WithdrawResultEvent", "field": "sharesToBurn", "sum": true }"#, binding);
+            let mut documents = documents();
+            documents.implementation = catalog.compile_implementation(&text).unwrap().bytes.clone();
+            let recipe = documents.recipe();
+            let output = |landing: &Landing<'_, '_>| recipe.landed_output(&[], landing, 0).unwrap();
+
+            assert!(matches!(output(&landing(&from_log)), Landed::Value(_)), "{binding}");
+            assert!(matches!(output(&truncated(&from_cpi)), Landed::Value(_)), "{binding}");
+            assert_eq!(output(&truncated(&from_log)), Landed::Absent(Absence::Truncated), "{binding}");
+            assert_eq!(output(&truncated(&[])), Landed::Absent(Absence::Truncated), "{binding}");
+        }
     }
 
     #[test]

@@ -3,21 +3,22 @@
 use base64::Engine as _;
 use serde_json::{json, Value};
 
-use axum::http::StatusCode;
 use sdp_intents_chain::{CachedRpc, Freshness};
 use sdp_intents_client::message::{read_transaction, LookupTable, WireMessage};
 use sdp_intents_client::{fresh_address, instructions_only, json as plan_json, prepared, remote};
 use sdp_intents_compiler::{IdRange, PlanOutput};
 use sdp_intents_planner::{
-    verify_transaction, AccountMap, FlowStep, IntentDocuments, Payers, Plan, PlanRequest, Planner, ProviderSignature,
-    RemoteAnswer, RemoteCall, ShieldedCall, Step, VerifiedTransaction, VerifyStep, Witness,
+    verify_transaction_labeled, AccountMap, FlowStep, IntentDocuments, Payers, Plan, PlanRequest, Planner,
+    ProviderSignature, RemoteAnswer, RemoteCall, ShieldedCall, Step, VerifiedProvider, VerifiedTransaction, VerifyStep,
+    Witness,
 };
 use sdp_intents_spec::Address;
 
 use crate::error::ServiceError;
-use crate::intents::progress::{Signer, TextStep};
+use crate::intents::progress::TextStep;
 use crate::proposals::FoundWitness;
 use crate::registry::{catalog, IntentReference, Registry};
+use crate::wallets::Signer;
 use crate::Service;
 
 /// Each `verify_intent` needs its two version accounts, then the accounts that its recipe and its
@@ -86,7 +87,7 @@ pub(crate) async fn prepare_step(
             ));
         }
 
-        return crate::bunker::text_step(service, &plan, &signer.bunker, &request).await.map(Prepared::Text);
+        return crate::bunker::text_step(service, &plan, signer, &request).await.map(Prepared::Text);
     }
 
     let (prepared, expiry) = match output {
@@ -146,7 +147,7 @@ pub async fn check_request(service: &Service, request: &Value) -> Result<(), Ser
     let mut request = request.clone();
     let witnesses = crate::nested::take_witnesses(&mut request);
     witnesses.iter().try_for_each(|witnesses| crate::nested::compile_witnesses(&catalog, witnesses, &[]).map(drop))?;
-    let text = crate::amounts::in_base_units(&service.chain, &catalog, &request).await?.to_string();
+    let text = crate::amounts::in_base_units(&service.chain, &catalog, &request, None).await?.to_string();
     let compiled = catalog.compile_plan(&text).map_err(|report| ServiceError::compile(&report, &text))?;
     let payers = Payers { fee: &compiled.payers.fee, rent: &compiled.payers.rent };
 
@@ -193,10 +194,12 @@ async fn planned(
     let catalog = catalog(
         documents.iter().chain(&flow_documents).flat_map(|intent| [&intent.interface, &intent.implementation]),
     )?;
-    let text = crate::amounts::in_base_units(&service.chain, &catalog, &request).await?.to_string();
+    let text = crate::amounts::in_base_units(&service.chain, &catalog, &request, None).await?.to_string();
     let compiled = catalog.compile_plan(&text).map_err(|report| ServiceError::compile(&report, &text))?;
     let flow_text = match flow {
-        Some(flow) => Some(crate::amounts::in_base_units(&service.chain, &catalog, flow.request).await?.to_string()),
+        Some(flow) => {
+            Some(crate::amounts::in_base_units(&service.chain, &catalog, flow.request, None).await?.to_string())
+        }
         None => None,
     };
     let flow_compiled = flow_text
@@ -260,6 +263,7 @@ async fn planned(
         priority_fee_lamports: compiled.priority_fee_lamports,
         valid_for_seconds: compiled.valid_for_seconds,
         flow: flow_step,
+        labels: compiled.labels,
     };
 
     Ok(match plan(service, &plan_request, answer).await? {
@@ -285,24 +289,28 @@ pub async fn verify(service: &Service, body: &Value) -> Result<Value, ServiceErr
     let presigned = presigned(body)?;
 
     let known = plan_json::known_intents(body.get("intents")).map_err(ServiceError::invalid_request)?;
+    let labels = body.get("labels").or_else(|| body.pointer("/request/labels"));
+    let book = plan_json::book(labels).map_err(ServiceError::invalid_request)?;
 
     if presigned.is_empty() {
-        return Ok(plan_json::verified(&verified(chain, &message.decode(&tables)?, &known).await?, expected));
+        let transaction = message.decode(&tables)?;
+
+        return Ok(plan_json::verified(&verified(chain, &transaction, &known, book.as_ref()).await?, expected));
     }
 
     let request = body
         .get("request")
         .ok_or_else(|| ServiceError::invalid_request("a provider's transaction needs its `request`"))?;
     let frozen = remote::frozen_from_parts(&message, presigned, &tables)?;
-    let answer = RemoteAnswer { frozen: Some(frozen), ..RemoteAnswer::default() };
+    let answer = RemoteAnswer::transaction(frozen, Vec::new());
     let replanned = match planned(service, &request.to_string(), None, Some(answer)).await? {
-        Planning::Planned(planned) => planned.plan,
+        Planning::Planned(planned) => VerifiedProvider::of(planned.plan, message.bytes())?,
         Planning::Build(_) => return Err(needs_build()),
     };
 
     Ok(json!({
-        "message": replanned.message,
-        "matches": expected.map(|expected| expected == replanned.message),
+        "message": replanned.message(),
+        "matches": expected.map(|expected| expected == replanned.message()),
         "intents": [],
         "unverified": [],
         "checkedBy": "simulation",
@@ -381,7 +389,7 @@ async fn plan(
             Step::Simulate(simulation) => planner.simulated(chain.simulate(&simulation, &accounts).await?)?,
             Step::Call(call) => match &answer {
                 Some(answer) => planner.called(answer.clone())?,
-                None => planner.called(call_remote(chain, &call).await?)?,
+                None => planner.called(call_remote(service, &call).await?)?,
             },
             Step::Shield(call) => match &answer {
                 Some(answer) => planner.called(answer.clone())?,
@@ -392,18 +400,12 @@ async fn plan(
     }
 }
 
-/// Calls a remote recipe's endpoint. The planner checks the answer as it checks any recipe.
-async fn call_remote(chain: &CachedRpc, call: &RemoteCall) -> Result<RemoteAnswer, ServiceError> {
-    let failed = |error: reqwest::Error| {
-        ServiceError::new(StatusCode::BAD_GATEWAY, "remote", format!("the remote endpoint failed: {error}"))
-    };
-    let http = reqwest::Client::builder().timeout(remote::CALL_TIMEOUT).build().map_err(failed)?;
-    let response = http.post(&call.url).json(&remote::request_body(call)).send().await.map_err(failed)?;
-    let status = response.status().as_u16();
-    let answer: Value = response.json().await.map_err(failed)?;
-
-    let answer = remote::answered(status, &answer)?;
-    let tables = lookup_tables(chain, &answer.lookup_tables()).await?;
+/// Calls a remote recipe's endpoint through the service's one transport. The planner checks the
+/// answer as it checks any recipe.
+async fn call_remote(service: &Service, call: &RemoteCall) -> Result<RemoteAnswer, ServiceError> {
+    let reply = service.remote.post_json(&call.url, &remote::request_body(call)).await?;
+    let answer = remote::answered(reply.status, &reply.answer)?;
+    let tables = lookup_tables(&service.chain, &answer.lookup_tables()).await?;
 
     Ok(answer.read(&tables)?)
 }
@@ -414,12 +416,13 @@ async fn verified(
     chain: &CachedRpc,
     transaction: &sdp_intents_planner::Transaction,
     known: &[Vec<u8>],
+    book: Option<&Address>,
 ) -> Result<VerifiedTransaction, ServiceError> {
     let mut accounts = AccountMap::default();
     let known: Vec<&[u8]> = known.iter().map(Vec::as_slice).collect();
 
     for _ in 0..MAX_VERIFY_ROUNDS {
-        match verify_transaction(transaction, &accounts, &known)? {
+        match verify_transaction_labeled(transaction, &accounts, &known, book)? {
             VerifyStep::Fetch(addresses) => {
                 let fetched = chain.accounts(&addresses, Freshness::Live).await?;
                 accounts.insert_fetched(&addresses, fetched);
@@ -462,12 +465,11 @@ fn references(request: &Value) -> Result<Vec<IntentReference>, ServiceError> {
                 IdRange::parse(text)
                     .map_err(|reason| ServiceError::invalid_request(format!("intent {position}: {reason}")))
             };
-            let allow_unapproved = intent.pointer("/options/allowUnapproved").and_then(Value::as_bool).unwrap_or(false);
-
+            // An intent's implementation is always approved, because `verify_intent` checks it.
             Ok(IntentReference {
                 interface: range("interface")?,
                 implementation: range("implementation")?,
-                allow_unapproved,
+                allow_unapproved: false,
             })
         })
         .collect::<Result<Vec<_>, ServiceError>>()?;

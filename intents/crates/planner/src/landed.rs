@@ -15,7 +15,7 @@ use serde_json::{json, Map, Value};
 use sdp_intents_engine::{find_program_address, Absence, Emitted, Landed, Landing, Payers, Recipe, TokenBalance};
 use sdp_intents_spec::{Address, Interface, ValueSource};
 
-use crate::json::{base58, hex};
+use crate::json::{base58, from_base58, hex};
 use crate::PlanError;
 
 /// Anchor's tag for an event that `emit_cpi` sends as instruction data, before the event.
@@ -160,9 +160,22 @@ pub fn landed_mints(intent: &LandedIntent<'_>) -> Result<Vec<LandedMint>, PlanEr
         .filter_map(|(output, index)| Some((output.amount_mint().ok()?, index)))
         .filter(|(mint, _)| mint.source != ValueSource::None)
         .map(|(mint, index)| {
+            // A landed output's mint is an input or an output of the interface. No other source names
+            // an address that the signer's documents bind.
             let address = match mint.source {
                 ValueSource::Input => input_address(&recipe, mint.index),
-                _ => output_address(interface, &outputs, mint.index),
+                ValueSource::Output => output_address(interface, &outputs, mint.index),
+                ValueSource::None
+                | ValueSource::Payer
+                | ValueSource::Account
+                | ValueSource::Address
+                | ValueSource::Literal
+                | ValueSource::Bumps
+                | ValueSource::StepOutput
+                | ValueSource::StepFact
+                | ValueSource::IntentInterface
+                | ValueSource::IntentImplementation
+                | ValueSource::StatedBuild => None,
             };
 
             Ok(LandedMint { output: index, mint: address.ok_or(PlanError::ReadOutput(index))? })
@@ -263,7 +276,7 @@ fn output_address(interface: &Interface<'_>, outputs: &Map<String, Value>, index
     let name = core::str::from_utf8(interface.text(output.name).ok()?).ok()?;
     let text = outputs.get(name)?.as_str()?;
 
-    bs58::decode(text).into_vec().ok()?.try_into().ok().map(Address)
+    from_base58(text)
 }
 
 /// The events that the logs show, for each top-level instruction.
@@ -334,7 +347,7 @@ fn completion(line: &str) -> Option<&str> {
 }
 
 fn address(text: Option<&str>) -> Option<Address> {
-    bs58::decode(text?).into_vec().ok()?.try_into().ok().map(Address)
+    from_base58(text?)
 }
 
 /// Each `emit_cpi` event: an inner instruction of a program to itself, with the event tag, whose

@@ -1,4 +1,4 @@
-//! `solana.org/registry-deprecate` and `solana.org/registry-undeprecate`: the update authority marks
+//! `solana.org/sdp.registry.deprecate` and `solana.org/sdp.registry.undeprecate`: the update authority marks
 //! a document deprecated, with an optional replacement and end of life, or clears the mark. A
 //! deprecated document still plans, and readers warn its callers. The replacement is a document of
 //! the same kind, and for an implementation, of the same interface.
@@ -13,7 +13,7 @@ use super::build_approve_v1::BuildRegistryChangeV1;
 use crate::builder::accounts::{index_address, organization_address, push_instruction, IndexAccount, Located};
 use crate::builder::document_id::DocumentId;
 use crate::builder::refusal::{finish, Refusal, Stop};
-use crate::builder::text::{kind_text, output_text};
+use crate::builder::text::kind_text;
 
 /// `deprecated` is a literal of each implementation. Clearing the mark ignores the replacement
 /// and the end of life.
@@ -55,11 +55,11 @@ fn set_deprecation(
         None => None,
     };
 
-    output_text(build, kind_text(located.kind))?;
+    build.output_bytes(kind_text(located.kind).as_bytes())?;
 
     if args.deprecated {
         let end_of_life = args.end_of_life.filter(|seconds| *seconds != 0).map(utc_time);
-        output_text(build, end_of_life.as_deref().unwrap_or("none"))?;
+        build.output_bytes(end_of_life.as_deref().unwrap_or("none").as_bytes())?;
     }
 
     let accounts = crate::accounts::SetDeprecation {

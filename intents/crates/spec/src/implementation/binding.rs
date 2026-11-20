@@ -91,17 +91,19 @@ fn binds(binding: &StepBinding<'_>, input: &StepInputV1, held: &[u8]) -> Result<
             binding.flow.text(literal.bytes)? == held
         }
         ValueSource::None => held == [0],
-        _ => false,
+        ValueSource::Output
+        | ValueSource::Account
+        | ValueSource::Address
+        | ValueSource::Bumps
+        | ValueSource::StepOutput
+        | ValueSource::StepFact
+        | ValueSource::IntentInterface
+        | ValueSource::IntentImplementation
+        | ValueSource::StatedBuild => false,
     })
 }
 
-/// `named` holds the lowest version that a caret range accepts: the same major version, at a
-/// version no lower.
+/// `named` holds the lowest version of a caret range.
 fn accepts(named: &DocumentIdV1, held: &DocumentIdV1) -> bool {
-    let version = |id: &DocumentIdV1| (id.version.major.get(), id.version.minor.get(), id.version.patch.get());
-
-    named.publisher == held.publisher
-        && named.name_hash == held.name_hash
-        && named.version.major.get() == held.version.major.get()
-        && version(held) >= version(named)
+    named.publisher == held.publisher && named.name_hash == held.name_hash && named.version.caret_accepts(held.version)
 }

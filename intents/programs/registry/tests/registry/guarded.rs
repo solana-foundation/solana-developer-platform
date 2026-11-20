@@ -70,19 +70,19 @@ fn lamports(svm: &LiteSVM, address: &Address) -> Option<u64> {
 }
 
 /// The sender's and the recipient's lamports are the guarded values: a snapshot and an assertion
-/// for each, and the close. The sender's transfer funds the new recipient, so the message states
+/// for each, the frame of the signing sender, and the close. The sender's transfer funds the new recipient, so the message states
 /// no rent.
 #[test]
 fn verifies_a_sol_transfer_with_the_default_checks() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER).unwrap();
-    let plan = plan(&setup, "system-transfer", &Address::default(), 2 * SOL, &setup.fee_payer.pubkey()).unwrap();
+    let plan = plan(&setup, "system.token.transfer", &Address::default(), 2 * SOL, &setup.fee_payer.pubkey()).unwrap();
 
-    assert_eq!(lighthouse_count(&plan), 5);
+    assert_eq!(lighthouse_count(&plan), 6);
     assert!(plan.message.ends_with(" | checked onchain: instructions and guarantees"), "{}", plan.message);
 
     let sent = send_plan(&mut setup.svm, &plan, &[&setup.fee_payer, &setup.from]).unwrap();
     let units = units_consumed(&sent.logs, &registry::ID).unwrap();
-    println!("verify_intent with assertions, system-transfer: {units} CU, the plan {} CU", plan.units_consumed);
+    println!("verify_intent with assertions, system.token.transfer: {units} CU, the plan {} CU", plan.units_consumed);
 
     assert_eq!(lamports(&setup.svm, &setup.to.pubkey()), Some(2 * SOL));
 }
@@ -97,12 +97,12 @@ fn verifies_a_token_transfer_that_its_sender_pays_for() {
     set_mint(&mut setup.svm, &mint, 6).unwrap();
     set_token_account(&mut setup.svm, &source, &mint, &setup.from.pubkey(), 500_000_000).unwrap();
 
-    let plan = plan(&setup, "spl-token-transfer", &mint, 100_000_000, &setup.from.pubkey()).unwrap();
+    let plan = plan(&setup, "splToken.transfer", &mint, 100_000_000, &setup.from.pubkey()).unwrap();
 
     let rent = setup.svm.minimum_balance_for_rent_exemption(165);
     // Rule 3 adds the sender's token account: its owner, delegate, and close authority. The inflow
-    // adds an assertion on the recipient's new token account.
-    assert_eq!(lighthouse_count(&plan), 9);
+    // adds an assertion on the recipient's new token account, and the signing sender a frame.
+    assert_eq!(lighthouse_count(&plan), 10);
     let rent_sol = format!("0.{rent:09}");
     let rent_sol = rent_sol.trim_end_matches('0');
     assert!(plan.message.ends_with(&format!(" | rent up to {rent_sol} SOL")), "{}", plan.message);
@@ -110,10 +110,30 @@ fn verifies_a_token_transfer_that_its_sender_pays_for() {
 
     let sent = send_plan(&mut setup.svm, &plan, &[&setup.from]).unwrap();
     let units = units_consumed(&sent.logs, &registry::ID).unwrap();
-    println!("verify_intent with assertions, spl-token-transfer: {units} CU, the plan {} CU", plan.units_consumed);
+    println!("verify_intent with assertions, splToken.transfer: {units} CU, the plan {} CU", plan.units_consumed);
 
     let destination = associated_token_account(&setup.to.pubkey(), &mint);
     assert_eq!(token_amount(&setup.svm, &destination), Some(100_000_000));
+}
+
+/// An instruction outside the span writes the recipient, which the span names readonly for its
+/// token account. The span can then write the recipient too, so `verify_intent` guards it, and the
+/// plan, which guards less, fails (F1).
+#[test]
+fn guards_an_account_that_an_instruction_outside_the_span_makes_writable() {
+    let mut setup = setup(definitions::SPL_TOKEN_TRANSFER).unwrap();
+    let mint = Keypair::new().pubkey();
+    let source = associated_token_account(&setup.from.pubkey(), &mint);
+    set_mint(&mut setup.svm, &mint, 6).unwrap();
+    set_token_account(&mut setup.svm, &source, &mint, &setup.from.pubkey(), 500_000_000).unwrap();
+    setup.svm.airdrop(&setup.to.pubkey(), SOL).unwrap();
+    let plan = plan(&setup, "splToken.transfer", &mint, 100_000_000, &setup.from.pubkey()).unwrap();
+
+    let to_recipient = crate::intents::system_transfer(&setup.from.pubkey(), &setup.to.pubkey(), 1);
+    let written = crate::intents::around(&plan, to_recipient.clone(), to_recipient);
+    let failed = send_plan(&mut setup.svm, &written, &[&setup.from]).unwrap_err();
+
+    assert!(failed.is(RegistryError::WrongGuardedAccounts), "{failed}");
 }
 
 /// The plan states the canonical bump of each ATA. Any other bump derives no address onchain, so
@@ -125,7 +145,7 @@ fn refuses_a_bump_that_is_not_canonical() {
     let source = associated_token_account(&setup.from.pubkey(), &mint);
     set_mint(&mut setup.svm, &mint, 6).unwrap();
     set_token_account(&mut setup.svm, &source, &mint, &setup.from.pubkey(), 500_000_000).unwrap();
-    let plan = plan(&setup, "spl-token-transfer", &mint, 100_000_000, &setup.from.pubkey()).unwrap();
+    let plan = plan(&setup, "splToken.transfer", &mint, 100_000_000, &setup.from.pubkey()).unwrap();
     let verify_position = plan.intents[0].verify.unwrap();
     // The layout is 20 bytes, and the empty flow context and the empty witnesses 4 each. Before them are the
     // empty builder bumps, 4 bytes, then the two bumps.
@@ -185,11 +205,12 @@ fn a_builder_refuses_a_bump_that_it_does_not_use() {
 fn verifies_a_plan_of_two_guarded_intents() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER).unwrap();
     let fee_payer = setup.fee_payer.pubkey();
-    let first = setup.published.compile(&intent(&setup, "system-transfer", &Address::default(), SOL), &fee_payer);
-    let second = setup.published.compile(&intent(&setup, "system-transfer", &Address::default(), 2 * SOL), &fee_payer);
+    let first = setup.published.compile(&intent(&setup, "system.token.transfer", &Address::default(), SOL), &fee_payer);
+    let second =
+        setup.published.compile(&intent(&setup, "system.token.transfer", &Address::default(), 2 * SOL), &fee_payer);
 
     let plan = prepare_intents(&setup.svm, &[&first.unwrap(), &second.unwrap()]).unwrap();
-    assert_eq!(lighthouse_count(&plan), 10);
+    assert_eq!(lighthouse_count(&plan), 12);
 
     send_plan(&mut setup.svm, &plan, &[&setup.fee_payer, &setup.from]).unwrap();
 
@@ -201,7 +222,7 @@ fn verifies_a_plan_of_two_guarded_intents() {
 #[test]
 fn refuses_assertions_that_differ_from_the_postconditions() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER).unwrap();
-    let plan = plan(&setup, "system-transfer", &Address::default(), 2 * SOL, &setup.fee_payer.pubkey()).unwrap();
+    let plan = plan(&setup, "system.token.transfer", &Address::default(), 2 * SOL, &setup.fee_payer.pubkey()).unwrap();
     let signers = [&setup.fee_payer, &setup.from];
     let span = plan.intents[0].span.clone();
 
@@ -222,12 +243,12 @@ fn refuses_assertions_that_differ_from_the_postconditions() {
     let failed = send_plan(&mut setup.svm, &unchecked, &signers).unwrap_err();
     assert!(failed.is(RegistryError::SpanPastEnd), "{failed}");
 
-    // The built instructions move one place, so `verify_intent` finds a snapshot where it compares
-    // the first built instruction.
+    // The built instructions move one place, so a Lighthouse snapshot sits in the built span, which
+    // could rewrite the memory that the assertions compare against.
     let mut unsnapshot = plan.clone();
     unsnapshot.transaction.instructions.remove(span.start - 1);
     let failed = send_plan(&mut setup.svm, &unsnapshot, &signers).unwrap_err();
-    assert!(failed.is(RegistryError::WrongInstruction), "{failed}");
+    assert!(failed.is(RegistryError::GuardMemoryInSpan), "{failed}");
 
     assert!(setup.svm.get_account(&setup.to.pubkey()).is_none());
 }
@@ -237,7 +258,8 @@ fn refuses_assertions_that_differ_from_the_postconditions() {
 #[test]
 fn refuses_guarded_accounts_that_the_span_does_not_change() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER).unwrap();
-    let mut plan = plan(&setup, "system-transfer", &Address::default(), 2 * SOL, &setup.fee_payer.pubkey()).unwrap();
+    let mut plan =
+        plan(&setup, "system.token.transfer", &Address::default(), 2 * SOL, &setup.fee_payer.pubkey()).unwrap();
     let verify = plan.intents[0].verify.unwrap();
 
     plan.transaction.instructions[verify].accounts.last_mut().unwrap().address = spec_address(&Keypair::new().pubkey());
@@ -251,7 +273,7 @@ fn refuses_guarded_accounts_that_the_span_does_not_change() {
 #[test]
 fn the_assertions_stop_a_larger_transfer_without_verify_intent() {
     let mut setup = setup(definitions::SYSTEM_TRANSFER).unwrap();
-    let text = intent(&setup, "system-transfer", &Address::default(), 2 * SOL).replace(
+    let text = intent(&setup, "system.token.transfer", &Address::default(), 2 * SOL).replace(
         r#""amount": "2000000000" }"#,
         r#""amount": "2000000000" },
   "options": { "verifyIntent": false }"#,

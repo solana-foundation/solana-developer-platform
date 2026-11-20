@@ -10,7 +10,7 @@ use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic, Report};
 use crate::encoding::address;
 use crate::envelope::{parse_json, read_kind, reported, root};
-use crate::implementation::read_cluster;
+use crate::implementation::{cluster_text, read_cluster};
 use crate::intent::{read_intent, CompiledIntent};
 use crate::reader::{Node, Sink};
 
@@ -24,6 +24,8 @@ pub struct CompiledPlan<'c> {
     /// How long after planning the transaction can land. `verify_intent` refuses it after that.
     pub valid_for_seconds: u64,
     pub output: PlanOutput,
+    /// The signer's book, whose labels the messages print (`DESIGN.md`, 4.5).
+    pub labels: Option<Address>,
 }
 
 /// About one blockhash lifetime.
@@ -64,10 +66,7 @@ pub(crate) fn compile_plan<'c>(text: &str, catalog: &'c Catalog) -> Result<Compi
     let mut sink = Sink::default();
     let compiled = compile(&value, catalog, &mut sink);
 
-    match compiled {
-        Some(compiled) if sink.is_empty() => Ok(compiled),
-        _ => Err(Report { diagnostics: sink.into_diagnostics(), syntax: None }),
-    }
+    sink.into_result(compiled)
 }
 
 fn compile<'c>(value: &Value, catalog: &'c Catalog, sink: &mut Sink) -> Option<CompiledPlan<'c>> {
@@ -77,6 +76,8 @@ fn compile<'c>(value: &Value, catalog: &'c Catalog, sink: &mut Sink) -> Option<C
     let payers = object.required("payers", sink).and_then(|node| read_payers(&node, sink));
     let options = object.field("options").map_or(Some(PlanOptions::default()), |node| read_options(&node, sink));
     let cluster = object.field("cluster").map(|node| (read_cluster(&node, sink), node.pointer.clone()));
+    let labels =
+        object.field("labels").map(|node| node.str(sink).and_then(|text| reported(address(text), &node, sink)));
     let entries = object.required("intents", sink).and_then(|node| node.array(sink));
     let pointer = format!("{}/intents", object.pointer());
     object.finish(sink);
@@ -108,6 +109,10 @@ fn compile<'c>(value: &Value, catalog: &'c Catalog, sink: &mut Sink) -> Option<C
         priority_fee_lamports: options?.priority_fee_lamports,
         valid_for_seconds: options?.valid_for_seconds,
         output: options?.output,
+        labels: match labels {
+            None => None,
+            Some(book) => Some(Address(book?)),
+        },
     })
 }
 
@@ -161,7 +166,6 @@ fn read_u64(node: &Node<'_>, sink: &mut Sink) -> Option<u64> {
 
 /// Each implementation of the plan must be for the plan's cluster.
 fn check_cluster(cluster: &Address, intents: &[Option<CompiledIntent<'_>>], pointer: &str, sink: &mut Sink) {
-    let name = |hash: &Address| sdp_intents_spec::cluster::name(hash).map_or_else(|| bs58_text(hash), str::to_owned);
     let other = intents.iter().flatten().find_map(|intent| {
         let implementation = sdp_intents_spec::Implementation::parse(&intent.implementation.bytes).ok()?;
 
@@ -172,13 +176,13 @@ fn check_cluster(cluster: &Address, intents: &[Option<CompiledIntent<'_>>], poin
         sink.push(Diagnostic::new(
             Code::InvalidValue,
             pointer,
-            format!("the plan is for {}, and `{id}` is for {}", name(cluster), name(&implementation_cluster)),
+            format!(
+                "the plan is for {}, and `{id}` is for {}",
+                cluster_text(cluster),
+                cluster_text(&implementation_cluster)
+            ),
         ));
     }
-}
-
-fn bs58_text(address: &Address) -> String {
-    bs58::encode(address.0).into_string()
 }
 
 #[cfg(test)]
@@ -199,7 +203,7 @@ mod tests {
         assert_eq!(plan.payers.fee, plan.payers.rent);
         assert_eq!(plan.priority_fee_lamports, 5_000);
         assert_eq!(plan.output, PlanOutput::Transaction);
-        assert_eq!(plan.intents[1].implementation.id.name, "system-transfer");
+        assert_eq!(plan.intents[1].implementation.id.name, "system.token.transfer");
     }
 
     /// A cluster is a name or a genesis hash, and every implementation must be for it.

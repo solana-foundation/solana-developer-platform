@@ -4,7 +4,9 @@
 //!
 //! One LiteSVM serves every request, so simulations run one at a time. A simulation commits
 //! nothing, and each one writes every account that it reads, so no state passes between requests.
-//! The feature set is LiteSVM's, with every feature on, and can differ from the cluster's.
+//! That also lets the simulator start a new LiteSVM between two simulations: it does so once the
+//! bytes that it wrote pass its capacity. The feature set is LiteSVM's, with every feature on, and
+//! can differ from the cluster's.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasher, RandomState};
@@ -21,6 +23,8 @@ use sdp_intents_planner::{Account, AccountMap, ReturnData, Simulation, Simulatio
 use sdp_intents_spec::Address;
 
 use crate::cache::Freshness;
+use crate::follows::ProgramAdmission;
+use crate::subscriptions::Command;
 use crate::{CachedRpc, ChainError};
 
 /// The sysvars that LiteSVM holds. A missing one stays as LiteSVM holds it, because an empty account
@@ -48,6 +52,10 @@ struct SimulatorState {
     svm: LiteSVM,
     /// A fingerprint of the bytes of each program and program data account that LiteSVM holds.
     loaded: HashMap<Address, u64>,
+    /// The data size of each account that LiteSVM holds.
+    written: HashMap<Address, usize>,
+    written_bytes: usize,
+    capacity: usize,
     hasher: RandomState,
 }
 
@@ -59,9 +67,16 @@ struct Loaded {
 }
 
 impl Simulator {
-    pub(crate) fn new() -> Self {
-        let svm = LiteSVM::new().with_sigverify(false).with_blockhash_check(false);
-        let state = SimulatorState { svm, loaded: HashMap::new(), hasher: RandomState::new() };
+    /// `capacity` is the bytes that LiteSVM holds before the simulator starts a new one.
+    pub(crate) fn new(capacity: usize) -> Self {
+        let state = SimulatorState {
+            svm: new_svm(),
+            loaded: HashMap::new(),
+            written: HashMap::new(),
+            written_bytes: 0,
+            capacity,
+            hasher: RandomState::new(),
+        };
 
         Self { state: Mutex::new(state) }
     }
@@ -99,8 +114,8 @@ impl CachedRpc {
     /// Every account that the transaction names, the lookup tables of a fixed message, the observed
     /// accounts, and the clock, then the program data of each upgradeable program among them. An
     /// account that `known` holds is taken from it, and the others from the cache. Each program and
-    /// program data account stays under a subscription, so a later simulation reads it from the
-    /// cache.
+    /// program data account joins the follower's program set, so a later simulation reads it from
+    /// the cache.
     async fn load(&self, simulation: &Simulation, known: &AccountMap) -> Result<Loaded, ChainError> {
         let tables = simulation.fixed.iter().flat_map(|fixed| fixed.lookup_tables.iter().copied());
         let clock = Address(sysvar::clock::ID.to_bytes());
@@ -126,19 +141,56 @@ impl CachedRpc {
         let found = Programs::of(&accounts);
         let fetched = self.accounts(&found.program_data, Freshness::Live).await?;
         accounts.extend(found.program_data.iter().copied().zip(fetched));
-        found.programs.iter().chain(&found.program_data).for_each(|address| self.subscribe(*address));
+        self.follow_programs(&found);
 
         Ok(Loaded { accounts, program_data: found.program_data })
     }
+
+    /// Adds the programs to the follower's program set, which drops the programs simulated least
+    /// recently past its capacity.
+    fn follow_programs(&self, found: &Programs) {
+        let admissions: Vec<(Address, ProgramAdmission)> = {
+            let mut state = self.inner.state();
+            let addresses = found.programs.iter().chain(&found.program_data);
+
+            addresses.map(|address| (*address, state.follows.follow_program(*address))).collect()
+        };
+
+        let added: Vec<Address> = admissions
+            .iter()
+            .filter(|(_, admission)| matches!(admission, ProgramAdmission::Added { .. }))
+            .map(|(address, _)| *address)
+            .collect();
+        let evicted: Vec<Address> = admissions
+            .iter()
+            .filter_map(|(_, admission)| match admission {
+                ProgramAdmission::Added { evicted } => *evicted,
+                ProgramAdmission::Known => None,
+            })
+            .collect();
+
+        if !evicted.is_empty() {
+            self.inner.command(Command::Unfollow(evicted));
+        }
+
+        if !added.is_empty() {
+            self.inner.command(Command::Follow(added));
+        }
+    }
 }
 
-/// The programs among some accounts, and the program data of each upgradeable one.
+/// The programs among some accounts, and the program data of each upgradeable one. Only an account
+/// that holds a program enters `programs`, so a caller cannot follow an account that it names.
 pub(crate) struct Programs {
-    pub(crate) programs: Vec<Address>,
-    pub(crate) program_data: Vec<Address>,
+    programs: Vec<Address>,
+    program_data: Vec<Address>,
 }
 
 impl Programs {
+    pub(crate) fn program_data(&self) -> &[Address] {
+        &self.program_data
+    }
+
     pub(crate) fn of(accounts: &HashMap<Address, Option<Account>>) -> Self {
         let programs: Vec<Address> = accounts
             .iter()
@@ -155,6 +207,10 @@ impl Programs {
     }
 }
 
+fn new_svm() -> LiteSVM {
+    LiteSVM::new().with_sigverify(false).with_blockhash_check(false)
+}
+
 impl SimulatorState {
     fn simulate(
         &mut self,
@@ -162,6 +218,8 @@ impl SimulatorState {
         loaded: &Loaded,
         observe: &[Address],
     ) -> Result<SimulationResult, ChainError> {
+        self.restart_when_full();
+
         for address in &loaded.program_data {
             if self.write(address, loaded.accounts.get(address).cloned().flatten())? {
                 self.forget_programs_of(address, loaded);
@@ -180,6 +238,18 @@ impl SimulatorState {
             Ok(info) => self.succeeded(&info, observe),
             Err(failed) => failed_result(&failed),
         })
+    }
+
+    /// A new LiteSVM, which loads each program again on its next simulation.
+    fn restart_when_full(&mut self) {
+        if self.written_bytes <= self.capacity {
+            return;
+        }
+
+        self.svm = new_svm();
+        self.loaded.clear();
+        self.written.clear();
+        self.written_bytes = 0;
     }
 
     /// An upgrade changes the program data and not the program account, so each program that reads
@@ -204,7 +274,7 @@ impl SimulatorState {
             return Ok(false);
         }
 
-        let account = account.unwrap_or(Account { owner: Address::default(), lamports: 0, data: Vec::new() });
+        let account = account.unwrap_or_default();
         let executable = is_program(&account);
         let loads_code = executable || owned_by(&account, &bpf_loader_upgradeable::ID);
         let fingerprint = self.hasher.hash_one((&account.data, account.lamports, account.owner.0));
@@ -213,6 +283,7 @@ impl SimulatorState {
             return Ok(false);
         }
 
+        let size = account.data.len();
         let svm_account = SvmAccount {
             lamports: account.lamports,
             data: account.data,
@@ -223,6 +294,9 @@ impl SimulatorState {
         self.svm
             .set_account(rpc::solana_address(*address), svm_account)
             .map_err(|error| ChainError::Decode(format!("LiteSVM refused {}: {error}", rpc::base58(*address))))?;
+
+        let replaced = self.written.insert(*address, size).unwrap_or_default();
+        self.written_bytes = self.written_bytes.saturating_add(size).saturating_sub(replaced);
 
         if loads_code {
             self.loaded.insert(*address, fingerprint);
@@ -320,6 +394,26 @@ mod tests {
             1_700_000_000i64.to_le_bytes(),
         ]
         .concat()
+    }
+
+    /// LiteSVM keeps every account that a simulation wrote, so the simulator starts a new one once
+    /// the bytes that it wrote pass its capacity.
+    #[test]
+    fn the_simulator_starts_a_new_litesvm_past_its_capacity() {
+        let simulator = Simulator::new(1_000);
+        let mut state = simulator.state();
+        let accounts = [1, 2, 3].map(|byte| Address([byte; 32]));
+        let account = Account { owner: Address::default(), lamports: SOL, data: vec![0; 600] };
+
+        for address in &accounts {
+            state.write(address, Some(account.clone())).unwrap();
+        }
+
+        assert_eq!(state.written_bytes, 1_800);
+        state.restart_when_full();
+
+        assert_eq!(state.written_bytes, 0);
+        assert!(accounts.iter().all(|address| state.svm.get_account(&rpc::solana_address(*address)).is_none()));
     }
 
     /// The simulator fetches the System program, the payer, the recipient, and the clock, sorted by

@@ -52,24 +52,31 @@ impl<'d> Reader<'d> {
         Ok(taken)
     }
 
+    pub fn array<const N: usize>(&mut self) -> Result<&'d [u8; N], Refusal> {
+        self.take(N)?.first_chunk::<N>().ok_or(Refusal::BadAccount)
+    }
+
     pub fn byte(&mut self) -> Result<u8, Refusal> {
-        let [byte] = *self.take(1)?.first_chunk::<1>().ok_or(Refusal::BadAccount)?;
+        let [byte] = *self.array()?;
 
         Ok(byte)
     }
 
     pub fn address(&mut self) -> Result<&'d [u8; 32], Refusal> {
-        self.take(32)?.first_chunk::<32>().ok_or(Refusal::BadAccount)
+        self.array()
+    }
+
+    pub fn u32(&mut self) -> Result<u32, Refusal> {
+        Ok(u32::from_le_bytes(*self.array()?))
     }
 
     pub fn u64(&mut self) -> Result<u64, Refusal> {
-        Ok(u64::from_le_bytes(*self.take(8)?.first_chunk::<8>().ok_or(Refusal::BadAccount)?))
+        Ok(u64::from_le_bytes(*self.array()?))
     }
 
     /// A borsh length, then `item_len` bytes for each item.
     pub fn list(&mut self, item_len: usize) -> Result<&'d [u8], Refusal> {
-        let count = usize::try_from(u32::from_le_bytes(*self.take(4)?.first_chunk::<4>().ok_or(Refusal::BadAccount)?))
-            .map_err(|_| Refusal::BadAccount)?;
+        let count = usize::try_from(self.u32()?).map_err(|_| Refusal::BadAccount)?;
 
         self.take(count.checked_mul(item_len).ok_or(Refusal::BadAccount)?)
     }
@@ -83,7 +90,19 @@ pub struct Multisig {
     pub transaction_index: u64,
     pub stale_transaction_index: u64,
     pub member_permissions: u8,
+    pub members: usize,
 }
+
+/// The data length of a multisig with `members` members: the fixed fields, the largest rent
+/// collector, then the members. Squads grows a multisig to fit its members before it adds one.
+pub fn multisig_len(members: usize) -> usize {
+    MULTISIG_FIXED_LEN.saturating_add(members.saturating_mul(MEMBER_LEN))
+}
+
+/// The discriminator, the create key, the config authority, the threshold, the time lock, the
+/// two indexes, the rent collector, the bump, and the members' length.
+const MULTISIG_FIXED_LEN: usize = 8 + 32 + 32 + 2 + 4 + 8 + 8 + 33 + 1 + 4;
+const MEMBER_LEN: usize = 33;
 
 impl Multisig {
     /// The create key, the config authority, the threshold, the time lock, the transaction index,
@@ -91,7 +110,7 @@ impl Multisig {
     pub fn read(data: &[u8], member: &Address) -> Result<Self, Refusal> {
         let mut reader = Reader::account(data, MULTISIG_DISCRIMINATOR)?;
         reader.take(32 + 32 + 2)?;
-        let time_lock = u32::from_le_bytes(*reader.take(4)?.first_chunk::<4>().ok_or(Refusal::BadAccount)?);
+        let time_lock = reader.u32()?;
         let transaction_index = reader.u64()?;
         let stale_transaction_index = reader.u64()?;
 
@@ -100,8 +119,8 @@ impl Multisig {
         }
 
         reader.byte()?;
-        let members = reader.list(33)?;
-        let member_permissions = members.as_chunks::<33>().0.iter().find_map(|entry| {
+        let members = reader.list(MEMBER_LEN)?.as_chunks::<MEMBER_LEN>().0;
+        let member_permissions = members.iter().find_map(|entry| {
             let (key, mask) = entry.split_at(32);
 
             (key == member.as_ref()).then(|| mask.first().copied()).flatten()
@@ -109,7 +128,7 @@ impl Multisig {
 
         let member_permissions = member_permissions.unwrap_or(NO_PERMISSIONS);
 
-        Ok(Self { time_lock, transaction_index, stale_transaction_index, member_permissions })
+        Ok(Self { time_lock, transaction_index, stale_transaction_index, member_permissions, members: members.len() })
     }
 }
 
@@ -130,7 +149,7 @@ impl<'d> Proposal<'d> {
         let status = reader.byte()?;
         let status_since = match status {
             EXECUTING => None,
-            _ => Some(i64::from_le_bytes(*reader.take(8)?.first_chunk::<8>().ok_or(Refusal::BadAccount)?)),
+            _ => Some(i64::from_le_bytes(*reader.array()?)),
         };
 
         Ok(Self { multisig, transaction_index, status, status_since })
@@ -159,5 +178,27 @@ impl<'d> VaultTransaction<'d> {
         reader.list(1)?;
 
         Ok(Self { multisig, index, message: reader })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use sdp_intents_builder::payer::{takes_payer, PayerProgram, SquadsV4};
+
+    use super::*;
+
+    /// The builder library states Squads' funder slots by these discriminators.
+    #[test]
+    fn the_funder_slots_are_those_of_the_squads_instructions() {
+        assert_eq!(SquadsV4::ID, SQUADS);
+        assert!(takes_payer::<SquadsV4>(&VAULT_TRANSACTION_CREATE, 3));
+        assert!(takes_payer::<SquadsV4>(&PROPOSAL_CREATE, 3));
+        assert!(takes_payer::<SquadsV4>(&CONFIG_TRANSACTION_EXECUTE, 4));
+        assert!(!takes_payer::<SquadsV4>(&PROPOSAL_CREATE, 2));
+    }
+
+    #[test]
+    fn a_multisig_holds_its_fixed_fields_then_its_members() {
+        assert_eq!(multisig_len(2), 198);
     }
 }

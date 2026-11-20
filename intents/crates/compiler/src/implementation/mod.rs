@@ -10,17 +10,21 @@ mod recipe;
 mod segments;
 mod write;
 
+pub use write::guarantee_text;
+
 use sdp_intents_spec::wire::{
     AccountV1, AppliesV1, ConditionV1, DocumentIdV1, EventFilterV1, InstructionV1, LandedV1, NameV1, OutcomeOutputV1,
     OutcomeV1, OutputBindingV1, PostConditionV1, ReadOutputV1, SegmentV1, SemverV1, StepInputV1, StepV1,
 };
-use sdp_intents_spec::{Address, CheckKind, RecipeKind};
+use sdp_intents_spec::{
+    Address, AppliesKind, CheckKind, Interface, Placeholder, RecipeKind, Template, TemplateScope, ValueRef, ValueSource,
+};
 use serde_json::Value;
 
 use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic, Report};
-use crate::encoding::address;
-use crate::envelope::{parse_json, read_envelope, reported, root, spec_of_minor, Envelope};
+use crate::encoding::{address, base58};
+use crate::envelope::{check_stated_spec, parse_json, read_envelope, reported, root, spec_of_minor};
 use crate::event_layout::EventLayout;
 use crate::id::Id;
 use crate::limits;
@@ -30,6 +34,8 @@ use crate::resolve::read_implements;
 use crate::scope::{Allowed, Names, Schema};
 use crate::template::compile_template;
 use crate::writer::{AddressTable, Pool};
+
+pub(crate) use flow::SUBMITTERS;
 
 /// An implementation in binary form, with the parts of it that an intent names.
 #[derive(Clone, Debug)]
@@ -47,10 +53,7 @@ pub(crate) fn compile_implementation(text: &str, catalog: &Catalog) -> Result<Co
     let mut sink = Sink::default();
     let compiled = compile(&value, catalog, &mut sink);
 
-    match compiled {
-        Some(compiled) if sink.is_empty() => Ok(compiled),
-        _ => Err(Report { diagnostics: sink.into_diagnostics(), syntax: None }),
-    }
+    sink.into_result(compiled)
 }
 
 /// The tables of one implementation, as the compile adds to them. The steps are methods in the files of
@@ -83,6 +86,25 @@ struct Build<'c, 's> {
     event_filters: Vec<EventFilterV1>,
     outcomes: Vec<OutcomeV1>,
     outcome_outputs: Vec<OutcomeOutputV1>,
+}
+
+/// The input that a postcondition names as a sender or a receiver.
+fn post_condition_subject(condition: &PostConditionV1) -> Option<u8> {
+    let sender_or_receiver = matches!(
+        CheckKind::try_from(condition.check),
+        Ok(CheckKind::Inflow | CheckKind::Outflow | CheckKind::NoOtherOutflows | CheckKind::NoOutflow)
+    );
+    let [subject, ..] = condition.args;
+
+    match ValueRef::try_from(subject) {
+        Ok(value) if sender_or_receiver && value.source == ValueSource::Input => Some(value.index),
+        _ => None,
+    }
+}
+
+/// A named cluster, such as `mainnet`, or the base58 genesis hash. [`read_cluster`] reads it.
+pub(crate) fn cluster_text(genesis_hash: &Address) -> String {
+    sdp_intents_spec::cluster::name(genesis_hash).map_or_else(|| base58(genesis_hash), str::to_owned)
 }
 
 /// A cluster's name, such as `mainnet`, or its genesis hash.
@@ -139,8 +161,17 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
 
     let pointer = object.pointer().to_owned();
     let spec_1_2 = !build.names.is_empty() || build.accounts.iter().any(AccountV1::stated_payer);
-    check_spec(envelope.as_ref(), recipe.as_ref(), Later { spec_1_2, spec_1_3: build.lands() }, &pointer, build.sink);
+
+    if let Some(recipe) = recipe.as_ref() {
+        let wanted = Later { spec_1_2, spec_1_3: build.lands() }.spec(recipe.kind);
+        check_stated_spec(envelope.as_ref(), wanted, "implementation", &pointer, build.sink);
+    }
+
     build.check_read(recipe.as_ref(), &pointer);
+
+    if let (Some(recipe), Some(message)) = (recipe.as_ref(), message.as_ref()) {
+        build.check_printed_inputs(recipe.kind, message, &implements.interface.bytes, &pointer);
+    }
 
     let unbuilt = !build.schema.read
         && recipe.as_ref().is_some_and(|recipe| {
@@ -185,38 +216,24 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
 
 /// Which later minor versions an implementation's fields need.
 #[derive(Clone, Copy)]
-struct Later {
-    spec_1_2: bool,
-    spec_1_3: bool,
+pub(crate) struct Later {
+    pub(crate) spec_1_2: bool,
+    pub(crate) spec_1_3: bool,
 }
 
-/// An implementation with events, landed outputs, or outcomes states spec 1.3, which adds them. One
-/// with names or a stated payer states spec 1.2. A flow, a shielded recipe, and a static read state
-/// spec 1.1, which adds their extension, and every other implementation states 1.0.
-fn check_spec(
-    envelope: Option<&Envelope>,
-    recipe: Option<&recipe::Recipe>,
-    later: Later,
-    pointer: &str,
-    sink: &mut Sink,
-) {
-    let (Some(spec), Some(recipe)) = (envelope.and_then(|envelope| envelope.spec.as_deref()), recipe) else {
-        return;
-    };
-    let extended = matches!(recipe.kind, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
-    let wanted = spec_of_minor(match (later.spec_1_3, later.spec_1_2, extended) {
-        (true, _, _) => 3,
-        (false, true, _) => 2,
-        (false, false, true) => 1,
-        (false, false, false) => 0,
-    });
+impl Later {
+    /// An implementation with events, landed outputs, or outcomes states spec 1.3, which adds them.
+    /// One with names or a stated payer states spec 1.2. A flow, a shielded recipe, and a static read
+    /// state spec 1.1, which adds their extension, and every other implementation states 1.0.
+    pub(crate) fn spec(self, recipe: RecipeKind) -> &'static str {
+        let extended = matches!(recipe, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
 
-    if spec != wanted {
-        sink.push(Diagnostic::new(
-            Code::InvalidValue,
-            &format!("{pointer}/spec"),
-            format!("this implementation states `{wanted}`"),
-        ));
+        spec_of_minor(match (self.spec_1_3, self.spec_1_2, extended) {
+            (true, _, _) => 3,
+            (false, true, _) => 2,
+            (false, false, true) => 1,
+            (false, false, false) => 0,
+        })
     }
 }
 
@@ -301,6 +318,78 @@ impl<'c, 's> Build<'c, 's> {
         }
     }
 
+    /// An input that a recipe account takes, where the account is writable or goes to a builder,
+    /// can be where value goes. So the signer must read it: the message prints it, an `applies`
+    /// check pins it, or a postcondition of the interface or the implementation names it as a
+    /// sender or a receiver.
+    fn check_printed_inputs(&mut self, recipe: RecipeKind, message: &[u8], interface: &[u8], pointer: &str) {
+        let reaches_value = |account: &AccountV1| account.writable() || recipe == RecipeKind::Program;
+        let account_inputs: Vec<u8> = self
+            .accounts
+            .iter()
+            .filter(|account| reaches_value(account))
+            .filter_map(|account| match account.address() {
+                Ok(sdp_intents_spec::AddressSource::Value(value)) if value.source == ValueSource::Input => {
+                    Some(value.index)
+                }
+                _ => None,
+            })
+            .collect();
+        let interface_conditions = Interface::parse(interface).and_then(|interface| interface.post_conditions());
+        let conditions = self.post_conditions.iter().chain(interface_conditions.unwrap_or_default());
+        let subjects: Vec<u8> = conditions.filter_map(post_condition_subject).collect();
+        let printed: Vec<u8> = Template::parse(message, TemplateScope::VALUES)
+            .map(|template| {
+                let placeholders = template.placeholders().filter_map(|placeholder| match placeholder {
+                    Ok(Placeholder::Input(index)) => Some(index),
+                    _ => None,
+                });
+
+                placeholders.collect()
+            })
+            .unwrap_or_default();
+        let pinned = |index: u8| {
+            self.applies.iter().any(|applies| {
+                applies.kind == u8::from(AppliesKind::InputEquals)
+                    && ValueRef::try_from(applies.value).is_ok_and(|value| value.index == index)
+            })
+        };
+
+        let unprinted = account_inputs
+            .into_iter()
+            .filter(|index| !printed.contains(index) && !subjects.contains(index) && !pinned(*index));
+        let names: Vec<String> = unprinted
+            .filter_map(|index| self.schema.inputs.get(usize::from(index)).map(|field| field.name.clone()))
+            .collect();
+
+        for name in names {
+            self.sink.push(
+                Diagnostic::new(
+                    Code::UnprintedWritableInput,
+                    &format!("{pointer}/message"),
+                    format!("the recipe takes `{{inputs.{name}}}` as an account that value can reach, and the signer never reads it"),
+                )
+                .help(format!("print `{{inputs.{name}}}` in the message, pin it with `applies`, or name it in a postcondition")),
+            );
+        }
+    }
+
+    /// `value` as a `u8`, or a finding. Every index that the build narrows goes through it.
+    fn fit(&mut self, value: usize, what: &str) -> Option<u8> {
+        limits::fit_u8(value, "", what, self.sink)
+    }
+
+    /// The entries `first..end` of a table, or a finding.
+    fn range(&mut self, first: usize, end: usize, what: &str) -> Option<sdp_intents_spec::wire::RangeV1> {
+        match sdp_intents_spec::wire::RangeV1::try_new(first, end) {
+            Ok(range) => Some(range),
+            Err(_) => {
+                limits::check(self.sink, "", what, end, usize::from(u8::MAX));
+                None
+            }
+        }
+    }
+
     fn check_limits(&mut self, pointer: &str) {
         let counts = [
             ("applies checks", self.applies.len(), limits::APPLIES),
@@ -309,12 +398,16 @@ impl<'c, 's> Build<'c, 's> {
             ("accounts", self.accounts.len(), limits::ACCOUNTS),
             ("seeds", self.seeds.len(), limits::SEEDS),
             ("instructions", self.instructions.len(), limits::INSTRUCTIONS),
+            ("instruction accounts", self.instruction_accounts.len(), limits::INSTRUCTION_ACCOUNTS),
             ("segments", self.segments.len(), limits::SEGMENTS),
             ("steps", self.steps.len(), limits::STEPS),
+            ("step inputs", self.step_inputs.len(), limits::STEP_INPUTS),
             ("conditions", self.conditions.len(), limits::CONDITIONS),
             ("events", self.events.len(), limits::EVENTS),
             ("event filters", self.event_filters.len(), limits::EVENT_FILTERS),
             ("outcomes", self.outcomes.len(), limits::OUTCOMES),
+            ("outcome outputs", self.outcome_outputs.len(), limits::OUTCOME_OUTPUTS),
+            ("names", self.names.len(), limits::NAMES),
         ];
 
         counts.into_iter().for_each(|(what, count, limit)| limits::check(self.sink, pointer, what, count, limit));
@@ -351,6 +444,50 @@ mod tests {
         assert!(account.is_err());
     }
 
+    /// Each instruction in the JSON is one instruction of the document, or the compile fails.
+    /// Before the writer failed on a count that did not fit, an instruction past 255 instruction
+    /// accounts was dropped, and so was every instruction after it.
+    #[test]
+    fn an_instruction_that_does_not_fit_fails_the_compile() {
+        let instruction = r#"{
+            "program": "11111111111111111111111111111111",
+            "accounts": ["from", "to"],
+            "data": [{ "value": "02000000", "encoding": "hex" }, { "value": "{inputs.amount}", "encoding": "u64le" }]
+          }"#;
+        let wide = instruction.replace(r#"["from", "to"]"#, &format!("[{}]", vec![r#""from""#; 256].join(", ")));
+        let instructions = [instruction, &wide, instruction, instruction].join(", ");
+        let text = SYSTEM_TRANSFER.replacen(
+            &SYSTEM_TRANSFER
+                [SYSTEM_TRANSFER.find(r#""instructions": ["#).unwrap()..SYSTEM_TRANSFER.find("]\n  },").unwrap()],
+            &format!(r#""instructions": [{instructions}"#),
+            1,
+        );
+        let report = compile_implementation(&text, &catalog()).unwrap_err();
+
+        assert!(report.codes().iter().all(|code| *code == Code::LimitExceeded), "{:?}", report.codes());
+        assert!(!report.codes().is_empty());
+    }
+
+    /// A writable account that an input names can receive value, so the signer reads the input in
+    /// the message, an `applies` pin, or a postcondition. Before, a recipe could send value to an
+    /// address that no text showed.
+    #[test]
+    fn a_writable_input_that_no_text_shows_is_refused() {
+        let silent = edit(SYSTEM_TRANSFER, "SOL from {inputs.from} to {inputs.to}", "SOL from {inputs.from}");
+        let no_guarantee = |text: &str| {
+            let start = text.find(r#""postConditions""#).unwrap();
+
+            format!("{}}}", text[..start].trim_end().trim_end_matches(','))
+        };
+
+        assert!(compile_implementation(&silent, &catalog()).is_ok());
+        assert!(compile_implementation(&no_guarantee(SYSTEM_TRANSFER), &catalog()).is_ok());
+        assert_eq!(
+            compile_implementation(&no_guarantee(&silent), &catalog()).unwrap_err().codes(),
+            [Code::UnprintedWritableInput]
+        );
+    }
+
     #[test]
     fn compiles_the_system_transfer() {
         let compiled = compile_implementation(SYSTEM_TRANSFER, &catalog()).unwrap();
@@ -361,7 +498,7 @@ mod tests {
         assert_eq!(implementation.applies().unwrap().len(), 2);
         assert_eq!(implementation.accounts().unwrap().len(), 3);
         assert_eq!(implementation.instruction_accounts(instruction).unwrap(), &[0, 1]);
-        assert_eq!(implementation.message().unwrap(), b"transfer {i3} SOL from {i0} to {i1}");
+        assert_eq!(implementation.message().unwrap().as_bytes(), b"transfer {i3} SOL from {i0} to {i1}");
     }
 
     /// A remote transfer with a pinned account, which the interface has no output to bind.

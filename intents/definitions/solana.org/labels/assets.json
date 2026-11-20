@@ -1,0 +1,15 @@
+{
+  "id": "solana.org/assets",
+  "labels": [
+    { "address": "11111111111111111111111111111111", "label": "SOL", "kind": "mint" },
+    { "address": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "label": "USDC", "kind": "mint" },
+    { "address": "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB", "label": "USDT", "kind": "mint" },
+    { "address": "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih", "label": "wYLDS", "kind": "mint" },
+    { "address": "7D8C5pDFxug58L9zkwK7bCiDg4kD4AygzbcZUmf5usHS", "label": "Kamino USDC shares", "kind": "mint" },
+    { "address": "Cmn4v2wipYV41dkakDvCgFJpxhtaaKt11NyWV8pjSE8A", "label": "Jupiter Lend USDT shares", "kind": "mint" },
+    { "address": "HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E", "label": "Kamino USDC", "kind": "vault" },
+    { "address": "F7tLdeF2YZZex9MR8HgGggyFiz7UU2UgUube2tmfwNPE", "label": "Jupiter Lend USDT", "kind": "vault" },
+    { "address": "A1KLoBrKBde8Ty9qtNQUtq3C2ortoC3u7twggz7sEto6", "label": "Ondo USDY", "kind": "vault" },
+    { "address": "3b8X44fLF9ooXaUm3hhSgjpmVs6rZZ3pPoGnGahc3Uu7", "label": "Hastra PRIME", "kind": "vault" }
+  ]
+}

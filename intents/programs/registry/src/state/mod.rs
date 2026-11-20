@@ -7,25 +7,31 @@
 pub mod buffer;
 pub mod config;
 pub mod index;
+pub mod labels;
 pub mod organization;
 pub mod validated;
 pub mod version;
 pub mod wire;
 
 use anchor_lang::prelude::*;
+use bytemuck::Pod;
+use sdp_intents_spec::account_fixed_mut;
 
 use crate::error::RegistryError;
 use pinocchio::account::{Ref, RefMut};
 use wire::SemverV1;
 pub use wire::{semver, stored_version};
 
-pub const CONFIG_SEED: &[u8] = b"config";
-pub const ORGANIZATION_SEED: &[u8] = b"org";
-pub const INDEX_SEED: &[u8] = b"index";
-pub const INTERFACE_SEED: &[u8] = b"interface";
-pub const IMPLEMENTATION_SEED: &[u8] = b"implementation";
-pub const CIRCUIT_SEED: &[u8] = b"circuit";
-pub const BUFFER_SEED: &[u8] = b"buffer";
+pub use sdp_intents_spec::registry::{BUFFER_SEED, CONFIG_SEED, INDEX_SEED, ORGANIZATION_SEED};
+
+/// SHA-256 through the syscall, which binds a document's name to its id's name hash.
+pub(crate) struct ProgramHasher;
+
+impl sdp_intents_spec::NameHasher for ProgramHasher {
+    fn sha256(bytes: &[u8]) -> [u8; 32] {
+        anchor_lang::sha256(bytes)
+    }
+}
 
 /// The data of an account that the registry owns and that starts with `discriminator`.
 pub(crate) fn owned_data<'a>(view: &'a AccountView, discriminator: &[u8]) -> Result<Ref<'a, [u8]>> {
@@ -46,6 +52,21 @@ pub(crate) fn owned_data_mut<'a>(view: &'a mut AccountView, discriminator: &[u8]
     Ok(data)
 }
 
+/// The fixed part of a registry account, without the length checks of its layout, because a change
+/// resizes the account before it updates the counts.
+pub(crate) fn owned_fixed_mut<'a, T: Pod>(view: &'a mut AccountView, discriminator: &[u8]) -> Result<RefMut<'a, T>> {
+    RefMut::try_map(owned_data_mut(view, discriminator)?, |data| account_fixed_mut(data).ok_or(()))
+        .map_err(|_| RegistryError::WrongAccount.into())
+}
+
+/// Writes the discriminator and the fixed part of an account that the registry just created.
+pub(crate) fn write_fixed<T: Pod>(data: &mut [u8], discriminator: &[u8], fixed: &T) -> Result<()> {
+    data.get_mut(..8).ok_or(RegistryError::WrongAccount)?.copy_from_slice(discriminator);
+    *account_fixed_mut(data).ok_or(RegistryError::WrongAccount)? = *fixed;
+
+    Ok(())
+}
+
 /// Moves every lamport of a registry account to `recipient`, then closes it.
 pub(crate) fn close(view: &mut AccountView, recipient: &mut AccountView) -> Result<()> {
     require!(view.address() != recipient.address(), RegistryError::WrongAccount);
@@ -57,8 +78,11 @@ pub(crate) fn close(view: &mut AccountView, recipient: &mut AccountView) -> Resu
     view.close()
 }
 
+/// Casts to spec's `SemverV1`, because the IDL build stores a copy of it without an order.
 pub fn compare_versions(a: &SemverV1, b: &SemverV1) -> core::cmp::Ordering {
-    a.major.get().cmp(&b.major.get()).then(a.minor.get().cmp(&b.minor.get())).then(a.patch.get().cmp(&b.patch.get()))
+    let spec = |version: &SemverV1| bytemuck::cast::<SemverV1, sdp_intents_spec::wire::SemverV1>(*version);
+
+    spec(a).cmp(&spec(b))
 }
 
 pub fn spec_address(address: &Address) -> sdp_intents_spec::Address {

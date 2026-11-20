@@ -17,17 +17,11 @@ pub enum Scope {
 }
 
 impl Scope {
+    const ALL: [Self; 7] =
+        [Self::Inputs, Self::Outputs, Self::Payers, Self::Accounts, Self::Builder, Self::Event, Self::Landed];
+
     fn parse(name: &str) -> Option<Self> {
-        match name {
-            "inputs" => Some(Self::Inputs),
-            "outputs" => Some(Self::Outputs),
-            "payers" => Some(Self::Payers),
-            "accounts" => Some(Self::Accounts),
-            "builder" => Some(Self::Builder),
-            "event" => Some(Self::Event),
-            "landed" => Some(Self::Landed),
-            _ => None,
-        }
+        Self::ALL.into_iter().find(|scope| scope.as_str() == name)
     }
 
     pub fn as_str(self) -> &'static str {
@@ -154,7 +148,7 @@ fn parse_reference(inner: &str) -> Result<Reference<'_>, String> {
     Ok(Reference { scope, name, part })
 }
 
-fn is_name(name: &str) -> bool {
+pub(crate) fn is_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 

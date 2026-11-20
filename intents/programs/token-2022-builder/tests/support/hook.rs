@@ -13,6 +13,7 @@ use super::{Chain, HOOK_PROGRAM_ID};
 
 /// The first 8 bytes of SHA-256 of `spl-transfer-hook-interface:execute`.
 const EXECUTE_DISCRIMINATOR: [u8; 8] = [105, 37, 101, 197, 75, 251, 102, 26];
+const FIXED: u8 = 0;
 const HOOK_PDA: u8 = 1;
 const ADDRESS_IN_DATA: u8 = 2;
 
@@ -22,8 +23,22 @@ pub struct HookAccounts {
     pub treasury: Address,
 }
 
+/// A meta after the three of [`install`].
+pub enum ExtraMeta {
+    /// A PDA of the hook with the seed `allow` and the destination's owner, which is bytes 32 to 64
+    /// of the destination's data, as an allowlist hook derives it.
+    DestinationOwnerPda,
+    /// `address` as a signer.
+    Signer(Address),
+}
+
 /// Writes the meta list, `config`, and `counter` for `mint`, as the hook's owner would.
 pub fn install(chain: &mut Chain, mint: &Address) -> Result<HookAccounts, String> {
+    install_with(chain, mint, &[])
+}
+
+/// [`install`], with `extra` after its three metas.
+pub fn install_with(chain: &mut Chain, mint: &Address, extra: &[ExtraMeta]) -> Result<HookAccounts, String> {
     let (meta_list, _) = Address::find_program_address(&[b"extra-account-metas", mint.as_ref()], &HOOK_PROGRAM_ID);
     let (config, _) = Address::find_program_address(&[b"config"], &HOOK_PROGRAM_ID);
     let from = chain.wallets.from.pubkey();
@@ -35,7 +50,9 @@ pub fn install(chain: &mut Chain, mint: &Address) -> Result<HookAccounts, String
         meta(HOOK_PDA, &[&[1, 7], &b"counter"[..], &[4, 0, 32, 32]].concat(), true),
         meta(ADDRESS_IN_DATA, &[2, 5, 0], false),
     ];
-    let list = [&3u32.to_le_bytes()[..], &metas.concat()].concat();
+    let extra: Vec<Vec<u8>> = extra.iter().map(ExtraMeta::bytes).collect();
+    let count = u32::try_from(metas.len().saturating_add(extra.len())).map_err(|error| error.to_string())?;
+    let list = [&count.to_le_bytes()[..], &metas.concat(), &extra.concat()].concat();
     let list_len = u32::try_from(list.len()).map_err(|error| error.to_string())?;
     let meta_list_data = [&EXECUTE_DISCRIMINATOR[..], &list_len.to_le_bytes(), &list].concat();
 
@@ -46,9 +63,27 @@ pub fn install(chain: &mut Chain, mint: &Address) -> Result<HookAccounts, String
     Ok(HookAccounts { meta_list, counter, treasury })
 }
 
+/// The address that [`ExtraMeta::DestinationOwnerPda`] derives for the owner `to`.
+pub fn allow_address(to: &Address) -> Address {
+    Address::find_program_address(&[b"allow", to.as_ref()], &HOOK_PROGRAM_ID).0
+}
+
+impl ExtraMeta {
+    fn bytes(&self) -> Vec<u8> {
+        match self {
+            Self::DestinationOwnerPda => meta(HOOK_PDA, &[&[1, 5], &b"allow"[..], &[4, 2, 32, 32]].concat(), false),
+            Self::Signer(address) => signer_meta(FIXED, address.as_ref()),
+        }
+    }
+}
+
 /// A 35-byte `ExtraAccountMeta`: the discriminator, the 32-byte address config, and two flags.
 fn meta(discriminator: u8, address_config: &[u8], is_writable: bool) -> Vec<u8> {
     let padding = vec![0; 32usize.saturating_sub(address_config.len())];
 
     [&[discriminator][..], address_config, &padding, &[0, u8::from(is_writable)]].concat()
+}
+
+fn signer_meta(discriminator: u8, address_config: &[u8]) -> Vec<u8> {
+    [&[discriminator][..], address_config, &[1, 0]].concat()
 }

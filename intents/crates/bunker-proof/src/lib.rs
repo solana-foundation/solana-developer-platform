@@ -77,19 +77,43 @@ pub fn verify_registration(leaf: &[u8; 32], proof: &[u8; 256]) -> Result<(), Pro
     bunker_register_verifier::verify(&proof, [little_endian(leaf)]).then_some(()).ok_or(ProofError::Refused)
 }
 
+/// The size of a text of `len` bytes after its padding: the size of the circuit that signs it.
+pub fn padded_size(len: usize) -> Result<usize, ProofError> {
+    match len {
+        len if len <= SMALL_TEXT => Ok(SMALL_TEXT),
+        len if len <= LARGE_TEXT => Ok(LARGE_TEXT),
+        _ => Err(ProofError::TextTooLong),
+    }
+}
+
+/// A text padded with spaces to the size of the circuit that signs it, which is what the owner's
+/// wallet signs. [`PaddedText::of`] is its one constructor.
+pub struct PaddedText {
+    bytes: [u8; LARGE_TEXT],
+    size: usize,
+}
+
+impl PaddedText {
+    pub fn of(text: &[u8]) -> Result<Self, ProofError> {
+        let size = padded_size(text.len())?;
+        let mut bytes = [b' '; LARGE_TEXT];
+        bytes.get_mut(..text.len()).ok_or(ProofError::TextTooLong)?.copy_from_slice(text);
+
+        Ok(Self { bytes, size })
+    }
+
+    pub fn as_bytes(&self) -> &[u8] {
+        self.bytes.get(..self.size).unwrap_or_default()
+    }
+}
+
 /// The circuit's public text commitment of `text`, little-endian as a Groth16 verifier takes it.
 pub fn text_commitment(text: &[u8]) -> Result<[u8; 32], ProofError> {
-    let size = match text.len() {
-        len if len <= SMALL_TEXT => SMALL_TEXT,
-        len if len <= LARGE_TEXT => LARGE_TEXT,
-        _ => return Err(ProofError::TextTooLong),
-    };
-    let mut padded = [b' '; LARGE_TEXT];
-    padded.get_mut(..text.len()).ok_or(ProofError::TextTooLong)?.copy_from_slice(text);
+    let padded = PaddedText::of(text)?;
 
     let mut elements = [[0u8; 32]; LARGE_ELEMENTS];
-    let count = size / ELEMENT_TEXT;
-    for (element, chunk) in elements.iter_mut().zip(padded.as_chunks::<ELEMENT_TEXT>().0).take(count) {
+    let count = padded.size / ELEMENT_TEXT;
+    for (element, chunk) in elements.iter_mut().zip(padded.bytes.as_chunks::<ELEMENT_TEXT>().0).take(count) {
         let (_, text_part) = element.split_at_mut(32 - ELEMENT_TEXT);
         text_part.copy_from_slice(chunk);
     }

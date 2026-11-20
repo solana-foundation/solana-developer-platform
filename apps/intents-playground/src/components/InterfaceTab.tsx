@@ -1,11 +1,7 @@
 import type { ListedInterface, Registry } from "@/api";
-import { Code, hexDump } from "@/components/Code";
+import { indexAuthority, PublishedDocument } from "@/components/IndexDocument";
 import { AddressRow, Row } from "@/components/Plan";
-import { describe } from "@/errors";
 import { useInterfaceVersion } from "@/queries";
-
-/// The default address means that the index follows its organization's authority.
-const FOLLOWS_ORGANIZATION = "11111111111111111111111111111111";
 
 /// The selected interface: its index, and its definition as the registry holds it.
 export function InterfaceTab({
@@ -21,13 +17,8 @@ export function InterfaceTab({
     return <div className="section-sub">Select an interface to see its definition.</div>;
   }
 
-  const organization = organizations.find((entry) => entry.name === listed.organization);
-  const authority = (address: string) =>
-    address === FOLLOWS_ORGANIZATION && organization !== undefined
-      ? { address: organization.authority, sub: `the authority of ${listed.organization}` }
-      : { address, sub: undefined };
-  const update = authority(listed.updateAuthority);
-  const approve = authority(listed.approveAuthority);
+  const update = indexAuthority(listed.updateAuthority, listed.organization, organizations);
+  const approve = indexAuthority(listed.approveAuthority, listed.organization, organizations);
 
   return (
     <>
@@ -50,23 +41,7 @@ export function InterfaceTab({
           />
         ))}
       </div>
-      {read.data !== undefined ? (
-        <>
-          <div className="section-sub">
-            The interface as the service decompiles it from the registry, in the format of{" "}
-            <code>intents/definitions</code>.
-          </div>
-          <Code text={JSON.stringify(read.data.document, null, 2)} />
-          <div className="section-sub">
-            The document as the registry holds it, {atob(read.data.bytes).length} bytes.
-          </div>
-          <Code text={hexDump(read.data.bytes)} />
-        </>
-      ) : (
-        <div className="section-sub">
-          {read.error === null ? "Reading the version…" : describe(read.error)}
-        </div>
-      )}
+      <PublishedDocument noun="interface" read={read} />
     </>
   );
 }

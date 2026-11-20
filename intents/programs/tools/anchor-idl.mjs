@@ -25,7 +25,7 @@ export function idlAccount(program, idl) {
   };
 }
 
-function findProgramAddress(seeds, program) {
+export function findProgramAddress(seeds, program) {
   for (let bump = 255; bump >= 0; bump -= 1) {
     const candidate = sha256(...seeds, Buffer.from([bump]), program, "ProgramDerivedAddress");
 

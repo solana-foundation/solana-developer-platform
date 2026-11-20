@@ -10,9 +10,10 @@
 // `stake.so` is the ORE Stake mainnet program. It stays out of git, and `just fetch-programs` in
 // `intents` fetches it.
 
-import { writeFileSync } from "node:fs";
+import { rpcClient } from "../../../e2e/surfnet.mjs";
+import { fixtureEntry, MAINNET_RPC, requireAccounts, writeFixture } from "../../tools/mainnet-fixtures.mjs";
 
-const RPC = process.argv[2] ?? "https://api.mainnet-beta.solana.com";
+const rpc = rpcClient(process.argv[2] ?? MAINNET_RPC);
 
 const ADDRESSES = [
   "SysvarC1ock11111111111111111111111111111111",
@@ -22,29 +23,10 @@ const ADDRESSES = [
   "BHnZihpszx6e9rmN2ZQkABBUhwQ1AFYUUpjY6yrVzz3h",
 ];
 
-const response = await fetch(RPC, {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "getMultipleAccounts",
-    params: [ADDRESSES, { encoding: "base64", commitment: "confirmed" }],
-  }),
-});
-const { result, error } = await response.json();
+const result = await rpc("getMultipleAccounts", [ADDRESSES, { encoding: "base64", commitment: "confirmed" }]);
+requireAccounts(ADDRESSES, result.value);
 
-if (error) throw new Error(`getMultipleAccounts: ${JSON.stringify(error)}`);
+const fixture = ADDRESSES.map((pubkey, index) => fixtureEntry(pubkey, result.value[index]));
 
-const missing = ADDRESSES.filter((_, index) => result.value[index] === null);
-
-if (missing.length > 0) throw new Error(`no account at ${missing.join(", ")}`);
-
-const fixture = ADDRESSES.map((pubkey, index) => {
-  const { lamports, data, owner, executable, space } = result.value[index];
-
-  return { pubkey, account: { lamports, data, owner, executable, space } };
-});
-
-writeFileSync("stake-accounts.json", `${JSON.stringify(fixture, null, 1)}\n`);
+writeFixture("stake-accounts.json", fixture);
 console.log(`wrote ${fixture.length} accounts at slot ${result.context.slot}`);

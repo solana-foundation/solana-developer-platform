@@ -3,6 +3,7 @@
 
 use sha2::{Digest as _, Sha256};
 
+use sdp_intents_spec::registry::{BUFFER_SEED, CONFIG_SEED, INDEX_SEED, ORGANIZATION_SEED};
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind, SemverV1};
 use sdp_intents_spec::Address;
 
@@ -20,7 +21,7 @@ pub const UPGRADEABLE_LOADER: Address = Address([
 ]);
 
 pub fn config_address() -> Result<Address, RegistryError> {
-    find(&[b"config"])
+    find(&[CONFIG_SEED])
 }
 
 /// The registry's program data, which names its upgrade authority.
@@ -29,7 +30,7 @@ pub fn program_data_address() -> Result<Address, RegistryError> {
 }
 
 pub fn organization_address(name: &str) -> Result<Address, RegistryError> {
-    find(&[b"org", &name_hash(name)])
+    find(&[ORGANIZATION_SEED, &name_hash(name)])
 }
 
 pub fn index_address(
@@ -37,7 +38,7 @@ pub fn index_address(
     organization: &Address,
     name_hash: &[u8; 32],
 ) -> Result<Address, RegistryError> {
-    find(&[b"index", &[kind.into()], &organization.0, name_hash])
+    find(&[INDEX_SEED, &[kind.into()], &organization.0, name_hash])
 }
 
 pub fn version_address(
@@ -47,13 +48,12 @@ pub fn version_address(
     version: &SemverV1,
 ) -> Result<Address, RegistryError> {
     let id = DocumentIdV1 { publisher: *organization, name_hash: *name_hash, version: *version };
-    let seeds = sdp_intents_spec::version_seeds(kind, &id).ok_or(RegistryError::NoAddress)?;
 
-    find(&seeds)
+    sdp_intents_engine::version_address(kind, &id).ok_or(RegistryError::NoAddress)
 }
 
 pub fn buffer_address(writer: &Address, buffer_id: u32) -> Result<Address, RegistryError> {
-    find(&[b"buffer", &writer.0, &buffer_id.to_le_bytes()])
+    find(&[BUFFER_SEED, &writer.0, &buffer_id.to_le_bytes()])
 }
 
 fn find(seeds: &[&[u8]]) -> Result<Address, RegistryError> {
@@ -62,11 +62,7 @@ fn find(seeds: &[&[u8]]) -> Result<Address, RegistryError> {
 
 /// The program address of `seeds` under `program`, with the first bump that puts it off the curve.
 pub fn find_program_address(seeds: &[&[u8]], program: &Address) -> Result<Address, RegistryError> {
-    let program = solana_address::Address::new_from_array(program.0);
-    let (address, _bump) =
-        solana_address::Address::try_find_program_address(seeds, &program).ok_or(RegistryError::NoAddress)?;
-
-    Ok(Address(address.to_bytes()))
+    sdp_intents_engine::find_program_address(seeds, program).ok_or(RegistryError::NoAddress)
 }
 
 #[cfg(test)]

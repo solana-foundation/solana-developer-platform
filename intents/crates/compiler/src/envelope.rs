@@ -16,6 +16,8 @@ pub const SPEC_1_1: &str = "sdp-intents@1.1";
 pub const SPEC_1_2: &str = "sdp-intents@1.2";
 /// Spec 1.3 adds landed outputs, event layouts, event conditions, and a flow's outcomes (4.1, 4.19).
 pub const SPEC_1_3: &str = "sdp-intents@1.3";
+/// Spec 1.4 adds the suggestions of an interface's inputs (4.5).
+pub const SPEC_1_4: &str = "sdp-intents@1.4";
 
 /// The `spec` of a document whose fields need minor version `minor`.
 pub fn spec_of_minor(minor: u8) -> &'static str {
@@ -23,7 +25,8 @@ pub fn spec_of_minor(minor: u8) -> &'static str {
         0 => SPEC,
         1 => SPEC_1_1,
         2 => SPEC_1_2,
-        _ => SPEC_1_3,
+        3 => SPEC_1_3,
+        _ => SPEC_1_4,
     }
 }
 
@@ -32,6 +35,19 @@ pub struct Envelope {
     pub id: Id,
     pub version: SemverV1,
     pub document_id: DocumentIdV1,
+}
+
+/// Adds a finding when a document states a spec other than `wanted`, the lowest that holds its fields.
+pub fn check_stated_spec(envelope: Option<&Envelope>, wanted: &str, kind: &str, pointer: &str, sink: &mut Sink) {
+    let Some(spec) = envelope.and_then(|envelope| envelope.spec.as_deref()) else { return };
+
+    if spec != wanted {
+        sink.push(Diagnostic::new(
+            Code::InvalidValue,
+            &format!("{pointer}/spec"),
+            format!("this {kind} states `{wanted}`"),
+        ));
+    }
 }
 
 /// Parses JSON text. A syntax error becomes a report with the line and column that `serde_json`
@@ -43,8 +59,11 @@ pub fn parse_json(text: &str) -> Result<Value, Report> {
     })
 }
 
+/// `index` holds the registry settings of the definitions tree, such as the approvals, which the
+/// CLI reads. They are not part of the document.
 pub fn read_envelope(object: &mut Object<'_>, kind: &str, catalog: &Catalog, sink: &mut Sink) -> Option<Envelope> {
     object.field("name");
+    object.field("index");
     let spec = read_kind(object, kind, sink);
 
     let id = object.required("id", sink).and_then(|node| reported(Id::parse(node.str(sink)?), &node, sink));
@@ -74,10 +93,10 @@ pub fn read_kind(object: &mut Object<'_>, kind: &str, sink: &mut Sink) -> Option
     let spec = object.required("spec", sink).and_then(|spec| {
         let text = spec.str(sink)?;
 
-        if ![SPEC, SPEC_1_1, SPEC_1_2, SPEC_1_3].contains(&text) {
+        if ![SPEC, SPEC_1_1, SPEC_1_2, SPEC_1_3, SPEC_1_4].contains(&text) {
             sink.push(
                 Diagnostic::new(Code::InvalidValue, &spec.pointer, format!("expected `{SPEC}`, found `{text}`"))
-                    .help("this compiler reads spec versions 1.0, 1.1, 1.2, and 1.3"),
+                    .help("this compiler reads spec versions 1.0, 1.1, 1.2, 1.3, and 1.4"),
             );
         }
 

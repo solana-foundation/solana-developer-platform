@@ -4,7 +4,8 @@ use crate::diagnostic::{Code, Diagnostic};
 use crate::reader::{list, Node, Sink};
 use crate::suggest::closest;
 
-const NAMES: [(&str, BaseType); 16] = [
+/// The JSON name of each value type.
+pub(crate) const BASE_TYPE_NAMES: [(&str, BaseType); 16] = [
     ("u8", BaseType::U8),
     ("u16", BaseType::U16),
     ("u32", BaseType::U32),
@@ -40,15 +41,15 @@ pub fn read_value_type(node: &Node<'_>, sink: &mut Sink) -> Option<ValueType> {
 pub fn name(base: BaseType) -> &'static str {
     let base = if base == BaseType::StatedIntent { BaseType::Intent } else { base };
 
-    NAMES.iter().find(|(_, known)| *known == base).map_or("unknown", |(name, _)| name)
+    BASE_TYPE_NAMES.iter().find(|(_, known)| *known == base).map_or("unknown", |(name, _)| name)
 }
 
 fn read_base(node: &Node<'_>, sink: &mut Sink) -> Option<BaseType> {
     let text = node.str(sink)?;
-    let found = NAMES.iter().find(|(name, _)| *name == text).map(|(_, base)| *base);
+    let found = BASE_TYPE_NAMES.iter().find(|(name, _)| *name == text).map(|(_, base)| *base);
 
     if found.is_none() {
-        let names: Vec<&str> = NAMES.iter().map(|(name, _)| *name).collect();
+        let names: Vec<&str> = BASE_TYPE_NAMES.iter().map(|(name, _)| *name).collect();
         let diagnostic = Diagnostic::new(Code::InvalidValue, &node.pointer, format!("`{text}` is not a value type"));
 
         sink.push(match closest(text, names.iter().copied()) {

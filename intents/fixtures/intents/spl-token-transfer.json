@@ -2,7 +2,7 @@
   "spec": "sdp-intents@1.0",
   "kind": "intent",
   "interface": "solana.org/token.transfer@^1",
-  "implementation": "solana.org/spl-token-transfer@^1",
+  "implementation": "solana.org/splToken.transfer@^1",
   "inputs": {
     "from": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
     "to": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",

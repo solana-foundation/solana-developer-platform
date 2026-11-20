@@ -4,15 +4,29 @@
 import {
   keepPreviousData,
   QueryClient,
+  type QueryKey,
+  queryOptions,
+  type UseQueryResult,
   useMutation,
+  useQueries,
   useQuery,
   useQueryClient,
 } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
-import { api, type Bunker, interfaceForm, ServiceError, type Wallet } from "@/api";
+import {
+  api,
+  type Bunker,
+  type InterfaceDefinition,
+  interfaceForm,
+  type Published,
+  ServiceError,
+  type Wallet,
+} from "@/api";
 import { type Connected, connectedWallet } from "@/browser-wallet";
-import { bunkerMode } from "@/bunker";
+import { bunkerMode, bunkerOf } from "@/bunker";
+import { type LabelRun, labelRuns } from "@/label-runs";
+import { type Suggestion, suggestionsOf } from "@/labels";
 
 export const queryClient = new QueryClient({
   defaultOptions: {
@@ -44,8 +58,10 @@ export function useBunker() {
 
   return useQuery({
     queryKey: ["bunker", owner],
-    queryFn: () => api.bunker(owner ?? ""),
+    queryFn: () => bunkerOf(owner ?? ""),
     enabled,
+    staleTime: 5000,
+    refetchInterval: enabled ? 5000 : false,
     select: (bunker) => (enabled ? bunker : null),
   });
 }
@@ -84,22 +100,86 @@ function browserWallets(
     : [{ name: `me (${connected.wallet.name} bunker)`, address: bunker.vault, mine: true }];
 }
 
-/// One published interface version, with its definition and the registry's bytes.
-export function useInterfaceVersion(id: string | null, version: string | null) {
+/// The labels that the page adds to the bunker's book, while a run is open.
+export function useLabelRun(): LabelRun | null {
+  return useSyncExternalStore(labelRuns.subscribe, labelRuns.get);
+}
+
+/// The book of the bunker's vault, while bunker mode is on.
+export function useBook() {
+  const vault = useBunker().data?.vault ?? null;
+
   return useQuery({
+    queryKey: ["book", vault],
+    queryFn: () => api.book(vault ?? ""),
+    enabled: vault !== null,
+  });
+}
+
+/// Reads the bunker's book again, after a `labels.add` lands.
+export function useRefreshBook() {
+  const client = useQueryClient();
+
+  return () => {
+    client.invalidateQueries({ queryKey: ["book"] }).catch(() => undefined);
+  };
+}
+
+/// An organization's labels list by its id, such as `solana.org/assets`.
+export function useLabelList(id: string | null) {
+  return useQuery({
+    queryKey: ["labels", id],
+    queryFn: () => api.labelList(id ?? ""),
+    enabled: id !== null,
+  });
+}
+
+/// The entries of an organization's list, each with its publisher. `null` until the list loads.
+export function useSuggestions(id: string | null): Suggestion[] | null {
+  const list = useLabelList(id).data;
+
+  return useMemo(
+    () => (id === null || list === undefined ? null : suggestionsOf(id, list.entries)),
+    [id, list]
+  );
+}
+
+/// Each organization list that an interface of the registry names in `suggestions`, by id.
+export function useSuggestionLists(): string[] {
+  const interfaces = useRegistry().data?.interfaces ?? [];
+
+  return useQueries({
+    queries: interfaces.flatMap((listed) =>
+      listed.shown === null ? [] : [interfaceVersionQuery(listed.id, listed.shown)]
+    ),
+    combine: suggestionIds,
+  });
+}
+
+function suggestionIds(results: UseQueryResult<Published<InterfaceDefinition>>[]): string[] {
+  const ids = results.flatMap((result) => result.data?.document.suggestions ?? []);
+
+  return [...new Set(ids)].sort();
+}
+
+/// One published interface version, with its definition and the registry's bytes.
+function interfaceVersionQuery(id: string | null, version: string | null) {
+  return queryOptions({
     queryKey: ["interface", id, version],
     queryFn: () => api.interfaceVersion(id ?? "", version ?? ""),
     enabled: id !== null && version !== null,
   });
 }
 
+export function useInterfaceVersion(id: string | null, version: string | null) {
+  return useQuery(interfaceVersionQuery(id, version));
+}
+
 /// The form of one interface version, from the same read as `useInterfaceVersion`.
 export function useInterfaceForm(id: string | null, version: string | null) {
   return useQuery({
-    queryKey: ["interface", id, version],
-    queryFn: () => api.interfaceVersion(id ?? "", version ?? ""),
+    ...interfaceVersionQuery(id, version),
     select: (published) => interfaceForm(published.document),
-    enabled: id !== null && version !== null,
   });
 }
 
@@ -143,10 +223,28 @@ export function useRing() {
 
 /// Reads the ring again once the indexer has read a transaction that just landed.
 export function useRefreshRing() {
+  return useRefreshAfterIndexing(["ring"]);
+}
+
+/// A bunker owner's private notes, by the owner's derivation signature.
+export function usePrivateNotes(owner: string, derivation: string) {
+  return useQuery({
+    queryKey: ["private-notes", owner],
+    queryFn: () => api.privateNotes(owner, derivation),
+    staleTime: 0,
+  });
+}
+
+/// Reads the owner's private notes again once the indexer has read a transaction that just landed.
+export function useRefreshPrivateNotes(owner: string) {
+  return useRefreshAfterIndexing(["private-notes", owner]);
+}
+
+function useRefreshAfterIndexing(queryKey: QueryKey) {
   const client = useQueryClient();
 
   return () => {
-    setTimeout(() => client.invalidateQueries({ queryKey: ["ring"] }), INDEXER_LAG_MS);
+    setTimeout(() => client.invalidateQueries({ queryKey }), INDEXER_LAG_MS);
   };
 }
 

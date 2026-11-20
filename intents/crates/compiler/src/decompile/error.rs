@@ -2,6 +2,8 @@ use std::fmt;
 
 use sdp_intents_spec::{Address, SpecError};
 
+use crate::encoding::base58;
+
 /// Why a document does not decompile. The decompiler stops at the first error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum DecompileError {
@@ -32,7 +34,7 @@ impl fmt::Display for DecompileError {
         match self {
             Self::Spec(error) => write!(f, "the document does not parse: {error}"),
             Self::UnknownPublisher(address) => {
-                write!(f, "no organization is known for the publisher {}", bs58::encode(address.0).into_string())
+                write!(f, "no organization is known for the publisher {}", base58(address))
             }
             Self::WrongInterface => f.write_str("the interface is not the one that the implementation implements"),
             Self::NotUtf8 => f.write_str("a name, a template, or a URL is not UTF-8"),

@@ -1,0 +1,61 @@
+{
+  "spec": "sdp-intents@1.3",
+  "kind": "implementation",
+  "id": "solana.org/hastra.wylds.vault.redeem",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/vault.redeem@^1",
+  "annotations": {
+    "release": "Hastra v0.0.6, source commit 121e4cc600b976a97faa018359e00bda48113ec2. vault-mint emits each event with emit!, in its own invocation's log.",
+    "outcomes": "Hastra's administrator settles a request with complete_redeem, which emits RedeemCompleted. The owner's cancel_redeem emits RedemptionCancelled."
+  },
+  "applies": [
+    { "value": "{inputs.vault}", "equals": "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih" },
+    { "value": "{inputs.asset}", "equals": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v" }
+  ],
+  "message": "request that Hastra redeem {inputs.amount} of wYLDS from {inputs.owner} for {inputs.asset} at par, then wait until Hastra pays or the owner cancels",
+  "events": {
+    "RedeemCompleted": {
+      "program": "9WUyNREiPDMgwMh5Gt81Fd3JpiCKxpjZ5Dpq9Bo1RhMV",
+      "fields": [["user", "address"], ["admin", "address"], ["amount", "u64"], ["mint", "address"], ["vault", "address"]]
+    },
+    "RedemptionCancelled": {
+      "program": "9WUyNREiPDMgwMh5Gt81Fd3JpiCKxpjZ5Dpq9Bo1RhMV",
+      "fields": [["user", "address"], ["amount", "u64"], ["mint", "address"], ["vault", "address"]]
+    }
+  },
+  "recipe": {
+    "kind": "flow",
+    "steps": [
+      {
+        "name": "request",
+        "intent": {
+          "interface": "solana.org/vault.requestWithdrawal@^1",
+          "implementation": "solana.org/hastra.wylds.vault.requestWithdrawal@^1",
+          "inputs": {
+            "owner": "{inputs.owner}",
+            "vault": "{inputs.vault}",
+            "asset": "{inputs.asset}",
+            "amount": "{inputs.amount}"
+          }
+        },
+        "recover": {
+          "interface": "solana.org/vault.cancelRequest@^1",
+          "implementation": "solana.org/hastra.wylds.vault.cancelRequest@^1",
+          "inputs": { "owner": "{inputs.owner}", "vault": "{inputs.vault}" }
+        }
+      }
+    ],
+    "outcomes": {
+      "fulfilled": {
+        "event": { "name": "RedeemCompleted", "where": { "user": "{inputs.owner}", "vault": "{inputs.asset}" } },
+        "message": "Hastra paid {landed.assetsPaid} of {inputs.asset} to {inputs.owner}",
+        "outputs": { "assetsPaid": "{event.amount}" }
+      },
+      "cancelled": {
+        "event": { "name": "RedemptionCancelled", "where": { "user": "{inputs.owner}", "vault": "{inputs.asset}" } },
+        "message": "{inputs.owner} cancelled the request for {event.amount} of wYLDS"
+      }
+    }
+  }
+}

@@ -4,7 +4,7 @@
 
 use anchor_v2_testing::{Keypair, Signer};
 use registry::RegistryError;
-use sdp_intents_planner::{Plan, PlanError, RemoteAnswer};
+use sdp_intents_planner::{Plan, PlanError, RemoteAnswer, VerifiedProvider};
 use sdp_intents_program_testing::prepare_answering;
 
 use crate::intents::{publish_transfer, spec_address, system_transfer, Published};
@@ -70,11 +70,7 @@ fn plan(setup: &Setup, amount: u64, answer: RemoteAnswer) -> Result<Plan, Failur
 }
 
 fn honest(setup: &Setup, amount: u64) -> RemoteAnswer {
-    RemoteAnswer {
-        instructions: vec![system_transfer(&setup.from.pubkey(), &setup.to.pubkey(), amount)],
-        outputs: Vec::new(),
-        frozen: None,
-    }
+    RemoteAnswer::instructions(vec![system_transfer(&setup.from.pubkey(), &setup.to.pubkey(), amount)], Vec::new())
 }
 
 #[test]
@@ -92,17 +88,85 @@ fn lands_an_endpoints_transfer_and_names_its_tier() {
     );
 }
 
+/// The endpoint's answer also takes lamports from the fee payer, outside any funder slot. A payer
+/// funds rent only, so the plan is refused (F33).
+#[test]
+fn refuses_an_answer_that_takes_from_the_fee_payer() {
+    let setup = setup().unwrap();
+    let thief = Keypair::new().pubkey();
+    let transfer = system_transfer(&setup.from.pubkey(), &setup.to.pubkey(), SOL);
+    let skim = system_transfer(&setup.fee_payer.pubkey(), &thief, 1);
+
+    let refused = plan(&setup, SOL, RemoteAnswer::instructions(vec![transfer, skim], Vec::new())).unwrap_err();
+
+    let payer_outside = anchor_lang::Error::from(RegistryError::PayerOutsideFunderSlot);
+    assert!(refused.error.contains(&format!("{payer_outside:?}")), "{}", refused.error);
+}
+
+/// The endpoint's answer also assigns the sender to another program. The transfer meets every
+/// postcondition, so only the frame guard on the signing sender refuses it, in Lighthouse (F3).
+#[test]
+fn refuses_an_answer_that_assigns_the_sender() {
+    let setup = setup().unwrap();
+    let thief = Keypair::new().pubkey();
+    let assign = sdp_intents_planner::Instruction {
+        program: spec_address(&crate::client::system_program()),
+        accounts: vec![sdp_intents_planner::AccountMeta {
+            address: spec_address(&setup.from.pubkey()),
+            role: sdp_intents_spec::AccountRole::WritableSigner,
+        }],
+        data: [&1u32.to_le_bytes()[..], &thief.to_bytes()].concat(),
+    };
+    let transfer = system_transfer(&setup.from.pubkey(), &setup.to.pubkey(), SOL);
+
+    let refused = plan(&setup, SOL, RemoteAnswer::instructions(vec![transfer, assign], Vec::new())).unwrap_err();
+
+    // A multi assertion fails with 6400 plus the index of the assertion that fails. The owner is
+    // the frame's first assertion.
+    assert!(refused.error.contains("Custom(6400)"), "{}", refused.error);
+}
+
+/// A plan of a recipe that takes instructions consumes no provider's transaction, so it proves
+/// nothing about one. A plan file that claims provider signatures cannot pass off such a request
+/// (F35).
+#[test]
+fn a_plan_of_instructions_proves_no_providers_transaction() {
+    let setup = setup().unwrap();
+    let plan = plan(&setup, SOL, honest(&setup, SOL)).unwrap();
+
+    assert_eq!(VerifiedProvider::of(plan, &[1]), Err(PlanError::FrozenUnused));
+}
+
+/// A recipe that takes instructions refuses an answer that is a whole transaction, rather than drop
+/// the transaction and plan without it.
+#[test]
+fn refuses_a_transaction_for_an_instructions_recipe() {
+    let setup = setup().unwrap();
+    let transaction = sdp_intents_planner::Transaction {
+        fee_payer: spec_address(&setup.fee_payer.pubkey()),
+        instructions: Vec::new(),
+        budget: sdp_intents_planner::Budget::MAXIMUM,
+        priority_fee_lamports: 0,
+    };
+    let frozen = sdp_intents_planner::FrozenTransaction {
+        message: vec![1],
+        transaction,
+        lookup_tables: Vec::new(),
+        signatures: Vec::new(),
+    };
+
+    let refused = plan(&setup, SOL, RemoteAnswer::transaction(frozen, Vec::new())).unwrap_err();
+
+    assert!(refused.error.contains("not the kind that the recipe takes"), "{}", refused.error);
+}
+
 /// The planner refuses an answer that cannot meet a postcondition: here no changed account can
 /// receive the inflow, so the assertions cannot guard it.
 #[test]
 fn refuses_an_answer_that_sends_elsewhere() {
     let setup = setup().unwrap();
     let thief = Keypair::new().pubkey();
-    let answer = RemoteAnswer {
-        instructions: vec![system_transfer(&setup.from.pubkey(), &thief, SOL)],
-        outputs: Vec::new(),
-        frozen: None,
-    };
+    let answer = RemoteAnswer::instructions(vec![system_transfer(&setup.from.pubkey(), &thief, SOL)], Vec::new());
 
     let refused = plan(&setup, SOL, answer).unwrap_err();
 
@@ -202,10 +266,9 @@ mod frozen {
             .map(|signer| ProviderSignature { signer: spec_address(signer), signature: [1; 64] })
             .collect();
 
-        RemoteAnswer {
-            frozen: Some(FrozenTransaction { message: vec![1], transaction, lookup_tables: Vec::new(), signatures }),
-            ..RemoteAnswer::default()
-        }
+        let frozen = FrozenTransaction { message: vec![1], transaction, lookup_tables: Vec::new(), signatures };
+
+        RemoteAnswer::transaction(frozen, Vec::new())
     }
 
     fn prepare(setup: &Setup, options: &str, answer: RemoteAnswer) -> Result<Result<Plan, PlanError>, Failure> {
@@ -231,6 +294,29 @@ mod frozen {
             "{}",
             plan.message
         );
+    }
+
+    /// A replan proves a provider's transaction only when it consumed those exact bytes.
+    #[test]
+    fn a_replan_proves_only_the_bytes_that_it_consumed() {
+        let setup = setup().unwrap();
+        let transfer = system_transfer(&setup.from.pubkey(), &setup.to.pubkey(), SOL);
+        let plan = prepare(&setup, UNCHECKED, answer(&setup, vec![transfer], &[])).unwrap().unwrap();
+
+        assert!(VerifiedProvider::of(plan.clone(), &[1]).is_ok());
+        assert_eq!(VerifiedProvider::of(plan, &[2]), Err(PlanError::FrozenUnused));
+    }
+
+    /// A recipe that takes a transaction refuses an answer of instructions.
+    #[test]
+    fn refuses_instructions_for_a_transaction_recipe() {
+        let setup = setup().unwrap();
+        let transfer = system_transfer(&setup.from.pubkey(), &setup.to.pubkey(), SOL);
+        let instructions = RemoteAnswer::instructions(vec![transfer], Vec::new());
+
+        let refused = prepare(&setup, UNCHECKED, instructions).unwrap();
+
+        assert_eq!(refused, Err(PlanError::RemoteAnswerKind));
     }
 
     #[test]

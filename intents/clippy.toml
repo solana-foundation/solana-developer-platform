@@ -2,3 +2,22 @@ allow-unwrap-in-tests = true
 allow-expect-in-tests = true
 allow-panic-in-tests = true
 allow-indexing-slicing-in-tests = true
+
+# Each method here moves bytes or work with no bound. Its one bounded owner allows it, with a reason.
+disallowed-methods = [
+    { path = "reqwest::Client::new", reason = "use `sdp_intents_client::remote::RemoteTransport`, which bounds the call", allow-invalid = true },
+    { path = "reqwest::Client::builder", reason = "use `sdp_intents_client::remote::RemoteTransport`, which bounds the call", allow-invalid = true },
+    { path = "reqwest::ClientBuilder::new", reason = "use `sdp_intents_client::remote::RemoteTransport`, which bounds the call", allow-invalid = true },
+    { path = "reqwest::blocking::Client::new", reason = "use `sdp_intents_client::remote::RemoteTransport`, which bounds the call", allow-invalid = true },
+    { path = "reqwest::blocking::Client::builder", reason = "use `sdp_intents_client::remote::RemoteTransport`, which bounds the call", allow-invalid = true },
+    { path = "reqwest::get", reason = "use `sdp_intents_client::remote::RemoteTransport`, which bounds the call", allow-invalid = true },
+    { path = "reqwest::blocking::get", reason = "use `sdp_intents_client::remote::RemoteTransport`, which bounds the call", allow-invalid = true },
+    { path = "reqwest::Response::json", reason = "it reads the whole body: read chunks up to a limit", allow-invalid = true },
+    { path = "reqwest::Response::bytes", reason = "it reads the whole body: read chunks up to a limit", allow-invalid = true },
+    { path = "reqwest::Response::text", reason = "it reads the whole body: read chunks up to a limit", allow-invalid = true },
+    { path = "reqwest::blocking::Response::json", reason = "it reads the whole body: read up to a limit", allow-invalid = true },
+    { path = "reqwest::blocking::Response::bytes", reason = "it reads the whole body: read up to a limit", allow-invalid = true },
+    { path = "reqwest::blocking::Response::text", reason = "it reads the whole body: read up to a limit", allow-invalid = true },
+    { path = "tokio::fs::read", reason = "it reads a whole file into memory for each request: stream it", allow-invalid = true },
+    { path = "futures_util::future::FutureExt::shared", reason = "a lazy shared future in shared state stalls when its requester goes away: see `chain::cache::start_fetch`", allow-invalid = true },
+]

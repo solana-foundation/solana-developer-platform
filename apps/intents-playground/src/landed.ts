@@ -2,6 +2,7 @@
 // token balance by owner and mint, and the SOL of each account that the transaction names.
 
 import { MINTS } from "@/known";
+import { surfnetRpc } from "@/rpc";
 
 export interface BalanceChange {
   owner: string;
@@ -47,20 +48,10 @@ export async function balanceChanges(signature: string): Promise<BalanceChange[]
 }
 
 async function getTransaction(signature: string): Promise<LandedTransaction | null> {
-  const response = await fetch("/rpc", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "getTransaction",
-      params: [
-        signature,
-        { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" },
-      ],
-    }),
-  });
-  const body = (await response.json()) as { result?: LandedTransaction | null };
+  const body = (await surfnetRpc("getTransaction", [
+    signature,
+    { encoding: "json", maxSupportedTransactionVersion: 1, commitment: "confirmed" },
+  ])) as { result?: LandedTransaction | null };
 
   return body.result ?? null;
 }

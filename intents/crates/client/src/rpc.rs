@@ -13,12 +13,14 @@ use solana_transaction::versioned::VersionedTransaction;
 use sdp_intents_planner::{Account, ReturnData, Simulation, SimulationResult};
 use sdp_intents_spec::Address;
 
+use crate::json::from_base58;
 use crate::ClientError;
 
 pub use sdp_intents_message::{solana_address, v1_message};
 
+/// [`crate::json::base58`] for an address by value, as an iterator of addresses maps it.
 pub fn base58(address: Address) -> String {
-    bs58::encode(address.0).into_string()
+    crate::json::base58(&address)
 }
 
 /// A simulation as a v1 transaction with empty signatures, or as its fixed message of any version. A
@@ -82,10 +84,7 @@ pub fn ui_account(account: &UiAccount) -> Result<Account, ClientError> {
 }
 
 fn parse_address(text: &str) -> Result<Address, ClientError> {
-    let bytes = bs58::decode(text).into_vec().map_err(|error| ClientError::Decode(error.to_string()))?;
-    let bytes: [u8; 32] = bytes.try_into().map_err(|_| ClientError::Decode(format!("`{text}` is not an address")))?;
-
-    Ok(Address(bytes))
+    from_base58(text).ok_or_else(|| ClientError::Decode(format!("`{text}` is not an address")))
 }
 
 #[cfg(test)]

@@ -1,0 +1,40 @@
+# Local use only. The gateway admits one paid bunker execute.
+# Kora checks all inner instructions. The local API key protects its signing endpoint.
+[kora]
+rate_limit = 100
+cors_allow_origins = []
+
+[kora.lighthouse]
+enabled = false
+
+[kora.cache]
+enabled = false
+default_ttl = 300
+account_ttl = 60
+
+[kora.enabled_methods]
+sign_transaction = true
+sign_and_send_transaction = false
+get_payer_signer = true
+
+[validation]
+max_allowed_lamports = 10000000
+max_priority_fee_lamports = 0
+max_signatures = 1
+price_source = "Mock"
+allow_durable_transactions = false
+allowed_programs = "All"
+allowed_tokens = []
+allowed_spl_paid_tokens = []
+disallowed_accounts = []
+
+[validation.price]
+# The bunker enforces reimbursement. The local relay subsidizes account rent.
+type = "free"
+
+[validation.fee_payer_policy.system]
+allow_transfer = true
+allow_create_account = true
+
+[metrics]
+enabled = false

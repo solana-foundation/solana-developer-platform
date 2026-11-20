@@ -6,13 +6,10 @@
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
 use sdp_intents_spec::{version_seeds, Address, BaseType, Intent, REGISTRY_PROGRAM};
 
+use crate::borsh::LENGTH_PREFIX;
 use crate::documents::Documents;
 use crate::pda::find;
-use crate::value::Bytes;
 use crate::EngineError;
-
-/// The borsh length that comes before the document in the input.
-const LENGTH_PREFIX: usize = 4;
 
 /// The input that holds the stated intent, and the version accounts that its document names.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -42,9 +39,7 @@ pub(crate) fn stated_versions(documents: &Documents<'_>) -> Result<Option<Stated
 
 /// The registry's version account of `id`.
 pub fn version_address(kind: DocumentKind, id: &DocumentIdV1) -> Option<Address> {
-    let parts = version_seeds(kind, id)?.map(Bytes::borrowed);
-
-    find(&parts, &REGISTRY_PROGRAM).map(|derived| derived.address)
+    find(&version_seeds(kind, id)?, &REGISTRY_PROGRAM).map(|derived| derived.address)
 }
 
 /// The document of the stated intent at `input`, without its length.

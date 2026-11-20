@@ -110,4 +110,24 @@ pub enum RegistryError {
     NoStatedPayer,
     #[msg("The stated build differs from what the stated intent's own recipe builds")]
     WrongStatedBuild,
+    #[msg(
+        "A label is 1 to 30 printable characters without '|', '{', or '}', and a kind is 1 to 31 of a-z, 0-9, and '.'"
+    )]
+    BadLabel,
+    #[msg("The list holds this label for another address")]
+    LabelTaken,
+    #[msg("A list holds at most 255 kinds")]
+    TooManyKinds,
+    #[msg("The list does not hold this address")]
+    UnknownLabel,
+    #[msg("A label hint names no entry of the list for that address, or names an address twice")]
+    WrongLabelHint,
+    #[msg("The lists of addresses, labels, and kinds differ in length")]
+    UnevenLabels,
+    #[msg("A built instruction calls Lighthouse or names the segment's Lighthouse memory, which holds its snapshots")]
+    GuardMemoryInSpan,
+    #[msg("A minor version of an interface moves or changes an input, an output, or a postcondition of another")]
+    IncompatibleVersion,
+    #[msg("A built instruction names a payer outside a funder slot, where it could pay more than rent")]
+    PayerOutsideFunderSlot,
 }

@@ -3,10 +3,12 @@
 
 use std::path::PathBuf;
 
-use sdp_intents_client::{read_keypair_file, Client, Keypair, Signer as _};
+use sdp_intents_client::json::base58;
+use sdp_intents_client::{Client, Keypair, Signer as _};
 use sdp_intents_planner::{Budget, Transaction};
 use sdp_intents_spec::Address;
 
+use crate::args::{address, keypair};
 use crate::lint::Outcome;
 use sdp_intents_squads as squads;
 
@@ -25,8 +27,7 @@ pub struct SquadsCreateArgs {
 }
 
 pub fn run(args: &SquadsCreateArgs) -> Result<Outcome, String> {
-    let member = read_keypair_file(&args.keypair)
-        .map_err(|error| format!("cannot read the keypair `{}`: {error}", args.keypair.display()))?;
+    let member = keypair(&args.keypair)?;
     let create_key = Keypair::new();
     let client = Client::new(&args.rpc);
 
@@ -54,20 +55,16 @@ pub fn run(args: &SquadsCreateArgs) -> Result<Outcome, String> {
     client.send(&transaction, &[&member, &create_key]).map_err(|error| error.to_string())?;
 
     let multisig = squads::multisig_address(&create_address)?;
-    println!("multisig {}", bs58::encode(multisig.0).into_string());
-    println!("vault {}", bs58::encode(squads::vault_address(&multisig)?.0).into_string());
+    println!("multisig {}", base58(&multisig));
+    println!("vault {}", base58(&squads::vault_address(&multisig)?));
 
     Ok(Outcome::Clean)
 }
 
 fn parse_member(text: &str) -> Result<squads::Member, String> {
-    let (address, permissions) = text.split_once(':').ok_or_else(|| format!("`{text}` is not `<address>:<mask>`"))?;
-    let key = bs58::decode(address)
-        .into_vec()
-        .ok()
-        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-        .ok_or_else(|| format!("`{address}` is not an address"))?;
+    let (member, permissions) = text.split_once(':').ok_or_else(|| format!("`{text}` is not `<address>:<mask>`"))?;
+    let key = address(member)?;
     let permissions = permissions.parse().map_err(|_| format!("`{permissions}` is not a permission mask"))?;
 
-    Ok(squads::Member { key: Address(key), permissions })
+    Ok(squads::Member { key, permissions })
 }

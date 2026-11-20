@@ -1,7 +1,7 @@
 //! Decompiles every definition in `intents/definitions`, and compiles the JSON again.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use sdp_intents_spec::wire::DocumentIdV1;
 use sdp_intents_spec::{Address, SpecError};
@@ -56,15 +56,25 @@ struct SourceFile {
     text: String,
 }
 
-/// `{organization}/{folder}/{name}/{version}.json`, without the index files.
+/// `{organization}/{folder}/{name folders}/{version}.json`, without the index files.
 fn files(folder: &str) -> Vec<SourceFile> {
-    let mut files: Vec<SourceFile> = organization_names()
+    let mut folders: Vec<PathBuf> = organization_names()
         .iter()
-        .flat_map(|organization| {
-            let folder = Path::new(DEFINITIONS).join(organization).join(folder);
-            fs::read_dir(folder).into_iter().flatten().map(|entry| entry.unwrap().path())
-        })
-        .flat_map(|document| fs::read_dir(document).unwrap().map(|entry| entry.unwrap().path()))
+        .map(|organization| Path::new(DEFINITIONS).join(organization).join(folder))
+        .collect();
+    let mut paths = Vec::new();
+
+    while let Some(folder) = folders.pop() {
+        for path in fs::read_dir(folder).into_iter().flatten().map(|entry| entry.unwrap().path()) {
+            match path.is_dir() {
+                true => folders.push(path),
+                false => paths.push(path),
+            }
+        }
+    }
+
+    let mut files: Vec<SourceFile> = paths
+        .into_iter()
         .filter(|path| path.extension().is_some_and(|extension| extension == "json"))
         .filter(|path| path.file_name().is_some_and(|name| name != "index.json"))
         .map(|path| {
@@ -183,12 +193,14 @@ fn without_dropped_keys(value: &Value, top: bool) -> Value {
     match value {
         Value::Object(map) => Value::Object(
             map.iter()
-                .filter(|(key, _)| key.as_str() != "annotations" && !(top && key.as_str() == "name"))
+                .filter(|(key, _)| key.as_str() != "annotations" && !(top && matches!(key.as_str(), "name" | "index")))
                 .map(|(key, value)| (key.clone(), without_dropped_keys(value, false)))
                 .collect(),
         ),
         Value::Array(values) => Value::Array(values.iter().map(|value| without_dropped_keys(value, false)).collect()),
-        other => other.clone(),
+        other @ Value::Null | other @ Value::Bool(_) | other @ Value::Number(_) | other @ Value::String(_) => {
+            other.clone()
+        }
     }
 }
 
@@ -244,7 +256,7 @@ fn decompiled_json_differs_from_the_source_only_in_canonical_spellings() {
         format!("{} /cluster: \"5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d\" became \"mainnet\"", definition.path)
     });
 
-    let flag_order = "solana.org/implementations/hastra-prime-unstake/1.0.0.json /recipe/accounts/1: \
+    let flag_order = "solana.org/implementations/hastra/prime/vault/withdraw.json /recipe/accounts/1: \
                       keys [\"name\", \"address\", \"signer\", \"writable\"] became [\"name\", \"address\", \"writable\", \"signer\"]";
 
     let mut expected: Vec<String> = clusters.chain([flag_order.to_owned()]).collect();
@@ -318,12 +330,12 @@ fn keeps_a_declared_account_that_looks_added() {
 #[test]
 fn a_flow_takes_the_worst_tier_of_its_steps() {
     let tree = compile_tree();
-    let flow = tree.implementations.iter().find(|definition| definition.path.contains("shield-and-transfer")).unwrap();
+    let flow = tree.implementations.iter().find(|definition| definition.path.contains("shieldFirst")).unwrap();
     let implementation = sdp_intents_spec::Implementation::parse(&flow.bytes).unwrap();
-    assert_eq!(implementation.tier().unwrap(), 2);
+    assert_eq!(implementation.declared_flow_tier().unwrap().map(|tier| tier.claimed()), Some(2));
 
     let flow_doc = implementation.flow().unwrap().unwrap();
-    let flow_doc_start = core::ptr::from_ref(flow_doc) as usize - flow.bytes.as_ptr() as usize;
+    let flow_doc_start = core::ptr::from_ref(flow_doc).addr() - flow.bytes.as_ptr().addr();
     let mut untiered = flow.bytes.clone();
     untiered[flow_doc_start + core::mem::offset_of!(sdp_intents_spec::wire::FlowDocV1, max_tier)] = 0;
 
@@ -331,7 +343,7 @@ fn a_flow_takes_the_worst_tier_of_its_steps() {
 }
 
 /// Every circuit, interface, and implementation but the flows, with `edit` applied to each
-/// implementation's text, and the text of the shield-and-transfer flow.
+/// implementation's text, and the text of the `privacyRings.token.transfer.shieldFirst` flow.
 fn catalog_and_flow(edit: impl Fn(&str) -> String) -> (Catalog, String) {
     let mut catalog = publishers();
     for file in files("circuits") {
@@ -349,7 +361,7 @@ fn catalog_and_flow(edit: impl Fn(&str) -> String) -> (Catalog, String) {
         catalog.compile_implementation(&edit(&file.text)).unwrap();
     }
 
-    let flow = flows.into_iter().find(|file| file.path.contains("shield-and-transfer")).unwrap();
+    let flow = flows.into_iter().find(|file| file.path.contains("shieldFirst")).unwrap();
 
     (catalog, flow.text)
 }
@@ -404,4 +416,51 @@ fn a_flow_refuses_two_steps_of_one_name() {
     let report = catalog.compile_implementation(&renamed).unwrap_err();
 
     assert!(report.diagnostics.iter().any(|finding| finding.code == crate::diagnostic::Code::DuplicateName));
+}
+
+/// The length of every array and the keys of every object, by pointer.
+fn element_counts(pointer: &str, value: &Value, counts: &mut Vec<(String, usize)>) {
+    match value {
+        Value::Array(values) => {
+            counts.push((pointer.to_owned(), values.len()));
+            values
+                .iter()
+                .enumerate()
+                .for_each(|(index, value)| element_counts(&format!("{pointer}/{index}"), value, counts));
+        }
+        Value::Object(map) => {
+            counts.push((pointer.to_owned(), map.len()));
+            map.iter().for_each(|(key, value)| element_counts(&format!("{pointer}/{key}"), value, counts));
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
+/// Each element of a source file is one element of the document, or the compile fails. A compile
+/// that dropped an instruction, an account, a step, or an outcome would show as a shorter array.
+#[test]
+fn decompile_keeps_the_count_of_every_element() {
+    let tree = compile_tree();
+
+    for Decompiled { definition, json } in tree.decompiled() {
+        let source = without_dropped_keys(&serde_json::from_str::<Value>(&definition.text).unwrap(), true);
+        let (mut source_counts, mut decompiled_counts) = (Vec::new(), Vec::new());
+        element_counts("", &source, &mut source_counts);
+        element_counts("", &json, &mut decompiled_counts);
+
+        for (pointer, count) in source_counts.iter().filter(|(pointer, _)| !pointer.is_empty()) {
+            let decompiled = decompiled_counts.iter().find(|(other, _)| other == pointer).map(|(_, count)| *count);
+
+            if let Some(decompiled) = decompiled {
+                assert_eq!(decompiled, *count, "{} {pointer} holds {count} elements in the source", definition.path);
+            }
+        }
+
+        let arrays =
+            source_counts.iter().filter(|(pointer, _)| pointer.ends_with("instructions") || pointer.ends_with("steps"));
+        for (pointer, count) in arrays {
+            let decompiled = decompiled_counts.iter().find(|(other, _)| other == pointer).map(|(_, count)| *count);
+            assert_eq!(decompiled, Some(*count), "{} {pointer}", definition.path);
+        }
+    }
 }

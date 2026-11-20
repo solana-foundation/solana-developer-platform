@@ -7,15 +7,13 @@
 //! versions in place of its intent (`sdp_intents_spec::DerivedStepIntent`).
 
 use sdp_intents_engine::{Chain, Payers, Recipe, Resolution};
-use sdp_intents_spec::builder::{StagedResult, CARRIED, DERIVED, INLINE, PAYER_RENT_PLACEHOLDER};
-use sdp_intents_spec::wire::DocumentKind;
-use sdp_intents_spec::{
-    Address, DerivedStepIntent, Implementation, Intent, RecipeKind, StepVersions, REGISTRY_PROGRAM, VERSION_HEADER_LEN,
-};
+use sdp_intents_spec::builder::{CARRIED, DERIVED, INLINE, PAYER_RENT_PLACEHOLDER};
+use sdp_intents_spec::{Address, DerivedStepIntent, Implementation, Intent, RecipeKind, StepVersions};
 
 use crate::plan::Built;
-use crate::registry::version_address;
+use crate::registry::{intent_versions, read_version};
 use crate::segment::{Earlier, MAX_BUILDER_SIMULATIONS};
+use crate::simulation::{BuilderAnswer, BuilderResult};
 use crate::{PlanError, Simulation, SimulationResult};
 
 pub(crate) enum StatedBuildStep {
@@ -50,14 +48,9 @@ struct Unit {
 
 impl Unit {
     fn new(intent: &[u8]) -> Result<Self, PlanError> {
-        let parsed = Intent::parse(intent)?;
-
         Ok(Self {
             intent: intent.to_vec(),
-            versions: [
-                version_address(DocumentKind::Interface, parsed.interface())?,
-                version_address(DocumentKind::Implementation, parsed.implementation())?,
-            ],
+            versions: intent_versions(&Intent::parse(intent)?)?,
             documents: None,
             extra_accounts: Vec::new(),
             references: Vec::new(),
@@ -131,32 +124,21 @@ impl StatedBuildPlanner {
         let builder = self.awaiting.take().ok_or(PlanError::OutOfOrder)?;
         let unit = self.units.get_mut(self.current).ok_or(PlanError::OutOfOrder)?;
 
-        if let Some(error) = result.error {
-            return Err(PlanError::Simulation { error, logs: result.logs });
-        }
+        let answer = BuilderAnswer::read(builder, result)?;
 
-        let return_data =
-            result.return_data.filter(|data| data.program == builder).ok_or(PlanError::NoBuilderResult)?;
-        let scratch = result.accounts.into_iter().next().flatten().ok_or(PlanError::NoScratch)?;
-
-        match StagedResult::parse(&return_data.data, &scratch.data)? {
-            StagedResult::Ready(ready) if ready.signers()?.is_empty() => {
+        match answer.result()? {
+            BuilderResult::Ready(ready) if ready.signers()?.is_empty() => {
                 let section = compact_section(ready.instruction_section()?, &unit.references)?;
                 unit.build = Some(build_bytes(&section, ready.bumps()?, &unit.extra_accounts, ready.outputs()?)?);
                 self.builder_simulations = 0;
 
                 Ok(())
             }
-            StagedResult::Ready(_) => Err(PlanError::StatedRecipe),
-            StagedResult::MoreAccounts(addresses) => {
+            BuilderResult::Ready(_) => Err(PlanError::StatedRecipe),
+            BuilderResult::MoreAccounts(addresses) => {
                 unit.extra_accounts.extend_from_slice(addresses);
 
                 Ok(())
-            }
-            StagedResult::Refused(refused) => {
-                let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-
-                Err(PlanError::Refused { code: text(refused.code), message: text(refused.message) })
             }
         }
     }
@@ -212,7 +194,12 @@ impl StatedBuildPlanner {
 
                 Ok(StatedBuildStep::Simulate(simulation))
             }
-            _ => Err(PlanError::StatedRecipe),
+            RecipeKind::Remote
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::Shielded
+            | RecipeKind::Flow
+            | RecipeKind::Read
+            | RecipeKind::RemoteOutputs => Err(PlanError::StatedRecipe),
         }
     }
 
@@ -222,7 +209,7 @@ impl StatedBuildPlanner {
             false => self.units.first().and_then(|unit| unit.build.clone()).ok_or(PlanError::OutOfOrder)?,
             true => {
                 let steps = self.units.get(1..).unwrap_or_default();
-                let count = u32::try_from(steps.len()).map_err(|_| too_long(steps.len()))?;
+                let count = u32::try_from(steps.len()).map_err(|_| PlanError::too_long(steps.len()))?;
                 let listed = steps
                     .iter()
                     .zip(0u8..)
@@ -337,15 +324,9 @@ const SECTION_META_LEN: usize = 32 + 1;
 
 /// Copies both documents out of the registry's version accounts.
 fn documents_in<C: Chain>(chain: &C, versions: &[Address; 2]) -> Result<[Vec<u8>; 2], PlanError> {
-    let document = |address: &Address| {
-        let account = chain.account(address).ok_or(PlanError::Unresolved)?;
-        let document = account.data.get(VERSION_HEADER_LEN..).filter(|_| *account.owner == REGISTRY_PROGRAM);
-
-        document.map(<[u8]>::to_vec).ok_or(PlanError::NotAVersion(*address))
-    };
     let [interface, implementation] = versions;
 
-    Ok([document(interface)?, document(implementation)?])
+    Ok([read_version(chain, interface)?.to_vec(), read_version(chain, implementation)?.to_vec()])
 }
 
 fn build_bytes(section: &[u8], bumps: &[u8], extra: &[Address], outputs: &[u8]) -> Result<Vec<u8>, PlanError> {
@@ -357,11 +338,7 @@ fn build_bytes(section: &[u8], bumps: &[u8], extra: &[Address], outputs: &[u8]) 
 /// `bytes`, which hold items of `item_len`, behind a `u32` count of items.
 fn listed(bytes: &[u8], item_len: usize) -> Result<Vec<u8>, PlanError> {
     let count = bytes.len().checked_div(item_len).and_then(|count| u32::try_from(count).ok());
-    let count = count.ok_or_else(|| too_long(bytes.len()))?;
+    let count = count.ok_or_else(|| PlanError::too_long(bytes.len()))?;
 
     Ok([&count.to_le_bytes()[..], bytes].concat())
-}
-
-fn too_long(used: usize) -> PlanError {
-    PlanError::DoesNotFit { limit: crate::Limit::Bytes, used, max: u32::MAX as usize }
 }

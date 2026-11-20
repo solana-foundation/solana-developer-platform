@@ -23,6 +23,7 @@ use spr_transaction::instructions::transact::{ConfidentialTransaction, SppProofI
 use spr_transaction::{Mint, WalletUtxo};
 
 use crate::program::PROGRAM;
+use crate::text;
 
 /// `payer`, `output_tree`, the pool, the System program, and the ring's config.
 const FIXED_ACCOUNTS: usize = 5;
@@ -215,7 +216,7 @@ impl RingDraft {
 /// How long a read waits for the indexer to reach the chain.
 const INDEXER_WAIT: Duration = Duration::from_secs(30);
 
-/// Runs `read` again while the indexer lags the chain, for up to [`INDEXER_WAIT`]: a note that
+/// Runs `read` again while the indexer lags the chain, for up to `INDEXER_WAIT`: a note that
 /// just landed has no proof yet, and a root that just changed is not in the indexer yet.
 pub fn after_indexer<T>(mut read: impl FnMut() -> Result<T, String>) -> Result<T, String> {
     let deadline = Instant::now().checked_add(INDEXER_WAIT).ok_or("the clock overflows")?;
@@ -260,8 +261,4 @@ impl Deposit {
             token_program: self.token_program,
         }))
     }
-}
-
-fn text(cause: impl core::fmt::Display) -> String {
-    cause.to_string()
 }

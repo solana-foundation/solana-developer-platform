@@ -2,19 +2,15 @@
 //! run under CPI, so the registry's `check_intent_after` evaluates the same guards against the
 //! guarded accounts before and after the span, with the bounds that the assertions encode.
 
+use sdp_intents_engine::token::{is_token_account, AMOUNT, CLOSE_AUTHORITY, DELEGATE, DELEGATED_AMOUNT, OWNER};
 use sdp_intents_spec::Address;
 
 use crate::assertions::Guard;
 use crate::guards::{GuardedAccount, TokenGuard};
 use crate::GuardError;
 
-const AMOUNT: core::ops::Range<usize> = 64..72;
-const OWNER: core::ops::Range<usize> = 32..64;
-/// The delegate's `COption`: a 4-byte tag, then the address.
-const DELEGATE: core::ops::Range<usize> = 72..108;
-const DELEGATED_AMOUNT: core::ops::Range<usize> = 121..129;
-const CLOSE_AUTHORITY: core::ops::Range<usize> = 129..165;
 const SOME: [u8; 4] = [1, 0, 0, 0];
+const SYSTEM_PROGRAM: Address = Address([0; 32]);
 
 impl Guard<'_, '_> {
     /// Fails unless every guard holds from `self.accounts`, the state before the span, to `after`,
@@ -32,12 +28,28 @@ impl Guard<'_, '_> {
 
         for guard in &guards.tokens {
             let (before, after) = before(&guard.address).zip(find(&guard.address)).ok_or(GuardError::Violated)?;
+            check(is_token(before) && is_token(after))?;
             token_holds(guard, before.data, after.data)?;
         }
 
         for guard in &guards.new_accounts {
             let account = find(&guard.address).ok_or(GuardError::Violated)?;
-            check(amount(account.data)? >= guard.min)?;
+            check(is_token(account) && amount(account.data)? >= guard.min)?;
+        }
+
+        for guard in &guards.authorities {
+            let (before, after) = before(&guard.address).zip(find(&guard.address)).ok_or(GuardError::Violated)?;
+            let unchanged = guard.fields.iter().all(|field| {
+                let range = usize::from(field.bytes.start)..usize::from(field.bytes.end);
+                before.data.get(range.clone()).is_some() && before.data.get(range.clone()) == after.data.get(range)
+            });
+            check(unchanged)?;
+        }
+
+        for guard in &guards.frames {
+            let account = find(&guard.address).ok_or(GuardError::Violated)?;
+            let data_len = u64::try_from(account.data.len()).map_err(|_| GuardError::Overflow)?;
+            check(account.owner == SYSTEM_PROGRAM && data_len == guard.data_len)?;
         }
 
         Ok(())
@@ -72,6 +84,10 @@ fn token_holds(guard: &TokenGuard, before: &[u8], after: &[u8]) -> Result<(), Gu
             check(named && delegated.is_some_and(|delegated| delegated <= delegation.max))
         }
     }
+}
+
+fn is_token(account: &GuardedAccount<'_>) -> bool {
+    is_token_account(&account.owner, account.data)
 }
 
 fn amount(data: &[u8]) -> Result<u64, GuardError> {

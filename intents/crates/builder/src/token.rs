@@ -1,46 +1,76 @@
 //! The token instructions that builders add most, for SPL Token and Token-2022. Both programs use
 //! the same layout for these instructions and for the base of a mint and a token account.
 
-use pinocchio::account::AccountView;
+use pinocchio::account::{AccountView, Ref};
 use pinocchio::address::Address;
+use sdp_intents_engine::token::{is_token_account, AMOUNT, MINT, OWNER};
 
-use crate::programs::{ASSOCIATED_TOKEN, SYSTEM, TOKEN, TOKEN_2022};
+use crate::account::{is_uninitialized, Slot};
+use crate::layout::spec_address;
+use crate::programs::{ASSOCIATED_TOKEN, SYSTEM};
 use crate::{Build, BuildError, Meta};
 
 const CREATE_IDEMPOTENT: u8 = 1;
 const TRANSFER_CHECKED: u8 = 12;
-/// A mint's decimals are byte 44 of its data.
-const MINT_DECIMALS_OFFSET: usize = 44;
-const TOKEN_ACCOUNT_AMOUNT_OFFSET: usize = 64;
 
 /// The seeds of the associated token account of `owner` for `mint`.
 pub(crate) fn ata_seeds<'s>(owner: &'s Address, mint: &'s Address, token_program: &'s Address) -> [&'s [u8]; 3] {
     [owner.as_ref(), token_program.as_ref(), mint.as_ref()]
 }
 
-/// The decimals of a mint of either token program.
-pub fn mint_decimals(mint: &AccountView) -> Result<u8, BuildError> {
-    let data = mint.try_borrow().map_err(|_| BuildError::WrongAccounts)?;
-
-    data.get(MINT_DECIMALS_OFFSET).copied().ok_or(BuildError::WrongAccounts)
+/// A token account of either token program, read in place.
+pub struct TokenAccount<'a> {
+    token_program: Address,
+    data: Ref<'a, [u8]>,
 }
 
-/// The amount in a token account of either token program, or `None` when the account does not
-/// exist: it holds no lamports. An account that exists and that no token program owns is an error.
-/// The caller checks the mint and the token owner.
-pub fn token_account_amount(account: &AccountView) -> Result<Option<u64>, BuildError> {
-    if account.lamports() == 0 {
-        return Ok(None);
+impl TokenAccount<'_> {
+    pub fn mint(&self) -> Option<&[u8]> {
+        self.data.get(MINT)
     }
 
-    if !(account.owned_by(&TOKEN) || account.owned_by(&TOKEN_2022)) {
-        return Err(BuildError::WrongAccounts);
+    pub fn owner(&self) -> Option<&[u8]> {
+        self.data.get(OWNER)
     }
 
+    pub fn amount(&self) -> Result<u64, BuildError> {
+        let amount = self.data.get(AMOUNT).and_then(|bytes| bytes.first_chunk::<8>());
+
+        amount.map(|bytes| u64::from_le_bytes(*bytes)).ok_or(BuildError::WrongAccounts)
+    }
+
+    /// A token account of `token_program` that holds `mint` for `owner`.
+    pub fn holds(&self, owner: &Address, mint: &Address, token_program: &Address) -> bool {
+        self.token_program == *token_program
+            && self.mint() == Some(mint.as_ref())
+            && self.owner() == Some(owner.as_ref())
+    }
+}
+
+/// `account` as a token account of either token program. An account that the System program owns
+/// with no data is not created yet, whatever its lamports.
+pub fn token_slot(account: &AccountView) -> Result<Slot<TokenAccount<'_>>, BuildError> {
+    if is_uninitialized(account) {
+        return Ok(Slot::Uninitialized);
+    }
+
+    let token_program = *account.owner();
     let data = account.try_borrow().map_err(|_| BuildError::WrongAccounts)?;
-    let amount = data.get(TOKEN_ACCOUNT_AMOUNT_OFFSET..).and_then(|rest| rest.first_chunk::<8>());
 
-    amount.map(|bytes| Some(u64::from_le_bytes(*bytes))).ok_or(BuildError::WrongAccounts)
+    match is_token_account(&spec_address(&token_program), &data) {
+        true => Ok(Slot::Initialized(TokenAccount { token_program, data })),
+        false => Ok(Slot::Foreign),
+    }
+}
+
+/// The amount in a token account of either token program, or `None` when the account is not
+/// created yet. An account of another kind is an error. The caller checks the mint and the owner.
+pub fn token_account_amount(account: &AccountView) -> Result<Option<u64>, BuildError> {
+    match token_slot(account)? {
+        Slot::Uninitialized => Ok(None),
+        Slot::Initialized(token) => token.amount().map(Some),
+        Slot::Foreign => Err(BuildError::WrongAccounts),
+    }
 }
 
 impl Build<'_> {
@@ -81,7 +111,7 @@ impl Build<'_> {
         token_program: &Address,
     ) -> Result<(), BuildError> {
         let accounts = [
-            Meta::rent_payer(),
+            Meta::create_funder(),
             Meta::writable(account),
             Meta::readonly(owner),
             Meta::readonly(mint),
@@ -92,10 +122,10 @@ impl Build<'_> {
         self.instruction(&ASSOCIATED_TOKEN, &accounts, &[CREATE_IDEMPOTENT])
     }
 
-    /// Creates `account`, the associated token account of `owner` for `mint`, only when it holds no
-    /// lamports. The planner refuses an instruction that names a payer and creates no account, so a
-    /// builder that reads the account adds the create only when it is needed. The ATA program checks
-    /// the address.
+    /// Creates `account`, the associated token account of `owner` for `mint`, only when it is not
+    /// created yet. The planner refuses an instruction that names a payer and creates no account, so
+    /// a builder that reads the account adds the create only when it is needed. An existing account
+    /// that is not that token account fails the build. The ATA program checks the address.
     pub fn create_associated_token_account_if_missing(
         &mut self,
         account: &AccountView,
@@ -103,11 +133,13 @@ impl Build<'_> {
         mint: &Address,
         token_program: &Address,
     ) -> Result<(), BuildError> {
-        if account.lamports() > 0 {
-            return Ok(());
+        match token_slot(account)? {
+            Slot::Uninitialized => {
+                self.create_associated_token_account_idempotent_at(account.address(), owner, mint, token_program)
+            }
+            Slot::Initialized(token) if token.holds(owner, mint, token_program) => Ok(()),
+            Slot::Initialized(_) | Slot::Foreign => Err(BuildError::WrongAccounts),
         }
-
-        self.create_associated_token_account_idempotent_at(account.address(), owner, mint, token_program)
     }
 
     /// `transferChecked`, with `extra_accounts` after the four that it names, such as the accounts
@@ -148,6 +180,7 @@ pub struct TransferChecked<'a> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::programs::TOKEN;
 
     fn address(text: &str) -> Address {
         Address::from_str_const(text)

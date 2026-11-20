@@ -1,0 +1,38 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/registry.remove",
+  "version": "1.0.0",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": {
+      "solana.org/sdp.registry.remove": ["1.0.0"]
+    }
+  },
+  "inputs": [
+    {
+      "name": "authority",
+      "type": "address",
+      "signer": true
+    },
+    {
+      "name": "document",
+      "type": "string"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "kind",
+      "type": "string"
+    }
+  ],
+  "display": "Remove {inputs.document}",
+  "postConditions": [
+    {
+      "noOtherOutflows": {
+        "from": "{inputs.authority}"
+      },
+      "message": "nothing leaves {inputs.authority}"
+    }
+  ]
+}

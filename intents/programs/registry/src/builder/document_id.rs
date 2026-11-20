@@ -1,15 +1,14 @@
-//! A document id as the signer reads it in the message: `solana.org/bpf-upgrade`, and
-//! `solana.org/bpf-upgrade@1.1.0` when it names one version. The parser accepts only the canonical
+//! A document id as the signer reads it in the message: `solana.org/bpf.program.upgrade`, and
+//! `solana.org/bpf.program.upgrade@1.1.0` when it names one version. The parser accepts only the canonical
 //! form. The SHA-256 of these exact bytes derives each account, so the text that the signer reads is
 //! the document that the change touches.
 
+use crate::state::organization::{is_name, MAX_ORGANIZATION_NAME};
 use crate::state::semver;
 use crate::state::wire::SemverV1;
 
 use crate::builder::refusal::Refusal;
 
-/// `crate::state::organization::MAX_ORGANIZATION_NAME`.
-const MAX_ORGANIZATION_NAME: usize = 64;
 const MAX_NAME: usize = 128;
 
 #[derive(Clone, Copy)]
@@ -28,7 +27,7 @@ impl<'a> DocumentId<'a> {
         };
         let (organization, name) = id.split_once('/').ok_or(Refusal::BadId)?;
 
-        if !is_name(organization, MAX_ORGANIZATION_NAME) || !is_name(name, MAX_NAME) {
+        if !is_name(organization.as_bytes(), MAX_ORGANIZATION_NAME) || !is_name(name.as_bytes(), MAX_NAME) {
             return Err(Refusal::BadId);
         }
 
@@ -61,17 +60,10 @@ impl<'a> DocumentId<'a> {
 pub fn organization_name(text: &[u8]) -> Result<&str, Refusal> {
     let name = core::str::from_utf8(text).map_err(|_| Refusal::BadId)?;
 
-    match is_name(name, MAX_ORGANIZATION_NAME) {
+    match is_name(text, MAX_ORGANIZATION_NAME) {
         true => Ok(name),
         false => Err(Refusal::BadId),
     }
-}
-
-/// The compiler's id rule: 1 or more letters, digits, `.`, `-`, and `_`.
-fn is_name(part: &str, max_len: usize) -> bool {
-    let valid = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_');
-
-    !part.is_empty() && part.len() <= max_len && part.bytes().all(valid)
 }
 
 fn parse_version(text: &str) -> Result<SemverV1, Refusal> {
@@ -99,9 +91,9 @@ mod tests {
 
     #[test]
     fn parses_only_the_canonical_form() {
-        let id = DocumentId::parse(b"solana.org/bpf-upgrade@1.10.0").unwrap();
+        let id = DocumentId::parse(b"solana.org/bpf.program.upgrade@1.10.0").unwrap();
         assert_eq!(id.organization, b"solana.org");
-        assert_eq!(id.name, b"bpf-upgrade");
+        assert_eq!(id.name, b"bpf.program.upgrade");
         assert!(id.version == Some(semver(1, 10, 0)));
 
         for bad in

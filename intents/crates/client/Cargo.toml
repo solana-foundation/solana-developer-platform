@@ -9,11 +9,15 @@ rust-version.workspace = true
 
 # `solana-rpc-client` is the RPC client. The other Solana crates and `base64` are the types that its
 # API takes and returns, pinned to the versions that it uses, so they add no code to the build.
+# `tokio` resolves a remote endpoint's host name in `remote/transport.rs`. `reqwest` already builds
+# it, so it adds no code either.
 [dependencies]
 base64.workspace = true
 bs58.workspace = true
 reqwest = { version = "=0.12.28", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+sdp-intents-bunker-text.workspace = true
 sdp-intents-check-call.workspace = true
+sdp-intents-compiler.workspace = true
 sdp-intents-message.workspace = true
 sdp-intents-planner.workspace = true
 sdp-intents-render.workspace = true
@@ -31,9 +35,10 @@ solana-rpc-client-api = "=4.3.2"
 solana-signature = "=3.5.2"
 solana-signer = "=3.0.1"
 solana-transaction = "=4.3.0"
+tokio = { version = "=1.54.1", features = ["net"] }
 
 [dev-dependencies]
-sdp-intents-compiler.workspace = true
+tokio = { version = "=1.54.1", features = ["macros", "rt"] }
 wincode = "=0.6.3"
 
 [lints]

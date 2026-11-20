@@ -1,6 +1,6 @@
 //! Encodings: their names, which value types each one can hold, and how a literal turns into bytes.
 
-use sdp_intents_spec::{BaseType, Encoding, ValueType};
+use sdp_intents_spec::{Address, BaseType, Encoding, ValueType};
 
 /// `hex` exists only in JSON: the compiler turns a hex literal into bytes, so it never reaches the
 /// binary form.
@@ -32,6 +32,10 @@ pub fn parse(name: &str) -> Option<EncodingName> {
     NAMES.iter().find(|(known, _)| *known == name).map(|(_, encoding)| *encoding)
 }
 
+pub fn wire_name(wire: Encoding) -> Option<&'static str> {
+    NAMES.iter().find(|(_, name)| *name == EncodingName::Wire(wire)).map(|(text, _)| *text)
+}
+
 /// The type of the value that a reference names, as an encoding sees it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shape {
@@ -55,29 +59,21 @@ pub fn fits(encoding: Encoding, shape: Shape) -> bool {
         BaseType::Address | BaseType::Mint => encoding == Encoding::Address,
         BaseType::String => encoding == Encoding::Utf8,
         BaseType::Bytes => false,
-        integer => integer_width(integer)
+        integer @ BaseType::U8
+        | integer @ BaseType::U16
+        | integer @ BaseType::U32
+        | integer @ BaseType::U64
+        | integer @ BaseType::U128
+        | integer @ BaseType::I8
+        | integer @ BaseType::I16
+        | integer @ BaseType::I32
+        | integer @ BaseType::I64
+        | integer @ BaseType::I128
+        | integer @ BaseType::Intent
+        | integer @ BaseType::StatedIntent => integer_width(integer)
             .zip(integer_encoding(encoding))
             .is_some_and(|(value, room)| value.signed == room.signed && room.bits >= value.bits),
     }
-}
-
-/// The little-endian encoding of an integer type at its own width.
-pub fn integer_encoding_of(base: BaseType) -> Option<Encoding> {
-    let encoding = match base {
-        BaseType::U8 => Encoding::U8,
-        BaseType::U16 => Encoding::U16Le,
-        BaseType::U32 => Encoding::U32Le,
-        BaseType::U64 => Encoding::U64Le,
-        BaseType::U128 => Encoding::U128Le,
-        BaseType::I8 => Encoding::I8,
-        BaseType::I16 => Encoding::I16Le,
-        BaseType::I32 => Encoding::I32Le,
-        BaseType::I64 => Encoding::I64Le,
-        BaseType::I128 => Encoding::I128Le,
-        _ => return None,
-    };
-
-    Some(encoding)
 }
 
 /// The bytes of a literal in `encoding`, or the reason that the text is not such a literal.
@@ -96,8 +92,21 @@ pub fn literal_bytes(encoding: EncodingName, text: &str) -> Result<Vec<u8>, Stri
         },
         Encoding::Address => address(text).map(|address| address.to_vec()),
         Encoding::Utf8 => Ok(text.as_bytes().to_vec()),
-        integer => integer_literal(integer, text),
+        integer @ Encoding::U8
+        | integer @ Encoding::U16Le
+        | integer @ Encoding::U32Le
+        | integer @ Encoding::U64Le
+        | integer @ Encoding::U128Le
+        | integer @ Encoding::I8
+        | integer @ Encoding::I16Le
+        | integer @ Encoding::I32Le
+        | integer @ Encoding::I64Le
+        | integer @ Encoding::I128Le => integer_literal(integer, text),
     }
+}
+
+pub fn base58(address: &Address) -> String {
+    bs58::encode(address.0).into_string()
 }
 
 pub fn address(text: &str) -> Result<[u8; 32], String> {
@@ -113,39 +122,13 @@ struct IntegerWidth {
 }
 
 fn integer_width(base: BaseType) -> Option<IntegerWidth> {
-    let (bits, signed) = match base {
-        BaseType::U8 => (8, false),
-        BaseType::U16 => (16, false),
-        BaseType::U32 => (32, false),
-        BaseType::U64 => (64, false),
-        BaseType::U128 => (128, false),
-        BaseType::I8 => (8, true),
-        BaseType::I16 => (16, true),
-        BaseType::I32 => (32, true),
-        BaseType::I64 => (64, true),
-        BaseType::I128 => (128, true),
-        _ => return None,
-    };
+    let bits = u32::try_from(base.integer_len()?).ok()?.checked_mul(8)?;
 
-    Some(IntegerWidth { bits, signed })
+    Some(IntegerWidth { bits, signed: base.is_signed() })
 }
 
 fn integer_encoding(encoding: Encoding) -> Option<IntegerWidth> {
-    let base = match encoding {
-        Encoding::U8 => BaseType::U8,
-        Encoding::U16Le => BaseType::U16,
-        Encoding::U32Le => BaseType::U32,
-        Encoding::U64Le => BaseType::U64,
-        Encoding::U128Le => BaseType::U128,
-        Encoding::I8 => BaseType::I8,
-        Encoding::I16Le => BaseType::I16,
-        Encoding::I32Le => BaseType::I32,
-        Encoding::I64Le => BaseType::I64,
-        Encoding::I128Le => BaseType::I128,
-        _ => return None,
-    };
-
-    integer_width(base)
+    integer_width(encoding.integer_type()?)
 }
 
 /// Parses decimal digits into the little-endian bytes of the encoding's width.

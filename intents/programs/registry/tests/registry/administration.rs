@@ -2,8 +2,8 @@
 //! head, removals, deprecations, authorities, the approval policy, and publishing. Each message names
 //! its documents by id. The organization authority signs each change, and another key pays.
 //!
-//! The administered documents are `program.upgrade` with `bpf-upgrade` 1.0.0 approved, and
-//! `bpf-upgrade` 1.1.0 published and not approved.
+//! The administered documents are `program.upgrade` with `bpf.program.upgrade` 1.0.0 approved, and
+//! `bpf.program.upgrade` 1.1.0 published and not approved.
 
 use anchor_lang::Address;
 use anchor_v2_testing::litesvm::LiteSVM;
@@ -16,39 +16,34 @@ use sdp_intents_spec::wire::{DocumentKind, SemverV1};
 
 use crate::client::{self, IndexChange};
 use crate::fixture::{write_buffer, Organization};
-use crate::intents::{catalog, report, spec_address};
+use crate::intents::{catalog, intent_text, read, report};
 use crate::svm::{failure, funded, send, send_plan, svm, Failure, SOL};
 use crate::upgrade::publish_program_documents;
 
-const DEFINITIONS: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../definitions/solana.org");
-pub(crate) const BPF_UPGRADE: &str = "bpf-upgrade";
+pub(crate) const BPF_UPGRADE: &str = "bpf.program.upgrade";
 /// 2026-11-14T20:00:00Z.
 const END_OF_LIFE: u64 = 1_794_686_400;
 
 /// Each administration interface with its implementation.
 pub(crate) const OPERATIONS: [(&str, &str); 9] = [
-    ("registry.approve", "registry-approve"),
-    ("registry.unapprove", "registry-unapprove"),
-    ("registry.setHead", "registry-set-head"),
-    ("registry.remove", "registry-remove"),
-    ("registry.deprecate", "registry-deprecate"),
-    ("registry.undeprecate", "registry-undeprecate"),
-    ("registry.setAuthority", "registry-set-authority"),
-    ("registry.setApprovalPolicy", "registry-set-approval-policy"),
-    ("registry.publish", "registry-publish"),
+    ("registry.approve", "sdp.registry.approve"),
+    ("registry.unapprove", "sdp.registry.unapprove"),
+    ("registry.setHead", "sdp.registry.setHead"),
+    ("registry.remove", "sdp.registry.remove"),
+    ("registry.deprecate", "sdp.registry.deprecate"),
+    ("registry.undeprecate", "sdp.registry.undeprecate"),
+    ("registry.setAuthority", "sdp.registry.setAuthority"),
+    ("registry.setApprovalPolicy", "sdp.registry.setApprovalPolicy"),
+    ("registry.publish", "sdp.registry.publish"),
 ];
 
-pub(crate) fn read(path: &str) -> Result<String, Failure> {
-    std::fs::read_to_string(format!("{DEFINITIONS}/{path}/1.0.0.json")).map_err(|error| failure(error.to_string()))
-}
-
-/// `bpf-upgrade` at another version, or under another name.
+/// `bpf.program.upgrade` at another version, or under another name.
 pub(crate) fn bpf_upgrade_document(organization: &Organization, name: &str, version: &str) -> Result<Vec<u8>, Failure> {
     let json = read(&format!("implementations/{BPF_UPGRADE}"))?
-        .replace(r#""id": "solana.org/bpf-upgrade""#, &format!(r#""id": "solana.org/{name}""#))
+        .replace(r#""id": "solana.org/bpf.program.upgrade""#, &format!(r#""id": "solana.org/{name}""#))
         .replace(r#""version": "1.0.0""#, &format!(r#""version": "{version}""#));
     let mut catalog = catalog(organization);
-    catalog.compile_interface(&read("interfaces/program.upgrade")?).map_err(report)?;
+    catalog.compile_interface(&read("interfaces/program/upgrade")?).map_err(report)?;
 
     Ok(catalog.compile_implementation(&json).map_err(report)?.bytes.clone())
 }
@@ -86,18 +81,9 @@ pub(crate) fn administration_documents(
     let mut catalog = catalog(organization);
     catalog.compile_interface(&read(&format!("interfaces/{interface}"))?).map_err(report)?;
     catalog.compile_implementation(&read(&format!("implementations/{implementation}"))?).map_err(report)?;
-    let intent = format!(
-        r#"{{ "spec": "sdp-intents@1.0", "kind": "intent", "interface": "solana.org/{interface}@^1",
-            "implementation": "solana.org/{implementation}@^1", "inputs": {inputs} }}"#
-    );
-    let compiled = catalog.compile_intent(&intent).map_err(report)?;
+    let intent = intent_text(interface, implementation, inputs);
 
-    Ok(Documents {
-        interface: compiled.interface.bytes.clone(),
-        implementation: compiled.implementation.bytes.clone(),
-        intent: compiled.bytes,
-        fee_payer: spec_address(fee_payer),
-    })
+    Ok(Documents::from_compiled(catalog.compile_intent(&intent).map_err(report)?, fee_payer))
 }
 
 struct Setup {
@@ -182,7 +168,7 @@ impl Setup {
     }
 }
 
-/// The approved entries of `bpf-upgrade`, and whether the interface lists it. A version is approved
+/// The approved entries of `bpf.program.upgrade`, and whether the interface lists it. A version is approved
 /// when both hold.
 #[derive(Debug, PartialEq)]
 struct Approvals {
@@ -197,9 +183,9 @@ fn approvals(entries: &[SemverV1], listed: bool) -> Approvals {
 #[test]
 fn the_approve_authority_approves_a_version_that_the_message_names() {
     let mut setup = setup().unwrap();
-    let plan = setup.plan(OPERATIONS[0], &setup.approval_inputs("solana.org/bpf-upgrade@1.1.0")).unwrap();
+    let plan = setup.plan(OPERATIONS[0], &setup.approval_inputs("solana.org/bpf.program.upgrade@1.1.0")).unwrap();
     let expected = format!(
-        "approve solana.org/bpf-upgrade@1.1.0 for solana.org/program.upgrade as {}; approved versions after: 1.0.0, \
+        "approve solana.org/bpf.program.upgrade@1.1.0 for solana.org/program.upgrade as {}; approved versions after: 1.0.0, \
          1.1.0; each later version needs its own approval",
         setup.authority()
     );
@@ -215,13 +201,13 @@ fn the_approve_authority_approves_a_version_that_the_message_names() {
 #[test]
 fn an_approval_names_each_version_that_it_approves_again() {
     let mut setup = setup().unwrap();
-    let off = setup.plan(OPERATIONS[1], &setup.approval_inputs("solana.org/bpf-upgrade")).unwrap();
+    let off = setup.plan(OPERATIONS[1], &setup.approval_inputs("solana.org/bpf.program.upgrade")).unwrap();
     assert!(off.message.contains("for solana.org/program.upgrade as "), "{}", off.message);
     assert!(off.message.contains("; approved versions after: none ||"), "{}", off.message);
     setup.send(&off).unwrap();
     assert_eq!(setup.approvals(), approvals(&[semver(1, 0, 0)], false));
 
-    let back = setup.plan(OPERATIONS[0], &setup.approval_inputs("solana.org/bpf-upgrade@1.1.0")).unwrap();
+    let back = setup.plan(OPERATIONS[0], &setup.approval_inputs("solana.org/bpf.program.upgrade@1.1.0")).unwrap();
     assert!(back.message.contains("approved versions after: 1.0.0, 1.1.0"), "{}", back.message);
     assert_eq!(sdp_intents_program_testing::built(&back).len(), 2);
     setup.send(&back).unwrap();
@@ -231,32 +217,52 @@ fn an_approval_names_each_version_that_it_approves_again() {
 #[test]
 fn the_approve_authority_unapproves_one_version() {
     let mut setup = setup().unwrap();
-    let plan = setup.plan(OPERATIONS[1], &setup.approval_inputs("solana.org/bpf-upgrade@1.0.0")).unwrap();
-    assert!(plan.message.starts_with("unapprove solana.org/bpf-upgrade@1.0.0 for solana.org/program.upgrade"));
+    let plan = setup.plan(OPERATIONS[1], &setup.approval_inputs("solana.org/bpf.program.upgrade@1.0.0")).unwrap();
+    assert!(plan.message.starts_with("unapprove solana.org/bpf.program.upgrade@1.0.0 for solana.org/program.upgrade"));
     assert!(plan.message.contains("; approved versions after: none ||"), "{}", plan.message);
 
     setup.send(&plan).unwrap();
     assert_eq!(setup.approvals(), approvals(&[], true));
 }
 
+/// After the implementation leaves the list, a version keeps its approved bit, which a later
+/// approval would revive. The unapprove builder clears the bit anyway, so an approval of another
+/// version approves that version alone (F10).
+#[test]
+fn the_approve_authority_clears_a_version_while_the_implementation_is_off_the_list() {
+    let mut setup = setup().unwrap();
+    let off = setup.plan(OPERATIONS[1], &setup.approval_inputs("solana.org/bpf.program.upgrade")).unwrap();
+    setup.send(&off).unwrap();
+    assert_eq!(setup.approvals(), approvals(&[semver(1, 0, 0)], false));
+
+    let clear = setup.plan(OPERATIONS[1], &setup.approval_inputs("solana.org/bpf.program.upgrade@1.0.0")).unwrap();
+    setup.send(&clear).unwrap();
+    assert_eq!(setup.approvals(), approvals(&[], false));
+
+    let back = setup.plan(OPERATIONS[0], &setup.approval_inputs("solana.org/bpf.program.upgrade@1.1.0")).unwrap();
+    setup.send(&back).unwrap();
+    assert_eq!(setup.approvals(), approvals(&[semver(1, 1, 0)], true));
+}
+
 #[test]
 fn the_update_authority_moves_the_head_then_removes_the_old_version() {
     let mut setup = setup().unwrap();
-    let head = setup.plan(OPERATIONS[2], &setup.document_inputs("solana.org/bpf-upgrade@1.1.0")).unwrap();
+    let head = setup.plan(OPERATIONS[2], &setup.document_inputs("solana.org/bpf.program.upgrade@1.1.0")).unwrap();
     let expected = format!(
-        "make implementation solana.org/bpf-upgrade@1.1.0 the head as {}, in place of 1.0.0",
+        "make implementation solana.org/bpf.program.upgrade@1.1.0 the head as {}, in place of 1.0.0",
         setup.authority()
     );
     assert!(head.message.starts_with(&expected), "{}", head.message);
     setup.send(&head).unwrap();
 
-    let refused = setup.plan(OPERATIONS[3], &setup.document_inputs("solana.org/bpf-upgrade@1.1.0")).unwrap_err();
+    let refused =
+        setup.plan(OPERATIONS[3], &setup.document_inputs("solana.org/bpf.program.upgrade@1.1.0")).unwrap_err();
     assert!(refused.error.contains("removesHead"), "{refused}");
 
-    let remove = setup.plan(OPERATIONS[3], &setup.document_inputs("solana.org/bpf-upgrade@1.0.0")).unwrap();
+    let remove = setup.plan(OPERATIONS[3], &setup.document_inputs("solana.org/bpf.program.upgrade@1.0.0")).unwrap();
     let authority = setup.authority();
     let expected = format!(
-        "remove implementation solana.org/bpf-upgrade@1.0.0 as {authority}: it no longer plans, it cannot be \
+        "remove implementation solana.org/bpf.program.upgrade@1.0.0 as {authority}: it no longer plans, it cannot be \
          published again, and its rent goes to {authority}"
     );
     assert!(remove.message.starts_with(&expected), "{}", remove.message);
@@ -311,16 +317,16 @@ fn authorities_hand_their_roles_to_other_keys() {
         )
     };
 
-    let update = setup.plan(OPERATIONS[6], &inputs("solana.org/bpf-upgrade", "update")).unwrap();
+    let update = setup.plan(OPERATIONS[6], &inputs("solana.org/bpf.program.upgrade", "update")).unwrap();
     let expected = format!(
-        "set the update authority of implementation solana.org/bpf-upgrade to {next} as {authority}, in place of the \
+        "set the update authority of implementation solana.org/bpf.program.upgrade to {next} as {authority}, in place of the \
          organization authority, now {authority}"
     );
     assert!(update.message.starts_with(&expected), "{}", update.message);
     setup.send(&update).unwrap();
     assert!(Index::parse(&setup.index_data(&setup.implementation_index)).unwrap().header.update_authority == next);
 
-    let refused = setup.plan(OPERATIONS[6], &inputs("solana.org/bpf-upgrade", "approve")).unwrap_err();
+    let refused = setup.plan(OPERATIONS[6], &inputs("solana.org/bpf.program.upgrade", "approve")).unwrap_err();
     assert!(refused.error.contains("wrongKind"), "{refused}");
 
     let approve = setup.plan(OPERATIONS[6], &inputs("solana.org/program.upgrade", "approve")).unwrap();
@@ -348,8 +354,8 @@ fn the_approve_authority_sets_the_approval_policy() {
     let plan = setup.plan(OPERATIONS[7], &inputs).unwrap();
     assert!(
         plan.message.contains(
-            "to: approve each later version of an approved implementation when it is published, unless its tier is \
-             worse; in place of: approve each version by hand ||"
+            "to: approve each later version of an approved implementation when it is published, unless it is a flow \
+             or its tier is worse; in place of: approve each version by hand ||"
         ),
         "{}",
         plan.message
@@ -372,7 +378,7 @@ fn the_update_authority_publishes_a_buffer_that_the_message_names() {
     let plan = setup.plan(OPERATIONS[8], &inputs).unwrap();
     let hash: String = anchor_lang::sha256(&document).iter().map(|byte| format!("{byte:02x}")).collect();
     let expected = format!(
-        "publish implementation solana.org/bpf-upgrade@1.2.0 from buffer {buffer} as {}; its SHA-256 is {hash}; it \
+        "publish implementation solana.org/bpf.program.upgrade@1.2.0 from buffer {buffer} as {}; its SHA-256 is {hash}; it \
          implements solana.org/program.upgrade@^1.0.0; it is not approved until the interface's approve authority \
          approves it; the head stays 1.0.0",
         setup.authority()
@@ -386,9 +392,12 @@ fn the_update_authority_publishes_a_buffer_that_the_message_names() {
 }
 
 /// The writer changes the buffer after the plan. The builder reads other bytes under
-/// `verify_intent`, so the publish fails and the version stays unpublished.
+/// `verify_intent`, so the publish fails and the version stays unpublished. The new version has
+/// another version address. Its bump can differ from the stated bump, and the builder then refuses
+/// before `verify_intent` compares the outputs.
 #[test]
 fn verify_intent_refuses_a_publish_after_the_buffer_changed() {
+    const WRONG_BUMPS: u32 = 0x5d1b_0007;
     let mut setup = setup().unwrap();
     let document = bpf_upgrade_document(&setup.organization, BPF_UPGRADE, "1.2.0").unwrap();
     let payer = setup.payer.insecure_clone();
@@ -402,7 +411,7 @@ fn verify_intent_refuses_a_publish_after_the_buffer_changed() {
     send(&mut setup.svm, &[rewrite], &[&payer]).unwrap();
 
     let failed = setup.send(&plan).unwrap_err();
-    assert!(failed.is(registry::RegistryError::WrongOutputs), "{failed}");
+    assert!(failed.is(registry::RegistryError::WrongOutputs) || failed.custom_code() == Some(WRONG_BUMPS), "{failed}");
     let data = setup.index_data(&setup.implementation_index);
     assert!(Index::parse(&data).unwrap().entry(&semver(1, 2, 0)).is_none());
 }
@@ -412,16 +421,52 @@ fn buffer_id(document: &[u8]) -> u32 {
     anchor_lang::sha256(document).first_chunk::<4>().map(|bytes| u32::from_le_bytes(*bytes)).unwrap_or_default()
 }
 
+/// The builder names the interface version below a new one, which `publish` checks it against,
+/// and refuses a version that moves an input of it.
+#[test]
+fn the_publish_builder_checks_an_interface_version_against_the_one_below() {
+    let mut setup = setup().unwrap();
+    let interface = |version: &str, swapped: bool| {
+        let mut text = read("interfaces/program/upgrade")
+            .unwrap()
+            .replace(r#""version": "1.0.0""#, &format!(r#""version": "{version}""#));
+        if swapped {
+            text = text
+                .replacen(r#""name": "buffer""#, r#""name": "swap""#, 1)
+                .replacen(r#""name": "spill""#, r#""name": "buffer""#, 1)
+                .replacen(r#""name": "swap""#, r#""name": "spill""#, 1);
+        }
+
+        catalog(&setup.organization).compile_interface(&text).map_err(report).unwrap().bytes.clone()
+    };
+    let payer = setup.payer.insecure_clone();
+    let plan_for = |setup: &mut Setup, document: &[u8]| {
+        let buffer = write_buffer(&mut setup.svm, &payer, document).unwrap();
+        let inputs = format!(r#"{{ "authority": "{}", "buffer": "{buffer}" }}"#, setup.authority());
+
+        setup.plan(OPERATIONS[8], &inputs)
+    };
+
+    let (swapped, compatible) = (interface("1.1.0", true), interface("1.1.0", false));
+    let refused = plan_for(&mut setup, &swapped).unwrap_err();
+    assert!(refused.to_string().contains("incompatibleVersion"), "{refused}");
+
+    let plan = plan_for(&mut setup, &compatible).unwrap();
+    setup.send(&plan).unwrap();
+    let data = setup.index_data(&setup.interface_index);
+    assert!(Index::parse(&data).unwrap().entry(&semver(1, 1, 0)).is_some());
+}
+
 #[test]
 fn publishing_a_new_implementation_creates_its_index() {
     let mut setup = setup().unwrap();
-    let document = bpf_upgrade_document(&setup.organization, "bpf-upgrade-next", "1.0.0").unwrap();
+    let document = bpf_upgrade_document(&setup.organization, "bpf.program.upgradeNext", "1.0.0").unwrap();
     let authority = setup.organization.authority.insecure_clone();
     let buffer = write_buffer(&mut setup.svm, &authority, &document).unwrap();
     let inputs = format!(r#"{{ "authority": "{}", "buffer": "{buffer}" }}"#, setup.authority());
 
     let plan = setup.plan(OPERATIONS[8], &inputs).unwrap();
-    assert!(plan.message.starts_with("publish implementation solana.org/bpf-upgrade-next@1.0.0 from buffer "));
+    assert!(plan.message.starts_with("publish implementation solana.org/bpf.program.upgradeNext@1.0.0 from buffer "));
     assert!(
         plan.message.contains(
             "; it creates the index, whose authorities are the organization authority; it is not approved until the \
@@ -433,7 +478,7 @@ fn publishing_a_new_implementation_creates_its_index() {
     assert_eq!(sdp_intents_program_testing::built(&plan).len(), 2);
 
     setup.send(&plan).unwrap();
-    let index = setup.organization.index(DocumentKind::Implementation, "bpf-upgrade-next");
+    let index = setup.organization.index(DocumentKind::Implementation, "bpf.program.upgradeNext");
     let data = setup.index_data(&index);
     let index = Index::parse(&data).unwrap();
     assert!(index.entry(&semver(1, 0, 0)).is_some() && index.header.interface == setup.interface_index);
@@ -443,7 +488,7 @@ fn publishing_a_new_implementation_creates_its_index() {
 fn the_builder_refuses_a_signer_that_is_not_the_authority() {
     let setup = setup().unwrap();
     let inputs = format!(
-        r#"{{ "authority": "{}", "interface": "solana.org/program.upgrade", "implementation": "solana.org/bpf-upgrade@1.1.0" }}"#,
+        r#"{{ "authority": "{}", "interface": "solana.org/program.upgrade", "implementation": "solana.org/bpf.program.upgrade@1.1.0" }}"#,
         setup.payer.pubkey()
     );
 
@@ -456,7 +501,7 @@ fn the_builder_refuses_a_signer_that_is_not_the_authority() {
 #[test]
 fn verify_intent_refuses_an_approval_after_the_state_changed() {
     let mut setup = setup().unwrap();
-    let plan = setup.plan(OPERATIONS[0], &setup.approval_inputs("solana.org/bpf-upgrade@1.1.0")).unwrap();
+    let plan = setup.plan(OPERATIONS[0], &setup.approval_inputs("solana.org/bpf.program.upgrade@1.1.0")).unwrap();
 
     let approval = setup.organization.approval(&setup.interface_index, &setup.implementation_index);
     let authority = setup.organization.authority.insecure_clone();

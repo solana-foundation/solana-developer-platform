@@ -2,11 +2,9 @@
 //! accounts are published copies, because a version never changes while it exists, and the live
 //! index that lists it is read first.
 
-use std::cmp::Ordering;
-
 use sdp_intents_chain::{CachedRpc, Freshness};
 use sdp_intents_compiler::diagnostic::Report;
-use sdp_intents_compiler::{format_version, Catalog, Id, IdRange};
+use sdp_intents_compiler::{Catalog, Id, IdRange};
 use sdp_intents_planner::Account;
 use sdp_intents_registry_client::{
     index_address, name_hash, organization_address, version_address, IndexView, VersionEntry, CIRCUIT_DISCRIMINATOR,
@@ -91,7 +89,7 @@ impl IndexKey {
         match self.kind {
             DocumentKind::Interface => "interface",
             DocumentKind::Circuit => "circuit",
-            _ => "implementation",
+            DocumentKind::Implementation | DocumentKind::Intent => "implementation",
         }
     }
 }
@@ -114,12 +112,18 @@ impl VersionChoice {
             .map_err(|error| ServiceError::invalid_request(error.to_string()))
     }
 
+    /// The index that lists this version.
+    pub fn index_address(&self) -> Result<Address, ServiceError> {
+        index_address(self.kind, &self.organization, &self.name_hash)
+            .map_err(|error| ServiceError::invalid_request(error.to_string()))
+    }
+
     /// The document of the version account, which the registry must own.
     pub fn document(&self, account: Option<Account>) -> Result<Vec<u8>, ServiceError> {
         let discriminator = match self.kind {
             DocumentKind::Interface => INTERFACE_DISCRIMINATOR,
             DocumentKind::Circuit => CIRCUIT_DISCRIMINATOR,
-            _ => IMPLEMENTATION_DISCRIMINATOR,
+            DocumentKind::Implementation | DocumentKind::Intent => IMPLEMENTATION_DISCRIMINATOR,
         };
 
         account
@@ -128,18 +132,18 @@ impl VersionChoice {
             .ok_or_else(|| {
                 ServiceError::not_found(
                     "noDocument",
-                    format!("the registry holds no document at version {}", format_version(self.version)),
+                    format!("the registry holds no document at version {}", self.version),
                 )
             })
     }
 }
 
 impl Registry<'_> {
-    /// Each index, in one call. Each one read stays under a subscription after.
+    /// Each index, in one call. The start-up read follows each index that the registry lists, so a
+    /// request never adds a subscription, even for an id that names no index.
     pub async fn indexes(&self, keys: Vec<IndexKey>) -> Result<Vec<IndexAccount>, ServiceError> {
         let addresses = keys.iter().map(IndexKey::address).collect::<Result<Vec<_>, _>>()?;
         let accounts = self.chain.accounts(&addresses, Freshness::Live).await?;
-        addresses.iter().for_each(|address| self.chain.subscribe(*address));
 
         keys.into_iter()
             .zip(addresses)
@@ -222,9 +226,7 @@ fn choose(
             "notApproved",
             format!(
                 "{}@{} is not approved for {}. Set `options.allowUnapproved` to use it.",
-                implementation.key.id,
-                format_version(implementation_entry.version),
-                interface.key.id,
+                implementation.key.id, implementation_entry.version, interface.key.id,
             ),
         ));
     }
@@ -240,9 +242,7 @@ fn choose(
 /// it before `set_head`.
 pub fn pick(index: &IndexView<'_>, range: &IdRange) -> Result<VersionEntry, ServiceError> {
     let head = index.head();
-    let released = |entry: &VersionEntry| {
-        range.exact || head.is_some_and(|head| compare(&entry.version, &head) != Ordering::Greater)
-    };
+    let released = |entry: &VersionEntry| range.exact || head.is_some_and(|head| entry.version <= head);
     let highest = index
         .versions()
         .filter(|entry| range.covers(entry.version) && released(entry))
@@ -252,7 +252,7 @@ pub fn pick(index: &IndexView<'_>, range: &IdRange) -> Result<VersionEntry, Serv
     match highest {
         Some(entry) => Ok(entry),
         None if range.exact && index.entry(&range.lowest).is_some_and(|entry| entry.removed) => {
-            Err(ServiceError::refused("removed", format!("{}@{} was removed", range.id, format_version(range.lowest))))
+            Err(ServiceError::refused("removed", format!("{}@{} was removed", range.id, range.lowest)))
         }
         None => Err(ServiceError::refused("noVersion", format!("no released version of {} is in the range", range.id))),
     }
@@ -262,13 +262,7 @@ pub fn pick(index: &IndexView<'_>, range: &IdRange) -> Result<VersionEntry, Serv
 pub fn released(index: &IndexView<'_>) -> Option<VersionEntry> {
     let head = index.head()?;
 
-    index.versions().filter(|entry| !entry.removed && compare(&entry.version, &head) != Ordering::Greater).last()
-}
-
-pub fn compare(left: &SemverV1, right: &SemverV1) -> Ordering {
-    let parts = |version: &SemverV1| (version.major.get(), version.minor.get(), version.patch.get());
-
-    parts(left).cmp(&parts(right))
+    index.versions().filter(|entry| !entry.removed && entry.version <= head).last()
 }
 
 /// A catalog of `documents`, with the address of each organization that publishes one.
@@ -285,7 +279,15 @@ pub fn catalog<'d>(documents: impl IntoIterator<Item = &'d Document> + Clone) ->
             DocumentKind::Interface => {
                 catalog.insert_interface(&document.organization, document.bytes.clone()).map(|_| ())
             }
-            _ => catalog.insert_implementation(&document.organization, document.bytes.clone()).map(|_| ()),
+            DocumentKind::Implementation => {
+                catalog.insert_implementation(&document.organization, document.bytes.clone()).map(|_| ())
+            }
+            DocumentKind::Intent | DocumentKind::Circuit => {
+                return Err(ServiceError::refused(
+                    "wrongDocument",
+                    "a catalog holds interfaces and implementations only",
+                ))
+            }
         };
 
         inserted.map_err(|error| ServiceError::refused("wrongDocument", error.to_string()))?;
@@ -340,7 +342,7 @@ mod tests {
         let range = IdRange::parse(&format!("solana.org/token.transfer@{range}")).unwrap();
 
         pick(&IndexView::parse(data).unwrap(), &range)
-            .map(|entry| format_version(entry.version))
+            .map(|entry| entry.version.to_string())
             .map_err(|error| error.code)
     }
 

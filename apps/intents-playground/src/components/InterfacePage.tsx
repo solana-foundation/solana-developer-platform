@@ -7,18 +7,21 @@ import {
   type ListedInterface,
   type Wallet,
 } from "@/api";
-import { BrowserWallet, WalletButton } from "@/components/BrowserWallet";
+import { WalletSelect } from "@/components/Field";
 import { InputField, IntentJsonField } from "@/components/InputField";
 import { PrivacyRing } from "@/components/PrivacyRing";
 import { PrivateBunker } from "@/components/PrivateBunker";
+import { WalletMenu } from "@/components/WalletMenu";
 import { type FormValues, renderTemplate, witnessKey } from "@/intent";
-import { useImplementationVersion } from "@/queries";
+import type { Suggestion } from "@/labels";
+import { useBunker, useImplementationVersion } from "@/queries";
 
 interface Props {
   listed: ListedInterface;
   document: InterfaceDocument;
   values: FormValues;
   wallets: Wallet[];
+  suggestions: Suggestion[] | null;
   feePayer: string;
   candidates: Candidate[] | null;
   /// The selected implementation's index, whose definition adds guarantees.
@@ -34,6 +37,7 @@ interface Props {
 /// postconditions read as guarantees. Each implementation shows whether its `applies` checks hold.
 export function InterfacePage(props: Props) {
   const { listed, document, values, wallets } = props;
+  const relay = useBunker().data?.relay;
 
   return (
     <section className="interface-page">
@@ -49,7 +53,7 @@ export function InterfacePage(props: Props) {
             </div>
             <h1 className="page-title">{renderTemplate(document.display, values, wallets)}</h1>
           </div>
-          <WalletButton />
+          <WalletMenu />
         </div>
       </div>
 
@@ -65,6 +69,7 @@ export function InterfacePage(props: Props) {
               input={input}
               values={values}
               wallets={wallets}
+              suggestions={props.suggestions}
               onChange={props.onValue}
             />
           ))}
@@ -83,17 +88,24 @@ export function InterfacePage(props: Props) {
                 />
               </details>
             ))}
-          {!document.read && (
-            <FeePayer feePayer={props.feePayer} wallets={wallets} onFeePayer={props.onFeePayer} />
+          {!document.read && relay?.feePayer === props.feePayer ? (
+            <div className="section-sub">
+              Local Kora pays the network fee. Your signed text includes the vault's relay payment.
+            </div>
+          ) : (
+            !document.read && (
+              <WalletSelect
+                id="fee-payer"
+                label="Fee payer"
+                wallets={wallets}
+                value={props.feePayer}
+                onChange={props.onFeePayer}
+              />
+            )
           )}
         </div>
 
-        {!document.read && (
-          <>
-            <BrowserWallet />
-            <PrivateBunker />
-          </>
-        )}
+        {!document.read && <PrivateBunker />}
 
         {document.read ? <ReadNote /> : <Guarantees {...props} />}
 
@@ -103,32 +115,6 @@ export function InterfacePage(props: Props) {
         )}
       </div>
     </section>
-  );
-}
-
-function FeePayer(props: {
-  feePayer: string;
-  wallets: Wallet[];
-  onFeePayer: (address: string) => void;
-}) {
-  return (
-    <div className="f-col">
-      <label className="input-lbl" htmlFor="fee-payer">
-        Fee payer
-      </label>
-      <select
-        id="fee-payer"
-        className="select"
-        value={props.feePayer}
-        onChange={(event) => props.onFeePayer(event.target.value)}
-      >
-        {props.wallets.map((wallet) => (
-          <option key={wallet.address} value={wallet.address}>
-            {wallet.name}
-          </option>
-        ))}
-      </select>
-    </div>
   );
 }
 
@@ -163,32 +149,31 @@ function Guarantees({ document, values, wallets, implementation }: Props) {
           {message !== undefined && <> {renderTemplate(message, values, wallets)}.</>}
         </div>
       )}
-      <ul className="guarantees">
-        {document.postConditions.map((condition) => (
-          <li key={condition}>
-            <span className="check">✓</span>
-            {renderTemplate(condition, values, wallets)}
-          </li>
-        ))}
-      </ul>
+      <GuaranteeList conditions={document.postConditions} values={values} wallets={wallets} />
       {implementation !== null && (
         <>
           <div className="section-sub">{implementation.id} adds</div>
           {added.length === 0 ? (
             <div className="section-sub">nothing beyond the interface's guarantees</div>
           ) : (
-            <ul className="guarantees">
-              {added.map((condition) => (
-                <li key={condition}>
-                  <span className="check">✓</span>
-                  {renderTemplate(condition, values, wallets)}
-                </li>
-              ))}
-            </ul>
+            <GuaranteeList conditions={added} values={values} wallets={wallets} />
           )}
         </>
       )}
     </div>
+  );
+}
+
+function GuaranteeList(props: { conditions: string[]; values: FormValues; wallets: Wallet[] }) {
+  return (
+    <ul className="guarantees">
+      {props.conditions.map((condition) => (
+        <li key={condition}>
+          <span className="check">✓</span>
+          {renderTemplate(condition, props.values, props.wallets)}
+        </li>
+      ))}
+    </ul>
   );
 }
 

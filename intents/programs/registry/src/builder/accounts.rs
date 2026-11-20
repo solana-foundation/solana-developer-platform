@@ -6,13 +6,15 @@ use alloc::vec::Vec;
 
 use crate::state::index::{Index, VersionIndexV1};
 use crate::state::organization::OrganizationV1;
+use crate::state::version::version_id;
 use crate::state::wire::SemverV1;
-use crate::state::{spec_address, INDEX_SEED, ORGANIZATION_SEED};
+use crate::state::{owned_data, INDEX_SEED, ORGANIZATION_SEED};
 use anchor_lang::prelude::Address;
 use anchor_lang::{Discriminator, ToAccountMetas};
 use pinocchio::account::{AccountView, Ref};
 use sdp_intents_builder::{Build, Meta};
-use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
+use sdp_intents_spec::account_fixed;
+use sdp_intents_spec::wire::DocumentKind;
 
 use crate::builder::document_id::DocumentId;
 use crate::builder::refusal::{Refusal, Stop};
@@ -42,7 +44,7 @@ pub fn version_address(
     name_hash: &[u8; 32],
     version: &SemverV1,
 ) -> Result<Address, Stop> {
-    let id = DocumentIdV1 { publisher: spec_address(organization), name_hash: *name_hash, version: *version };
+    let id = version_id(organization, name_hash, version);
     let seeds = sdp_intents_spec::version_seeds(kind, &id).ok_or(Refusal::WrongKind)?;
 
     Ok(build.program_address(&seeds, &REGISTRY)?)
@@ -67,7 +69,7 @@ pub struct Organization<'a> {
 
 impl<'a> Organization<'a> {
     pub fn read(view: &'a AccountView) -> Result<Self, Stop> {
-        let data = owned_data(view, OrganizationV1::DISCRIMINATOR).ok_or(Refusal::NoOrganization)?;
+        let data = owned_data(view, OrganizationV1::DISCRIMINATOR).map_err(|_| Refusal::NoOrganization)?;
         let organization = Self { view, data };
         organization.fixed()?;
 
@@ -83,9 +85,7 @@ impl<'a> Organization<'a> {
     }
 
     pub fn name(&self) -> Result<&[u8], Stop> {
-        let fixed = self.fixed()?;
-
-        Ok(fixed.name.get(..usize::from(fixed.name_len)).ok_or(Refusal::NoOrganization)?)
+        Ok(self.fixed()?.name().ok_or(Refusal::NoOrganization)?)
     }
 
     /// The registry's rule: a stored authority of `Address::default()` names the organization authority.
@@ -94,10 +94,7 @@ impl<'a> Organization<'a> {
     }
 
     fn fixed(&self) -> Result<&OrganizationV1, Stop> {
-        let end = 8usize.saturating_add(core::mem::size_of::<OrganizationV1>());
-        let bytes = self.data.get(8..end).ok_or(Refusal::NoOrganization)?;
-
-        Ok(bytemuck::try_from_bytes(bytes).map_err(|_| Refusal::NoOrganization)?)
+        Ok(account_fixed(&self.data).ok_or(Refusal::NoOrganization)?)
     }
 }
 
@@ -109,7 +106,7 @@ pub struct IndexAccount<'a> {
 impl<'a> IndexAccount<'a> {
     /// `None` when no index is at the address.
     pub fn read(view: &'a AccountView) -> Option<Self> {
-        let data = owned_data(view, VersionIndexV1::DISCRIMINATOR)?;
+        let data = owned_data(view, VersionIndexV1::DISCRIMINATOR).ok()?;
         Index::parse(&data).ok()?;
 
         Some(Self { view, data })
@@ -170,10 +167,4 @@ pub fn require_authority(authorized: bool) -> Result<(), Stop> {
         true => Ok(()),
         false => Err(Refusal::NotTheAuthority.into()),
     }
-}
-
-pub(crate) fn owned_data<'a>(view: &'a AccountView, discriminator: &[u8]) -> Option<Ref<'a, [u8]>> {
-    let data = view.owned_by(&REGISTRY).then(|| view.try_borrow().ok()).flatten()?;
-
-    (data.get(..discriminator.len()) == Some(discriminator)).then_some(data)
 }

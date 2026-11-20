@@ -1,0 +1,44 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/sdp.labels.remove",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/labels.remove@^1",
+  "message": "forget the labels of {inputs.addresses} in the book of {inputs.owner}",
+  "recipe": {
+    "kind": "static",
+    "accounts": [
+      { "name": "recipient", "address": "{payers.rent}", "writable": true },
+      { "name": "owner", "address": "{inputs.owner}", "signer": true },
+      {
+        "name": "book",
+        "writable": true,
+        "address": {
+          "pda": {
+            "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
+            "seeds": [
+              { "value": "labels", "encoding": "utf8" },
+              { "value": "{inputs.owner}", "encoding": "address" },
+              { "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "encoding": "hex" }
+            ]
+          }
+        }
+      }
+    ],
+    "instructions": [
+      {
+        "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
+        "accounts": ["recipient", "owner", "owner", "book"],
+        "data": [
+          { "value": "e4e5ab571b2056ee", "encoding": "hex" },
+          { "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "encoding": "hex" },
+          { "value": "{inputs.addresses}", "encoding": "borsh" }
+        ]
+      }
+    ]
+  },
+  "postConditions": [
+    { "invokesOnly": ["9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp"], "message": "only registry instructions run" }
+  ]
+}

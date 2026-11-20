@@ -1,16 +1,19 @@
 //! Compiles an interface: its inputs and outputs, its display, and its post conditions.
 
 use sdp_intents_spec::wire::{
-    DocumentIdV1, DocumentKind, InputV1, InterfaceDocV1, InterfaceExtensionV1, InterfaceLandedV1, LandedOutputV1,
-    LiteralV1, OutputV1, PostConditionV1, SemverV1, ValueRefV1, INTERFACE_READ, INTERFACE_SETTLES_LATER,
+    DocumentIdV1, DocumentKind, InputKindV1, InputV1, InterfaceDocV1, InterfaceExtensionV1, InterfaceLandedV1,
+    InterfaceSuggestionsV1, LandedOutputV1, LiteralV1, OutputV1, PostConditionV1, SemverV1, ValueRefV1, INTERFACE_READ,
+    INTERFACE_SETTLES_LATER,
 };
-use sdp_intents_spec::{BaseType, Interface, ValueType};
+use sdp_intents_spec::{Address, BaseType, Interface, ValueType};
 use serde_json::Value;
 
 use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic, Report};
 use crate::encoding::Shape;
-use crate::envelope::{parse_json, read_envelope, root, Envelope, SPEC, SPEC_1_1, SPEC_1_3};
+use crate::envelope::{
+    check_stated_spec, parse_json, read_envelope, reported, root, Envelope, SPEC, SPEC_1_1, SPEC_1_3, SPEC_1_4,
+};
 use crate::id::Id;
 use crate::limits;
 use crate::post_condition::{read_post_condition, Output};
@@ -36,10 +39,7 @@ pub(crate) fn compile_interface(text: &str, catalog: &Catalog) -> Result<Compile
     let mut build = Build::default();
     let compiled = build.interface(&value, catalog);
 
-    match compiled {
-        Some(compiled) if build.sink.is_empty() => Ok(compiled),
-        _ => Err(Report { diagnostics: build.sink.into_diagnostics(), syntax: None }),
-    }
+    build.sink.into_result(compiled)
 }
 
 /// An input as JSON states it. The mint of its amount display is resolved once every input and
@@ -49,6 +49,8 @@ struct InputDraft<'v> {
     name_node: Node<'v>,
     signer: bool,
     amount_mint: Option<Node<'v>>,
+    /// The kind of entry of the interface's suggestions that the input takes, such as `mint`.
+    label_kind: Option<String>,
     /// The input's type has a finding. The draft keeps its place, so later inputs keep their
     /// indexes, and references to it add no second finding.
     failed: bool,
@@ -88,6 +90,7 @@ impl Build {
         let outputs: Vec<Field> = output_drafts.iter().map(|draft| draft.field.clone()).collect();
         let landed: Vec<Field> = landed_drafts.iter().map(|draft| draft.field.clone()).collect();
         let read = object.field("read").and_then(|read| read.bool(&mut self.sink)).unwrap_or(false);
+        let suggestions = object.field("suggestions").and_then(|node| self.suggestions(&node, catalog));
         let schema = Schema { inputs: drafts.iter().map(|draft| draft.field.clone()).collect(), outputs, landed, read };
         let failed: Vec<String> =
             drafts.iter().filter(|draft| draft.failed).map(|draft| draft.field.name.clone()).collect();
@@ -120,7 +123,14 @@ impl Build {
         limits::check(&mut self.sink, &pointer, "landed outputs", schema.landed.len(), limits::OUTPUTS);
 
         let displays_outputs = output_mints.iter().any(|mint| *mint != ValueRefV1::default());
-        check_spec(envelope.as_ref(), displays_outputs, !schema.landed.is_empty(), &pointer, &mut self.sink);
+        let input_kinds: Vec<(u8, String)> =
+            drafts.iter().zip(0u8..).filter_map(|(draft, index)| Some((index, draft.label_kind.clone()?))).collect();
+        let parts = Parts {
+            displays_outputs,
+            lands: !schema.landed.is_empty(),
+            suggests: suggestions.is_some() || !input_kinds.is_empty(),
+        };
+        check_stated_spec(envelope.as_ref(), parts.spec(), "interface", &pointer, &mut self.sink);
 
         let envelope = envelope?;
         let display = display?;
@@ -138,6 +148,8 @@ impl Build {
             landed_mints: &landed_mints,
             post_conditions: &post_conditions,
             flags,
+            suggestions: suggestions.as_ref().map(|(owner, name)| (*owner, name.as_str())),
+            input_kinds: &input_kinds,
         };
         let bytes = self.write(&envelope, document)?;
 
@@ -148,6 +160,21 @@ impl Build {
             schema,
             bytes,
         })
+    }
+
+    /// `"solana.org/tokens"`: the organization that owns the list, and its name.
+    fn suggestions(&mut self, node: &Node<'_>, catalog: &Catalog) -> Option<([u8; 32], String)> {
+        let id = reported(Id::parse(node.str(&mut self.sink)?), node, &mut self.sink)?;
+        let Some(owner) = catalog.publisher(&id.organization) else {
+            self.sink.push(Diagnostic::new(
+                Code::UnknownPublisher,
+                &node.pointer,
+                format!("the organization `{}` has no address", id.organization),
+            ));
+            return None;
+        };
+
+        Some((owner.0, id.name))
     }
 
     fn inputs<'v>(&mut self, object: &mut Object<'v>) -> Vec<InputDraft<'v>> {
@@ -298,6 +325,22 @@ impl Build {
             .collect();
         limits::check(&mut self.sink, "", "bytes in the pool", self.pool.len(), limits::POOL_BYTES);
 
+        // The pool is laid out once, so the suggestions' texts join it before the writer starts.
+        let kinds: Vec<InputKindV1> = document
+            .input_kinds
+            .iter()
+            .map(|(input, kind)| InputKindV1 { input: *input, kind: self.pool.add(kind.as_bytes()) })
+            .collect();
+        let suggestions = match document.suggestions {
+            Some((owner, name)) => InterfaceSuggestionsV1 {
+                owner: Address(owner),
+                name: self.pool.add(name.as_bytes()),
+                ..InterfaceSuggestionsV1::default()
+            },
+            None => InterfaceSuggestionsV1::default(),
+        };
+        limits::check(&mut self.sink, "", "bytes in the pool", self.pool.len(), limits::POOL_BYTES);
+
         let mut writer = Writer::new::<InterfaceDocV1>();
         let displays_outputs =
             !landed.is_empty() || document.output_mints.iter().any(|mint| *mint != ValueRefV1::default());
@@ -308,33 +351,41 @@ impl Build {
             inputs: writer.table(document.inputs),
             outputs: writer.table(&outputs),
             post_conditions: writer.table(document.post_conditions),
-            addresses: writer.table(self.addresses.as_slice()),
+            addresses: writer.addresses(&self.addresses),
             literals: writer.table::<LiteralV1>(&[]),
             pool: writer.pool(&self.pool),
             flags: document.flags,
             ..InterfaceDocV1::default()
         };
 
-        if displays_outputs {
+        let suggests = document.suggestions.is_some() || !document.input_kinds.is_empty();
+
+        if displays_outputs || suggests {
             let extension = InterfaceExtensionV1 { output_amount_mints: writer.table(document.output_mints) };
             writer.extension(&extension);
         }
 
-        if !landed.is_empty() {
+        if !landed.is_empty() || suggests {
             let extension = InterfaceLandedV1 { landed_outputs: writer.table(&landed) };
             writer.landed(&extension);
         }
 
+        if suggests {
+            let fixed = InterfaceSuggestionsV1 { input_kinds: writer.table(&kinds), ..suggestions };
+            writer.suggestions(&fixed);
+        }
+
         let header = writer.header(DocumentKind::Interface);
-        let bytes = writer.finish(&InterfaceDocV1 { header, ..fixed });
+        let bytes = limits::written(writer.finish(&InterfaceDocV1 { header, ..fixed }), &mut self.sink)?;
         limits::check(&mut self.sink, "", "bytes in the document", bytes.len(), limits::DOCUMENT_BYTES);
 
-        if let Err(error) = Interface::parse(&bytes) {
-            self.sink.push(Diagnostic::new(
+        match Interface::parse(&bytes) {
+            Ok(interface) => limits::check_spec(sdp_intents_spec::limits::check_interface(&interface), &mut self.sink),
+            Err(error) => self.sink.push(Diagnostic::new(
                 Code::Internal,
                 "",
                 format!("the compiled interface does not parse: {error}"),
-            ));
+            )),
         }
 
         self.sink.is_empty().then_some(bytes)
@@ -353,6 +404,10 @@ struct Document<'d> {
     landed_mints: &'d [ValueRefV1],
     post_conditions: &'d [PostConditionV1],
     flags: u8,
+    /// The owner and the name of the labels list that suggests input values.
+    suggestions: Option<([u8; 32], &'d str)>,
+    /// The kind of each input that names one, by the input's index.
+    input_kinds: &'d [(u8, String)],
 }
 
 fn read_input<'v>(node: &Node<'v>, sink: &mut Sink) -> Option<InputDraft<'v>> {
@@ -364,6 +419,12 @@ fn read_input<'v>(node: &Node<'v>, sink: &mut Sink) -> Option<InputDraft<'v>> {
     let signer = object.field("signer").and_then(|signer| signer.bool(sink)).unwrap_or(false);
     let optional = object.field("optional").and_then(|optional| optional.bool(sink)).unwrap_or(false);
     let amount_mint = object.field("display").and_then(|display| read_display(&display, sink));
+    let label_kind = object.field("labelKind").and_then(|kind| {
+        let text = kind.str(sink)?;
+        let checked = sdp_intents_spec::labels::check_kind(text).map(|()| text.to_owned());
+
+        checked.map_err(|error| sink.push(Diagnostic::new(Code::InvalidValue, &kind.pointer, error.to_string()))).ok()
+    });
     object.finish(sink);
 
     Some(InputDraft {
@@ -371,6 +432,7 @@ fn read_input<'v>(node: &Node<'v>, sink: &mut Sink) -> Option<InputDraft<'v>> {
         name_node: name_node?,
         signer,
         amount_mint,
+        label_kind,
         failed: value_type.is_none(),
     })
 }
@@ -380,7 +442,22 @@ fn read_input<'v>(node: &Node<'v>, sink: &mut Sink) -> Option<InputDraft<'v>> {
 fn stated(value_type: ValueType) -> ValueType {
     match value_type.base {
         BaseType::Intent => ValueType { base: BaseType::StatedIntent, ..value_type },
-        _ => value_type,
+        BaseType::U8
+        | BaseType::U16
+        | BaseType::U32
+        | BaseType::U64
+        | BaseType::U128
+        | BaseType::I8
+        | BaseType::I16
+        | BaseType::I32
+        | BaseType::I64
+        | BaseType::I128
+        | BaseType::Bool
+        | BaseType::Address
+        | BaseType::Mint
+        | BaseType::String
+        | BaseType::Bytes
+        | BaseType::StatedIntent => value_type,
     }
 }
 
@@ -446,10 +523,7 @@ fn resolve_amount_mint(
         return None;
     }
 
-    let unsigned =
-        matches!(value_type.base, BaseType::U8 | BaseType::U16 | BaseType::U32 | BaseType::U64 | BaseType::U128);
-
-    if value_type.array || !unsigned {
+    if value_type.array || !value_type.base.is_unsigned() {
         sink.push(Diagnostic::new(Code::InvalidValue, name_pointer, "an amount display needs an unsigned integer"));
         return None;
     }
@@ -457,22 +531,25 @@ fn resolve_amount_mint(
     Some(resolved.value)
 }
 
-/// An interface with landed outputs states spec 1.3, which adds them. One with an output display
-/// states spec 1.1, which adds the extension, and every other interface states 1.0.
-fn check_spec(envelope: Option<&Envelope>, displays_outputs: bool, lands: bool, pointer: &str, sink: &mut Sink) {
-    let Some(spec) = envelope.and_then(|envelope| envelope.spec.as_deref()) else { return };
-    let wanted = match (lands, displays_outputs) {
-        (true, _) => SPEC_1_3,
-        (false, true) => SPEC_1_1,
-        (false, false) => SPEC,
-    };
+/// Which later parts an interface writes, each of which needs a later spec.
+#[derive(Clone, Copy)]
+pub(crate) struct Parts {
+    pub(crate) displays_outputs: bool,
+    pub(crate) lands: bool,
+    pub(crate) suggests: bool,
+}
 
-    if spec != wanted {
-        sink.push(Diagnostic::new(
-            Code::InvalidValue,
-            &format!("{pointer}/spec"),
-            format!("this interface states `{wanted}`"),
-        ));
+impl Parts {
+    /// An interface with suggestions states spec 1.4, and one with landed outputs spec 1.3, which
+    /// add them. One with an output display states spec 1.1, which adds the extension, and every
+    /// other interface states 1.0.
+    pub(crate) fn spec(self) -> &'static str {
+        match self {
+            Parts { suggests: true, .. } => SPEC_1_4,
+            Parts { lands: true, .. } => SPEC_1_3,
+            Parts { displays_outputs: true, .. } => SPEC_1_1,
+            _ => SPEC,
+        }
     }
 }
 
@@ -505,7 +582,7 @@ mod tests {
         let interface = Interface::parse(&compiled.bytes).unwrap();
 
         assert_eq!(interface.name().unwrap(), b"token.transfer");
-        assert_eq!(interface.display().unwrap(), b"Send {i3} {i2} to {i1}");
+        assert_eq!(interface.display().unwrap().as_bytes(), b"Send {i3} {i2} to {i1}");
         assert_eq!(interface.inputs().unwrap().len(), 5);
         assert_eq!(interface.post_conditions().unwrap().len(), 2);
         assert_eq!(

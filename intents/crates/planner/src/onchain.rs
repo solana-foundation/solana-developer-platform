@@ -4,7 +4,7 @@
 
 use sdp_intents_engine::{blank_private_inputs, Recipe};
 use sdp_intents_lighthouse::{
-    guarded_addresses, Guard, GuardedAccount, LighthouseInstruction, Memory, LIGHTHOUSE_PROGRAM,
+    guarded_addresses, span_signers, Guard, GuardedAccount, LighthouseInstruction, Memory, LIGHTHOUSE_PROGRAM,
 };
 use sdp_intents_spec::{Address, RecipeKind};
 
@@ -28,7 +28,9 @@ pub(crate) struct OnchainInputs<'o, 'a> {
     pub(crate) intent: &'o [u8],
     pub(crate) built: &'o Built,
     pub(crate) extra_accounts: &'o [Address],
-    /// The accounts that the segment can change, and each one's state before the segment.
+    /// The accounts that the segment can change, and each one's state before the segment. An
+    /// account that the built instructions name readonly is here when an earlier instruction makes
+    /// it writable.
     pub(crate) observed: &'o [Address],
     pub(crate) before: &'o [Account],
     pub(crate) rent_cap: u64,
@@ -40,21 +42,29 @@ pub(crate) struct OnchainInputs<'o, 'a> {
     pub(crate) stated_build: Option<&'o [u8]>,
     /// The step intents of a stated flow, whose approval `verify_intent` checks.
     pub(crate) stated_steps: &'o [Vec<u8>],
+    /// The accounts that a later segment writes.
+    pub(crate) written_later: &'o [Address],
 }
 
 impl OnchainInputs<'_, '_> {
     pub(crate) fn checks(&self) -> Result<OnchainChecks, PlanError> {
         let options = self.recipe.intent().options()?;
         let fee_payer = self.recipe.payers().fee;
+        let changeable = |meta: &AccountMeta| match self.observed.contains(&meta.address) {
+            true => meta.role.union(sdp_intents_spec::AccountRole::Writable),
+            false => meta.role,
+        };
         let named = self.built.instructions.iter().flat_map(|instruction| {
             instruction
                 .accounts
                 .iter()
-                .map(|meta| sdp_intents_lighthouse::Meta { address: meta.address, role: meta.role })
+                .map(|meta| sdp_intents_lighthouse::Meta { address: meta.address, role: changeable(meta) })
         });
-        let guarded = if options.assertions { guarded_addresses(named, fee_payer) } else { Vec::new() };
+        let named: Vec<_> = named.collect();
+        let guarded = if options.assertions { guarded_addresses(named.iter().copied(), fee_payer) } else { Vec::new() };
+        let signers = span_signers(named, fee_payer);
 
-        let assertions = if options.assertions { self.assertions(&guarded)? } else { Default::default() };
+        let assertions = if options.assertions { self.assertions(&guarded, &signers)? } else { Default::default() };
         let counts = SegmentCounts {
             snapshots: count(assertions.snapshots.len())?,
             built: count(self.built.instructions.len())?,
@@ -94,6 +104,7 @@ impl OnchainInputs<'_, '_> {
             expires_at: self.expires_at,
             flow: self.flow,
             guarded,
+            written_later: self.written_later,
             counts,
             witnesses: &self.built.witnesses,
             stated_build: self.stated_build.unwrap_or_default(),
@@ -103,7 +114,11 @@ impl OnchainInputs<'_, '_> {
         verify.instruction(self.recipe)
     }
 
-    fn assertions(&self, guarded: &[Address]) -> Result<sdp_intents_lighthouse::Assertions, PlanError> {
+    fn assertions(
+        &self,
+        guarded: &[Address],
+        signers: &[Address],
+    ) -> Result<sdp_intents_lighthouse::Assertions, PlanError> {
         let accounts = guarded
             .iter()
             .map(|address| {
@@ -125,6 +140,7 @@ impl OnchainInputs<'_, '_> {
             accounts: &accounts,
             rent_cap: self.rent_cap,
             memory,
+            signers,
         };
 
         guard.assertions().map_err(PlanError::Guard)

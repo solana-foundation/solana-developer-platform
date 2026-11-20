@@ -7,14 +7,13 @@ use sdp_intents_spec::Address;
 
 use crate::{AccountData, Chain, Payers, Recipe, Resolution};
 
-pub(crate) const TOKEN_TRANSFER: &str =
-    include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json");
+pub(crate) const TOKEN_TRANSFER: &str = include_str!("../../../definitions/solana.org/interfaces/token/transfer.json");
 pub(crate) const SYSTEM_TRANSFER: &str =
-    include_str!("../../../definitions/solana.org/implementations/system-transfer/1.0.0.json");
+    include_str!("../../../definitions/solana.org/implementations/system/token/transfer.json");
 pub(crate) const SPL_TOKEN_TRANSFER: &str =
-    include_str!("../../../definitions/solana.org/implementations/spl-token-transfer/1.0.0.json");
+    include_str!("../../../definitions/solana.org/implementations/splToken/transfer.json");
 pub(crate) const TOKEN_2022_TRANSFER: &str =
-    include_str!("../../../definitions/solana.org/implementations/token-2022-transfer/1.0.0.json");
+    include_str!("../../../definitions/solana.org/implementations/token2022/transfer.json");
 
 pub(crate) const INTENT_SYSTEM_TRANSFER: &str = include_str!("../../../fixtures/intents/system-transfer.json");
 pub(crate) const INTENT_SPL_TRANSFER: &str = include_str!("../../../fixtures/intents/spl-token-transfer.json");
@@ -44,8 +43,12 @@ pub(crate) struct Compiled {
 
 impl Compiled {
     pub(crate) fn compile(implementation: &str, intent: &str) -> Self {
+        Self::compile_with_interface(TOKEN_TRANSFER, implementation, intent)
+    }
+
+    pub(crate) fn compile_with_interface(interface: &str, implementation: &str, intent: &str) -> Self {
         let mut catalog = Catalog::default().with_publisher("solana.org", Address([7; 32]));
-        let interface = catalog.compile_interface(TOKEN_TRANSFER).unwrap().bytes.clone();
+        let interface = catalog.compile_interface(interface).unwrap().bytes.clone();
         let implementation = catalog.compile_implementation(implementation).unwrap().bytes.clone();
 
         let intent = catalog.compile_intent(intent).unwrap().bytes;

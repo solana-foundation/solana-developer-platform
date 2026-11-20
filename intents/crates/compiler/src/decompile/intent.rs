@@ -1,9 +1,9 @@
 use sdp_intents_spec::{Address, BaseType, Implementation, Intent, IntentOptions, Interface, SpecError, ValueType};
 use serde_json::{Map, Value};
 
-use super::json::{base58, hex, utf8};
+use super::json::{hex, utf8};
 use super::{document_name, DecompileError, Organizations};
-use crate::id::format_version;
+use crate::encoding::base58;
 
 /// The documents that an intent names, as the registry holds them.
 #[derive(Clone, Copy)]
@@ -40,7 +40,7 @@ pub fn decompile_intent(
         .collect::<Result<Map<_, _>, DecompileError>>()?;
 
     let exact = |id, name| -> Result<String, DecompileError> {
-        Ok(format!("{}@{}", document_name(id, name, organizations)?, format_version(id.version)))
+        Ok(format!("{}@{}", document_name(id, name, organizations)?, id.version))
     };
 
     Ok(Value::Object(Map::from_iter([
@@ -55,7 +55,6 @@ pub fn decompile_intent(
 fn options(options: IntentOptions) -> Value {
     let defaults = IntentOptions::default();
     let flags = [
-        ("allowUnapproved", options.allow_unapproved, defaults.allow_unapproved),
         ("assertions", options.assertions, defaults.assertions),
         ("verifyIntent", options.verify_intent, defaults.verify_intent),
     ];
@@ -127,7 +126,7 @@ impl Reader<'_> {
     /// An integer of `base`'s width in 16 bytes. A signed integer fills with `negative_fill` when its
     /// top bit is set.
     fn widened(&mut self, base: BaseType, negative_fill: u8) -> Result<[u8; 16], DecompileError> {
-        let bytes = self.take(width(base))?;
+        let bytes = self.take(base.integer_len().ok_or(SpecError::BadCode)?)?;
         let negative = negative_fill != 0 && bytes.last().is_some_and(|top| top & 0x80 != 0);
         let mut wide = [if negative { negative_fill } else { 0 }; 16];
         wide.get_mut(..bytes.len()).ok_or(SpecError::OutOfBounds)?.copy_from_slice(bytes);
@@ -153,16 +152,6 @@ impl Reader<'_> {
     }
 }
 
-fn width(base: BaseType) -> usize {
-    match base {
-        BaseType::U8 | BaseType::I8 => 1,
-        BaseType::U16 | BaseType::I16 => 2,
-        BaseType::U32 | BaseType::I32 => 4,
-        BaseType::U64 | BaseType::I64 => 8,
-        _ => 16,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -172,7 +161,7 @@ mod tests {
         "spec": "sdp-intents@1.0",
         "kind": "intent",
         "interface": "solana.org/token.transfer@^1",
-        "implementation": "solana.org/spl-token-transfer@^1",
+        "implementation": "solana.org/splToken.transfer@^1",
         "inputs": {
             "from": "4Nd1mBQtrMJVYVfKf2PJy9NZUZdTAsp7D4xWLs4gDB4T",
             "to": "9xQeWvG816bUx9EPjHmaT23yvVM2ZWbrrpZb9PusVFin",
@@ -200,7 +189,7 @@ mod tests {
         let value = decompiled(TRANSFER);
 
         assert_eq!(value["interface"], "solana.org/token.transfer@1.0.0");
-        assert_eq!(value["implementation"], "solana.org/spl-token-transfer@1.0.0");
+        assert_eq!(value["implementation"], "solana.org/splToken.transfer@1.0.0");
         assert_eq!(value["inputs"]["amount"], "100000000");
         assert_eq!(value["inputs"]["memo"], "rent");
         assert_eq!(value["options"], serde_json::json!({ "assertions": false }));

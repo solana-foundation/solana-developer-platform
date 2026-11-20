@@ -35,7 +35,13 @@ pub fn build_stated(
 
     match kind.map_err(|_| Refusal::BadIntent)? {
         RecipeKind::Flow => crate::flow::build_flow(chain, documents, intent, vault, stated_build),
-        _ => {
+        RecipeKind::Static
+        | RecipeKind::Program
+        | RecipeKind::Remote
+        | RecipeKind::RemoteTransaction
+        | RecipeKind::Shielded
+        | RecipeKind::Read
+        | RecipeKind::RemoteOutputs => {
             build_one(chain, documents, intent, vault, &StatedBuild::read(stated_build).map_err(|_| Refusal::BadBuild)?)
         }
     }
@@ -84,9 +90,14 @@ pub fn build_one(
                 return Ok(Resolved::MoreAccounts(needed));
             }
 
-            instructions(build, &recipe, chain, vault)?
+            instructions(build, &recipe, &named, vault)?
         }
-        _ => return Err(Refusal::NotBuildable.into()),
+        RecipeKind::Remote
+        | RecipeKind::RemoteTransaction
+        | RecipeKind::Shielded
+        | RecipeKind::Flow
+        | RecipeKind::Read
+        | RecipeKind::RemoteOutputs => return Err(Refusal::NotBuildable.into()),
     };
 
     Ok(Resolved::Built(instructions))

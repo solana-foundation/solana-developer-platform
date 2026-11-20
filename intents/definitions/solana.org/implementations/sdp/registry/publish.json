@@ -1,0 +1,41 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/sdp.registry.publish",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/registry.publish@^1",
+  "message": "publish {outputs.kind} {outputs.document} from buffer {inputs.buffer} as {inputs.authority}; its SHA-256 is {outputs.documentHash}; {outputs.effects}",
+  "recipe": {
+    "kind": "program",
+    "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
+    "accounts": [
+      {
+        "name": "authority",
+        "address": "{inputs.authority}"
+      },
+      {
+        "name": "buffer",
+        "address": "{inputs.buffer}"
+      }
+    ],
+    "data": [
+      {
+        "value": "ddbdf7c4965f41d6",
+        "encoding": "hex"
+      },
+      {
+        "value": "{builder.bumps}",
+        "encoding": "borsh"
+      }
+    ]
+  },
+  "postConditions": [
+    {
+      "invokesOnly": [
+        "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp"
+      ],
+      "message": "only registry instructions run"
+    }
+  ]
+}

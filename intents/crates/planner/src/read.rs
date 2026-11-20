@@ -4,14 +4,14 @@
 
 use serde_json::{Map, Value};
 
-use sdp_intents_engine::{value_len, Chain, EngineError, Payers, Recipe, Resolution};
+use sdp_intents_engine::{value_len, Chain, EngineError, NoAccounts, Payers, Recipe, Resolution};
 use sdp_intents_render::{Column, Values};
-use sdp_intents_spec::builder::StagedResult;
 use sdp_intents_spec::{Address, RecipeKind};
 
 use crate::read_json::encode_outputs;
 use crate::remote::{self, RemoteCall};
 use crate::segment::MAX_BUILDER_SIMULATIONS;
+use crate::simulation::{BuilderAnswer, BuilderResult};
 use crate::{Account, PlanError, Simulation, SimulationResult};
 
 /// A read has no payer. The engine binds every recipe with payers, and no read recipe names one.
@@ -149,27 +149,16 @@ impl<'a> Reader<'a> {
             return Err(PlanError::OutOfOrder);
         };
 
-        if let Some(error) = result.error {
-            return Err(PlanError::Simulation { error, logs: result.logs });
-        }
+        let answer = BuilderAnswer::read(builder, result)?;
 
-        let return_data =
-            result.return_data.filter(|data| data.program == builder).ok_or(PlanError::NoBuilderResult)?;
-        let scratch = result.accounts.into_iter().next().flatten().ok_or(PlanError::NoScratch)?;
-
-        self.state = match StagedResult::parse(&return_data.data, &scratch.data)? {
-            StagedResult::Ready(ready) if ready.instruction_section()?.is_empty() && ready.signers()?.is_empty() => {
+        self.state = match answer.result()? {
+            BuilderResult::Ready(ready) if ready.instruction_section()?.is_empty() && ready.signers()?.is_empty() => {
                 ReadState::Read(ready.outputs()?.to_vec())
             }
-            StagedResult::Ready(_) => return Err(PlanError::ReadBuilt),
-            StagedResult::MoreAccounts(addresses) => {
+            BuilderResult::Ready(_) => return Err(PlanError::ReadBuilt),
+            BuilderResult::MoreAccounts(addresses) => {
                 self.extra_accounts.extend_from_slice(addresses);
                 ReadState::Resolving
-            }
-            StagedResult::Refused(refused) => {
-                let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-
-                return Err(PlanError::Refused { code: text(refused.code), message: text(refused.message) });
             }
         };
 
@@ -220,23 +209,18 @@ impl<'a> Reader<'a> {
 
                 Ok(ReadStep::Call(remote::call(&self.recipe, 0)?))
             }
-            _ => Err(PlanError::Engine(EngineError::ReadRecipe)),
+            RecipeKind::Static
+            | RecipeKind::Remote
+            | RecipeKind::RemoteTransaction
+            | RecipeKind::Shielded
+            | RecipeKind::Flow => Err(PlanError::Engine(EngineError::ReadRecipe)),
         }
     }
 
     fn known_accounts(&self) -> Result<Vec<Address>, PlanError> {
-        let table_len = self.recipe.implementation().accounts()?.len();
-        let resolved = (0u8..).take(table_len).filter_map(|account| self.recipe.address(account).copied());
-        let values = Values {
-            recipe: &self.recipe,
-            chain: &crate::AccountMap::default(),
-            outputs: &[],
-            intents: &[],
-            stated_intent: None,
-            names: &[],
-        };
+        let values = Values::new(&self.recipe, &NoAccounts);
 
-        Ok(resolved.chain(values.input_mints()?).collect())
+        Ok(self.recipe.resolved_addresses().copied().chain(values.input_mints()?).collect())
     }
 
     fn simulate_builder<C: Chain>(&mut self, chain: &C) -> Result<ReadStep, PlanError> {
@@ -260,8 +244,7 @@ impl<'a> Reader<'a> {
     fn render<C: Chain>(&mut self, outputs: Vec<u8>, chain: &C) -> Result<ReadStep, PlanError> {
         check_outputs(&self.recipe, &outputs)?;
 
-        let values =
-            Values { recipe: &self.recipe, chain, outputs: &outputs, intents: &[], stated_intent: None, names: &[] };
+        let values = Values { outputs: &outputs, ..Values::new(&self.recipe, chain) };
         let missing: Vec<Address> =
             values.amount_mints()?.into_iter().filter(|mint| chain.account(mint).is_none()).collect();
 

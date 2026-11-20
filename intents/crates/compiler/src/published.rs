@@ -3,11 +3,12 @@
 
 use core::fmt;
 
-use sdp_intents_spec::{Implementation, Interface, SpecError};
+use sdp_intents_spec::{DocumentName, Implementation, Interface, SpecError};
 
-use crate::catalog::Catalog;
+use crate::catalog::{Catalog, Duplicate};
 use crate::encoding::Shape;
 use crate::id::Id;
+use crate::id::Sha256Hasher;
 use crate::implementation::CompiledImplementation;
 use crate::interface::CompiledInterface;
 use crate::scope::{Field, Schema};
@@ -20,6 +21,14 @@ pub enum PublishedError {
     /// The catalog holds no address for the organization, or another address than the document's
     /// publisher.
     Publisher(String),
+    /// The catalog holds another document at the same id and version.
+    Duplicate(Duplicate),
+}
+
+impl From<Duplicate> for PublishedError {
+    fn from(duplicate: Duplicate) -> Self {
+        Self::Duplicate(duplicate)
+    }
 }
 
 impl Catalog {
@@ -31,7 +40,7 @@ impl Catalog {
     ) -> Result<&CompiledInterface, PublishedError> {
         let view = Interface::parse(&bytes)?;
         let document_id = *view.id();
-        let id = self.published_id(organization, &document_id.publisher, view.name()?)?;
+        let id = self.published_id(organization, &document_id.publisher, view.bound_name::<Sha256Hasher>()?)?;
         let field = |name, value_type, optional| -> Result<Field, PublishedError> {
             Ok(Field { name: text(view.text(name)?)?, shape: Shape { value_type, optional } })
         };
@@ -60,7 +69,7 @@ impl Catalog {
             bytes,
         };
 
-        Ok(self.insert_compiled_interface(interface))
+        Ok(self.insert_compiled_interface(interface)?)
     }
 
     /// Adds a published implementation. Its interface needs no entry in the catalog until an intent
@@ -73,25 +82,27 @@ impl Catalog {
         let view = Implementation::parse(&bytes)?;
         let document_id = *view.id();
         let implements = *view.implements();
-        let id = self.published_id(organization, &document_id.publisher, view.name()?)?;
+        let id = self.published_id(organization, &document_id.publisher, view.bind_names::<Sha256Hasher>()?)?;
 
         let implementation =
             CompiledImplementation { id, version: document_id.version, document_id, implements, bytes };
 
-        Ok(self.insert_compiled_implementation(implementation))
+        Ok(self.insert_compiled_implementation(implementation)?)
     }
 
+    /// The id of a published document, whose name the caller bound to its hash, so a document
+    /// cannot take the place of another in the catalog.
     fn published_id(
         &self,
         organization: &str,
         publisher: &sdp_intents_spec::Address,
-        name: &[u8],
+        name: DocumentName<'_>,
     ) -> Result<Id, PublishedError> {
         if self.publisher(organization) != Some(*publisher) {
             return Err(PublishedError::Publisher(organization.to_owned()));
         }
 
-        Ok(Id { organization: organization.to_owned(), name: text(name)? })
+        Ok(Id { organization: organization.to_owned(), name: name.as_str().to_owned() })
     }
 }
 
@@ -111,6 +122,9 @@ impl fmt::Display for PublishedError {
             Self::Spec(error) => write!(f, "the document does not parse: {error}"),
             Self::Name => f.write_str("the document's name is not UTF-8"),
             Self::Publisher(organization) => write!(f, "the document's publisher is not `{organization}`"),
+            Self::Duplicate(Duplicate { id, version }) => {
+                write!(f, "the catalog holds another document at {id}@{version}")
+            }
         }
     }
 }
@@ -123,9 +137,9 @@ mod tests {
 
     use super::*;
 
-    const INTERFACE: &str = include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json");
+    const INTERFACE: &str = include_str!("../../../definitions/solana.org/interfaces/token/transfer.json");
     const IMPLEMENTATION: &str =
-        include_str!("../../../definitions/solana.org/implementations/system-transfer/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/system/token/transfer.json");
     const INTENT: &str = include_str!("../../../fixtures/intents/system-transfer.json");
 
     fn catalog() -> Catalog {

@@ -21,12 +21,13 @@ use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
 use pinocchio::cpi::set_return_data;
 use sdp_intents_engine::Condition;
-use sdp_intents_engine::{Payers, Recipe};
-use sdp_intents_lighthouse::{guarded_addresses, Guard, GuardedAccount, Memory, Meta};
+use sdp_intents_engine::{Chain, Payers, Recipe};
+use sdp_intents_lighthouse::{guarded_addresses, span_signers, Guard, GuardedAccount, Memory, Meta};
 use sdp_intents_render::{printable, Name, RenderError, Values};
 use sdp_intents_spec::builder::{AccountMetaV1, IndexedInstruction, IndexedInstructions, InstructionHeaderV1};
+use sdp_intents_spec::labels::Labels;
 use sdp_intents_spec::wire::PodU16;
-use sdp_intents_spec::{Address as SpecAddress, RecipeKind};
+use sdp_intents_spec::{account_fixed, Address as SpecAddress, RecipeKind};
 
 use crate::error::RegistryError;
 use crate::instructions::{CheckArgs, CheckIntent};
@@ -34,7 +35,10 @@ use crate::state::organization::OrganizationV1;
 use crate::state::{owned_data, spec_address};
 use crate::verify::chain::PassedAccounts;
 use crate::verify::nested::Witnesses;
-use crate::verify::{check_options, program_recipe, refused, registry, resolve, static_recipe};
+use crate::verify::{
+    check_options, check_unexpired, program_recipe, refused, registry, resolve, stated_recipe, static_recipe,
+    StatedBumps,
+};
 
 /// The accounts and the built instructions of a check.
 struct Parts<'v> {
@@ -85,9 +89,13 @@ fn checked_part(accounts: &CheckIntent, passed: &[AccountView], check: CheckArgs
     let recipe = checked(own, witnesses.stated_build, &check, documents, payers, accounts)?;
 
     let chain = PassedAccounts::borrow(own)?;
-    let names = names(&recipe, &chain)?;
-    let intents = witnesses.check(&recipe, check.outputs, &names)?;
-    let stated_intent = witnesses.check_stated(&recipe, &names)?;
+
+    // The signer's labels come first, so that they win over a derived name. They apply to every
+    // message of the intent, nested ones included, as the planner renders them.
+    let labeled: Vec<Name> =
+        book_names(&chain, check.labels.unwrap_or_default())?.into_iter().chain(names(&recipe, &chain)?).collect();
+    let intents = witnesses.check(&recipe, check.outputs, &labeled)?;
+    let stated_intent = witnesses.check_stated(&recipe, &labeled)?;
     let organization = organization_name(own, &recipe.implementation().id().publisher)?;
     let values = Values {
         recipe: &recipe,
@@ -95,7 +103,8 @@ fn checked_part(accounts: &CheckIntent, passed: &[AccountView], check: CheckArgs
         outputs: check.outputs,
         intents: &intents,
         stated_intent: stated_intent.as_deref(),
-        names: &names,
+        names: &labeled,
+        unbound: 0,
     };
     let part = values.message(&organization).map_err(not_rendered)?;
 
@@ -105,9 +114,45 @@ fn checked_part(accounts: &CheckIntent, passed: &[AccountView], check: CheckArgs
 /// The implementation's names. Each address derives here, so each label comes from the approved
 /// document.
 fn names(recipe: &Recipe<'_>, chain: &PassedAccounts<'_>) -> Result<Vec<Name>> {
-    let values = Values { recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
+    let values = Values::new(recipe, chain);
 
     values.own_names().map_err(not_rendered)
+}
+
+/// The names of the book's hinted entries. `labels` is the book's address, then each entry's index
+/// as a `u16`. The caller passes the book among the accounts. A program that acts for a signer checks
+/// that the book is that signer's, because any book is a valid source here.
+fn book_names(chain: &PassedAccounts<'_>, labels: &[u8]) -> Result<Vec<Name>> {
+    let Some((book, hints)) = labels.split_first_chunk::<32>() else {
+        require!(labels.is_empty(), RegistryError::WrongLabelHint);
+        return Ok(Vec::new());
+    };
+
+    let (hints, rest) = hints.as_chunks::<2>();
+    require!(rest.is_empty(), RegistryError::WrongLabelHint);
+
+    let account = chain.account(&SpecAddress(*book)).ok_or(RegistryError::WrongLabelHint)?;
+    require!(*account.owner == spec_address(&crate::ID), RegistryError::WrongAccount);
+    let list = Labels::parse(account.data).map_err(|_| RegistryError::WrongAccount)?;
+
+    let names = hints
+        .iter()
+        .map(|hint| {
+            let entry =
+                list.entries.get(usize::from(u16::from_le_bytes(*hint))).ok_or(RegistryError::WrongLabelHint)?;
+            let label = entry.label().map_err(|_| RegistryError::WrongAccount)?;
+
+            Ok(Name { address: entry.address, label: label.to_owned() })
+        })
+        .collect::<Result<Vec<_>>>()?;
+
+    let repeated = names
+        .iter()
+        .enumerate()
+        .any(|(at, name)| names.iter().skip(at.saturating_add(1)).any(|other| other.address == name.address));
+    require!(!repeated, RegistryError::WrongLabelHint);
+
+    Ok(names)
 }
 
 /// The checks of `check_intent`, and the recipe that they resolved.
@@ -115,18 +160,20 @@ fn checked<'d>(
     passed: &[AccountView],
     stated_build: &[u8],
     args: &CheckArgs<'d>,
-    [interface, implementation]: [&'d [u8]; 2],
+    documents: [&'d [u8]; 2],
     payers: Payers<'d>,
     accounts: &CheckIntent,
 ) -> Result<Recipe<'d>> {
-    let now = u64::try_from(Clock::get()?.unix_timestamp).map_err(|_| RegistryError::IntentExpired)?;
-    require!(now <= args.layout.expires_at, RegistryError::IntentExpired);
+    check_unexpired(args.layout.expires_at)?;
 
     let options = check_options(args.intent)?;
-    let mut recipe = Recipe::parse_published(interface, implementation, args.intent, payers).map_err(refused)?;
-    recipe.state_bumps(args.bumps).map_err(refused)?;
-    recipe.state_builder_bumps(args.builder_bumps).map_err(refused)?;
-    registry::check_indexes(&accounts.interface_index, &accounts.implementation_index, &recipe)?;
+    let bumps = StatedBumps { implementation: args.bumps, builder: args.builder_bumps };
+    let mut recipe = stated_recipe(documents, args.intent, payers, bumps)?;
+    registry::check_indexes(
+        &accounts.interface_index,
+        &accounts.implementation_index,
+        registry::DocumentIds::of(&recipe),
+    )?;
 
     let parts = parts(passed, args)?;
     let chain = PassedAccounts::borrow(parts.chain)?;
@@ -155,7 +202,12 @@ fn checked<'d>(
 
             hashed.signers
         }
-        _ => return Err(RegistryError::WrongRecipeKind.into()),
+        RecipeKind::Remote
+        | RecipeKind::RemoteTransaction
+        | RecipeKind::Shielded
+        | RecipeKind::Flow
+        | RecipeKind::Read
+        | RecipeKind::RemoteOutputs => return Err(RegistryError::WrongRecipeKind.into()),
     };
 
     let mut allowed = signer_inputs(&recipe)?;
@@ -219,7 +271,12 @@ fn signer_inputs(recipe: &Recipe<'_>) -> Result<Vec<SpecAddress>> {
         .map_err(refused)?
         .map(|condition| match condition.map_err(refused)? {
             Condition::NoAuthorityChange { owner } => Ok(owner),
-            _ => Err(RegistryError::RecipeRefused.into()),
+            Condition::Outflow { .. }
+            | Condition::Inflow { .. }
+            | Condition::NoOtherOutflows { .. }
+            | Condition::InvokesOnly
+            | Condition::Delegates { .. }
+            | Condition::NoDelegate { .. } => Err(RegistryError::RecipeRefused.into()),
         })
         .collect()
 }
@@ -229,17 +286,11 @@ fn signer_inputs(recipe: &Recipe<'_>) -> Result<Vec<SpecAddress>> {
 fn organization_name(passed: &[AccountView], publisher: &SpecAddress) -> Result<String> {
     let view = passed.iter().find(|view| view.address().as_ref() == publisher.0).ok_or(RegistryError::BadMessage)?;
     let data = owned_data(view, OrganizationV1::DISCRIMINATOR)?;
-    let [name_len] =
-        *data.get(ORGANIZATION_NAME_LEN_OFFSET..).and_then(<[u8]>::first_chunk).ok_or(RegistryError::BadMessage)?;
-    let start = ORGANIZATION_NAME_LEN_OFFSET.checked_add(1).ok_or(RegistryError::BadMessage)?;
-    let end = start.checked_add(usize::from(name_len)).ok_or(RegistryError::BadMessage)?;
-    let name = data.get(start..end).ok_or(RegistryError::BadMessage)?;
+    let name =
+        account_fixed::<OrganizationV1>(&data).and_then(OrganizationV1::name).ok_or(RegistryError::BadMessage)?;
 
     Ok(printable(name).map_err(not_rendered)?.to_owned())
 }
-
-/// The discriminator, the authority, and the name's hash come before the name's length.
-const ORGANIZATION_NAME_LEN_OFFSET: usize = 8 + 32 + 32;
 
 pub(super) fn not_rendered(error: RenderError) -> anchor_lang::Error {
     msg!("check_intent_message: {}", error);
@@ -276,12 +327,14 @@ pub fn check_intent_after(
         parts.guarded.iter().map(AccountView::try_borrow).collect::<core::result::Result<Vec<Ref<'_, [u8]>>, _>>()?;
     let after: Vec<GuardedAccount<'_>> =
         parts.guarded.iter().zip(&data).map(|(view, data)| guarded(view, data)).collect();
+    let signers = span_signers(named(&parts.built, passed)?, &fee_payer);
     let guard = Guard {
         recipe: &recipe,
         outputs: args.outputs,
         accounts: &before,
         rent_cap: args.layout.rent_cap,
         memory: NO_MEMORY,
+        signers: &signers,
     };
 
     guard.holds(&after).map_err(|error| {

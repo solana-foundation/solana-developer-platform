@@ -11,6 +11,7 @@
 
 mod error;
 mod keys;
+mod loopback;
 mod send;
 mod spends;
 
@@ -29,6 +30,7 @@ use sdp_intents_privacy_rings::Endpoints;
 
 pub use error::WalletError;
 pub use keys::Keys;
+pub use loopback::LoopbackAddr;
 
 pub struct Wallet {
     pub keys: Keys,
@@ -70,6 +72,7 @@ pub fn router(wallet: Arc<Wallet>) -> Router {
         .route("/ring", get(|state| run(state, Json(Value::Null), |wallet, _| wallet.balances())))
         .route("/ring/shield", post(|state, body| run(state, body, |wallet, body| wallet.shield(&body))))
         .route("/ring/asset", post(|state, body| run(state, body, |wallet, body| wallet.register_asset(&body))))
+        .layer(axum::middleware::from_fn(loopback::refuse_foreign_host))
         .with_state(wallet)
 }
 

@@ -17,6 +17,8 @@ use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{Address, Implementation, Intent, Interface, RecipeKind};
 
 use crate::flow_step::{FlowPart, FlowRender, FlowStep};
+use crate::json::base58;
+use crate::labels::book_names;
 use crate::plan::{message_part, plan_message, MessageHeader};
 use crate::registry::{verify_intent_discriminator, version_address, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
 use crate::shielded::{self, ShieldedSpend};
@@ -105,8 +107,6 @@ impl From<PlanError> for VerifyError {
 
 impl core::fmt::Display for VerifyError {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
-        let base58 = |address: &Address| bs58::encode(address.0).into_string();
-
         match self {
             Self::Plan(error) => write!(f, "{error}"),
             Self::BadVerifyIntent(position) => write!(f, "the verify_intent at {position} does not decode"),
@@ -180,6 +180,17 @@ pub fn verify_transaction<C: Chain>(
     chain: &C,
     known: &[&[u8]],
 ) -> Result<VerifyStep, VerifyError> {
+    verify_transaction_labeled(transaction, chain, known, None)
+}
+
+/// [`verify_transaction`] for a signer with a book: each message prints the book's labels, as the
+/// planner renders them (`crate::labels`).
+pub fn verify_transaction_labeled<C: Chain>(
+    transaction: &Transaction,
+    chain: &C,
+    known: &[&[u8]],
+    book: Option<&Address>,
+) -> Result<VerifyStep, VerifyError> {
     let verifies = decode_all(transaction)?;
     let rent_payer = verifies.first().map(|verify| account(verify, RENT_PAYER)).transpose()?;
 
@@ -195,17 +206,22 @@ pub fn verify_transaction<C: Chain>(
 
     let rent_payer = rent_payer.unwrap_or(transaction.fee_payer);
     let payers = Payers { fee: &transaction.fee_payer, rent: &rent_payer };
+    let signers = transaction.signers();
     let intents = verifies.iter().map(|verify| full_intent(verify, chain, known)).collect::<Result<Vec<_>, _>>()?;
     let parts = verifies
         .iter()
         .zip(&intents)
-        .map(|(verify, intent)| part(verify, intent.as_ref().map(|whole| whole.bytes.as_slice()), payers, chain))
+        .map(|(verify, intent)| {
+            let whole = intent.as_ref().map(|whole| whole.bytes.as_slice());
+
+            part(verify, whole, payers, chain, Labeled { book, signers: &signers })
+        })
         .collect::<Result<Vec<_>, _>>()?;
 
     let flow = resolve_flow(&verifies, &intents, payers, chain, known)?;
     let flow_missing = match &flow {
         FlowResolved::Missing(addresses) => addresses.as_slice(),
-        _ => &[],
+        FlowResolved::None | FlowResolved::Part(_) => &[],
     };
     let missing: Vec<Address> = parts
         .iter()
@@ -302,7 +318,7 @@ fn resolve_flow<C: Chain>(
 
     let bad = || VerifyError::BadVerifyIntent(first.position);
     let outer = Intent::parse(intent).map_err(|_| bad())?;
-    let [interface_address, implementation_address] = FlowStep::version_addresses(&outer)?;
+    let [interface_address, implementation_address] = crate::registry::intent_versions(&outer)?;
     let (Some(interface), Some(implementation)) =
         (chain.account(&interface_address), chain.account(&implementation_address))
     else {
@@ -327,7 +343,6 @@ fn resolve_flow<C: Chain>(
     let Some(step_intents) = step_intents.iter().map(Option::as_ref).collect::<Option<Vec<_>>>() else {
         return Ok(FlowResolved::None);
     };
-    let count = u8::try_from(verifies.len()).map_err(|_| VerifyError::FlowsDiffer)?;
     let blanks_to_onchain = |whole: &[u8]| {
         verifies.iter().zip(&step_intents).zip(0u8..).all(|((verify, step_intent), offset)| {
             let step = FlowStep { intent: whole, ..onchain }.at(offset);
@@ -348,7 +363,9 @@ fn resolve_flow<C: Chain>(
         flow.at(offset)?.check_binding(&intent, payers).map_err(VerifyError::from)
     })?;
 
-    Ok(match flow.render(payers, chain, count)? {
+    let step_private: Vec<u64> = step_intents.iter().map(|step_intent| step_intent.private_inputs).collect();
+
+    Ok(match flow.render(payers, chain, &step_private)? {
         FlowRender::Missing(addresses) => FlowResolved::Missing(addresses),
         FlowRender::Rendered(part) => FlowResolved::Part(part),
     })
@@ -479,6 +496,13 @@ fn full_intent<C: Chain>(
         .ok_or(VerifyError::PrivateIntentUnknown(verify.position))
 }
 
+/// The signer's book, and the accounts that sign the transaction, one of which must own it.
+#[derive(Clone, Copy)]
+struct Labeled<'l> {
+    book: Option<&'l Address>,
+    signers: &'l [Address],
+}
+
 /// The intent's part of the message, rendered from the documents in the version accounts and the
 /// whole intent.
 fn part<C: Chain>(
@@ -486,7 +510,9 @@ fn part<C: Chain>(
     whole: Option<&[u8]>,
     payers: Payers<'_>,
     chain: &C,
+    labeled: Labeled<'_>,
 ) -> Result<Part, VerifyError> {
+    let book = labeled.book;
     let intent = Intent::parse(verify.intent).map_err(|_| VerifyError::BadVerifyIntent(verify.position))?;
     let interface_version = account(verify, INTERFACE_VERSION)?;
     let implementation_version = account(verify, IMPLEMENTATION_VERSION)?;
@@ -511,7 +537,12 @@ fn part<C: Chain>(
         return Err(VerifyError::NonCanonicalBump(verify.position));
     }
 
-    let names = own_names(&recipe, chain)?;
+    if let Some(book) = book.filter(|book| chain.account(book).is_none()) {
+        return Ok(Part::Missing(vec![*book]));
+    }
+
+    let names: Vec<Name> =
+        book_names(chain, book, labeled.signers)?.into_iter().chain(own_names(&recipe, chain)?).collect();
     let nested = decode_witnesses(verify.nested).ok_or(VerifyError::BadVerifyIntent(verify.position))?;
     let intents = match witness_messages(verify, &nested, chain, &names)? {
         Witnessed::Missing(addresses) => return Ok(Part::Missing(addresses)),
@@ -528,6 +559,7 @@ fn part<C: Chain>(
         intents: &intents,
         stated_intent: stated_intent.as_deref(),
         names: &names,
+        unbound: 0,
     };
     let missing: Vec<Address> = values
         .message_accounts()
@@ -551,7 +583,13 @@ fn part<C: Chain>(
 
             Some(ShieldedPart { spend: shielded::spend(&recipe, chain)?, pool: shielded::pool(&recipe)? })
         }
-        _ => None,
+        RecipeKind::Static
+        | RecipeKind::Program
+        | RecipeKind::Remote
+        | RecipeKind::RemoteTransaction
+        | RecipeKind::Flow
+        | RecipeKind::Read
+        | RecipeKind::RemoteOutputs => None,
     };
 
     Ok(Part::Rendered(Box::new(Rendered {
@@ -563,7 +601,7 @@ fn part<C: Chain>(
 
 /// The names of the recipe's implementation, which the message and each nested message print.
 fn own_names<C: Chain>(recipe: &Recipe<'_>, chain: &C) -> Result<Vec<Name>, VerifyError> {
-    let values = Values { recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
+    let values = Values::new(recipe, chain);
 
     Ok(values.own_names().map_err(PlanError::from)?)
 }
@@ -741,8 +779,7 @@ fn witness_part<C: Chain>(
         }
     }
 
-    let values =
-        Values { recipe: &recipe, chain, outputs: witnessed.outputs, intents: &[], stated_intent: None, names };
+    let values = Values { outputs: witnessed.outputs, names, ..Values::new(&recipe, chain) };
     let missing: Vec<Address> = values
         .message_accounts()
         .map_err(PlanError::from)?

@@ -13,11 +13,16 @@ const SYSTEM_PROGRAM: Address = Address([0; 32]);
 const MEMORY_WRITE: u8 = 0;
 const MEMORY_CLOSE: u8 = 1;
 const ASSERT_ACCOUNT_DELTA: u8 = 4;
+const ASSERT_ACCOUNT_INFO_MULTI: u8 = 6;
 const ASSERT_TOKEN_ACCOUNT: u8 = 9;
 
 const LOG_SILENT: u8 = 0;
 const GREATER_THAN_OR_EQUAL: u8 = 4;
 const EQUAL: u8 = 0;
+
+const INFO_DATA_LENGTH: u8 = 1;
+const INFO_KNOWN_OWNER: u8 = 3;
+const KNOWN_PROGRAM_SYSTEM: u8 = 0;
 
 const WRITE_ACCOUNT_DATA: u8 = 0;
 const WRITE_ACCOUNT_INFO_FIELD: u8 = 1;
@@ -87,12 +92,17 @@ impl LighthouseInstruction {
         let groups = u64::BITS.saturating_sub(value.leading_zeros()).div_ceil(7).max(1);
         let mut bytes = [0u8; 10];
 
-        for (slot, group) in bytes.iter_mut().zip(0..groups) {
-            let low = value.checked_shr(group.saturating_mul(7)).unwrap_or(0) as u8 & 0x7f;
-            *slot = if group.saturating_add(1) < groups { low | 0x80 } else { low };
-        }
+        let len = bytes
+            .iter_mut()
+            .zip(0..groups)
+            .map(|(slot, group)| {
+                let [shifted, ..] = value.checked_shr(group.saturating_mul(7)).unwrap_or(0).to_le_bytes();
+                let low = shifted & 0x7f;
+                *slot = if group.saturating_add(1) < groups { low | 0x80 } else { low };
+            })
+            .count();
 
-        self.bytes(bytes.get(..groups as usize).unwrap_or_default())
+        self.bytes(bytes.get(..len).unwrap_or_default())
     }
 }
 
@@ -224,6 +234,21 @@ impl Memory {
 
         instruction
     }
+}
+
+/// Fails unless the System program owns `account` and its data is `data_len` bytes. It needs no
+/// snapshot.
+pub(crate) fn system_frame(account: &Address, data_len: u64) -> LighthouseInstruction {
+    let mut instruction = LighthouseInstruction::new(&[readonly(account)]);
+    instruction
+        .bytes(&[ASSERT_ACCOUNT_INFO_MULTI, LOG_SILENT])
+        .leb128(2)
+        .bytes(&[INFO_KNOWN_OWNER, KNOWN_PROGRAM_SYSTEM, EQUAL])
+        .bytes(&[INFO_DATA_LENGTH])
+        .bytes(&data_len.to_le_bytes())
+        .bytes(&[EQUAL]);
+
+    instruction
 }
 
 /// Fails unless the token account holds at least `min`. It needs no snapshot.

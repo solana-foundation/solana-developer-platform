@@ -2,30 +2,22 @@
 
 use solana_account::AccountSharedData;
 use solana_account::ReadableAccount;
-use solana_instruction::{AccountMeta, Instruction};
+use solana_instruction::Instruction;
 
-use sdp_intents_planner::{Account, Transaction};
+use sdp_intents_message::{solana_address, solana_instruction};
+use sdp_intents_planner::{Account, Transaction, COMPUTE_BUDGET_PROGRAM};
 use sdp_intents_spec::Address;
 
-/// `ComputeBudget111111111111111111111111111111`.
-const COMPUTE_BUDGET_PROGRAM: [u8; 32] = [
-    3, 6, 70, 111, 229, 33, 23, 50, 255, 236, 173, 186, 114, 195, 155, 231, 188, 140, 229, 187, 197, 247, 18, 107, 44,
-    67, 155, 58, 64, 0, 0, 0,
-];
 const REQUEST_HEAP_FRAME: u8 = 1;
 const SET_COMPUTE_UNIT_LIMIT: u8 = 2;
 const SET_LOADED_ACCOUNTS_DATA_SIZE_LIMIT: u8 = 4;
 const DEFAULT_HEAP_SIZE: u32 = 32 * 1024;
 
-pub(crate) fn solana_address(address: &Address) -> solana_address::Address {
-    solana_address::Address::new_from_array(address.0)
-}
-
 /// The ComputeBudget instructions of the budget, then the transaction's instructions.
 pub(crate) fn instructions(transaction: &Transaction) -> Vec<Instruction> {
     let budget = transaction.budget;
     let compute_budget = |kind: u8, value: u32| Instruction {
-        program_id: solana_address::Address::new_from_array(COMPUTE_BUDGET_PROGRAM),
+        program_id: solana_address(COMPUTE_BUDGET_PROGRAM),
         accounts: Vec::new(),
         data: [&[kind][..], &value.to_le_bytes()].concat(),
     };
@@ -39,21 +31,7 @@ pub(crate) fn instructions(transaction: &Transaction) -> Vec<Instruction> {
         budget_instructions.push(compute_budget(REQUEST_HEAP_FRAME, budget.heap_size));
     }
 
-    let built = transaction.instructions.iter().map(|instruction| Instruction {
-        program_id: solana_address(&instruction.program),
-        accounts: instruction
-            .accounts
-            .iter()
-            .map(|meta| AccountMeta {
-                pubkey: solana_address(&meta.address),
-                is_signer: meta.role.signer(),
-                is_writable: meta.role.writable(),
-            })
-            .collect(),
-        data: instruction.data.clone(),
-    });
-
-    budget_instructions.into_iter().chain(built).collect()
+    budget_instructions.into_iter().chain(transaction.instructions.iter().map(solana_instruction)).collect()
 }
 
 /// An account after a run. An account with no lamports does not exist.

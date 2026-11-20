@@ -1,0 +1,47 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "implementation",
+  "id": "solana.org/sdp.labels.add",
+  "version": "1.0.0",
+  "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+  "implements": "solana.org/labels.add@^1",
+  "message": "label {inputs.addresses} as {inputs.labels}, of kinds {inputs.kinds}, in the book of {inputs.owner}",
+  "recipe": {
+    "kind": "static",
+    "accounts": [
+      { "name": "payer", "address": "{payers.rent}", "writable": true, "signer": true },
+      { "name": "owner", "address": "{inputs.owner}", "signer": true },
+      {
+        "name": "book",
+        "writable": true,
+        "address": {
+          "pda": {
+            "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
+            "seeds": [
+              { "value": "labels", "encoding": "utf8" },
+              { "value": "{inputs.owner}", "encoding": "address" },
+              { "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "encoding": "hex" }
+            ]
+          }
+        }
+      },
+      { "name": "system", "address": "11111111111111111111111111111111" }
+    ],
+    "instructions": [
+      {
+        "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
+        "accounts": ["payer", "owner", "owner", "book", "system"],
+        "data": [
+          { "value": "880dca9679708eff", "encoding": "hex" },
+          { "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855", "encoding": "hex" },
+          { "value": "{inputs.addresses}", "encoding": "borsh" },
+          { "value": "{inputs.labels}", "encoding": "borsh" },
+          { "value": "{inputs.kinds}", "encoding": "borsh" }
+        ]
+      }
+    ]
+  },
+  "postConditions": [
+    { "invokesOnly": ["9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp"], "message": "only registry instructions run" }
+  ]
+}

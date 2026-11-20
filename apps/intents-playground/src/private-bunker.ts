@@ -9,8 +9,11 @@ import {
   type PrivateCall,
   type PrivatePrepared,
 } from "@/api";
-import { base58, type Connected, signMessage, verifySignature } from "@/browser-wallet";
+import { type Connected, signMessageChecked } from "@/browser-wallet";
+import { base58, fromBase64, toBase64 } from "@/encoding";
 import { type Proved, prove } from "@/prover";
+import { createStore } from "@/store";
+import { ownerMessages } from "@/verifier";
 
 export type Step = "preparing" | "signing" | "proving" | "sending";
 
@@ -19,37 +22,24 @@ export interface Sent {
   proved: Proved;
 }
 
-type Listener = () => void;
-
 /// The derivation signature of each owner, for this page's life. It gives the nullifier secret, so
 /// the page sends it only to the service that it runs.
-const derivations = new Map<string, string>();
-const listeners = new Set<Listener>();
+const derivations = createStore<ReadonlyMap<string, string>>(new Map());
 
 export const derivationStore = {
-  get: (owner: string): string | null => derivations.get(owner) ?? null,
-  subscribe: (listener: Listener) => {
-    listeners.add(listener);
-
-    return () => listeners.delete(listener);
-  },
+  get: (owner: string): string | null => derivations.get().get(owner) ?? null,
+  subscribe: derivations.subscribe,
 };
 
 /// Signs the derivation message in the owner's wallet, once. Ed25519 signs deterministically, so
-/// the wallet gives the same signature each time, and the same keys derive from it.
+/// the wallet gives the same signature each time, and the same keys derive from it. The page builds
+/// the message itself, because a service that chose the bytes could have the wallet sign anything.
 export async function unlock(connected: Connected): Promise<string> {
   const owner = connected.account.address;
-  const info = await api.privateBunker(owner);
-  const message = fromBase64(info.derivationMessage);
-  const signature = await signMessage(connected, message);
-
-  if (!(await verifySignature(connected.account.publicKey, message, signature))) {
-    throw new Error(`${connected.wallet.name} signed other bytes than the derivation message`);
-  }
-
+  const message = fromBase64((await ownerMessages(owner)).derivation);
+  const signature = await signMessageChecked(connected, message, "the derivation message");
   const derivation = base58(signature);
-  derivations.set(owner, derivation);
-  for (const listener of listeners) listener();
+  derivations.set(new Map([...derivations.get(), [owner, derivation]]));
 
   return derivation;
 }
@@ -63,7 +53,7 @@ export async function register(
   onStep: (step: Step) => void
 ): Promise<Sent> {
   onStep("preparing");
-  const registration = await api.privateRegister(owner, derivation);
+  const registration = await api.privateRegister(owner, derivation, feePayer);
 
   onStep("proving");
   const proved = await prove(registration.circuit, registration.inputs);
@@ -86,15 +76,19 @@ export async function spend(
   const prepared = await api.privatePrepare({ owner, derivation, feePayer, action });
   hooks.review(prepared);
 
-  hooks.onStep("signing");
-  const message = fromBase64(prepared.message);
-  const signature = await signMessage(connected, message);
-
-  if (!(await verifySignature(connected.account.publicKey, message, signature))) {
-    throw new Error(
-      `${connected.wallet.name} signed other bytes than the text, so the page proves nothing`
-    );
+  // The wallet signs the text that `review` showed, padded here. The service's padded bytes must be
+  // the same, because the circuit proves the signature of the bytes that the service committed to.
+  const padded = (await ownerMessages(owner, prepared.text)).spend ?? "";
+  if (padded !== prepared.message) {
+    throw new Error("The service's signed bytes are not the text that the page shows.");
   }
+
+  hooks.onStep("signing");
+  const signature = await signMessageChecked(
+    connected,
+    fromBase64(padded),
+    "the text, so the page proves nothing"
+  );
 
   hooks.onStep("proving");
   const inputs = { ...prepared.inputs, signature: circuitSignature(signature) };
@@ -105,16 +99,14 @@ export async function spend(
 }
 
 /// The call with its proof, signed and sent by `feePayer`, a local wallet. The ring program checks
-/// the call onchain, so its one instruction is one that the caller accepts unverified.
+/// the call onchain. The wallet reads the relay shape itself, so the page lists nothing unverified.
 async function send(call: PrivateCall, proved: Proved, feePayer: string): Promise<string> {
   const built: BunkerTransaction = await api.privateTransaction({
     call,
     proof: toBase64(proved.proof),
     feePayer,
   });
-  const unverified = Array.from({ length: built.instructions }, (_, index) => index);
-
-  return (await api.send(built.transaction, unverified)).signature;
+  return (await api.send(built.transaction, [])).signature;
 }
 
 /// A wallet's signature as the circuit takes it: R, then S big-endian. A wallet gives S
@@ -123,12 +115,4 @@ function circuitSignature(signature: Uint8Array): string {
   const reordered = new Uint8Array([...signature.slice(0, 32), ...signature.slice(32).reverse()]);
 
   return `0x${Array.from(reordered, (byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-}
-
-function fromBase64(text: string): Uint8Array {
-  return Uint8Array.from(atob(text), (character) => character.charCodeAt(0));
-}
-
-function toBase64(bytes: Uint8Array): string {
-  return btoa(Array.from(bytes, (byte) => String.fromCharCode(byte)).join(""));
 }

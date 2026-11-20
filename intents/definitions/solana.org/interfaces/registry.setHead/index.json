@@ -1,9 +1,0 @@
-{
-  "head": "1.0.0",
-  "approveNewVersions": false,
-  "approvals": {
-    "solana.org/registry-set-head": [
-      "1.0.0"
-    ]
-  }
-}

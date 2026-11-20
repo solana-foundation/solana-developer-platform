@@ -1,4 +1,4 @@
-//! `solana.org/registry-approve`: the interface's approve authority approves one version of an
+//! `solana.org/sdp.registry.approve`: the interface's approve authority approves one version of an
 //! implementation. A version is approved when the interface lists the implementation and the
 //! version's entry is approved, so the build adds the implementation to the list when it is missing.
 //! Adding it to the list approves its other approved entries again, so the message names every
@@ -6,8 +6,9 @@
 
 use anchor_lang::prelude::*;
 use anchor_lang::InstructionData;
+use sdp_intents_builder::payer::{payer_for, Registry};
 use sdp_intents_builder::programs::SYSTEM;
-use sdp_intents_builder::{Build, RENT_PAYER};
+use sdp_intents_builder::Build;
 use sdp_intents_spec::wire::DocumentKind;
 
 use crate::builder::accounts::{
@@ -15,7 +16,7 @@ use crate::builder::accounts::{
 };
 use crate::builder::document_id::DocumentId;
 use crate::builder::refusal::{finish, Refusal, Stop};
-use crate::builder::text::{approved_text, later_versions_text, output_text};
+use crate::builder::text::{approved_text, later_versions_text};
 use crate::builder::version_args;
 
 /// The account of every change but a publish: the key that the registry checks.
@@ -24,7 +25,7 @@ pub struct BuildRegistryChangeV1 {
     pub authority: UncheckedAccount,
 }
 
-/// An implementation, such as `solana.org/bpf-upgrade@1.1.0`, and the interface that approves it,
+/// An implementation, such as `solana.org/bpf.program.upgrade@1.1.0`, and the interface that approves it,
 /// such as `solana.org/program.upgrade`.
 #[derive(AnchorSerialize, AnchorDeserialize, IdlType)]
 pub struct BuildApprovalV1Args<'a> {
@@ -60,12 +61,13 @@ fn approve(
 
     let approved =
         approved_text(&implementation, true, |entry_version, approved| approved || *entry_version == version);
-    output_text(build, &approved)?;
-    output_text(build, later_versions_text(approval.interface.index()?.header.approve_new_versions.get()))?;
+    build.output_bytes(approved.as_bytes())?;
+    build
+        .output_bytes(later_versions_text(approval.interface.index()?.header.approve_new_versions.get()).as_bytes())?;
 
     if !listed {
         let accounts = crate::accounts::ApproveImplementation {
-            payer: RENT_PAYER,
+            payer: payer_for::<Registry>(),
             authority: *authority,
             organization: *approval.organization.address(),
             interface_index: *approval.interface.address(),

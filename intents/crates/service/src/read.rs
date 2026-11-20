@@ -5,12 +5,14 @@
 use serde_json::{json, Map, Value};
 
 use sdp_intents_chain::{CachedRpc, Freshness};
-use sdp_intents_client::{fresh_address, remote};
-use sdp_intents_compiler::{format_version, IdRange};
+use sdp_intents_client::fresh_address;
+use sdp_intents_client::json::from_base58;
+use sdp_intents_client::remote::{self, RemoteTransport};
+use sdp_intents_compiler::IdRange;
 use sdp_intents_planner::{
     outputs_with_amounts_json, AccountMap, Funder, PlanError, ReadRequest, ReadResult, ReadStep, Reader, RemoteCall,
 };
-use sdp_intents_spec::{Address, Implementation, Interface};
+use sdp_intents_spec::{Implementation, Interface};
 
 use crate::describe::recipe_name;
 use crate::error::ServiceError;
@@ -39,7 +41,7 @@ pub async fn read(service: &Service, body: &Value) -> Result<Value, ServiceError
         "inputs": body.get("inputs").cloned().unwrap_or_else(|| json!({})),
         "options": { "allowUnapproved": reference.allow_unapproved },
     });
-    let text = crate::amounts::in_base_units(&service.chain, &catalog, &intent).await?.to_string();
+    let text = crate::amounts::in_base_units(&service.chain, &catalog, &intent, None).await?.to_string();
     let compiled = catalog.compile_intent(&text).map_err(|report| ServiceError::compile(&report, &text))?;
 
     let request = ReadRequest {
@@ -48,14 +50,14 @@ pub async fn read(service: &Service, body: &Value) -> Result<Value, ServiceError
         intent: &compiled.bytes,
         funder: funder(&service.chain, body)?,
     };
-    let result = run(&service.chain, request).await?;
+    let result = run(service, request).await?;
 
     let interface = Interface::parse(&documents.interface.bytes).map_err(PlanError::from)?;
     let implementation = Implementation::parse(&documents.implementation.bytes).map_err(PlanError::from)?;
     let interface_name = interface.name().map_err(PlanError::from)?;
     let implementation_name = implementation.name().map_err(PlanError::from)?;
     let id = |organization: &str, name: &[u8], version| {
-        format!("{organization}/{}@{}", String::from_utf8_lossy(name), format_version(version))
+        format!("{organization}/{}@{}", String::from_utf8_lossy(name), version)
     };
 
     Ok(json!({
@@ -92,17 +94,18 @@ fn funder(chain: &CachedRpc, body: &Value) -> Result<Option<Funder>, ServiceErro
 
     match (named, chain.simulates_in_process()) {
         (Some(text), _) => {
-            let bytes = bs58::decode(text).into_vec().ok().and_then(|bytes| <[u8; 32]>::try_from(bytes).ok());
-            let address = bytes.ok_or_else(|| ServiceError::invalid_request("`funder` is a base58 address"))?;
+            let address =
+                from_base58(text).ok_or_else(|| ServiceError::invalid_request("`funder` is a base58 address"))?;
 
-            Ok(Some(Funder::Account(Address(address))))
+            Ok(Some(Funder::Account(address)))
         }
         (None, true) => Ok(Some(Funder::Simulated(fresh_address()))),
         (None, false) => Ok(None),
     }
 }
 
-async fn run(chain: &CachedRpc, request: ReadRequest<'_>) -> Result<ReadResult, ServiceError> {
+async fn run(service: &Service, request: ReadRequest<'_>) -> Result<ReadResult, ServiceError> {
+    let chain = &service.chain;
     let mut reader = Reader::new(request, fresh_address())?;
     let mut accounts = AccountMap::default();
 
@@ -113,7 +116,7 @@ async fn run(chain: &CachedRpc, request: ReadRequest<'_>) -> Result<ReadResult, 
                 accounts.insert_fetched(&addresses, fetched);
             }
             ReadStep::Simulate(simulation) => reader.simulated(chain.simulate(&simulation, &accounts).await?)?,
-            ReadStep::Call(call) => reader.called(&call_endpoint(&call).await?)?,
+            ReadStep::Call(call) => reader.called(&call_endpoint(&service.remote, &call).await?)?,
             ReadStep::Done(result) => return Ok(*result),
         }
     }
@@ -121,15 +124,10 @@ async fn run(chain: &CachedRpc, request: ReadRequest<'_>) -> Result<ReadResult, 
     Err(ServiceError::refused("read", format!("the read needs more than {MAX_READ_ROUNDS} rounds")))
 }
 
-/// Calls a remote read's endpoint. The reader checks that each output is a value of its type.
-async fn call_endpoint(call: &RemoteCall) -> Result<Map<String, Value>, ServiceError> {
-    let failed = |error: reqwest::Error| {
-        ServiceError::new(axum::http::StatusCode::BAD_GATEWAY, "remote", format!("the remote endpoint failed: {error}"))
-    };
-    let http = reqwest::Client::builder().timeout(remote::CALL_TIMEOUT).build().map_err(failed)?;
-    let response = http.post(&call.url).json(&remote::read_request_body(call)).send().await.map_err(failed)?;
-    let status = response.status().as_u16();
-    let answer: Value = response.json().await.map_err(failed)?;
+/// Calls a remote read's endpoint through the service's one transport. The reader checks that each
+/// output is a value of its type.
+async fn call_endpoint(transport: &RemoteTransport, call: &RemoteCall) -> Result<Map<String, Value>, ServiceError> {
+    let reply = transport.post_json(&call.url, &remote::read_request_body(call)).await?;
 
-    Ok(remote::read_outputs(status, &answer)?)
+    Ok(remote::read_outputs(reply.status, &reply.answer)?)
 }

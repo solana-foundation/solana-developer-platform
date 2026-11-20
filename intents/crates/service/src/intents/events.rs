@@ -5,10 +5,15 @@
 //! The history is offchain and the RPC keeps only part of it, so a search that does not reach its
 //! bound says so, and the flow waits instead of taking the event as missing. Nothing here proves
 //! anything onchain: each step's own transaction still bounds what moves.
+//!
+//! The bound is the newest landed step as the cluster's status read gives it, never a slot that
+//! `progress` claims. One search reads at most [`SEARCH`]: a caller can pick a busy address, and
+//! then only waits longer.
 
 use serde_json::{json, Map, Value};
 
-use sdp_intents_chain::{Freshness, SearchBound};
+use sdp_intents_chain::{Confirmed, Freshness, SearchBound, SearchLimit};
+use sdp_intents_client::json::from_base58;
 use sdp_intents_compiler::{mint_decimals, IdRange, MintAccount};
 use sdp_intents_engine::decode_event;
 use sdp_intents_spec::{Address, BaseType, Implementation};
@@ -19,6 +24,10 @@ use super::progress::Progress;
 use crate::error::ServiceError;
 use crate::registry::IndexKey;
 use crate::Service;
+
+/// Two pages of history and the transactions after the bound that one search reads. A flow with
+/// two event outcomes runs two searches in a call, which `budgets::PLAN` covers.
+const SEARCH: SearchLimit = SearchLimit { pages: 2, signatures: 20 };
 
 /// What a search found: the first matching event after the bound, or nothing yet.
 pub(super) enum Search {
@@ -46,26 +55,24 @@ struct Wanted {
     address: Address,
 }
 
-/// Searches for the event that `bound` names. `key` names the condition's search in `progress`.
+/// Searches for the event that `bound` names, after `latest`, the chain's record of the flow's newest
+/// landed step. `key` names the condition's search in `progress`.
 pub(super) async fn search(
     service: &Service,
     flow: &Flow,
     bound: &Bound,
     progress: &Progress,
+    latest: Option<&Confirmed>,
     key: &str,
 ) -> Result<Search, ServiceError> {
-    let view = Implementation::parse(&flow.bytes).map_err(spec_error)?;
+    let view = Implementation::parse(&flow.bytes).map_err(ServiceError::bad_document)?;
     let wanted = wanted(&view, flow, bound, progress)?;
-    let Some(latest) = super::landed::latest(progress) else {
+    let Some(latest) = latest else {
         return Ok(Search::NotYet { searched: None, complete: false });
     };
-    let after = SearchBound {
-        signature: latest.signature.clone(),
-        slot: latest.slot,
-        searched: progress.searched.get(key).cloned(),
-    };
-    let found = service.chain.signatures_after(&wanted.address, &after).await?;
-    let mut searched = after.searched.clone();
+    let after = SearchBound::after(latest, progress.searched.get(key).cloned());
+    let found = service.chain.signatures_after(&wanted.address, &after, SEARCH).await?;
+    let mut searched = after.searched().map(str::to_owned);
 
     for signature in &found.signatures {
         let Some(answer) = service.chain.landed_with_meta(signature).await? else {
@@ -92,6 +99,15 @@ pub(super) async fn search(
             }
         }
 
+        // RPC cut this transaction's logs, so the event can be in the part that it cut. Skipping the
+        // transaction could pass over the one event that the flow waits for (F34).
+        if transaction.logs_truncated {
+            return Err(ServiceError::refused(
+                "flow",
+                format!("the logs of {signature} are truncated, so its events cannot be read"),
+            ));
+        }
+
         searched = Some(signature.clone());
     }
 
@@ -107,7 +123,7 @@ fn wanted(view: &Implementation<'_>, flow: &Flow, bound: &Bound, progress: &Prog
         .get("name")
         .and_then(Value::as_str)
         .ok_or_else(|| refused("an event condition names no event".to_owned()))?;
-    let events = view.events().map_err(spec_error)?;
+    let events = view.events().map_err(ServiceError::bad_document)?;
     let position = events.iter().position(|event| view.text(event.name).ok() == Some(name.as_bytes()));
     let (index, layout) = position
         .and_then(|position| Some((u8::try_from(position).ok()?, events.get(position)?)))
@@ -116,7 +132,7 @@ fn wanted(view: &Implementation<'_>, flow: &Flow, bound: &Bound, progress: &Prog
     let program_text =
         flow.events.get(name).and_then(|event| event.get("program")).and_then(Value::as_str).unwrap_or_default();
     let program = Bindings { progress }.value(program_text).and_then(|value| value.as_str().map(str::to_owned));
-    let program = address_of(program.as_deref().unwrap_or(program_text))
+    let program = from_base58(program.as_deref().unwrap_or(program_text))
         .ok_or_else(|| refused(format!("the program of `{name}` is not an address")))?;
 
     let filters_json = bound.body.get("where").and_then(Value::as_object).cloned().unwrap_or_default();
@@ -124,7 +140,7 @@ fn wanted(view: &Implementation<'_>, flow: &Flow, bound: &Bound, progress: &Prog
     let mut address = None;
 
     for (path, value) in &filters_json {
-        let base = view.event_path_type(layout.fields, path.as_bytes()).map_err(spec_error)?;
+        let base = view.event_path_type(layout.fields, path.as_bytes()).map_err(ServiceError::bad_document)?;
         let bytes =
             encode(base, value).ok_or_else(|| refused(format!("`{value}` is not a value of the field `{path}`")))?;
 
@@ -143,13 +159,14 @@ fn wanted(view: &Implementation<'_>, flow: &Flow, bound: &Bound, progress: &Prog
 impl MatchedEvent {
     /// The field at `path` as JSON: an address in base58, an integer in decimal, or a bool.
     fn value(&self, flow: &Flow, path: &str) -> Result<Value, ServiceError> {
-        let view = Implementation::parse(&flow.bytes).map_err(spec_error)?;
+        let view = Implementation::parse(&flow.bytes).map_err(ServiceError::bad_document)?;
         let decoded = decode_event(&view, self.index, &self.data)
             .map_err(engine_error)?
             .ok_or_else(|| ServiceError::refused("flow", "the matched event no longer decodes"))?;
         let field = decoded.field(path.as_bytes()).map_err(engine_error)?;
 
-        Ok(scalar_json(field.base, field.bytes))
+        scalar_json(field.base, field.bytes)
+            .ok_or_else(|| ServiceError::refused("flow", format!("the event field `{path}` is not a scalar")))
     }
 
     /// The condition's message with each `{event.<path>}` in place.
@@ -165,9 +182,10 @@ pub(super) async fn holds(
     flow: &Flow,
     bound: &Bound,
     progress: &mut Progress,
+    latest: Option<&Confirmed>,
     key: &str,
 ) -> Result<bool, ServiceError> {
-    match search(service, flow, bound, progress, key).await? {
+    match search(service, flow, bound, progress, latest, key).await? {
         Search::Found(_) => Ok(true),
         Search::NotYet { searched, .. } => {
             if let Some(searched) = searched {
@@ -185,6 +203,7 @@ pub(super) async fn outcome(
     service: &Service,
     flow: &Flow,
     progress: &mut Progress,
+    latest: Option<&Confirmed>,
     step: &str,
 ) -> Result<Value, ServiceError> {
     if let Some(outcome) = &progress.outcome {
@@ -218,7 +237,7 @@ pub(super) async fn outcome(
 
         let key = format!("outcome.{name}");
 
-        match search(service, flow, &bound, progress, &key).await? {
+        match search(service, flow, &bound, progress, latest, &key).await? {
             Search::Found(event) => {
                 let done = found_outcome(service, flow, progress, name, body, &bound, &event).await?;
                 progress.outcome = Some(done.clone());
@@ -323,7 +342,7 @@ async fn landed_displays(service: &Service, progress: &Progress) -> Result<Vec<(
             Some((name, mint))
         })
         .collect();
-    let addresses: Vec<Address> = named.iter().filter_map(|(_, mint)| address_of(mint)).collect();
+    let addresses: Vec<Address> = named.iter().filter_map(|(_, mint)| from_base58(mint)).collect();
 
     if addresses.len() != named.len() || addresses.is_empty() {
         return Ok(Vec::new());
@@ -367,7 +386,7 @@ fn encode(base: BaseType, value: &Value) -> Option<Vec<u8>> {
     let text = value.as_str();
 
     Some(match base {
-        BaseType::Address | BaseType::Mint => address_of(text?)?.0.to_vec(),
+        BaseType::Address | BaseType::Mint => from_base58(text?)?.0.to_vec(),
         BaseType::Bool => vec![u8::from(value.as_bool().or_else(|| text?.parse().ok())?)],
         BaseType::U8 => text?.parse::<u8>().ok()?.to_le_bytes().to_vec(),
         BaseType::U16 => text?.parse::<u16>().ok()?.to_le_bytes().to_vec(),
@@ -383,15 +402,26 @@ fn encode(base: BaseType, value: &Value) -> Option<Vec<u8>> {
     })
 }
 
-fn scalar_json(base: BaseType, bytes: &[u8]) -> Value {
+/// An address, a bool, or an integer as JSON. Text, bytes, and intents are no scalar.
+fn scalar_json(base: BaseType, bytes: &[u8]) -> Option<Value> {
     let mut wide = [0u8; 16];
     let signed = matches!(base, BaseType::I8 | BaseType::I16 | BaseType::I32 | BaseType::I64 | BaseType::I128);
     let negative = signed && bytes.last().is_some_and(|byte| byte & 0x80 != 0);
 
-    match base {
+    Some(match base {
         BaseType::Address | BaseType::Mint => Value::from(bs58::encode(bytes).into_string()),
         BaseType::Bool => Value::Bool(bytes.first() == Some(&1)),
-        _ => {
+        BaseType::String | BaseType::Bytes | BaseType::Intent | BaseType::StatedIntent => return None,
+        BaseType::U8
+        | BaseType::U16
+        | BaseType::U32
+        | BaseType::U64
+        | BaseType::U128
+        | BaseType::I8
+        | BaseType::I16
+        | BaseType::I32
+        | BaseType::I64
+        | BaseType::I128 => {
             wide.iter_mut().for_each(|byte| *byte = if negative { 0xff } else { 0 });
             wide.iter_mut().zip(bytes).for_each(|(wide, byte)| *wide = *byte);
 
@@ -400,19 +430,11 @@ fn scalar_json(base: BaseType, bytes: &[u8]) -> Value {
                 false => Value::from(u128::from_le_bytes(wide).to_string()),
             }
         }
-    }
+    })
 }
 
 fn text(value: &Value) -> String {
     value.as_str().map_or_else(|| value.to_string(), str::to_owned)
-}
-
-fn address_of(text: &str) -> Option<Address> {
-    bs58::decode(text).into_vec().ok()?.try_into().ok().map(Address)
-}
-
-fn spec_error(error: sdp_intents_spec::SpecError) -> ServiceError {
-    ServiceError::refused("badDocument", error.to_string())
 }
 
 fn engine_error(error: sdp_intents_engine::EngineError) -> ServiceError {
@@ -439,7 +461,8 @@ mod tests {
         assert_eq!(encode(BaseType::U64, &json!("7")), Some(7u64.to_le_bytes().to_vec()));
         assert_eq!(encode(BaseType::Address, &json!(owner)).map(|bytes| bytes.len()), Some(32));
         assert_eq!(encode(BaseType::U8, &json!("300")), None);
-        assert_eq!(scalar_json(BaseType::I64, &(-5i64).to_le_bytes()), json!("-5"));
-        assert_eq!(scalar_json(BaseType::U64, &5u64.to_le_bytes()), json!("5"));
+        assert_eq!(scalar_json(BaseType::I64, &(-5i64).to_le_bytes()), Some(json!("-5")));
+        assert_eq!(scalar_json(BaseType::U64, &5u64.to_le_bytes()), Some(json!("5")));
+        assert_eq!(scalar_json(BaseType::String, b"5"), None);
     }
 }

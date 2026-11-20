@@ -67,6 +67,10 @@ pub enum EngineError {
     UnboundOutput {
         output: u8,
     },
+    /// A builder returned another address for an output that the implementation binds.
+    WrongOutput {
+        output: u8,
+    },
     /// The value has no form in the encoding, such as an optional input outside `borsh`.
     BadEncoding,
     /// A postcondition names a value of another type, an absent input, or an output that the
@@ -118,6 +122,9 @@ impl fmt::Display for EngineError {
             Self::BadName => f.write_str("a name's address does not derive"),
             Self::Unresolved { account } => write!(f, "account {account} is not resolved"),
             Self::UnboundOutput { output } => write!(f, "output {output} has no account"),
+            Self::WrongOutput { output } => {
+                write!(f, "output {output} is not the account that the implementation binds")
+            }
             Self::BadEncoding => f.write_str("the value has no form in this encoding"),
             Self::BadCondition => f.write_str("a postcondition names a value that it cannot read"),
             Self::ReadRecipe => {

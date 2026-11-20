@@ -19,7 +19,6 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use base64::Engine as _;
 use serde_json::{json, Value};
 use solana_commitment_config::CommitmentConfig;
 use solana_keypair::Keypair;
@@ -27,8 +26,9 @@ use solana_rpc_client::nonblocking::rpc_client::RpcClient;
 use solana_signer::Signer as _;
 
 use sdp_intents_client::message::{LookupTable, MessageVersion, WireMessage};
-use sdp_intents_client::rpc;
+use sdp_intents_client::{json, rpc};
 use sdp_intents_planner::{Account, AccountMeta, Budget, Instruction, Transaction};
+use sdp_intents_spec::mint::{mint_decimals, MintAccount};
 use sdp_intents_spec::{AccountRole, Address};
 
 /// The wallet that receives each deposit. It needs no key, because it only receives.
@@ -86,9 +86,7 @@ async fn deposit(State(provider): State<Arc<Provider>>, Json(call): Json<Value>)
     let transaction = transaction(&provider.rpc, &call, &order).await.map_err(|error| refused(&error))?;
     let transaction = signed(&provider.rpc, &transaction, format, &order).await.map_err(|error| refused(&error))?;
 
-    Ok(Json(
-        json!({ "kind": "transaction", "transaction": base64::engine::general_purpose::STANDARD.encode(transaction) }),
-    ))
+    Ok(Json(json!({ "kind": "transaction", "transaction": json::base64(&transaction) })))
 }
 
 async fn format(State(provider): State<Arc<Provider>>) -> Result<Json<Value>, Failure> {
@@ -128,8 +126,9 @@ async fn transaction(rpc: &RpcClient, call: &Value, order: &Keypair) -> Result<T
     let priority_fee_lamports: u64 = text("/priorityFeeLamports")?.parse().map_err(|_| "no priority fee".to_owned())?;
     let order_address = Address(order.pubkey().to_bytes());
 
-    let decimals = rpc.get_account_data(&rpc::solana_address(asset)).await.map_err(|error| error.to_string())?;
-    let decimals = *decimals.get(44).ok_or("the asset is not a mint")?;
+    let mint = rpc.get_account(&rpc::solana_address(asset)).await.map_err(|error| error.to_string())?;
+    let mint = MintAccount { owner: &Address(mint.owner.to_bytes()), data: &mint.data };
+    let decimals = mint_decimals(&asset, Some(mint)).ok_or("the asset is not a mint")?;
     let token_program = address(TOKEN_PROGRAM)?;
     let ata = |wallet: &Address| {
         sdp_intents_engine::associated_token_account(wallet, &asset, &token_program).ok_or_else(|| "no ATA".to_owned())
@@ -206,9 +205,7 @@ fn meta(address: Address, role: AccountRole) -> AccountMeta {
 }
 
 fn address(text: &str) -> Result<Address, String> {
-    let bytes = bs58::decode(text).into_vec().map_err(|error| error.to_string())?;
-
-    bytes.try_into().map(Address).map_err(|_| format!("`{text}` is not an address"))
+    json::from_base58(text).ok_or_else(|| format!("`{text}` is not an address"))
 }
 
 fn refused(error: &str) -> Failure {

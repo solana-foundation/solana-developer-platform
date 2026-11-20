@@ -7,6 +7,7 @@ use serde_json::{Map, Value};
 use super::implementation::{caret, Document};
 use super::json::{object, sparse_object, utf8};
 use super::{document_name, DecompileError};
+use crate::implementation::SUBMITTERS;
 
 impl Document<'_, '_> {
     pub(super) fn flow_recipe(&self) -> Result<Value, DecompileError> {
@@ -40,7 +41,7 @@ impl Document<'_, '_> {
             .collect::<Result<_, DecompileError>>()?;
         let mut entry = match condition {
             Value::Object(entry) => entry,
-            _ => Map::new(),
+            Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => Map::new(),
         };
 
         if !outputs.is_empty() {
@@ -55,11 +56,8 @@ impl Document<'_, '_> {
         let recover = (!step.recover.is_empty())
             .then(|| self.step_intent(&step.recover, &step.recover_implementation, self.view.recover_inputs(step)?))
             .transpose()?;
-        let submitter = match Submitter::try_from(step.submitter)? {
-            Submitter::Signer => None,
-            Submitter::Owner => Some(Value::from("owner")),
-            Submitter::Anyone => Some(Value::from("anyone")),
-        };
+        let submitter = Submitter::try_from(step.submitter)?;
+        let submitter = SUBMITTERS.iter().find(|(_, known)| *known == submitter).map(|(name, _)| Value::from(*name));
 
         Ok(sparse_object([
             ("name", Some(Value::from(self.text(step)?))),
@@ -106,7 +104,7 @@ impl Document<'_, '_> {
         let Some(condition) = self.view.condition(index)? else {
             return Ok(None);
         };
-        let message = self.view.text(condition.message)?;
+        let message = self.view.condition_message(condition)?;
         let message = (!message.is_empty()).then(|| self.names.template(message)).transpose()?;
         let (key, body) = self.condition_body(condition, steps)?;
 

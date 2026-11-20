@@ -5,7 +5,7 @@
 use bytemuck::{Pod, Zeroable};
 
 use crate::code::wire_code;
-use crate::region::Region;
+use crate::document::{DocumentView, FixedPart};
 use crate::{DocumentHeaderV1, DocumentIdV1, DocumentKind, PoolRefV1, ShieldedProtocol, SpecError, TableRefV1};
 
 wire_code! {
@@ -35,25 +35,34 @@ pub struct CircuitDocV1 {
 /// A circuit document that `parse` validated, borrowed from its bytes.
 #[derive(Clone, Copy)]
 pub struct Circuit<'a> {
-    body: &'a [u8],
-    fixed: &'a CircuitDocV1,
+    document: DocumentView<'a, CircuitDocV1>,
 }
 
-impl<'a> Circuit<'a> {
-    pub fn parse(bytes: &'a [u8]) -> Result<Self, SpecError> {
-        let header: &DocumentHeaderV1 = Region::new(bytes).fixed(0)?;
-        header.check(DocumentKind::Circuit, bytes.len())?;
+impl FixedPart for CircuitDocV1 {
+    const KIND: DocumentKind = DocumentKind::Circuit;
 
+    fn header(&self) -> &DocumentHeaderV1 {
+        &self.header
+    }
+
+    fn pool(&self) -> PoolRefV1 {
+        self.pool
+    }
+
+    fn check_header(header: &DocumentHeaderV1) -> Result<(), SpecError> {
         if header.spec_minor < 1 || header.extension_len.get() != 0 {
             return Err(SpecError::UnsupportedVersion);
         }
 
-        let body_end =
-            DocumentHeaderV1::LEN.checked_add(usize::from(header.body_len.get())).ok_or(SpecError::LengthMismatch)?;
-        let body = bytes.get(..body_end).ok_or(SpecError::Truncated)?;
-        let circuit = Self { body, fixed: Region::new(body).fixed(0)? };
+        Ok(())
+    }
+}
 
-        circuit.name()?;
+impl<'a> Circuit<'a> {
+    pub fn parse(bytes: &'a [u8]) -> Result<Self, SpecError> {
+        let circuit = Self { document: DocumentView::parse(bytes)? };
+
+        crate::name::check_id_part(circuit.name()?)?;
         circuit.protocol()?;
         circuit.proof_system()?;
         circuit.sources()?.iter().try_for_each(|source| circuit.text(*source).map(|_| ()))?;
@@ -61,37 +70,47 @@ impl<'a> Circuit<'a> {
         Ok(circuit)
     }
 
+    pub(crate) fn fixed(&self) -> &'a CircuitDocV1 {
+        self.document.fixed()
+    }
+
     pub fn id(&self) -> &'a DocumentIdV1 {
-        &self.fixed.id
+        &self.fixed().id
     }
 
     pub fn text(&self, range: PoolRefV1) -> Result<&'a [u8], SpecError> {
-        Region::new(self.body).pool(self.fixed.pool)?.get(range)
+        self.document.text(range)
     }
 
+    /// The name's bytes. Text that names the document uses [`Self::bound_name`].
     pub fn name(&self) -> Result<&'a [u8], SpecError> {
-        self.text(self.fixed.name)
+        self.text(self.fixed().name)
+    }
+
+    /// The name, checked against the id's name hash.
+    pub fn bound_name<H: crate::name::NameHasher>(&self) -> Result<crate::name::DocumentName<'a>, SpecError> {
+        crate::name::DocumentName::bind::<H>(self.name()?, self.id())
     }
 
     pub fn protocol(&self) -> Result<ShieldedProtocol, SpecError> {
-        ShieldedProtocol::try_from(self.fixed.protocol)
+        ShieldedProtocol::try_from(self.fixed().protocol)
     }
 
     pub fn proof_system(&self) -> Result<ProofSystem, SpecError> {
-        ProofSystem::try_from(self.fixed.proof_system)
+        ProofSystem::try_from(self.fixed().proof_system)
     }
 
     pub fn proving_keys(&self) -> &'a [u8; 32] {
-        &self.fixed.proving_keys
+        &self.fixed().proving_keys
     }
 
     /// `None` while the protocol has no WebAssembly prover.
     pub fn module(&self) -> Option<&'a [u8; 32]> {
-        (self.fixed.module != [0; 32]).then_some(&self.fixed.module)
+        (self.fixed().module != [0; 32]).then_some(&self.fixed().module)
     }
 
     pub fn sources(&self) -> Result<&'a [PoolRefV1], SpecError> {
-        Region::new(self.body).table(self.fixed.sources)
+        self.document.table(self.fixed().sources)
     }
 }
 

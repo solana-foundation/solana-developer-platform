@@ -11,33 +11,19 @@
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 
+import { base58, rpcClient } from "../../e2e/surfnet.mjs";
+
 const RPC = process.argv[2] ?? "https://api.mainnet-beta.solana.com";
 const PROGRAMS = JSON.parse(readFileSync(new URL("./fixture-programs.json", import.meta.url)));
 
 /// A program data account holds a 45-byte header, then the ELF, then zeros.
 const PROGRAM_DATA_HEADER = 45;
-const ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-function base58(bytes) {
-  let value = 0n;
-  for (const byte of bytes) value = value * 256n + BigInt(byte);
-
-  let text = "";
-  for (; value > 0n; value /= 58n) text = ALPHABET[Number(value % 58n)] + text;
-
-  const zeros = bytes.findIndex((byte) => byte !== 0);
-  return "1".repeat(zeros === -1 ? bytes.length : zeros) + text;
-}
+const rpc = rpcClient(RPC);
 
 async function account(address) {
-  const response = await fetch(RPC, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getAccountInfo", params: [address, { encoding: "base64" }] }),
-  });
-  const { result, error } = await response.json();
+  const result = await rpc("getAccountInfo", [address, { encoding: "base64" }]);
 
-  if (error || !result?.value) throw new Error(`cannot read ${address}: ${JSON.stringify(error ?? "no account")}`);
+  if (!result?.value) throw new Error(`cannot read ${address}: no account`);
 
   return Buffer.from(result.value.data[0], "base64");
 }

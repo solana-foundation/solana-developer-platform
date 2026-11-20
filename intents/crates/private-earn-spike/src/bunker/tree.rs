@@ -2,9 +2,9 @@
 //! whose leaves are the registered owners in the order that they registered. An empty leaf is 0,
 //! and an empty subtree hashes its two empty children.
 
-use super::field::poseidon;
+pub use bunker_gadgets::tree::DEPTH;
 
-pub const DEPTH: usize = 20;
+use sdp_intents_bunker_proof::tree_node;
 
 pub struct UserTree {
     levels: Vec<Vec<[u8; 32]>>,
@@ -27,8 +27,8 @@ impl UserTree {
             let above = below
                 .chunks(2)
                 .map(|pair| match pair {
-                    [left, right] => poseidon(&[*left, *right]),
-                    [left] => poseidon(&[*left, *empty]),
+                    [left, right] => node(left, right),
+                    [left] => node(left, empty),
                     _ => Err("a pair holds one or two nodes".to_owned()),
                 })
                 .collect::<Result<Vec<_>, _>>()?;
@@ -43,6 +43,11 @@ impl UserTree {
             Some([root]) => Ok(*root),
             _ => empty_subtrees()?.get(DEPTH).copied().ok_or_else(|| "the tree has no root".to_owned()),
         }
+    }
+
+    /// The newest leaf, whose registration keeps [`Self::root`].
+    pub fn newest_leaf(&self) -> Option<&[u8; 32]> {
+        self.levels.first()?.last()
     }
 
     pub fn position(&self, leaf: &[u8; 32]) -> Option<usize> {
@@ -73,8 +78,13 @@ fn empty_subtrees() -> Result<[[u8; 32]; DEPTH + 1], String> {
 
     for level in 1..=DEPTH {
         let below = *empty.get(level.saturating_sub(1)).ok_or("no level below")?;
-        *empty.get_mut(level).ok_or("no level")? = poseidon(&[below, below])?;
+        *empty.get_mut(level).ok_or("no level")? = node(&below, &below)?;
     }
 
     Ok(empty)
+}
+
+/// A node of the tree, as the program hashes it.
+fn node(left: &[u8; 32], right: &[u8; 32]) -> Result<[u8; 32], String> {
+    tree_node(left, right).map_err(|cause| format!("{cause:?}"))
 }

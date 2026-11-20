@@ -6,6 +6,7 @@
 
 use serde_json::{Map, Value};
 
+use sdp_intents_client::json::from_base58;
 use sdp_intents_compiler::diagnostic::{Code, Diagnostic, Report};
 use sdp_intents_compiler::{parse_version, Catalog, Id};
 use sdp_intents_spec::wire::SemverV1;
@@ -125,9 +126,10 @@ pub fn check_references(settings: &IndexSettings, catalog: &Catalog) -> Vec<Diag
         Kind::Circuit => catalog.circuits().any(|circuit| circuit.id == *id && circuit.version == *version),
     };
 
-    let head = settings.head.filter(|head| !in_tree(settings.kind, &settings.id, head)).map(|head| {
-        Diagnostic::new(Code::InvalidValue, "/head", format!("{} has no version {}", settings.id, version_text(&head)))
-    });
+    let head = settings
+        .head
+        .filter(|head| !in_tree(settings.kind, &settings.id, head))
+        .map(|head| Diagnostic::new(Code::InvalidValue, "/head", format!("{} has no version {}", settings.id, head)));
 
     let approvals = settings.approvals.iter().flat_map(|approved| {
         let pointer = format!("/approvals/{}", approved.id);
@@ -148,11 +150,7 @@ pub fn check_references(settings: &IndexSettings, catalog: &Catalog) -> Vec<Diag
             .iter()
             .filter(|version| implements && !in_tree(Kind::Implementation, &approved.id, version))
             .map(|version| {
-                Diagnostic::new(
-                    Code::InvalidValue,
-                    &pointer,
-                    format!("{} has no version {}", approved.id, version_text(version)),
-                )
+                Diagnostic::new(Code::InvalidValue, &pointer, format!("{} has no version {}", approved.id, *version))
             })
             .collect::<Vec<_>>();
 
@@ -185,17 +183,15 @@ pub fn check_references(settings: &IndexSettings, catalog: &Catalog) -> Vec<Diag
     head.into_iter().chain(approvals).chain(replacement).collect()
 }
 
-pub fn version_text(version: &SemverV1) -> String {
-    format!("{}.{}.{}", version.major.get(), version.minor.get(), version.patch.get())
-}
-
 fn object(text: &str) -> Result<Map<String, Value>, Report> {
     let invalid =
         |message: String| Report { diagnostics: vec![Diagnostic::new(Code::InvalidJson, "", message)], syntax: None };
 
     match serde_json::from_str::<Value>(text).map_err(|error| invalid(error.to_string()))? {
         Value::Object(object) => Ok(object),
-        _ => Err(invalid("the file is not a JSON object".into())),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
+            Err(invalid("the file is not a JSON object".into()))
+        }
     }
 }
 
@@ -209,8 +205,7 @@ fn unknown_keys(object: &Map<String, Value>, allowed: &[&str]) -> Vec<Diagnostic
 
 fn optional_address(object: &Map<String, Value>, key: &str, findings: &mut Vec<Diagnostic>) -> Option<Address> {
     let value = object.get(key)?;
-    let decoded =
-        value.as_str().and_then(|text| bs58::decode(text).into_vec().ok()).and_then(|bytes| bytes.try_into().ok());
+    let decoded = value.as_str().and_then(from_base58);
 
     if decoded.is_none() {
         findings.push(Diagnostic::new(
@@ -220,7 +215,7 @@ fn optional_address(object: &Map<String, Value>, key: &str, findings: &mut Vec<D
         ));
     }
 
-    decoded.map(Address)
+    decoded
 }
 
 fn version(value: &Value, pointer: &str, findings: &mut Vec<Diagnostic>) -> Option<SemverV1> {
@@ -358,20 +353,20 @@ mod tests {
         let compiled = compile_tree(&tree);
         let file = |replacement: &str| {
             let text = format!(r#"{{ "deprecated": {{ "replacedBy": "{replacement}", "endOfLife": "2027-06-30" }} }}"#);
-            read_index(&index(Kind::Implementation, "system-transfer", &text)).ok().unwrap()
+            read_index(&index(Kind::Implementation, "system.token.transfer", &text)).ok().unwrap()
         };
 
-        let settings = file("solana.org/spl-token-transfer");
+        let settings = file("solana.org/splToken.transfer");
         assert_eq!(
             settings.deprecated,
             Some(DeprecationSettings {
-                replaced_by: Some(Id::parse("solana.org/spl-token-transfer").unwrap()),
+                replaced_by: Some(Id::parse("solana.org/splToken.transfer").unwrap()),
                 end_of_life: Some(1_814_313_600),
             })
         );
         assert!(check_references(&settings, &compiled.catalog).is_empty());
         assert_eq!(check_references(&file("solana.org/token.transfer"), &compiled.catalog).len(), 1);
-        assert_eq!(check_references(&file("solana.org/system-transfer"), &compiled.catalog).len(), 1);
+        assert_eq!(check_references(&file("solana.org/system.token.transfer"), &compiled.catalog).len(), 1);
     }
 
     #[test]
@@ -384,7 +379,7 @@ mod tests {
 
     #[test]
     fn an_implementation_index_holds_no_approvals() {
-        let file = index(Kind::Implementation, "system-transfer", r#"{ "head": "1.0.0", "approvals": {} }"#);
+        let file = index(Kind::Implementation, "system.token.transfer", r#"{ "head": "1.0.0", "approvals": {} }"#);
 
         assert_eq!(read_index(&file).err().map(|report| codes(&report)), Some(vec![Code::UnknownKey]));
     }
@@ -404,7 +399,7 @@ mod tests {
         assert_eq!(settings.update_authority, Address(one));
         assert_eq!(settings.approve_authority, Address::default());
         assert!(settings.approve_new_versions);
-        assert_eq!(settings.head.map(|head| version_text(&head)), Some("1.0.0".to_owned()));
+        assert_eq!(settings.head.map(|version| version.to_string()), Some("1.0.0".to_owned()));
     }
 
     /// An approval must name an implementation of this interface, at a version in the tree, and a
@@ -417,7 +412,7 @@ mod tests {
         let file = index(
             Kind::Interface,
             "token.transfer",
-            r#"{ "head": "2.0.0", "approvals": { "solana.org/kamino-deposit": ["1.0.0"], "solana.org/system-transfer": ["9.0.0"] } }"#,
+            r#"{ "head": "2.0.0", "approvals": { "solana.org/kamino.vault.deposit": ["1.0.0"], "solana.org/system.token.transfer": ["9.0.0"] } }"#,
         );
 
         let findings = check_references(&read_index(&file).ok().unwrap(), &compiled.catalog);
@@ -427,8 +422,8 @@ mod tests {
             messages,
             [
                 "solana.org/token.transfer has no version 2.0.0",
-                "solana.org/kamino-deposit is no implementation of solana.org/token.transfer",
-                "solana.org/system-transfer has no version 9.0.0",
+                "solana.org/kamino.vault.deposit is no implementation of solana.org/token.transfer",
+                "solana.org/system.token.transfer has no version 9.0.0",
             ]
         );
     }

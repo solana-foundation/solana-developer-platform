@@ -1,45 +1,53 @@
 use super::wire::{IntentDocV1, IntentOptions};
-use crate::region::Region;
+use crate::document::{DocumentView, FixedPart};
 use crate::{DocumentHeaderV1, DocumentIdV1, DocumentKind, PoolRefV1, SpecError};
 
 /// An intent document that `parse` validated, borrowed from its bytes. `parse` checks only the
 /// layout. The input values are checked against the interface by the code that binds the two.
 #[derive(Clone, Copy)]
 pub struct Intent<'a> {
-    body: &'a [u8],
-    fixed: &'a IntentDocV1,
+    document: DocumentView<'a, IntentDocV1>,
+}
+
+impl FixedPart for IntentDocV1 {
+    const KIND: DocumentKind = DocumentKind::Intent;
+
+    fn header(&self) -> &DocumentHeaderV1 {
+        &self.header
+    }
+
+    fn pool(&self) -> PoolRefV1 {
+        self.pool
+    }
 }
 
 impl<'a> Intent<'a> {
     pub fn parse(bytes: &'a [u8]) -> Result<Self, SpecError> {
-        let header: &DocumentHeaderV1 = Region::new(bytes).fixed(0)?;
-        header.check(DocumentKind::Intent, bytes.len())?;
-
-        let body_end =
-            DocumentHeaderV1::LEN.checked_add(usize::from(header.body_len.get())).ok_or(SpecError::LengthMismatch)?;
-        let body = bytes.get(..body_end).ok_or(SpecError::Truncated)?;
-
-        let intent = Self { body, fixed: Region::new(body).fixed(0)? };
-        IntentOptions::from_flags(intent.fixed.flags)?;
+        let intent = Self { document: DocumentView::parse(bytes)? };
+        IntentOptions::from_flags(intent.fixed().flags)?;
         intent.inputs()?.iter().try_for_each(|input| intent.text(*input).map(|_| ()))?;
 
         Ok(intent)
     }
 
+    fn fixed(&self) -> &'a IntentDocV1 {
+        self.document.fixed()
+    }
+
     pub fn interface(&self) -> &'a DocumentIdV1 {
-        &self.fixed.interface
+        &self.fixed().interface
     }
 
     pub fn implementation(&self) -> &'a DocumentIdV1 {
-        &self.fixed.implementation
+        &self.fixed().implementation
     }
 
     pub fn options(&self) -> Result<IntentOptions, SpecError> {
-        IntentOptions::from_flags(self.fixed.flags)
+        IntentOptions::from_flags(self.fixed().flags)
     }
 
     pub fn inputs(&self) -> Result<&'a [PoolRefV1], SpecError> {
-        Region::new(self.body).table(self.fixed.inputs)
+        self.document.table(self.fixed().inputs)
     }
 
     /// The borsh bytes of input `index`.
@@ -52,7 +60,7 @@ impl<'a> Intent<'a> {
     /// Where input `index` sits in the intent's bytes, for a caller that blanks it in place.
     pub fn input_range(&self, index: u8) -> Result<core::ops::Range<usize>, SpecError> {
         let range = self.inputs()?.get(usize::from(index)).ok_or(SpecError::BadIndex)?;
-        let start = usize::from(self.fixed.pool.offset.get())
+        let start = usize::from(self.fixed().pool.offset.get())
             .checked_add(usize::from(range.offset.get()))
             .ok_or(SpecError::OutOfBounds)?;
         let end = start.checked_add(usize::from(range.len.get())).ok_or(SpecError::OutOfBounds)?;
@@ -61,7 +69,7 @@ impl<'a> Intent<'a> {
     }
 
     fn text(&self, range: PoolRefV1) -> Result<&'a [u8], SpecError> {
-        Region::new(self.body).pool(self.fixed.pool)?.get(range)
+        self.document.text(range)
     }
 }
 

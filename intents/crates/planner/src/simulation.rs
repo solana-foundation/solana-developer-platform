@@ -1,9 +1,10 @@
 //! The simulations that the planner asks for, and the answers it reads.
 
 use sdp_intents_engine::{BuiltInstruction, Chain, EngineError};
+use sdp_intents_spec::builder::{Ready, StagedResult};
 use sdp_intents_spec::{AccountRole, Address};
 
-use crate::{Account, AccountMeta, Instruction, Transaction};
+use crate::{Account, AccountMeta, Instruction, PlanError, Transaction};
 
 /// The rent-exempt minimum for scratch: (10,240 + 128) bytes at 6,960 lamports a byte. A simulation
 /// lands nothing, so this amount only has to be in the funder's balance.
@@ -45,6 +46,47 @@ pub struct SimulationResult {
     pub loaded_accounts_data_size: Option<u32>,
     /// The fee that the runtime charged, when the RPC reports it.
     pub fee: Option<u64>,
+}
+
+/// What a builder wrote in a staged simulation: its return data, which points into scratch, and
+/// the data of scratch.
+pub(crate) struct BuilderAnswer {
+    return_data: Vec<u8>,
+    scratch: Vec<u8>,
+}
+
+/// A builder's staged result that is not a refusal.
+pub(crate) enum BuilderResult<'a> {
+    Ready(Ready<'a>),
+    MoreAccounts(&'a [Address]),
+}
+
+impl BuilderAnswer {
+    /// The answer of `builder` in a staged simulation. A failed simulation is an error.
+    pub(crate) fn read(builder: Address, result: SimulationResult) -> Result<Self, PlanError> {
+        if let Some(error) = result.error {
+            return Err(PlanError::Simulation { error, logs: result.logs });
+        }
+
+        let return_data =
+            result.return_data.filter(|data| data.program == builder).ok_or(PlanError::NoBuilderResult)?;
+        let scratch = result.accounts.into_iter().next().flatten().ok_or(PlanError::NoScratch)?;
+
+        Ok(Self { return_data: return_data.data, scratch: scratch.data })
+    }
+
+    /// The staged result. A refusal is an error.
+    pub(crate) fn result(&self) -> Result<BuilderResult<'_>, PlanError> {
+        match StagedResult::parse(&self.return_data, &self.scratch)? {
+            StagedResult::Ready(ready) => Ok(BuilderResult::Ready(ready)),
+            StagedResult::MoreAccounts(addresses) => Ok(BuilderResult::MoreAccounts(addresses)),
+            StagedResult::Refused(refused) => {
+                let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
+
+                Err(PlanError::Refused { code: text(refused.code), message: text(refused.message) })
+            }
+        }
+    }
 }
 
 #[cfg(test)]

@@ -1,13 +1,12 @@
 use sdp_intents_spec::wire::{AppliesV1, SemverV1};
-use sdp_intents_spec::{AppliesKind, Implementation, Interface, RecipeKind, SpecError, ValueRef};
+use sdp_intents_spec::{AppliesKind, Implementation, Interface, SpecError, ValueRef};
 use serde_json::Value;
 
-use super::json::{base58, hex, non_empty, object, sparse_object, utf8};
+use super::json::{hex, non_empty, object, sparse_object, utf8};
 use super::names::Names;
 use super::post_condition::post_condition;
 use super::{document_name, DecompileError, Organizations};
-use crate::envelope::spec_of_minor;
-use crate::id::{caret_covers, format_version};
+use crate::implementation::{cluster_text, Later};
 
 /// An implementation, with the names that its references resolve to. The steps that read the
 /// recipe are methods in `recipe.rs`, `accounts.rs`, and `programs.rs`.
@@ -39,22 +38,16 @@ pub fn decompile_implementation(
 
     let names = Names::new(&interface, accounts, view.addresses()?)?;
     let document = Document { view, interface, names: &names, organizations };
-    let extended = matches!(view.recipe()?, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
     let spec_1_2 = !view.names()?.is_empty() || view.stated_payer()?.is_some();
     let spec_1_3 = !(view.events()?.is_empty() && view.landed()?.is_empty() && view.outcomes()?.is_empty());
-    let spec = spec_of_minor(match (spec_1_3, spec_1_2, extended) {
-        (true, _, _) => 3,
-        (false, true, _) => 2,
-        (false, false, true) => 1,
-        (false, false, false) => 0,
-    });
+    let spec = Later { spec_1_2, spec_1_3 }.spec(view.recipe()?);
     let labels: Vec<Value> = view
         .names()?
         .iter()
         .map(|name| {
             Ok(object([
                 ("address", document.address_source(name.address()?)?),
-                ("label", Value::from(names.template(view.text(name.label)?)?)),
+                ("label", Value::from(names.template(view.name_label(name)?)?)),
             ]))
         })
         .collect::<Result<_, DecompileError>>()?;
@@ -65,15 +58,15 @@ pub fn decompile_implementation(
     let post_conditions: Vec<Value> = view
         .post_conditions()?
         .iter()
-        .map(|condition| post_condition(condition, view.text(condition.message)?, &names))
+        .map(|condition| post_condition(condition, view.post_condition_message(condition)?, &names))
         .collect::<Result<_, _>>()?;
 
     Ok(sparse_object([
         ("spec", Some(Value::from(spec))),
         ("kind", Some(Value::from("implementation"))),
         ("id", Some(Value::from(document_name(view.id(), view.name()?, organizations)?))),
-        ("version", Some(Value::from(format_version(view.id().version)))),
-        ("cluster", Some(Value::from(cluster(view.cluster())))),
+        ("version", Some(Value::from(view.id().version.to_string()))),
+        ("cluster", Some(Value::from(cluster_text(view.cluster())))),
         ("implements", Some(Value::from(implements))),
         ("applies", non_empty(applies)),
         ("message", Some(Value::from(names.template(view.message()?)?))),
@@ -97,7 +90,7 @@ fn implements(
     let same_interface =
         implements.publisher == interface_id.publisher && implements.name_hash == interface_id.name_hash;
 
-    if !same_interface || !caret_covers(implements.version, interface_id.version) {
+    if !same_interface || !implements.version.caret_accepts(interface_id.version) {
         return Err(DecompileError::WrongInterface);
     }
 
@@ -110,13 +103,8 @@ pub(super) fn caret(lowest: SemverV1) -> String {
     match (lowest.major.get(), lowest.minor.get(), lowest.patch.get()) {
         (major, 0, 0) => format!("{major}"),
         (major, minor, 0) => format!("{major}.{minor}"),
-        _ => format_version(lowest),
+        _ => lowest.to_string(),
     }
-}
-
-/// A named cluster, such as `mainnet`, or the base58 genesis hash.
-fn cluster(genesis_hash: &sdp_intents_spec::Address) -> String {
-    sdp_intents_spec::cluster::name(genesis_hash).map_or_else(|| base58(genesis_hash), str::to_owned)
 }
 
 fn applies_hint(applies: &AppliesV1, names: &Names<'_>) -> Result<Value, DecompileError> {

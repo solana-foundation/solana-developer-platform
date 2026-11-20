@@ -12,53 +12,38 @@
 //!
 //!   cargo test -p sdp-intents-private-earn-spike --test bunker -- --ignored --nocapture
 
+mod common;
+
 use std::time::{Duration, Instant};
 
-use sdp_intents_chain::{CachedRpc, SimulateIn};
-use sdp_intents_compiler::Catalog;
-use sdp_intents_planner::{Plan, ShieldedLeg};
-use sdp_intents_privacy_rings::{Amount, Endpoints, Shielded, ShieldedWallet};
+use common::{
+    leg, report, share_mint, text, Services, Token, AMOUNT, FLOAT, KAMINO_USDC_VAULT, PROVER, RPC, TREE, USDC,
+};
+use sdp_intents_privacy_rings::{Amount, ShieldedWallet};
 use sdp_intents_private_earn_spike::bunker::chain::{recent_slot, registered_leaves, unspent_notes};
 use sdp_intents_private_earn_spike::bunker::notes::BunkerNote;
 use sdp_intents_private_earn_spike::bunker::owner::{derivation_message, BunkerOwner};
-use sdp_intents_private_earn_spike::bunker::program::{self as private, execute_private_hash, known_roots, users};
+use sdp_intents_private_earn_spike::bunker::program::{self as private, execute_private_hash, kept_root, users};
 use sdp_intents_private_earn_spike::bunker::prove::{prove_registration, prove_spend};
 use sdp_intents_private_earn_spike::bunker::spend::{execute_text, private_arg, Payee, ShieldText, SpendPlan};
 use sdp_intents_private_earn_spike::bunker::tree::UserTree;
 use sdp_intents_private_earn_spike::bunker::witness::{padded_text, SpendWitness};
-use sdp_intents_private_earn_spike::inner::{self, CheckCall, Legs, Planned};
-use sdp_intents_private_earn_spike::program::{self, PROGRAM, REGISTRY};
+use sdp_intents_private_earn_spike::inner::{CheckCall, Legs};
+use sdp_intents_private_earn_spike::program;
 use sdp_intents_private_earn_spike::ring::{Deposit, RingSpend, Withdrawal};
-use sdp_intents_private_earn_spike::surfnet::Sent;
-use sdp_intents_private_earn_spike::Rpc;
-use sdp_intents_spec::Address as SpecAddress;
 use solana_address::Address;
 use solana_instruction::Instruction;
 use solana_keypair::Keypair;
 use solana_signer::Signer as _;
 use spr_client::user_registry::resolve_registered_address;
-use spr_client::{fetch_asset_id, SprIndexer};
 use spr_interface::pda;
 use spr_keypair::ShieldedAddress;
 use spr_transaction::Mint;
 
-const RPC: &str = "http://127.0.0.1:8899";
-const WS: &str = "ws://127.0.0.1:8900";
-const INDEXER: &str = "http://127.0.0.1:8784";
-const PROVER: &str = "http://127.0.0.1:3001";
-const USDC: Address = Address::from_str_const("EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v");
-const KAMINO_USDC_VAULT: Address = Address::from_str_const("HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E");
-/// The pool tree and the protocol config of Zolana's localnet snapshot.
-const TREE: Address = Address::from_str_const("777pvSGe5LaBd9nCczvE2FXEauiwtfGJ5XRpjKyniGor");
-const PROTOCOL_CONFIG: Address = Address::from_str_const("EienwBSpsbAetT3RAAMzVA9rB5RHgCF7yTH7FFST6AK5");
-const DEPLOY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../programs/target/deploy/");
 /// The cluster that a build of the ring program with no cluster feature names.
 const CLUSTER: &str = "mainnet";
-/// 100 USDC, a round amount.
-const AMOUNT: u64 = 100_000_000;
 /// What the owner pays another owner of the pool: 40 USDC.
 const PAID: u64 = 40_000_000;
-const FLOAT: u64 = 1_000_000_000;
 /// How long a spend stays valid.
 const EXPIRY_SECONDS: u64 = 600;
 /// Anchor numbers the program's errors from 6000, and `ProofRefused` is the eighth.
@@ -74,7 +59,7 @@ fn run() -> Result<(), String> {
     let bunker = Bunker::new()?;
     bunker.register()?;
 
-    let usdc = Token::new(&bunker, USDC)?;
+    let usdc = bunker.token(USDC)?;
     bunker.shield(&usdc)?;
     let [note] = bunker.notes(&[usdc])?[..] else { return Err("the owner holds one note after the shield".to_owned()) };
     println!("   the owner's note comes back from the chain alone: {} units of {}", note.amount, note.mint.asset);
@@ -85,48 +70,15 @@ fn run() -> Result<(), String> {
     Ok(())
 }
 
-/// A mint as the test moves it: its token program, its decimals, and the pool's id for it.
-#[derive(Clone, Copy, Debug)]
-struct Token {
-    mint: Address,
-    program: Address,
-    decimals: u8,
-    asset_id: u64,
-}
-
-impl Token {
-    fn new(bunker: &Bunker, mint: Address) -> Result<Self, String> {
-        bunker.ring.register_asset(&bunker.relayer, mint).map_err(text)?;
-        let account = bunker.rpc.client().get_account(&mint).map_err(text)?;
-        let decimals = *account.data.get(44).ok_or("not a mint")?;
-        let asset_id = fetch_asset_id(&spr_client::SolanaRpc::new(RPC.to_owned()), mint).map_err(text)?;
-
-        Ok(Self { mint, program: account.owner, decimals, asset_id })
-    }
-
-    fn pool_mint(&self) -> Mint {
-        Mint::new(self.mint, self.asset_id)
-    }
-
-    fn buffer_account(&self) -> Address {
-        pda::associated_token_address_with_program(&program::buffer(), &self.mint, &self.program)
-    }
-
-    fn round_down(&self, amount: u64) -> u64 {
-        let step = 10u64.pow(u32::from(self.decimals.saturating_sub(2)));
-
-        amount.checked_div(step).and_then(|steps| steps.checked_mul(step)).unwrap_or(0)
-    }
+/// The pool's mint of `token`.
+fn pool_mint(token: &Token) -> Mint {
+    Mint::new(token.mint, token.asset_id)
 }
 
 /// The services, the relayer that pays every transaction, and the owner. `wallet` stands in for
 /// the owner's wallet, such as Solflare: the test uses it only to sign text.
 struct Bunker {
-    runtime: tokio::runtime::Runtime,
-    rpc: Rpc,
-    ring: Shielded,
-    indexer: SprIndexer,
-    catalog: Catalog,
+    services: Services,
     relayer: Keypair,
     wallet: Keypair,
     owner: BunkerOwner,
@@ -140,16 +92,7 @@ impl Bunker {
         let tree_id = (0..=u16::MAX).find(|id| pda::tree(*id) == TREE).ok_or("no tree id names the tree")?;
 
         let bunker = Self {
-            runtime: tokio::runtime::Runtime::new().map_err(text)?,
-            rpc: Rpc::new(RPC),
-            ring: Shielded::connect(&Endpoints {
-                rpc: RPC.to_owned(),
-                indexer: INDEXER.to_owned(),
-                prover: PROVER.to_owned(),
-                tree: TREE,
-            }),
-            indexer: SprIndexer::new(INDEXER),
-            catalog: inner::catalog()?,
+            services: Services::new()?,
             relayer: Keypair::new(),
             owner: BunkerOwner::new(wallet.pubkey(), derivation.into())?,
             wallet,
@@ -163,28 +106,15 @@ impl Bunker {
     /// Places the ring program with its private instructions, and the registry, then creates the
     /// ring and the user tree when the surfnet has neither.
     fn place_programs(&self) -> Result<(), String> {
-        let admin = Keypair::new();
-        let read = |path: &str| {
-            std::fs::read(format!("{DEPLOY}{path}"))
-                .map_err(|cause| format!("{path}: {cause}. Run `just build-programs build-private-earn`."))
-        };
+        let recipe = "just build-programs build-private-earn";
+        self.services.place_programs(&self.relayer.pubkey(), "private/private_earn.so", recipe)?;
 
-        self.rpc.fund(&admin.pubkey(), 10_000_000_000)?;
-        self.rpc.fund(&self.relayer.pubkey(), 10_000_000_000)?;
-        self.rpc.write_program(&PROGRAM, &read("private/private_earn.so")?)?;
-        self.rpc.write_program(&REGISTRY, &read("registry.so")?)?;
-        self.rpc.set_program_authority(&PROGRAM, &admin.pubkey())?;
-
-        if !self.rpc.exists(&program::ring_config())? {
-            self.rpc.send(
-                &[program::init_ring(&admin.pubkey(), &PROTOCOL_CONFIG)],
-                &admin,
+        if !self.services.rpc.exists(&users())? {
+            self.services.rpc.send(
+                &[private::init_users(&self.relayer.pubkey())],
+                &self.relayer,
                 &Keypair::new().pubkey(),
             )?;
-        }
-
-        if !self.rpc.exists(&users())? {
-            self.rpc.send(&[private::init_users(&self.relayer.pubkey())], &self.relayer, &Keypair::new().pubkey())?;
         }
 
         Ok(())
@@ -197,32 +127,39 @@ impl Bunker {
         let proof = prove_registration(&self.owner)?;
         println!("register: proved in {:.1} s", started.elapsed().as_secs_f64());
 
-        let instruction = private::register(&self.owner.leaf()?, &proof).ok_or("the proof does not fit")?;
-        report("register", &self.rpc.send(&[instruction], &self.relayer, &Keypair::new().pubkey())?);
+        let leaf = self.owner.leaf()?;
+        let instruction = private::register(&self.relayer.pubkey(), &leaf, &proof).ok_or("the proof does not fit")?;
+        report("register", &self.services.rpc.send(&[instruction], &self.relayer, &Keypair::new().pubkey())?);
 
         let tree = self.tree()?;
-        let roots = known_roots(&self.rpc.data(&users())?)?;
-        assert!(roots.contains(&tree.root()?), "the chain's leaves give a root that the program does not keep");
+        let kept = kept_root(&self.services.rpc.data(&private::registration(&leaf))?)?;
+        assert_eq!(kept, tree.root()?, "the chain's leaves give another root than the registration keeps");
 
         Ok(())
     }
 
+    /// The relayer registers the mint with the pool when it is not.
+    fn token(&self, mint: Address) -> Result<Token, String> {
+        Token::new(&self.services, &self.relayer, mint)
+    }
+
     fn tree(&self) -> Result<UserTree, String> {
-        UserTree::new(registered_leaves(&self.rpc)?)
+        UserTree::new(registered_leaves(&self.services.rpc)?)
     }
 
     fn notes(&self, tokens: &[Token]) -> Result<Vec<BunkerNote>, String> {
-        let mints: Vec<Mint> = tokens.iter().map(Token::pool_mint).collect();
+        let mints: Vec<Mint> = tokens.iter().map(pool_mint).collect();
 
-        unspent_notes(&self.rpc, &self.owner, &mints, self.tree_id)
+        unspent_notes(&self.services.rpc, &self.owner, &mints, self.tree_id)
     }
 }
 
-/// A spend that the owner signs: the text, padded, and the `private` argument, once the owner's
-/// signature is in the proof.
+/// A spend that the owner signs: the text, padded, the `private` argument, once the owner's
+/// signature is in the proof, and the registration that keeps the proof's root.
 struct Signed {
     padded: Vec<u8>,
     private: Vec<u8>,
+    root_registration: Address,
 }
 
 /// The text of a spend: as the owner signs it, and as the program renders it. They differ only in
@@ -246,7 +183,7 @@ impl Bunker {
         let padded = padded_text(texts.signed)?;
         let public = padded_text(texts.public)?;
         let witness = SpendWitness::new(&self.owner, &self.tree()?, spend, &public, texts.recipient)?;
-        let (users_root, records) = (witness.users_root, witness.records);
+        let (users_root, records, root_registration) = (witness.users_root, witness.records, witness.root_registration);
 
         let started = Instant::now();
         let proof = prove_spend(&self.wallet.pubkey(), &sign(&padded), &padded, witness)?;
@@ -256,7 +193,7 @@ impl Bunker {
             started.elapsed().as_secs_f64()
         );
 
-        Ok(Signed { padded, private: private_arg(&proof, &users_root, &records) })
+        Ok(Signed { padded, private: private_arg(&proof, &users_root, &records), root_registration })
     }
 
     fn owner_signs(&self) -> impl Fn(&[u8]) -> [u8; 64] + '_ {
@@ -267,7 +204,7 @@ impl Bunker {
     /// deposit, and a spend that the owner did not sign that text for fails.
     fn shield(&self, usdc: &Token) -> Result<(), String> {
         let depositor = Keypair::new();
-        self.rpc.set_token_amount(&depositor.pubkey(), &usdc.mint, AMOUNT, &usdc.program)?;
+        self.services.rpc.set_token_amount(&depositor.pubkey(), &usdc.mint, AMOUNT, &usdc.program)?;
         println!("shield: {AMOUNT} units of {} from {}", usdc.mint, depositor.pubkey());
 
         let deposit = Deposit {
@@ -277,12 +214,12 @@ impl Bunker {
             authority: depositor.pubkey(),
             token_program: usdc.program,
         };
-        let (deposits, outputs) = ([deposit], [(usdc.pool_mint(), AMOUNT)]);
+        let (deposits, outputs) = ([deposit], [(pool_mint(usdc), AMOUNT)]);
         let plan = self.plan(&[], &[], &deposits, &outputs, None);
-        let draft = plan.draft(&self.indexer)?;
+        let draft = plan.draft(&self.services.indexer)?;
         let expiry = draft.expiry();
         let spend = self.prove_pool(&plan, draft, [0; 32])?;
-        let recent = recent_slot(&self.rpc)?;
+        let recent = recent_slot(&self.services.rpc)?;
 
         let shield = ShieldText {
             amount: AMOUNT,
@@ -300,9 +237,16 @@ impl Bunker {
         // own rendering refuses.
         let other = ShieldText { amount: AMOUNT / 2, ..shield }.render();
         let forged = self.sign(&spend, &Texts::plain(&other), self.owner_signs())?;
-        let refused =
-            private::shield_private(&spend.accounts, &spend.data, &forged.private, recent.slot).ok_or("too large")?;
+        let refused = private::shield_private(
+            &spend.accounts,
+            &spend.data,
+            &forged.private,
+            &forged.root_registration,
+            recent.slot,
+        )
+        .ok_or("too large")?;
         let failure = self
+            .services
             .rpc
             .simulate_failure_with(&[refused], &self.relayer, &[&depositor])?
             .ok_or("the program accepts it")?;
@@ -311,9 +255,18 @@ impl Bunker {
 
         let signed = self.sign(&spend, &Texts::plain(&text), self.owner_signs())?;
         assert_eq!(signed.padded.get(..text.len()), Some(text.as_bytes()));
-        let instruction =
-            private::shield_private(&spend.accounts, &spend.data, &signed.private, recent.slot).ok_or("too large")?;
-        report("shield", &self.rpc.send_with(&[instruction], &self.relayer, &[&depositor], &Keypair::new().pubkey())?);
+        let instruction = private::shield_private(
+            &spend.accounts,
+            &spend.data,
+            &signed.private,
+            &signed.root_registration,
+            recent.slot,
+        )
+        .ok_or("too large")?;
+        report(
+            "shield",
+            &self.services.rpc.send_with(&[instruction], &self.relayer, &[&depositor], &Keypair::new().pubkey())?,
+        );
 
         Ok(())
     }
@@ -346,7 +299,7 @@ impl Bunker {
         hash: [u8; 32],
     ) -> Result<RingSpend, String> {
         let started = Instant::now();
-        let spend = plan.prove(draft, hash, &self.indexer, PROVER)?;
+        let spend = plan.prove(draft, hash, &self.services.indexer, PROVER)?;
         println!("   proved the pool's spend in {:.1} s", started.elapsed().as_secs_f64());
 
         Ok(spend)
@@ -359,18 +312,18 @@ impl Bunker {
     /// of a text that names another amount fails. The recipient finds the note with its own keys.
     fn transfer(&self, usdc: &Token, note: BunkerNote) -> Result<BunkerNote, String> {
         let recipient = ShieldedWallet::from_seed(Keypair::new().secret_bytes()).map_err(text)?;
-        self.rpc.fund(&recipient.address(), 1_000_000_000)?;
-        self.ring.register(&recipient).map_err(text)?;
+        self.services.rpc.fund(&recipient.address(), 1_000_000_000)?;
+        self.services.ring.register(&recipient).map_err(text)?;
         let resolved = resolve_registered_address(&spr_client::SolanaRpc::new(RPC.to_owned()), recipient.address())
             .map_err(text)?;
         println!("transfer: {PAID} of {} units to {}", note.amount, recipient.address());
 
-        let payee = Payee { address: resolved.address, mint: usdc.pool_mint(), amount: PAID };
+        let payee = Payee { address: resolved.address, mint: pool_mint(usdc), amount: PAID };
         let kept = note.amount.checked_sub(PAID).ok_or("the note holds less than the transfer")?;
-        let (notes, outputs) = ([note], [(usdc.pool_mint(), kept)]);
+        let (notes, outputs) = ([note], [(pool_mint(usdc), kept)]);
         let plan = self.plan(&notes, &[], &[], &outputs, Some(&payee));
-        let draft = plan.draft(&self.indexer)?;
-        let recent = recent_slot(&self.rpc)?;
+        let draft = plan.draft(&self.services.indexer)?;
+        let recent = recent_slot(&self.services.rpc)?;
         let texts = payee.texts(CLUSTER, draft.expiry(), &recent)?;
         let spend = self.prove_pool(&plan, draft, [0; 32])?;
         let record = private::user_record(&recipient.address());
@@ -384,13 +337,19 @@ impl Bunker {
 
         let honest = Texts { signed: &texts.signed, public: &texts.public, recipient: Some(&payee.address) };
         let signed = self.sign(&spend, &honest, self.owner_signs())?;
-        let instruction =
-            private::transfer_private(&spend.accounts, &spend.data, &signed.private, &record, recent.slot)
-                .ok_or("too large")?;
-        report("transfer", &self.rpc.send(&[instruction], &self.relayer, &Keypair::new().pubkey())?);
+        let instruction = private::transfer_private(
+            &spend.accounts,
+            &spend.data,
+            &signed.private,
+            &signed.root_registration,
+            &record,
+            recent.slot,
+        )
+        .ok_or("too large")?;
+        report("transfer", &self.services.rpc.send(&[instruction], &self.relayer, &Keypair::new().pubkey())?);
 
         let paid = Amount { asset: usdc.mint, amount: PAID };
-        self.ring.await_balance(&recipient, paid, Duration::from_secs(60)).map_err(text)?;
+        self.services.ring.await_balance(&recipient, paid, Duration::from_secs(60)).map_err(text)?;
         println!("   the recipient holds {PAID} privately");
 
         let [change] = self.notes(&[*usdc])?[..] else {
@@ -405,10 +364,10 @@ impl Bunker {
     /// takes the shares from the float into a new note, and the vault deposit refills the float.
     fn enter_kamino(&self, usdc: &Token, note: BunkerNote) -> Result<(), String> {
         let paid_in = Legs { withdrawals: vec![leg(usdc, note.amount)], deposits: Vec::new() };
-        let share_mint = share_mint(&self.plan_inner(&self.request(note.amount, 1), &paid_in)?.plan)?;
-        let shares = Token::new(self, share_mint)?;
+        let share_mint = share_mint(&self.services.plan(&self.request(note.amount, 1), &paid_in)?.plan)?;
+        let shares = self.token(share_mint)?;
         for token in [usdc, &shares] {
-            self.rpc.set_token_amount(&program::buffer(), &token.mint, FLOAT, &token.program)?;
+            self.services.rpc.set_token_amount(&program::buffer(), &token.mint, FLOAT, &token.program)?;
         }
 
         let quoted = self.quote(usdc, note.amount, &shares)?;
@@ -416,7 +375,7 @@ impl Bunker {
         println!("enter: {} units become a private note of {taken} shares of {share_mint}", note.amount);
 
         let legs = Legs { withdrawals: vec![leg(usdc, note.amount)], deposits: vec![leg(&shares, taken)] };
-        let planned = self.plan_inner(&self.request(note.amount, taken), &legs)?;
+        let planned = self.services.plan(&self.request(note.amount, taken), &legs)?;
         let (check, expires_at) = CheckCall::message_from_plan(&planned.plan, &self.relayer.pubkey())?;
         let intent_text = &planned.plan.intents.first().ok_or("the plan has no intent")?.text;
 
@@ -434,20 +393,26 @@ impl Bunker {
             token_program: shares.program,
         };
         let (notes, withdrawals, deposits) = ([note], [withdrawal], [deposit]);
-        let outputs = [(shares.pool_mint(), taken)];
+        let outputs = [(pool_mint(&shares), taken)];
         let plan = self.plan(&notes, &withdrawals, &deposits, &outputs, None);
-        let draft = plan.draft(&self.indexer)?;
+        let draft = plan.draft(&self.services.indexer)?;
         let hash = execute_private_hash(draft.pool_accounts()?, &check);
         let spend = self.prove_pool(&plan, draft, hash)?;
 
-        let recent = recent_slot(&self.rpc)?;
+        let recent = recent_slot(&self.services.rpc)?;
         let text = execute_text(intent_text, CLUSTER, expires_at, &recent);
         println!("   the owner signs: {text}");
         let signed = self.sign(&spend, &Texts::plain(&text), self.owner_signs())?;
-        let instruction: Instruction =
-            private::execute_private(&spend.accounts, &spend.data, &check, &signed.private, recent.slot)
-                .ok_or("too large")?;
-        report("enter", &self.rpc.send(&[instruction], &self.relayer, &Keypair::new().pubkey())?);
+        let instruction: Instruction = private::execute_private(
+            &spend.accounts,
+            &spend.data,
+            &check,
+            &signed.private,
+            &signed.root_registration,
+            recent.slot,
+        )
+        .ok_or("too large")?;
+        report("enter", &self.services.rpc.send(&[instruction], &self.relayer, &Keypair::new().pubkey())?);
 
         let held = self.notes(&[*usdc, shares])?;
         let [share_note] = held.as_slice() else {
@@ -466,53 +431,17 @@ impl Bunker {
 
         format!(
             r#"{{"spec": "sdp-intents@1.0", "kind": "plan", "payers": {{"fee": "{relayer}", "rent": "{relayer}"}},
-              "intents": [{{"interface": "solana.org/vault.deposit@^1", "implementation": "solana.org/kamino-deposit@^1",
+              "intents": [{{"interface": "solana.org/vault.deposit@^1", "implementation": "solana.org/kamino.vault.deposit@^1",
                 "inputs": {{"owner": "{buffer}", "vault": "{KAMINO_USDC_VAULT}", "asset": "{USDC}",
                   "amount": "{amount}", "minShares": "{min_shares}"}}}}]}}"#
         )
     }
 
-    fn chain(&self) -> CachedRpc {
-        self.runtime.block_on(async { CachedRpc::new(RPC, WS, Duration::from_secs(2), SimulateIn::Process) })
-    }
-
-    fn plan_inner(&self, request: &str, legs: &Legs) -> Result<Planned, String> {
-        self.runtime.block_on(inner::plan(&self.chain(), &self.catalog, request, legs))
-    }
-
     fn quote(&self, from: &Token, amount: u64, to: &Token) -> Result<u64, String> {
-        let legs = Legs { withdrawals: vec![leg(from, amount)], deposits: Vec::new() };
-        let planned = self.plan_inner(&self.request(amount, 1), &legs)?;
-
-        self.runtime.block_on(inner::quote(&self.chain(), &planned, SpecAddress(to.buffer_account().to_bytes())))
+        self.services.quote(&self.request(amount, 1), from, amount, to)
     }
-}
-
-fn leg(token: &Token, amount: u64) -> ShieldedLeg {
-    let address = |address: Address| SpecAddress(address.to_bytes());
-
-    ShieldedLeg { account: address(program::buffer()), asset: address(token.mint), amount }
-}
-
-/// The interface's one output, the share mint, in borsh.
-fn share_mint(plan: &Plan) -> Result<Address, String> {
-    let outputs = plan.intents.first().map(|intent| intent.outputs.as_slice()).unwrap_or_default();
-    let mint = outputs.first_chunk::<32>().ok_or("the plan has no share mint")?;
-
-    Ok(Address::new_from_array(*mint))
-}
-
-fn report(step: &str, sent: &Sent) {
-    println!(
-        "   {step}: {} bytes as v0 with a lookup table (limit 1,232); sent as {} at {} bytes; {} compute units",
-        sent.v0_size, sent.sent_as, sent.sent_size, sent.compute_units
-    );
 }
 
 fn now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |elapsed| elapsed.as_secs())
-}
-
-fn text(cause: impl std::fmt::Display) -> String {
-    cause.to_string()
 }

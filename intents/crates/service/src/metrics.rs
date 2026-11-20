@@ -5,7 +5,7 @@ use std::fmt::Write as _;
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
-use sdp_intents_chain::RpcCalls;
+use sdp_intents_chain::{Footprint, RpcCalls};
 
 #[derive(Default)]
 pub struct Metrics {
@@ -35,7 +35,7 @@ impl Metrics {
         totals.microseconds = totals.microseconds.saturating_add(microseconds);
     }
 
-    pub fn render(&self, calls: RpcCalls) -> String {
+    pub fn render(&self, calls: RpcCalls, footprint: Footprint) -> String {
         let routes = self.routes.lock().unwrap_or_else(PoisonError::into_inner).clone();
         let mut text = String::from("# TYPE sdp_intents_requests_total counter\n");
 
@@ -64,6 +64,21 @@ impl Metrics {
         let _ = writeln!(text, "sdp_intents_cache_reads_total{{result=\"hit\"}} {}", calls.cache_hits);
         let _ = writeln!(text, "sdp_intents_cache_reads_total{{result=\"miss\"}} {}", calls.cache_misses);
         let _ = writeln!(text, "sdp_intents_subscription_restarts_total {}", calls.subscription_restarts);
+        let _ = writeln!(text, "sdp_intents_rpc_budget_exceeded_total {}", calls.budget_exceeded);
+
+        let held = [
+            ("entries", footprint.entries),
+            ("entryBytes", footprint.entry_bytes),
+            ("pending", footprint.pending),
+            ("followedAccounts", footprint.follows.accounts),
+            ("followedPrograms", footprint.follows.programs),
+            ("pinned", footprint.follows.pinned),
+            ("live", footprint.follows.live),
+        ];
+        text.push_str("# TYPE sdp_intents_cache_held gauge\n");
+        held.iter().for_each(|(kind, count)| {
+            let _ = writeln!(text, "sdp_intents_cache_held{{kind=\"{kind}\"}} {count}");
+        });
 
         text
     }

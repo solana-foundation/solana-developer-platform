@@ -2,6 +2,7 @@ import { useState } from "react";
 
 import type { ListedImplementation, ListedInterface, Wallet } from "@/api";
 import { InterfacePage } from "@/components/InterfacePage";
+import { LabelRunDialog } from "@/components/LabelRunDialog";
 import { RegistryTree } from "@/components/RegistryTree";
 import { SidePanel, type Tab } from "@/components/SidePanel";
 import { describe } from "@/errors";
@@ -12,7 +13,6 @@ import { useIntentRequest, useSelection } from "@/workspace";
 const DEFAULT_OPTIONS: IntentOptions = {
   verifyIntent: true,
   assertions: true,
-  allowUnapproved: false,
 };
 
 export function App() {
@@ -40,7 +40,6 @@ export function App() {
   const selectedImplementation =
     registry.data?.implementations.find((implementation) => implementation.id === selected?.id) ??
     null;
-
   if (registry.data === undefined) {
     const failure = registry.error ?? wallets.error;
 
@@ -94,6 +93,7 @@ export function App() {
           )}
         </div>
       </div>
+      <LabelRunDialog feePayer={form.feePayer} wallets={wallets.data ?? []} />
     </div>
   );
 }
@@ -117,6 +117,7 @@ function InterfaceView({ listed, form, wallets, implementation, onPin }: Interfa
       document={form.document}
       values={form.values}
       wallets={wallets}
+      suggestions={form.suggestions}
       feePayer={form.feePayer}
       candidates={form.candidates}
       implementation={implementation}

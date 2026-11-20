@@ -2,6 +2,8 @@
 // from Kamino's public API. The list is advisory. A caller reads each vault it picks with a point
 // read, and a deposit bounds its amount with its own postconditions.
 
+import { httpError, upstreamJson } from "./upstream.mjs";
+
 const KAMINO = process.env.KAMINO_API ?? "https://api.kamino.finance";
 /// Kamino's list changes when a vault opens, so an answer can be a minute old.
 const LIST_LIFETIME_MS = 60_000;
@@ -11,12 +13,8 @@ let cached = { at: 0, vaults: [] };
 async function vaults() {
   if (Date.now() - cached.at < LIST_LIFETIME_MS) return cached.vaults;
 
-  const response = await fetch(`${KAMINO}/kvaults/vaults`);
-  const text = await response.text();
-
-  if (!response.ok) throw Object.assign(new Error(`Kamino answered ${response.status}: ${text}`), { status: 502 });
-
-  cached = { at: Date.now(), vaults: JSON.parse(text) };
+  const listed = await upstreamJson("Kamino", await fetch(`${KAMINO}/kvaults/vaults`));
+  cached = { at: Date.now(), vaults: listed };
 
   return cached.vaults;
 }
@@ -25,7 +23,7 @@ async function vaults() {
 export async function kaminoVaults(call) {
   const asset = call.inputs?.asset;
 
-  if (typeof asset !== "string") throw Object.assign(new Error("the call has no `asset` input"), { status: 422 });
+  if (typeof asset !== "string") throw httpError(422, "the call has no `asset` input");
 
   const listed = (await vaults())
     .filter((vault) => vault.state?.tokenMint === asset)

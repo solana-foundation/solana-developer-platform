@@ -11,18 +11,41 @@ function shellJson(value: object): string {
   return `'${JSON.stringify(value, null, 2).replace(/'/g, "'\\''")}'`;
 }
 
+function postCurl(url: string, body: object): string {
+  return `curl -s ${url} \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`;
+}
+
+/// `const <name> = await fetch(...)` of a JSON POST to the service, then `comment`.
+function postFetch(name: string, path: string, body: object, comment: string): string {
+  const json = JSON.stringify(body, null, 2).replace(/\n/g, "\n  ");
+
+  return `const ${name} = await fetch("${SERVICE}${path}", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify(${json}),\n}).then((response) => response.json());\n${comment}`;
+}
+
+/// The wallet's `POST /send` of a compiled message, shown with the message cut short.
+function sendCurl(compiled: string): Snippet {
+  const curl = (message: string) => postCurl(`${WALLET}/send`, { message });
+
+  return { shown: curl(`${compiled.slice(0, 32)}…`), copied: curl(compiled) };
+}
+
 export function startSnippets(request: object): Record<string, string> {
   const body = JSON.stringify(request, null, 2);
 
   return {
     curl: startCurl(request),
-    TypeScript: `const answer = await fetch("${SERVICE}/v1/intents", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify(${body.replace(/\n/g, "\n  ")}),\n}).then((response) => response.json());\n// Keep answer.progress, and do what answer.next says.`,
+    TypeScript: postFetch(
+      "answer",
+      "/v1/intents",
+      request,
+      "// Keep answer.progress, and do what answer.next says."
+    ),
     Rust: `let request = serde_json::json!(${body});\nlet answer: serde_json::Value = reqwest::blocking::Client::new()\n    .post("${SERVICE}/v1/intents")\n    .json(&request)\n    .send()?\n    .json()?;\n// Keep answer["progress"], and do what answer["next"] says.`,
   };
 }
 
 export function startCurl(request: object): string {
-  return `curl -s ${SERVICE}/v1/intents \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(request)}`;
+  return postCurl(`${SERVICE}/v1/intents`, request);
 }
 
 /// The owner's wallet signs a bunker's text, and the caller sends the signature in `continue`.
@@ -35,37 +58,35 @@ export function signTextSnippets(): Record<string, string> {
 /// The fee payer signs and sends the transaction that runs a bunker's text. The bunker checks the
 /// text onchain, so the caller has no segment to verify.
 export function bunkerSendSnippets(compiled: string): Record<string, string | Snippet> {
-  const curl = (message: string) =>
-    `curl -s ${WALLET}/send \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson({ message })}`;
-
   return {
-    curl: { shown: curl(`${compiled.slice(0, 32)}…`), copied: curl(compiled) },
+    curl: sendCurl(compiled),
     TypeScript: `// The bunker checks the owner's signed text onchain, so the fee payer verifies nothing.\nconst message = Uint8Array.from(atob(step.transaction.messageBytes), (c) => c.charCodeAt(0));\nconst signature = await feePayer.signTransaction(message);`,
   };
 }
 
 export function readSnippets(body: object): Record<string, string> {
-  const json = JSON.stringify(body, null, 2);
-
   return {
-    curl: `curl -s ${SERVICE}/v1/read \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(body)}`,
-    TypeScript: `const read = await fetch("${SERVICE}/v1/read", {\n  method: "POST",\n  headers: { "content-type": "application/json" },\n  body: JSON.stringify(${json.replace(/\n/g, "\n  ")}),\n}).then((response) => response.json());\n// read.outputs holds each output in base units, and an amount as { amount, decimals, uiAmountString, mint }.`,
+    curl: postCurl(`${SERVICE}/v1/read`, body),
+    TypeScript: postFetch(
+      "read",
+      "/v1/read",
+      body,
+      "// read.outputs holds each output in base units, and an amount as { amount, decimals, uiAmountString, mint }."
+    ),
   };
 }
 
 /// `progress` is large, and the caller sends it back unchanged, so the shown call names it.
 export function continueSnippet(body: object): Snippet {
   const shown = { ...body, progress: "<progress from the last answer>" };
-  const curl = (value: object) =>
-    `curl -s ${SERVICE}/v1/intents/continue \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(value)}`;
+  const curl = (value: object) => postCurl(`${SERVICE}/v1/intents/continue`, value);
 
   return { shown: curl(shown), copied: curl(body) };
 }
 
 /// The local wallet builds and proves the spend. Only the caller talks to its wallet.
 export function buildSnippet(spend: object, prover: string): Snippet {
-  const curl = (value: object) =>
-    `curl -s ${WALLET}/shielded/build \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson(value)}`;
+  const curl = (value: object) => postCurl(`${WALLET}/shielded/build`, value);
 
   return { shown: curl({ spend: "<next.spend>", prover }), copied: curl({ spend, prover }) };
 }
@@ -101,11 +122,9 @@ export function sendSnippets(compiled: string): Record<string, string | Snippet>
       "const message = Uint8Array.from(atob(step.transaction.messageBytes), (c) => c.charCodeAt(0));",
     rust: `let message = base64::engine::general_purpose::STANDARD.decode("${compiled.slice(0, 24)}…")?;`,
   });
-  const curl = (message: string) =>
-    `curl -s ${WALLET}/send \\\n  -H 'content-type: application/json' \\\n  -d ${shellJson({ message })}`;
 
   return {
-    curl: { shown: curl(`${compiled.slice(0, 32)}…`), copied: curl(compiled) },
+    curl: sendCurl(compiled),
     TypeScript: verify.TypeScript,
     Rust: `${verify.Rust}\n\nlet signature = client.send_message(&message, &[&fee_payer, &owner])?;`,
     CLI: `# The client's verifier reads the registry over RPC, with no service.\nsdp-intents verify plan.json --rpc ${RPC}\nsdp-intents send plan.json --rpc ${RPC} --keypair <signer.json>`,

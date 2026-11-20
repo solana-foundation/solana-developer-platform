@@ -123,7 +123,18 @@ fn inputs_of(segments: &[SegmentV1]) -> Result<u64, SpecError> {
 fn bit(value: ValueRef) -> Result<u64, SpecError> {
     match value.source {
         ValueSource::Input => 1u64.checked_shl(u32::from(value.index)).ok_or(SpecError::BadIndex),
-        _ => Ok(0),
+        ValueSource::None
+        | ValueSource::Output
+        | ValueSource::Payer
+        | ValueSource::Account
+        | ValueSource::Address
+        | ValueSource::Literal
+        | ValueSource::Bumps
+        | ValueSource::StepOutput
+        | ValueSource::StepFact
+        | ValueSource::IntentInterface
+        | ValueSource::IntentImplementation
+        | ValueSource::StatedBuild => Ok(0),
     }
 }
 

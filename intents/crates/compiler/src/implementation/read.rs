@@ -74,9 +74,9 @@ mod tests {
     use crate::diagnostic::Code;
     use crate::test_support::{edit, publishers, TOKEN_TRANSFER};
 
-    const TOKEN_BALANCE: &str = include_str!("../../../../definitions/solana.org/interfaces/token.balance/1.0.0.json");
+    const TOKEN_BALANCE: &str = include_str!("../../../../definitions/solana.org/interfaces/token/balance.json");
     const SPL_TOKEN_BALANCE: &str =
-        include_str!("../../../../definitions/solana.org/implementations/spl-token-balance/1.0.0.json");
+        include_str!("../../../../definitions/solana.org/implementations/splToken/balance.json");
 
     #[test]
     fn compiles_a_static_read_with_its_absent_value() {

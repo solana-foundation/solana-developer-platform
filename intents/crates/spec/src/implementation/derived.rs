@@ -147,7 +147,16 @@ impl DerivedStepIntent<'_> {
                 flow.text(literal.bytes)
             }
             ValueSource::None => Ok(&[0]),
-            _ => Err(SpecError::BadRecipe),
+            ValueSource::Output
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Address
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => Err(SpecError::BadRecipe),
         }
     }
 }

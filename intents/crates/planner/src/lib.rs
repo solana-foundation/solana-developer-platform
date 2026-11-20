@@ -38,10 +38,12 @@
 //! and no one pays its rent.
 
 mod accounts;
+mod bound_output;
 mod error;
 mod flow_step;
 mod instruction;
 pub mod json;
+mod labels;
 mod landed;
 mod onchain;
 mod plan;
@@ -68,9 +70,11 @@ mod read_tests;
 mod test_support;
 
 pub use accounts::{Account, AccountMap};
+pub use bound_output::{BoundOutputSearch, BoundOutputStep};
 pub use error::{Limit, PlanError};
 pub use flow_step::FlowStep;
 pub use instruction::{AccountMeta, Instruction};
+pub use labels::PlannedLabels;
 pub use landed::{
     absence_text, landed_json, landed_mints, landed_outputs, LandedEvent, LandedIntent, LandedMessage, LandedMint,
     LandedOutput, LandedTransaction,
@@ -82,14 +86,18 @@ pub use read::{Funder, ReadAmount, ReadRequest, ReadResult, ReadStep, Reader};
 pub use read_json::{outputs_json, outputs_with_amounts_json};
 pub use registry::REGISTRY_PROGRAM;
 pub use remote::{
-    FrozenTransaction, InputValue, ProviderSignature, RemoteAnswer, RemoteCall, RemoteInput, RemoteOutput,
+    FrozenTransaction, InputValue, ProviderSignature, RemoteAnswer, RemoteBody, RemoteCall, RemoteInput, RemoteOutput,
+    VerifiedProvider,
 };
 pub use sdp_intents_engine::{Absence, Landed, Payers, Scalar, TokenBalance};
 pub use sdp_intents_render::{utc_time, with_decimals};
 pub use shielded::{ShieldedCall, ShieldedCircuit, ShieldedLeg, ShieldedNote, ShieldedSpend};
 pub use simulation::{FixedMessage, ReturnData, Simulation, SimulationResult};
 pub use transaction::{Budget, RequiredSignature, SignerRole, Transaction, COMPUTE_BUDGET_PROGRAM};
-pub use verifier::{verify_transaction, VerifiedIntent, VerifiedTransaction, VerifyError, VerifyStep};
+pub use verifier::{
+    verify_transaction, verify_transaction_labeled, VerifiedIntent, VerifiedTransaction, VerifyError, VerifyStep,
+};
+pub use witness::IndexedInstructionsWriter;
 
 /// The compiled documents of one intent.
 #[derive(Clone, Copy, Debug)]

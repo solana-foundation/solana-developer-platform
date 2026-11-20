@@ -28,6 +28,7 @@ anchor-lang.workspace = true
 bytemuck.workspace = true
 sdp-intents-bunker-proof = { path = "../../crates/bunker-proof", optional = true }
 sdp-intents-bunker-text = { path = "../../crates/bunker-text", optional = true }
+sdp-intents-engine = { path = "../../crates/engine" }
 sdp-intents-render = { path = "../../crates/render", optional = true }
 sdp-intents-spec.workspace = true
 pinocchio.workspace = true
@@ -35,6 +36,8 @@ sdp-intents-inner-intent = { path = "../../crates/inner-intent" }
 solana-sha256-hasher.workspace = true
 
 [dev-dependencies]
+# `testing` gives the mock accounts of the float's unit tests.
+anchor-lang = { workspace = true, features = ["testing"] }
 anchor-v2-testing.workspace = true
 sdp-intents-bunker-proof = { path = "../../crates/bunker-proof" }
 solana-account = "=4.7.0"

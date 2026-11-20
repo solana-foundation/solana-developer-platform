@@ -4,8 +4,8 @@
 //! IDLs in `@jup-ag/lend` 0.4.0.
 
 use bytemuck::{Pod, Zeroable};
-use pinocchio::account::{AccountView, Ref};
 use pinocchio::address::Address;
+use sdp_intents_builder::account::ProgramAccount;
 
 /// One earn market of the lending program. The vault input is this account.
 #[repr(C)]
@@ -56,39 +56,19 @@ pub struct UserSupplyPositionV1 {
     pub status: u8,
 }
 
-/// An account type of a Jupiter Lend program: its owner and its Anchor discriminator.
-pub trait JupiterAccount: Pod {
-    const OWNER: Address;
-    const DISCRIMINATOR: [u8; 8];
-
-    fn discriminator(&self) -> &[u8; 8];
-}
-
-impl JupiterAccount for LendingV1 {
+impl ProgramAccount for LendingV1 {
     const OWNER: Address = crate::LENDING_PROGRAM;
     const DISCRIMINATOR: [u8; 8] = [135, 199, 82, 16, 249, 131, 182, 241];
-
-    fn discriminator(&self) -> &[u8; 8] {
-        &self.discriminator
-    }
 }
 
-impl JupiterAccount for LiquidityV1 {
+impl ProgramAccount for LiquidityV1 {
     const OWNER: Address = crate::LIQUIDITY_PROGRAM;
     const DISCRIMINATOR: [u8; 8] = [54, 252, 249, 226, 137, 172, 121, 58];
-
-    fn discriminator(&self) -> &[u8; 8] {
-        &self.discriminator
-    }
 }
 
-impl JupiterAccount for UserSupplyPositionV1 {
+impl ProgramAccount for UserSupplyPositionV1 {
     const OWNER: Address = crate::LIQUIDITY_PROGRAM;
     const DISCRIMINATOR: [u8; 8] = [202, 219, 136, 118, 61, 177, 21, 146];
-
-    fn discriminator(&self) -> &[u8; 8] {
-        &self.discriminator
-    }
 }
 
 impl LendingV1 {
@@ -112,24 +92,6 @@ impl UserSupplyPositionV1 {
 
 /// The scale of an exchange price: a price of `10^12` is one asset atom per share atom.
 pub const EXCHANGE_PRICE_PRECISION: u128 = 1_000_000_000_000;
-
-/// `account` as `T`, read in place, or `None` when another program owns it or its data is not a
-/// `T`. A longer account is valid, because the programs can grow an account.
-pub fn read<T: JupiterAccount>(account: &AccountView) -> Option<Ref<'_, T>> {
-    if !account.owned_by(&T::OWNER) {
-        return None;
-    }
-
-    let data = account.try_borrow().ok()?;
-
-    Ref::filter_map(data, cast::<T>).ok()
-}
-
-fn cast<T: JupiterAccount>(data: &[u8]) -> Option<&T> {
-    let value: &T = bytemuck::try_from_bytes(data.get(..core::mem::size_of::<T>())?).ok()?;
-
-    (*value.discriminator() == T::DISCRIMINATOR).then_some(value)
-}
 
 #[cfg(test)]
 mod tests {

@@ -23,14 +23,15 @@ pub use account::AddressSource;
 pub use binding::{check_step_binding, BindingError, StepBinding, RECOVERY_BIT};
 pub use derived::{DerivedStepIntent, StepVersions};
 pub use flow::{
-    ConditionKind, ConditionV1, DocumentRefV1, FlowDocV1, StepInputV1, StepV1, StepValue, Submitter, NO_CONDITION,
-    STEP_FACT_NULLIFIERS,
+    ConditionKind, ConditionV1, DeclaredFlowTier, DocumentRefV1, FlowDocV1, StepInputV1, StepV1, StepValue, Submitter,
+    NO_CONDITION, STEP_FACT_NULLIFIERS,
 };
 #[cfg(not(target_os = "solana"))]
 pub use guarantees::{check_flow_guarantees, FlowDocuments, GuaranteeError, StepDocuments};
 pub use landed::{
-    EventCondition, EventFieldV1, EventFilterV1, EventType, EventTypeKind, EventTypeV1, EventV1, LandedDocV1,
-    LandedKind, LandedSource, LandedV1, OutcomeOutputV1, OutcomeV1, PATH_SEPARATOR,
+    EventCondition, EventFieldV1, EventFilterV1, EventLayout, EventType, EventTypeKind, EventTypeV1, EventV1,
+    LandedDocV1, LandedKind, LandedSource, LandedV1, OutcomeOutputV1, OutcomeV1, MAX_EVENT_LAYOUT_NODES,
+    PATH_SEPARATOR,
 };
 pub use names::{NameV1, NamesDocV1};
 pub use read::{ReadDocV1, ReadOutputV1};

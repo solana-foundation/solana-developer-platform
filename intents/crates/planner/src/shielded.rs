@@ -10,8 +10,8 @@ use sdp_intents_spec::{AccountRole, Address, Circuit, ShieldedEntry, ShieldedPro
 
 use crate::plan::Built;
 use crate::programs::{ASSOCIATED_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM};
-use crate::registry::{version_address, REGISTRY_PROGRAM, VERSION_HEADER_LEN};
-use crate::remote::RemoteAnswer;
+use crate::registry::{version_address, version_document};
+use crate::remote::{RemoteAnswer, RemoteBody};
 use crate::{Instruction, PlanError};
 use sdp_intents_registry_client::find_program_address;
 
@@ -74,7 +74,7 @@ pub struct ShieldedSpend {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ShieldedCircuit {
     pub id: DocumentIdV1,
-    /// The name that the id hashes, such as `privacy-rings-transact`.
+    /// The name that the id hashes, such as `privacyRings.confidential`.
     pub name: String,
     pub proving_keys: [u8; 32],
 }
@@ -92,11 +92,7 @@ fn circuit<C: Chain>(recipe: &Recipe<'_>, chain: &C, protocol: ShieldedProtocol)
     let implementation = recipe.implementation();
     let named = implementation.shielded()?.ok_or(PlanError::ShieldedSpend)?.circuit;
     let account = chain.account(&circuit_address(recipe)?).ok_or(PlanError::Unresolved)?;
-    let document = account
-        .data
-        .get(VERSION_HEADER_LEN..)
-        .filter(|_| *account.owner == REGISTRY_PROGRAM)
-        .ok_or(PlanError::ShieldedCircuit)?;
+    let document = version_document(&account).ok_or(PlanError::ShieldedCircuit)?;
     let circuit = Circuit::parse(document).map_err(|_| PlanError::ShieldedCircuit)?;
 
     if *circuit.id() != named.id || circuit.protocol()? != protocol {
@@ -154,14 +150,11 @@ pub(crate) fn call<C: Chain>(
 /// The caller's spend as the segment's built instructions.
 pub(crate) fn built(recipe: &Recipe<'_>, spend: &ShieldedSpend, answer: RemoteAnswer) -> Result<Built, PlanError> {
     let pool = pool(recipe)?;
+    let RemoteBody::Instructions(instructions) = answer.body else { return Err(PlanError::ShieldedSpend) };
 
-    if answer.frozen.is_some() {
-        return Err(PlanError::ShieldedSpend);
-    }
+    check_built(&instructions, spend, pool, *recipe.payers().rent)?;
 
-    check_built(&answer.instructions, spend, pool, *recipe.payers().rent)?;
-
-    Built::from_remote(recipe, answer)
+    Built::from_remote(recipe, instructions, &answer.outputs)
 }
 
 /// The built instructions of a spend: at least one pool instruction, so the spend can move nothing

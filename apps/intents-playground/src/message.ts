@@ -1,12 +1,13 @@
-// A step's message as a wallet shows it: the same text, with each address that the playground
-// knows as its name. `||` separates the message's sections, and `|` the parts of a section.
+// A step's message as a wallet shows it. The service prints the signer's own labels in the text,
+// and an address that no label names stays in full. The page keeps the text as it is, and shows the
+// name that the playground knows for such an address beside it. `||` separates the message's
+// sections, and `|` the parts of a section.
 
 import type { Wallet } from "@/api";
-import { MINTS, shortAddress, VAULTS } from "@/known";
+import { ADDRESS_IN_TEXT } from "@/encoding";
+import { MINTS, VAULTS } from "@/known";
 
 export type Token = { text: string } | { address: string; name: string | null };
-
-const ADDRESS = /([1-9A-HJ-NP-Za-km-z]{32,44})/;
 
 export function nameOf(address: string, wallets: Wallet[]): string | null {
   return (
@@ -20,10 +21,10 @@ export function nameOf(address: string, wallets: Wallet[]): string | null {
 /// Each part of `text`, with an address as its own token.
 export function tokens(text: string, wallets: Wallet[]): Token[] {
   return text
-    .split(ADDRESS)
+    .split(ADDRESS_IN_TEXT)
     .filter((part) => part !== "")
     .map((part) =>
-      ADDRESS.test(part) && part.length >= 32
+      ADDRESS_IN_TEXT.test(part) && part.length >= 32
         ? { address: part, name: nameOf(part, wallets) }
         : { text: part }
     );
@@ -33,8 +34,4 @@ export function tokens(text: string, wallets: Wallet[]): Token[] {
 /// expiry and the payer, then each intent's ids and checks.
 export function sections(message: string): string[][] {
   return message.split(" || ").map((section) => section.split(" | "));
-}
-
-export function label(token: Token): string {
-  return "text" in token ? token.text : (token.name ?? shortAddress(token.address));
 }

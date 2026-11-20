@@ -1,4 +1,4 @@
-//! `solana.org/squads-v4-approve`: a keypair or a bunker votes for the stored transfer.
+//! `solana.org/squads.v4.approve`: a keypair or a bunker votes for the stored transfer.
 
 use anchor_v2_testing::{Keypair, Signer};
 use registry::RegistryError;
@@ -104,8 +104,7 @@ fn a_bunker_refuses_a_text_whose_slot_is_no_longer_recent() {
     hold_only_slot(&mut setup.svm, RECENT_SLOT + 512).unwrap();
 
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap_err();
-    let stale = ERROR_CODE_OFFSET + bunker::BunkerError::StaleText as u32;
-    assert_eq!(failed.custom_code(), Some(stale), "{failed}");
+    assert!(failed.is(bunker::BunkerError::StaleText), "{failed}");
     assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }
 
@@ -124,8 +123,39 @@ fn a_bunker_refuses_a_text_that_names_another_hash_of_its_slot() {
     assert_ne!(other, call.text);
 
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &other).unwrap_err();
-    let wrong_text = ERROR_CODE_OFFSET + bunker::BunkerError::WrongText as u32;
-    assert_eq!(failed.custom_code(), Some(wrong_text), "{failed}");
+    assert!(failed.is(bunker::BunkerError::WrongText), "{failed}");
+}
+
+/// The bunker refuses a valid signature of the text by a key other than its owner's.
+#[test]
+fn a_bunker_refuses_another_keys_signature() {
+    let owner = Keypair::new();
+    let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
+    let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+
+    let failed = send_signed(&mut setup, &Keypair::new(), &relayer, &call, &call.text.clone()).unwrap_err();
+    assert!(failed.is(bunker::BunkerError::WrongSignature), "{failed}");
+    assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
+}
+
+/// The text travels beside the signature in `execute`'s data, so a relayer can swap it. The owner's
+/// signature of one text does not pass with another.
+#[test]
+fn a_bunker_refuses_the_owners_signature_beside_other_text() {
+    let owner = Keypair::new();
+    let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
+    let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+    let signature: [u8; 64] = owner.sign_message(call.text.as_bytes()).into();
+    let swapped = BunkerCall { text: call.text.replacen("transfer 1 SOL", "transfer 2 SOL", 1), ..call.clone() };
+    assert_ne!(swapped.text, call.text);
+
+    let relayer_address = spec_address(&relayer.pubkey());
+    let transaction = bunker_call::signed_transaction(&swapped, &signature, &relayer_address).unwrap();
+    let failed = send(&mut setup.svm, &relayer, &transaction.instructions, &[&relayer]).unwrap_err();
+    assert!(failed.is(bunker::BunkerError::WrongSignature), "{failed}");
+    assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }
 
 /// The owner signed a text that names another transaction, so the bunker refuses to vote.
@@ -139,7 +169,6 @@ fn a_bunker_refuses_a_text_that_names_another_transaction() {
     assert_ne!(other, call.text);
 
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &other).unwrap_err();
-    let wrong_text = ERROR_CODE_OFFSET + bunker::BunkerError::WrongText as u32;
-    assert_eq!(failed.custom_code(), Some(wrong_text), "{failed}");
+    assert!(failed.is(bunker::BunkerError::WrongText), "{failed}");
     assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }

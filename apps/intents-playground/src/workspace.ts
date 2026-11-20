@@ -21,7 +21,14 @@ import {
   planRequest,
 } from "@/intent";
 import { MINTS, VAULTS } from "@/known";
-import { useBunker, useConnectedWallet, useInterfaceForm, useMatches } from "@/queries";
+import type { Suggestion } from "@/labels";
+import {
+  useBunker,
+  useConnectedWallet,
+  useInterfaceForm,
+  useMatches,
+  useSuggestions,
+} from "@/queries";
 
 /// The interface that the page opens on, when the registry lists it with a version.
 const FIRST_INTERFACE = "solana.org/token.transfer";
@@ -76,22 +83,34 @@ export function useIntentRequest(
   const [chosenFeePayer, setChosenFeePayer] = useState<string | null>(null);
   const interfaceId = listed?.id ?? null;
   const document = useInterfaceForm(interfaceId, listed?.shown ?? null).data ?? null;
+  const suggestions = useSuggestions(document?.suggestions ?? null);
 
-  // A builder cannot name its rent payer yet, so the treasury does not pay its own fees.
-  const feePayer = chosenFeePayer ?? walletNamed(wallets, "alice");
   // A new interface's form starts from defaults that work, and keeps what the user changed in it.
   const values = useMemo(
     () =>
-      document === null ? {} : { ...defaults(document, wallets), ...edits[interfaceId ?? ""] },
-    [document, wallets, edits, interfaceId]
+      document === null
+        ? {}
+        : { ...defaults(document, wallets, suggestions), ...edits[interfaceId ?? ""] },
+    [document, wallets, suggestions, edits, interfaceId]
   );
+
+  const owner = useConnectedWallet()?.account.address ?? null;
+  const bunker = useBunker().data ?? null;
+  const vault = bunker?.vault ?? null;
+  const viaBunker = vault !== null && spendsFrom(values, vault);
+  const relay = viaBunker ? bunker?.relay : null;
+  const feePayer = relay?.feePayer ?? chosenFeePayer ?? walletNamed(wallets, "alice");
 
   const matches = useMatches(
     interfaceId,
     listed?.shown ?? null,
     document === null
       ? null
-      : { inputs: intentInputs(document, values), payers: { fee: feePayer }, all: showUnapproved }
+      : {
+          inputs: intentInputs(document, values),
+          payers: { fee: feePayer, ...(viaBunker ? { rent: vault } : {}) },
+          all: showUnapproved,
+        }
   );
   const candidates = matches.data ?? null;
   const selected =
@@ -103,22 +122,26 @@ export function useIntentRequest(
     () =>
       listed === null || document === null
         ? {}
-        : intentJson(listed, document, values, selected, {
-            ...options,
-            allowUnapproved: selected?.approved === false,
-          }),
+        : intentJson(listed, document, values, selected, options),
     [listed, document, values, selected, options]
   );
   const frozen = selected?.recipe === "remote transaction";
-  const owner = useConnectedWallet()?.account.address ?? null;
-  const vault = useBunker().data?.vault ?? null;
   const request = useMemo(() => {
     const planned = planRequest(intent, feePayer, frozen ? "transaction" : output);
     const viaBunker = owner !== null && vault !== null && spendsFrom(planned, vault);
 
-    // The bunker's vault is no key, so the bunker signs for it, and its owner signs the text.
-    return viaBunker ? { ...planned, signer: { bunker: owner } } : planned;
-  }, [intent, feePayer, frozen, output, owner, vault]);
+    if (!viaBunker) return planned;
+
+    const { payers: _payers, ...operation } = planned;
+
+    return {
+      ...operation,
+      wallet: { address: vault, type: "bunker" },
+      ...(relay
+        ? { execution: { type: "relay", relay: "local-kora" } }
+        : { payers: { fee: feePayer, rent: vault } }),
+    };
+  }, [intent, feePayer, frozen, output, owner, vault, relay]);
 
   const setValue = (name: string, value: string) =>
     setEdits((previous) => ({
@@ -128,6 +151,7 @@ export function useIntentRequest(
 
   return {
     document,
+    suggestions,
     values,
     setValue,
     feePayer,
@@ -146,12 +170,23 @@ function walletNamed(wallets: Wallet[], name: string): string {
 
 /// A first intent that works: the connected wallet, else the treasury, sends one unit of USDC to bob,
 /// or deposits it in a vault. An integer starts at 1. A stated intent, bytes and text start empty.
-function defaults(document: InterfaceDocument, wallets: Wallet[]): FormValues {
+/// An input that the interface's suggestions offer starts at the same value when the list holds it.
+function defaults(
+  document: InterfaceDocument,
+  wallets: Wallet[],
+  suggestions: Suggestion[] | null
+): FormValues {
   const mine = wallets.find((wallet) => wallet.mine === true);
+  const suggested = (input: Input, known: string): string => {
+    const offered = (suggestions ?? []).filter((entry) => entry.kind === input.labelKind);
+
+    return (offered.find((entry) => entry.address === known) ?? offered[0])?.address ?? known;
+  };
   const value = (input: Input): string => {
     if (input.optional) return "";
-    if (input.type === "mint") return MINTS[1]?.address ?? "";
-    if (input.type === "address" && input.name === "vault") return VAULTS[0]?.address ?? "";
+    if (input.type === "mint") return suggested(input, MINTS[1]?.address ?? "");
+    if (input.type === "address" && (input.name === "vault" || input.labelKind === "vault"))
+      return suggested(input, VAULTS[0]?.address ?? "");
     if (input.type === "address" && input.signer)
       return mine?.address ?? walletNamed(wallets, "treasury");
     if (input.type === "address") return walletNamed(wallets, "bob");

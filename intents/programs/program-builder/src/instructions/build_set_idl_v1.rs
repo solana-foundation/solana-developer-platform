@@ -14,10 +14,9 @@ use alloc::format;
 use alloc::string::String;
 
 use anchor_lang::prelude::*;
+use sdp_intents_builder::loader::program_data_authority;
 use sdp_intents_builder::{Build, Meta};
 
-use crate::borsh_bytes;
-use crate::loader::{authority_of, state, PROGRAM_DATA, PROGRAM_DATA_AUTHORITY};
 use crate::refusal::{finish, Refusal, Stop};
 
 const PROGRAM_METADATA: Address = Address::from_str_const("ProgM6JCCvbYkfKqJYHePx4xxSUSqJp7rh8Lyv7nk7S");
@@ -84,8 +83,8 @@ fn set_idl(build: &mut Build<'_>, accounts: &BuildSetIdlV1) -> core::result::Res
     let [encoding, compression, format] =
         *metadata.get(ENCODING).and_then(|bytes| bytes.first_chunk::<3>()).ok_or(Refusal::NotMetadata)?;
 
-    build.output(&borsh_bytes(&solana_sha256_hasher::hashv(&[idl]).to_bytes())?);
-    build.output(&borsh_bytes(describe(encoding, compression, format).as_bytes())?);
+    build.output_bytes(&solana_sha256_hasher::hashv(&[idl]).to_bytes())?;
+    build.output_bytes(describe(encoding, compression, format).as_bytes())?;
 
     let metas = [
         Meta::writable(accounts.metadata.address()),
@@ -96,14 +95,13 @@ fn set_idl(build: &mut Build<'_>, accounts: &BuildSetIdlV1) -> core::result::Res
     ];
     let data = [SET_DATA, encoding, compression, format, DIRECT];
 
-    build.instruction(&PROGRAM_METADATA, &metas, &data).map_err(|error| Stop::Failed(error.into()))
+    Ok(build.instruction(&PROGRAM_METADATA, &metas, &data)?)
 }
 
 fn upgrades(accounts: &BuildSetIdlV1) -> core::result::Result<bool, Stop> {
     let data = accounts.program_data.try_borrow()?;
-    let authority = data.get(PROGRAM_DATA_AUTHORITY..).and_then(authority_of);
 
-    Ok(state(&data, PROGRAM_DATA).is_ok() && authority == Some(accounts.authority.address().as_array()))
+    Ok(program_data_authority(&data) == Some(accounts.authority.address().as_array()))
 }
 
 /// The stored bytes' format, such as `json, zlib, utf8`.

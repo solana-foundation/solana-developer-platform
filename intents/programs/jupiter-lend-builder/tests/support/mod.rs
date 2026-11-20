@@ -11,18 +11,18 @@ use anchor_v2_testing::{Keypair, Signer};
 use jupiter_lend_builder::{LENDING_PROGRAM, LIQUIDITY_PROGRAM};
 use sdp_intents_builder::offchain::find_associated_token_address as associated_token_address;
 use sdp_intents_builder::programs::TOKEN;
-use sdp_intents_planner::{AccountMap, Plan, PlanError, Planner, Step};
-use sdp_intents_program_testing::{fetch, fixture_program, simulate, svm, Documents};
+use sdp_intents_planner::{Plan, PlanError};
+use sdp_intents_program_testing::{fixture_program, prepare_recorded, spl_token_account, svm, Documents};
 use solana_account::Account;
 use solana_address::Address;
 use solana_clock::Clock;
 
-const VAULT_DEPOSIT: &str = include_str!("../../../../definitions/solana.org/interfaces/vault.deposit/1.0.0.json");
-const VAULT_WITHDRAW: &str = include_str!("../../../../definitions/solana.org/interfaces/vault.withdraw/1.0.0.json");
+const VAULT_DEPOSIT: &str = include_str!("../../../../definitions/solana.org/interfaces/vault/deposit.json");
+const VAULT_WITHDRAW: &str = include_str!("../../../../definitions/solana.org/interfaces/vault/withdraw.json");
 const DEPOSIT_IMPLEMENTATION: &str =
-    include_str!("../../../../definitions/solana.org/implementations/jupiter-lend-deposit/1.0.0.json");
+    include_str!("../../../../definitions/solana.org/implementations/jupiter/lend/vault/deposit.json");
 const WITHDRAW_IMPLEMENTATION: &str =
-    include_str!("../../../../definitions/solana.org/implementations/jupiter-lend-withdraw/1.0.0.json");
+    include_str!("../../../../definitions/solana.org/implementations/jupiter/lend/vault/withdraw.json");
 
 const BUILDER: &[u8] = include_bytes!("../../../target/deploy/jupiter_lend_builder.so");
 pub const MARKET: &[u8] = include_bytes!("../../fixtures/usdt-market.bin");
@@ -36,9 +36,7 @@ pub const UNIT: u64 = 1_000_000;
 /// A time after the last update of the dumped market, so that the market accrues forward.
 const NOW: i64 = 1_794_528_000;
 const SOL: u64 = 1_000_000_000;
-const TOKEN_ACCOUNT_RENT: u64 = 2_039_280;
 const RECORD_HEADER: usize = 76;
-const SCRATCH: sdp_intents_spec::Address = sdp_intents_spec::Address([0x5c; 32]);
 
 pub struct Wallets {
     pub fee_payer: Keypair,
@@ -107,7 +105,9 @@ pub fn market_accounts(mut bytes: &[u8]) -> Result<Vec<FixtureAccount>, String> 
         let (owner, header) = header.split_first_chunk::<32>().ok_or("no owner")?;
         let (lamports, header) = header.split_first_chunk::<8>().ok_or("no lamports")?;
         let length = u32::from_le_bytes(*header.first_chunk::<4>().ok_or("no length")?);
-        let (data, rest) = rest.split_at_checked(length as usize).ok_or("the data is cut")?;
+        let (data, rest) = rest
+            .split_at_checked(usize::try_from(length).map_err(|_| "the length is over usize")?)
+            .ok_or("the data is cut")?;
 
         accounts.push(FixtureAccount {
             address: Address::new_from_array(*address),
@@ -137,10 +137,7 @@ pub fn ata(owner: &Address, mint: &Address) -> Result<Address, String> {
 /// Puts `amount` of `mint` in the owner's associated token account, and returns its address.
 pub fn fund(svm: &mut LiteSVM, owner: &Address, mint: &Address, amount: u64) -> Result<Address, String> {
     let address = ata(owner, mint)?;
-    let data = [mint.as_ref(), owner.as_ref(), &amount.to_le_bytes(), &[0; 36], &[1], &[0; 56]].concat();
-    let account = Account { lamports: TOKEN_ACCOUNT_RENT, data, owner: TOKEN, executable: false, rent_epoch: 0 };
-
-    svm.set_account(address, account).map_err(|error| format!("{error:?}"))?;
+    svm.set_account(address, spl_token_account(mint, owner, amount)).map_err(|error| format!("{error:?}"))?;
 
     Ok(address)
 }
@@ -156,45 +153,40 @@ pub fn signers(wallets: &Wallets) -> [&Keypair; 2] {
 }
 
 pub fn deposit_plan(setup: &Setup, vault: &Address, asset: &Address, amounts: Amounts) -> Result<Measured, Failure> {
-    let intent = format!(
-        r#"{{
-  "spec": "sdp-intents@1.0",
-  "kind": "intent",
-  "interface": "solana.org/vault.deposit@^1",
-  "implementation": "solana.org/jupiter-lend-deposit@^1",
-  "inputs": {{ "owner": "{}", "vault": "{vault}", "asset": "{asset}", "amount": "{}", "minShares": "{}" }},
-  "options": {{ "verifyIntent": false }}
-}}"#,
-        setup.wallets.owner.pubkey(),
-        amounts.amount,
-        amounts.floor,
+    let inputs = format!(
+        r#""vault": "{vault}", "asset": "{asset}", "amount": "{}", "minShares": "{}""#,
+        amounts.amount, amounts.floor
     );
 
-    let documents =
-        Documents::compile(&[VAULT_DEPOSIT], &[DEPOSIT_IMPLEMENTATION], &intent, &setup.wallets.fee_payer.pubkey())
-            .map_err(Failure::Compile)?;
-
-    prepare_measured(&setup.svm, &documents).map_err(Failure::Plan)
+    plan(setup, "vault.deposit", [VAULT_DEPOSIT, DEPOSIT_IMPLEMENTATION], &inputs)
 }
 
 pub fn withdraw_plan(setup: &Setup, amounts: Amounts) -> Result<Measured, Failure> {
+    let inputs = format!(
+        r#""vault": "{VAULT}", "asset": "{USDT}", "shares": "{}", "minAmount": "{}""#,
+        amounts.amount, amounts.floor
+    );
+
+    plan(setup, "vault.withdraw", [VAULT_WITHDRAW, WITHDRAW_IMPLEMENTATION], &inputs)
+}
+
+/// The plan of the `name` interface through its Jupiter Lend implementation. `inputs` follow the
+/// owner.
+fn plan(setup: &Setup, name: &str, definitions: [&str; 2], inputs: &str) -> Result<Measured, Failure> {
     let intent = format!(
         r#"{{
   "spec": "sdp-intents@1.0",
   "kind": "intent",
-  "interface": "solana.org/vault.withdraw@^1",
-  "implementation": "solana.org/jupiter-lend-withdraw@^1",
-  "inputs": {{ "owner": "{}", "vault": "{VAULT}", "asset": "{USDT}", "shares": "{}", "minAmount": "{}" }},
+  "interface": "solana.org/{name}@^1",
+  "implementation": "solana.org/jupiter.lend.{name}@^1",
+  "inputs": {{ "owner": "{}", {inputs} }},
   "options": {{ "verifyIntent": false }}
 }}"#,
         setup.wallets.owner.pubkey(),
-        amounts.amount,
-        amounts.floor,
     );
-
-    let documents =
-        Documents::compile(&[VAULT_WITHDRAW], &[WITHDRAW_IMPLEMENTATION], &intent, &setup.wallets.fee_payer.pubkey())
-            .map_err(Failure::Compile)?;
+    let [interface, implementation] = definitions;
+    let documents = Documents::compile(&[interface], &[implementation], &intent, &setup.wallets.fee_payer.pubkey())
+        .map_err(Failure::Compile)?;
 
     prepare_measured(&setup.svm, &documents).map_err(Failure::Plan)
 }
@@ -202,28 +194,11 @@ pub fn withdraw_plan(setup: &Setup, amounts: Amounts) -> Result<Measured, Failur
 /// `sdp_intents_program_testing::prepare`, which also counts the fetches and reads the builder's
 /// compute units from the logs of each builder simulation.
 fn prepare_measured(svm: &LiteSVM, documents: &Documents) -> Result<Measured, PlanError> {
-    let mut planner = Planner::new(&documents.request(), SCRATCH)?;
-    let mut accounts = AccountMap::default();
-    let mut fetches = 0usize;
-    let mut builder_units = Vec::new();
+    let prepared = prepare_recorded(svm, documents)?;
+    let builder_units =
+        prepared.simulations.iter().filter_map(|simulation| builder_units_in(&simulation.result.logs)).collect();
 
-    loop {
-        match planner.next(&accounts)? {
-            Step::Fetch(addresses) => {
-                fetches = fetches.saturating_add(1);
-                let fetched = addresses.iter().map(|address| fetch(svm, address)).collect();
-                accounts.insert_fetched(&addresses, fetched);
-            }
-            // A builder implementation makes no remote call.
-            Step::Call(_) | Step::Shield(_) => return Err(sdp_intents_planner::PlanError::OutOfOrder),
-            Step::Simulate(simulation) => {
-                let result = simulate(svm, &simulation);
-                builder_units.extend(builder_units_in(&result.logs));
-                planner.simulated(result)?;
-            }
-            Step::Done(plan) => return Ok(Measured { plan: *plan, fetches, builder_units }),
-        }
-    }
+    Ok(Measured { plan: prepared.plan, fetches: prepared.fetches, builder_units })
 }
 
 fn builder_units_in(logs: &[String]) -> Option<u64> {

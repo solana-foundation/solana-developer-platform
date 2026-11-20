@@ -21,10 +21,44 @@ use crate::state::spec_address;
 
 const TRANSACTION_LEVEL_STACK_HEIGHT: usize = 1;
 
-/// The span of the built instructions, and the whole segment around it.
-pub struct Segment {
-    pub built: Range<usize>,
-    pub whole: Range<usize>,
+/// The built instructions of a segment. [`BuiltSpan::new`] is its one constructor, and it refuses
+/// an instruction that can write the segment's Lighthouse memory: a Lighthouse instruction, or one
+/// that names the memory account and could pass it to Lighthouse by CPI. The memory holds the
+/// snapshots that the assertions compare against, so a span that rewrites them passes any bound.
+pub struct BuiltSpan(Range<usize>);
+
+impl BuiltSpan {
+    /// `memory` is the address that the segment's snapshots write, or `None` with no snapshots.
+    pub fn new(sysvar: &SysvarInstructions, first: usize, len: usize, memory: Option<&Address>) -> Result<Self> {
+        let range = span(sysvar, first, len)?;
+
+        for position in range.clone() {
+            let instruction = sysvar.load_instruction_at(position)?;
+            let lighthouse = instruction.get_program_id().as_ref() == sdp_intents_lighthouse::LIGHTHOUSE_PROGRAM.0;
+            let names_memory = match memory {
+                Some(memory) => names(&instruction, memory)?,
+                None => false,
+            };
+
+            require!(!lighthouse && !names_memory, RegistryError::GuardMemoryInSpan);
+        }
+
+        Ok(Self(range))
+    }
+
+    pub fn range(&self) -> &Range<usize> {
+        &self.0
+    }
+}
+
+fn names(instruction: &IntrospectedInstruction<'_>, address: &Address) -> Result<bool> {
+    for account in 0..instruction.num_account_metas() {
+        if instruction.get_instruction_account_at(account)?.key == *address {
+            return Ok(true);
+        }
+    }
+
+    Ok(false)
 }
 
 /// Fails unless `verify_intent` runs as a top-level instruction.
@@ -56,19 +90,6 @@ pub fn span(sysvar: &SysvarInstructions, first: usize, len: usize) -> Result<Ran
     Ok(first..end)
 }
 
-/// True when an instruction outside `segment` names `address`. A registry instruction that checks
-/// intents does not count, because it names its implementation's accounts readonly.
-pub fn named_outside(sysvar: &SysvarInstructions, segment: &Range<usize>, address: &Address) -> bool {
-    (0..sysvar.num_instructions()).filter(|position| !segment.contains(position)).any(|position| {
-        sysvar.load_instruction_at(position).is_ok_and(|instruction| {
-            !checks_intents(&instruction)
-                && (0..instruction.num_account_metas()).any(|account| {
-                    instruction.get_instruction_account_at(account).is_ok_and(|meta| meta.key == *address)
-                })
-        })
-    })
-}
-
 /// Each account of the instructions in `range` with the role that `roles` gives it, in order.
 /// `roles` holds one role for each account.
 pub fn named(
@@ -96,12 +117,14 @@ fn current(sysvar: &SysvarInstructions) -> usize {
     usize::from(sysvar.load_current_index())
 }
 
-/// A registry instruction other than an administration instruction. The registry builder builds
-/// administration instructions, such as an approval, so they can be an intent's instructions.
+/// A registry instruction other than an administration instruction or a change to a labels list.
+/// Those can be an intent's instructions, such as an approval that the registry builder builds.
 fn checks_intents(instruction: &IntrospectedInstruction<'_>) -> bool {
     use crate::instruction as registry;
 
-    const ADMINISTRATION: [&[u8]; 15] = [
+    const ADMINISTRATION: [&[u8]; 17] = [
+        registry::AddLabels::DISCRIMINATOR,
+        registry::RemoveLabels::DISCRIMINATOR,
         registry::ApproveImplementation::DISCRIMINATOR,
         registry::UnapproveImplementation::DISCRIMINATOR,
         registry::ApproveVersion::DISCRIMINATOR,

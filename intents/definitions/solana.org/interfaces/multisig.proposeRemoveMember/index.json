@@ -1,9 +1,0 @@
-{
-  "head": "1.0.0",
-  "approveNewVersions": false,
-  "approvals": {
-    "solana.org/squads-v4-propose-remove-member": [
-      "1.0.0"
-    ]
-  }
-}

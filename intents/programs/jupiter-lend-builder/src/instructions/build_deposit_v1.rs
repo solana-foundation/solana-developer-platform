@@ -39,15 +39,12 @@ pub(crate) fn handler(ctx: &mut Context<BuildDepositV1>, args: BuildDepositV1Arg
 
     let share_mint = accounts.market.share_mint.address();
 
-    if token_account_amount(&accounts.owner_share_account)?.is_none() {
-        let share_account = accounts.owner_share_account.address();
-        build.create_associated_token_account_idempotent_at(
-            share_account,
-            accounts.owner.address(),
-            share_mint,
-            &TOKEN,
-        )?;
-    }
+    build.create_associated_token_account_if_missing(
+        &accounts.owner_share_account,
+        accounts.owner.address(),
+        share_mint,
+        &TOKEN,
+    )?;
 
     build.instruction(&LENDING_PROGRAM, &metas(accounts), &data(&args))?;
     build.output(share_mint.as_ref());

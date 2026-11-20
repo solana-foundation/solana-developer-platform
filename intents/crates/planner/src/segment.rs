@@ -10,14 +10,15 @@
 
 use sha2::{Digest as _, Sha256};
 
-use sdp_intents_engine::{Chain, Payers, Recipe, Resolution};
-use sdp_intents_spec::builder::StagedResult;
+use sdp_intents_engine::{Chain, NoAccounts, Payers, Recipe, Resolution};
 use sdp_intents_spec::{Address, RecipeKind};
 
+use crate::labels::{book_names, planned_labels, PlannedLabels};
 use crate::onchain::{OnchainChecks, OnchainInputs, PLACEHOLDER_RENT_CAP};
 use crate::plan::{builder_program, message_part, signatures, Built, PlannedIntent};
-use crate::remote::{self, RemoteAnswer, RemoteCall};
+use crate::remote::{self, RemoteAnswer, RemoteBody, RemoteCall};
 use crate::shielded::{self, ShieldedCall, ShieldedSpend};
+use crate::simulation::{BuilderAnswer, BuilderResult};
 use crate::stated::{stated_message, StatedMessage};
 use crate::stated_build::{StatedBuildPlanner, StatedBuildStep};
 use crate::verify::{Snapshot, Verification};
@@ -27,12 +28,6 @@ use crate::{
     Simulation, SimulationResult, Transaction, Witness,
 };
 use sdp_intents_render::{intent_outputs, Column, MessagePart, Name, Values};
-
-/// `SysvarC1ock11111111111111111111111111111111`.
-const CLOCK_SYSVAR: Address = Address([
-    6, 167, 213, 23, 24, 199, 116, 201, 40, 86, 99, 152, 105, 29, 94, 182, 139, 94, 184, 163, 155, 75, 109, 92, 115,
-    85, 91, 33, 0, 0, 0, 0,
-]);
 
 /// A builder asks for accounts in at most 4 rounds.
 pub(crate) const MAX_BUILDER_SIMULATIONS: usize = 4;
@@ -74,6 +69,15 @@ pub(crate) struct Segment {
     pub(crate) loaded_accounts_data_size: Option<u32>,
 }
 
+/// Where a segment sits in the plan, and what it shares with the other segments.
+#[derive(Clone, Copy)]
+pub(crate) struct SegmentPlace {
+    pub(crate) memory_id: u8,
+    /// Any address that holds no account, where a builder simulation writes its result.
+    pub(crate) scratch: Address,
+    pub(crate) labels: Option<Address>,
+}
+
 pub(crate) struct SegmentPlanner<'a> {
     recipe: Recipe<'a>,
     intent: &'a [u8],
@@ -85,12 +89,16 @@ pub(crate) struct SegmentPlanner<'a> {
     memory_id: u8,
     /// The account that pays a builder simulation's fee and scratch rent.
     pub(crate) funder: Address,
+    /// The accounts that a later segment writes, which this one guards when it names them.
+    pub(crate) written_later: Vec<Address>,
     /// The Unix time after which `verify_intent` refuses to run. The planner sets it before the
     /// segment plans.
     pub(crate) expires_at: u64,
     /// The flow context that `verify_intent` carries, or nothing when the plan is no flow step.
     pub(crate) flow: Vec<u8>,
     scratch: Address,
+    /// The signer's book, whose labels the message prints.
+    labels: Option<Address>,
     extra_accounts: Vec<Address>,
     builder_simulations: usize,
     /// The stated intent's build, which the builder names as `{builder.intent}`, once planned.
@@ -135,8 +143,10 @@ struct Checking {
     before: Vec<Account>,
     guarantees: Vec<String>,
     message: MessagePart,
-    /// The mints and the organization that the message names.
+    /// The mints and the organization that the message names, and the signer's book when the
+    /// message prints one of its labels.
     message_accounts: Vec<Address>,
+    labels: Option<PlannedLabels>,
     display: String,
     signatures: Vec<RequiredSignature>,
 }
@@ -146,8 +156,7 @@ impl<'a> SegmentPlanner<'a> {
         documents: IntentDocuments<'a>,
         payers: Payers<'a>,
         priority_fee_lamports: u64,
-        memory_id: u8,
-        scratch: Address,
+        place: SegmentPlace,
     ) -> Result<Self, PlanError> {
         let recipe = Recipe::parse(documents.interface, documents.implementation, documents.intent, payers)?;
 
@@ -168,11 +177,13 @@ impl<'a> SegmentPlanner<'a> {
             stated_steps: documents.stated_steps,
             digests,
             priority_fee_lamports,
-            memory_id,
+            memory_id: place.memory_id,
             funder,
+            written_later: Vec::new(),
             expires_at: 0,
             flow: Vec::new(),
-            scratch,
+            scratch: place.scratch,
+            labels: place.labels,
             extra_accounts: Vec::new(),
             builder_simulations: 0,
             stated_build: None,
@@ -214,7 +225,13 @@ impl<'a> SegmentPlanner<'a> {
                 self.state = State::Witnessing(witnessing);
                 Ok(())
             }
-            other => {
+            other @ (State::Resolving
+            | State::Building
+            | State::AwaitingRemote
+            | State::AwaitingSpend(_)
+            | State::Built(_)
+            | State::Planned(_)
+            | State::Finished) => {
                 self.state = other;
                 Err(PlanError::OutOfOrder)
             }
@@ -224,11 +241,27 @@ impl<'a> SegmentPlanner<'a> {
     pub(crate) fn called(&mut self, answer: RemoteAnswer) -> Result<(), PlanError> {
         match core::mem::replace(&mut self.state, State::Finished) {
             State::AwaitingRemote => {
-                let built = match self.recipe.implementation().recipe()? {
-                    RecipeKind::RemoteTransaction => {
-                        Built::from_frozen(&self.recipe, answer, self.priority_fee_lamports)?
+                let RemoteAnswer { body, outputs } = answer;
+                let built = match (self.recipe.implementation().recipe()?, body) {
+                    (RecipeKind::RemoteTransaction, RemoteBody::Transaction(frozen)) => {
+                        Built::from_frozen(&self.recipe, frozen, &outputs, self.priority_fee_lamports)?
                     }
-                    _ => Built::from_remote(&self.recipe, answer)?,
+                    (RecipeKind::Remote, RemoteBody::Instructions(instructions)) => {
+                        Built::from_remote(&self.recipe, instructions, &outputs)?
+                    }
+                    (RecipeKind::Remote, RemoteBody::Transaction(_))
+                    | (RecipeKind::RemoteTransaction, RemoteBody::Instructions(_)) => {
+                        return Err(PlanError::RemoteAnswerKind)
+                    }
+                    (
+                        RecipeKind::Static
+                        | RecipeKind::Program
+                        | RecipeKind::Shielded
+                        | RecipeKind::Flow
+                        | RecipeKind::Read
+                        | RecipeKind::RemoteOutputs,
+                        _,
+                    ) => return Err(PlanError::OutOfOrder),
                 };
                 self.state = State::Built(Box::new(built));
                 Ok(())
@@ -237,7 +270,15 @@ impl<'a> SegmentPlanner<'a> {
                 self.state = State::Built(Box::new(shielded::built(&self.recipe, &spend, answer)?));
                 Ok(())
             }
-            other => {
+            other @ (State::Resolving
+            | State::Stating(_)
+            | State::Building
+            | State::AwaitingBuilder { .. }
+            | State::Built(_)
+            | State::Witnessing(_)
+            | State::AwaitingChecks(_)
+            | State::Planned(_)
+            | State::Finished) => {
                 self.state = other;
                 Err(PlanError::OutOfOrder)
             }
@@ -373,8 +414,18 @@ impl<'a> SegmentPlanner<'a> {
             return Err(PlanError::NoInstructions);
         }
 
+        // Every message of the segment, nested ones included, reads the signer's book.
+        if let Some(book) = self.labels.filter(|book| earlier.chain.account(book).is_none()) {
+            self.state = State::Built(Box::new(built));
+            return Ok(SegmentStep::Fetch(vec![book]));
+        }
+
         let expected = intent_outputs(&self.recipe, &built.outputs)?;
-        let names = self.names(earlier.chain)?;
+        let payers = self.recipe.payers();
+        let signers: Vec<Address> =
+            remote::signer_inputs(&self.recipe)?.into_iter().chain([*payers.fee, *payers.rent]).collect();
+        let book = book_names(earlier.chain, self.labels.as_ref(), &signers)?;
+        let names: Vec<Name> = book.iter().cloned().chain(self.names(earlier.chain)?).collect();
 
         if expected.len() != self.witnesses.len() {
             return Err(PlanError::WitnessCount { outputs: expected.len(), witnesses: self.witnesses.len() });
@@ -397,7 +448,7 @@ impl<'a> SegmentPlanner<'a> {
 
         let fee_payer = *self.recipe.payers().fee;
         let segment = Transaction::unbudgeted(fee_payer, built.instructions.clone());
-        let observe = segment.writable_accounts();
+        let observe = segment.changeable_after(earlier.instructions, &self.written_later);
         let intents: Vec<String> = built.witnesses.iter().map(|witness| witness.message.clone()).collect();
         let values = Values {
             recipe: &self.recipe,
@@ -406,9 +457,11 @@ impl<'a> SegmentPlanner<'a> {
             intents: &intents,
             stated_intent: stated_intent.as_deref(),
             names: &names,
+            unbound: 0,
         };
 
-        let missing = observe.iter().chain(&values.message_accounts()?).fold(Vec::new(), |mut missing, address| {
+        let message_accounts = values.message_accounts()?;
+        let missing = observe.iter().chain(&message_accounts).fold(Vec::new(), |mut missing, address| {
             if earlier.chain.account(address).is_none() && !missing.contains(address) {
                 missing.push(*address);
             }
@@ -423,7 +476,6 @@ impl<'a> SegmentPlanner<'a> {
 
         let guarantees = values.guarantees()?;
         let message = message_part(&values)?;
-        let message_accounts = values.message_accounts()?;
         let display = values.render(self.recipe.interface().display()?, Column::Display)?;
         let signatures = signatures(&values, &segment, &built)?;
         let before: Vec<Account> = observe.iter().map(|address| snapshot_of(earlier.chain, address)).collect();
@@ -446,6 +498,8 @@ impl<'a> SegmentPlanner<'a> {
             .map(|frozen| FixedMessage { bytes: frozen.message.clone(), lookup_tables: frozen.lookup_tables.clone() });
         transaction.check_fit()?;
 
+        let labels = planned_labels(self.labels.as_ref(), &book, &message.text());
+        let message_accounts = message_accounts.into_iter().chain(labels.as_ref().map(|labels| labels.book)).collect();
         let checking = Checking {
             estimated_fee: transaction.fee(),
             earlier_fee: earlier.fee,
@@ -455,6 +509,7 @@ impl<'a> SegmentPlanner<'a> {
             guarantees,
             message,
             message_accounts,
+            labels,
             display,
             signatures,
         };
@@ -493,7 +548,7 @@ impl<'a> SegmentPlanner<'a> {
             &snapshots,
             &checking.built.instructions,
             fee.saturating_sub(checking.earlier_fee),
-        );
+        )?;
 
         verification.check(&checking.guarantees)?;
         check_provider_signers(&self.recipe, &checking.built, &snapshots)?;
@@ -533,6 +588,7 @@ impl<'a> SegmentPlanner<'a> {
             memory_id: self.memory_id,
             stated_build: self.stated_build.as_deref(),
             stated_steps: self.stated_steps,
+            written_later: &self.written_later,
         };
 
         inputs.checks()
@@ -558,6 +614,7 @@ impl<'a> SegmentPlanner<'a> {
                 builder_simulations: self.builder_simulations,
                 verify: None,
                 span: 0..0,
+                labels: checking.labels,
             },
             onchain,
             frozen: checking.built.frozen,
@@ -583,16 +640,8 @@ impl<'a> SegmentPlanner<'a> {
     /// message reads, the segment's Lighthouse memory, and the clock, which every simulation reads.
     fn known_accounts(&self) -> Result<Vec<Address>, PlanError> {
         let payers = self.recipe.payers();
-        let table_len = self.recipe.implementation().accounts()?.len();
-        let resolved = (0u8..).take(table_len).filter_map(|account| self.recipe.address(account).copied());
-        let values = Values {
-            recipe: &self.recipe,
-            chain: &crate::AccountMap::default(),
-            outputs: &[],
-            intents: &[],
-            stated_intent: None,
-            names: &[],
-        };
+        let resolved = self.recipe.resolved_addresses().copied();
+        let values = Values::new(&self.recipe, &NoAccounts);
         let memory = sdp_intents_lighthouse::Memory::find(payers.fee, self.memory_id).map(|memory| memory.address);
 
         Ok([*payers.fee, *payers.rent]
@@ -601,7 +650,8 @@ impl<'a> SegmentPlanner<'a> {
             .chain(values.input_mints()?)
             .chain(values.publishers())
             .chain(memory)
-            .chain([CLOCK_SYSVAR])
+            .chain([crate::programs::CLOCK_SYSVAR])
+            .chain(self.labels)
             .collect())
     }
 
@@ -613,8 +663,7 @@ impl<'a> SegmentPlanner<'a> {
     /// The implementation's names (`sdp_intents_render::Name`). They apply to the segment's message
     /// and to each nested message.
     fn names<C: Chain>(&self, chain: &C) -> Result<Vec<Name>, PlanError> {
-        let values =
-            Values { recipe: &self.recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
+        let values = Values::new(&self.recipe, chain);
 
         Ok(values.own_names()?)
     }
@@ -645,30 +694,14 @@ pub(crate) enum Staged {
 
 /// Reads the result that `builder` wrote to scratch in a staged simulation. A refusal is an error.
 pub(crate) fn staged(recipe: &Recipe<'_>, builder: Address, result: SimulationResult) -> Result<Staged, PlanError> {
-    if let Some(error) = result.error {
-        return Err(PlanError::Simulation { error, logs: result.logs });
-    }
-
-    let return_data = result.return_data.filter(|data| data.program == builder).ok_or(PlanError::NoBuilderResult)?;
-    let scratch = result.accounts.into_iter().next().flatten().ok_or(PlanError::NoScratch)?;
-
-    match StagedResult::parse(&return_data.data, &scratch.data)? {
-        StagedResult::Ready(ready) => Ok(Staged::Ready(Box::new(Built::from_ready(recipe, &ready)?))),
-        StagedResult::MoreAccounts(addresses) => Ok(Staged::MoreAccounts(addresses.to_vec())),
-        StagedResult::Refused(refused) => {
-            let text = |bytes: &[u8]| String::from_utf8_lossy(bytes).into_owned();
-
-            Err(PlanError::Refused { code: text(refused.code), message: text(refused.message) })
-        }
+    match BuilderAnswer::read(builder, result)?.result()? {
+        BuilderResult::Ready(ready) => Ok(Staged::Ready(Box::new(Built::from_ready(recipe, &ready)?))),
+        BuilderResult::MoreAccounts(addresses) => Ok(Staged::MoreAccounts(addresses.to_vec())),
     }
 }
 
 fn snapshot_of<C: Chain>(chain: &C, address: &Address) -> Account {
-    chain.account(address).map_or_else(empty, |account| Account {
-        owner: *account.owner,
-        lamports: account.lamports,
-        data: account.data.to_vec(),
-    })
+    chain.account(address).map(Account::from).unwrap_or_default()
 }
 
 /// Each observed account before the simulation and after it.
@@ -709,11 +742,7 @@ fn snapshots(checking: &Checking, result: &SimulationResult) -> Result<Vec<Snaps
         .map(|((address, before), after)| Snapshot {
             address: *address,
             before: before.clone(),
-            after: after.clone().unwrap_or_else(empty),
+            after: after.clone().unwrap_or_default(),
         })
         .collect())
-}
-
-fn empty() -> Account {
-    Account { owner: Address::default(), lamports: 0, data: Vec::new() }
 }

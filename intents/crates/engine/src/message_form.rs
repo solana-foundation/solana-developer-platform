@@ -50,10 +50,8 @@ fn union_role<I: MessageInstruction>(instructions: &[I], address: &Address) -> A
         .flat_map(|instruction| (0..instruction.account_count()).filter_map(|index| instruction.account(index)))
         .filter(|(named, _)| named == address)
         .map(|(_, role)| role);
-    let (writable, signer) =
-        roles.fold((false, false), |(writable, signer), role| (writable || role.writable(), signer || role.signer()));
 
-    AccountRole::new(writable, signer)
+    roles.fold(AccountRole::Readonly, AccountRole::union)
 }
 
 #[cfg(test)]

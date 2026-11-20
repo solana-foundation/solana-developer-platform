@@ -19,7 +19,7 @@ use solana_pubkey::Pubkey;
 use crate::instructions::BuildVaultV1;
 use crate::kamino::{self, address, pubkey};
 use crate::legs::{self, Leg, Withdrawable};
-use crate::outcome::{Outcome, Refusal};
+use crate::refusal::{finish, Refusal, Stop};
 use crate::reserve;
 use crate::vault::{self, Holdings, VaultAccounts};
 
@@ -36,9 +36,8 @@ pub struct BuildWithdrawV1Args<'a> {
 pub(crate) fn handler(ctx: &mut Context<BuildVaultV1>, args: BuildWithdrawV1Args<'_>) -> Result<()> {
     let remaining = ctx.remaining_accounts();
     let mut build = Build::new(ctx.program_id, <BuildVaultV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
-    let outcome = build_withdrawal(&mut build, &ctx.accounts.views(), args.shares, args.min_amount)?;
 
-    Ok(outcome.finish(build)?)
+    finish(build_withdrawal(&mut build, &ctx.accounts.views(), args.shares, args.min_amount), build)
 }
 
 fn build_withdrawal(
@@ -46,22 +45,22 @@ fn build_withdrawal(
     accounts: &VaultAccounts<'_>,
     shares: u64,
     min_amount: u64,
-) -> Result<Outcome> {
+) -> core::result::Result<(), Stop> {
     let state = vault::state(accounts.vault)?;
 
     if let Some(refusal) = precondition(&state, accounts, shares)? {
-        return Ok(Outcome::Refused(refusal));
+        return Err(refusal.into());
     }
 
     let Some(reserves) = build.require_accounts(&vault::reserve_addresses(&state))? else {
-        return Ok(Outcome::NeedsAccounts);
+        return Ok(());
     };
 
     let holdings = Holdings::read(&state, reserves)?;
     let withdrawable = withdrawable(&state, reserves)?;
 
     if let Some(refusal) = liquidity(&holdings, &withdrawable, shares, min_amount)? {
-        return Ok(Outcome::Refused(refusal));
+        return Err(refusal.into());
     }
 
     let legs = legs::plan(&holdings, &withdrawable, shares)?;
@@ -80,7 +79,7 @@ fn build_withdrawal(
 
     build.output(state.shares_mint.as_ref());
 
-    Ok(Outcome::Built)
+    Ok(())
 }
 
 fn precondition(state: &VaultState, accounts: &VaultAccounts<'_>, shares: u64) -> Result<Option<Refusal>> {

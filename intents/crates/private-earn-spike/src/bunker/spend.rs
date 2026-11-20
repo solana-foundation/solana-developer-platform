@@ -18,7 +18,9 @@ use spr_transaction::{Mint, ShieldedKeys as _, SppProofOutputUtxo, WalletUtxo};
 use super::notes::{output, BunkerNote, Records};
 use super::owner::BunkerOwner;
 use super::program::shared_owner;
+use super::prove::PROOF_LEN;
 use crate::ring::{after_indexer, Deposit, RingDraft, RingSpend, Withdrawal};
+use crate::text;
 
 /// What a spend does with one owner's notes. `outputs` are the owner's new notes, and `payee` a
 /// transfer's note to another owner.
@@ -146,9 +148,12 @@ pub struct TransferTexts {
     pub public: String,
 }
 
+/// Where the recovery records start in a `private` argument, after the proof and the root.
+pub const RECORDS_AT: usize = PROOF_LEN + 32;
+
 /// The `private` argument of a private instruction: the spend circuit's proof, the user tree's
 /// root that it holds for, and the recovery records.
-pub fn private_arg(proof: &[u8; 256], users_root: &[u8; 32], records: &Records) -> Vec<u8> {
+pub fn private_arg(proof: &[u8; PROOF_LEN], users_root: &[u8; 32], records: &Records) -> Vec<u8> {
     [&proof[..], users_root, &records.concat()].concat()
 }
 
@@ -165,24 +170,21 @@ pub struct ShieldText<'a> {
 
 impl ShieldText<'_> {
     pub fn render(&self) -> String {
-        let address = |address: &Address| sdp_intents_render::base58(&sdp_intents_spec::Address(address.to_bytes()));
+        let shield = sdp_intents_bunker_text::ShieldValues {
+            amount: self.amount,
+            decimals: self.decimals,
+            mint: &sdp_intents_spec::Address(self.mint.to_bytes()),
+            depositor: &sdp_intents_spec::Address(self.depositor.to_bytes()),
+        };
 
-        format!(
-            "shield {} of {} from {}{}",
-            sdp_intents_render::with_decimals(self.amount.to_string(), Some(self.decimals)),
-            address(self.mint),
-            address(self.depositor),
-            sdp_intents_bunker_text::bunker_private_suffix(self.cluster, self.expiry, &self.recent)
-        )
+        sdp_intents_bunker_text::bunker_shield_text(&shield, self.cluster, self.expiry, &self.recent)
     }
 }
 
 /// The text of an `execute_private`: the inner intent's text, as the registry renders it, the
 /// float's rounding, then the private suffix with the check's expiry.
 pub fn execute_text(intent_text: &str, cluster: &str, expires_at: u64, recent: &RecentSlot) -> String {
-    let suffix = sdp_intents_bunker_text::bunker_private_suffix(cluster, expires_at, recent);
-
-    format!("{intent_text}{}{suffix}", sdp_intents_bunker_text::BUNKER_FLOAT_NOTE)
+    format!("{intent_text}{}", sdp_intents_bunker_text::bunker_execute_suffix(cluster, expires_at, recent))
 }
 
 /// A fresh seed of an address slot, below the field's modulus.
@@ -193,8 +195,4 @@ fn random_seed() -> [u8; 32] {
     }
 
     seed
-}
-
-fn text(cause: impl core::fmt::Display) -> String {
-    cause.to_string()
 }

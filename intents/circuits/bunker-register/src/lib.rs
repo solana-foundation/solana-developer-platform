@@ -31,7 +31,7 @@ const KEY_AT: usize = 51;
 const SUFFIX: [u8; 16] = [14, 0, b'T', b'S', b'P', b'P', b'/', b'd', b'e', b'r', b'i', b'v', b'e', b'/', b'v', b'1'];
 const MESSAGE_LEN: usize = 99;
 /// "BNKS": the nullifier secret of a derivation signature.
-const SECRET_TAG: u64 = 0x424e_4b53;
+pub const SECRET_TAG: u64 = 0x424e_4b53;
 /// A nullifier secret is 31 bytes, as the pool's SDK holds one.
 const SECRET_BITS: usize = 248;
 

@@ -29,10 +29,10 @@ pub(crate) struct Derived {
 }
 
 /// `None` when the seeds break a runtime limit or no bump gives an address off the curve.
-pub(crate) fn find(seeds: &[Bytes<'_>], program: &Address) -> Option<Derived> {
+pub(crate) fn find<S: AsRef<[u8]>>(seeds: &[S], program: &Address) -> Option<Derived> {
     let mut storage: [&[u8]; MAX_SEEDS] = [&[]; MAX_SEEDS];
     let parts = storage.get_mut(..seeds.len())?;
-    parts.iter_mut().zip(seeds).for_each(|(part, seed)| *part = seed.as_slice());
+    parts.iter_mut().zip(seeds).for_each(|(part, seed)| *part = seed.as_ref());
 
     let program = solana_address::Address::new_from_array(program.0);
     let (address, bump) = solana_address::Address::try_find_program_address(parts, &program)?;
@@ -42,27 +42,19 @@ pub(crate) fn find(seeds: &[Bytes<'_>], program: &Address) -> Option<Derived> {
 
 /// `with_bump` for seeds as byte slices, as a builder holds them.
 pub fn program_address(seeds: &[&[u8]], bump: u8, program: &Address) -> Option<Address> {
-    let mut storage = [Bytes::EMPTY; MAX_SEEDS];
-    let parts = storage.get_mut(..seeds.len())?;
-    parts.iter_mut().zip(seeds).for_each(|(part, seed)| *part = Bytes::borrowed(seed));
-
-    with_bump(parts, bump, program)
+    with_bump(seeds, bump, program)
 }
 
 /// The address of `seeds` under `program` with the canonical bump, which a search finds.
 pub fn find_program_address(seeds: &[&[u8]], program: &Address) -> Option<Address> {
-    let mut storage = [Bytes::EMPTY; MAX_SEEDS];
-    let parts = storage.get_mut(..seeds.len())?;
-    parts.iter_mut().zip(seeds).for_each(|(part, seed)| *part = Bytes::borrowed(seed));
-
-    find(parts, program).map(|derived| derived.address)
+    find(seeds, program).map(|derived| derived.address)
 }
 
 /// The address of `seeds` with `bump` under `program`, when `bump` is the canonical bump. Each
 /// candidate is one SHA-256 and one curve check, which cost far less than the search's 1,500
 /// compute units for each bump.
-pub(crate) fn with_bump(seeds: &[Bytes<'_>], bump: u8, program: &Address) -> Option<Address> {
-    if seeds.len() >= MAX_SEEDS || seeds.iter().any(|seed| seed.as_slice().len() > MAX_SEED_LEN) {
+pub(crate) fn with_bump<S: AsRef<[u8]>>(seeds: &[S], bump: u8, program: &Address) -> Option<Address> {
+    if seeds.len() >= MAX_SEEDS || seeds.iter().any(|seed| seed.as_ref().len() > MAX_SEED_LEN) {
         return None;
     }
 
@@ -76,11 +68,11 @@ pub(crate) fn with_bump(seeds: &[Bytes<'_>], bump: u8, program: &Address) -> Opt
 
 /// The SHA-256 of the seeds, the bump, the program, and the marker, as the runtime derives an
 /// address.
-fn candidate(seeds: &[Bytes<'_>], bump: u8, program: &Address) -> Address {
+fn candidate<S: AsRef<[u8]>>(seeds: &[S], bump: u8, program: &Address) -> Address {
     let mut storage: [&[u8]; MAX_SEEDS + 3] = [&[]; MAX_SEEDS + 3];
     let bump = [bump];
     let tail: [&[u8]; 3] = [&bump, &program.0, PDA_MARKER];
-    let parts = seeds.iter().map(Bytes::as_slice).chain(tail);
+    let parts = seeds.iter().map(AsRef::as_ref).chain(tail);
     let used = storage.iter_mut().zip(parts).map(|(part, seed)| *part = seed).count();
 
     Address(solana_sha256_hasher::hashv(storage.get(..used).unwrap_or_default()).to_bytes())
@@ -91,7 +83,8 @@ pub(crate) fn ata_seeds<'s>(owner: &'s Address, mint: &'s Address, token_program
     [Bytes::from_address(owner), Bytes::from_address(token_program), Bytes::from_address(mint)]
 }
 
-pub(crate) fn associated_token_account(owner: &Address, mint: &Address, token_program: &Address) -> Option<Address> {
+/// The associated token account of `owner` for `mint`, under `token_program`.
+pub fn associated_token_account(owner: &Address, mint: &Address, token_program: &Address) -> Option<Address> {
     find(&ata_seeds(owner, mint, token_program), &ASSOCIATED_TOKEN_PROGRAM).map(|derived| derived.address)
 }
 

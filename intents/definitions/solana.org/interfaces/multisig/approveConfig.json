@@ -1,0 +1,42 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/multisig.approveConfig",
+  "version": "1.0.0",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": {
+      "solana.org/squads.v4.approveConfig": ["1.0.0"]
+    }
+  },
+  "inputs": [
+    {
+      "name": "member",
+      "type": "address",
+      "signer": true
+    },
+    {
+      "name": "multisig",
+      "type": "address"
+    },
+    {
+      "name": "transactionIndex",
+      "type": "u64"
+    }
+  ],
+  "outputs": [
+    {
+      "name": "change",
+      "type": "string"
+    }
+  ],
+  "display": "Approve change {inputs.transactionIndex} of {inputs.multisig}: {outputs.change}",
+  "postConditions": [
+    {
+      "noOtherOutflows": {
+        "from": "{inputs.member}"
+      },
+      "message": "nothing leaves {inputs.member}"
+    }
+  ]
+}

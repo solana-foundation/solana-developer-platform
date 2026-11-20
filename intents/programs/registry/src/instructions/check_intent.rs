@@ -34,6 +34,10 @@ pub struct CheckArgs<'a> {
     pub instructions: &'a [u8],
     /// The witness of each intent output (`verify::nested`), whose accounts end the accounts.
     pub nested: &'a [u8],
+    /// The signer's book, then the index of each entry that the message prints as a `u16`. Only
+    /// `check_intent_message` and `check_intent_digest` read it. An option costs one byte when a
+    /// message prints no label, and a bunker's proposal has few bytes to spare.
+    pub labels: Option<&'a [u8]>,
 }
 
 pub fn check_intent(ctx: &mut Context<CheckIntent>, args: CheckArgs<'_>) -> Result<()> {

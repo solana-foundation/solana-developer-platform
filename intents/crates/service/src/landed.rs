@@ -77,7 +77,7 @@ pub async fn landed(service: &Service, plan: &Value, signature: &str) -> Result<
         .zip(&mints)
         .map(|(intent, mints)| {
             let outputs = landed_outputs(intent, &transaction)?;
-            let interface = Interface::parse(intent.interface).map_err(spec_error)?;
+            let interface = Interface::parse(intent.interface).map_err(ServiceError::bad_document)?;
             let amounts: Vec<_> = mints
                 .iter()
                 .filter_map(|mint| Some((*mint, *decimals.iter().find(|(known, _)| *known == mint.mint)?.1.as_ref()?)))
@@ -143,7 +143,7 @@ async fn documents(chain: &CachedRpc, planned: &[PlannedIntent]) -> Result<Vec<[
     let choices = planned
         .iter()
         .map(|planned| {
-            let intent = Intent::parse(&planned.intent).map_err(spec_error)?;
+            let intent = Intent::parse(&planned.intent).map_err(ServiceError::bad_document)?;
             let choice = |kind, id: &sdp_intents_spec::wire::DocumentIdV1| VersionChoice {
                 kind,
                 organization: id.publisher,
@@ -180,8 +180,4 @@ async fn decimals(chain: &CachedRpc, mints: &[Address]) -> Result<Vec<(Address, 
             (*mint, mint_decimals(mint, account))
         })
         .collect())
-}
-
-fn spec_error(error: sdp_intents_spec::SpecError) -> ServiceError {
-    ServiceError::refused("badDocument", error.to_string())
 }

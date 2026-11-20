@@ -77,13 +77,12 @@ mod tests {
     use crate::test_support::{TOKEN_TRANSFER, USDC};
 
     const PRIVATE_TRANSFER: &str =
-        include_str!("../../../definitions/solana.org/implementations/privacy-rings-transfer/1.0.0.json");
-    const CIRCUIT: &str =
-        include_str!("../../../definitions/solana.org/circuits/privacy-rings-confidential/1.0.0.json");
+        include_str!("../../../definitions/solana.org/implementations/privacyRings/token/transfer.json");
+    const CIRCUIT: &str = include_str!("../../../definitions/solana.org/circuits/privacyRings/confidential.json");
 
     fn intent() -> String {
         format!(
-            r#"{{"spec":"sdp-intents@1.1","kind":"intent","interface":"solana.org/token.transfer@^1","implementation":"solana.org/privacy-rings-transfer@^1","inputs":{{"from":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","to":"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM","mint":"{USDC}","amount":"123456789","memo":null}}}}"#
+            r#"{{"spec":"sdp-intents@1.1","kind":"intent","interface":"solana.org/token.transfer@^1","implementation":"solana.org/privacyRings.token.transfer@^1","inputs":{{"from":"7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU","to":"9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM","mint":"{USDC}","amount":"123456789","memo":null}}}}"#
         )
     }
 

@@ -14,6 +14,8 @@ use support::{
 };
 
 const READONLY: u8 = 0;
+/// The rent-exempt minimum of an account with no data.
+const PREFUNDED_LAMPORTS: u64 = 890_880;
 const WRITABLE: u8 = 1;
 const WRITABLE_SIGNER: u8 = 3;
 
@@ -79,6 +81,23 @@ fn deposits_usdt_into_a_new_share_account() {
     let shares = balance(&setup.svm, &ata(&owner, &JLUSDT).unwrap()).unwrap();
     assert_eq!(balance(&setup.svm, &asset_account), Some(150 * UNIT));
     assert!((94 * UNIT..100 * UNIT).contains(&shares), "{shares} shares");
+}
+
+/// Anyone can send lamports to the owner's share account before it exists. The account is still
+/// not created, so the build creates it, and the ATA program creates it over the lamports.
+#[test]
+fn deposits_into_a_share_account_that_holds_only_lamports() {
+    let mut setup = setup().unwrap();
+    let owner = setup.wallets.owner.pubkey();
+    fund(&mut setup.svm, &owner, &USDT, 250 * UNIT).unwrap();
+    let share_account = ata(&owner, &JLUSDT).unwrap();
+    setup.svm.airdrop(&share_account, PREFUNDED_LAMPORTS).unwrap();
+
+    let measured = deposit_plan(&setup, &VAULT, &USDT, Amounts { amount: 100 * UNIT, floor: 94 * UNIT }).unwrap();
+    assert_eq!(built(&measured.plan).len(), 2);
+
+    send(&mut setup.svm, &measured.plan, &signers(&setup.wallets)).unwrap();
+    assert!(balance(&setup.svm, &share_account).is_some_and(|shares| shares >= 94 * UNIT));
 }
 
 #[test]

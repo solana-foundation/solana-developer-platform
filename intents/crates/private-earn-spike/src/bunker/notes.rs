@@ -5,6 +5,9 @@
 //! padded with a Poseidon of the nullifier secret. So the owner rebuilds every note from the wallet
 //! and the chain alone, whatever ciphertext the spend wrote.
 
+use bunker_gadgets::notes::RECOVERY_TAG;
+pub use bunker_gadgets::notes::SLOTS;
+pub use sdp_intents_bunker_proof::RECOVERY_FIELDS;
 use solana_address::Address;
 use spr_hasher::primitives::hash_bytes;
 use spr_keypair::PublicKey;
@@ -14,13 +17,7 @@ use spr_transaction::{Data, Mint, ShieldedKeys as _, SppProofOutputUtxo, WalletU
 use super::field::{add, poseidon, sub};
 use super::owner::{number, BunkerOwner};
 use super::program::shared_owner;
-
-/// The input and output slots that a spend circuit checks.
-pub const SLOTS: usize = 4;
-/// Three records for each output slot: the asset, the amount, and the blinding.
-pub const RECOVERY_FIELDS: usize = 12;
-/// "BNKV": a pad of a recovery record.
-const RECOVERY_TAG: u64 = 0x424e_4b56;
+use crate::text;
 
 pub type Records = [[u8; 32]; RECOVERY_FIELDS];
 
@@ -97,8 +94,9 @@ pub fn recovery_records(owner: &BunkerOwner, outputs: &[BunkerNote]) -> Result<R
     Ok(records)
 }
 
+/// The hash of the records, as the program checks it.
 pub fn recovery_hash(records: &Records) -> Result<[u8; 32], String> {
-    poseidon(records)
+    sdp_intents_bunker_proof::recovery_hash(records).map_err(|cause| format!("{cause:?}"))
 }
 
 /// The notes of `owner` among a spend's outputs, from its recovery records. `mints` are the mints
@@ -153,8 +151,4 @@ fn utxo(mint: Mint, amount: u64, blinding: [u8; 32]) -> Utxo {
         ring_program_id: None::<Address>,
         data: Data::default(),
     }
-}
-
-fn text(cause: impl core::fmt::Display) -> String {
-    cause.to_string()
 }

@@ -3,7 +3,8 @@
 
 use sdp_intents_spec::{BaseType, ValueType};
 
-const LENGTH_PREFIX: usize = 4;
+/// The `u32` length before a borsh string, byte vector, or vector.
+pub(crate) const LENGTH_PREFIX: usize = 4;
 
 /// Whether `bytes` are exactly one value of `value_type`. An optional value starts with its tag.
 pub(crate) fn is_value(value_type: ValueType, optional: bool, bytes: &[u8]) -> bool {
@@ -17,20 +18,19 @@ pub(crate) fn is_value(value_type: ValueType, optional: bool, bytes: &[u8]) -> b
     value_len(value_type, value) == Some(value.len())
 }
 
-/// The width of an integer type, or `None` for another type.
-pub(crate) fn integer_width(base: BaseType) -> Option<usize> {
-    match base {
-        BaseType::U8 | BaseType::I8 => Some(1),
-        BaseType::U16 | BaseType::I16 => Some(2),
-        BaseType::U32 | BaseType::I32 => Some(4),
-        BaseType::U64 | BaseType::I64 => Some(8),
-        BaseType::U128 | BaseType::I128 => Some(16),
-        _ => None,
-    }
-}
+/// The value of an unsigned integer of type `base` in little endian, or `None` when `base` is not
+/// an unsigned integer type or `bytes` are not its width.
+pub(crate) fn unsigned(base: BaseType, bytes: &[u8]) -> Option<u128> {
+    let width = base.integer_len()?;
 
-pub(crate) fn is_signed(base: BaseType) -> bool {
-    matches!(base, BaseType::I8 | BaseType::I16 | BaseType::I32 | BaseType::I64 | BaseType::I128)
+    if base.is_signed() || bytes.len() != width {
+        return None;
+    }
+
+    let mut wide = [0u8; 16];
+    wide.get_mut(..width)?.copy_from_slice(bytes);
+
+    Some(u128::from_le_bytes(wide))
 }
 
 /// The length of the one value of `value_type` at the front of `bytes`, or `None` when they do not
@@ -65,7 +65,16 @@ fn base_len(base: BaseType, bytes: &[u8]) -> Option<usize> {
             return LENGTH_PREFIX.checked_add(text.len());
         }
         BaseType::Bytes | BaseType::StatedIntent => return LENGTH_PREFIX.checked_add(length(bytes)?),
-        integer => integer_width(integer)?,
+        integer @ (BaseType::U8
+        | BaseType::U16
+        | BaseType::U32
+        | BaseType::U64
+        | BaseType::U128
+        | BaseType::I8
+        | BaseType::I16
+        | BaseType::I32
+        | BaseType::I64
+        | BaseType::I128) => integer.integer_len()?,
     };
 
     (bytes.len() >= fixed).then_some(fixed)

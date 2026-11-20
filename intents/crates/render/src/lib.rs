@@ -22,4 +22,4 @@ pub use names::Name;
 pub use stated::{stated_flow_message, stated_intent_message, stated_step_intent, StatedIntent};
 pub use template::{base58, with_decimals, Column};
 pub use time::utc_time;
-pub use values::{intent_outputs, Reader, Table, Typed, Value, Values};
+pub use values::{intent_outputs, Reader, Table, Typed, Value, Values, UNBOUND};

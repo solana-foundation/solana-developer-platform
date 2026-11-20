@@ -1,0 +1,39 @@
+{
+  "spec": "sdp-intents@1.4",
+  "kind": "interface",
+  "id": "solana.org/vault.deposit",
+  "version": "1.0.0",
+  "suggestions": "solana.org/assets",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": {
+      "solana.org/jupiter.lend.vault.deposit": ["1.0.0"],
+      "solana.org/kamino.vault.deposit": ["1.0.0"],
+      "solana.org/ondo.usdy.vault.deposit": ["1.0.0"],
+      "solana.org/hastra.prime.vault.deposit": ["1.0.0"]
+    }
+  },
+  "inputs": [
+    { "name": "owner", "type": "address", "signer": true },
+    { "name": "vault", "type": "address", "labelKind": "vault" },
+    { "name": "asset", "type": "mint", "labelKind": "mint" },
+    { "name": "amount", "type": "u64", "display": { "amount": { "mint": "{inputs.asset}" } } },
+    { "name": "minShares", "type": "u64", "display": { "amount": { "mint": "{outputs.shareMint}" } } }
+  ],
+  "outputs": [
+    { "name": "shareMint", "type": "mint" }
+  ],
+  "landedOutputs": [
+    { "name": "sharesMinted", "type": "u64", "display": { "amount": { "mint": "{outputs.shareMint}" } } },
+    { "name": "assetsDeposited", "type": "u64", "display": { "amount": { "mint": "{inputs.asset}" } } }
+  ],
+  "display": "Deposit {inputs.amount} {inputs.asset} into vault {inputs.vault}",
+  "postConditions": [
+    { "outflow": { "from": "{inputs.owner}", "mint": "{inputs.asset}", "max": "{inputs.amount}" },
+      "message": "{inputs.owner} sends at most {inputs.amount} of {inputs.asset}" },
+    { "inflow": { "to": "{inputs.owner}", "mint": "{outputs.shareMint}", "min": "{inputs.minShares}" },
+      "message": "{inputs.owner} receives at least {inputs.minShares} of {outputs.shareMint}" },
+    { "noOtherOutflows": { "from": "{inputs.owner}" },
+      "message": "nothing else leaves {inputs.owner}" }
+  ]
+}

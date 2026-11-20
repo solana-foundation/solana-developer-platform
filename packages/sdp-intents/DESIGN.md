@@ -73,15 +73,15 @@ The examples are one chain for a PYUSD transfer. "…" shortens addresses and by
   "spec": "sdp-intents@1.0",
   "kind": "intent",
   "interface": "solana.org/token.transfer@^1",
-  "implementation": "solana.org/token-2022-transfer@^1",
+  "implementation": "solana.org/token2022.transfer@^1",
   "inputs": { "from": "7xKX…", "to": "9aBc…", "mint": "2b1kV6…", "amount": "100000000", "memo": null }
 }
 ```
 
 An intent states the operation only. It always pins its implementation, because a public transfer
 can promise the recipient's balance and a private one cannot. `options` can turn off either onchain
-check, `assertions` or `verifyIntent`, which are on by default, and can set `allowUnapproved`
-(4.10).
+check, `assertions` or `verifyIntent`, which are on by default. No option waives approval (4.10):
+the service writes the intent, so a waiver in it would let the service choose to skip the check.
 
 **Plan request.**
 
@@ -139,7 +139,7 @@ postcondition on an output, such as a vault's share mint, trusts the recipe (4.3
 {
   "spec": "sdp-intents@1.0",
   "kind": "implementation",
-  "id": "solana.org/token-2022-transfer",
+  "id": "solana.org/token2022.transfer",
   "version": "1.0.0",
   "cluster": "mainnet",
   "implements": "solana.org/token.transfer@^1",
@@ -172,6 +172,8 @@ postcondition on an output, such as a vault's share mint, trusts the recipe (4.3
 2. The implementation derives the ATAs, so the builder gets every account in its first round.
 3. An implementation adds postconditions to the interface's, and cannot remove one.
 4. An implementation id names the operation, not the recipe. One builder program can serve several.
+5. `"outputs": { "shareMint": "shareMint" }` binds an output that the builder returns to an account,
+   as a static or remote recipe does. The service then knows the output before the build.
 
 **Landed outputs.** An interface can declare `landedOutputs`: values that an intent reports after
 its transaction lands, such as the shares that a deposit minted. Spec 1.3 adds them. The
@@ -213,7 +215,8 @@ implementation states each event's borsh layout in `events`, and binds each land
 4. A landed output is an accounting value that nothing onchain checks. Lint refuses it in a
    postcondition, an `applies` hint, or a plan's message. A missing event leaves it absent with a
    reason (`unbound`, `noEvent`, `several`, `truncated`, `noBalance`, `opposite`, `shared`), never
-   zero.
+   zero. Under truncated logs, a log-line event, or no event, leaves every event binding
+   `truncated`, because a second event can be missing. Two events that match are `several`.
 
 `POST /v1/landed` takes `{ signature, plan }` and returns each intent's outputs and absences, or
 `notFoundYet` while the RPC does not hold the transaction. `continue` reads each step's transaction
@@ -317,7 +320,7 @@ content a plan.
   "land": "inOrder",
   "steps": [{
     "signs": "transaction",
-    "message": "transfer 100 of 2b1kV6… from 7xKX… to 9aBc… || intents on mainnet | expires 2026-11-15T11:42:10Z | paid by KoRa… | priority fee 0.000005 SOL || solana.org/token-2022-transfer@1.0.0 | checked onchain: instructions and guarantees | rent up to 0.00203928 SOL",
+    "message": "transfer 100 of 2b1kV6… from 7xKX… to 9aBc… || intents on mainnet | expires 2026-11-15T11:42:10Z | paid by KoRa… | priority fee 0.000005 SOL || solana.org/token2022.transfer@1.0.0 | checked onchain: instructions and guarantees | rent up to 0.00203928 SOL",
     "intents": [{ "display": "Send 100 PYUSD to 9aBc…", "digests": { "…": "…" }, "builder": { "program": "2gMF…" }, "verify": 0, "span": { "start": 2, "end": 4 } }],
     "signers": [{ "address": "KoRa…", "role": "payer:fee" }, { "address": "7xKX…", "role": "input:from" }],
     "priorityFeeLamports": "5000",
@@ -421,8 +424,9 @@ over pinocchio, writes the results. SDP builders use Anchor v2, which reads argu
 1. Accounts: the implementation's accounts, then those of earlier `MoreAccounts` rounds.
    `MoreAccounts` is only for data that the static language cannot read, such as a TLV extension.
 2. Every account is readonly, and none is a payer. A built instruction names the rent payer with
-   `PAYER_RENT_PLACEHOLDER`. No instruction names the fee payer. In hashed mode the rent payer
-   follows as the last account, and the library writes its address in place of the placeholder.
+   `PAYER_RENT_PLACEHOLDER`, only in a funder slot. No instruction names the fee payer. In hashed
+   mode the rent payer follows as the last account, and the library writes its address in place of
+   the placeholder.
 3. Data: the implementation's segments. `{builder.bumps}` passes the builder's bumps as a borsh `Vec<u8>`.
 
 | Mode | When | Result |
@@ -455,6 +459,17 @@ pub fn build_transfer_v1(ctx: &mut Context<BuildTransferV1>, amount: u64, memo: 
    and `Ready` returns the bumps in order. In hashed mode each takes the next stated bump, with the
    canonical check of 4.6. A missing, non-canonical, or left-over bump fails the builder. The search
    is in the `offchain` module, which does not compile for Solana.
+4. A funder slot is the payer of a library create (`create_account_funded_by_payer`, its seeded
+   form, and the ATA creates), or a slot that a reviewed program states (`payer::PayerProgram`,
+   sealed: Squads v4, ORE Stake, and the registry). `payer_for::<P>()` names the rent payer for
+   `P`. `Build::instruction` fails with `PayerOutsideFunderSlot` for the placeholder in any other
+   slot, or in a role other than a writable signer. A System create funds the rent-exempt minimum
+   of its space, from the rent sysvar.
+5. `account::slot` and `token::token_slot` read an account as `Uninitialized`, `Initialized`, or
+   `Foreign`. An account that the System program owns with no data is `Uninitialized`, whatever its
+   lamports: anyone can send lamports to an address, and an ATA, Anchor, or steel create allocates
+   and assigns over them. A builder never asks an account's lamports whether it exists. A System
+   create still refuses an address that holds lamports.
 
 **Result layout.** Every type is alignment-1 pod, read in place.
 
@@ -493,8 +508,9 @@ call is a new instruction, such as `build_deposit_v2`.
 | Read | As its kind (4.20) |
 
 The postconditions and the payer rules (4.5) bound the instructions of every recipe. Outputs and
-refusals trust the recipe. The message comes from the implementation, and the display from the
-interface.
+refusals trust the recipe, except an output that the implementation binds to an account. The
+planner and `verify_intent` refuse a build that returns another address for it. The message comes
+from the implementation, and the display from the interface.
 
 **No pins.** Trust in an implementation includes its builder's upgrade authority, and a pin would
 stop `prepare` at each upgrade. A customer that requires fixed code accepts only builders with no
@@ -519,12 +535,15 @@ leg account's token account or lamports, and each deposit subtracts it. The plan
 from the intents that follow. Only the service's simulator can set that state. `check_intent`
 rebuilds each intent against the real state, so a wrong projection fails the transaction.
 
-**RPC.** Every read goes through the cache. Concurrent reads of one account share one fetch, and
-the cache never stores a failure.
+**RPC.** Every read goes through the cache. Concurrent reads of one account share one fetch, which
+a task of the cache runs, so a request that goes away never leaves it half done. The cache never
+stores a failure, and it dates each account from when its read was sent.
 
-1. At start, the service follows the registry's organizations and indexes, and the programs and
-   fixed accounts that the implementations name, with their program data. It pins each version
-   account, which never changes while it exists.
+1. At start, and then every 30 seconds, the service lists the registry. It follows the
+   organizations and indexes, and the programs and fixed accounts that the approved
+   implementations name, with their program data. It pins each version account, which never
+   changes while it exists. The list routes read that listing through the cache, so no request
+   calls `getProgramAccounts`. `/health` answers `ok` once the first listing is read.
 2. The planner's first fetch asks for what the recipe needs, every account that it resolved, and
    the clock, which the service does not follow.
 3. Each further `hasOne` level, and each builder round, adds one call.
@@ -537,6 +556,21 @@ the cache never stores a failure.
 
 `simulation.unitsByInstruction` gives each instruction's compute units from the final simulation's
 logs, or `null` for a builtin program.
+
+**Bounds.** A request cannot add to the state that outlives it, and cannot spend more than its route
+allows. Only the start-up read holds the cache's `Follower`, so a request handler cannot follow,
+pin, or list an account.
+
+| What | Bound |
+| :-- | :-- |
+| RPC calls | Each route has a budget: 200 for a plan, a step, a verify, or `matches`, 60 for a read, and 20 for a lookup. A call past it fails before it reaches the RPC, with `422 rpcBudget`. |
+| Requests at once | 64. Past it the router answers `503 busy` at once, and after 90 seconds `504 timeout`. |
+| Cached accounts | 256 MiB, least recently read first. The followed and pinned accounts stay. |
+| Followed accounts | One websocket for all. 4,096 accounts from the start-up read, which refuses more, and the 64 programs that simulations ran most recently. |
+| LiteSVM | A new one after 512 MiB of written accounts. |
+| History | An event search reads 2 pages and 20 transactions. A witness search reads 2 pages. |
+| Remote answers | 2 MiB (4.16). |
+| Private bunker (4.17) | 2 chain reads at once, each at most 10 pages and 200 new transactions of a history that the service keeps, and 4 circuit files streamed at once. |
 
 ### 4.5 Signers, payers, and verification
 
@@ -565,12 +599,19 @@ An implementation's cluster replaces `assertPlanTargetsCluster`.
 postconditions onchain. The planner and `verify_intent` build its instructions with
 `sdp-intents-lighthouse`.
 
-1. The guarded accounts are those that a built instruction names writable, and the fee payer.
+1. The guarded accounts are those that a built instruction names writable, the fee payer, and
+   those that the span names readonly and another instruction makes writable. A transaction makes
+   an account writable in every instruction, so the span can write those too.
 2. Before the built instructions, `MemoryWrite` copies each bounded value: lamports, a token
-   amount, or bytes 32 to 165 of a token account (owner, delegate, and close authority).
+   amount, bytes 32 to 165 of a token account (owner, delegate, and close authority), or the
+   authority fields of a mint, a stake account, a nonce account, or a program's data account whose
+   authority is a signer input (rule 3).
 3. After them, `AssertAccountDelta` fails unless each value moved within its bound. A new ATA gets
-   `AssertTokenAccount` on its amount. `MemoryClose` returns memory's rent.
-4. The rent cap is the rent-exempt minimum of each account that the simulation shows as new, and
+   `AssertTokenAccount` on its amount. A System account that exists and signs in the span gets
+   `AssertAccountInfoMulti` on its owner and its data length, so the span cannot assign it to
+   another program or allocate it with the key's signature. `MemoryClose` returns memory's rent.
+4. No built instruction calls Lighthouse or names the memory account, which holds the snapshots.
+5. The rent cap is the rent-exempt minimum of each account that the simulation shows as new, and
    no more than the rent payer loses in the simulation, less its fee. Another signer, such as an
    owner that a program charges, can fund a new account. The cap is in `verify_intent`'s data and
    in the message.
@@ -578,8 +619,8 @@ postconditions onchain. The planner and `verify_intent` build its instructions w
 Lighthouse cannot sum several accounts, so a token flow is bounded on one account of its owner.
 
 **Rendering.** The message is restricted ASCII on one line (4.1, note 4). It names a token by mint
-address, because anyone can name a token "USDC", and renders an amount in decimal units. The display
-can use token symbols.
+address, because anyone can name a token "USDC", unless the signer's own book labels it. It renders
+an amount in decimal units. The display can use token symbols.
 
 **Names.** An implementation can name addresses that it derives, so that the message prints a label
 in place of a base58 address. Each entry of `names` is an address, a `pda` or an
@@ -592,7 +633,36 @@ in place of a base58 address. Each entry of `names` is an address, a `pda` or an
 
 Each renderer, the registry included, derives each address itself and prints the label for an
 `address` value that equals it, so a label comes from the approved document. The outer message's
-names also apply to each nested message. A bunker adds one label of its own (4.7).
+names also apply to each nested message.
+
+**Labels.** A signer's book names addresses that no recipe derives, such as `USDC` or `Treasury`. A
+label that another party can change is an attack on the signed text: a swap's publisher could
+relabel a worthless mint `USDC`. So the two uses stay apart:
+
+1. A user's book is the only source of labels in a message. Its labels apply to every message that
+   the signer reads, nested ones included, ahead of the implementation's names. So a member's vote
+   reads `transfer 1 SOL from treasury to Bob`, where `treasury` replaces "the multisig's vault 0".
+2. An organization's list only suggests values to UIs. An interface names one in `suggestions`, and
+   an input names a kind of entry in `labelKind`, such as `"labelKind": "vault"`. No message prints a
+   list's labels.
+
+A book and a list are the registry's `LabelsV1` account, at `"labels"`, the owner, and the SHA-256 of
+the name. A user's book has the empty name. A book holds each address once and each label once. A
+label is at most 30 printable ASCII characters without `|`, `{`, or `}`, so it is shorter than any
+address. A kind is lowercase letters, digits, and `.`.
+
+`solana.org/labels.add` writes a book. Its inputs are the owner and three arrays of one length: the
+addresses, the labels, and the kinds. The addresses are an array, so its message prints each one in
+full: `label [EPjF…Dt1v (in full), …] as [USDC, …]`. Copying a list into a book is a snapshot, so
+the list's later edits never reach the book.
+
+A plan request names the signer's book in `labels`. The planner and a signer's verifier render with
+every entry of the book, and an entry whose address the text never prints changes nothing. Each entry
+whose label the text holds becomes a hint, the entry's index. `check_intent_digest` takes the book and
+the hints and builds the same names, so it renders the same text. A label that appears by chance
+costs a hint and changes no text. The book costs its
+address twice, as an account and in the data, and each label 2 bytes. A label of 4 characters in
+place of an address saves about 40 bytes of the text.
 
 ### 4.6 Verification in the transaction
 
@@ -617,17 +687,20 @@ Each intent is one segment:
 expiry, and a step that is not its flow's. It checks:
 
 1. The registry owns both indexes and both version accounts, and they name the intent's documents.
-   The version is approved unless the intent allows an unapproved version. The `applies` hints hold.
+   The version is approved, and so is a flow step's flow. The `applies` hints hold.
 2. Each account of the implementation resolves to the account at its place.
 3. Static recipe: it builds the instructions once and compares each with its place in the span,
    byte for byte.
 4. Program recipe: it calls the builder in hashed mode with the rent payer, serializes the span as
-   it is, and compares the hash. Nothing maps back, so an owner can also pay the rent.
+   it is, and compares the hash. Nothing maps back, so an owner can also pay the rent. Each output
+   that the implementation binds must be the address of its account.
 5. Remote recipe: it checks the assertions and each built program against `invokesOnly` (4.16).
 6. It builds the Lighthouse instructions from the postconditions and the guarded accounts as they
    are at that point, and compares each with its place.
-7. Each account's role in the sysvar is the union of its roles in the span, or an instruction
-   outside the segment explains the role.
+7. Each account's signer flag in the sysvar is the one of the union of its roles in the span. A
+   signature that another instruction raises fails, because the span could use the key's authority
+   and no postcondition of the intent bounds it. A raised write makes the account guarded (rule 1
+   of the assertions).
 8. Each intent output's witness builds the instructions that the output hashes (4.7).
 9. A step of a flow: the intent names the flow implementation, the outer intent's SHA-256, and the
    step. `verify_intent` gets the outer intent and checks its hash. With `check_step_binding` in
@@ -693,10 +766,12 @@ place of transactions, and a wallet such as Solflare shows the text as it signs.
 with no data, holds the funds, and anyone sends and pays.
 
 ```
-[Ed25519: the owner signs the text] [bunker.execute { check_intent_digest's data }]
+[bunker.execute { check_intent_digest's data, signature, text }]
 ```
 
-1. `execute` reads the owner's key and the text from the Ed25519 instruction right before it.
+1. `execute` checks the owner's Ed25519 signature of the text in the program, with `brine-ed25519`.
+   The Ed25519 precompile charges 5,000 lamports for each signature that it checks, so the
+   transaction pays for the fee payer's signature only.
 2. The registry's `check_intent_digest` checks the instructions as `check_intent` does, and returns
    the SHA-256 of the intent's part of the message, which `sdp-intents-render` renders onchain and
    offchain alike. The part can exceed the 1,024 bytes of return data. The text names the vault by
@@ -707,23 +782,125 @@ with no data, holds the funds, and anyone sends and pays.
    of its hash. Nobody knows a slot's hash before the slot, and the sysvar keeps 512 slots. So a
    text stops being valid about 3.4 minutes after its slot, whatever its expiry. The expiry alone
    cannot do this, because the chain cannot see when the owner signed.
-5. The bunker runs the instructions as the vault, then `check_intent_after`. The vault pays no fee
-   and no rent.
+5. The bunker runs the instructions as the vault, then `check_intent_after`. The vault pays no network fee.
+   It can pay account rent within an owner-signed cap. An optional signed fee can reimburse a relay.
+6. The labels of the text must come from the vault's book (4.5) or none, because a planner that
+   names another book could print a label that its owner chose. A label that changes after the
+   owner signs renders other text, so the digest no longer matches.
 
-An SPL transfer costs about 121,500 compute units, of which rendering is about 37,000. The text's
-cluster is a build feature, as the registry's is. The Ed25519 instruction makes the text public.
+`sdp-intents-inner-intent` holds rules 5 and 6 for every program that runs an intent as its PDA.
+`InnerIntent::as_pda` takes the PDA's seeds, a `SignedTextPolicy`, and a `RentPolicy`.
+It refuses the PDA as a fee payer and any book that the policy does not allow.
+`ExternalOnly` also refuses the PDA as a rent payer. The private ring retains this policy.
+The bunker uses `SignedByOwner`. Its signed text binds ` | rent up to <amount> SOL from <vault>`.
+Vault-funded rent requires onchain guarantees. The bunker reconstructs the clause from the actual check arguments.
+`check_intent_after` enforces that cap. The request defaults the rent payer to the vault unless another payer is explicit.
+Only a registry check makes a `CheckedIntent`, and only
+a `CheckedIntent` runs. The bunker allows the vault's book (`PdaBook`). The ring program of 4.17
+allows no book (`NoLabels`), because anyone can write the buffer's book through `execute`.
 
-A bunker runs the same loop as any signer (4.1). The request adds `"signer": { "bunker": <owner> }`,
-and its signer input is the vault. Each step then signs twice:
+An SPL transfer costs about 121,500 compute units, of which rendering is about 37,000. The
+signature check adds about 33,600 for a 360-byte text, and grows with the text, because the
+program hashes SHA-512 itself: mainnet has no `sol_sha512` syscall yet. The text's cluster is a
+build feature, as the registry's is. `execute`'s data makes the text public.
 
-1. A `sign` step with `signs: "text"` holds the text. The owner's wallet signs it, and the caller
-   sends the signature in `continue`, as it sends a transaction's.
-2. The next `sign` step holds the transaction that carries that signature, which the fee payer signs
-   and sends. It has `checkedBy: "bunker"` and lists every instruction as unverified: the bunker
-   checks the signed text onchain, so no segment holds the instructions.
+A bunker request identifies the spending vault, without its owner's key:
+
+```json
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "plan",
+  "wallet": { "address": "<vault address>", "type": "bunker" },
+  "execution": { "type": "relay", "relay": "local-kora" },
+  "intents": [{ "interface": "…", "implementation": "…", "inputs": {} }]
+}
+```
+
+`type` selects the wallet resolver. It grants no authority.
+The service reads `WalletLookupV1` at seeds `["wallet", vault]`, owned by the bunker program.
+The lookup stores version 1, the owner, the canonical bump, and six zero reserved bytes.
+Its data takes 40 bytes after the eight-byte discriminator.
+`register_wallet` creates the lookup with account constraints that bind the bunker state, owner, and canonical vault.
+Anyone can fund registration. Registration cannot change the authority or move vault funds.
+The service derives the vault and bunker state from the stored owner and checks their relationship.
+It validates the bunker state's program owner, discriminator, and stored authority.
+Only this resolver constructs the authority used for signing. Client progress never supplies a trusted authority.
+
+Setup uses `POST /v1/wallets` with `{ type: "bunker", owner, execution }`.
+It creates the bunker state if absent and registers the lookup. Existing valid registration returns without a transaction.
+Without relay execution, setup takes `payers.fee` and returns an unsigned transaction.
+The owner's key is required for setup only. Normal operation requests identify the vault.
+
+`POST /v1/intents` returns a `sign` step with `signs: "text"` and the resolved authority address.
+The owner signs the text and sends its signature to `continue`.
+With relay execution, the service builds, validates, signs through Kora, and submits the transaction itself.
+It records the submission and advances the flow. The response includes `transactions: [{ step, signature }]`.
+The client receives a result, a wait, or the next operation's authorization. It receives no relay dispatch hint.
+Without `execution`, the service returns the transaction for `payers.fee` to sign and submit.
+That transaction has `checkedBy: "bunker"` as display metadata. The fee payer checks the transaction's relay shape itself.
+Progress uses version 2. Version 1 progress and the former `signer: { bunker: owner }` request are rejected.
+
+**Optional relay fee.** `execute_with_fee` adds an exact payment from the vault to a relay.
+Its signed text adds ` | paying transaction fee of <amount> SOL to relay <address>` before the bunker suffix.
+A token fee instead names `<amount> base units of token <mint>`. The full mint and recipient addresses are signed.
+The instruction runs the checked intent, then pays the fee. Either both succeed or neither changes state.
+The original `execute` instruction remains available without a fee.
+
+SOL payments use a System transfer signed by the vault PDA. Token payments use `TransferChecked`.
+The source must belong to the vault; the destination must belong to the signed recipient.
+The program checks the token accounts after the intent's CPI and measures the payment's received amount.
+The destination must receive the exact amount. Transfer-fee tokens and hooks needing extra accounts are unsupported.
+The fee is separate from the intent's postconditions and rent allowance.
+The vault can pay account rent, but cannot pay the network fee.
+
+The local playground can use Kora through `--bunker-kora`, with a fixed fee amount and mint.
+Kora's built-in paid path checks SPL payments. This gateway instead admits one `execute_with_fee` with its exact quote.
+It also permits an `open` for that same bunker. Kora uses free pricing and checks its own policies and simulation.
+The gateway verifies Kora's signature and unchanged message, then submits through the service's RPC.
+The owner signs only text. The quote defaults to 5,000 lamports.
+The vault pays operation account rent. Kora funds the initial bunker state and wallet lookup accounts.
+The vault needs SOL for rent even when the relay fee uses a token.
+If a submitted transaction fails, Kora can still pay its network fee. The vault's reimbursement rolls back.
+The pinned Kora build needs `kora-prefund.patch` to reconstruct Anchor's `CreateAccountAllowPrefund` CPI.
+The patch preserves the original instruction bytes and account order. Its test covers funded and prefunded account creation.
+
+The gateway reads Kora's signer once at startup.
+Wallet resolution adds two live account reads per start or continuation: the lookup, then the bunker state.
+The state read also supplies the nonce. Text planning reads only SlotHashes and does not fetch bunker state again.
+Wallet metadata reads the state and lookup in one batch. Setup also reads both in one batch.
+An existing registration adds no blockhash read or submission.
+A confirmed setup adds one uncached batch read that verifies registration and replaces cached absence.
+A confirmed relay submission refreshes its writable accounts in batches before the service advances the flow.
+A delayed older read cannot replace a later read from the same slot.
+If that refresh fails after confirmation, `confirmedRead` includes the confirmed signature in its error details.
+The transaction already landed. The client must retain that receipt instead of starting the operation again.
+SOL fee planning adds no account read. Token fee planning adds one live mint read to select the token program.
+Each submission adds one Kora `signTransaction` call before the existing RPC submission and confirmation.
+Kora's internal RPC work depends on the transaction and its policy.
+
+**Relay threat model.** This is a Critical change under SDLC §2 because it adds onchain fund movement.
+The owner-to-planner boundary carries untrusted text and instructions.
+The program binds the signature to the fee terms, rent payer, rent cap, and intent.
+The wallet hint and progress cross an untrusted client boundary. Neither can supply the signing authority.
+The resolver checks canonical addresses, program ownership, account versions, and the stored authority against chain state.
+The gateway-to-Kora boundary carries an unsigned transaction. The gateway accepts only its configured payer and exact quote.
+Wallet setup uses a separate admission path that requires the exact canonical registration message.
+Setup cannot transfer user funds. An abusive local client can spend relay funds on new wallet registrations.
+A compromised planner can propose misleading fees, but cannot change a signed fee or bypass the registry check.
+A compromised gateway can spend the local relay's funds within Kora's policies. It cannot debit a bunker without signed authorization.
+Signed text and transactions are public. Generated local keys and API keys stay in the ignored local test directory.
+The PoC does not change the private bunker path. Production use requires the Critical change's security review.
+
+| Dependency | Fails | Lies or goes stale | Disappears |
+| :-- | :-- | :-- | :-- |
+| Planner and registry | Planning or execution fails atomically | The program checks the signed text against registry output | No new execution |
+| Kora | The gateway returns an error | Changed messages or invalid signatures fail; a stale payer needs a restart | No new submission |
+| Local RPC | Planning, simulation or confirmation fails | The onchain program still checks authorization; local balances are test data | No new submission or confirmation |
+| Token program | The whole execution fails | Only the two known token programs may pay; the program checks the exact credit | No token fee payment |
 
 The service checks the owner's signature before it builds the transaction. The text's nonce and
-recent slot come from the chain when the step plans. `progress` holds the bunker's call between the
+recent slot come from the chain when the step plans. `check_intent` takes no flow context, so a step
+of a flow plan has no bunker call, and the call is refused before the owner reads any text. `progress` holds the bunker's call between the
 two steps, and a caller that changes it gets a transaction that the bunker refuses.
 
 **Multisig members.** A proposal states the transaction as an `intent` input, whose value is the
@@ -745,7 +922,7 @@ the inner implementation is approved. The message shows the inner implementation
 build's outputs, such as an upgrade's executable hash.
 
 A stated intent can be a static flow whose steps fit one transaction, such as
-`bpf-upgrade-and-idl`. The build holds each step's intent and build. When the flow binds every input
+`bpf.program.release`. The build holds each step's intent and build. When the flow binds every input
 of a step to its own inputs or literals, the build holds only the step's exact versions, and the
 builder, the registry, and the planner derive the intent with one function (`DerivedStepIntent`).
 A build names each address of its instructions by one byte, an index into the step builder's call,
@@ -756,7 +933,7 @@ that the flow binds and the flow's options, and refuses a step with a `ready` co
 the flow's outcome, then each step's:
 
 ```
-propose Squads transaction 2 of <multisig> as <bunker vault>: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; the verify record of the multisig's vault 0 names <repository> at commit <commit>, then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, from metadata buffer <buffer>
+propose Squads transaction 2 of <multisig> as <bunker vault>: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; the verify record of the multisig's vault 0 names <repository> at commit <commit>; the buffer's lamports return to the multisig's vault 0, then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, from metadata buffer <buffer>
 ```
 
 An approval or an execution names a stored transaction. Its one `intent` output is the SHA-256 of
@@ -774,14 +951,16 @@ Any other transaction needs the caller's witness. A member, or a bunker's owner,
 is for:
 
 ```
-approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from the multisig's vault 0 to <recipient> || solana.org/squads-v4-approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
+approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from the multisig's vault 0 to <recipient> || solana.org/squads.v4.approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
 ```
 
 A config transaction changes the multisig itself. `multisig.proposeAddMember`,
 `proposeRemoveMember`, `proposeThreshold`, and `proposeTimeLock` are static recipes.
 `multisig.approveConfig` and `executeConfig` output the change in words. The builder refuses a
-spending limit, because its execution needs the limit's accounts. A rent payer may fund an account's
-growth, such as the multisig's account when it adds a member.
+spending limit, because its execution needs the limit's accounts. Squads takes the payer of
+`config_transaction_execute` only for an action that adds a member, and grows the multisig from it
+only when the members do not fit. The builder names the rent payer only for that growth, the member
+when the members fit, and no payer for other changes.
 
 `multisig.propose`, `approve`, and `execute` name no multisig. Squads v4 implements each with
 `squads-builder`. Another multisig version is another builder, with no change to the bunker or the
@@ -794,21 +973,25 @@ registry.
    holds no intent, and its builder names no signer. A stated intent's message names no account
    and no payer.
 3. A stored transaction that loads keys from lookup tables takes a `MoreAccounts` round for the
-   tables. The builder refuses a proposal that does not fit one Squads transaction. Batches wait for
+   tables. Its account indexes run over every table's writable keys, then every table's readonly
+   keys. `vault_transaction_execute` takes the loaded accounts table by table, writable then
+   readonly. `ResolvedKeys` (`sdp-intents-engine`) owns both orders. The builder refuses a proposal that does not fit one Squads transaction. Batches wait for
    a design of approvals across transactions.
 4. An approval with its witness is about 1,560 bytes, so it needs a v1 transaction.
-5. A proposal of `bpf-upgrade-and-idl` is 2,760 bytes. A bunker's proposal, with its text and 43
+5. A proposal of `bpf.program.release` is 2,760 bytes. A bunker's proposal, with its text and 43
    accounts, is 3,967 bytes with its `open` and 3,920 without. Both fit a v1 transaction's 4,096
    bytes. The tests refuse to send a larger transaction, because LiteSVM runs one of any size.
 
 **Program administration.** `program.upgrade` runs the upgradeable loader's `Upgrade` from a buffer
-(`bpf-upgrade`). `program.setIdl` runs the program metadata program's `SetData` on the canonical
-account of the seed `idl` (`program-metadata-idl`). Both builders read the buffer, so the message
+(`bpf.program.upgrade`). `program.setIdl` runs the program metadata program's `SetData` on the canonical
+account of the seed `idl` (`pmp.program.setIdl`). Both builders read the buffer, so the message
 names what lands: the SHA-256 of the executable with its trailing zeros trimmed, as `solana-verify
 get-program-hash` computes it, or of the IDL's stored bytes, with their format. An upgrade's message
 also names the repository and commit of the authority's verify record (`otter_verify`). The record
 is the authority's claim, which a verified build service checks by a rebuild. Hashing a large
-executable costs about one compute unit for every two bytes.
+executable costs about one compute unit for every two bytes. The loader sends the buffer's lamports
+to `spill`, so the builder refuses a spill other than the authority (`spillNotAuthority`), and the
+message says where the lamports go.
 
 ### 4.8 Versions and compatibility
 
@@ -820,6 +1003,13 @@ range, which resolves against the head (4.10). `prepare` pins the exact version.
 | Major | An input or output removed or retyped, or a postcondition loosened | A new builder, call, or endpoint, a changed static instruction or flow step, or a loosened postcondition |
 | Minor | An optional input added, or a postcondition tightened | A postcondition tightened, or an optional input handled |
 | Patch | Message wording | Message wording |
+
+An implementation binds its interface's inputs and outputs by position, so a later version in a
+major keeps each input, output, landed output, and postcondition of the version below it at its
+position, and adds only optional inputs, landed outputs, and postconditions.
+`sdp_intents_spec::check_minor_successor` owns the rule. `publish` checks a new interface version
+against the live versions on each side of it in its major, and the compiler checks it against the
+catalog.
 
 **Spec version.** Each document states `"spec": "sdp-intents@major.minor"`. A minor version only
 adds, and a reader refuses a newer minor than it knows. The message names no spec version, because
@@ -835,6 +1025,11 @@ An input whose display names a mint is an amount: base units as a string, such a
 "decimal": "1.626367" }`. The service converts a decimal with the mint's decimals, and refuses more
 fractional digits than the mint has. The documents and `verify_intent` see only base units.
 
+A display can name the mint by an output, such as a vault's share mint in `vault.withdraw`. Such an
+amount takes a decimal only when the implementation binds the output to an account. The service
+resolves the account with the amounts at zero, then converts. Otherwise the amount takes base
+units. An account address must not depend on an amount.
+
 ### 4.9 Binary form and limits
 
 The binary form is canonical. JSON is the authoring form, and `sdp-intents-compiler` compiles it.
@@ -847,6 +1042,12 @@ The registry and onchain readers use only the binary form.
 4. A view holds references only, allocates nothing, and fits the 4 KB SBF stack frame. `parse`
    checks every table, code, index, and range once. `parse_published` skips those checks for a
    document that the registry published. An accessor still fails on an index out of bounds.
+5. `parse` checks that each name is an id part. `publish` also checks that the name hashes to the
+   id's `name_hash`, through `NameHasher`, so a message names the document that the seeds name.
+6. A template is readable only through `Template::parts`, which refuses literal text that is not
+   printable ASCII or that holds `|`, and a placeholder that the template's place cannot name. An
+   implementation's message and an interface's text name no account. `parse` walks each template,
+   and each render walks it again, so a document that `parse_published` read is checked too.
 
 ```rust
 #[repr(C)] pub struct DocumentHeaderV1 { pub magic: [u8; 4], pub spec_major: u8, pub spec_minor: u8, pub kind: u8, pub body_len: PodU16, pub extension_len: PodU16 }
@@ -903,7 +1104,13 @@ versions add these parts:
 - Spec 1.3: in an interface, `InterfaceLandedV1` after the output displays, which names a table of
   `LandedOutputV1 { name, value_type, amount_mint }`. In an implementation, `LandedDocV1` after
   `NamesDocV1`, which names the event, field, type, binding, filter, outcome, and outcome output
-  tables (4.1, 4.19). A type names only types before it, so a walk over a layout ends.
+  tables (4.1, 4.19). A type names only types before it, so a walk over a layout ends. Two fields can
+  share a type, so each type and each event expands to at most 256 nodes, which `EventLayout`
+  checks before a reader walks it.
+- Spec 1.4: in an interface, `InterfaceSuggestionsV1 { owner, name: PoolRefV1, input_kinds }` after
+  `InterfaceLandedV1`, which names the labels list that suggests input values and a table of
+  `InputKindV1 { input, kind: PoolRefV1 }` (4.5). An interface that suggests also writes the earlier
+  parts, empty when it has none.
 
 ```rust
 #[repr(C)] pub struct EventV1 { pub name: PoolRefV1, pub program: ValueRefV1, pub discriminator: [u8; 8], pub fields: RangeV1 }
@@ -933,7 +1140,9 @@ stays at 1.0.
 | Value type | `1` to `10` integers, `11` bool, `12` address, `13` mint, `14` string, `15` bytes, `0x80` plus a code for an array |
 
 Only a program recipe's builder call can name source `7`. The compiler is deterministic: a
-decompile and compile gives the same bytes.
+decompile and compile gives the same bytes. `sdp_intents_spec::limits` holds the limits, and the
+compiler and `publish` check each document against it. The compiler's writer fails a document whose
+count or offset does not fit its field, so no element of the JSON is dropped without a finding.
 
 | Limit | Value |
 | :-- | :-- |
@@ -942,9 +1151,10 @@ decompile and compile gives the same bytes.
 | Inputs, outputs, postconditions, literals | 16, 8, 8, 16 |
 | `applies` hints | 4 |
 | Programs, accounts, seeds, instructions, segments | 16, 32, 32, 12, 48 |
+| Instruction accounts, names | 128, 32 |
 | `hasOne` depth, builder rounds | 4, 4 |
-| Flow steps, conditions | 8, 16 |
-| Events, event fields, event types, event filters, outcomes | 8, 64, 64, 16, 4 |
+| Flow steps, step inputs, conditions | 8, 128, 16 |
+| Events, event fields, event types, event filters, outcomes, outcome outputs | 8, 64, 64, 16, 4, 32 |
 
 ### 4.10 Registry
 
@@ -970,6 +1180,7 @@ refuses until the config exists.
 | `VersionIndexV1` | `"index"`, kind, organization, name hash | Authorities, head, versions, and approved implementations |
 | `InterfaceV1`, `ImplementationV1` | Kind seed, organization, name hash, version | Publish slot and the document |
 | `BufferV1` | `"buffer"`, writer, a `u32` | A document while it uploads |
+| `LabelsV1` | `"labels"`, owner, SHA-256 of the name | The kinds, then the entries `LabelV1 { address, kind: u8, label_len, label: [u8; 30] }` (4.5) |
 
 ```rust
 #[repr(C)] pub struct VersionEntryV1 { pub version: SemverV1, pub publish_slot: PodU64, pub approved: PodBool, pub removed: PodBool, pub tier: u8 }
@@ -1000,8 +1211,9 @@ pub struct VersionIndexV1 {
    and the version's `approved` is set. Only the interface's approve authority changes either.
 4. With `approve_new_versions`, `publish` approves a new version of an approved implementation,
    unless the version's trust tier (4.16) is worse than the highest approved version's. A flow's
-   tier is the worst tier of its steps when it compiles, and the service refuses a later step
-   version above it.
+   tier is the worst tier of its steps, which other documents hold, so the flow only states it.
+   The policy never approves a flow version, and the approve authority approves each one. The
+   service refuses a later step version above the stated tier.
 5. A range resolves to the highest version that is not above the head. A version above the head is
    reachable only by its exact version, so a publisher can test before `set_head`.
 6. `remove` closes a version account and keeps its entry, and `publish` refuses a version that
@@ -1036,7 +1248,7 @@ authority signs an intent: approve, unapprove, set the head, remove, deprecate, 
 deprecation, set an authority, set the approval policy, and publish. A multisig whose vault holds an
 authority proposes the change as a stated intent (4.7). The registry's own `build_*_v1`
 instructions build each change. They take each document as its id, such as
-`solana.org/bpf-upgrade@1.1.0`, and derive the accounts from the SHA-256 of that text, so the id in
+`solana.org/bpf.program.upgrade@1.1.0`, and derive the accounts from the SHA-256 of that text, so the id in
 the message is the document that the change touches. The outputs name what changes: the approved
 versions after the change, or the head or the authority that it replaces.
 
@@ -1055,16 +1267,16 @@ versions after the change, or the head or the authority that it replaces.
 
 | Implementation | Recipe | For |
 | :-- | :-- | :-- |
-| `system-transfer` | Static | Native SOL: the System program as the mint, selected by an `equals` hint |
-| `spl-token-transfer` | Static | An SPL Token mint, with no memo |
-| `token-2022-transfer` | Builder | A Token-2022 mint |
+| `system.token.transfer` | Static | Native SOL: the System program as the mint, selected by an `equals` hint |
+| `splToken.transfer` | Static | An SPL Token mint, with no memo |
+| `token2022.transfer` | Builder | A Token-2022 mint |
 
 The `token-2022-builder` handles each extension with `spl-token-2022`. No interface names an
 extension.
 
 | Extension | Builder |
 | :-- | :-- |
-| `TransferHook` | Resolves the extra accounts, in rounds |
+| `TransferHook` | Resolves the extra accounts, in rounds. A destination that the transfer creates reads as the mint and the owner that the ATA program writes. A meta that asks for a signer is refused (`hookNeedsSigner`), because Token-2022 passes none. |
 | `MemoTransfer` on the destination | Adds the memo, or refuses with `memoRequired` |
 | `TransferFeeConfig` | Uses `transferChecked`. The display shows the amount after the fee. |
 | `NonTransferable`, paused `Pausable`, `InterestBearingConfig`, `ScaledUiAmountConfig` | Refuses |
@@ -1096,14 +1308,24 @@ without a `vault.withdraw` implementation for the same vaults.
 ### 4.13 Definitions and CLI
 
 The definitions live in `intents/definitions/<organization>/` as JSON: an `organization.json`, and
-for each interface and implementation an `index.json` and one file for each version. The index holds
-the authorities, the head, the approval policy, the approvals, and the deprecation. The registry
+a folder for `interfaces`, `implementations`, and `circuits`. A dot in a name is a folder, and a part
+of a name is camelCase. An implementation's name is its protocol, then its product when it has one,
+then the interface that it implements, such as `kamino.vault.withdraw` and
+`jupiter.lend.vault.withdraw`. A protocol that serves one interface family leaves the family out,
+such as `squads.v4.propose` and `splToken.transfer`.
+
+A document with one version is one file, such as `implementations/kamino/vault/withdraw.json`, and
+that version is the head. A document with several versions is a folder of `<version>.json` files.
+The `index` key of one file holds the registry settings: the authorities, the approval policy, the
+approvals, and the deprecation. In a folder, `"head": true` in it marks the head. The compiler skips
+`index`. The catalog keeps every version, and a range resolves to the highest version that it
+covers, in semver order. An organization's labels lists are `<organization>/labels/<name>.json` (4.5). The registry
 follows the repository.
 
 | Command | Effect |
 | :-- | :-- |
 | `sdp-intents lint` | Checks the schema, the round trip, references, encodings, `implements`, version bumps, and approvals |
-| `sdp-intents plan` | Prints the steps that make the registry hold the definitions. It refuses a published version whose bytes differ. |
+| `sdp-intents plan` | Prints the steps that make the registry hold the definitions. It refuses a tree that `lint` refuses, and a published version whose bytes differ. |
 | `sdp-intents apply [--squads <multisig>]` | Sends those steps. With `--squads`, each step that needs an authority becomes a Squads proposal, and members vote on the document's SHA-256. While the registry gates organizations, the admin must be the keypair or the vault. |
 | `sdp-intents init-registry --admin <key>` | Creates the config, signed by the upgrade authority, once |
 | `sdp-intents set-organizations-gated on\|off`, `set-registry-admin <key>` | Changes the config as the admin, or as a proposal with `--squads` |
@@ -1134,18 +1356,18 @@ plans, verifies, and sends every flow of 4.14 with both the service and the CLI.
 
 | Interface | Implementations | Recipe |
 | :-- | :-- | :-- |
-| `token.transfer` | `system-transfer`, `spl-token-transfer`, `token-2022-transfer` | static, builder |
+| `token.transfer` | `system.token.transfer`, `splToken.transfer`, `token2022.transfer` | static, builder |
 | `vault.deposit`, `vault.withdraw` | `jupiter-lend-*`, `kamino-*` | builder |
-| `vault.deposit`, `vault.withdraw` | `ondo-usdy-*`, through an SDP adapter of Jupiter swaps (4.16) | remote, tier 2 |
+| `vault.deposit`, `vault.withdraw` | `ondo.usdy.vault.*`, through an SDP adapter of Jupiter swaps (4.16) | remote, tier 2 |
 | `vault.deposit`, `vault.withdraw`, `vault.requestWithdrawal`, `vault.cancelRequest` | `hastra-*` | static |
-| `vault.requestDeposit` | `test-provider-deposit`, as legacy, v0 with a lookup table, and v1 | remote, tier 3 |
-| `token.transfer`, `private.shield`, `private.unshield` | `privacy-rings-transfer`, `privacy-rings-shield`, `privacy-rings-unshield` | shielded, tier 2 |
-| `token.transfer` | `privacy-rings-shield-and-transfer`: shield, then transfer privately | flow |
-| `token.balance`, `vault.position`, `vault.list` | `spl-token-balance`, `token-2022-balance`, `kamino-position`, `kamino-vaults` | read: static, builder, remote (4.20) |
+| `vault.requestDeposit` | `testProvider.vault.requestDeposit`, as legacy, v0 with a lookup table, and v1 | remote, tier 3 |
+| `token.transfer`, `private.shield`, `private.unshield` | `privacyRings.token.transfer`, `privacyRings.private.shield`, `privacyRings.private.unshield` | shielded, tier 2 |
+| `token.transfer` | `privacyRings.token.transfer.shieldFirst`: shield, then transfer privately | flow |
+| `token.balance`, `vault.position`, `vault.list` | `splToken.balance`, `token2022.balance`, `kamino.vault.position`, `kamino.vault.list` | read: static, builder, remote (4.20) |
 
 **Service.** `sdp-intents-service --rpc <url>` serves each registry document as definition JSON
-decompiled from its bytes. A list reads two filtered `getProgramAccounts` calls, and one index or
-version reads only its derived addresses. With `--allow-tamper`, it honors the playground's tamper
+decompiled from its bytes. A list reads the registry listing that the service keeps (4.4), and one
+index or version reads only its derived addresses. With `--allow-tamper`, it honors the playground's tamper
 switch. The playground's keys are in `sdp-intents-local-wallet`, which only the page and the e2e
 call. It builds, proves, records, checks, signs, and sends Privacy Rings spends.
 
@@ -1162,6 +1384,7 @@ call. It builds, proves, records, checks, signs, and sends Privacy Rings spends.
 | `POST /v1/verify` | A message or a transaction of any version, and the plan's message | What the transaction proves |
 | `POST /v1/read` | `{ interface, implementation, inputs, allowUnapproved?, funder? }` | A read's outputs, rendered and in borsh, and the RPC calls (4.20) |
 | `POST /v1/landed` | `{ signature, plan }` | Each intent's landed outputs, or `notFoundYet` (4.1) |
+| `GET /v1/labels/{organization}/{name}`, `GET /v1/labels/book/{owner}` | | A list's or a book's entries (4.5) |
 | `/v1/intents/prover/*` | The Privacy Rings prover's API | The service's prover's answer (4.17) |
 | `GET /metrics` | | Requests, RPC calls, and cache reads |
 
@@ -1232,6 +1455,18 @@ against `invokesOnly`, which a remote implementation must state.
 
 `prepare` refuses a tier 3 implementation unless the intent turns both onchain checks off.
 
+**Transport.** The service and the client call an endpoint through one transport. It follows no
+redirect and no proxy, reads at most 2 MiB of an answer, and stops after 45 seconds. An endpoint's
+error text reaches the caller cut to 256 characters. The operator's policy decides what an endpoint
+may be, and a document never does:
+
+- `public`: `https` at a host name. The transport connects only to the name's public addresses, so
+  a name cannot reach loopback, private, or link-local addresses.
+- `local`: also `http` and any address, for a cluster on this machine whose endpoints run there.
+
+The policy is `local` for an RPC on this machine and `public` otherwise. The service's `--endpoints`
+sets it.
+
 ### 4.17 Private intents through privacy rings
 
 Intents can run inside Solana Privacy Rings (`github.com/helius-labs/privacy-rings`, which calls
@@ -1284,7 +1519,7 @@ spender's client picks notes that cover it and returns the change to the spender
   "kind": "shielded",
   "protocol": "privacy-rings",
   "pool": "ring1GaLCuJnkUMVkX2JeZLTTX17wKsV4fZmPVzXANW",
-  "circuit": "solana.org/privacy-rings-confidential@1.0.0",
+  "circuit": "solana.org/privacyRings.confidential@1.0.0",
   "accounts": [{ "name": "spender", "address": "{inputs.owner}" }, { "name": "recipient", "address": "{inputs.to}" }],
   "notes": [],
   "withdrawals": [{ "to": "recipient", "asset": { "value": "{inputs.mint}", "encoding": "address" }, "amount": { "value": "{inputs.amount}", "encoding": "u64le" } }]
@@ -1310,7 +1545,7 @@ registry document (kind 4, spec 1.1):
 ```json
 {
   "kind": "circuit",
-  "id": "solana.org/privacy-rings-confidential",
+  "id": "solana.org/privacyRings.confidential",
   "version": "1.0.0",
   "protocol": "privacy-rings",
   "proofSystem": "groth16-bn254",
@@ -1321,7 +1556,7 @@ registry document (kind 4, spec 1.1):
 ```
 
 `provingKeys` is the SHA-256 of the circuit's keys: each key's name, a zero byte, and the key's
-SHA-256, sorted by name. `privacy-rings-confidential` pins only the default ring's confidential
+SHA-256, sorted by name. `privacyRings.confidential` pins only the default ring's confidential
 transfer keys, so a change to Helius's merge or forester keys leaves it valid. A recipe names the
 circuit at its exact version, so the spend that the host checks carries the digest. The host
 refuses a digest that its compiled table does not produce, checks the SHA-256 of each key that the
@@ -1359,7 +1594,11 @@ execute { spend, check }
    float pays first.
 2. The inner intent of `check`, such as a vault deposit, runs as the buffer. `check_intent` and
    `check_intent_after` check it (4.7). Its `minShares` postcondition refills what the note took.
-3. No token account of the buffer may end the call lower than it started.
+   The buffer pays no fee and no rent.
+3. No balance of the buffer may end the call lower than it started. The balances are the buffer's
+   lamports and each token account that the buffer owns at the start or at the end of the call. A
+   token account that the call creates counts from zero. A token account that leaves the buffer
+   fails the call, and so does a new delegate, close authority, or state.
 
 An exit is the reverse: share notes in, a vault withdrawal, and a note of the asset out. The
 program requires `spend.ring_data_hash` to equal the hash of the call: its arguments, `check`, and
@@ -1409,9 +1648,9 @@ the Solana signature of the owner's transaction, so the owner is visible. `Confi
 digest as 32 opaque bytes. A custody policy engine, or a Ledger app as Zcash has, recomputes it
 from the intent before it signs.
 
-**A bunker's private spends.** The Ed25519 instruction is public, so a circuit checks the owner's
-signature of a text that names private amounts. The circuits are in `intents/circuits`. SDP's ring
-program runs them behind its `private` feature, off by default.
+**A bunker's private spends.** A bunker's `execute` carries the text in public data, so a
+circuit checks the owner's signature of a text that names private amounts. The circuits are in
+`intents/circuits`. SDP's ring program runs them behind its `private` feature, off by default.
 
 1. One shared PDA of the ring program owns every bunker owner's notes, in the default ring, and
    signs for them by CPI. So a spend shows only that a bunker owner spent. Unused slots are the
@@ -1419,6 +1658,9 @@ program runs them behind its `private` feature, off by default.
 2. `bunker-register` registers an owner once. The nullifier secret derives from the wallet's
    signature of the Privacy Rings derivation message, which Ed25519 makes deterministic. The proof
    shows that a user tree leaf holds the owner's key and that nullifier key. The leaf hides both.
+   The proof's one public input is the leaf, so anyone can send a landed proof again. `register`
+   creates the leaf's registration account with Anchor's `init`, so the second call fails, and its
+   signer pays the rent.
 3. `bunker-spend-small` and `-large` prove that a registered owner signed a text of up to 552 or
    1,224 bytes, padded with spaces. They also prove that every note that the spend consumes or
    creates is that owner's: the shared PDA's, in the default ring, under the registered nullifier
@@ -1432,9 +1674,9 @@ program runs them behind its `private` feature, off by default.
    because the spend's nullifiers make it run once. `shield_private` allows one SPL deposit, from
    the signer that the text names. Its spend opens with an address slot of the shared PDA, because
    the pool needs a real first slot. `execute_private` allows legs only to and from the buffer, and
-   each buffer token account ends the call where it started or at most one grid step above, which
+   each balance of the buffer ends the call where it started or at most one grid step above, which
    the text names. A proof fixes the note's amount before the vault pays, so the note takes the
-   quote rounded down.
+   quote rounded down. The text prints no labels.
 6. `transfer_private` pays another owner of the pool, who needs no bunker. The text names the
    recipient, the amount in base units, and the mint. The program commits to the text with `*` in
    place of the amount and the mint, and the circuit renders both from the recipient's note. So a
@@ -1446,11 +1688,13 @@ recipient delays the recipient until the owner rebuilds the note from its record
 the recipient. The prototype's keys come from a seeded setup, so anyone can forge its proofs. Xark
 is unaudited.
 
-**The user tree's roots.** The program accepts a proof's user tree root only among the last 1,024
-that its account keeps, about 5,100 compute units to scan. So a proof stays valid until 1,024
-registrations land after it. `init_users` pays the rent of the full 34 KB account. Every
-registration writes the one tree account, so registrations run one at a time. If registration
-throughput matters, the next step is to shard the tree.
+**The user tree's roots.** The tree's account holds only the frontier. Each registration keeps the
+root that its leaf made, and a spend passes the registration of the root that its proof names.
+Nothing removes a root, so a proof stays valid however many owners register after it. A
+registration costs the rent of a 72-byte account, so 2^20 registrations, which fill the tree, cost
+about 1,500 SOL of rent and as many proofs. Every registration writes the one tree account, so
+registrations run one at a time. If registration throughput matters, the next step is to shard the
+tree.
 
 | Circuit | Constraints | Proving key | Browser, 8 workers | Native, 16 cores |
 | :-- | :-- | :-- | :-- | :-- |
@@ -1463,7 +1707,7 @@ constraints.
 
 | Call, on a mainnet fork | Size | Compute units |
 | :-- | :-- | :-- |
-| `register` | 548 bytes, as v0 | 100,000 |
+| `register` | About 610 bytes, as v0 | 102,000, in LiteSVM |
 | `shield_private` of USDC | 2,020 bytes, as v1 | 310,000 |
 | `transfer_private` of USDC | 1,814 bytes, as v1 | 298,000 |
 | `execute_private`, into Kamino USDC | 3,260 bytes, as v1 | 599,000 |
@@ -1480,7 +1724,7 @@ with xark-wasm.
 1. The `shielded` recipe (kind 5, spec 1.1) stores its notes, deposits, and withdrawals as pool
    instructions, in that order, so a static recipe's account sources and segments apply to them.
    The extension holds the protocol, the counts, and the circuit's id, which is
-   `solana.org/privacy-rings-confidential@1.0.0` for every Privacy Rings recipe.
+   `solana.org/privacyRings.confidential@1.0.0` for every Privacy Rings recipe.
 2. `token.transfer`, `private.shield`, and `private.unshield` have Privacy Rings implementations for
    SOL and SPL tokens. A mint needs its SPL interface in the pool. Before an SPL withdrawal, the
    wallet creates the recipient's ATA idempotently, and the rent payer pays. The planner and the
@@ -1583,9 +1827,11 @@ can name `{event.<path>}`.
 transaction after the flow's newest landed step emitted a matching event. Its `where` filters at
 least one address field. The service reads that address's history with `getSignaturesForAddress`,
 newest first, back to the landed step's signature or slot, and reads each candidate with
-`getTransaction`. `progress` keeps the newest signature that a search read, so the next search
-stops there. A history that ends before the bound, or a transaction that the RPC does not hold
-yet, leaves the search incomplete: the flow waits, and its `wait` says `"history": "incomplete"`.
+`getTransaction`. The slot is the cluster's status of the step's signature, never one that
+`progress` claims. `progress` keeps the newest signature that a search read, so the next search
+stops there. One search reads at most 2 pages and 20 candidates (4.4). A history that ends before
+the bound, a search that reaches its limit, or a transaction that the RPC does not hold yet, leaves
+the search incomplete: the flow waits, and its `wait` says `"history": "incomplete"`.
 The first step cannot wait for an event, because nothing bounds the search before a step lands.
 
 **Outcomes.** A flow can name terminal outcomes. After its last step, the first outcome whose
@@ -1604,7 +1850,7 @@ its event, and its message can name them as `{landed.<name>}`.
 }
 ```
 
-`hastra-wylds-redeem` implements `vault.redeem` with one step, `hastra-wylds-request`, and these two
+`hastra.wylds.vault.redeem` implements `vault.redeem` with one step, `hastra.wylds.vault.requestWithdrawal`, and these two
 outcomes. It cannot implement `vault.requestWithdrawal`: that interface's delegation names its own
 outputs, and no flow binds a step's outputs to the flow's yet.
 
@@ -1635,7 +1881,7 @@ ones can still land, so a step and its recovery never both land. The service the
 recovery that the last landed step names, as a `sign` with `then: "done"`, or a `build`. Its
 `verify_intent` marks the flow context as a recovery, which `verify_intent` and the verifier check
 against the step's `recover`. A step that names no recovery leaves the funds where it put them.
-`privacy-rings-shield-and-transfer` recovers its shield with an unshield to the sender.
+`privacyRings.token.transfer.shieldFirst` recovers its shield with an unshield to the sender.
 
 **Guarantees.** A flow's guarantees, the interface's and its own, must follow from its steps'
 guarantees, which each step's transaction enforces. So they hold at every stopping point. The
@@ -1696,7 +1942,7 @@ whole, and the caller never edits it. Its fields are public.
 {
   "v": 1,
   "request": { "spec": "sdp-intents@1.0", "kind": "plan", "payers": { "…": "…" }, "intents": [{ "…": "…" }] },
-  "pins": ["solana.org/privacy-rings-shield-and-transfer@1.0.0", "solana.org/privacy-rings-shield@1.0.0", "solana.org/privacy-rings-transfer@1.0.0"],
+  "pins": ["solana.org/privacyRings.token.transfer.shieldFirst@1.0.0", "solana.org/privacyRings.private.shield@1.0.0", "solana.org/privacyRings.token.transfer@1.0.0"],
   "steps": {
     "transfer": {
       "plan": { "nullifierAccounts": ["…"] },
@@ -1764,9 +2010,9 @@ from an endpoint, because a recipe never calls `getProgramAccounts`.
 
 | Recipe | Form | Example |
 | :-- | :-- | :-- |
-| Static read | `{ "kind": "read", "accounts": [ … ], "outputs": { "amount": { "account": "{accounts.tokenAccount}", "owner": "Tokenkeg…", "offset": "64", "absent": "0" } } }` | `spl-token-balance` and `token-2022-balance` read the owner's ATA. The `applies` owner hint on the mint picks one. |
-| Program read | A builder instruction, such as `read_position_v1`, run in staged simulations over its `MoreAccounts` rounds | `kamino-position` returns the shares, their value in the asset, and both mints |
-| Remote read | `{ "kind": "remote", "url": "…", "returns": "outputs" }`. The endpoint answers `{ "kind": "outputs", "outputs": { … } }`. | `kamino-vaults` lists the vaults of an asset from Kamino's API |
+| Static read | `{ "kind": "read", "accounts": [ … ], "outputs": { "amount": { "account": "{accounts.tokenAccount}", "owner": "Tokenkeg…", "offset": "64", "absent": "0" } } }` | `splToken.balance` and `token2022.balance` read the owner's ATA. The `applies` owner hint on the mint picks one. |
+| Program read | A builder instruction, such as `read_position_v1`, run in staged simulations over its `MoreAccounts` rounds | `kamino.vault.position` returns the shares, their value in the asset, and both mints |
+| Remote read | `{ "kind": "remote", "url": "…", "returns": "outputs" }`. The endpoint answers `{ "kind": "outputs", "outputs": { … } }`. | `kamino.vault.list` lists the vaults of an asset from Kamino's API |
 
 A static output reads as many bytes as its type holds, so its type has a fixed size. The account
 must be owned by `owner`. `absent` is the value when the account does not exist. Without it, a
@@ -1794,7 +2040,7 @@ postconditions still bound what it moves.
 
 **RPC.** A read takes one `getMultipleAccounts` for the version indexes. A static read then takes
 one more for the accounts and the input mints, so a cold `token.balance` is 2 calls. A program read
-adds the accounts of each builder round and the output mints: 6 calls for `kamino-position`.
+adds the accounts of each builder round and the output mints: 6 calls for `kamino.vault.position`.
 
 ## 5. Security
 
@@ -1875,7 +2121,7 @@ denial of service.
 5. Tier 3, and an intent with the onchain checks off, which only the simulation checks. The
    message says so.
 
-**Keys.** The service holds no key and calls no key holder. A shielded spend comes from the caller's
+**Keys.** The service holds no signing key. Explicit relay execution calls the configured Kora signer. A shielded spend comes from the caller's
 own wallet or custody, which signs only a pool instruction that it built from the intent's statement
 (4.17, prototype item 6). A forged `build` gets nothing signed. The service never reads a private
 balance, and sees a spend only when the caller asks it to prove one.
@@ -1889,7 +2135,7 @@ with SDP's ring program, and a step planned twice can land twice. 4.19 rules 1 a
 | Tampering | Builder, remote, or RPC output, and instructions outside every span | `verify_intent`, the assertions, and the signer's verifier |
 | Repudiation | Which code built a transaction | Exact versions and the builder in the plan |
 | Information disclosure | Inputs to a remote endpoint, private balances, and a spend that the service proves | Only inputs and payers go out. The service holds no viewing key and keeps no witness, and the caller can prove in its own host. |
-| Denial of service | Slow simulation, RPC, or endpoint | Round and compute limits, and timeouts |
+| Denial of service | Slow simulation, RPC, or endpoint, and a request that names many ids, accounts, or a busy history | Round and compute limits, an RPC budget for each request, a concurrency limit and a timeout, and caches of fixed capacity (4.4) |
 | Elevation of privilege | A payer or signer input in a built instruction | The builder account rule (4.2) and rule 5 (4.5) |
 
 ## 6. Data classification
@@ -1924,7 +2170,7 @@ on `verify` failures, payer rule failures, builder upgrades, refusal rates, and 
 | Toolchain (§3.2.3, §3.2.4) | `rust-toolchain.toml`, a `justfile`, and committed lockfiles in each workspace |
 | Rust (§3.2.8) | `rustfmt.toml`, Clippy with `-D warnings`, and workspace lints. No `unwrap`, `expect`, `panic!`, or `unsafe`. |
 | Programs (§3.2.1) | Checked arithmetic, and owner, PDA, and discriminator checks on every account read |
-| New dependencies (§3.2.2) | Anchor v2 (`otter-sec/anchor`, by git revision), the Squads v4 client, `wincode`, `bytemuck`, `spl-token-2022`, `spl-tlv-account-resolution`, `kvault-interface`, `klend-interface`, `litesvm` (with `precompiles` in tests), `axum`, `vite`, and `react`. All pinned exactly. |
+| New dependencies (§3.2.2) | Anchor v2 (`otter-sec/anchor`, by git revision), the Squads v4 client, `wincode`, `bytemuck`, `spl-token-2022`, `spl-tlv-account-resolution`, `kvault-interface`, `klend-interface`, `brine-ed25519` (the bunker checks its owner's signature without the precompile's 5,000-lamport fee), `litesvm` (with `precompiles` in tests), `axum`, `vite`, and `react`. All pinned exactly. |
 | Deployment (§3.5) | Local surfpool only |
 
 ## 9. Gates before production
@@ -1949,19 +2195,20 @@ Production is a separate project with its own design document.
 | `verify_intent` with static, program, and remote recipes | About 32,600 compute units for an SPL transfer (4.6) |
 | The warm cache and the first-fetch prefetch | One `getMultipleAccounts` for a cold SPL transfer |
 | Every transaction version | v0 with lookup tables and v1 land through the CLI, and legacy through the provider. A guarded SPL transfer is 1,276 bytes, over legacy's 1,232. |
-| Flows: spec 1.1, static flows, the loop, `progress`, the in-flight rule, the worst step tier, the `exists` and `spent` conditions, the guarantee check, step binding, the flow part of the message, and stopping with a recovery | `privacy-rings-shield-and-transfer` runs to done in the e2e and the playground |
+| Flows: spec 1.1, static flows, the loop, `progress`, the in-flight rule, the worst step tier, the `exists` and `spent` conditions, the guarantee check, step binding, the flow part of the message, and stopping with a recovery | `privacyRings.token.transfer.shieldFirst` runs to done in the e2e and the playground |
 | The shielded statement, circuit documents, and proofs | Shield, transfer, and unshield of SOL and USDC land with both onchain checks on |
 | The outcome-first message, its expiry, decimal amounts, and deprecation | `verify_intent` refuses an expired intent |
-| SDP's ring program with share notes and a float, `check_intent`, `check_intent_after`, and projected state | Private Kamino and Jupiter Lend positions enter and exit on a mainnet fork (4.17) |
+| SDP's ring program with share notes and a float, `check_intent`, `check_intent_after`, and projected state | Private Kamino and Jupiter Lend positions enter and exit on a mainnet fork (4.17). The float refuses a lower balance, a new buffer token account above its bound, a closed one, and a new delegate (`programs/private-earn/src/buffer.rs`). |
 | The bunker and `check_intent_message` | A USDC and a SOL transfer land from a text signature. Other text, a replay, and another key fail (`e2e/bunker.mjs`). |
 | Squads v4 propose, approve, and execute, for a keypair member and a bunker | Each lands in LiteSVM with the mainnet Squads v4 program. A witness, a stated intent, a stored transaction, or a bunker text that differs fails (`programs/registry/tests/registry/squads`). |
 | Program upgrades and IDLs as intents | Both land in LiteSVM with their hashes in the message. The builder refuses an IDL buffer that another key controls (`programs/registry/tests/registry/upgrade.rs`). |
 | The registry's administration as intents (4.10) | Each change lands in LiteSVM and on a mainnet fork, one through a Squads proposal. A buffer that changes after the plan fails (`programs/registry/tests/registry/administration.rs`). |
-| Reads (4.20) | On a mainnet fork, `token.balance` takes 2 RPC calls, and `kamino-position` 6 |
-| Packing a static flow's steps, `bpf-upgrade-and-idl` | One transaction upgrades a program and sets its IDL, with a `verify_intent` for each step (`e2e/squads.mjs`) |
-| A stated flow and a witnessed flow in Squads v4, and `check_intent_digest` | A keypair member proposes, approves, and executes `bpf-upgrade-and-idl` in LiteSVM, and a bunker proposes it four programs deep (4.7) |
-| A bunker's private spends, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays another owner, and enters Kamino. A proof of other text, or a text that names another amount, fails (`tests/bunker.rs`). |
-| Landed outputs and event layouts (spec 1.3), event conditions, and named outcomes (4.1, 4.19) | In LiteSVM with mainnet kvault, a Kamino deposit's outputs equal its balance changes, and a withdrawal across two reserves sums two events. On a mainnet fork, `hastra-wylds-redeem` ends `fulfilled` with `assetsPaid` when RedeemCompleted lands, and `cancelled` on RedemptionCancelled. |
+| Reads (4.20) | On a mainnet fork, `token.balance` takes 2 RPC calls, and `kamino.vault.position` 6 |
+| Packing a static flow's steps, `bpf.program.release` | One transaction upgrades a program and sets its IDL, with a `verify_intent` for each step (`e2e/squads.mjs`) |
+| A stated flow and a witnessed flow in Squads v4, and `check_intent_digest` | A keypair member proposes, approves, and executes `bpf.program.release` in LiteSVM, and a bunker proposes it four programs deep (4.7) |
+| A bunker's private spends, with the playground's browser prover | On a mainnet fork, an owner registers, shields USDC, pays another owner, and enters Kamino. A proof of other text, or a text that names another amount, fails (`tests/bunker.rs`). In LiteSVM, a replayed registration, a private text with a book, and the buffer or the vault as a payer fail (`programs/private-earn/tests`, `programs/bunker/tests`). |
+| Labels (4.5): books, lists, `labels.add`, hints, and spec 1.4 suggestions | In LiteSVM, a transfer prints a label that `labels.add` set, and a bunker's Squads vote reads its stored transaction in the vault's labels and lands. Another book, or a label changed after signing, fails (`programs/registry/tests/registry/labels.rs`, `squads/labels.rs`). |
+| Landed outputs and event layouts (spec 1.3), event conditions, and named outcomes (4.1, 4.19) | In LiteSVM with mainnet kvault, a Kamino deposit's outputs equal its balance changes, and a withdrawal across two reserves sums two events. On a mainnet fork, `hastra.wylds.vault.redeem` ends `fulfilled` with `assetsPaid` when RedeemCompleted lands, and `cancelled` on RedemptionCancelled. |
 
 The prototype also serves `POST /v1/prepare`, which returns the plan of a one-step request without
 `progress`. The service runs the loop. The Rust client does not run it.
@@ -1991,6 +2238,19 @@ Not built:
    - the recoverable check, Jito bundles, and `execute_step`.
 8. A limit on the spends that the local wallet records and never signs. It is a development wallet,
    and it keeps them in memory until it restarts.
+9. Of the service's bounds (4.4):
+   - an integrity check on `progress`. The service reads each step's slot from the cluster, but a
+     caller can claim another successful signature as its step. That changes only its own flow.
+   - a limit for each caller. The bounds hold for each request and for the service as a whole.
+10. Of the guarantees:
+    - a check at `publish` that a remote recipe's endpoint is https at a host name. The service's
+      transport checks it at each call.
+    - the implementation id in a witness's and a nested intent's text.
+    - one evaluator of the postconditions. The planner's simulation check is its own code, and
+      the assertions and `check_intent_after` share `sdp-intents-lighthouse`.
+    - the Token-2022 extension state of the float's token accounts.
+    - a derivation message in SDP's own domain. The private bunker signs Privacy Rings' message, so
+      its signature also derives the owner's Privacy Rings keys.
 
 ## 11. Cost
 

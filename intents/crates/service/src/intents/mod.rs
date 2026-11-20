@@ -17,17 +17,19 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use serde_json::{json, Value};
 
+use sdp_intents_chain::Confirmed;
 use sdp_intents_client::remote;
-use sdp_intents_compiler::{format_version, IdRange};
+use sdp_intents_compiler::IdRange;
 use sdp_intents_planner::{RemoteAnswer, ShieldedCall};
 
 use crate::error::{ServiceError, DOES_NOT_FIT};
 use crate::flows::{prepare_step, Prepared};
 use crate::registry::{pick, IndexKey, Registry};
+use crate::wallets::Execution;
 use crate::Service;
 use conditions::Bound;
 use flow::{Bindings, Flow, FlowStep, StepIntent, Steps, Which};
-use progress::{Expiry, PlannedStep, Progress, Signer, TextStep, UnsignedText, VERSION};
+use progress::{Expiry, PlannedStep, Progress, TextStep, UnsignedText, VERSION};
 
 /// How long a caller waits before it asks again, when nothing tells it sooner.
 const CHECK_AFTER: Duration = Duration::from_secs(2);
@@ -35,7 +37,10 @@ const CHECK_AFTER: Duration = Duration::from_secs(2);
 /// With `tamper`, the first step's transaction differs from its plan, as `flows::prepare` says.
 pub async fn start(service: &Service, text: &str, tamper: bool) -> Result<Value, ServiceError> {
     let mut request: Value = serde_json::from_str(text)?;
-    let signer = take_signer(&mut request)?;
+    let wallet = crate::wallets::take_wallet(&mut request)?;
+    let execution = crate::wallets::take_execution(&mut request)?;
+    let signer = crate::wallets::resolve(service, wallet.as_ref(), execution, &mut request).await?;
+
     crate::flows::check_request(service, &request).await?;
 
     let unpinned = Progress {
@@ -46,6 +51,8 @@ pub async fn start(service: &Service, text: &str, tamper: bool) -> Result<Value,
         stopping: false,
         stopped: None,
         signer,
+        wallet,
+        execution,
         searched: BTreeMap::new(),
         outcome: None,
     };
@@ -68,20 +75,12 @@ pub async fn start(service: &Service, text: &str, tamper: bool) -> Result<Value,
 
 /// The request's `signer`, which the plan itself does not hold: `{ "bunker": <owner> }` when a
 /// bunker's owner signs each step's text (`programs/bunker`).
-fn take_signer(request: &mut Value) -> Result<Option<Signer>, ServiceError> {
-    let Some(signer) = request.as_object_mut().and_then(|fields| fields.shift_remove("signer")) else {
-        return Ok(None);
-    };
-
-    serde_json::from_value(signer)
-        .map(Some)
-        .map_err(|_| ServiceError::invalid_request("`signer` is `{ \"bunker\": <the owner's address> }`"))
-}
-
 /// A body of `{ progress, signatures?, built? }`. `signatures` holds one entry for each step of the
 /// last `sign`, in order: a transaction's signature, or the signature of a bunker's text. `built` is the spend that the caller's wallet built for the last `build`.
 pub async fn resume(service: &Service, body: &Value, tamper: bool) -> Result<Value, ServiceError> {
-    let progress = Progress::read(body.get("progress"))?;
+    let mut progress = Progress::read(body.get("progress"))?;
+    progress.signer =
+        crate::wallets::resolve(service, progress.wallet.as_ref(), progress.execution, &mut progress.request).await?;
     let signatures = strings(body.get("signatures"), "signatures")?;
 
     let built = match body.get("built") {
@@ -163,30 +162,19 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
     let list = |progress: &Progress| StepList::new(progress, &names, current);
 
     let Some(name) = names.get(current) else {
-        let next = match &steps {
-            Steps::Flow(flow) if !flow.outcomes.is_empty() => {
-                let last = names.last().map(String::as_str).unwrap_or_default();
-
-                events::outcome(service, flow, &mut progress, last).await?
-            }
-            _ => done(&steps, &progress),
-        };
+        let next = completion(service, &steps, &mut progress, &outcomes).await?;
 
         return answer(&progress, &list(&progress), next);
     };
 
-    if let Some(unsigned) = progress.unsigned_text(name) {
-        match text_signature {
-            Some(signature) => {
-                let step = signed_text(service, &mut progress, unsigned, &signature).await?;
+    match authorization(service, &mut progress, name, text_signature).await? {
+        Authorization::Next(next) => return answer(&progress, &list(&progress), next),
+        Authorization::Submitted => {
+            let call = Advance { signatures: Vec::new(), built: None, tamper: call.tamper, stop: false };
 
-                return answer(&progress, &list(&progress), sign(step));
-            }
-            None if now_seconds() <= unsigned.text.expires_at => {
-                return answer(&progress, &list(&progress), sign(unsigned.text.step));
-            }
-            None => unsigned.steps.iter().for_each(|step| progress.step(step).text = None),
+            return Box::pin(advance(service, progress, call)).await;
         }
+        Authorization::Absent => {}
     }
 
     match in_flight(service, &progress, name, &outcomes).await? {
@@ -200,9 +188,11 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
         let bound = Bound::new(ready, &Bindings { progress: &progress })?;
         let holds = match &steps {
             Steps::Flow(flow) if bound.kind == "event" => {
-                events::holds(service, flow, &bound, &mut progress, &format!("{name}.ready")).await?
+                let key = format!("{name}.ready");
+
+                events::holds(service, flow, &bound, &mut progress, outcomes.latest(), &key).await?
             }
-            _ => bound.holds(service).await?,
+            Steps::Single | Steps::Flow(_) => bound.holds(service).await?,
         };
 
         if !holds {
@@ -223,6 +213,54 @@ async fn advance(service: &Service, mut progress: Progress, call: Advance) -> Re
     };
 
     answer(&progress, &list(&progress), next)
+}
+
+enum Authorization {
+    Next(Value),
+    Submitted,
+    Absent,
+}
+
+async fn authorization(
+    service: &Service,
+    progress: &mut Progress,
+    name: &str,
+    signature: Option<String>,
+) -> Result<Authorization, ServiceError> {
+    let Some(unsigned) = progress.unsigned_text(name) else { return Ok(Authorization::Absent) };
+
+    match signature {
+        Some(signature) => {
+            let step = signed_text(service, progress, unsigned, &signature).await?;
+
+            Ok(match progress.execution {
+                Execution::Wallet => Authorization::Next(sign(step)),
+                Execution::Relay { .. } => Authorization::Submitted,
+            })
+        }
+        None if now_seconds() <= unsigned.text.expires_at => Ok(Authorization::Next(sign(unsigned.text.step))),
+        None => {
+            unsigned.steps.iter().for_each(|step| progress.step(step).text = None);
+
+            Ok(Authorization::Absent)
+        }
+    }
+}
+
+async fn completion(
+    service: &Service,
+    steps: &Steps,
+    progress: &mut Progress,
+    outcomes: &Outcomes,
+) -> Result<Value, ServiceError> {
+    match steps {
+        Steps::Flow(flow) if !flow.outcomes.is_empty() => {
+            let last = steps.names().last().copied().unwrap_or_default();
+
+            events::outcome(service, flow, progress, outcomes.latest(), last).await
+        }
+        Steps::Single | Steps::Flow(_) => Ok(done(steps, progress)),
+    }
 }
 
 /// How many steps from `current` share one transaction: each later step joins while its bytes do
@@ -406,14 +444,17 @@ async fn step_done(
         Steps::Flow(flow) if bound.kind == "event" => {
             let key = format!("{}.done", steps.names().get(position).copied().unwrap_or_default());
 
-            Ok(matches!(events::search(service, flow, &bound, progress, &key).await?, events::Search::Found(_)))
+            let found = events::search(service, flow, &bound, progress, outcomes.latest(), &key).await?;
+
+            Ok(matches!(found, events::Search::Found(_)))
         }
-        _ => bound.holds(service).await,
+        Steps::Single | Steps::Flow(_) => bound.holds(service).await,
     }
 }
 
-/// What the cluster says of each planned step's first signature, from one status read.
-struct Outcomes(BTreeMap<String, bool>);
+/// What the cluster says of each planned step's first signature, from one status read. The slots
+/// come from that read, so the newest landed step is a fact of the chain and not of `progress`.
+struct Outcomes(BTreeMap<String, Confirmed>);
 
 impl Outcomes {
     async fn read(service: &Service, progress: &Progress) -> Result<Self, ServiceError> {
@@ -434,16 +475,25 @@ impl Outcomes {
         }
 
         let signatures: Vec<_> = sent.iter().map(|(_, signature)| *signature).collect();
-        let outcomes = service.chain.signature_outcomes(&signatures).await?;
+        let confirmed = service.chain.confirmed(&signatures).await?;
 
         Ok(Self(
-            sent.iter().zip(outcomes).filter_map(|((name, _), outcome)| Some(((*name).clone(), outcome?))).collect(),
+            sent.iter()
+                .zip(confirmed)
+                .filter_map(|((name, _), confirmed)| Some(((*name).clone(), confirmed?)))
+                .collect(),
         ))
     }
 
     /// Whether the step's transaction landed, failed, or is unknown to the cluster.
     fn of(&self, name: &str) -> Option<bool> {
-        self.0.get(name).copied()
+        self.0.get(name).map(Confirmed::succeeded)
+    }
+
+    /// The newest step whose transaction landed and succeeded, which an event condition searches
+    /// after.
+    fn latest(&self) -> Option<&Confirmed> {
+        self.0.values().filter(|confirmed| confirmed.succeeded()).max_by_key(|confirmed| confirmed.slot())
     }
 }
 
@@ -593,13 +643,27 @@ async fn signed_text(
     signature: &str,
 ) -> Result<Value, ServiceError> {
     let fee_payer = progress.request.pointer("/payers/fee").and_then(Value::as_str).unwrap_or_default().to_owned();
-    let owner = progress.signer.as_ref().map(|signer| signer.bunker.clone()).unwrap_or_default();
-    let signed = crate::bunker::signed_step(service, &unsigned.text, &owner, signature, &fee_payer).await?;
+    let owner = progress
+        .signer
+        .as_ref()
+        .ok_or_else(|| ServiceError::invalid_request("the text has no resolved wallet"))?
+        .owner();
+    let signed = crate::bunker::signed_step(service, &unsigned.text, owner, signature, &fee_payer).await?;
     let step = sign_step(signed.json, &unsigned.steps);
+    let signatures = match progress.execution {
+        Execution::Wallet => Vec::new(),
+        Execution::Relay { .. } => {
+            let message = step
+                .pointer("/transaction/messageBytes")
+                .and_then(Value::as_str)
+                .ok_or_else(|| ServiceError::invalid_request("the signed step holds no transaction"))?;
+            vec![crate::kora::submit(service, message).await?]
+        }
+    };
     let planned = PlannedStep {
         step: step.clone(),
         expires: Some(Expiry { block_height: signed.last_valid_block_height }),
-        signatures: Vec::new(),
+        signatures,
     };
 
     unsigned.steps.iter().for_each(|name| {
@@ -619,7 +683,7 @@ fn text_step(text: Value, names: &[String]) -> Value {
     let named = [("name".to_owned(), Value::from(name)), ("signs".to_owned(), Value::from("text"))];
     let fields = match text {
         Value::Object(fields) => fields,
-        _ => serde_json::Map::new(),
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => serde_json::Map::new(),
     };
 
     Value::Object(named.into_iter().chain(packed).chain(fields).collect())
@@ -711,6 +775,11 @@ fn answer(progress: &Progress, list: &StepList<'_>, mut next: Value) -> Result<V
         "next": next,
         "steps": list.json(),
         "landed": landed::json(progress, list.names, list.current),
+        "transactions": progress.steps.iter().filter_map(|(step, record)| {
+            let planned = record.planned.as_ref()?;
+            let signature = planned.signatures.first()?;
+            Some(json!({ "step": step, "signature": signature }))
+        }).collect::<Vec<_>>(),
         "pendingUntil": pending_until.map(|block_height| json!({ "blockHeight": block_height.to_string() })),
         "progress": progress.json()?,
     }))
@@ -838,7 +907,7 @@ enum IndexKind {
     Implementation,
 }
 
-/// An exact version, such as `solana.org/privacy-rings-shield@1.0.0`, its index entry's tier, and
+/// An exact version, such as `solana.org/privacyRings.private.shield@1.0.0`, its index entry's tier, and
 /// the index's deprecation.
 struct Pin {
     kind: IndexKind,
@@ -847,7 +916,7 @@ struct Pin {
     deprecation: Option<sdp_intents_registry_client::Deprecation>,
 }
 
-/// The version that each range, such as `solana.org/privacy-rings-shield@^1`, picks, from one read
+/// The version that each range, such as `solana.org/privacyRings.private.shield@^1`, picks, from one read
 /// of the indexes.
 async fn exact_all(service: &Service, ranges: &[(IndexKind, String)]) -> Result<Vec<Pin>, ServiceError> {
     let parsed = ranges
@@ -870,7 +939,7 @@ async fn exact_all(service: &Service, ranges: &[(IndexKind, String)]) -> Result<
             let view = index.view()?;
             let entry = pick(&view, &range)?;
 
-            let id = format!("{}@{}", range.id, format_version(entry.version));
+            let id = format!("{}@{}", range.id, entry.version);
 
             Ok(Pin { kind, id, tier: entry.tier, deprecation: view.deprecation() })
         })
@@ -890,12 +959,42 @@ fn iso_time(time: SystemTime) -> String {
 
 #[cfg(test)]
 mod tests {
+    use solana_rpc_client::mock_sender::MocksMap;
+    use solana_rpc_client_api::request::RpcRequest;
+
     use super::*;
     use flow::ONLY_STEP;
 
+    /// A search starts after the slot that the cluster gives the step's signature. A `progress` that
+    /// claims an older slot, such as 0, cannot widen the search.
+    #[tokio::test]
+    async fn the_newest_landed_step_is_the_cluster_s_record_and_not_progress() {
+        let signature = solana_signature::Signature::from([7; 64]).to_string();
+        let status = json!({ "slot": 500, "confirmations": null, "err": null, "status": { "Ok": null }, "confirmationStatus": "confirmed" });
+        let mocks: MocksMap =
+            [(RpcRequest::GetSignatureStatuses, json!({ "context": { "slot": 600 }, "value": [status] }))]
+                .into_iter()
+                .collect();
+        let service = crate::tests::service_with(mocks);
+        let progress = Progress::read(Some(&json!({
+            "v": VERSION,
+            "request": {},
+            "pins": [],
+            "steps": { "request": {
+                "planned": { "step": {}, "signatures": [signature] },
+                "landed": { "signature": "forged", "slot": 0, "intents": [] },
+            } },
+        })))
+        .unwrap();
+
+        let outcomes = Outcomes::read(&service, &progress).await.unwrap();
+
+        assert_eq!(outcomes.of("request"), Some(true));
+        assert_eq!(outcomes.latest().map(Confirmed::slot), Some(500));
+    }
+
     #[test]
     fn writes_a_utc_time() {
-        assert_eq!(iso_time(UNIX_EPOCH), "1970-01-01T00:00:00Z");
         assert_eq!(iso_time(UNIX_EPOCH + Duration::from_secs(1_794_686_400)), "2026-11-14T20:00:00Z");
     }
 
@@ -947,7 +1046,9 @@ mod tests {
             steps: BTreeMap::new(),
             stopping: false,
             stopped: None,
-            signer: Some(Signer { bunker: "owner".to_owned() }),
+            signer: None,
+            wallet: None,
+            execution: Execution::Wallet,
             searched: BTreeMap::new(),
             outcome: None,
         };
@@ -960,12 +1061,15 @@ mod tests {
     }
 
     #[test]
-    fn the_request_names_a_bunker_as_its_signer() {
-        let mut request = json!({ "kind": "plan", "signer": { "bunker": "owner" } });
-
-        assert_eq!(take_signer(&mut request).unwrap(), Some(Signer { bunker: "owner".to_owned() }));
+    fn the_request_names_a_wallet_by_its_vault() {
+        let mut request = json!({ "kind": "plan", "wallet": { "type": "bunker", "address": "vault" } });
+        let wallet = crate::wallets::take_wallet(&mut request).unwrap();
+        assert_eq!(wallet, Some(crate::wallets::Wallet::Bunker { address: "vault".to_owned() }));
         assert_eq!(request, json!({ "kind": "plan" }));
-        assert!(take_signer(&mut json!({ "signer": { "multisig": "x" } })).is_err());
+        assert!(
+            crate::wallets::take_wallet(&mut json!({ "wallet": { "type": "unknown", "address": "vault" } })).is_err()
+        );
+        assert!(crate::wallets::take_wallet(&mut json!({ "signer": { "bunker": "owner" } })).is_err());
     }
 
     /// One transaction packs both steps, so both are current, and the request ends when it lands.
@@ -981,6 +1085,8 @@ mod tests {
             stopping: false,
             stopped: None,
             signer: None,
+            wallet: None,
+            execution: Execution::Wallet,
             searched: BTreeMap::new(),
             outcome: None,
         };

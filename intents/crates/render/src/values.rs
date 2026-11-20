@@ -5,14 +5,10 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use sdp_intents_engine::{Chain, Recipe};
+use sdp_intents_spec::mint::{mint_decimals, MintAccount, NATIVE_MINT};
 use sdp_intents_spec::{Address, BaseType, SpecError, ValueRef, ValueSource, ValueType};
 
 use crate::RenderError;
-
-/// SOL has 9 decimals, and an interface names it by the System program's address.
-const SOL_DECIMALS: u8 = 9;
-/// A mint's decimals are byte 44 of its data, for SPL Token and Token-2022.
-const MINT_DECIMALS_OFFSET: usize = 44;
 
 /// The document whose address table a `ValueRef` with source `Address` indexes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -48,10 +44,23 @@ pub struct Values<'r, 'a, C> {
     /// The message of each intent output's witness, in the order of the outputs. The caller
     /// checked each witness against its output first.
     pub intents: &'r [String],
-    /// The message of the stated intent input, which [`stated_intent_message`] renders.
+    /// The message of the stated intent input, which [`crate::stated_intent_message`] renders.
     pub stated_intent: Option<&'r str>,
     /// The labels that the message prints in place of their addresses (`names.rs`).
     pub names: &'r [crate::Name],
+    /// The inputs that the signed transaction does not bind, such as a flow's inputs that a later
+    /// step sets. Each prints as [`UNBOUND`], because no byte that the signer checks holds it.
+    pub unbound: u64,
+}
+
+/// What a message prints for an input that the signed transaction does not bind.
+pub const UNBOUND: &str = "(set by a later step)";
+
+impl<'r, 'a, C> Values<'r, 'a, C> {
+    /// The values of `recipe` on `chain`, with no outputs, intent witnesses, stated intent, or names.
+    pub fn new(recipe: &'r Recipe<'a>, chain: &'r C) -> Self {
+        Self { recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[], unbound: 0 }
+    }
 }
 
 impl<'r, C: Chain> Values<'r, '_, C> {
@@ -59,6 +68,10 @@ impl<'r, C: Chain> Values<'r, '_, C> {
         let inputs = self.recipe.interface().inputs()?;
         let input = inputs.get(usize::from(index)).ok_or(SpecError::BadIndex)?;
         let value_type = input.value_type()?;
+
+        if self.unbound.checked_shr(u32::from(index)).is_some_and(|bits| bits & 1 == 1) {
+            return Ok(Typed { value: Value::Text(UNBOUND), base: BaseType::String, decimals: None });
+        }
 
         if value_type.base == BaseType::StatedIntent {
             let message = self.stated_intent.ok_or(RenderError::NoWitness)?;
@@ -70,7 +83,18 @@ impl<'r, C: Chain> Values<'r, '_, C> {
         let mint = input.amount_mint()?;
         let decimals = match mint.source {
             ValueSource::None => None,
-            _ => Some(self.decimals(&self.address(mint, Table::Interface)?)?),
+            ValueSource::Input
+            | ValueSource::Output
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Address
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => Some(self.decimals(&self.address(mint, Table::Interface)?)?),
         };
 
         Ok(Typed { value, base: value_type.base, decimals })
@@ -118,7 +142,18 @@ impl<'r, C: Chain> Values<'r, '_, C> {
 
                 Value::Address(match value.source {
                     ValueSource::IntentInterface => stated.versions.interface,
-                    _ => stated.versions.implementation,
+                    ValueSource::IntentImplementation => stated.versions.implementation,
+                    ValueSource::None
+                    | ValueSource::Input
+                    | ValueSource::Output
+                    | ValueSource::Payer
+                    | ValueSource::Account
+                    | ValueSource::Address
+                    | ValueSource::Literal
+                    | ValueSource::Bumps
+                    | ValueSource::StepOutput
+                    | ValueSource::StepFact
+                    | ValueSource::StatedBuild => return Err(RenderError::Spec(SpecError::BadCode)),
                 })
             }
             ValueSource::None
@@ -131,7 +166,13 @@ impl<'r, C: Chain> Values<'r, '_, C> {
 
         match typed {
             Value::Address(address) => Ok(address),
-            _ => Err(RenderError::Spec(SpecError::BadCode)),
+            Value::Absent
+            | Value::Unsigned(_)
+            | Value::Signed(_)
+            | Value::Bool(_)
+            | Value::Text(_)
+            | Value::Bytes(_)
+            | Value::List(_) => Err(RenderError::Spec(SpecError::BadCode)),
         }
     }
 
@@ -139,12 +180,28 @@ impl<'r, C: Chain> Values<'r, '_, C> {
         let typed = match value.source {
             ValueSource::Input => self.input_value(value.index)?,
             ValueSource::Output => self.output(value.index)?.value,
-            _ => Value::Absent,
+            ValueSource::None
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Address
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => Value::Absent,
         };
 
         match typed {
             Value::Unsigned(integer) => Ok(integer),
-            _ => Err(RenderError::Spec(SpecError::BadCode)),
+            Value::Absent
+            | Value::Signed(_)
+            | Value::Bool(_)
+            | Value::Address(_)
+            | Value::Text(_)
+            | Value::Bytes(_)
+            | Value::List(_) => Err(RenderError::Spec(SpecError::BadCode)),
         }
     }
 
@@ -162,7 +219,7 @@ impl<'r, C: Chain> Values<'r, '_, C> {
             .chain(output_mints)
             .filter(|mint| mint.source != ValueSource::None)
             .map(|mint| self.address(mint, Table::Interface))
-            .filter(|address| address.as_ref().map_or(true, |address| *address != Address::default()))
+            .filter(|address| address.as_ref().map_or(true, |address| *address != NATIVE_MINT))
             .collect()
     }
 
@@ -172,7 +229,18 @@ impl<'r, C: Chain> Values<'r, '_, C> {
 
         match mint.source {
             ValueSource::None => Ok(None),
-            _ => self.address(mint, Table::Interface).map(Some),
+            ValueSource::Input
+            | ValueSource::Output
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Address
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => self.address(mint, Table::Interface).map(Some),
         }
     }
 
@@ -198,13 +266,13 @@ impl<'r, C: Chain> Values<'r, '_, C> {
     }
 
     pub fn decimals(&self, mint: &Address) -> Result<u8, RenderError> {
-        if *mint == Address::default() {
-            return Ok(SOL_DECIMALS);
-        }
+        let account = match *mint == NATIVE_MINT {
+            true => None,
+            false => Some(self.chain.account(mint).ok_or(RenderError::Unresolved)?),
+        };
+        let account = account.as_ref().map(|account| MintAccount { owner: account.owner, data: account.data });
 
-        let account = self.chain.account(mint).ok_or(RenderError::Unresolved)?;
-
-        account.data.get(MINT_DECIMALS_OFFSET).copied().ok_or(RenderError::NotAMint(*mint))
+        mint_decimals(mint, account).ok_or(RenderError::NotAMint(*mint))
     }
 
     /// Reads an input without its amount display, so that a mint reads without its own decimals.
@@ -275,10 +343,10 @@ impl<'v> Reader<'v> {
                 Value::Bytes(self.take(len)?)
             }
             BaseType::U8 | BaseType::U16 | BaseType::U32 | BaseType::U64 | BaseType::U128 => {
-                Value::Unsigned(u128::from_le_bytes(widen(self.take(width(base))?, 0)?))
+                Value::Unsigned(u128::from_le_bytes(widen(self.integer(base)?, 0)?))
             }
             BaseType::I8 | BaseType::I16 | BaseType::I32 | BaseType::I64 | BaseType::I128 => {
-                let bytes = self.take(width(base))?;
+                let bytes = self.integer(base)?;
                 let fill = if bytes.last().is_some_and(|top| top & 0x80 != 0) { 0xff } else { 0 };
 
                 Value::Signed(i128::from_le_bytes(widen(bytes, fill)?))
@@ -286,6 +354,10 @@ impl<'v> Reader<'v> {
         };
 
         Ok(value)
+    }
+
+    fn integer(&mut self, base: BaseType) -> Result<&'v [u8], RenderError> {
+        self.take(base.integer_len().ok_or(SpecError::BadCode)?)
     }
 
     fn array(&mut self) -> Result<[u8; 32], RenderError> {
@@ -311,16 +383,6 @@ fn widen(bytes: &[u8], fill: u8) -> Result<[u8; 16], RenderError> {
     wide.get_mut(..bytes.len()).ok_or(SpecError::OutOfBounds)?.copy_from_slice(bytes);
 
     Ok(wide)
-}
-
-fn width(base: BaseType) -> usize {
-    match base {
-        BaseType::U8 | BaseType::I8 => 1,
-        BaseType::U16 | BaseType::I16 => 2,
-        BaseType::U32 | BaseType::I32 => 4,
-        BaseType::U64 | BaseType::I64 => 8,
-        _ => 16,
-    }
 }
 
 #[cfg(test)]

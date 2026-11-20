@@ -5,15 +5,16 @@
 
 use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
+use sdp_intents_builder::payer::{payer_for, SquadsV4};
 use sdp_intents_builder::programs::SYSTEM;
 use sdp_intents_builder::{Build, Meta};
 
-use crate::config::{string_output, ConfigTransaction};
-use crate::message::StoredMessage;
+use crate::config::{ConfigTransaction, MembersChange};
+use crate::message::{LoadedMessage, StoredMessage};
 use crate::refusal::{finish, Refusal, Stop};
 use crate::squads::{
-    Multisig, Proposal, VaultTransaction, ACTIVE, APPROVED, CONFIG_TRANSACTION_EXECUTE, EXECUTE, PROPOSAL_APPROVE,
-    SQUADS, VAULT_TRANSACTION_EXECUTE, VOTE,
+    multisig_len, Multisig, Proposal, VaultTransaction, ACTIVE, APPROVED, CONFIG_TRANSACTION_EXECUTE, EXECUTE,
+    PROPOSAL_APPROVE, SQUADS, VAULT_TRANSACTION_EXECUTE, VOTE,
 };
 
 /// The accounts of an approval and an execution.
@@ -83,16 +84,23 @@ impl Vote {
             Self::ApproveConfig | Self::ExecuteConfig => {
                 let stored = ConfigTransaction::read(&data.transaction)?;
                 require_ours(ours(stored.multisig) && stored.index == transaction_index)?;
-                build.output(&string_output(&stored.change)?);
+                build.output_bytes(stored.change.as_bytes())?;
 
-                self.emit(build, accounts, &[])
+                let funding = match self {
+                    Self::ExecuteConfig => {
+                        config_funding(&settings, data.multisig.len(), stored.members_change, accounts.member.address())
+                    }
+                    Self::ApproveTransaction | Self::ExecuteTransaction | Self::ApproveConfig => None,
+                };
+
+                self.emit(build, accounts, funding.as_ref().map_or(&[], |funding| funding.as_slice()))
             }
         }
     }
 
-    /// The vote's Squads instruction. A vault transaction's execution names the stored message's
-    /// keys, and a config transaction's execution funds a larger multisig from the rent payer.
-    fn emit(self, build: &mut Build<'_>, accounts: &BuildVoteV1, keys: &[Meta]) -> core::result::Result<(), Stop> {
+    /// The vote's Squads instruction, with `optional` after its fixed accounts. A vault transaction's
+    /// execution names the stored message's keys, and a config transaction's execution its funding.
+    fn emit(self, build: &mut Build<'_>, accounts: &BuildVoteV1, optional: &[Meta]) -> core::result::Result<(), Stop> {
         let multisig = accounts.multisig.address();
         let member = accounts.member.address();
         let proposal = accounts.proposal.address();
@@ -110,23 +118,44 @@ impl Vote {
                     Meta::signer(member),
                 ];
 
-                (fixed.into_iter().chain(keys.iter().copied()).collect(), &VAULT_TRANSACTION_EXECUTE)
+                (fixed.into_iter().chain(optional.iter().copied()).collect(), &VAULT_TRANSACTION_EXECUTE)
             }
-            Self::ExecuteConfig => (
-                alloc::vec![
+            Self::ExecuteConfig => {
+                let fixed = [
                     Meta::writable(multisig),
                     Meta::signer(member),
                     Meta::writable(proposal),
                     Meta::readonly(transaction),
-                    Meta::rent_payer(),
-                    Meta::readonly(&SYSTEM),
-                ],
-                &CONFIG_TRANSACTION_EXECUTE,
-            ),
+                ];
+
+                (fixed.into_iter().chain(optional.iter().copied()).collect(), &CONFIG_TRANSACTION_EXECUTE)
+            }
         };
 
-        build.instruction(&SQUADS, &metas, data).map_err(|error| Stop::Failed(error.into()))
+        Ok(build.instruction(&SQUADS, &metas, data)?)
     }
+}
+
+/// The optional payer and System program of `config_transaction_execute`. Squads takes them only
+/// for actions that add a member, and grows the multisig from the payer only when the members do not
+/// fit. The rent payer funds that growth, and the member stands as the payer when nothing grows,
+/// because the planner refuses a rent payer that funds no account.
+fn config_funding(
+    settings: &Multisig,
+    multisig_data_len: usize,
+    change: MembersChange,
+    member: &Address,
+) -> Option<[Meta; 2]> {
+    if change.added == 0 {
+        return None;
+    }
+
+    let payer = match multisig_len(change.members_after(settings.members)) > multisig_data_len {
+        true => Meta::writable_signer(&payer_for::<SquadsV4>()),
+        false => Meta::writable_signer(member),
+    };
+
+    Some([payer, Meta::readonly(&SYSTEM)])
 }
 
 fn require_ours(ours: bool) -> core::result::Result<(), Stop> {
@@ -177,14 +206,14 @@ fn executable(settings: &Multisig, proposal: &Proposal<'_>) -> core::result::Res
 fn loaded<'d>(
     build: &mut Build<'_>,
     message: StoredMessage<'d>,
-) -> core::result::Result<Option<StoredMessage<'d>>, Stop> {
+) -> core::result::Result<Option<LoadedMessage<'d>>, Stop> {
     let tables = message.lookup_tables();
 
     if tables.is_empty() {
-        return Ok(Some(message));
+        return Ok(Some(message.load(&[])?));
     }
 
-    match build.require_accounts(&tables).map_err(|error| Stop::Failed(error.into()))? {
+    match build.require_accounts(&tables)? {
         Some(views) => Ok(Some(message.load(views)?)),
         None => Ok(None),
     }

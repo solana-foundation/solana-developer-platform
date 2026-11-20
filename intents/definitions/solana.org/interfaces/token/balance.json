@@ -1,0 +1,23 @@
+{
+  "spec": "sdp-intents@1.1",
+  "kind": "interface",
+  "id": "solana.org/token.balance",
+  "version": "1.0.0",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": {
+      "solana.org/splToken.balance": ["1.0.0"],
+      "solana.org/token2022.balance": ["1.0.0"]
+    }
+  },
+  "read": true,
+  "inputs": [
+    { "name": "owner", "type": "address" },
+    { "name": "mint", "type": "mint" }
+  ],
+  "outputs": [
+    { "name": "amount", "type": "u64", "display": { "amount": { "mint": "{inputs.mint}" } } }
+  ],
+  "display": "Balance of {inputs.mint} held by {inputs.owner}",
+  "postConditions": []
+}

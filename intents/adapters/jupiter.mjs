@@ -8,11 +8,12 @@
 // also approve a delegate on the owner's input token account, so that the planner refuses the plan
 // for its `noAuthorityChange` postcondition. The playground uses that switch.
 //
-// The process also serves POST /kamino/vaults, the remote read of `kamino-vaults` (kamino-vaults.mjs).
+// The process also serves POST /kamino/vaults, the remote read of `kamino.vault.list` (kamino-vaults.mjs).
 
 import { createServer } from "node:http";
 
 import { kaminoVaults } from "./kamino-vaults.mjs";
+import { httpError, upstreamJson } from "./upstream.mjs";
 
 const PORT = Number(process.env.PORT ?? 8791);
 const JUPITER = process.env.JUPITER_API ?? "https://lite-api.jup.ag/swap/v1";
@@ -42,11 +43,7 @@ async function jupiter(path, init) {
       continue;
     }
 
-    const text = await response.text();
-
-    if (!response.ok) throw Object.assign(new Error(`Jupiter answered ${response.status}: ${text}`), { status: 502 });
-
-    return JSON.parse(text);
+    return upstreamJson("Jupiter", response);
   }
 }
 
@@ -86,7 +83,7 @@ function approval(source, owner, amount) {
 async function answer(call) {
   const leg = LEGS[call.interface?.name]?.(call.inputs ?? {});
 
-  if (!leg) throw Object.assign(new Error(`no route for the interface ${call.interface?.name}`), { status: 422 });
+  if (!leg) throw httpError(422, `no route for the interface ${call.interface?.name}`);
 
   const query = new URLSearchParams({
     inputMint: leg.from,
@@ -97,9 +94,9 @@ async function answer(call) {
   });
   const quote = await jupiter(`/quote?${query}`);
 
-  if (quote.error || !quote.outAmount) throw Object.assign(new Error(`Jupiter has no route: ${JSON.stringify(quote)}`), { status: 422 });
+  if (quote.error || !quote.outAmount) throw httpError(422, `Jupiter has no route: ${JSON.stringify(quote)}`);
   if (BigInt(quote.outAmount) < BigInt(leg.least)) {
-    throw Object.assign(new Error(`the route pays ${quote.outAmount}, below ${leg.least}`), { status: 422 });
+    throw httpError(422, `the route pays ${quote.outAmount}, below ${leg.least}`);
   }
 
   const swap = await jupiter("/swap-instructions", {
@@ -114,7 +111,7 @@ async function answer(call) {
     }),
   });
 
-  if (swap.error) throw Object.assign(new Error(`Jupiter refused the swap: ${swap.error}`), { status: 502 });
+  if (swap.error) throw httpError(502, `Jupiter refused the swap: ${swap.error}`);
 
   // A v1 transaction holds its budget in the header, so the ComputeBudget instructions go.
   const instructions = [...swap.setupInstructions, swap.swapInstruction, swap.cleanupInstruction, ...swap.otherInstructions]

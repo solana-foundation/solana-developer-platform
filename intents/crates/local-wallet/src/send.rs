@@ -1,6 +1,8 @@
 //! Signs and sends. Before it signs, the wallet verifies the transaction against its own RPC:
 //! every instruction must sit in a segment that the verifier proves, unless the caller lists it as
-//! one that it accepts unverified, as an intent with its onchain checks off needs. Each spend from
+//! one that it accepts unverified, as an intent with its onchain checks off needs. A relayed
+//! transaction ([`Relay`]) takes no such list: the wallet reads its shape itself and signs it with
+//! the fee payer's key alone. Each spend from
 //! the Privacy Rings pool must sit in a shielded segment, and be exactly an instruction that the
 //! wallet built from the statement that the segment's intent requires. The notes are hidden
 //! onchain, so the key holder is the one party that can check them.
@@ -9,6 +11,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use sdp_intents_client::message::WireMessage;
+use sdp_intents_client::relay::Relay;
 use std::collections::HashMap;
 
 use sdp_intents_planner::{Instruction, ProviderSignature, ShieldedSpend, VerifiedTransaction};
@@ -35,23 +38,54 @@ impl Wallet {
         let known =
             sdp_intents_client::json::known_intents(body.get("intents")).map_err(WalletError::invalid_request)?;
 
-        let spent = self.check(&message, &accepted, &known)?;
-        let signature = self.client.send_presigned(&message, &self.keys.keypairs(), &presigned(body)?)?;
-        self.forget(&spent)?;
+        let book = sdp_intents_client::json::book(body.get("labels")).map_err(WalletError::invalid_request)?;
+        let approved = self.check(&message, &accepted, &known, book.as_ref())?;
+        let signers = match approved.relay {
+            Some(relay) => vec![self.keys.keypair_of(relay.fee_payer()).ok_or_else(|| {
+                WalletError::refused("unknownFeePayer", "the wallet holds no key of the relay's fee payer")
+            })?],
+            None => self.keys.keypairs(),
+        };
+        let signature = self.client.send_presigned(&message, &signers, &presigned(body)?)?;
+        self.forget(&approved.spent)?;
 
         Ok(json!({ "signature": signature.to_string() }))
     }
 
-    /// Returns the fingerprints of the spends that the transaction signs, which the wallet forgets
-    /// once it sends, so that it signs each spend once.
-    fn check(&self, message: &[u8], accepted: &[usize], known: &[Vec<u8>]) -> Result<Vec<Vec<u8>>, WalletError> {
+    fn check(
+        &self,
+        message: &[u8],
+        accepted: &[usize],
+        known: &[Vec<u8>],
+        book: Option<&Address>,
+    ) -> Result<Approved, WalletError> {
         let transaction = self.client.decode(&WireMessage::parse(message)?)?;
+        let relay = Relay::parse(&transaction).map_err(|error| WalletError::refused("relay", error.to_string()))?;
+
+        if relay.is_some() && !accepted.is_empty() {
+            return Err(WalletError::refused(
+                "unverified",
+                "a relayed transaction takes no list of instructions to accept unverified",
+            ));
+        }
+
         let known: Vec<&[u8]> = known.iter().map(Vec::as_slice).collect();
-        let verified = self.client.verify(&transaction, &known)?;
+        let verified = self.client.verify(&transaction, &known, book)?;
+        let accepted = match relay {
+            Some(_) => verified.unverified.as_slice(),
+            None => accepted,
+        };
         let built = self.built.lock().map_err(|_| WalletError::failed("wallet", "the record of spends is poisoned"))?;
         let pool = Address(pool_program().to_bytes());
+        let spent = review(&Review {
+            verified: &verified,
+            instructions: &transaction.instructions,
+            pool,
+            accepted,
+            built: &built,
+        })?;
 
-        review(&Review { verified: &verified, instructions: &transaction.instructions, pool, accepted, built: &built })
+        Ok(Approved { spent, relay })
     }
 
     fn forget(&self, spent: &[Vec<u8>]) -> Result<(), WalletError> {
@@ -63,6 +97,14 @@ impl Wallet {
 
         Ok(())
     }
+}
+
+/// What the review allows. `spent` holds the fingerprints of the spends that the transaction signs,
+/// which the wallet forgets once it sends, so that it signs each spend once. A relay signs with its
+/// fee payer's key alone.
+struct Approved {
+    spent: Vec<Vec<u8>>,
+    relay: Option<Relay>,
 }
 
 /// What the wallet reviews before it signs.

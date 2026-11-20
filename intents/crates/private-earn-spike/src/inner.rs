@@ -2,25 +2,24 @@
 //! before it leaves, then turned into the registry's `check_intent` call
 //! (`sdp_intents_client::check_call`). Nothing here knows which intent it plans.
 
+use crate::surfnet::token_amount;
+use crate::text;
 use sdp_intents_chain::{CachedRpc, Freshness};
 use sdp_intents_client::check_call::{self, CheckInstruction};
 use sdp_intents_compiler::Catalog;
-use sdp_intents_planner::{
-    Account, AccountMap, Budget, IntentDocuments, Payers, Plan, PlanRequest, Planner, ShieldedLeg, Simulation, Step,
-    Transaction,
-};
+use sdp_intents_planner::{Account, AccountMap, Budget, Plan, Planner, ShieldedLeg, Simulation, Step, Transaction};
 use sdp_intents_spec::{AccountRole, Address as SpecAddress};
 use solana_address::Address;
 use solana_instruction::AccountMeta;
 
 /// The interfaces and implementations of `intents/definitions` that the spike plans.
 const DEFINITIONS: [&str; 6] = [
-    "interfaces/vault.deposit/1.0.0.json",
-    "interfaces/vault.withdraw/1.0.0.json",
-    "implementations/kamino-deposit/1.0.0.json",
-    "implementations/kamino-withdraw/1.0.0.json",
-    "implementations/jupiter-lend-deposit/1.0.0.json",
-    "implementations/jupiter-lend-withdraw/1.0.0.json",
+    "interfaces/vault/deposit.json",
+    "interfaces/vault/withdraw.json",
+    "implementations/kamino/vault/deposit.json",
+    "implementations/kamino/vault/withdraw.json",
+    "implementations/jupiter/lend/vault/deposit.json",
+    "implementations/jupiter/lend/vault/withdraw.json",
 ];
 
 /// A spend's public legs, which the inner intent runs after.
@@ -55,13 +54,14 @@ pub async fn quote(chain: &CachedRpc, planned: &Planned, account: SpecAddress) -
     }
 
     let after = result.accounts.into_iter().next().flatten();
-    let amount = |account: Option<Account>| account.and_then(|account| token_amount(&account.data)).unwrap_or(0);
+    let amount = |account: Option<Account>| match account {
+        Some(account) if !account.data.is_empty() => {
+            token_amount(&account.owner, &account.data).ok_or_else(|| "the account is not a token account".to_owned())
+        }
+        _ => Ok(0),
+    };
 
-    amount(after).checked_sub(amount(before)).ok_or_else(|| "the account loses tokens".to_owned())
-}
-
-fn token_amount(data: &[u8]) -> Option<u64> {
-    data.get(64..72).and_then(|bytes| bytes.first_chunk::<8>()).map(|amount| u64::from_le_bytes(*amount))
+    amount(after)?.checked_sub(amount(before)?).ok_or_else(|| "the account loses tokens".to_owned())
 }
 
 /// The registry's `check_intent` for one planned intent: its data, and its accounts as the ring
@@ -92,25 +92,10 @@ pub fn catalog() -> Result<Catalog, String> {
 /// Plans `request`, a plan request in JSON with one intent, after a spend with `withdrawals`.
 pub async fn plan(chain: &CachedRpc, catalog: &Catalog, request: &str, legs: &Legs) -> Result<Planned, String> {
     let compiled = catalog.compile_plan(request).map_err(|report| report.render("request", request))?;
-    let request = PlanRequest {
-        intents: compiled
-            .intents
-            .iter()
-            .map(|intent| IntentDocuments {
-                interface: &intent.interface.bytes,
-                implementation: &intent.implementation.bytes,
-                intent: &intent.bytes,
-                witnesses: &[],
-                stated_steps: &[],
-            })
-            .collect(),
-        payers: Payers { fee: &compiled.payers.fee, rent: &compiled.payers.rent },
-        priority_fee_lamports: compiled.priority_fee_lamports,
-        valid_for_seconds: compiled.valid_for_seconds,
-        flow: None,
-    };
-    let scratch = SpecAddress(solana_signer::Signer::pubkey(&solana_keypair::Keypair::new()).to_bytes());
-    let mut planner = Planner::new(&request, scratch).map_err(text)?.after_spend(&legs.withdrawals, &legs.deposits);
+    let request = sdp_intents_client::plan_request(&compiled);
+    let mut planner = Planner::new(&request, sdp_intents_client::fresh_address())
+        .map_err(text)?
+        .after_spend(&legs.withdrawals, &legs.deposits);
     let mut accounts = AccountMap::default();
 
     loop {
@@ -139,8 +124,13 @@ impl CheckCall {
     }
 
     /// The plan's one intent as a `check_intent_message` call, which a private spend of a bunker
-    /// owner makes, and the check's expiry.
+    /// owner makes, and the check's expiry. The ring program refuses any book, because anyone can
+    /// write the buffer's, so a plan with labels fails here.
     pub fn message_from_plan(plan: &Plan, signer: &Address) -> Result<(Self, u64), String> {
+        if plan.intents.iter().any(|intent| intent.labels.is_some()) {
+            return Err("a private spend's text prints no labels".to_owned());
+        }
+
         Self::with_instruction(plan, signer, CheckInstruction::CheckIntentMessage)
     }
 
@@ -169,8 +159,4 @@ impl CheckCall {
 
         Ok((Self { data: call.data, accounts }, call.expires_at))
     }
-}
-
-fn text(cause: impl std::fmt::Display) -> String {
-    cause.to_string()
 }

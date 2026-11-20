@@ -1,16 +1,13 @@
 //! The Squads v4 instructions that SDP sends: a multisig, a vault transaction and its proposal, a
 //! vote, and an execution. `apply --squads` publishes definitions through them, and the tests of
-//! `solana.org/squads-v4-approve` set up a multisig with them.
-//! Squads is an Anchor program, so each instruction is the first 8 bytes of the SHA-256 of
-//! `global:<instruction>`, then the arguments in borsh.
-//!
-//! A vault transaction holds its instructions in Squads' compact message: the counts of signers,
-//! writable signers, and writable non-signers, then the account keys, then each instruction, each
-//! list behind a one-byte length, and the instruction data behind a two-byte length.
+//! `solana.org/squads.v4.approve` set up a multisig with them.
+//! Squads is an Anchor program, so each instruction is its Anchor discriminator, then the arguments
+//! in borsh. A vault transaction holds its instructions in Squads' compact message
+//! (`sdp_intents_engine::squads_message`).
 
-use sha2::{Digest as _, Sha256};
-
+use sdp_intents_engine::{squads_message, SquadsMessage, SquadsMessageError};
 use sdp_intents_planner::{AccountMeta, Instruction};
+use sdp_intents_registry_client::{borsh_bytes, instruction_discriminator};
 use sdp_intents_spec::{AccountRole, Address};
 
 /// `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf`.
@@ -120,15 +117,16 @@ pub struct VaultTransaction<'v> {
 impl VaultTransaction<'_> {
     /// Creates the vault transaction and its proposal. The proposer pays their rent.
     pub fn create(&self) -> Result<Vec<Instruction>, String> {
-        let message = Message::compile(self.instructions, &vault_address(self.multisig)?)?;
+        let message = vault_message(self.instructions, &vault_address(self.multisig)?)?;
 
-        self.create_encoded(&message.encode()?)
+        self.create_encoded(&message.bytes)
     }
 
     /// `create` for a message that the caller encoded in Squads' compact form, such as one that
     /// loads keys from lookup tables. `instructions` is unused.
     pub fn create_encoded(&self, message: &[u8]) -> Result<Vec<Instruction>, String> {
-        let args = [&[0u8, 0][..], &borsh_bytes(message)?, &[0]].concat();
+        let message = borsh_bytes(message).ok_or("the message is too long")?;
+        let args = [&[0u8, 0][..], &message, &[0]].concat();
         let create = instruction(
             "vault_transaction_create",
             &args,
@@ -160,7 +158,7 @@ impl VaultTransaction<'_> {
     pub fn approve_and_execute(&self) -> Result<Vec<Instruction>, String> {
         let proposal = proposal_address(self.multisig, self.index)?;
         let approve = approve(self.multisig, self.index, self.proposer)?;
-        let message = Message::compile(self.instructions, &vault_address(self.multisig)?)?;
+        let message = vault_message(self.instructions, &vault_address(self.multisig)?)?;
         let fixed = [
             readonly(self.multisig),
             writable(&proposal),
@@ -170,132 +168,37 @@ impl VaultTransaction<'_> {
         let execute = instruction(
             "vault_transaction_execute",
             &[],
-            fixed.into_iter().chain(message.execute_accounts()).collect(),
+            fixed.into_iter().chain(execute_accounts(&message)).collect(),
         );
 
         Ok(vec![approve, execute])
     }
 }
 
-/// The accounts of a vault transaction, ordered as Squads requires: writable signers, readonly
-/// signers, writable non-signers, then readonly non-signers.
-struct Message<'m> {
-    keys: Vec<AccountMeta>,
-    instructions: &'m [Instruction],
-}
-
-impl<'m> Message<'m> {
-    fn compile(instructions: &'m [Instruction], vault: &Address) -> Result<Self, String> {
-        let named = instructions.iter().flat_map(|instruction| {
-            instruction
-                .accounts
-                .iter()
-                .copied()
-                .chain([AccountMeta { address: instruction.program, role: AccountRole::Readonly }])
-        });
-        let merged = named.fold(Vec::<AccountMeta>::new(), |mut keys, meta| {
-            match keys.iter_mut().find(|key| key.address == meta.address) {
-                Some(key) => {
-                    key.role = AccountRole::new(
-                        key.role.writable() || meta.role.writable(),
-                        key.role.signer() || meta.role.signer(),
-                    )
-                }
-                None => keys.push(meta),
-            }
-
-            keys
-        });
-
-        if merged.iter().any(|key| key.role.signer() && key.address != *vault) {
-            return Err("a vault transaction can need only the vault's signature".into());
+/// The compact message of a vault transaction. Every signer must be the vault.
+fn vault_message(instructions: &[Instruction], vault: &Address) -> Result<SquadsMessage, String> {
+    squads_message(instructions, vault).map_err(|error| {
+        match error {
+            SquadsMessageError::NotVaultSigner => "a vault transaction can need only the vault's signature",
+            SquadsMessageError::TooManyAccounts => "a vault transaction names more than 255 accounts",
+            SquadsMessageError::TooManyInstructions => "a vault transaction holds more than 255 instructions",
+            SquadsMessageError::DataTooLong => "the instruction data exceeds 65,535 bytes",
         }
-
-        let order = |key: &AccountMeta| match (key.role.signer(), key.role.writable()) {
-            (true, true) => 0,
-            (true, false) => 1,
-            (false, true) => 2,
-            (false, false) => 3,
-        };
-        let mut keys = merged;
-        keys.sort_by_key(order);
-
-        Ok(Self { keys, instructions })
-    }
-
-    fn encode(&self) -> Result<Vec<u8>, String> {
-        let count =
-            |predicate: fn(&AccountMeta) -> bool| u8::try_from(self.keys.iter().filter(|key| predicate(key)).count());
-        let too_many = |_| "a vault transaction names more than 255 accounts".to_owned();
-        let header = [
-            count(|key| key.role.signer()).map_err(too_many)?,
-            count(|key| key.role.signer() && key.role.writable()).map_err(too_many)?,
-            count(|key| !key.role.signer() && key.role.writable()).map_err(too_many)?,
-        ];
-        let keys: Vec<u8> = self.keys.iter().flat_map(|key| key.address.0).collect();
-        let instructions = self
-            .instructions
-            .iter()
-            .map(|instruction| self.encode_instruction(instruction))
-            .collect::<Result<Vec<_>, _>>()?;
-
-        Ok([
-            &header[..],
-            &[length_u8(self.keys.len())?],
-            &keys,
-            &[length_u8(instructions.len())?],
-            &instructions.concat(),
-            &[0],
-        ]
-        .concat())
-    }
-
-    fn encode_instruction(&self, instruction: &Instruction) -> Result<Vec<u8>, String> {
-        let index = |address: &Address| {
-            self.keys
-                .iter()
-                .position(|key| key.address == *address)
-                .ok_or("an account is not in the message")
-                .and_then(|position| u8::try_from(position).map_err(|_| "an account index exceeds 255"))
-        };
-        let accounts = instruction.accounts.iter().map(|meta| index(&meta.address)).collect::<Result<Vec<_>, _>>()?;
-        let data_len = u16::try_from(instruction.data.len())
-            .map_err(|_| "the instruction data exceeds 65,535 bytes".to_owned())?;
-
-        Ok([
-            &[index(&instruction.program)?][..],
-            &[length_u8(accounts.len())?],
-            &accounts,
-            &data_len.to_le_bytes(),
-            &instruction.data,
-        ]
-        .concat())
-    }
-
-    /// Each message account for `vault_transaction_execute`, with the role that the message gives
-    /// it. The vault signs by its seeds, so the transaction marks it as no signer.
-    fn execute_accounts(&self) -> impl Iterator<Item = AccountMeta> + '_ {
-        self.keys
-            .iter()
-            .map(|key| AccountMeta { address: key.address, role: AccountRole::new(key.role.writable(), false) })
-    }
+        .to_owned()
+    })
 }
 
-fn length_u8(len: usize) -> Result<u8, String> {
-    u8::try_from(len).map_err(|_| "a vault transaction list holds more than 255 items".to_owned())
+/// Each message account for `vault_transaction_execute`, with the role that the message gives it.
+/// The vault signs by its seeds, so the transaction marks it as no signer.
+fn execute_accounts(message: &SquadsMessage) -> impl Iterator<Item = AccountMeta> + '_ {
+    message
+        .keys
+        .iter()
+        .map(|key| AccountMeta { address: key.address, role: AccountRole::new(key.role.writable(), false) })
 }
 
 fn instruction(name: &str, args: &[u8], accounts: Vec<AccountMeta>) -> Instruction {
-    let digest: [u8; 32] = Sha256::digest(format!("global:{name}").as_bytes()).into();
-    let discriminator = digest.get(..8).unwrap_or_default();
-
-    Instruction { program: SQUADS_PROGRAM, accounts, data: [discriminator, args].concat() }
-}
-
-fn borsh_bytes(bytes: &[u8]) -> Result<Vec<u8>, String> {
-    let len = u32::try_from(bytes.len()).map_err(|_| "the message is too long".to_owned())?;
-
-    Ok([&len.to_le_bytes()[..], bytes].concat())
+    Instruction { program: SQUADS_PROGRAM, accounts, data: [&instruction_discriminator(name)[..], args].concat() }
 }
 
 fn find(seeds: &[&[u8]]) -> Result<Address, String> {
@@ -321,37 +224,5 @@ mod tests {
     #[test]
     fn the_constant_is_squads() {
         assert_eq!(bs58::encode(SQUADS_PROGRAM.0).into_string(), "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf");
-    }
-
-    /// The vault signs and is writable, so it comes first, and the program comes last.
-    #[test]
-    fn compiles_a_vault_message() {
-        let vault = Address([1; 32]);
-        let index = Address([2; 32]);
-        let program = Address([3; 32]);
-        let instructions = [Instruction {
-            program,
-            accounts: vec![meta(&index, AccountRole::Writable), meta(&vault, AccountRole::WritableSigner)],
-            data: vec![9, 9],
-        }];
-
-        let encoded = Message::compile(&instructions, &vault).unwrap().encode().unwrap();
-
-        assert_eq!(&encoded[..4], &[1, 1, 1, 3]);
-        assert_eq!(&encoded[4..36], &vault.0);
-        assert_eq!(&encoded[36..68], &index.0);
-        assert_eq!(&encoded[68..100], &program.0);
-        assert_eq!(&encoded[100..], &[1, 2, 2, 1, 0, 2, 0, 9, 9, 0]);
-    }
-
-    #[test]
-    fn refuses_another_signer_than_the_vault() {
-        let instructions = [Instruction {
-            program: Address([3; 32]),
-            accounts: vec![meta(&Address([4; 32]), AccountRole::ReadonlySigner)],
-            data: Vec::new(),
-        }];
-
-        assert!(Message::compile(&instructions, &Address([1; 32])).is_err());
     }
 }

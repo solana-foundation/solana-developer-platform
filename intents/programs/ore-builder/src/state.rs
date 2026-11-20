@@ -2,8 +2,8 @@
 //! 8-byte discriminator, then the struct, so each struct here has alignment 1 and is read in place.
 
 use bytemuck::{Pod, Zeroable};
-use pinocchio::account::{AccountView, Ref};
 use pinocchio::address::Address;
+use sdp_intents_builder::account::ProgramAccount;
 
 use crate::{ORE_PROGRAM, STAKE_PROGRAM};
 
@@ -50,38 +50,19 @@ pub struct StakeHeadV1 {
     pub compound_fee: [u8; 8],
 }
 
-pub trait OreAccount: Pod {
-    const PROGRAM: Address;
-    const DISCRIMINATOR: u8;
-
-    fn discriminator(&self) -> &[u8; 8];
+impl ProgramAccount for BoardV1 {
+    const OWNER: Address = ORE_PROGRAM;
+    const DISCRIMINATOR: [u8; 8] = [105, 0, 0, 0, 0, 0, 0, 0];
 }
 
-impl OreAccount for BoardV1 {
-    const PROGRAM: Address = ORE_PROGRAM;
-    const DISCRIMINATOR: u8 = 105;
-
-    fn discriminator(&self) -> &[u8; 8] {
-        &self.discriminator
-    }
+impl ProgramAccount for MinerHeadV1 {
+    const OWNER: Address = ORE_PROGRAM;
+    const DISCRIMINATOR: [u8; 8] = [103, 0, 0, 0, 0, 0, 0, 0];
 }
 
-impl OreAccount for MinerHeadV1 {
-    const PROGRAM: Address = ORE_PROGRAM;
-    const DISCRIMINATOR: u8 = 103;
-
-    fn discriminator(&self) -> &[u8; 8] {
-        &self.discriminator
-    }
-}
-
-impl OreAccount for StakeHeadV1 {
-    const PROGRAM: Address = STAKE_PROGRAM;
-    const DISCRIMINATOR: u8 = 108;
-
-    fn discriminator(&self) -> &[u8; 8] {
-        &self.discriminator
-    }
+impl ProgramAccount for StakeHeadV1 {
+    const OWNER: Address = STAKE_PROGRAM;
+    const DISCRIMINATOR: [u8; 8] = [108, 0, 0, 0, 0, 0, 0, 0];
 }
 
 impl BoardV1 {
@@ -127,25 +108,6 @@ impl StakeHeadV1 {
     pub fn compound_fee(&self) -> u64 {
         u64::from_le_bytes(self.compound_fee)
     }
-}
-
-/// `account` as `T`, read in place, or `None` when `T::PROGRAM` does not own it or its data is not
-/// a `T`.
-pub fn read<T: OreAccount>(account: &AccountView) -> Option<Ref<'_, T>> {
-    if !account.owned_by(&T::PROGRAM) {
-        return None;
-    }
-
-    let data = account.try_borrow().ok()?;
-
-    Ref::filter_map(data, cast::<T>).ok()
-}
-
-fn cast<T: OreAccount>(data: &[u8]) -> Option<&T> {
-    let value: &T = bytemuck::try_from_bytes(data.get(..core::mem::size_of::<T>())?).ok()?;
-    let [kind, padding @ ..] = value.discriminator();
-
-    (*kind == T::DISCRIMINATOR && padding.iter().all(|byte| *byte == 0)).then_some(value)
 }
 
 #[cfg(test)]

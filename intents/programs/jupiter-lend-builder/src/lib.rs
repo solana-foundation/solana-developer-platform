@@ -1,4 +1,4 @@
-//! A builder for Jupiter Lend Earn, the `jupiter-lend-deposit` and `jupiter-lend-withdraw` implementations
+//! A builder for Jupiter Lend Earn, the `jupiter.lend.vault.deposit` and `jupiter.lend.vault.withdraw` implementations
 //! of `vault.deposit` and `vault.withdraw`. It builds the instructions that `@sdp/jupiter-lend`
 //! builds through `@jup-ag/lend`: `deposit_with_min_amount_out` and `redeem_with_min_amount_out` of
 //! the lending program, after an ATA create when the owner has no token account to receive into.

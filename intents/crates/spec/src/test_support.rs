@@ -3,11 +3,12 @@
 
 use bytemuck::{bytes_of, cast_slice, Pod};
 
+use crate::wire::{EventFieldV1, EventTypeV1, EventV1, LandedDocV1, NamesDocV1};
 use crate::{
     AccountSourceKind, AccountV1, Address, AppliesV1, CheckKind, DocumentHeaderV1, DocumentKind, Encoding,
     ImplementationDocV1, InputV1, InstructionV1, IntentDocV1, InterfaceDocV1, LiteralV1, OutputBindingV1, OutputV1,
     PodU16, PoolRefV1, PostConditionV1, RangeV1, RecipeKind, SegmentSourceKind, SegmentV1, TableRefV1, ValueRefV1,
-    MAGIC, SPEC_MAJOR,
+    LANDED_MINOR, MAGIC, SPEC_MAJOR,
 };
 
 const WRITABLE: u8 = 1;
@@ -44,6 +45,10 @@ pub(crate) struct Fixture {
     pub(crate) segments: Vec<SegmentV1>,
     pub(crate) output_bindings: Vec<OutputBindingV1>,
     pub(crate) literals: Vec<LiteralV1>,
+    /// Event layouts. With any, the document states spec 1.3, which adds them.
+    pub(crate) events: Vec<EventV1>,
+    pub(crate) event_fields: Vec<EventFieldV1>,
+    pub(crate) event_types: Vec<EventTypeV1>,
     pool: Pool,
 }
 
@@ -51,7 +56,7 @@ impl Fixture {
     /// The static implementation for a SOL transfer: `from` pays `amount` lamports to `to`.
     pub(crate) fn system_transfer() -> Self {
         let mut pool = Pool::default();
-        let name = pool.text(b"system-transfer");
+        let name = pool.text(b"system.token.transfer");
         let message = pool.text(b"transfer {i3} lamports from {i0} to {i1}");
         let accounts = vec![
             account(pool.text(b"from"), WRITABLE | SIGNER, AccountSourceKind::Value, [INPUT, 0, 0, 0, 0, 0]),
@@ -83,6 +88,9 @@ impl Fixture {
             segments,
             output_bindings: Vec::new(),
             literals: Vec::new(),
+            events: Vec::new(),
+            event_fields: Vec::new(),
+            event_types: Vec::new(),
             pool,
         }
     }
@@ -109,12 +117,33 @@ impl Fixture {
             segments: writer.table(&self.segments),
             output_bindings: writer.table(&self.output_bindings),
             literals: writer.table(&self.literals),
-            pool: writer.pool(&self.pool),
             ..ImplementationDocV1::default()
         };
-        let header = writer.header(DocumentKind::Implementation);
+        let landed = LandedDocV1 {
+            events: writer.table(&self.events),
+            event_fields: writer.table(&self.event_fields),
+            event_types: writer.table(&self.event_types),
+            ..LandedDocV1::default()
+        };
+        let fixed = ImplementationDocV1 { pool: writer.pool(&self.pool), ..fixed };
 
-        writer.finish(&ImplementationDocV1 { header, ..fixed })
+        if self.events.is_empty() && self.event_types.is_empty() {
+            let header = writer.header(DocumentKind::Implementation);
+
+            return writer.finish(&ImplementationDocV1 { header, ..fixed });
+        }
+
+        let mut extension = bytes_of(&NamesDocV1::default()).to_vec();
+        extension.extend_from_slice(bytes_of(&landed));
+        let header = DocumentHeaderV1 {
+            spec_minor: LANDED_MINOR,
+            extension_len: pod_len(extension.len()),
+            ..writer.header(DocumentKind::Implementation)
+        };
+        let mut bytes = writer.finish(&ImplementationDocV1 { header, ..fixed });
+        bytes.extend_from_slice(&extension);
+
+        bytes
     }
 }
 
@@ -122,6 +151,7 @@ pub(crate) struct InterfaceFixture {
     pub(crate) inputs: Vec<InputV1>,
     pub(crate) outputs: Vec<OutputV1>,
     pub(crate) post_conditions: Vec<PostConditionV1>,
+    pub(crate) version: crate::wire::SemverV1,
     name: PoolRefV1,
     display: PoolRefV1,
     pool: Pool,
@@ -161,13 +191,20 @@ impl InterfaceFixture {
             },
         ];
 
-        Self { inputs, outputs: Vec::new(), post_conditions, name, display, pool }
+        let version = crate::wire::SemverV1 { major: PodU16::new(1), ..crate::wire::SemverV1::default() };
+
+        Self { inputs, outputs: Vec::new(), post_conditions, version, name, display, pool }
+    }
+
+    pub(crate) fn text(&mut self, bytes: &[u8]) -> PoolRefV1 {
+        self.pool.text(bytes)
     }
 
     pub(crate) fn build(&self) -> Vec<u8> {
         let mut writer = Writer::new(core::mem::size_of::<InterfaceDocV1>());
 
         let fixed = InterfaceDocV1 {
+            id: crate::wire::DocumentIdV1 { version: self.version, ..crate::wire::DocumentIdV1::default() },
             name: self.name,
             display: self.display,
             inputs: writer.table(&self.inputs),

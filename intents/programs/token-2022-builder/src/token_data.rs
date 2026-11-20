@@ -3,19 +3,15 @@
 //! `u16` length, and the value. Both numbers are little-endian.
 
 use pinocchio::address::Address;
+use sdp_intents_engine::token::AMOUNT;
+use sdp_intents_spec::mint::DECIMALS_OFFSET;
+use sdp_intents_spec::token::{ACCOUNT_TYPE_ACCOUNT, ACCOUNT_TYPE_MINT, MINT_LEN, TOKEN_ACCOUNT_LEN};
 
-pub const MINT_LEN: usize = 82;
-pub const TOKEN_ACCOUNT_LEN: usize = 165;
-const ACCOUNT_TYPE_OFFSET: usize = 165;
+const ACCOUNT_TYPE_OFFSET: usize = TOKEN_ACCOUNT_LEN;
 const TLV_OFFSET: usize = 166;
 const TLV_HEADER_LEN: usize = 4;
 
-const ACCOUNT_TYPE_MINT: u8 = 1;
-const ACCOUNT_TYPE_ACCOUNT: u8 = 2;
-
-const MINT_DECIMALS_OFFSET: usize = 44;
 const MINT_INITIALIZED_OFFSET: usize = 45;
-const ACCOUNT_AMOUNT_OFFSET: usize = 64;
 const ACCOUNT_STATE_OFFSET: usize = 108;
 
 /// The extension types of Token-2022 11, as `ExtensionType` numbers them.
@@ -135,7 +131,7 @@ impl<'a> Mint<'a> {
     }
 
     pub fn decimals(&self) -> Result<u8, InvalidTokenData> {
-        self.data.get(MINT_DECIMALS_OFFSET).copied().ok_or(InvalidTokenData)
+        self.data.get(DECIMALS_OFFSET).copied().ok_or(InvalidTokenData)
     }
 
     pub fn extensions(&self) -> Extensions<'a> {
@@ -169,7 +165,7 @@ impl<'a> TokenAccount<'a> {
     }
 
     pub fn amount(&self) -> Result<u64, InvalidTokenData> {
-        let bytes = self.data.get(ACCOUNT_AMOUNT_OFFSET..).and_then(|rest| rest.first_chunk::<8>());
+        let bytes = self.data.get(AMOUNT).and_then(|bytes| bytes.first_chunk::<8>());
 
         bytes.map(|bytes| u64::from_le_bytes(*bytes)).ok_or(InvalidTokenData)
     }
@@ -200,7 +196,7 @@ mod tests {
     /// A mint with 6 decimals and two extensions: an empty `NonTransferable`, then a 2-byte value.
     fn mint_with_extensions() -> Vec<u8> {
         let mut data = vec![0; TLV_OFFSET];
-        data[MINT_DECIMALS_OFFSET] = 6;
+        data[DECIMALS_OFFSET] = 6;
         data[MINT_INITIALIZED_OFFSET] = 1;
         data[ACCOUNT_TYPE_OFFSET] = ACCOUNT_TYPE_MINT;
         data.extend_from_slice(&[9, 0, 0, 0, 26, 0, 2, 0, 7, 1]);
@@ -249,9 +245,9 @@ mod tests {
     fn the_base_offsets_are_those_of_the_interface() {
         assert_eq!(size_of::<PodMint>(), MINT_LEN);
         assert_eq!(size_of::<PodAccount>(), TOKEN_ACCOUNT_LEN);
-        assert_eq!(offset_of!(PodMint, decimals), MINT_DECIMALS_OFFSET);
+        assert_eq!(offset_of!(PodMint, decimals), DECIMALS_OFFSET);
         assert_eq!(offset_of!(PodMint, is_initialized), MINT_INITIALIZED_OFFSET);
-        assert_eq!(offset_of!(PodAccount, amount), ACCOUNT_AMOUNT_OFFSET);
+        assert_eq!(offset_of!(PodAccount, amount), AMOUNT.start);
         assert_eq!(offset_of!(PodAccount, state), ACCOUNT_STATE_OFFSET);
     }
 
@@ -314,7 +310,7 @@ mod tests {
     fn reads_a_token_account() {
         let mut data = vec![0; TOKEN_ACCOUNT_LEN];
         data[..32].copy_from_slice(&[3; 32]);
-        data[ACCOUNT_AMOUNT_OFFSET..ACCOUNT_AMOUNT_OFFSET + 8].copy_from_slice(&500u64.to_le_bytes());
+        data[AMOUNT].copy_from_slice(&500u64.to_le_bytes());
         data[ACCOUNT_STATE_OFFSET] = 2;
 
         let account = TokenAccount::new(&data).unwrap();

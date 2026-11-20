@@ -7,17 +7,14 @@
 import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync } from "node:fs";
 
+import { rpcClient } from "../../e2e/surfnet.mjs";
+
 const RPC = process.argv[2] ?? "http://127.0.0.1:8899";
 const TARGET = new URL("../../target/zolana/", import.meta.url).pathname;
 const { binaries } = JSON.parse(readFileSync(new URL("./zolana-artifacts.json", import.meta.url), "utf8"));
 const binary = (role) => `${TARGET}${binaries.find((entry) => entry.role === role).asset}`;
 
-const answer = await fetch(RPC, {
-  method: "POST",
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "getSlot" }),
-});
-const { result: slot } = await answer.json();
+const slot = await rpcClient(RPC)("getSlot", []);
 mkdirSync(`${TARGET}proving-keys`, { recursive: true });
 
 const children = [

@@ -1,0 +1,19 @@
+{
+  "spec": "sdp-intents@1.0",
+  "kind": "interface",
+  "id": "solana.org/labels.remove",
+  "version": "1.0.0",
+  "index": {
+    "approveNewVersions": false,
+    "approvals": { "solana.org/sdp.labels.remove": ["1.0.0"] }
+  },
+  "inputs": [
+    { "name": "owner", "type": "address", "signer": true },
+    { "name": "addresses", "type": { "array": "address" } }
+  ],
+  "outputs": [],
+  "display": "Forget the labels of {inputs.addresses}",
+  "postConditions": [
+    { "noOtherOutflows": { "from": "{inputs.owner}" }, "message": "nothing leaves {inputs.owner}" }
+  ]
+}

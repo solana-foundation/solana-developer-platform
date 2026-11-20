@@ -11,10 +11,11 @@ use anchor_lang::prelude::*;
 use pinocchio::account::Ref;
 use pinocchio::sysvars::instructions::IntrospectedInstruction;
 use sdp_intents_engine::Recipe;
-use sdp_intents_lighthouse::{guarded_addresses, Guard, GuardedAccount, LighthouseInstruction, Memory, Meta};
+use sdp_intents_lighthouse::{guarded_addresses, span_signers, Guard, GuardedAccount, LighthouseInstruction, Memory};
 
 use crate::error::RegistryError;
 use crate::state::spec_address;
+use crate::verify::roles::CheckedRoles;
 
 /// Memory for a segment with no snapshots. No instruction then names it.
 const NO_MEMORY: Memory = Memory { address: sdp_intents_spec::Address([0; 32]), id: 0, bump: 0 };
@@ -23,8 +24,9 @@ pub struct SegmentAssertions<'v, 'a> {
     pub sysvar: &'v SysvarInstructions,
     pub recipe: &'v Recipe<'a>,
     pub outputs: &'v [u8],
-    /// Each account of the built instructions with the role that the implementation or the builder gives it.
-    pub named: Vec<Meta>,
+    /// Each account of the built instructions with the role that the implementation or the builder
+    /// gives it, which the sysvar confirms.
+    pub roles: &'v CheckedRoles,
     pub guarded: &'v [AccountView],
     pub rent_cap: u64,
     /// The snapshots, which come right after `verify_intent`.
@@ -35,7 +37,7 @@ pub struct SegmentAssertions<'v, 'a> {
 impl SegmentAssertions<'_, '_> {
     /// The position after the last assertion, which ends the segment.
     pub fn verify(self) -> Result<usize> {
-        let expected = guarded_addresses(self.named.iter().copied(), self.recipe.payers().fee);
+        let expected = guarded_addresses(self.roles.named().iter().copied(), self.recipe.payers().fee);
         let passed: Vec<_> = self.guarded.iter().map(|view| spec_address(view.address())).collect();
         require!(passed == expected, RegistryError::WrongGuardedAccounts);
 
@@ -56,12 +58,14 @@ impl SegmentAssertions<'_, '_> {
             })
             .collect();
 
+        let signers = span_signers(self.roles.named().iter().copied(), self.recipe.payers().fee);
         let guard = Guard {
             recipe: self.recipe,
             outputs: self.outputs,
             accounts: &accounts,
             rent_cap: self.rent_cap,
-            memory: self.memory()?,
+            memory: memory(self.sysvar, &self.snapshots)?.unwrap_or(NO_MEMORY),
+            signers: &signers,
         };
         let assertions = guard.assertions().map_err(|error| {
             msg!("verify_intent: {}", error);
@@ -86,27 +90,27 @@ impl SegmentAssertions<'_, '_> {
         Ok(end)
     }
 
-    /// The memory account, id, and bump of the first snapshot. Lighthouse derives the address from
-    /// the payer, the id, and the bump, so a wrong one fails there.
-    fn memory(&self) -> Result<Memory> {
-        if self.snapshots.is_empty() {
-            return Ok(NO_MEMORY);
-        }
-
-        let first = self.sysvar.load_instruction_at(self.snapshots.start)?;
-        let memory = first.get_instruction_account_at(3).map_err(|_| RegistryError::WrongAssertions)?;
-        let address = spec_address(&memory.key);
-        let [_, id, bump] = *first.get_instruction_data().first_chunk::<3>().ok_or(RegistryError::WrongAssertions)?;
-
-        Ok(Memory { address, id, bump })
-    }
-
     fn compare(&self, expected: &LighthouseInstruction, position: usize) -> Result<()> {
         let actual = self.sysvar.load_instruction_at(position)?;
         require!(matches(expected, &actual), RegistryError::WrongAssertions);
 
         Ok(())
     }
+}
+
+/// The memory account, id, and bump of the first snapshot, or `None` with no snapshots. Lighthouse
+/// derives the address from the payer, the id, and the bump, so a wrong one fails there.
+pub fn memory(sysvar: &SysvarInstructions, snapshots: &Range<usize>) -> Result<Option<Memory>> {
+    if snapshots.is_empty() {
+        return Ok(None);
+    }
+
+    let first = sysvar.load_instruction_at(snapshots.start)?;
+    let memory = first.get_instruction_account_at(3).map_err(|_| RegistryError::WrongAssertions)?;
+    let address = spec_address(&memory.key);
+    let [_, id, bump] = *first.get_instruction_data().first_chunk::<3>().ok_or(RegistryError::WrongAssertions)?;
+
+    Ok(Some(Memory { address, id, bump }))
 }
 
 fn matches(expected: &LighthouseInstruction, actual: &IntrospectedInstruction<'_>) -> bool {

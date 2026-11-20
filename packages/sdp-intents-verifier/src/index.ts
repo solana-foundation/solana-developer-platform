@@ -67,7 +67,22 @@ interface Exports {
   input(len: number): number;
   verify(): number;
   landed(): number;
+  bunker(): number;
+  ownerMessages(): number;
   output(): number;
+}
+
+/// The bytes that a private bunker's owner signs: the derivation message, and a spend's text padded
+/// to its circuit's size, both in base64.
+export interface OwnerMessages {
+  derivation: string;
+  spend?: string;
+}
+
+/// A bunker's accounts (`programs/bunker`), which derive from its owner's key.
+export interface BunkerAddresses {
+  bunker: string;
+  vault: string;
 }
 
 /// One intent of a landed plan: its interface and implementation documents at the versions that the
@@ -87,7 +102,9 @@ export interface LandedIntentOutputs {
   absent: Record<string, string>;
 }
 
-type Answer = VerifyStep | { error: { code: string; message: string } };
+interface ErrorAnswer {
+  error: { code: string; message: string };
+}
 
 export class Verifier {
   readonly #exports: Exports;
@@ -110,20 +127,57 @@ export class Verifier {
   /// every account that the earlier steps asked for. `intents` are the whole intents that the
   /// caller knows, such as its plan's `intents` and `flowIntent`: a private intent and a flow's
   /// intent go onchain with inputs blanked, so each renders from the one of them that blanks to it.
+  /// `book` is the signer's book of labels, as the plan request names it in `labels`.
   step(
     message: Uint8Array,
     accounts: ReadonlyMap<string, Account | null>,
-    intents: readonly Uint8Array[] = []
+    intents: readonly Uint8Array[] = [],
+    book?: string
   ): VerifyStep {
-    const input = encodeInput(message, accounts, intents);
+    const input = encodeInput(message, accounts, intents, book);
+
+    return this.#run<VerifyStep>(input, (exports) => exports.verify());
+  }
+
+  /// What a landed transaction reports for each intent: `transaction` is RPC's `getTransaction`
+  /// answer with the transaction in base64. A landed output is an accounting value from the
+  /// transaction's events and token balances, which nothing onchain checks.
+  landed(transaction: unknown, intents: readonly LandedIntentInput[]): LandedIntentOutputs[] {
+    const input = new TextEncoder().encode(JSON.stringify({ transaction, intents }));
+
+    return this.#run<{ intents: LandedIntentOutputs[] }>(input, (exports) => exports.landed())
+      .intents;
+  }
+
+  /// The bunker and the vault of `owner`, derived here rather than read from a service, so a page
+  /// never labels an address that a service names as the owner's own.
+  bunker(owner: string): BunkerAddresses {
+    const input = new TextEncoder().encode(JSON.stringify({ owner }));
+
+    return this.#run<BunkerAddresses>(input, (exports) => exports.bunker());
+  }
+
+  /// The bytes that `owner` signs, built here rather than read from a service, so a wallet signs
+  /// only bytes that the page knows: the derivation message, and the padded `text` of a spend.
+  ownerMessages(owner: string, text?: string): OwnerMessages {
+    const input = new TextEncoder().encode(
+      JSON.stringify(text === undefined ? { owner } : { owner, text })
+    );
+
+    return this.#run<OwnerMessages>(input, (exports) => exports.ownerMessages());
+  }
+
+  /// Writes `input` to the module, runs `entry`, and reads its JSON answer, which is `T` or an
+  /// error.
+  #run<T extends object>(input: Uint8Array, entry: (exports: Exports) => number): T {
     const exports = this.#exports;
     // `input` can grow the memory, which detaches the old buffer, so the buffer is read after it.
     const inputAt = exports.input(input.length) >>> 0;
     new Uint8Array(exports.memory.buffer, inputAt, input.length).set(input);
 
-    const length = exports.verify() >>> 0;
+    const length = entry(exports) >>> 0;
     const output = new Uint8Array(exports.memory.buffer, exports.output() >>> 0, length);
-    const answer = JSON.parse(new TextDecoder().decode(output)) as Answer;
+    const answer = JSON.parse(new TextDecoder().decode(output)) as T | ErrorAnswer;
 
     if ("error" in answer) {
       throw new VerifyError(answer.error.code, answer.error.message);
@@ -132,38 +186,17 @@ export class Verifier {
     return answer;
   }
 
-  /// What a landed transaction reports for each intent: `transaction` is RPC's `getTransaction`
-  /// answer with the transaction in base64. A landed output is an accounting value from the
-  /// transaction's events and token balances, which nothing onchain checks.
-  landed(transaction: unknown, intents: readonly LandedIntentInput[]): LandedIntentOutputs[] {
-    const input = new TextEncoder().encode(JSON.stringify({ transaction, intents }));
-    const exports = this.#exports;
-    const inputAt = exports.input(input.length) >>> 0;
-    new Uint8Array(exports.memory.buffer, inputAt, input.length).set(input);
-
-    const length = exports.landed() >>> 0;
-    const output = new Uint8Array(exports.memory.buffer, exports.output() >>> 0, length);
-    const answer = JSON.parse(new TextDecoder().decode(output)) as
-      | { intents: LandedIntentOutputs[] }
-      | { error: { code: string; message: string } };
-
-    if ("error" in answer) {
-      throw new VerifyError(answer.error.code, answer.error.message);
-    }
-
-    return answer.intents;
-  }
-
   /// Runs each step, and answers its fetches with `getMultipleAccounts` on `rpc`.
   async verifyMessage(
     message: Uint8Array,
     rpc: string,
-    intents: readonly Uint8Array[] = []
+    intents: readonly Uint8Array[] = [],
+    book?: string
   ): Promise<VerifiedTransaction> {
     const accounts = new Map<string, Account | null>();
 
     for (let round = 0; round < MAX_ROUNDS; round += 1) {
-      const step = this.step(message, accounts, intents);
+      const step = this.step(message, accounts, intents, book);
 
       if ("verified" in step) return step.verified;
 
@@ -191,13 +224,15 @@ async function fetchModule(url: URL | string): Promise<ArrayBuffer> {
 }
 
 function exportsOf(instance: WebAssembly.Instance): Exports {
-  const { memory, input, verify, landed, output } = instance.exports;
+  const { memory, input, verify, landed, bunker, owner_messages, output } = instance.exports;
 
   if (
     !(memory instanceof WebAssembly.Memory) ||
     typeof input !== "function" ||
     typeof verify !== "function" ||
     typeof landed !== "function" ||
+    typeof bunker !== "function" ||
+    typeof owner_messages !== "function" ||
     typeof output !== "function"
   ) {
     throw new VerifyError("noModule", "the module is not the SDP verifier");
@@ -208,6 +243,8 @@ function exportsOf(instance: WebAssembly.Instance): Exports {
     input: (len) => Number(input(len)),
     verify: () => Number(verify()),
     landed: () => Number(landed()),
+    bunker: () => Number(bunker()),
+    ownerMessages: () => Number(owner_messages()),
     output: () => Number(output()),
   };
 }
@@ -216,7 +253,8 @@ function exportsOf(instance: WebAssembly.Instance): Exports {
 function encodeInput(
   message: Uint8Array,
   accounts: ReadonlyMap<string, Account | null>,
-  intents: readonly Uint8Array[]
+  intents: readonly Uint8Array[],
+  book?: string
 ): Uint8Array {
   const text = new TextEncoder();
   const address = (base58: string) => {
@@ -235,8 +273,9 @@ function encodeInput(
           u32(account.data.length),
           account.data,
         ];
+  // The book follows the intents, so a book with no intents still writes their count.
   const known =
-    intents.length === 0
+    intents.length === 0 && book === undefined
       ? []
       : [u32(intents.length), ...intents.flatMap((intent) => [u32(intent.length), intent])];
   const parts = [
@@ -245,6 +284,7 @@ function encodeInput(
     u32(accounts.size),
     ...[...accounts].flatMap(entry),
     ...known,
+    ...(book === undefined ? [] : address(book)),
   ];
   const input = new Uint8Array(parts.reduce((total, part) => total + part.length, 0));
   let offset = 0;

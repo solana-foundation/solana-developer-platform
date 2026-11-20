@@ -5,7 +5,7 @@ use sdp_intents_bunker_proof::{identity, recovery_hash, verify_spend, SpendState
 
 use crate::error::PrivateEarnError;
 use crate::pool::SpendFacts;
-use crate::state::{UserTree, Users};
+use crate::state::RegistrationV1;
 
 const PROOF_LEN: usize = 256;
 
@@ -32,17 +32,18 @@ impl<'a> PrivateProof<'a> {
     }
 
     /// Fails unless a registered owner signed `text` and owns every note of the spend, with
-    /// `owner` the shared PDA. A transfer's one output to `recipient_owner_hash` is the exception,
-    /// and zero names no transfer.
+    /// `owner` the shared PDA, and `registration` the one that keeps the proof's user tree root.
+    /// A transfer's one output to `recipient_owner_hash` is the exception, and zero names no
+    /// transfer.
     pub(crate) fn check(
         &self,
         text: &[u8],
         facts: &SpendFacts,
-        users: &Users,
+        registration: &Account<RegistrationV1>,
         owner: &Address,
         recipient_owner_hash: &[u8; 32],
     ) -> Result<()> {
-        require!(users.knows(self.users_root), PrivateEarnError::UnknownRoot);
+        require!(registration.root == *self.users_root, PrivateEarnError::UnknownRoot);
 
         let refused = |_| PrivateEarnError::ProofRefused;
         let identity = identity(owner.as_array()).map_err(refused)?;

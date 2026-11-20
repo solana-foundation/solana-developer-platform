@@ -5,12 +5,10 @@
 //! consecutive steps, one segment each, when they fit one transaction.
 
 use sdp_intents_engine::{blank_flow_intent, Chain, Payers, Recipe};
-use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{
     check_step_binding, Address, BindingError, Implementation, Intent, Interface, StepBinding, Submitter, RECOVERY_BIT,
 };
 
-use crate::registry::version_address;
 use crate::PlanError;
 use sdp_intents_render::{printable, Column, Values};
 
@@ -67,6 +65,7 @@ impl FlowPart {
 }
 
 /// The flow part, or the accounts that rendering it still needs.
+#[derive(Debug)]
 pub(crate) enum FlowRender {
     Missing(Vec<Address>),
     Rendered(FlowPart),
@@ -122,15 +121,6 @@ impl<'a> FlowStep<'a> {
         })
     }
 
-    /// The version accounts of the flow's interface and implementation, which the flow's intent
-    /// names.
-    pub(crate) fn version_addresses(intent: &Intent<'_>) -> Result<[Address; 2], PlanError> {
-        Ok([
-            version_address(DocumentKind::Interface, intent.interface())?,
-            version_address(DocumentKind::Implementation, intent.implementation())?,
-        ])
-    }
-
     /// The step is the flow's step at its position, with the inputs that the flow binds.
     pub(crate) fn check_binding(&self, step: &Intent<'_>, payers: Payers<'_>) -> Result<(), PlanError> {
         let binding = StepBinding {
@@ -150,10 +140,24 @@ impl<'a> FlowStep<'a> {
     }
 
     /// Renders the flow's outcome from the flow's documents and intent, for a plan of `count` steps.
-    pub(crate) fn render<C: Chain>(&self, payers: Payers<'_>, chain: &C, count: u8) -> Result<FlowRender, PlanError> {
+    /// `step_private` holds the private inputs of each of the plan's steps, in order. A flow input
+    /// that none of them shows is blanked in every `verify_intent`, so it prints as unbound, never
+    /// as the value of an intent that the signer did not check (F47).
+    pub(crate) fn render<C: Chain>(
+        &self,
+        payers: Payers<'_>,
+        chain: &C,
+        step_private: &[u64],
+    ) -> Result<FlowRender, PlanError> {
+        let count = u8::try_from(step_private.len()).map_err(|_| PlanError::NotTheFlowStep(self.step))?;
         let last = self.at(count.saturating_sub(1))?.step;
         let recipe = Recipe::parse(self.interface, self.implementation, self.intent, payers)?;
-        let values = Values { recipe: &recipe, chain, outputs: &[], intents: &[], stated_intent: None, names: &[] };
+        let shown = (0u8..).zip(step_private).try_fold(0u64, |shown, (offset, private)| {
+            let position = self.step.checked_add(offset).ok_or(PlanError::NotTheFlowStep(self.step))?;
+
+            Ok::<u64, PlanError>(shown | recipe.implementation().shown_flow_inputs(position, self.recovery, *private)?)
+        })?;
+        let values = Values { unbound: !shown, ..Values::new(&recipe, chain) };
         let recover_publishers = recipe
             .implementation()
             .steps()?
@@ -173,7 +177,6 @@ impl<'a> FlowStep<'a> {
 
         let implementation = recipe.implementation();
         let id = implementation.id();
-        let version = format!("{}.{}.{}", id.version.major.get(), id.version.minor.get(), id.version.patch.get());
         let steps = implementation.steps()?;
         let approvals = steps.iter().filter(|step| step.submitter == u8::from(Submitter::Signer)).count();
         let stops = (1usize..)
@@ -198,9 +201,10 @@ impl<'a> FlowStep<'a> {
             recovery: self.recovery,
             steps: steps.len(),
             id: format!(
-                "{}/{}@{version}",
+                "{}/{}@{}",
                 crate::plan::organization(values.chain, &id.publisher)?,
-                printable(implementation.name()?)?
+                printable(implementation.name()?)?,
+                id.version
             ),
             outcome: values.render(implementation.message()?, Column::Message)?,
             approvals,
@@ -220,24 +224,25 @@ mod tests {
     const FROM: &str = "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU";
     const TO: &str = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
-    fn read(path: &str) -> String {
-        std::fs::read_to_string(format!("{DEFINITIONS}/{path}")).unwrap()
+    /// Version 1.0.0 of document `name` of `kind`, whose folders are the parts of its name.
+    fn read(kind: &str, name: &str) -> String {
+        std::fs::read_to_string(format!("{DEFINITIONS}/{kind}/{}.json", name.replace('.', "/"))).unwrap()
     }
 
-    /// The shield-and-transfer flow and its documents, compiled.
+    /// The `privacyRings.token.transfer.shieldFirst` flow and its documents, compiled.
     fn catalog() -> Catalog {
         let mut catalog = Catalog::default().with_publisher("solana.org", organization_address());
-        catalog.compile_circuit(&read("circuits/privacy-rings-confidential/1.0.0.json")).unwrap();
+        catalog.compile_circuit(&read("circuits", "privacyRings.confidential")).unwrap();
         for interface in ["token.transfer", "private.shield", "private.unshield"] {
-            catalog.compile_interface(&read(&format!("interfaces/{interface}/1.0.0.json"))).unwrap();
+            catalog.compile_interface(&read("interfaces", interface)).unwrap();
         }
         for implementation in [
-            "privacy-rings-shield",
-            "privacy-rings-transfer",
-            "privacy-rings-unshield",
-            "privacy-rings-shield-and-transfer",
+            "privacyRings.private.shield",
+            "privacyRings.token.transfer",
+            "privacyRings.private.unshield",
+            "privacyRings.token.transfer.shieldFirst",
         ] {
-            catalog.compile_implementation(&read(&format!("implementations/{implementation}/1.0.0.json"))).unwrap();
+            catalog.compile_implementation(&read("implementations", implementation)).unwrap();
         }
 
         catalog
@@ -258,7 +263,7 @@ mod tests {
         let flow_intent = intent(
             &catalog,
             "token.transfer",
-            "privacy-rings-shield-and-transfer",
+            "privacyRings.token.transfer.shieldFirst",
             &format!(
                 r#"{{ "from": "{FROM}", "to": "{TO}", "mint": "11111111111111111111111111111111", "amount": "5" }}"#
             ),
@@ -267,14 +272,14 @@ mod tests {
             intent(
                 &catalog,
                 "private.shield",
-                "privacy-rings-shield",
+                "privacyRings.private.shield",
                 &format!(
                     r#"{{ "owner": "{FROM}", "mint": "11111111111111111111111111111111", "amount": "{amount}" }}"#
                 ),
             )
         };
         let interface_bytes = catalog_bytes(&catalog, "token.transfer");
-        let implementation_bytes = catalog_bytes(&catalog, "privacy-rings-shield-and-transfer");
+        let implementation_bytes = catalog_bytes(&catalog, "privacyRings.token.transfer.shieldFirst");
         let payer = account(PAYER);
         let payers = Payers { fee: &payer, rent: &payer };
         let step = |position, recovery| FlowStep {
@@ -298,6 +303,44 @@ mod tests {
         );
     }
 
+    /// Step 0 shields, so it blanks the recipient onchain. Its flow part prints the recipient as
+    /// unbound, not as the value of a flow intent that the signer cannot check (F47). A plan of both
+    /// steps binds the recipient, so it prints it.
+    #[test]
+    fn a_flow_part_prints_only_the_inputs_that_its_steps_bind() {
+        let catalog = catalog();
+        let flow_intent = intent(
+            &catalog,
+            "token.transfer",
+            "privacyRings.token.transfer.shieldFirst",
+            &format!(
+                r#"{{ "from": "{FROM}", "to": "{TO}", "mint": "11111111111111111111111111111111", "amount": "5" }}"#
+            ),
+        );
+        let interface_bytes = catalog_bytes(&catalog, "token.transfer");
+        let implementation_bytes = catalog_bytes(&catalog, "privacyRings.token.transfer.shieldFirst");
+        let transfer = catalog_bytes(&catalog, "privacyRings.token.transfer");
+        let transfer_private = Implementation::parse(&transfer).unwrap().private_inputs().unwrap();
+        let payer = account(PAYER);
+        let payers = Payers { fee: &payer, rent: &payer };
+        let flow = FlowStep {
+            interface: &interface_bytes,
+            implementation: &implementation_bytes,
+            intent: &flow_intent,
+            step: 0,
+            recovery: false,
+        };
+        let outcome = |step_private: &[u64]| match flow.render(payers, &crate::test_support::chain(), step_private) {
+            Ok(FlowRender::Rendered(part)) => part.outcome,
+            other => panic!("the flow part does not render: {other:?}"),
+        };
+
+        let shield_only = outcome(&[0]);
+        assert!(shield_only.contains(&format!("to {}", sdp_intents_render::UNBOUND)), "{shield_only}");
+        assert!(!shield_only.contains(TO), "{shield_only}");
+        assert!(outcome(&[0, transfer_private]).contains(TO));
+    }
+
     /// The shield shows the sender, the mint and the amount. The transfer hides the mint and the
     /// amount, so it shows only the sender and the recipient.
     #[test]
@@ -307,12 +350,12 @@ mod tests {
         let flow_intent = intent(
             &catalog,
             "token.transfer",
-            "privacy-rings-shield-and-transfer",
+            "privacyRings.token.transfer.shieldFirst",
             &format!(r#"{{ "from": "{FROM}", "to": "{TO}", "mint": "{usdc}", "amount": "5" }}"#),
         );
         let interface_bytes = catalog_bytes(&catalog, "token.transfer");
-        let implementation_bytes = catalog_bytes(&catalog, "privacy-rings-shield-and-transfer");
-        let transfer = catalog_bytes(&catalog, "privacy-rings-transfer");
+        let implementation_bytes = catalog_bytes(&catalog, "privacyRings.token.transfer.shieldFirst");
+        let transfer = catalog_bytes(&catalog, "privacyRings.token.transfer");
         let transfer_private = Implementation::parse(&transfer).unwrap().private_inputs().unwrap();
         let step = |position| FlowStep {
             interface: &interface_bytes,

@@ -10,7 +10,6 @@ use crate::borsh::encode;
 use crate::catalog::Catalog;
 use crate::diagnostic::{Code, Diagnostic, Report};
 use crate::envelope::{parse_json, read_kind, root};
-use crate::id::caret_covers;
 use crate::implementation::CompiledImplementation;
 use crate::interface::CompiledInterface;
 use crate::limits;
@@ -32,10 +31,7 @@ pub(crate) fn compile_intent<'c>(text: &str, catalog: &'c Catalog) -> Result<Com
     let mut sink = Sink::default();
     let compiled = compile(&value, catalog, &mut sink);
 
-    match compiled {
-        Some(compiled) if sink.is_empty() => Ok(compiled),
-        _ => Err(Report { diagnostics: sink.into_diagnostics(), syntax: None }),
-    }
+    sink.into_result(compiled)
 }
 
 fn compile<'c>(value: &Value, catalog: &'c Catalog, sink: &mut Sink) -> Option<CompiledIntent<'c>> {
@@ -95,7 +91,7 @@ fn check_implements(
     let implements = implementation.implements;
     let same_interface = implements.publisher == defined.publisher && implements.name_hash == defined.name_hash;
 
-    if !same_interface || !caret_covers(implements.version, defined.version) {
+    if !same_interface || !implements.version.caret_accepts(defined.version) {
         sink.push(Diagnostic::new(
             Code::InvalidValue,
             &node.pointer,
@@ -177,12 +173,11 @@ fn read_options(node: &Node<'_>, sink: &mut Sink) -> Option<IntentOptions> {
     let flag =
         |node: Option<Node<'_>>, default: bool, sink: &mut Sink| node.map_or(Some(default), |node| node.bool(sink));
 
-    let allow_unapproved = flag(object.field("allowUnapproved"), defaults.allow_unapproved, sink);
     let assertions = flag(object.field("assertions"), defaults.assertions, sink);
     let verify_intent = flag(object.field("verifyIntent"), defaults.verify_intent, sink);
     object.finish(sink);
 
-    Some(IntentOptions { allow_unapproved: allow_unapproved?, assertions: assertions?, verify_intent: verify_intent? })
+    Some(IntentOptions { assertions: assertions?, verify_intent: verify_intent? })
 }
 
 fn write(fixed: IntentDocV1, inputs: &[Vec<u8>], sink: &mut Sink) -> Option<Vec<u8>> {
@@ -193,7 +188,7 @@ fn write(fixed: IntentDocV1, inputs: &[Vec<u8>], sink: &mut Sink) -> Option<Vec<
     let mut writer = Writer::new::<IntentDocV1>();
     let fixed = IntentDocV1 { inputs: writer.table(&ranges), pool: writer.pool(&pool), ..fixed };
     let header = writer.header(DocumentKind::Intent);
-    let bytes = writer.finish(&IntentDocV1 { header, ..fixed });
+    let bytes = limits::written(writer.finish(&IntentDocV1 { header, ..fixed }), sink)?;
 
     if let Err(error) = Intent::parse(&bytes) {
         sink.push(Diagnostic::new(Code::Internal, "", format!("the compiled intent does not parse: {error}")));
@@ -241,8 +236,9 @@ mod tests {
     fn a_derived_step_intent_is_the_compiled_intent() {
         let definition = |path: &str| {
             std::fs::read_to_string(format!(
-                "{}/../../definitions/solana.org/{path}/1.0.0.json",
-                env!("CARGO_MANIFEST_DIR")
+                "{}/../../definitions/solana.org/{}.json",
+                env!("CARGO_MANIFEST_DIR"),
+                path.replace('.', "/")
             ))
             .unwrap()
         };
@@ -250,7 +246,7 @@ mod tests {
         for interface in ["program.release", "program.upgrade", "program.setIdl"] {
             catalog.compile_interface(&definition(&format!("interfaces/{interface}"))).unwrap();
         }
-        for implementation in ["bpf-upgrade", "program-metadata-idl", "bpf-upgrade-and-idl"] {
+        for implementation in ["bpf.program.upgrade", "pmp.program.setIdl", "bpf.program.release"] {
             catalog.compile_implementation(&definition(&format!("implementations/{implementation}"))).unwrap();
         }
 
@@ -267,7 +263,7 @@ mod tests {
         };
         let flow = intent(
             "program.release",
-            "bpf-upgrade-and-idl",
+            "bpf.program.release",
             format!(
                 r#""authority": "{authority}", "program": "{program}", "buffer": "{buffer}", "spill": "{authority}",
                    "idlBuffer": "{idl_buffer}""#
@@ -276,14 +272,14 @@ mod tests {
         let steps = [
             intent(
                 "program.upgrade",
-                "bpf-upgrade",
+                "bpf.program.upgrade",
                 format!(
                     r#""authority": "{authority}", "program": "{program}", "buffer": "{buffer}", "spill": "{authority}""#
                 ),
             ),
             intent(
                 "program.setIdl",
-                "program-metadata-idl",
+                "pmp.program.setIdl",
                 format!(r#""authority": "{authority}", "program": "{program}", "buffer": "{idl_buffer}""#),
             ),
         ];
@@ -308,7 +304,7 @@ mod tests {
 
     #[test]
     fn refuses_an_implementation_of_another_interface_version() {
-        let text = edit(INTENT_SPL_TRANSFER, "solana.org/spl-token-transfer@^1", "solana.org/spl-token-transfer@^2");
+        let text = edit(INTENT_SPL_TRANSFER, "solana.org/splToken.transfer@^1", "solana.org/splToken.transfer@^2");
         let report = compile_intent(&text, &full_catalog()).unwrap_err();
 
         assert_eq!(report.codes(), [Code::VersionMismatch]);

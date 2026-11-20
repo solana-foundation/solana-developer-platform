@@ -53,6 +53,8 @@ pub struct PlannedIntent {
     pub verify: Option<usize>,
     /// The positions of the instructions that the recipe built.
     pub span: Range<usize>,
+    /// The signer's labels that the message prints, which `check_intent_digest` takes as hints.
+    pub labels: Option<crate::labels::PlannedLabels>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +161,11 @@ impl Built {
         })
     }
 
+    /// A builder's result. Each output that the implementation binds must be the address of its
+    /// account.
     pub(crate) fn from_ready(recipe: &Recipe<'_>, ready: &Ready<'_>) -> Result<Self, PlanError> {
+        recipe.check_bound_outputs(ready.outputs()?)?;
+
         let payers = recipe.payers();
         let instructions = ready
             .instructions()?

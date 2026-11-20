@@ -94,10 +94,15 @@ to copy. A new builder:
 
 - `intents/definitions/<organization>/organization.json`, when the organization is new. It holds
   `{ "authority": "<base58>" }`, or `{}` for the key that runs `apply`.
-- For each interface and implementation, a folder with `index.json` and `1.0.0.json`. Copy the
-  shape of a neighbour of the same kind, such as `solana.org/implementations/hastra-wylds-cancel`
-  for a static recipe and `solana.org/implementations/kamino-deposit` for a builder.
-- `index.json` states `"package"` for an interface.
+- For each interface and implementation, one file at the folders of its dotted name, such as
+  `interfaces/vault/withdraw.json`. An implementation's name is its protocol, then its product
+  when it has one, then the interface, such as `kamino.vault.withdraw`. A protocol that serves one
+  interface family leaves the family out, such as `squads.v4.propose` and `splToken.transfer`.
+  Each part is camelCase, with no dash. Copy the shape of a neighbour of the same kind, such as
+  `solana.org/implementations/hastra/wylds/vault/cancelRequest.json` for a static recipe and
+  `solana.org/implementations/kamino/vault/deposit.json` for a builder.
+- The interface's `index` key holds its approvals, such as
+  `"index": { "approveNewVersions": false, "approvals": { "solana.org/kamino.vault.withdraw": ["1.0.0"] } }`.
 - The message starts with what the operation does, in words that a signer reads, such as
   `deposit {inputs.amount} of {inputs.asset} into Kamino {inputs.vault}`.
 - Each postcondition bounds a value that the operation moves. A token flow names its owner and

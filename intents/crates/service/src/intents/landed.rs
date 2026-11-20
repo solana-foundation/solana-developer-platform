@@ -84,13 +84,3 @@ pub(super) fn json(progress: &Progress, names: &[String], current: usize) -> Val
 
     Value::Object(entries)
 }
-
-/// The newest landed step's transaction, which an event condition searches after.
-pub(super) fn latest(progress: &Progress) -> Option<&LandedRecord> {
-    progress
-        .steps
-        .values()
-        .filter_map(|record| record.landed.as_ref())
-        .filter(|record| record.error.is_none())
-        .max_by_key(|record| record.slot)
-}

@@ -1,6 +1,6 @@
 //! A static recipe: the engine builds the instructions, and each one must equal the sysvar's
 //! instruction at its place in the span: the program, each account, and the data, byte for byte.
-//! Each account's role must be its role in the transaction, as [`super::roles`] gives it.
+//! Each account's role must be its role in the transaction, as [`super::roles`] checks it.
 
 use alloc::vec::Vec;
 use core::ops::Range;
@@ -9,12 +9,9 @@ use anchor_lang::prelude::*;
 use pinocchio::sysvars::instructions::IntrospectedInstruction;
 use sdp_intents_engine::{BuiltInstruction, Chain, Recipe};
 use sdp_intents_lighthouse::Meta;
-use sdp_intents_spec::AccountRole;
 
 use crate::error::RegistryError;
-use crate::verify::position::Segment;
 use crate::verify::refused;
-use crate::verify::roles::TransactionRoles;
 
 /// The number of instructions that the recipe builds.
 pub fn count(recipe: &Recipe<'_>) -> Result<usize> {
@@ -33,10 +30,9 @@ pub fn outputs(recipe: &Recipe<'_>) -> Result<Vec<u8>> {
 }
 
 /// What the comparison of the built span found: each account of the built instructions with its
-/// role, in order, and the union of each account's roles, which [`check_roles`] needs.
+/// role, in order.
 pub struct Compared {
     pub named: Vec<Meta>,
-    roles: TransactionRoles,
 }
 
 /// Builds the implementation's instructions once, and compares each with the sysvar's instruction at its
@@ -47,28 +43,13 @@ pub fn compare<C: Chain>(
     sysvar: &SysvarInstructions,
     built: &Range<usize>,
 ) -> Result<Compared> {
-    let mut compared = Compared { named: Vec::new(), roles: TransactionRoles::new(recipe.payers().fee) };
+    let mut compared = Compared { named: Vec::new() };
 
     recipe.instructions(chain).map_err(refused)?.zip(built.clone()).try_for_each(|(expected, position)| {
         compared.add(&expected.map_err(refused)?, &sysvar.load_instruction_at(position)?)
     })?;
 
     Ok(compared)
-}
-
-/// Each account's role in the sysvar must be the union of its roles in the span, or a role that an
-/// instruction outside the segment explains.
-pub fn check_roles(compared: &Compared, sysvar: &SysvarInstructions, segment: &Segment) -> Result<()> {
-    segment.built.clone().try_for_each(|position| {
-        let actual = sysvar.load_instruction_at(position)?;
-
-        (0..actual.num_account_metas()).try_for_each(|index| {
-            let meta = actual.get_instruction_account_at(index)?;
-            let role = AccountRole::new(meta.is_writable(), meta.is_signer());
-
-            compared.roles.check(sysvar, &segment.whole, &meta.key, role)
-        })
-    })
 }
 
 impl Compared {
@@ -86,7 +67,6 @@ impl Compared {
             require!(meta.key.as_ref() == account.address.0, RegistryError::WrongInstruction);
 
             self.named.push(Meta { address: *account.address, role: account.role });
-            self.roles.add(account.address, account.role);
 
             Ok::<(), anchor_lang::Error>(())
         })?;

@@ -73,15 +73,36 @@ impl Organization {
     ) -> Result<Address, Failure> {
         let target = DocumentTarget::of(document)?;
         let buffer = write_buffer(svm, authority, document)?;
+        let index = self.index(target.kind, name);
+        let neighbour = |entry: Option<&registry::state::index::VersionEntryV1>| {
+            entry.map(|entry| {
+                let version = bytemuck::cast::<registry::state::wire::SemverV1, SemverV1>(entry.version);
+
+                client::version_address(target.kind, &self.address, name, &version)
+            })
+        };
+        let neighbours = match (target.kind, svm.get_account(&index)) {
+            (DocumentKind::Interface, Some(account)) => {
+                let stored = registry::state::stored_version(&target.version);
+                let neighbours = registry::state::index::Index::parse(&account.data)
+                    .map_err(|error| failure(error.to_string()))?
+                    .neighbours(&stored);
+
+                (neighbour(neighbours.lower), neighbour(neighbours.higher))
+            }
+            _ => (None, None),
+        };
         let publication = Publication {
             payer: authority.pubkey(),
             authority: authority.pubkey(),
             organization: self.address,
-            index: self.index(target.kind, name),
+            index,
             buffer,
             buffer_writer: authority.pubkey(),
             version: client::version_address(target.kind, &self.address, name, &target.version),
             interface_index,
+            lower_version: neighbours.0,
+            higher_version: neighbours.1,
         };
         send(svm, &[client::publish(&publication, anchor_lang::sha256(document))], &[authority])?;
 

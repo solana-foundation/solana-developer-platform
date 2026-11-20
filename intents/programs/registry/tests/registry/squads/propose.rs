@@ -1,4 +1,4 @@
-//! `solana.org/squads-v4-propose`: a keypair or a bunker proposes the transfer at the next index.
+//! `solana.org/squads.v4.propose`: a keypair or a bunker proposes the transfer at the next index.
 //! The stored transaction then holds the intent, so a vote on it plans with the same witness.
 
 use anchor_v2_testing::{Keypair, Signer};
@@ -44,7 +44,7 @@ fn a_member_proposes_an_intent_that_a_builder_builds() {
     let execute = vote_plan_of(&setup, Vote::Execute, NEXT_INDEX, &member.pubkey(), Transfer::Builder).unwrap();
     send_plan(&mut setup.svm, &execute, &[&member]).unwrap();
 
-    assert_eq!(lamports(&setup, &setup.to), SOL);
+    assert_eq!(lamports(&setup.svm, &setup.to), SOL);
 }
 
 /// The bunker's owner reads the transfer in the text that they sign, and the relayer pays the rent.

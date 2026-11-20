@@ -6,7 +6,6 @@ use super::json::{sparse_object, utf8};
 use super::{document_name, DecompileError, Organizations};
 use crate::circuit::{PROOF_SYSTEMS, PROTOCOLS};
 use crate::envelope::SPEC_1_1;
-use crate::id::format_version;
 
 pub fn decompile_circuit(bytes: &[u8], organizations: &Organizations) -> Result<Value, DecompileError> {
     let circuit = Circuit::parse(bytes)?;
@@ -22,7 +21,7 @@ pub fn decompile_circuit(bytes: &[u8], organizations: &Organizations) -> Result<
         ("spec", Some(Value::from(SPEC_1_1))),
         ("kind", Some(Value::from("circuit"))),
         ("id", Some(Value::from(document_name(circuit.id(), circuit.name()?, organizations)?))),
-        ("version", Some(Value::from(format_version(circuit.id().version)))),
+        ("version", Some(Value::from(circuit.id().version.to_string()))),
         ("protocol", PROTOCOLS.iter().find(|(_, known)| *known == protocol).map(|(name, _)| Value::from(*name))),
         (
             "proofSystem",

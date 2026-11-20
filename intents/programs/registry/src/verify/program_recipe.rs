@@ -17,7 +17,7 @@ use anchor_lang::prelude::*;
 use pinocchio::cpi::{get_return_data, invoke_with_slice};
 use pinocchio::instruction::{InstructionAccount, InstructionView};
 use pinocchio::sysvars::instructions::IntrospectedInstruction;
-use sdp_intents_engine::{Payers, Recipe};
+use sdp_intents_engine::Recipe;
 use sdp_intents_spec::builder::{AccountMetaV1, HashedReady, InstructionHeaderV1};
 use sdp_intents_spec::wire::PodU16;
 use sdp_intents_spec::AccountRole;
@@ -25,9 +25,7 @@ use sdp_intents_spec::AccountRole;
 use crate::error::RegistryError;
 use crate::state::spec_address;
 use crate::verify::chain::PassedAccounts;
-use crate::verify::position::Segment;
 use crate::verify::refused;
-use crate::verify::roles::TransactionRoles;
 
 /// The call of the builder, in the form that a CPI takes.
 struct BuilderCall<'a> {
@@ -60,7 +58,8 @@ pub fn call<'a>(
     call_with(recipe, chain, &extra_accounts, rent_payer, stated_build)
 }
 
-/// Calls the builder with the accounts of its last round in `extra_accounts`.
+/// Calls the builder with the accounts of its last round in `extra_accounts`. Each output that the
+/// implementation binds must be the address of its account.
 pub(crate) fn call_with<'a>(
     recipe: &Recipe<'_>,
     chain: &PassedAccounts<'a>,
@@ -75,6 +74,7 @@ pub(crate) fn call_with<'a>(
     require!(*return_data.program_id() == call.program, RegistryError::BadBuilderResult);
 
     let hashed = HashedReady::parse(return_data.as_slice()).map_err(|_| RegistryError::BadBuilderResult)?;
+    recipe.check_bound_outputs(hashed.outputs).map_err(|_| RegistryError::WrongOutputs)?;
 
     Ok(Hashed {
         num_instructions: usize::from(hashed.fixed.num_instructions),
@@ -85,17 +85,9 @@ pub(crate) fn call_with<'a>(
 }
 
 /// The built span must hash to the builder's hash, with the builder's roles.
-pub fn verify(
-    hashed: &Hashed,
-    sysvar: &SysvarInstructions,
-    payers: Payers<'_>,
-    builder_roles: &[u8],
-    segment: &Segment,
-) -> Result<()> {
-    let built = &segment.built;
-    let section = instruction_section(sysvar, built.clone(), payers.fee, builder_roles)?;
-    require!(anchor_lang::sha256(&section.bytes) == hashed.instructions_hash, RegistryError::WrongInstructionsHash);
-    check_roles(sysvar, segment, &section.roles)?;
+pub fn verify(hashed: &Hashed, sysvar: &SysvarInstructions, builder_roles: &[u8], built: &Range<usize>) -> Result<()> {
+    let section = instruction_section(sysvar, built.clone(), builder_roles)?;
+    require!(anchor_lang::sha256(&section) == hashed.instructions_hash, RegistryError::WrongInstructionsHash);
 
     let signs = |signer: &sdp_intents_spec::Address| {
         built.clone().any(|position| {
@@ -147,22 +139,10 @@ impl BuilderCall<'_> {
     }
 }
 
-/// The instructions at `built` in the layout of the instruction section, and the union of each
-/// account's roles in them.
-struct Section {
-    bytes: Vec<u8>,
-    roles: TransactionRoles,
-}
-
-/// Each account takes its role from `builder_roles`, in order, which must hold one role for each
-/// account.
-fn instruction_section(
-    sysvar: &SysvarInstructions,
-    built: Range<usize>,
-    fee_payer: &sdp_intents_spec::Address,
-    builder_roles: &[u8],
-) -> Result<Section> {
-    let mut section = Section { bytes: Vec::new(), roles: TransactionRoles::new(fee_payer) };
+/// The instructions at `built` in the layout of the instruction section. Each account takes its
+/// role from `builder_roles`, in order, which must hold one role for each account.
+fn instruction_section(sysvar: &SysvarInstructions, built: Range<usize>, builder_roles: &[u8]) -> Result<Vec<u8>> {
+    let mut section = Vec::new();
     let mut roles = builder_roles.iter();
 
     for position in built {
@@ -173,36 +153,22 @@ fn instruction_section(
             num_accounts: u8::try_from(instruction.num_account_metas()).map_err(|_| RegistryError::WrongInstruction)?,
             data_len: PodU16::new(u16::try_from(data.len()).map_err(|_| RegistryError::WrongInstruction)?),
         };
-        section.bytes.extend_from_slice(bytemuck::bytes_of(&header));
+        section.extend_from_slice(bytemuck::bytes_of(&header));
 
         for account in 0..instruction.num_account_metas() {
             let address = spec_address(&instruction.get_instruction_account_at(account)?.key);
             let role = roles.next().and_then(|role| AccountRole::try_from(*role).ok());
             let role = role.ok_or(RegistryError::WrongBuilderRoles)?;
 
-            section.roles.add(&address, role);
-            section.bytes.extend_from_slice(bytemuck::bytes_of(&AccountMetaV1 { address, role: role.into() }));
+            section.extend_from_slice(bytemuck::bytes_of(&AccountMetaV1 { address, role: role.into() }));
         }
 
-        section.bytes.extend_from_slice(data);
+        section.extend_from_slice(data);
     }
 
     require!(roles.next().is_none(), RegistryError::WrongBuilderRoles);
 
     Ok(section)
-}
-
-pub(crate) fn check_roles(sysvar: &SysvarInstructions, segment: &Segment, roles: &TransactionRoles) -> Result<()> {
-    for position in segment.built.clone() {
-        let instruction = sysvar.load_instruction_at(position)?;
-
-        for account in 0..instruction.num_account_metas() {
-            let meta = instruction.get_instruction_account_at(account)?;
-            roles.check(sysvar, &segment.whole, &meta.key, AccountRole::new(meta.is_writable(), meta.is_signer()))?;
-        }
-    }
-
-    Ok(())
 }
 
 fn names_signer(instruction: &IntrospectedInstruction<'_>, signer: &sdp_intents_spec::Address) -> bool {

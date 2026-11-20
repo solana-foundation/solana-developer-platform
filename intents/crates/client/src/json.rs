@@ -4,9 +4,11 @@
 use base64::Engine as _;
 use serde_json::{json, Value};
 
-use sdp_intents_planner::{Instruction, Plan, PlannedIntent, VerifiedIntent, VerifiedTransaction};
+use sdp_intents_planner::{Instruction, Plan, PlannedIntent, VerifiedTransaction};
+use sdp_intents_spec::Address;
 
-pub use sdp_intents_planner::json::{base58, hex, spend_json as spend};
+use sdp_intents_planner::json::verified_json;
+pub use sdp_intents_planner::json::{base58, from_base58, hex, spend_json as spend};
 
 use crate::Prepared;
 
@@ -87,6 +89,7 @@ fn intent_json(intent: &PlannedIntent) -> Value {
         "verify": intent.verify,
         "span": { "start": intent.span.start, "end": intent.span.end },
         "builderSimulations": intent.builder_simulations,
+        "labels": intent.labels.as_ref().map(|labels| json!({ "book": base58(&labels.book), "hints": labels.hints })),
     })
 }
 
@@ -128,14 +131,20 @@ pub fn plan_known_intents(plan: &Value) -> Result<Vec<Vec<u8>>, String> {
     Ok([known_intents(plan.get("intents"))?, flow_intent].concat())
 }
 
+/// The signer's book of labels that a body or a plan request names as `labels`, in base58.
+pub fn book(labels: Option<&Value>) -> Result<Option<Address>, String> {
+    let Some(labels) = labels.filter(|labels| !labels.is_null()) else { return Ok(None) };
+    let text = labels.as_str().ok_or("`labels` is the base58 address of a book")?;
+
+    from_base58(text).map(Some).ok_or_else(|| "`labels` is not a base58 address".to_owned())
+}
+
 pub fn base64(bytes: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(bytes)
 }
 
 fn digest(digest: &[u8; 32]) -> String {
-    let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
-
-    format!("sha256:{hex}")
+    format!("sha256:{}", hex(digest))
 }
 
 /// The provider's signatures of a plan that is a provider's transaction.
@@ -150,19 +159,8 @@ fn presigned(prepared: &Prepared) -> Vec<Value> {
 /// What a transaction proves to its signer. `matches` compares the message with `expected`, the
 /// message of the plan, when the caller has one.
 pub fn verified(verified: &VerifiedTransaction, expected: Option<&str>) -> Value {
-    let intent = |intent: &VerifiedIntent| {
-        json!({
-            "verify": intent.verify,
-            "built": { "start": intent.built.start, "end": intent.built.end },
-            "segment": { "start": intent.segment.start, "end": intent.segment.end },
-            "spend": intent.spend.as_ref().map(spend),
-        })
-    };
+    let mut fields = verified_json(verified);
+    fields.shift_insert(1, "matches".to_owned(), json!(expected.map(|expected| expected == verified.message)));
 
-    json!({
-        "message": verified.message,
-        "matches": expected.map(|expected| expected == verified.message),
-        "intents": verified.intents.iter().map(intent).collect::<Vec<_>>(),
-        "unverified": verified.unverified,
-    })
+    Value::Object(fields)
 }

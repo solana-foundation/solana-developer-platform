@@ -7,14 +7,15 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::error::ServiceError;
+use crate::wallets::{Execution, Signer, Wallet};
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Progress {
     pub v: u8,
     pub request: Value,
-    /// Exact ids, such as `solana.org/privacy-rings-shield@1.0.0`, read when the flow started.
+    /// Exact ids, such as `solana.org/privacyRings.private.shield@1.0.0`, read when the flow started.
     pub pins: Vec<String>,
     #[serde(default)]
     pub steps: BTreeMap<String, StepRecord>,
@@ -24,9 +25,13 @@ pub struct Progress {
     /// How many steps had landed when the flow stopped.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stopped: Option<usize>,
-    /// The wallet that signs for the request's signer, from the request's `signer`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// The service resolves the authority from chain state on every request.
+    #[serde(skip)]
     pub signer: Option<Signer>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wallet: Option<Wallet>,
+    #[serde(default)]
+    pub execution: Execution,
     /// For each event condition, the newest signature that a search read and found nothing in, so
     /// that the next search stops there.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -34,14 +39,6 @@ pub struct Progress {
     /// The outcome that ended the flow, once a search found it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub outcome: Option<Value>,
-}
-
-/// A bunker (`programs/bunker`): its owner signs each step's text, and the bunker's vault is the
-/// intent's signer.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Signer {
-    /// The owner's address in base58.
-    pub bunker: String,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -122,7 +119,7 @@ impl Progress {
         Ok(progress)
     }
 
-    /// The exact id that the flow pinned for `id`, such as `solana.org/privacy-rings-shield`.
+    /// The exact id that the flow pinned for `id`, such as `solana.org/privacyRings.private.shield`.
     pub fn pinned(&self, id: &str) -> Option<&str> {
         self.pins.iter().map(String::as_str).find(|pin| pin.split_once('@').is_some_and(|(pinned, _)| pinned == id))
     }

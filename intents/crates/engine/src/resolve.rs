@@ -49,6 +49,10 @@ impl Addresses {
         self.resolved.contains(account).then(|| self.slots.get(usize::from(account))).flatten()
     }
 
+    pub(crate) fn resolved(&self) -> impl Iterator<Item = &Address> + '_ {
+        self.resolved.iter().filter_map(|account| self.get(account))
+    }
+
     fn set(&mut self, account: u8, derived: Derived) {
         if let (Some(slot), Some(bump)) =
             (self.slots.get_mut(usize::from(account)), self.bumps.get_mut(usize::from(account)))
@@ -255,7 +259,9 @@ impl<C: Chain> Context<'_, C> {
                 pda::find(parts, self.address(program)?).map(|found| found.address).ok_or(EngineError::BadName)
             }
             AddressSource::Value(value) => self.address(value).copied(),
-            _ => Err(EngineError::BadName),
+            AddressSource::Static { .. } | AddressSource::Ata { .. } | AddressSource::HasOne { .. } => {
+                Err(EngineError::BadName)
+            }
         }
     }
 
@@ -329,7 +335,7 @@ mod tests {
     }
 
     fn vault_intent() -> String {
-        INTENT_SPL_TRANSFER.replace("solana.org/spl-token-transfer@^1", "solana.org/vault-transfer@^1")
+        INTENT_SPL_TRANSFER.replace("solana.org/splToken.transfer@^1", "solana.org/vault-transfer@^1")
     }
 
     fn vault_data(authority: &Address) -> Vec<u8> {

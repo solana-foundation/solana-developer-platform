@@ -420,6 +420,31 @@ pub mod json {
     use bunker_gadgets::transfer::Transfer;
     use xark::Field;
 
+    use super::{Note, Tree, Wallet, spend, text_commitment, text_words};
+
+    /// Writes the inputs of a spend circuit of `WORDS` words to `target/inputs.json`, and the
+    /// padded `text` to `target/text.txt`. Alice signs `text`, and spends one note into another.
+    pub fn write_spend_inputs<const WORDS: usize>(text: &str) {
+        let alice = Wallet::new(7);
+        let (padded, words) = text_words::<WORDS>(text);
+        let tree = Tree::new(vec![alice.leaf()]);
+        let spend =
+            spend(&alice, &tree, 0, &[Note::of(&alice, 100, 1)], &[Note::of(&alice, 60, 2)], text_commitment(&padded));
+        let inputs = format!(
+            r#"{{"owner":{},"signature":{},"text":{},"keys":{},"notes":{},"transfer":{},"statement":{}}}"#,
+            hex(&alice.public_key()),
+            hex(&alice.sign(&padded)),
+            self::words(&words),
+            keys(&spend.keys),
+            notes(&spend.notes),
+            transfer(&spend.transfer),
+            statement(&spend.statement),
+        );
+
+        std::fs::write("target/inputs.json", inputs).unwrap();
+        std::fs::write("target/text.txt", &padded).unwrap();
+    }
+
     pub fn hex(bytes: &[u8]) -> String {
         format!("\"0x{}\"", bytes.iter().map(|byte| format!("{byte:02x}")).collect::<String>())
     }

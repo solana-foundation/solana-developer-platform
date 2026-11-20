@@ -16,9 +16,8 @@ fn config_plan(
     inputs: &str,
     fee_payer: &Address,
 ) -> Result<Plan, Failure> {
-    let read = |path: String| std::fs::read_to_string(path).map_err(|error| failure(error.to_string()));
-    let interface_text = read(format!("{DEFINITIONS}/interfaces/{interface}/1.0.0.json"))?;
-    let implementation_text = read(format!("{DEFINITIONS}/implementations/{implementation}/1.0.0.json"))?;
+    let interface_text = read(&format!("interfaces/{interface}"))?;
+    let implementation_text = read(&format!("implementations/{implementation}"))?;
     let intent = format!(
         r#"{{
   "spec": "sdp-intents@1.0",
@@ -42,10 +41,10 @@ fn a_member_adds_a_member_through_a_config_transaction() {
 
     let inputs = format!(r#", "newMember": "{joining}", "permissions": 2"#);
     let propose =
-        config_plan(&setup, "multisig.proposeAddMember", "squads-v4-propose-add-member", &inputs, &fee_payer).unwrap();
+        config_plan(&setup, "multisig.proposeAddMember", "squads.v4.proposeAddMember", &inputs, &fee_payer).unwrap();
     send_plan(&mut setup.svm, &propose, &[&member]).unwrap();
 
-    let approve = config_plan(&setup, "multisig.approveConfig", "squads-v4-approve-config", "", &fee_payer).unwrap();
+    let approve = config_plan(&setup, "multisig.approveConfig", "squads.v4.approveConfig", "", &fee_payer).unwrap();
     let change = format!(
         "approve Squads config transaction 2 of {} as {}: add {joining} with permissions vote",
         setup.multisig,
@@ -54,7 +53,7 @@ fn a_member_adds_a_member_through_a_config_transaction() {
     assert!(approve.message.contains(&change), "{}", approve.message);
     send_plan(&mut setup.svm, &approve, &[&member]).unwrap();
 
-    let execute = config_plan(&setup, "multisig.executeConfig", "squads-v4-execute-config", "", &fee_payer).unwrap();
+    let execute = config_plan(&setup, "multisig.executeConfig", "squads.v4.executeConfig", "", &fee_payer).unwrap();
     send_plan(&mut setup.svm, &execute, &[&member]).unwrap();
 
     let multisig = setup.svm.get_account(&setup.multisig).unwrap();

@@ -1,10 +1,10 @@
 //! The JSON spellings of the values that a document holds.
 
-use sdp_intents_spec::{Address, Encoding, ValueType};
+use sdp_intents_spec::{Encoding, ValueType};
 use serde_json::Value;
 
 use super::DecompileError;
-use crate::encoding::{self, EncodingName};
+use crate::encoding;
 
 /// Where a literal segment sits. A seed is usually text, and instruction data is usually bytes.
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -37,10 +37,6 @@ pub(super) fn utf8(bytes: &[u8]) -> Result<&str, DecompileError> {
     std::str::from_utf8(bytes).map_err(|_| DecompileError::NotUtf8)
 }
 
-pub(super) fn base58(address: &Address) -> String {
-    bs58::encode(address.0).into_string()
-}
-
 pub(super) fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
@@ -57,16 +53,12 @@ pub(super) fn value_type(value_type: ValueType) -> Value {
 }
 
 pub(super) fn encoding_name(wire: Encoding) -> Result<&'static str, DecompileError> {
-    encoding::NAMES
-        .iter()
-        .find(|(_, name)| *name == EncodingName::Wire(wire))
-        .map(|(text, _)| *text)
-        .ok_or(DecompileError::Unrepresentable("an encoding that has no name"))
+    encoding::wire_name(wire).ok_or(DecompileError::Unrepresentable("an encoding that has no name"))
 }
 
 /// A seed of printable ASCII is `utf8` text, with its braces escaped. Every other literal is `hex`.
 pub(super) fn literal(bytes: &[u8], place: LiteralPlace) -> Value {
-    let printable = !bytes.is_empty() && bytes.iter().all(|byte| (b' '..=b'~').contains(byte));
+    let printable = !bytes.is_empty() && sdp_intents_spec::text::signable_value(bytes);
     let text = std::str::from_utf8(bytes).ok().filter(|_| printable && place == LiteralPlace::Seed);
 
     match text {

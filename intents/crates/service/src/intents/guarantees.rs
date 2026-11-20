@@ -1,7 +1,7 @@
 //! A flow's guarantees, proved again from the exact step versions that a request pins. The
 //! compiler proves them from the versions it knew, and a later step version can state less.
 
-use sdp_intents_compiler::IdRange;
+use sdp_intents_compiler::{guarantee_text, IdRange};
 use sdp_intents_spec::{
     check_flow_guarantees, FlowDocuments, GuaranteeError, Implementation, Interface, StepDocuments,
 };
@@ -87,8 +87,4 @@ fn pairs(pins: &[Pin]) -> impl Iterator<Item = [&Pin; 2]> {
         }
         _ => None,
     })
-}
-
-fn guarantee_text(flow: FlowDocuments<'_>, condition: usize) -> String {
-    String::from_utf8_lossy(flow.guarantee_message(condition).unwrap_or_default()).into_owned()
 }

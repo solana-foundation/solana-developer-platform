@@ -16,8 +16,8 @@
 //!     catalog.compile_intent(intent).map(|intent| intent.bytes)
 //! }
 //! # let compiled = compile_intent(
-//! #     include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json"),
-//! #     include_str!("../../../definitions/solana.org/implementations/system-transfer/1.0.0.json"),
+//! #     include_str!("../../../definitions/solana.org/interfaces/token/transfer.json"),
+//! #     include_str!("../../../definitions/solana.org/implementations/system/token/transfer.json"),
 //! #     include_str!("../../../fixtures/intents/system-transfer.json"),
 //! # );
 //! # assert!(compiled.is_ok());
@@ -59,13 +59,16 @@ mod test_support;
 
 pub use catalog::Catalog;
 pub use circuit::CompiledCircuit;
-pub use decimal::{decimal_mints, mint_decimals, with_base_units, MintAccount, MintDecimals};
+pub use decimal::{
+    bound_outputs, decimal_mints, mint_decimals, with_base_units, with_zero_amounts, BoundMint, BoundOutput,
+    MintAccount, MintDecimals,
+};
 pub use decompile::{
     decompile_circuit, decompile_implementation, decompile_intent, decompile_interface, DecompileError,
     IntentDocumentBytes, Organizations,
 };
-pub use id::{format_version, parse_version, Id, IdRange};
-pub use implementation::CompiledImplementation;
+pub use id::{parse_version, Id, IdRange};
+pub use implementation::{guarantee_text, CompiledImplementation};
 pub use intent::CompiledIntent;
 pub use interface::CompiledInterface;
 pub use plan::{CompiledPlan, PlanOutput, PlanPayers, DEFAULT_VALID_FOR_SECONDS};

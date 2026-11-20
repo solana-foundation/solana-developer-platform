@@ -8,15 +8,17 @@ use futures_util::future;
 use serde_json::{json, Value};
 
 use sdp_intents_chain::{CachedRpc, Freshness};
-use sdp_intents_compiler::{format_version, IdRange};
+use sdp_intents_client::json::{base58, from_base58};
+use sdp_intents_compiler::IdRange;
 use sdp_intents_engine::{EngineError, Payers, Recipe, Resolution};
 use sdp_intents_planner::AccountMap;
-use sdp_intents_registry_client::{IndexView, OrganizationView, INDEX_DISCRIMINATOR, REGISTRY_PROGRAM};
+use sdp_intents_registry_client::{IndexView, OrganizationView, REGISTRY_PROGRAM};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::{Address, Implementation, Interface, RecipeKind};
 
-use crate::describe::{applies_text, base58, recipe_name, Names};
+use crate::describe::{applies_text, recipe_name, Names};
 use crate::error::ServiceError;
+use crate::listing::RegistryListing;
 use crate::registry::{catalog, first_finding, pick, released, Document, IndexKey, Registry, VersionChoice};
 
 /// An implementation has at most 4 `hasOne` levels, and the hints can need one more read.
@@ -61,7 +63,11 @@ struct Evaluated {
 
 /// A body of `{ "interface", "inputs", "payers": { "fee", "rent" }, "all" }`. `all` adds the
 /// implementations that the interface does not approve.
-pub async fn implementations_for(chain: &CachedRpc, body: &Value) -> Result<Value, ServiceError> {
+pub async fn implementations_for(
+    chain: &CachedRpc,
+    listing: &RegistryListing,
+    body: &Value,
+) -> Result<Value, ServiceError> {
     let request = Request::parse(body)?;
     let interface = Registry { chain }
         .indexes(vec![IndexKey::interface(&request.interface.id)])
@@ -71,7 +77,7 @@ pub async fn implementations_for(chain: &CachedRpc, body: &Value) -> Result<Valu
     let interface_view = interface.view()?;
     let interface_choice = VersionChoice::of(&interface_view, &pick(&interface_view, &request.interface)?)?;
 
-    let candidates = candidates(chain, &interface.address, &interface_view, request.all).await?;
+    let candidates = candidates(chain, listing, &interface.address, &interface_view, request.all).await?;
     let addresses = [interface_choice.address()?]
         .into_iter()
         .chain(candidates.iter().map(|candidate| candidate.choice.address()).collect::<Result<Vec<_>, _>>()?)
@@ -101,7 +107,7 @@ pub async fn implementations_for(chain: &CachedRpc, body: &Value) -> Result<Valu
     evaluated.sort_by(rank);
 
     Ok(json!({
-        "interface": { "id": request.interface.id.to_string(), "version": format_version(interface_choice.version) },
+        "interface": { "id": request.interface.id.to_string(), "version": interface_choice.version.to_string() },
         "implementations": evaluated.iter().map(Evaluated::json).collect::<Vec<_>>(),
     }))
 }
@@ -127,33 +133,27 @@ impl Request {
 }
 
 /// The implementation indexes to evaluate, each at its highest released version. Without `all`,
-/// only the versions that the interface approves.
+/// only the versions that the interface approves. With it, every index that the registry listing
+/// holds, read through the cache.
 async fn candidates(
     chain: &CachedRpc,
+    listing: &RegistryListing,
     interface: &Address,
     interface_view: &IndexView<'_>,
     all: bool,
 ) -> Result<Vec<Candidate>, ServiceError> {
-    let indexes: Vec<(Address, Vec<u8>)> = if all {
-        chain
-            .program_accounts(&REGISTRY_PROGRAM, &INDEX_DISCRIMINATOR)
-            .await?
-            .into_iter()
-            .map(|listed| (listed.address, listed.account.data))
-            .collect()
-    } else {
-        let addresses = interface_view.approved().to_vec();
-        let accounts = chain.accounts(&addresses, Freshness::Live).await?;
-        addresses.iter().for_each(|address| chain.subscribe(*address));
-
-        addresses
-            .into_iter()
-            .zip(accounts)
-            .filter_map(|(address, account)| {
-                account.filter(|account| account.owner == REGISTRY_PROGRAM).map(|account| (address, account.data))
-            })
-            .collect()
+    let addresses = match all {
+        true => listing.get()?.indexes.clone(),
+        false => interface_view.approved().to_vec(),
     };
+    let accounts = chain.accounts(&addresses, Freshness::Live).await?;
+    let indexes: Vec<(Address, Vec<u8>)> = addresses
+        .into_iter()
+        .zip(accounts)
+        .filter_map(|(address, account)| {
+            account.filter(|account| account.owner == REGISTRY_PROGRAM).map(|account| (address, account.data))
+        })
+        .collect();
 
     indexes
         .iter()
@@ -194,7 +194,7 @@ async fn evaluate(
     let view = Implementation::parse(&implementation.bytes)
         .map_err(|error| ServiceError::refused("wrongDocument", error.to_string()))?;
     let id = format!("{}/{}", implementation.organization, String::from_utf8_lossy(view.name().unwrap_or_default()));
-    let version = format_version(candidate.choice.version);
+    let version = candidate.choice.version.to_string();
     let recipe = view.recipe().map_err(|error| ServiceError::refused("wrongDocument", error.to_string()))?;
     let fit = fit(chain, request, interface, &implementation, &format!("{id}@{version}")).await;
 
@@ -221,7 +221,8 @@ async fn fit(
         "implementation": reference,
         "inputs": request.inputs,
     });
-    let intent = match crate::amounts::in_base_units(chain, &catalog, &intent).await {
+    let payers = Payers { fee: &request.fee_payer, rent: &request.rent_payer };
+    let intent = match crate::amounts::in_base_units(chain, &catalog, &intent, Some(payers)).await {
         Ok(intent) => intent.to_string(),
         Err(error) => return Fit::InvalidInputs(error.message),
     };
@@ -229,7 +230,6 @@ async fn fit(
         Ok(compiled) => compiled,
         Err(report) => return Fit::InvalidInputs(first_finding(&report)),
     };
-    let payers = Payers { fee: &request.fee_payer, rent: &request.rent_payer };
     let mut recipe = match Recipe::parse(&interface.bytes, &implementation.bytes, &compiled.bytes, payers) {
         Ok(recipe) => recipe,
         Err(error) => return failed(interface, implementation, error),
@@ -327,11 +327,10 @@ fn address(value: Option<&Value>) -> Result<Option<Address>, ServiceError> {
     let Some(value) = value.filter(|value| !value.is_null()) else {
         return Ok(None);
     };
-    let bytes = value
+    let address = value
         .as_str()
-        .and_then(|text| bs58::decode(text).into_vec().ok())
-        .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
+        .and_then(from_base58)
         .ok_or_else(|| ServiceError::invalid_request("a payer is a base58 address"))?;
 
-    Ok(Some(Address(bytes)))
+    Ok(Some(address))
 }

@@ -6,7 +6,7 @@
 use sdp_intents_spec::wire::PostConditionV1;
 use sdp_intents_spec::{Address, CheckKind, SpecError, ValueRef, ValueSource, ValueType};
 
-use crate::borsh::{integer_width, is_signed, value_len};
+use crate::borsh::{unsigned, value_len};
 use crate::{EngineError, Recipe};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -92,17 +92,34 @@ impl<'a> Recipe<'a> {
         Ok(stated.chain(self.signer_authorities()?))
     }
 
-    /// A `NoAuthorityChange` for each required signer input, whether or not a postcondition
-    /// states it.
+    /// A `NoAuthorityChange` for each signer input that the intent holds, whether or not a
+    /// postcondition states it. An optional signer that is present signs as a required one does.
     pub fn signer_authorities<'r>(
         &'r self,
     ) -> Result<impl Iterator<Item = Result<Condition, EngineError>> + 'r, EngineError> {
-        let values = ConditionValues { recipe: self, outputs: &[] };
-        let signers =
-            self.interface().inputs()?.iter().zip(0u8..).filter(|(input, _)| input.signer() && !input.optional());
+        Ok(self.present_signer_inputs()?.map(|owner| Ok(Condition::NoAuthorityChange { owner: owner? })))
+    }
 
-        Ok(signers
-            .map(move |(_, index)| Ok(Condition::NoAuthorityChange { owner: to_address(values.input(index)?.bytes)? })))
+    /// The address of each signer input that the intent holds, in interface order. An optional
+    /// signer that the intent leaves out names no signer. Every rule about the signer inputs reads
+    /// them here.
+    pub fn present_signer_inputs(
+        &self,
+    ) -> Result<impl Iterator<Item = Result<Address, EngineError>> + '_, EngineError> {
+        let inputs = self.interface().inputs()?;
+        let signers = inputs.iter().zip(0u8..).filter(|(input, _)| input.signer());
+        let present = move |(input, index): (&sdp_intents_spec::wire::InputV1, u8)| {
+            let bytes = self.intent().input(index)?;
+
+            match (input.optional(), bytes.split_first()) {
+                (false, _) => to_address(bytes).map(Some),
+                (true, Some((0, []))) => Ok(None),
+                (true, Some((1, value))) => to_address(value).map(Some),
+                (true, _) => Err(EngineError::BadCondition),
+            }
+        };
+
+        Ok(signers.map(present).filter_map(Result::transpose))
     }
 }
 
@@ -166,19 +183,24 @@ impl ConditionValues<'_, '_> {
         let typed = match value.source {
             ValueSource::Input => self.input(value.index)?,
             ValueSource::Output => self.output(value.index)?,
-            _ => return Err(EngineError::BadCondition),
+            ValueSource::None
+            | ValueSource::Payer
+            | ValueSource::Account
+            | ValueSource::Address
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => return Err(EngineError::BadCondition),
         };
 
-        let width = integer_width(typed.value_type.base).ok_or(EngineError::BadCondition)?;
-
-        if typed.value_type.array || is_signed(typed.value_type.base) || typed.bytes.len() != width {
+        if typed.value_type.array {
             return Err(EngineError::BadCondition);
         }
 
-        let mut wide = [0u8; 16];
-        wide.get_mut(..width).ok_or(EngineError::BadCondition)?.copy_from_slice(typed.bytes);
-
-        Ok(u128::from_le_bytes(wide))
+        unsigned(typed.value_type.base, typed.bytes).ok_or(EngineError::BadCondition)
     }
 
     /// A present input without its option tag. `Recipe::bind` checked that it holds its type.
@@ -255,5 +277,36 @@ mod tests {
                 Condition::NoAuthorityChange { owner: address(FROM) },
             ]
         );
+    }
+
+    /// An optional signer that the intent holds signs as a required one, so rule 3 keeps its
+    /// authorities too, and an absent one names no signer (F32).
+    #[test]
+    fn rule_3_keeps_the_authorities_of_a_present_optional_signer() {
+        let interface = TOKEN_TRANSFER.replace(
+            r#"{ "name": "memo", "type": "string", "optional": true }"#,
+            r#"{ "name": "cosigner", "type": "address", "signer": true, "optional": true }"#,
+        );
+        // A remote recipe uses every input, so the intent may hold the optional signer.
+        let implementation = r#"{ "spec": "sdp-intents@1.0", "kind": "implementation", "id": "solana.org/remote-transfer",
+          "version": "1.0.0", "cluster": "5eykt4UsFv8P8NJdTREpY1vzqKqZKvdpKuc147dw2N9d",
+          "implements": "solana.org/token.transfer@^1", "message": "transfer {inputs.amount} of {inputs.mint} to {inputs.to}",
+          "recipe": { "kind": "remote", "url": "https://example.invalid/transfer", "returns": "instructions" },
+          "postConditions": [{ "invokesOnly": ["11111111111111111111111111111111"], "message": "only System instructions run" }] }"#;
+        let intent =
+            INTENT_SYSTEM_TRANSFER.replace("solana.org/system.token.transfer@^1", "solana.org/remote-transfer@^1");
+        let cosigner = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWN";
+        let with =
+            intent.replace(r#""amount": "250000000""#, &format!(r#""amount": "250000000", "cosigner": "{cosigner}""#));
+        let rule_3 = |intent: &str| {
+            let compiled = Compiled::compile_with_interface(&interface, implementation, intent);
+            let recipe = compiled.recipe().unwrap();
+            let owners: Vec<_> = recipe.present_signer_inputs().unwrap().collect::<Result<_, _>>().unwrap();
+
+            owners
+        };
+
+        assert_eq!(rule_3(&with), [address(FROM), address(cosigner)]);
+        assert_eq!(rule_3(&intent), [address(FROM)]);
     }
 }

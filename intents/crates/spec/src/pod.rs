@@ -37,7 +37,10 @@ pub struct PodBool(pub u8);
 
 impl PodBool {
     pub const fn new(value: bool) -> Self {
-        Self(value as u8)
+        Self(match value {
+            true => 1,
+            false => 0,
+        })
     }
 
     pub const fn get(self) -> bool {

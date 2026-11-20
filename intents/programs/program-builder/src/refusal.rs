@@ -1,6 +1,4 @@
-use anchor_lang::prelude::Result;
-use pinocchio::error::ProgramError;
-use sdp_intents_builder::Build;
+pub use sdp_intents_builder::refusal::finish;
 
 /// A precondition of the upgrade that does not hold.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -9,19 +7,21 @@ pub enum Refusal {
     NotTheAuthority,
     BufferAuthority,
     NotMetadata,
+    SpillNotAuthority,
 }
 
-impl Refusal {
-    pub fn code(self) -> &'static str {
+impl sdp_intents_builder::refusal::Refusal for Refusal {
+    fn code(self) -> &'static str {
         match self {
             Self::NotUpgradeable => "notUpgradeable",
             Self::NotTheAuthority => "notTheAuthority",
             Self::BufferAuthority => "bufferAuthority",
             Self::NotMetadata => "notMetadata",
+            Self::SpillNotAuthority => "spillNotAuthority",
         }
     }
 
-    pub fn message(self) -> &'static str {
+    fn message(self) -> &'static str {
         match self {
             Self::NotUpgradeable => "the program, its program data, or the buffer is not the upgradeable loader's",
             Self::NotTheAuthority => "the signer is not the program's upgrade authority",
@@ -29,34 +29,9 @@ impl Refusal {
             Self::NotMetadata => {
                 "the metadata account is not a mutable metadata account of the program, or the buffer is not a buffer"
             }
+            Self::SpillNotAuthority => "the buffer's lamports go only to the upgrade authority",
         }
     }
 }
 
-/// Why a build stops before it returns instructions.
-#[derive(Debug, PartialEq, Eq)]
-pub enum Stop {
-    Refused(Refusal),
-    Failed(ProgramError),
-}
-
-/// Ends `build` with what it built, or with the refusal that stopped it.
-pub fn finish(built: core::result::Result<(), Stop>, build: Build<'_>) -> Result<()> {
-    match built {
-        Ok(()) => Ok(build.finish()?),
-        Err(Stop::Refused(refusal)) => Ok(build.refuse(refusal.code(), refusal.message())?),
-        Err(Stop::Failed(error)) => Err(error),
-    }
-}
-
-impl From<Refusal> for Stop {
-    fn from(refusal: Refusal) -> Self {
-        Self::Refused(refusal)
-    }
-}
-
-impl From<ProgramError> for Stop {
-    fn from(error: ProgramError) -> Self {
-        Self::Failed(error)
-    }
-}
+pub type Stop = sdp_intents_builder::refusal::Stop<Refusal>;

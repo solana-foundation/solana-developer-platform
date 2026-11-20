@@ -38,7 +38,12 @@ pub fn index_address(kind: DocumentKind, organization: &Address, name: &str) -> 
 }
 
 pub fn version_address(kind: DocumentKind, organization: &Address, name: &str, version: &SemverV1) -> Address {
-    let seed: &[u8] = if kind == DocumentKind::Interface { b"interface" } else { b"implementation" };
+    let seed: &[u8] = match kind {
+        DocumentKind::Interface => b"interface",
+        DocumentKind::Implementation => b"implementation",
+        DocumentKind::Circuit => b"circuit",
+        DocumentKind::Intent => unreachable!("an intent has no version account"),
+    };
     let seeds: [&[u8]; 6] =
         [seed, organization.as_ref(), &name_hash(name), &version.major.0, &version.minor.0, &version.patch.0];
 
@@ -235,6 +240,9 @@ pub struct Publication {
     pub buffer_writer: Address,
     pub version: Address,
     pub interface_index: Option<Address>,
+    /// For an interface, its live versions beside the new one in its major.
+    pub lower_version: Option<Address>,
+    pub higher_version: Option<Address>,
 }
 
 pub fn publish(publication: &Publication, document_hash: [u8; 32]) -> Instruction {
@@ -248,6 +256,8 @@ pub fn publish(publication: &Publication, document_hash: [u8; 32]) -> Instructio
         version: publication.version,
         interface_index: publication.interface_index,
         system_program: system_program(),
+        lower_version: publication.lower_version,
+        higher_version: publication.higher_version,
     };
 
     registry_instruction(instruction::Publish { document_hash }.data(), accounts)

@@ -31,7 +31,7 @@ pub(crate) fn chain() -> AccountMap {
         &sdp_intents_registry_client::ORGANIZATION_DISCRIMINATOR[..],
         &[0; 32],
         &sdp_intents_registry_client::name_hash(ORGANIZATION),
-        &[name.len() as u8],
+        &[u8::try_from(name.len()).unwrap()],
         name,
         &vec![0; 64usize.saturating_sub(name.len())],
     ]
@@ -75,8 +75,8 @@ impl Compiled {
 
     pub(crate) fn compile(implementation: &str, intent: &str) -> Self {
         let mut catalog = Catalog::default().with_publisher(ORGANIZATION, organization_address());
-        let interface = catalog
-            .compile_interface(include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json"));
+        let interface =
+            catalog.compile_interface(include_str!("../../../definitions/solana.org/interfaces/token/transfer.json"));
         let interface = interface.unwrap().bytes.clone();
         let implementation = catalog.compile_implementation(implementation).unwrap().bytes.clone();
 
@@ -87,37 +87,35 @@ impl Compiled {
 
     pub(crate) fn system_transfer(intent: &str) -> Self {
         Self::compile(
-            include_str!("../../../definitions/solana.org/implementations/system-transfer/1.0.0.json"),
+            include_str!("../../../definitions/solana.org/implementations/system/token/transfer.json"),
             intent,
         )
     }
 
     pub(crate) fn spl_transfer() -> Self {
         Self::compile(
-            include_str!("../../../definitions/solana.org/implementations/spl-token-transfer/1.0.0.json"),
+            include_str!("../../../definitions/solana.org/implementations/splToken/transfer.json"),
             include_str!("../../../fixtures/intents/spl-token-transfer.json"),
         )
     }
 
-    /// `privacy-rings-transfer`, which names its circuit, so the catalog compiles the circuit first.
+    /// `privacyRings.token.transfer`, which names its circuit, so the catalog compiles the circuit first.
     pub(crate) fn privacy_transfer() -> Self {
         let mut catalog = Catalog::default().with_publisher(ORGANIZATION, organization_address());
         catalog
-            .compile_circuit(include_str!(
-                "../../../definitions/solana.org/circuits/privacy-rings-confidential/1.0.0.json"
-            ))
+            .compile_circuit(include_str!("../../../definitions/solana.org/circuits/privacyRings/confidential.json"))
             .unwrap();
-        let interface = catalog
-            .compile_interface(include_str!("../../../definitions/solana.org/interfaces/token.transfer/1.0.0.json"));
+        let interface =
+            catalog.compile_interface(include_str!("../../../definitions/solana.org/interfaces/token/transfer.json"));
         let interface = interface.unwrap().bytes.clone();
         let implementation = catalog
             .compile_implementation(include_str!(
-                "../../../definitions/solana.org/implementations/privacy-rings-transfer/1.0.0.json"
+                "../../../definitions/solana.org/implementations/privacyRings/token/transfer.json"
             ))
             .unwrap()
             .bytes
             .clone();
-        let intent = SYSTEM_TRANSFER.replace("system-transfer", "privacy-rings-transfer").replace(
+        let intent = SYSTEM_TRANSFER.replace("system.token.transfer", "privacyRings.token.transfer").replace(
             r#""options": { "assertions": false, "verifyIntent": false }"#,
             r#""options": { "assertions": true, "verifyIntent": true }"#,
         );
@@ -128,8 +126,7 @@ impl Compiled {
 
     /// The Token-2022 implementation, with its builder at `BUILDER`. The sender pays the rent.
     pub(crate) fn token_2022_transfer() -> Self {
-        let implementation =
-            include_str!("../../../definitions/solana.org/implementations/token-2022-transfer/1.0.0.json");
+        let implementation = include_str!("../../../definitions/solana.org/implementations/token2022/transfer.json");
         let builder = bs58::encode(BUILDER.0).into_string();
         let compiled = Self::compile(
             &implementation.replace("2gMFoKF3p5eB2m72ccjncZH8e5agVYbHBH8A29zDMdBm", &builder),
@@ -150,6 +147,7 @@ pub(crate) fn request<'a>(intents: &[&'a Compiled], priority_fee_lamports: u64) 
         priority_fee_lamports,
         valid_for_seconds: sdp_intents_compiler::DEFAULT_VALID_FOR_SECONDS,
         flow: None,
+        labels: None,
     }
 }
 

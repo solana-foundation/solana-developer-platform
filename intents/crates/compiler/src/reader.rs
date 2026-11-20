@@ -3,7 +3,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::diagnostic::{Code, Diagnostic};
+use crate::diagnostic::{Code, Diagnostic, Report};
 use crate::spans::escape_pointer;
 use crate::suggest::closest;
 
@@ -26,6 +26,14 @@ impl Sink {
 
     pub fn into_diagnostics(self) -> Vec<Diagnostic> {
         self.diagnostics
+    }
+
+    /// The compiled document when the compile reported nothing, or a report of every finding.
+    pub fn into_result<T>(self, compiled: Option<T>) -> Result<T, Report> {
+        match compiled {
+            Some(compiled) if self.is_empty() => Ok(compiled),
+            _ => Err(Report { diagnostics: self.diagnostics, syntax: None }),
+        }
     }
 }
 

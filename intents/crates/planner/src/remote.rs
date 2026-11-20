@@ -4,7 +4,7 @@
 use sdp_intents_engine::{EngineError, Recipe};
 use sdp_intents_spec::Address;
 
-use crate::plan::Built;
+use crate::plan::{Built, Plan};
 use crate::{Instruction, PlanError, Transaction};
 use sdp_intents_render::{Reader, Value};
 
@@ -43,13 +43,30 @@ pub enum InputValue {
     List(Vec<InputValue>),
 }
 
-/// What the endpoint returned: the instructions, or a whole transaction that the provider signed,
-/// and the outputs that the implementation leaves unbound.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// What the endpoint returned, and the outputs that the implementation leaves unbound.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RemoteAnswer {
-    pub instructions: Vec<Instruction>,
+    pub body: RemoteBody,
     pub outputs: Vec<RemoteOutput>,
-    pub frozen: Option<FrozenTransaction>,
+}
+
+/// A recipe of kind `Remote` or `Shielded` takes instructions, and a recipe of kind
+/// `RemoteTransaction` takes a whole transaction. The planner refuses any other pair, so no
+/// recipe can drop a transaction that the caller expects it to check.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RemoteBody {
+    Instructions(Vec<Instruction>),
+    Transaction(FrozenTransaction),
+}
+
+impl RemoteAnswer {
+    pub fn instructions(instructions: Vec<Instruction>, outputs: Vec<RemoteOutput>) -> Self {
+        Self { body: RemoteBody::Instructions(instructions), outputs }
+    }
+
+    pub fn transaction(frozen: FrozenTransaction, outputs: Vec<RemoteOutput>) -> Self {
+        Self { body: RemoteBody::Transaction(frozen), outputs }
+    }
 }
 
 /// A whole transaction that a provider built and signed. Its signatures cover every byte of the
@@ -64,6 +81,40 @@ pub struct FrozenTransaction {
     pub lookup_tables: Vec<Address>,
     /// The provider's signatures. The caller checks each against `message`.
     pub signatures: Vec<ProviderSignature>,
+}
+
+/// A provider's transaction whose bytes a new plan of its request consumed, so the plan's message
+/// describes those bytes. A provider's transaction holds no `verify_intent`, so this is the only
+/// proof that a signer has. [`VerifiedProvider::of`] is its one constructor.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifiedProvider {
+    message: String,
+    frozen: FrozenTransaction,
+}
+
+impl VerifiedProvider {
+    /// Fails unless `plan` consumed a provider's transaction whose message is `submitted`. A request
+    /// whose recipe takes no transaction plans without it, and its message then says nothing about
+    /// `submitted`.
+    pub fn of(plan: Plan, submitted: &[u8]) -> Result<Self, PlanError> {
+        match plan.frozen {
+            Some(frozen) if frozen.message == submitted => Ok(Self { message: plan.message, frozen }),
+            Some(_) | None => Err(PlanError::FrozenUnused),
+        }
+    }
+
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+
+    /// The bytes that the signer signs: the provider's message, as the replan consumed it.
+    pub fn signable_message(&self) -> &[u8] {
+        &self.frozen.message
+    }
+
+    pub fn presigned(&self) -> &[ProviderSignature] {
+        &self.frozen.signatures
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -98,7 +149,7 @@ pub(crate) fn call(recipe: &Recipe<'_>, priority_fee_lamports: u64) -> Result<Re
     Ok(RemoteCall {
         url: text(implementation.url()?),
         interface: text(interface.name()?),
-        interface_version: format!("{}.{}.{}", version.major.get(), version.minor.get(), version.patch.get()),
+        interface_version: version.to_string(),
         implementation: text(implementation.name()?),
         inputs,
         fee_payer: *recipe.payers().fee,
@@ -107,34 +158,43 @@ pub(crate) fn call(recipe: &Recipe<'_>, priority_fee_lamports: u64) -> Result<Re
     })
 }
 
+/// Each output from the implementation when it binds one, and from the answer otherwise. An answer
+/// that names a bound output with another address is refused, and so is an answer that leaves an
+/// unbound output out.
+fn bound_outputs(recipe: &Recipe<'_>, answered_outputs: &[RemoteOutput]) -> Result<Vec<u8>, PlanError> {
+    let interface = recipe.interface();
+    let outputs = interface
+        .outputs()?
+        .iter()
+        .zip(0u8..)
+        .map(|(output, index)| {
+            let name = interface.text(output.name)?;
+            let answered = answered_outputs.iter().find(|answered| answered.name.as_bytes() == name);
+
+            match (recipe.output_address(index), answered) {
+                (Ok(bound), Some(answered)) if *bound != answered.address => Err(PlanError::RemoteOutput(index)),
+                (Ok(bound), _) => Ok(bound.0),
+                (Err(EngineError::UnboundOutput { .. }), Some(answered)) => Ok(answered.address.0),
+                (Err(EngineError::UnboundOutput { .. }), None) => Err(PlanError::RemoteOutput(index)),
+                (Err(error), _) => Err(error.into()),
+            }
+        })
+        .collect::<Result<Vec<_>, PlanError>>()?;
+
+    Ok(outputs.concat())
+}
+
 impl Built {
-    /// The endpoint's instructions, with each output from the implementation when it binds one, and from the
-    /// answer otherwise. An answer that names a bound output with another address is refused, and so
-    /// is an answer that leaves an unbound output out.
-    pub(crate) fn from_remote(recipe: &Recipe<'_>, answer: RemoteAnswer) -> Result<Self, PlanError> {
-        let interface = recipe.interface();
-        let outputs = interface
-            .outputs()?
-            .iter()
-            .zip(0u8..)
-            .map(|(output, index)| {
-                let name = interface.text(output.name)?;
-                let answered = answer.outputs.iter().find(|answered| answered.name.as_bytes() == name);
-
-                match (recipe.output_address(index), answered) {
-                    (Ok(bound), Some(answered)) if *bound != answered.address => Err(PlanError::RemoteOutput(index)),
-                    (Ok(bound), _) => Ok(bound.0),
-                    (Err(EngineError::UnboundOutput { .. }), Some(answered)) => Ok(answered.address.0),
-                    (Err(EngineError::UnboundOutput { .. }), None) => Err(PlanError::RemoteOutput(index)),
-                    (Err(error), _) => Err(error.into()),
-                }
-            })
-            .collect::<Result<Vec<_>, PlanError>>()?;
-
+    /// The endpoint's instructions, with the outputs of [`bound_outputs`].
+    pub(crate) fn from_remote(
+        recipe: &Recipe<'_>,
+        instructions: Vec<Instruction>,
+        answered_outputs: &[RemoteOutput],
+    ) -> Result<Self, PlanError> {
         Ok(Self {
-            instructions: answer.instructions,
+            instructions,
             signers: Vec::new(),
-            outputs: outputs.concat(),
+            outputs: bound_outputs(recipe, answered_outputs)?,
             builder_bumps: Vec::new(),
             frozen: None,
             witnesses: Vec::new(),
@@ -148,10 +208,10 @@ impl Built {
     /// that the transaction creates, which `verify` checks in the simulation.
     pub(crate) fn from_frozen(
         recipe: &Recipe<'_>,
-        answer: RemoteAnswer,
+        frozen: FrozenTransaction,
+        answered_outputs: &[RemoteOutput],
         priority_fee_lamports: u64,
     ) -> Result<Self, PlanError> {
-        let frozen = answer.frozen.ok_or(PlanError::RemoteTransaction("the endpoint returned no transaction"))?;
         let options = recipe.intent().options()?;
         let payers = recipe.payers();
 
@@ -176,7 +236,7 @@ impl Built {
             return Err(PlanError::RemoteTransaction("the provider signed for a payer or a signer input"));
         }
 
-        let outputs = Self::from_remote(recipe, RemoteAnswer { frozen: None, ..answer })?.outputs;
+        let outputs = bound_outputs(recipe, answered_outputs)?;
         let signers = frozen.signatures.iter().map(|signed| signed.signer).collect();
         let instructions =
             frozen.transaction.instructions.iter().filter(|instruction| !instruction.is_budget()).cloned();
@@ -192,23 +252,9 @@ impl Built {
     }
 }
 
-/// The address of each signer input that the intent holds.
-fn signer_inputs(recipe: &Recipe<'_>) -> Result<Vec<Address>, PlanError> {
-    let interface = recipe.interface();
-
-    interface
-        .inputs()?
-        .iter()
-        .zip(0u8..)
-        .filter(|(input, _)| input.signer())
-        .filter_map(|(input, index)| {
-            match Reader(recipe.intent().input(index).ok()?).read(input.value_type().ok()?, input.optional()) {
-                Ok(Value::Address(address)) => Some(Ok(address)),
-                Ok(_) => None,
-                Err(error) => Some(Err(PlanError::from(error))),
-            }
-        })
-        .collect()
+/// The addresses of the signer inputs, from [`Recipe::present_signer_inputs`].
+pub(crate) fn signer_inputs(recipe: &Recipe<'_>) -> Result<Vec<Address>, PlanError> {
+    Ok(recipe.present_signer_inputs()?.collect::<Result<Vec<_>, _>>()?)
 }
 
 /// The signers that the implementation lists: its accounts with the signer flag.

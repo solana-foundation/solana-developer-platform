@@ -145,26 +145,25 @@ struct NamedEncoding {
 
 /// The encoding that holds every value of `shape` with no extra bytes.
 fn fitting(shape: Shape) -> &'static str {
-    if shape.optional || shape.value_type.array {
-        return "borsh";
-    }
+    let encoding = match shape.value_type.base {
+        _ if shape.optional || shape.value_type.array => Encoding::Borsh,
+        BaseType::Bool => Encoding::Bool,
+        BaseType::Address | BaseType::Mint => Encoding::Address,
+        BaseType::String => Encoding::Utf8,
+        BaseType::Bytes | BaseType::Intent | BaseType::StatedIntent => Encoding::Borsh,
+        integer @ BaseType::U8
+        | integer @ BaseType::U16
+        | integer @ BaseType::U32
+        | integer @ BaseType::U64
+        | integer @ BaseType::U128
+        | integer @ BaseType::I8
+        | integer @ BaseType::I16
+        | integer @ BaseType::I32
+        | integer @ BaseType::I64
+        | integer @ BaseType::I128 => integer.integer_encoding().unwrap_or(Encoding::Borsh),
+    };
 
-    match shape.value_type.base {
-        BaseType::U8 => "u8",
-        BaseType::U16 => "u16le",
-        BaseType::U32 => "u32le",
-        BaseType::U64 => "u64le",
-        BaseType::U128 => "u128le",
-        BaseType::I8 => "i8",
-        BaseType::I16 => "i16le",
-        BaseType::I32 => "i32le",
-        BaseType::I64 => "i64le",
-        BaseType::I128 => "i128le",
-        BaseType::Bool => "bool",
-        BaseType::Address | BaseType::Mint => "address",
-        BaseType::String => "utf8",
-        BaseType::Bytes | BaseType::Intent | BaseType::StatedIntent => "borsh",
-    }
+    encoding::wire_name(encoding).unwrap_or("borsh")
 }
 
 fn describe(shape: Shape) -> String {

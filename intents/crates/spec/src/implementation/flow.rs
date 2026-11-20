@@ -128,6 +128,17 @@ impl StepValue {
     }
 }
 
+/// A flow's tier as its author states it. Nothing in the document proves it from the steps, so it
+/// has no order against a tier that a recipe kind fixes, and an approval cannot rest on it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeclaredFlowTier(u8);
+
+impl DeclaredFlowTier {
+    pub fn claimed(self) -> u8 {
+        self.0
+    }
+}
+
 impl<'a> Implementation<'a> {
     /// The flow tables, when the recipe is a flow.
     pub fn flow(&self) -> Result<Option<&'a FlowDocV1>, SpecError> {
@@ -138,12 +149,15 @@ impl<'a> Implementation<'a> {
         crate::region::Region::new(self.extension()).fixed(0).map(Some)
     }
 
-    /// The recipe's trust tier, and for a flow the worst tier of its steps.
-    pub fn tier(&self) -> Result<u8, SpecError> {
-        match self.recipe()?.fixed_tier() {
-            Some(tier) => Ok(tier),
-            None => self.flow()?.map(|flow| flow.max_tier).ok_or(SpecError::BadRecipe),
-        }
+    /// The recipe's trust tier, which the recipe kind fixes. A flow has none: its tier depends on
+    /// the step implementations, which other documents hold.
+    pub fn fixed_tier(&self) -> Result<Option<u8>, SpecError> {
+        Ok(self.recipe()?.fixed_tier())
+    }
+
+    /// The tier that a flow's author states, or `None` for another recipe.
+    pub fn declared_flow_tier(&self) -> Result<Option<DeclaredFlowTier>, SpecError> {
+        Ok(self.flow()?.map(|flow| DeclaredFlowTier(flow.max_tier)))
     }
 
     pub fn steps(&self) -> Result<&'a [StepV1], SpecError> {
@@ -180,12 +194,48 @@ impl<'a> Implementation<'a> {
                 ValueSource::Input if !private => {
                     shown | 1u64.checked_shl(u32::from(value.index)).ok_or(SpecError::BadIndex)?
                 }
-                _ => shown,
+                ValueSource::None
+                | ValueSource::Input
+                | ValueSource::Output
+                | ValueSource::Payer
+                | ValueSource::Account
+                | ValueSource::Address
+                | ValueSource::Literal
+                | ValueSource::Bumps
+                | ValueSource::StepOutput
+                | ValueSource::StepFact
+                | ValueSource::IntentInterface
+                | ValueSource::IntentImplementation
+                | ValueSource::StatedBuild => shown,
             })
         })
     }
 
     /// The condition at `index`, or `None` for `NO_CONDITION`.
+    /// The message of a condition, which can name the payers, its event's fields, and its outcome's
+    /// landed outputs.
+    pub fn condition_message(&self, condition: &ConditionV1) -> Result<crate::template::Template<'a>, SpecError> {
+        let message = self.text(condition.message)?;
+
+        Ok(crate::template::Template::unchecked(message, crate::template::TemplateScope::CONDITION))
+    }
+
+    /// Binds the implementation's name and the name of each document that a step names to their
+    /// hashes, and returns the implementation's name.
+    pub fn bind_names<H: crate::name::NameHasher>(&self) -> Result<crate::name::DocumentName<'a>, SpecError> {
+        for step in self.steps()? {
+            for document in [step.interface, step.implementation, step.recover, step.recover_implementation] {
+                let name = self.text(document.name)?;
+
+                if !name.is_empty() {
+                    crate::name::DocumentName::bind::<H>(name, &document.id)?;
+                }
+            }
+        }
+
+        self.bound_name::<H>()
+    }
+
     pub fn condition(&self, index: u8) -> Result<Option<&'a ConditionV1>, SpecError> {
         if index == NO_CONDITION {
             return Ok(None);
@@ -212,7 +262,9 @@ impl<'a> Implementation<'a> {
     pub(super) fn validate_flow(&self, literals: usize) -> Result<(), SpecError> {
         let steps = self.steps()?;
 
-        if steps.is_empty() || !(1..=super::wire::MAX_TIER).contains(&self.tier()?) {
+        let declared = self.declared_flow_tier()?.ok_or(SpecError::BadRecipe)?;
+
+        if steps.is_empty() || !(1..=super::wire::MAX_TIER).contains(&declared.claimed()) {
             return Err(SpecError::BadRecipe);
         }
 
@@ -234,7 +286,7 @@ impl<'a> Implementation<'a> {
 
         [step.interface, step.implementation, step.recover, step.recover_implementation]
             .iter()
-            .try_for_each(|document| self.text(document.name).map(|_| ()))?;
+            .try_for_each(|document| check_reference_name(self.text(document.name)?))?;
 
         [step.ready, step.done].into_iter().try_for_each(|index| self.condition(index).map(|_| ()))?;
 
@@ -246,7 +298,7 @@ impl<'a> Implementation<'a> {
     }
 
     fn check_condition(&self, condition: &ConditionV1, steps: usize, literals: usize) -> Result<(), SpecError> {
-        self.text(condition.message)?;
+        self.condition_message(condition)?.parts().try_for_each(|part| part.map(|_| ()))?;
 
         if ConditionKind::try_from(condition.kind)? == ConditionKind::Event {
             let event = super::landed::EventCondition::from_args(condition.args)?;
@@ -294,7 +346,22 @@ fn check_step_value(value: ValueRef, steps: usize, literals: usize) -> Result<()
         ValueSource::StepOutput | ValueSource::StepFact => {
             StepValue::of(value).ok_or(SpecError::BadIndex).and_then(|step| check_index(step.step, steps))
         }
-        _ => Err(SpecError::BadIndex),
+        ValueSource::Output
+        | ValueSource::Payer
+        | ValueSource::Account
+        | ValueSource::Address
+        | ValueSource::Bumps
+        | ValueSource::IntentInterface
+        | ValueSource::IntentImplementation
+        | ValueSource::StatedBuild => Err(SpecError::BadIndex),
+    }
+}
+
+/// An empty name names no document. Any other is an id part.
+fn check_reference_name(name: &[u8]) -> Result<(), SpecError> {
+    match name.is_empty() {
+        true => Ok(()),
+        false => crate::name::check_id_part(name).map(|_| ()),
     }
 }
 

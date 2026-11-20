@@ -4,24 +4,19 @@
 //!
 //! The remaining accounts are the pool's, in its order.
 
-use alloc::format;
-use alloc::string::{String, ToString};
+use alloc::string::String;
 
 use anchor_lang::prelude::*;
-use sdp_intents_bunker_text::{bunker_private_suffix, RecentSlot};
+use sdp_intents_bunker_text::{bunker_shield_text, RecentSlot, ShieldValues};
 use sdp_intents_inner_intent::SLOT_HASHES;
-use sdp_intents_render::{base58, with_decimals};
 use sdp_intents_spec::Address as SpecAddress;
 
 use crate::error::PrivateEarnError;
 use crate::pool::{self, Leg, LegWithAccounts};
 use crate::private::proof::{PrivateProof, NO_RECIPIENT};
 use crate::private::{recent_slot, CLUSTER, OWNER_SEED};
-use crate::state::{Users, USERS_SEED};
+use crate::state::RegistrationV1;
 use crate::RING_AUTH_SEED;
-
-/// A mint's decimals are byte 44 of its data, for SPL Token and Token-2022.
-const MINT_DECIMALS: usize = 44;
 
 #[derive(Accounts)]
 pub struct ShieldPrivate {
@@ -29,8 +24,8 @@ pub struct ShieldPrivate {
     pub owner: UncheckedAccount,
     #[account(seeds = [RING_AUTH_SEED], bump)]
     pub ring_config: UncheckedAccount,
-    #[account(seeds = [USERS_SEED], bump)]
-    pub users: Users,
+    /// The registration that keeps the user tree root that the proof names.
+    pub root_registration: Account<RegistrationV1>,
     #[account(address = SLOT_HASHES @ PrivateEarnError::WrongAccount)]
     pub slot_hashes: UncheckedAccount,
 }
@@ -63,7 +58,7 @@ impl ShieldPrivate {
         PrivateProof::read(args.private)?.check(
             text.as_bytes(),
             &facts,
-            &accounts.users,
+            &accounts.root_registration,
             accounts.owner.address(),
             &NO_RECIPIENT,
         )?;
@@ -83,15 +78,13 @@ fn shield_text(
     expiry: u64,
     recent: &RecentSlot,
 ) -> Result<String> {
-    let data = mint.try_borrow()?;
-    let decimals = *data.get(MINT_DECIMALS).ok_or(PrivateEarnError::WrongLegs)?;
-    let address = |address: &Address| base58(&SpecAddress(*address.as_array()));
+    let decimals = crate::buffer::decimals(mint).ok_or(PrivateEarnError::WrongLegs)?;
+    let shield = ShieldValues {
+        amount,
+        decimals,
+        mint: &SpecAddress(*mint.address().as_array()),
+        depositor: &SpecAddress(*depositor.as_array()),
+    };
 
-    Ok(format!(
-        "shield {} of {} from {}{}",
-        with_decimals(amount.to_string(), Some(decimals)),
-        address(mint.address()),
-        address(depositor),
-        bunker_private_suffix(CLUSTER, expiry, recent)
-    ))
+    Ok(bunker_shield_text(&shield, CLUSTER, expiry, recent))
 }

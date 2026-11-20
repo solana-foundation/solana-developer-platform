@@ -3,12 +3,11 @@
 use sdp_intents_spec::wire::SegmentV1;
 use sdp_intents_spec::{Address, BaseType, Encoding, Segment, ValueRef, ValueSource};
 
-use crate::borsh::{integer_width, is_signed};
+use crate::borsh::LENGTH_PREFIX;
 use crate::documents::Documents;
 use crate::resolve::Addresses;
 use crate::{Chain, EngineError};
 
-const LENGTH_PREFIX: usize = 4;
 const WIDEST_INTEGER: usize = 16;
 
 /// The bytes of one data segment or seed. Most borrow from the documents or the chain. Only an
@@ -20,6 +19,12 @@ pub struct Bytes<'r>(Repr<'r>);
 enum Repr<'r> {
     Borrowed(&'r [u8]),
     Widened { bytes: [u8; WIDEST_INTEGER], len: usize },
+}
+
+impl AsRef<[u8]> for Bytes<'_> {
+    fn as_ref(&self) -> &[u8] {
+        self.as_slice()
+    }
 }
 
 impl<'r> Bytes<'r> {
@@ -76,17 +81,23 @@ impl<'r, C: Chain> Context<'r, C> {
             ValueSource::Account => self.addresses.get(index).ok_or(EngineError::Unresolved { account: index }),
             ValueSource::Address => self.static_address(index),
             ValueSource::Output => self.output_address(index),
-            ValueSource::IntentInterface | ValueSource::IntentImplementation => {
-                let stated = self.addresses.stated_intent.as_ref().filter(|stated| stated.input == index);
-                let stated = stated.ok_or(EngineError::BadInput { input: index })?;
-
-                Ok(match value.source {
-                    ValueSource::IntentInterface => &stated.interface,
-                    _ => &stated.implementation,
-                })
-            }
-            _ => Err(EngineError::BadEncoding),
+            ValueSource::IntentInterface => self.stated_intent(index).map(|stated| &stated.interface),
+            ValueSource::IntentImplementation => self.stated_intent(index).map(|stated| &stated.implementation),
+            ValueSource::None
+            | ValueSource::Payer
+            | ValueSource::Literal
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::StatedBuild => Err(EngineError::BadEncoding),
         }
+    }
+
+    /// The versions of the stated intent at input `input`.
+    fn stated_intent(&self, input: u8) -> Result<&'r crate::stated::StatedVersions, EngineError> {
+        let stated = self.addresses.stated_intent.as_ref().filter(|stated| stated.input == input);
+
+        stated.ok_or(EngineError::BadInput { input })
     }
 
     pub(crate) fn static_address(&self, index: u8) -> Result<&'r Address, EngineError> {
@@ -211,11 +222,12 @@ impl<'r, C: Chain> Context<'r, C> {
 
 /// Writes an integer at the width of its encoding. A signed value extends its sign.
 fn widen<'r>(base: BaseType, encoding: Encoding, value: &[u8]) -> Result<Bytes<'r>, EngineError> {
-    let from = integer_width(base).ok_or(EngineError::BadEncoding)?;
-    let to = encoding_width(encoding).ok_or(EngineError::BadEncoding)?;
-    let signed = is_signed_encoding(encoding);
+    let encoded_type = encoding.integer_type().ok_or(EngineError::BadEncoding)?;
+    let from = base.integer_len().ok_or(EngineError::BadEncoding)?;
+    let to = encoded_type.integer_len().ok_or(EngineError::BadEncoding)?;
+    let signed = encoded_type.is_signed();
 
-    if signed != is_signed(base) || to < from || value.len() != from {
+    if signed != base.is_signed() || to < from || value.len() != from {
         return Err(EngineError::BadEncoding);
     }
 
@@ -224,21 +236,6 @@ fn widen<'r>(base: BaseType, encoding: Encoding, value: &[u8]) -> Result<Bytes<'
     bytes.get_mut(..from).ok_or(EngineError::BadEncoding)?.copy_from_slice(value);
 
     Ok(Bytes(Repr::Widened { bytes, len: to }))
-}
-
-fn encoding_width(encoding: Encoding) -> Option<usize> {
-    match encoding {
-        Encoding::U8 | Encoding::I8 => Some(1),
-        Encoding::U16Le | Encoding::I16Le => Some(2),
-        Encoding::U32Le | Encoding::I32Le => Some(4),
-        Encoding::U64Le | Encoding::I64Le => Some(8),
-        Encoding::U128Le | Encoding::I128Le => Some(16),
-        _ => None,
-    }
-}
-
-fn is_signed_encoding(encoding: Encoding) -> bool {
-    matches!(encoding, Encoding::I8 | Encoding::I16Le | Encoding::I32Le | Encoding::I64Le | Encoding::I128Le)
 }
 
 #[cfg(test)]

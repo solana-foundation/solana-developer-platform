@@ -4,3 +4,7 @@
 pub mod bunker;
 pub mod check_call;
 pub mod landed;
+
+fn text(cause: impl std::fmt::Display) -> String {
+    cause.to_string()
+}

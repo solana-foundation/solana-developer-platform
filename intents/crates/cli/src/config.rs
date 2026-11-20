@@ -5,12 +5,14 @@
 
 use std::path::PathBuf;
 
-use sdp_intents_client::{read_keypair_file, Client, Keypair, Signer as _};
+use sdp_intents_client::json::base58;
+use sdp_intents_client::{Client, Signer as _};
 use sdp_intents_registry_client::{self as registry, RegistryInstruction};
 use sdp_intents_spec::Address;
 
+use crate::args::{address, keypair};
 use crate::lint::Outcome;
-use crate::registry::{instruction, parse_address, Sender};
+use crate::registry::{instruction, Sender};
 use sdp_intents_squads as squads;
 
 #[derive(clap::Args)]
@@ -136,16 +138,4 @@ impl AdminSender {
 
         Ok(Outcome::Clean)
     }
-}
-
-fn keypair(path: &PathBuf) -> Result<Keypair, String> {
-    read_keypair_file(path).map_err(|error| format!("cannot read the keypair `{}`: {error}", path.display()))
-}
-
-fn base58(address: &Address) -> String {
-    bs58::encode(address.0).into_string()
-}
-
-fn address(text: &str) -> Result<Address, String> {
-    parse_address(text).ok_or_else(|| format!("`{text}` is not an address"))
 }

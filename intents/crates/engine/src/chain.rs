@@ -10,7 +10,7 @@ pub struct AccountData<'a> {
 }
 
 /// A chain that holds no account, for reads that need only addresses.
-pub(crate) struct NoAccounts;
+pub struct NoAccounts;
 
 impl Chain for NoAccounts {
     fn account(&self, _address: &Address) -> Option<AccountData<'_>> {

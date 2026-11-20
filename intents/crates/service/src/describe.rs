@@ -1,8 +1,9 @@
 //! Names in place of positions, for the sentences that the service writes about a document: each
 //! `applies` check, and the recipe kind.
 
+use sdp_intents_client::json::base58;
 use sdp_intents_spec::wire::AppliesV1;
-use sdp_intents_spec::{Address, AppliesKind, Implementation, Interface, RecipeKind, SpecError, ValueRef, ValueSource};
+use sdp_intents_spec::{AppliesKind, Implementation, Interface, RecipeKind, SpecError, ValueRef, ValueSource};
 
 /// The names that a template's positions stand for.
 #[derive(Clone, Debug, Default)]
@@ -46,7 +47,16 @@ impl Names {
             ValueSource::Output => named(&self.outputs, "outputs"),
             ValueSource::Payer if index == 0 => "{payers.fee}".to_owned(),
             ValueSource::Payer => "{payers.rent}".to_owned(),
-            _ => named(&self.accounts, "accounts"),
+            ValueSource::Account => named(&self.accounts, "accounts"),
+            ValueSource::Address => format!("{{addresses.{index}}}"),
+            ValueSource::Literal => format!("{{literals.{index}}}"),
+            ValueSource::None
+            | ValueSource::Bumps
+            | ValueSource::StepOutput
+            | ValueSource::StepFact
+            | ValueSource::IntentInterface
+            | ValueSource::IntentImplementation
+            | ValueSource::StatedBuild => format!("{{value {index}}}"),
         }
     }
 }
@@ -82,8 +92,4 @@ pub fn recipe_name(kind: RecipeKind) -> &'static str {
         RecipeKind::Read => "read",
         RecipeKind::RemoteOutputs => "remote outputs",
     }
-}
-
-pub fn base58(address: &Address) -> String {
-    bs58::encode(address.0).into_string()
 }

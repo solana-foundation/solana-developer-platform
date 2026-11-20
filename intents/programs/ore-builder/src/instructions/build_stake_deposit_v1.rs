@@ -10,12 +10,14 @@
 use alloc::vec::Vec;
 
 use anchor_lang::prelude::*;
+use sdp_intents_builder::account::{is_uninitialized, slot, Slot};
+use sdp_intents_builder::payer::{payer_for, OreStake};
 use sdp_intents_builder::programs::{ASSOCIATED_TOKEN, SYSTEM, TOKEN};
 use sdp_intents_builder::token::token_account_amount;
 use sdp_intents_builder::{Build, Meta};
 
 use crate::refusals::{Refusal, INSUFFICIENT_ORE, NOT_A_STAKE, ZERO_AMOUNT};
-use crate::state::{read, StakeHeadV1};
+use crate::state::StakeHeadV1;
 use crate::{ORE_MINT, STAKE_PROGRAM, STAKE_TREASURY, STAKE_VESTING};
 
 const DEPOSIT: u8 = 10;
@@ -29,7 +31,7 @@ struct DepositPlan {
     opens_accounts: bool,
 }
 
-/// The accounts of `ore.com/ore-stake-deposit`, in its order.
+/// The accounts of `ore.com/ore.stake.deposit`, in its order.
 #[derive(Accounts)]
 pub struct BuildStakeDepositV1 {
     pub owner: UncheckedAccount,
@@ -50,13 +52,14 @@ pub(crate) fn handler(ctx: &mut Context<BuildStakeDepositV1>, args: BuildStakeDe
         Build::new(ctx.program_id, <BuildStakeDepositV1 as TryAccounts>::HEADER_SIZE, &remaining, args.bumps)?;
     let accounts = &ctx.accounts;
 
-    let plan = match plan(accounts, args.amount) {
+    let held = token_account_amount(&accounts.owner_ore)?;
+    let plan = match plan(accounts, args.amount, held) {
         Ok(plan) => plan,
         Err(refusal) => return Ok(build.refuse(refusal.code, refusal.message)?),
     };
 
     let payer = match plan.opens_accounts {
-        true => Meta::rent_payer(),
+        true => Meta::writable_signer(&payer_for::<OreStake>()),
         false => Meta::writable_signer(accounts.owner.address()),
     };
 
@@ -71,24 +74,22 @@ pub(crate) fn handler(ctx: &mut Context<BuildStakeDepositV1>, args: BuildStakeDe
 
 /// The auto-compound fee of the owner's stake account, and whether the deposit opens accounts. A
 /// stake account that does not exist yet has no fee.
-fn plan(accounts: &BuildStakeDepositV1, amount: u64) -> core::result::Result<DepositPlan, Refusal> {
+fn plan(accounts: &BuildStakeDepositV1, amount: u64, held: Option<u64>) -> core::result::Result<DepositPlan, Refusal> {
     if amount == 0 {
         return Err(ZERO_AMOUNT);
     }
-
-    let held = token_account_amount(&accounts.owner_ore).ok().flatten();
 
     if held.is_none_or(|held| held < amount) {
         return Err(INSUFFICIENT_ORE);
     }
 
-    let opens_accounts = accounts.stake_ore.lamports() == 0;
+    let opens_accounts = is_uninitialized(&accounts.stake_ore);
 
-    if accounts.stake.lamports() == 0 {
-        return Ok(DepositPlan { compound_fee: 0, opens_accounts: true });
-    }
-
-    let stake = read::<StakeHeadV1>(&accounts.stake).ok_or(NOT_A_STAKE)?;
+    let stake = match slot::<StakeHeadV1>(&accounts.stake) {
+        Slot::Uninitialized => return Ok(DepositPlan { compound_fee: 0, opens_accounts: true }),
+        Slot::Initialized(stake) => stake,
+        Slot::Foreign => return Err(NOT_A_STAKE),
+    };
 
     match stake.authority() == *accounts.owner.address() {
         true => Ok(DepositPlan { compound_fee: stake.compound_fee(), opens_accounts }),
@@ -128,5 +129,15 @@ mod tests {
         let mainnet = [[0x0a, 0xf9, 0x65, 0xc1, 0x7d, 0x01].as_slice(), &[0; 19]].concat();
 
         assert_eq!(deposit_data(6_404_793_849, 0), mainnet);
+    }
+
+    /// The builder library states ORE Stake's funder slot: the payer of a deposit.
+    #[test]
+    fn the_funder_slot_is_the_payer_of_a_deposit() {
+        use sdp_intents_builder::payer::{takes_payer, PayerProgram};
+
+        assert_eq!(OreStake::ID, STAKE_PROGRAM);
+        assert!(takes_payer::<OreStake>(&[DEPOSIT], 1));
+        assert!(!takes_payer::<OreStake>(&[DEPOSIT], 0));
     }
 }

@@ -82,7 +82,7 @@ them:
 - Builds: `cargo build-sbf` needs `PATH="$HOME/.local/share/solana/install/active_release/bin:$PATH"`.
   The registry tests load `programs/target/deploy/*.so`, so rebuild after a program change.
 - The e2e starts surfpool, deploys the programs, starts Photon and the prover, and runs
-  `e2e/run.mjs`. Its Kamino flow (`kamino-deposit`) shows the Kamino accounts that a deposit
+  `e2e/run.mjs`. Its Kamino flow (`kamino.vault.deposit`) shows the Kamino accounts that a deposit
   needs.
 - Repository rules: `AGENTS.md`, and the code standards that it names. Production Rust has no
   `unwrap`, `expect`, or `panic!`. Commits are signed. Committed text is in Simplified Technical
