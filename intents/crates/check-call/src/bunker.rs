@@ -1,36 +1,33 @@
-//! A bunker (`programs/bunker`): a wallet that its owner controls by signing the text of an intent.
-//! A plan of one intent, whose signer input is the bunker's vault, becomes the bunker's `execute`.
-//! The owner signs [`BunkerCall::text`], and anyone sends [`signed_transaction`], which carries the
-//! text and that signature in `execute`'s data and pays the fees.
+//! The owner signs [`BunkerCall::text`]. A relayer sends its signature and compact invocation.
+//! The registry reconstructs the canonical text and verifies the signature before the vault acts.
 
+mod compact;
+mod settings;
+pub use sdp_intents_bunker_text::{MessageAge, MessageWindow, RecentSlot};
+pub use settings::{settings_call, Settings};
 mod wallet;
 
-pub use wallet::{bunker_owner, wallet_lookup_address, wallet_lookup_owner, wallet_registration, WALLET_LOOKUP_SEED};
+pub use compact::compact_invocation;
+pub use wallet::{
+    bunker_owner, wallet_lookup_address, wallet_lookup_owner, wallet_maximum, wallet_registration, WALLET_LOOKUP_SEED,
+};
 
 use sdp_intents_planner::{AccountMeta, Budget, Instruction, Plan, PlannedLabels, Transaction, REGISTRY_PROGRAM};
 
 use crate::check_call::{CheckCall, CheckInstruction};
 use crate::text;
-pub use sdp_intents_bunker_text::RecentSlot;
 pub use sdp_intents_bunker_text::RelayFee;
 use sdp_intents_registry_client::{account_discriminator, borsh_bytes, instruction_discriminator, labels_address};
 use sdp_intents_spec::{AccountRole, Address};
 
 pub use sdp_intents_bunker_text::BUNKER_PROGRAM;
-pub const SLOT_HASHES_SYSVAR: Address =
-    spec(solana_address::Address::from_str_const("SysvarS1otHashes111111111111111111111111111"));
 const SYSTEM_PROGRAM: Address = Address([0; 32]);
 
 /// The nonce follows the discriminator and the owner in a bunker's account.
 const NONCE_OFFSET: usize = 8 + 32;
-/// What the bunker, its check of the owner's signature, and the registry's checks add to the plan's
-/// compute units. The plan measures its intent at the top level, and the bunker runs it by CPI.
-const EXECUTE_UNITS: u32 = 250_000;
+/// Canonical rendering, signature verification, and CPI add to the measured top-level plan cost.
+const EXECUTE_UNITS: u32 = 350_000;
 const HEAP_SIZE: u32 = 64 * 1024;
-
-const fn spec(address: solana_address::Address) -> Address {
-    Address(address.to_bytes())
-}
 
 /// The bunker's account, which holds its owner and nonce, and its vault, which holds the funds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -64,8 +61,7 @@ pub fn nonce(account_data: &[u8]) -> Option<u64> {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BunkerCall {
     pub text: String,
-    /// `open` when the bunker has no account, then `execute`, whose data lacks the signature and the
-    /// text that [`signed_transaction`] appends.
+    /// The compact execute lacks the signature that [`signed_transaction`] appends.
     pub instructions: Vec<Instruction>,
     pub expires_at: u64,
     pub compute_unit_limit: u32,
@@ -79,8 +75,8 @@ pub struct BunkerState<'a> {
     pub nonce: Option<u64>,
     /// The cluster that the bunker program names, such as `mainnet`.
     pub cluster: &'a str,
-    /// The slot that the text names, from [`RecentSlot::newest`].
-    pub recent: RecentSlot,
+    pub issued_at: u64,
+    pub maximum: MessageAge,
 }
 
 /// Existing token accounts for a relay payment. The program checks their mint and authorities;
@@ -96,8 +92,7 @@ impl BunkerCall {
         Self::from_plan_with_fee(plan, state, None, None)
     }
 
-    /// Adds a payment that the bunker executes atomically with the intent. A token fee needs
-    /// existing token accounts; SOL needs none. Calls without a fee keep their original encoding.
+    /// A token fee needs existing token accounts. The vault pays the fee after the intent passes.
     pub fn from_plan_with_fee(
         plan: &Plan,
         state: &BunkerState<'_>,
@@ -107,7 +102,15 @@ impl BunkerCall {
         let [intent] = plan.intents.as_slice() else { return Err("a bunker runs one intent".to_owned()) };
         let addresses = addresses(state.owner)?;
         refuse_foreign_book(intent.labels.as_ref(), &addresses.vault)?;
-        let check = CheckCall::from_plan(plan, CheckInstruction::CheckIntentDigest, &intent.message_accounts)?;
+        let extra = intent
+            .message_accounts
+            .iter()
+            .chain(&intent.input_accounts)
+            .map(|address| address.0)
+            .collect::<std::collections::BTreeSet<_>>();
+
+        let extra = extra.into_iter().map(Address).collect::<Vec<_>>();
+        let check = CheckCall::from_plan(plan, CheckInstruction::CheckIntentDigest, &extra)?;
 
         if check.accounts.get(1).is_some_and(|payer| payer.address == addresses.vault) {
             let options =
@@ -130,22 +133,19 @@ impl BunkerCall {
             })
             .unwrap_or_default();
 
+        let window = MessageWindow::new(state.issued_at, check.expires_at, state.issued_at, state.maximum)
+            .map_err(|_| "the message exceeds the wallet's maximum message lifetime")?;
         let text = format!(
             "{}{}{}{}",
             intent.text,
             rent,
             fee.map(sdp_intents_bunker_text::relay_fee_text).unwrap_or_default(),
-            sdp_intents_bunker_text::bunker_suffix(
-                state.cluster,
-                state.nonce.unwrap_or(0),
-                check.expires_at,
-                &state.recent
-            )
+            sdp_intents_bunker_text::bunker_message_suffix(state.cluster, state.nonce.unwrap_or(0), window)
         );
 
         let open = open_instruction(&plan.transaction.fee_payer, state.owner, &addresses.bunker);
         let expires_at = check.expires_at;
-        let execute = execute_instruction(check, &addresses, &state.recent, fee, tokens)?;
+        let execute = execute_instruction(check, &addresses, state.issued_at, fee, tokens)?;
         let budget = plan.transaction.budget;
 
         Ok(Self {
@@ -176,7 +176,7 @@ fn open_instruction(payer: &Address, owner: &Address, bunker: &Address) -> Instr
 fn execute_instruction(
     check: CheckCall,
     addresses: &BunkerAddresses,
-    recent: &RecentSlot,
+    issued_at: u64,
     fee: Option<&RelayFee>,
     tokens: Option<&RelayTokenAccounts>,
 ) -> Result<Instruction, String> {
@@ -184,24 +184,22 @@ fn execute_instruction(
         meta(addresses.bunker, AccountRole::Writable),
         meta(addresses.vault, AccountRole::Writable),
         meta(REGISTRY_PROGRAM, AccountRole::Readonly),
-        meta(SLOT_HASHES_SYSVAR, AccountRole::Readonly),
+        meta(wallet_lookup_address(&addresses.vault)?, AccountRole::Readonly),
     ];
     let payment = fee.map(|fee| payment_accounts(fee, &addresses.vault, tokens)).transpose()?.unwrap_or_default();
+    let account_keys = check.accounts.iter().map(|account| account.address).collect::<Vec<_>>();
+    let invocation = sdp_intents_bunker_wire::compact(&check.data, &account_keys).map_err(text)?;
     let prefix = match fee {
-        None => instruction_discriminator("execute").to_vec(),
-        Some(fee) => [
-            &instruction_discriminator("execute_with_fee")[..],
-            &fee.amount.get().to_le_bytes(),
-            &fee.mint.0,
-            &fee.recipient.0,
-        ]
-        .concat(),
+        None => instruction_discriminator("execute_compact").to_vec(),
+        Some(fee) => {
+            [&instruction_discriminator("execute_compact_with_fee")[..], &fee.amount.get().to_le_bytes()].concat()
+        }
     };
 
     Ok(Instruction {
         program: BUNKER_PROGRAM,
         accounts: fixed.into_iter().chain(payment).chain(check.accounts).collect(),
-        data: [&prefix[..], &vec_bytes(&check.data)?, &recent.slot.to_le_bytes()].concat(),
+        data: [&prefix[..], &vec_bytes(&invocation)?, &issued_at.to_le_bytes()].concat(),
     })
 }
 
@@ -229,11 +227,10 @@ fn payment_accounts(
     ])
 }
 
-/// The transaction that runs `call` once the owner signed its text: `execute` with the text and the
-/// signature as its last arguments, paid by `fee_payer`.
+/// The transaction carries the signature and compact invocation.
 pub fn signed_transaction(call: &BunkerCall, signature: &[u8; 64], fee_payer: &Address) -> Result<Transaction, String> {
-    let (execute, before) = call.instructions.split_last().ok_or("a bunker's call ends with `execute`")?;
-    let data = [&execute.data[..], signature, &vec_bytes(call.text.as_bytes())?].concat();
+    let (execute, before) = call.instructions.split_last().ok_or("the bunker call contains no instruction")?;
+    let data = [&execute.data[..], signature].concat();
     let execute = Instruction { data, ..execute.clone() };
 
     Ok(Transaction {

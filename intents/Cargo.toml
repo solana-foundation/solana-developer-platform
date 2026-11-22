@@ -8,6 +8,7 @@ members = [
     "crates/planner",
     "crates/render",
     "crates/bunker-text",
+    "crates/bunker-wire",
     "crates/message",
     "crates/verifier-wasm",
     "crates/prover-wasm",

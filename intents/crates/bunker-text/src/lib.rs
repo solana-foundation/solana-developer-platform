@@ -6,6 +6,11 @@
 
 extern crate alloc;
 
+mod policy;
+pub use policy::{
+    bunker_message_suffix, bunker_settings_text, MessageAge, MessageWindow, WalletPolicy, WALLET_LOOKUP_DISCRIMINATOR,
+};
+
 use alloc::format;
 use alloc::string::{String, ToString};
 use core::num::NonZeroU64;
@@ -46,9 +51,7 @@ pub fn derivation_message(owner: &Address) -> alloc::vec::Vec<u8> {
     [&[0xff][..], b"solana offchain", &[0], &DERIVATION_DOMAIN, &[0, 1], &owner.0, &length, DERIVATION_PAYLOAD].concat()
 }
 
-/// A slot that the SlotHashes sysvar holds, and its hash. A bunker's text names one, and the
-/// bunker runs the text only while the sysvar still holds that slot, about 512 slots. Nobody knows
-/// a slot's hash before the slot, so a signed text cannot outlive that window.
+/// Private ring messages use a recent slot hash. Public bunker messages use a configurable validity window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RecentSlot {
     pub slot: u64,
@@ -67,12 +70,6 @@ impl RecentSlot {
 
 /// The base58 characters of a recent slot's hash that a bunker's text names.
 pub const RECENT_HASH_CHARS: usize = 12;
-
-/// What a bunker adds after the intent's part of the text that its owner signs:
-/// ` || bunker on <cluster> | nonce <nonce> | expires <UTC time> | after slot <slot> <hash>`.
-pub fn bunker_suffix(cluster: &str, nonce: u64, expires_at: u64, recent: &RecentSlot) -> String {
-    format!(" || bunker on {cluster} | nonce {nonce}{}", expiry_text(expires_at, recent))
-}
 
 /// An optional, exact payment from the vault to a relay. The system-program address names SOL;
 /// every other asset is a token mint, and `amount` is always in base units.

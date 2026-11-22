@@ -157,6 +157,10 @@ pub mod registry {
         instructions::check_intent_digest(ctx, args)
     }
 
+    pub fn authorize_intent(ctx: &mut Context<CheckIntent>, args: AuthorizeIntentArgs<'_>) -> Result<()> {
+        instructions::authorize_intent(ctx, args)
+    }
+
     /// The postconditions of an intent that `check_intent` checked, after the calling program ran
     /// its instructions.
     pub fn check_intent_after(ctx: &mut Context<CheckIntent>, args: CheckAfterArgs<'_>) -> Result<()> {

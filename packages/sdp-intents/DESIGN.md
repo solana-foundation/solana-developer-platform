@@ -742,8 +742,7 @@ rounded up. Each instruction outside every span shows as unverified.
 ### 4.7 Onchain execution
 
 A multisig wallet with a PDA vault can run static and program recipes, and static flows. Its signers
-approve the message once, in place of a transaction. `execute` then builds the instructions as
-`verify_intent` does, signs with the vault, and checks the postconditions. A compromised SDP API can
+approve the message once, in place of a transaction. `execute` verifies the supplied instructions, signs with the vault, and checks the postconditions. A compromised SDP API can
 then propose, and cannot move more than the postconditions allow. clear-msig
 (`github.com/ChewingGlass/clear-msig`) is prior art.
 
@@ -766,27 +765,61 @@ place of transactions, and a wallet such as Solflare shows the text as it signs.
 with no data, holds the funds, and anyone sends and pays.
 
 ```
-[bunker.execute { check_intent_digest's data, signature, text }]
+[bunker.execute_compact { invocation, issued_at, signature }]
+[bunker.execute_compact_with_fee { amount, invocation, issued_at, signature }]
 ```
 
-1. `execute` checks the owner's Ed25519 signature of the text in the program, with `brine-ed25519`.
-   The Ed25519 precompile charges 5,000 lamports for each signature that it checks, so the
-   transaction pays for the fee payer's signature only.
-2. The registry's `check_intent_digest` checks the instructions as `check_intent` does, and returns
-   the SHA-256 of the intent's part of the message, which `sdp-intents-render` renders onchain and
-   offchain alike. The part can exceed the 1,024 bytes of return data. The text names the vault by
-   its address: the registry and the planner know nothing of bunkers.
-3. The text must end with ` || bunker on <cluster> | nonce <n> | expires <UTC time> | after slot
-   <slot> <hash>`, and the rest must hash to the digest. The nonce counts up, so a text runs once.
-4. The slot must be in the SlotHashes sysvar, and `<hash>` must be the first 12 base58 characters
-   of its hash. Nobody knows a slot's hash before the slot, and the sysvar keeps 512 slots. So a
-   text stops being valid about 3.4 minutes after its slot, whatever its expiry. The expiry alone
-   cannot do this, because the chain cannot see when the owner signed.
-5. The bunker runs the instructions as the vault, then `check_intent_after`. The vault pays no network fee.
-   It can pay account rent within an owner-signed cap. An optional signed fee can reimburse a relay.
-6. The labels of the text must come from the vault's book (4.5) or none, because a planner that
-   names another book could print a label that its owner chose. A label that changes after the
-   owner signs renders other text, so the digest no longer matches.
+1. The bunker expands the compact invocation. It reads the document IDs from the supplied registry version accounts.
+2. The registry's `authorize_intent` checks the recipe, approvals, outputs, witnesses, and instructions with the existing `check_intent` checks.
+   It renders the canonical intent text and verifies the owner's Ed25519 signature with `brine-ed25519`.
+   The bunker supplies the owner from its state and the reconstructed rent, relay fee, and bunker suffix.
+   The registry verifies the concatenated text directly. It returns no text and needs no return account.
+   A message can exceed the 1,024-byte CPI return-data limit.
+3. The suffix ends with ` || bunker on <cluster> | nonce <n> | valid from <UTC time> | expires <UTC time>`.
+   The bunker reads the nonce from its state. The nonce increases after authorization, so the text runs once.
+4. Clock must be at or after the signed start and strictly before expiry. The duration must not exceed the wallet policy.
+   The default maximum is 300 seconds. The owner can set another positive duration, including 86,400 seconds.
+   The policy bounds the declared validity window. It cannot prove when the owner created the signature.
+   Public bunker messages no longer require SlotHashes. A 24-hour message can execute after the old slot window ends.
+5. The bunker runs the supplied inner instructions as the vault, then calls `check_intent_after`.
+   The registry still verifies these instructions. Builders need no new return format or return account.
+   The vault can pay account rent within the signed cap. A signed fee can reimburse a relay.
+6. The text uses the vault's book or no book. A changed label changes the canonical text and invalidates the signature.
+
+**Compact invocation.** The transaction omits the full signing text and the two 70-byte document IDs.
+It also omits the portable intent header. Expansion restores the canonical version 1.0 header with no extensions.
+The approval indexes remain readonly accounts. The interface index approves the implementation, and the implementation index approves its version.
+The two version accounts remain the source of the published schema and recipe.
+
+Public-key inputs, including address arrays, become readonly accounts unless the instruction already requires another role.
+The encoder substitutes matching public-key bytes with account references throughout the invocation.
+Relay mint and recipient keys come directly from the payment accounts. They do not appear again as fee arguments.
+The transaction stores each unique account key once. Repeated account positions still require their account-index bytes.
+Opaque instruction data remains unchanged after expansion.
+
+The `sdp-intents-bunker-wire` format starts with a version byte of 1 and a little-endian expanded length of two bytes.
+Tags 0 through 127 introduce one through 128 literal bytes. Tags 128 through 254 reference accounts 0 through 126.
+Tag 255 introduces a full one-byte account index. The account table is the remaining check accounts, in order.
+The expanded payload starts with a two-byte intent-tail length, then the intent tail and the remaining `CheckArgs` fields.
+Expansion restores the registry discriminator, portable header, and IDs before the existing registry parser reads the check.
+The decoder rejects unsupported versions, missing account references, length mismatches, and checks larger than 8,192 bytes.
+The chunk reader borrows the encoded bytes and account keys. Bounded expansion materializes the existing registry CPI format.
+Compaction and proposal-history decoding add no RPC requests. Proposal discovery reads the stated input from the compact payload.
+
+Local fork samples retain the same account counts and readable signing messages:
+
+| Operation and relay fee | Previous transaction | Compact transaction | Previous bunker data | Compact bunker data |
+| :-- | --: | --: | --: | --: |
+| SOL transfer, SOL fee | 1,550 bytes | 766 bytes | 986 bytes | 202 bytes |
+| USDC transfer, SOL fee | 1,773 bytes | 954 bytes | 1,042 bytes | 223 bytes |
+| SOL transfer, USDC fee | 1,738 bytes | 897 bytes | 1,043 bytes | 202 bytes |
+
+The relay tests also execute a signing message longer than 1,024 bytes and check address-array references.
+They reject changed text, input accounts, fee terms, rent caps, unsupported formats, and replays.
+An insufficient fee balance rolls back the action. Existing Squads tests cover stated intents, witness discovery, and changed labels.
+
+Compact execution is the only public bunker execution path. The duplicate `execute` and `execute_with_fee` instructions are removed.
+Private ring instructions retain their existing format and SlotHashes policy. They use the separate shared private wallet.
 
 `sdp-intents-inner-intent` holds rules 5 and 6 for every program that runs an intent as its PDA.
 `InnerIntent::as_pda` takes the PDA's seeds, a `SignedTextPolicy`, and a `RentPolicy`.
@@ -802,7 +835,7 @@ allows no book (`NoLabels`), because anyone can write the buffer's book through 
 An SPL transfer costs about 121,500 compute units, of which rendering is about 37,000. The
 signature check adds about 33,600 for a 360-byte text, and grows with the text, because the
 program hashes SHA-512 itself: mainnet has no `sol_sha512` syscall yet. The text's cluster is a
-build feature, as the registry's is. `execute`'s data makes the text public.
+build feature, as the registry's is. Public inputs and execution-time chain state determine the canonical text.
 
 A bunker request identifies the spending vault, without its owner's key:
 
@@ -818,7 +851,7 @@ A bunker request identifies the spending vault, without its owner's key:
 
 `type` selects the wallet resolver. It grants no authority.
 The service reads `WalletLookupV1` at seeds `["wallet", vault]`, owned by the bunker program.
-The lookup stores version 1, the owner, the canonical bump, and six zero reserved bytes.
+The lookup stores version 1, the owner, the canonical bump, a four-byte maximum message age, and two zero reserved bytes.
 Its data takes 40 bytes after the eight-byte discriminator.
 `register_wallet` creates the lookup with account constraints that bind the bunker state, owner, and canonical vault.
 Anyone can fund registration. Registration cannot change the authority or move vault funds.
@@ -840,11 +873,43 @@ Without `execution`, the service returns the transaction for `payers.fee` to sig
 That transaction has `checkedBy: "bunker"` as display metadata. The fee payer checks the transaction's relay shape itself.
 Progress uses version 2. Version 1 progress and the former `signer: { bunker: owner }` request are rejected.
 
-**Optional relay fee.** `execute_with_fee` adds an exact payment from the vault to a relay.
+**Wallet message lifetime.** `WalletLookupV1` stores `max_message_age_seconds` in four former reserved bytes.
+A stored zero means 300 seconds. Existing 48-byte accounts need no migration or additional rent.
+The service defaults `options.validForSeconds` to this policy. A caller can request a shorter duration.
+The service refuses a longer request. The program checks the signed duration against live policy at execution.
+The fixed fourth execution account is the canonical wallet lookup, replacing SlotHashes. No additional account is required.
+An absent canonical lookup uses the five-minute default for direct SDK calls.
+
+`configure` takes the new maximum, start time, expiry, and owner signature. It writes only the user's lookup and nonce.
+The text names the full vault address, new duration, cluster, nonce, and validity window.
+The current policy bounds the settings authorization. The program increments the nonce when the setting changes.
+This invalidates all pending messages, including pending settings changes. Replays cannot restore a previous policy.
+A zero setting, future start, expired authorization, wrong signer, or changed duration fails without a state change.
+
+`POST /v1/wallets/{vault}/settings` prepares and submits a change with two explicit request kinds:
+
+```json
+{ "kind": "prepare", "maxMessageAgeSeconds": 86400, "execution": { "type": "relay", "relay": "local-kora" } }
+```
+
+The response has `kind: "sign"`, `text`, and `authorization`. The owner signs `text` and submits:
+
+```json
+{ "kind": "submit", "authorization": "<returned authorization object>", "signature": "<base58 signature>" }
+```
+
+The final response has `kind: "done"`, `signature`, and `transaction`.
+Relay execution submits through local Kora. Kora sponsors this small wallet maintenance transaction, as it sponsors setup.
+The gateway admits only the canonical signed configuration. The onchain program still verifies the owner's signature.
+Wallet execution uses `payers.fee` instead and returns a transaction for that payer to submit.
+Metadata includes `maxMessageAgeSeconds`. The playground wallet menu offers presets and a custom duration in seconds.
+The page reconstructs the settings text before signing and checks its vault, duration, and validity window.
+
+**Optional relay fee.** `execute_compact_with_fee` adds an exact payment from the vault to a relay.
 Its signed text adds ` | paying transaction fee of <amount> SOL to relay <address>` before the bunker suffix.
 A token fee instead names `<amount> base units of token <mint>`. The full mint and recipient addresses are signed.
 The instruction runs the checked intent, then pays the fee. Either both succeed or neither changes state.
-The original `execute` instruction remains available without a fee.
+`execute_compact` runs without a relay fee.
 
 SOL payments use a System transfer signed by the vault PDA. Token payments use `TransferChecked`.
 The source must belong to the vault; the destination must belong to the signed recipient.
@@ -854,7 +919,7 @@ The fee is separate from the intent's postconditions and rent allowance.
 The vault can pay account rent, but cannot pay the network fee.
 
 The local playground can use Kora through `--bunker-kora`, with a fixed fee amount and mint.
-Kora's built-in paid path checks SPL payments. This gateway instead admits one `execute_with_fee` with its exact quote.
+Kora's built-in paid path checks SPL payments. This gateway instead admits one `execute_compact_with_fee` with its exact quote.
 It also permits an `open` for that same bunker. Kora uses free pricing and checks its own policies and simulation.
 The gateway verifies Kora's signature and unchanged message, then submits through the service's RPC.
 The owner signs only text. The quote defaults to 5,000 lamports.
@@ -866,7 +931,7 @@ The patch preserves the original instruction bytes and account order. Its test c
 
 The gateway reads Kora's signer once at startup.
 Wallet resolution adds two live account reads per start or continuation: the lookup, then the bunker state.
-The state read also supplies the nonce. Text planning reads only SlotHashes and does not fetch bunker state again.
+The state read also supplies the nonce. Text planning reads Clock once and does not fetch bunker state again. The lookup read also supplies the expiry policy.
 Wallet metadata reads the state and lookup in one batch. Setup also reads both in one batch.
 An existing registration adds no blockhash read or submission.
 A confirmed setup adds one uncached batch read that verifies registration and replaces cached absence.
@@ -899,7 +964,7 @@ The PoC does not change the private bunker path. Production use requires the Cri
 | Token program | The whole execution fails | Only the two known token programs may pay; the program checks the exact credit | No token fee payment |
 
 The service checks the owner's signature before it builds the transaction. The text's nonce and
-recent slot come from the chain when the step plans. `check_intent` takes no flow context, so a step
+validity window come from chain state when the step plans. `check_intent` takes no flow context, so a step
 of a flow plan has no bunker call, and the call is refused before the owner reads any text. `progress` holds the bunker's call between the
 two steps, and a caller that changes it gets a transaction that the bunker refuses.
 
@@ -951,7 +1016,7 @@ Any other transaction needs the caller's witness. A member, or a bunker's owner,
 is for:
 
 ```
-approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from the multisig's vault 0 to <recipient> || solana.org/squads.v4.approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | expires <UTC time> | after slot <slot> <hash>
+approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from the multisig's vault 0 to <recipient> || solana.org/squads.v4.approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | valid from <UTC time> | expires <UTC time>
 ```
 
 A config transaction changes the multisig itself. `multisig.proposeAddMember`,
@@ -1371,6 +1436,13 @@ index or version reads only its derived addresses. With `--allow-tamper`, it hon
 switch. The playground's keys are in `sdp-intents-local-wallet`, which only the page and the e2e
 call. It builds, proves, records, checks, signs, and sends Privacy Rings spends.
 
+The service separates HTTP controllers, Serde request contracts, shared HTTP middleware, and service operations.
+`intents/crates/service/README.md` describes the source layout. Each controller declares its routes and their fixed RPC budgets.
+Shared middleware records metrics and enforces those budgets. Response serialization reads the current request's RPC counters.
+This organization adds no RPC requests. Valid request and response formats remain the same, including progress version 2.
+Malformed HTTP field types return `400 invalidRequest`. Compiler diagnostics retain `422 invalidIntent` and JSON pointers.
+Registry-defined inputs remain JSON. Metrics include deserialization failures and use fixed route names without request data.
+
 | Route | Body | Returns |
 | :-- | :-- | :-- |
 | `GET /v1/registry` | | Every organization, interface, and implementation |
@@ -1670,7 +1742,7 @@ circuit checks the owner's signature of a text that names private amounts. The c
    blinding, padded with a Poseidon of the nullifier secret. So the owner rebuilds every note from
    the wallet and the chain alone, whatever ciphertext a page wrote.
 5. The program renders the text, recomputes its commitment with `sol_poseidon`, and binds each
-   public leg to it. The text ends with a recent slot and its hash, as in 4.7. It has no nonce,
+   public leg to it. The private text ends with a recent slot and its hash. It has no nonce,
    because the spend's nullifiers make it run once. `shield_private` allows one SPL deposit, from
    the signer that the text names. Its spend opens with an address slot of the shared PDA, because
    the pool needs a real first slot. `execute_private` allows legs only to and from the buffer, and
@@ -2126,8 +2198,49 @@ own wallet or custody, which signs only a pool instruction that it built from th
 (4.17, prototype item 6). A forged `build` gets nothing signed. The service never reads a private
 balance, and sees a spend only when the caller asks it to prove one.
 
+**Compact bunker authorization.** This is a Critical change to onchain authorization and fund movement.
+The compressed payload and its account indexes are untrusted. Expansion checks the format and bounds before registry validation.
+Version IDs come from registry-owned version accounts with the expected discriminators. Existing registry constraints validate the restored documents.
+A changed input account changes the canonical signed message. The actual payment accounts determine the signed fee terms.
+The relay gateway also compares these accounts and the amount with its configured quote.
+The registry verifies the full canonical text and suffix. No client flag can skip authorization, recipe checks, or postconditions.
+The compact bunker path constructs a runnable `CheckedIntent` only after registry authorization succeeds.
+Malformed compression, stale approvals, changed labels, and incorrect signatures stop execution and roll back the relay payment.
+The added registry dependency uses the existing exact `brine-ed25519` version. It requires no external service or freshness source.
+A verification failure stops execution. A verification defect can compromise authorization and requires security review before production.
+
 **Flows.** A flow adds no trust to a step. It adds two risks: a stop between steps can leave funds
 with SDP's ring program, and a step planned twice can land twice. 4.19 rules 1 and 2 control them.
+
+**Configurable expiry.** This Critical change replaces public bunker slot freshness with a signed time window.
+Only the controlling owner's signature changes the policy. Every compact execution reads the policy from its canonical account.
+A client-provided maximum cannot weaken it. A missing lookup permits only the fixed five-minute default.
+Policy changes consume the nonce, so increasing the limit cannot revive earlier signed messages.
+The current policy also bounds configuration signatures. Configuration cannot authorize transfers or other instructions.
+Clock is the time authority. An unavailable or invalid Clock stops execution. False chain time affects authorization timing.
+The signed start and deadline remain public. They do not attest the actual time of signing or prevent future-dated pre-signing.
+The wallet displays both times. Public execution no longer depends on a recent hash challenge.
+No production dependency is added. Tests use the existing exact `solana-clock` 4.0.0 version for time boundary checks.
+
+**Service request boundary.** The controller refactor is Critical because it moves request parsing around wallet authorization.
+Serde parses HTTP fields before service operations run. The compiler still checks registry inputs and unknown plan fields.
+Wallet resolution still reads the canonical lookup and bunker state. Continuations resolve the wallet again from the chain.
+Progress cannot deserialize an internal signer. Client fields cannot select a signing authority or waive signature verification.
+The refactor adds no dependency. Existing dependency failure behavior and onchain authorization checks remain the same.
+An incorrect request type can reject a valid request. A missed authority check can permit an unauthorized relay submission.
+
+**Package boundaries.** The package refactor is Critical because it changes code around signing and transaction verification.
+The [source guide](../../intents/README.md) describes each package boundary and its verification commands.
+Public Rust paths, TypeScript imports, transaction encodings, and canonical message text remain the same.
+The local wallet and test provider parse HTTP requests with Serde contracts. Malformed field types return structured `400` errors.
+The TypeScript verifier parses RPC and WebAssembly responses before it returns typed values. Malformed responses fail with `VerifyError`.
+The local wallet still verifies each transaction and compares each private spend with its recorded statement before signing.
+The relay still checks signatures, payments, and unchanged message bytes. Client data cannot waive these checks.
+A compromised wallet process can sign with its local keys. A valid but false RPC response retains the existing RPC trust risk.
+Dependency failure behavior remains the same. The refactor adds no external service, and RPC request counts remain the same.
+Serde 1.0.229 and bs58 0.5.1 become direct dependencies where typed request parsing uses them. Both versions already exist in the workspace.
+Node types 26.6.5 support the TypeScript tests. They add no runtime code. The lockfiles pin these versions.
+The wallet-policy size assertions cover 32-bit WebAssembly and 64-bit native targets without changing its account format.
 
 | STRIDE | Where | Control |
 | :-- | :-- | :-- |
@@ -2170,7 +2283,7 @@ on `verify` failures, payer rule failures, builder upgrades, refusal rates, and 
 | Toolchain (§3.2.3, §3.2.4) | `rust-toolchain.toml`, a `justfile`, and committed lockfiles in each workspace |
 | Rust (§3.2.8) | `rustfmt.toml`, Clippy with `-D warnings`, and workspace lints. No `unwrap`, `expect`, `panic!`, or `unsafe`. |
 | Programs (§3.2.1) | Checked arithmetic, and owner, PDA, and discriminator checks on every account read |
-| New dependencies (§3.2.2) | Anchor v2 (`otter-sec/anchor`, by git revision), the Squads v4 client, `wincode`, `bytemuck`, `spl-token-2022`, `spl-tlv-account-resolution`, `kvault-interface`, `klend-interface`, `brine-ed25519` (the bunker checks its owner's signature without the precompile's 5,000-lamport fee), `litesvm` (with `precompiles` in tests), `axum`, `vite`, and `react`. All pinned exactly. |
+| New dependencies (§3.2.2) | Anchor v2 (`otter-sec/anchor`, by git revision), the Squads v4 client, `wincode`, `bytemuck`, `spl-token-2022`, `spl-tlv-account-resolution`, `kvault-interface`, `klend-interface`, `brine-ed25519` (the bunker and registry verify signatures without the precompile's 5,000-lamport fee), `litesvm` (with `precompiles` in tests), `axum`, `vite`, and `react`. All pinned exactly. |
 | Deployment (§3.5) | Local surfpool only |
 
 ## 9. Gates before production

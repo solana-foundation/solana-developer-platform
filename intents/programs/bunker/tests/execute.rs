@@ -1,25 +1,15 @@
-//! The bunker checks its rent policy and label book before any CPI. These refusals need no registry.
-
-use std::num::TryFromIntError;
+//! Wallet settings require the owner's signature and consume the current nonce.
 
 use anchor_lang::solana_program::instruction::{AccountMeta, Instruction};
 use anchor_lang::{Address, Id};
 use anchor_v2_testing::litesvm::LiteSVM;
 use anchor_v2_testing::{Keypair, Message, Signer, VersionedMessage, VersionedTransaction};
-use bunker::{InnerError, BUNKER_SEED, VAULT_SEED};
-use sdp_intents_inner_intent::{REGISTRY, SLOT_HASHES};
+use bunker::{BUNKER_SEED, VAULT_SEED};
 
 const PROGRAM: &[u8] = include_bytes!("../../target/deploy/bunker.so");
 const SOL: u64 = 1_000_000_000;
 
 type Tested<T = ()> = Result<T, String>;
-
-/// The labels of a check: none, or a book and no hints.
-#[derive(Clone, Copy)]
-enum Labels {
-    None,
-    Book(Address),
-}
 
 struct Bunker {
     svm: LiteSVM,
@@ -63,29 +53,6 @@ impl Bunker {
         Address::find_program_address(&[seed, self.owner.pubkey().as_ref()], &bunker::ID).0
     }
 
-    /// `execute` of a check whose rent payer is `rent_payer`, with a text that the owner signed.
-    fn execute(&mut self, rent_payer: &Address, labels: Labels) -> Result<(), Option<u32>> {
-        let check = check_data(labels).map_err(|_| None)?;
-        let text = b"a text that the owner signed";
-        let signature: [u8; 64] = self.owner.sign_message(text).into();
-        let check_vec = vec_bytes(&check).map_err(|_| None)?;
-        let text_vec = vec_bytes(text).map_err(|_| None)?;
-        let data = [&discriminator("execute")[..], &check_vec, &0u64.to_le_bytes(), &signature, &text_vec].concat();
-        let fixed = [
-            AccountMeta::new(self.pda(BUNKER_SEED), false),
-            AccountMeta::new_readonly(self.pda(VAULT_SEED), false),
-            AccountMeta::new_readonly(REGISTRY, false),
-            AccountMeta::new_readonly(SLOT_HASHES, false),
-        ];
-        let check_accounts = [self.relayer.pubkey(), *rent_payer]
-            .into_iter()
-            .chain((0..4).map(|_| Address::new_unique()))
-            .map(|address| AccountMeta::new_readonly(address, false));
-        let accounts = fixed.into_iter().chain(check_accounts).collect();
-
-        self.send(Instruction { program_id: bunker::ID, accounts, data })
-    }
-
     fn send(&mut self, instruction: Instruction) -> Result<(), Option<u32>> {
         let blockhash = self.svm.latest_blockhash();
         let message = Message::new_with_blockhash(&[instruction], Some(&self.relayer.pubkey()), &blockhash);
@@ -117,77 +84,11 @@ fn the_lookup_records_only_the_canonical_vault_owner() -> Tested {
     Ok(())
 }
 
-/// The data of `check_intent_digest`, with no instructions.
-fn check_data(labels: Labels) -> Result<Vec<u8>, TryFromIntError> {
-    let empty_vec = 0u32.to_le_bytes();
-    let labels = match labels {
-        Labels::None => vec![0],
-        Labels::Book(book) => [&[1][..], &vec_bytes(book.as_ref())?].concat(),
-    };
-    let fixed: [&[u8]; 9] =
-        [&empty_vec, &empty_vec, &empty_vec, &empty_vec, &[0; 8], &[0; 4], &u64::MAX.to_le_bytes(), &[0], &empty_vec];
-
-    Ok([&discriminator("check_intent_digest")[..], &fixed.concat(), &empty_vec, &labels].concat())
-}
-
-#[test]
-fn vault_rent_does_not_bypass_intent_validation() -> Tested {
-    let mut bunker = Bunker::open()?;
-    let vault = bunker.pda(VAULT_SEED);
-
-    let refused = bunker.execute(&vault, Labels::None).err();
-    assert_eq!(refused, Some(Some(u32::from(InnerError::BadData))));
-
-    Ok(())
-}
-
-/// Another party's book could label a worthless mint `USDC` in the text that the owner signs.
-#[test]
-fn the_text_prints_no_other_book() -> Tested {
-    let mut bunker = Bunker::open()?;
-    let relayer = bunker.relayer.pubkey();
-    let foreign = book(&relayer);
-
-    let refused = bunker.execute(&relayer, Labels::Book(foreign)).err();
-    assert_eq!(refused, Some(Some(u32::from(InnerError::WrongBook))));
-
-    Ok(())
-}
-
-/// The vault's own book passes the policy, so the call goes on to the registry, which the test
-/// does not load.
-#[test]
-fn the_text_may_print_the_vaults_book() -> Tested {
-    let mut bunker = Bunker::open()?;
-    let relayer = bunker.relayer.pubkey();
-    let own = book(&bunker.pda(VAULT_SEED));
-
-    let refused = bunker.execute(&relayer, Labels::Book(own)).err().ok_or("the call ran with no registry")?;
-    assert_ne!(refused, Some(u32::from(InnerError::WrongBook)));
-    assert_ne!(refused, Some(u32::from(InnerError::PdaPays)));
-
-    Ok(())
-}
-
-/// The book of `owner`: the registry's list of the empty name.
-fn book(owner: &Address) -> Address {
-    let empty_name = anchor_lang::sha256(b"");
-    let seeds: [&[u8]; 3] = [sdp_intents_spec::labels::LABELS_SEED, owner.as_ref(), &empty_name];
-
-    Address::find_program_address(&seeds, &REGISTRY).0
-}
-
 fn discriminator(name: &str) -> [u8; 8] {
     let digest = anchor_lang::sha256(format!("global:{name}").as_bytes());
     let [discriminator, ..] = digest.as_chunks::<8>().0 else { return [0; 8] };
 
     *discriminator
-}
-
-fn vec_bytes(bytes: &[u8]) -> Result<Vec<u8>, TryFromIntError> {
-    let len = u32::try_from(bytes.len())?;
-
-    Ok([&len.to_le_bytes()[..], bytes].concat())
 }
 
 fn custom_code(error: &str) -> Option<u32> {
@@ -199,4 +100,79 @@ fn custom_code(error: &str) -> Option<u32> {
 
 fn debug(error: impl std::fmt::Debug) -> String {
     format!("{error:?}")
+}
+
+impl Bunker {
+    fn configuration(&self, maximum: u32, signer: &Keypair) -> Tested<Instruction> {
+        use anchor_lang::InstructionData;
+        use sdp_intents_bunker_text::{bunker_settings_text, MessageAge, MessageWindow};
+        let clock = self.svm.get_sysvar::<solana_clock::Clock>();
+        let now = u64::try_from(clock.unix_timestamp).map_err(debug)?;
+        let account = self.svm.get_account(&self.pda(BUNKER_SEED)).ok_or("no bunker")?;
+        let nonce =
+            u64::from_le_bytes(*account.data.get(40..48).and_then(|bytes| bytes.first_chunk::<8>()).ok_or("no nonce")?);
+        let window = MessageWindow::new(now, now.checked_add(60).ok_or("time overflow")?, now, MessageAge::DEFAULT)
+            .map_err(debug)?;
+        let vault = self.pda(VAULT_SEED);
+        let text = bunker_settings_text(
+            &sdp_intents_spec::Address(vault.to_bytes()),
+            "mainnet",
+            nonce,
+            MessageAge::try_from(maximum).map_err(debug)?,
+            window,
+        );
+        let signature = signer.sign_message(text.as_bytes()).into();
+        let args = bunker::ConfigureArgs {
+            max_message_age_seconds: maximum,
+            issued_at: now,
+            expires_at: window.expires_at(),
+            signature,
+        };
+        let lookup = Address::find_program_address(&[bunker::WALLET_LOOKUP_SEED, vault.as_ref()], &bunker::ID).0;
+
+        Ok(Instruction {
+            program_id: bunker::ID,
+            data: bunker::instruction::Configure { args }.data(),
+            accounts: vec![
+                AccountMeta::new(self.pda(BUNKER_SEED), false),
+                AccountMeta::new_readonly(vault, false),
+                AccountMeta::new(lookup, false),
+            ],
+        })
+    }
+}
+
+#[test]
+fn only_the_owner_can_change_the_lifetime() -> Tested {
+    let mut bunker = Bunker::open()?;
+    bunker.register_wallet(bunker.pda(VAULT_SEED)).map_err(debug)?;
+    let instruction = bunker.configuration(86400, &Keypair::new())?;
+    assert_eq!(bunker.send(instruction), Err(Some(6002)));
+
+    Ok(())
+}
+
+#[test]
+fn the_signature_binds_the_new_lifetime() -> Tested {
+    let mut bunker = Bunker::open()?;
+    bunker.register_wallet(bunker.pda(VAULT_SEED)).map_err(debug)?;
+    let mut instruction = bunker.configuration(86400, &bunker.owner)?;
+    instruction.data.get_mut(8..12).ok_or("no lifetime")?.copy_from_slice(&300u32.to_le_bytes());
+    assert_eq!(bunker.send(instruction), Err(Some(6002)));
+
+    Ok(())
+}
+
+#[test]
+fn a_configuration_updates_the_policy_and_cannot_replay() -> Tested {
+    let mut bunker = Bunker::open()?;
+    bunker.register_wallet(bunker.pda(VAULT_SEED)).map_err(debug)?;
+    let instruction = bunker.configuration(86400, &bunker.owner)?;
+    bunker.send(instruction.clone()).map_err(debug)?;
+    let lookup = instruction.accounts.get(2).ok_or("no lookup meta")?.pubkey;
+    let account = bunker.svm.get_account(&lookup).ok_or("no lookup")?;
+    assert_eq!(sdp_intents_bunker_text::WalletPolicy::parse(&account.data).map_err(debug)?.maximum().seconds(), 86400);
+    assert_eq!(bunker.send(instruction), Err(Some(6002)));
+
+    Ok(())
 }

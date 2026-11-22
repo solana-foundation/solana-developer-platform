@@ -9,6 +9,10 @@ and `sdp_intents_client::Client::verify_message` give the same answer. It reads 
 the accounts from the RPC that the caller names. The service that planned the transaction takes no
 part. The verifier trusts the RPC, as the signer's wallet does.
 
+`src/index.ts` preserves the public imports. Types, verification, WebAssembly memory, binary encoding,
+RPC, and response parsing use separate files. The verifier parses RPC and WebAssembly responses before it returns typed values.
+Malformed responses fail with `VerifyError`. RPC batching and verification rounds remain the same.
+
 ```ts
 import { Verifier } from "@sdp/intents-verifier";
 import verifierWasm from "@sdp/intents-verifier/verifier.wasm?url";
@@ -41,6 +45,7 @@ pnpm --filter @sdp/intents-verifier build:wasm
 ```sh
 pnpm --filter @sdp/intents-verifier typecheck
 pnpm --filter @sdp/intents-verifier lint
+pnpm --filter @sdp/intents-verifier test
 ```
 
 `intents/e2e/run.mjs` verifies every e2e plan with this package, next to the CLI and the service.

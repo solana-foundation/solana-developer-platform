@@ -1,6 +1,7 @@
 use sdp_intents_spec::wire::{
     DocumentIdV1, DocumentKind, FlowDocV1, ImplementationDocV1, LandedDocV1, LiteralV1, NamesDocV1, ReadDocV1,
 };
+
 use sdp_intents_spec::{
     check_flow_guarantees, FlowDocuments, GuaranteeError, Implementation, Interface, RecipeKind, SpecError,
     StepDocuments,
@@ -88,22 +89,27 @@ impl Build<'_, '_> {
         let bytes = crate::limits::written(writer.finish(&ImplementationDocV1 { header, ..fixed }), self.sink)?;
         limits::check(self.sink, "", "bytes in the document", bytes.len(), limits::DOCUMENT_BYTES);
 
-        match Implementation::parse(&bytes) {
+        self.check_document(&bytes, recipe_kind, implements);
+
+        self.sink.is_empty().then_some(bytes)
+    }
+
+    fn check_document(&mut self, bytes: &[u8], kind: RecipeKind, implements: &InterfaceMatch<'_>) {
+        match Implementation::parse(bytes) {
             Ok(compiled) => {
                 crate::limits::check_spec(sdp_intents_spec::limits::check_implementation(&compiled), self.sink);
 
-                if recipe_kind == RecipeKind::Flow {
+                if kind == RecipeKind::Flow {
                     self.check_flow_guarantees(compiled, implements);
                 }
             }
+
             Err(error) => self.sink.push(Diagnostic::new(
                 Code::Internal,
                 "",
                 format!("the compiled implementation does not parse: {error}"),
             )),
         }
-
-        self.sink.is_empty().then_some(bytes)
     }
 
     /// The landed tables: the event layouts, the bindings, and a flow's filters and outcomes.

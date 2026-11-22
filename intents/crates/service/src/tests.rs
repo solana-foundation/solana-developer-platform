@@ -7,6 +7,7 @@ use std::time::Duration;
 use axum::body::Body;
 use axum::http::{Request, StatusCode};
 use axum::routing::get;
+use axum::{extract::State, Json};
 use serde_json::Value;
 use solana_rpc_client::mock_sender::MocksMap;
 use solana_rpc_client::nonblocking::rpc_client::RpcClient;
@@ -82,6 +83,15 @@ async fn the_list_routes_make_no_program_account_call() {
         assert_eq!(get_json(&service, uri).await.0, StatusCode::OK, "{uri}");
     }
 
+    let metrics = router(Arc::clone(&service))
+        .oneshot(Request::builder().uri("/metrics").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let metrics =
+        String::from_utf8(axum::body::to_bytes(metrics.into_body(), 1 << 20).await.unwrap().to_vec()).unwrap();
+    assert!(metrics.contains("route=\"registry\",outcome=\"registryLoading\""));
+    assert!(metrics.contains("route=\"registry\",outcome=\"ok\""));
+
     assert_eq!(service.chain.calls().get_program_accounts, 0);
 }
 
@@ -135,9 +145,24 @@ async fn the_router_times_a_request_out() {
 }
 
 /// A request past its budget gets `422 rpcBudget`, and not `502`.
-#[test]
-fn a_spent_budget_is_the_request_s_refusal() {
+#[tokio::test]
+async fn a_spent_budget_is_the_request_s_refusal() {
     let error = ServiceError::from(sdp_intents_chain::ChainError::BudgetExceeded { limit: 20 });
 
     assert_eq!((error.status, error.code), (StatusCode::UNPROCESSABLE_ENTITY, "rpcBudget"));
+    let service = service();
+    let endpoint = crate::http::middleware::Endpoint::local("/budget", "budget", get(budgeted_lookup));
+    let routes = endpoint.install(axum::Router::new(), &service).with_state(Arc::clone(&service));
+    let response = routes.oneshot(Request::builder().uri("/budget").body(Body::empty()).unwrap()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20).await.unwrap();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["error"]["code"], "rpcBudget");
+    assert_eq!(service.chain.calls().get_multiple_accounts, 0);
+}
+
+async fn budgeted_lookup(State(service): crate::Shared) -> Result<Json<Value>, ServiceError> {
+    service.chain.accounts(&[sdp_intents_spec::Address([9; 32])], sdp_intents_chain::Freshness::Live).await?;
+
+    Ok(Json(serde_json::json!({})))
 }

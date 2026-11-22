@@ -5,6 +5,8 @@ provider behind it, and an intent is the request. It reads the registry on a loc
 `sdp-intents-service`, and it is never deployed. `packages/sdp-intents/DESIGN.md`, section 4.14,
 describes it.
 
+The backend's [source guide](../../intents/crates/service/README.md) describes its controllers, request contracts, and service operations.
+
 ## Run it
 
 Each step runs in its own terminal, from the repository root.
@@ -138,6 +140,11 @@ In bunker mode, the owner approves one text containing the intent and an exact r
 ```
 
 The vault pays this fee atomically with the intent. The default quote is 5,000 lamports.
+The SDK sends compact bunker instructions. The transaction carries the owner's signature, without the full readable signing text.
+The registry renders that same text and verifies the signature directly. It returns no large message through CPI.
+Document IDs come from the registry version accounts. Public-key inputs use account references, including address arrays and relay fee accounts.
+The approval indexes and the complete inner instruction list remain present and verified.
+
 The vault also pays operation account rent. The signed text binds its rent cap and full vault address.
 Onchain guarantees must remain enabled for vault-funded rent. An explicit external rent payer remains supported.
 Kora funds the initial bunker state and wallet lookup accounts. This fixed quote is not a live network-fee estimate.
@@ -147,6 +154,22 @@ The runner stores keys in the ignored `target/playground/kora` directory and aut
 The optional fee also supports SPL Token and plain Token-2022 mints. Set
 `INTENTS_BUNKER_RELAY_MINT=<mint>` and `INTENTS_BUNKER_RELAY_FEE=<base-unit amount>` before starting the backend.
 The signed text shows the full mint and amount in base units. The vault and recipient need existing token accounts.
+
+The wallet menu has a **Maximum message lifetime** control. It defaults to five minutes.
+Choose a preset, including 24 hours, or enter a custom number of seconds. Select **Save message lifetime** and sign the settings text.
+The program stores the maximum onchain. A policy change invalidates pending authorizations.
+Public bunker messages sign `valid from` and `expires` times. They do not require `after slot` or a retained slot hash.
+A request defaults `options.validForSeconds` to the wallet maximum and can choose a shorter duration.
+The program rejects a future start, an expired message, or a duration above the current maximum.
+The signed times describe the validity window, rather than attest when the signature was created.
+Private ring messages keep their existing proof and SlotHashes rules.
+
+The local settings API is `POST /v1/wallets/{vault}/settings`.
+Send `{ kind: "prepare", maxMessageAgeSeconds: 86400, execution: { type: "relay", relay: "local-kora" } }`.
+Sign the returned `text`, then send `{ kind: "submit", authorization, signature }` to the same endpoint.
+The local relay sponsors settings changes. Without relay execution, supply `payers.fee` and send the returned transaction.
+`GET /v1/bunker/{owner}` includes `maxMessageAgeSeconds`.
+Run `just e2e-bunker-expiry` to verify policy changes, owner signatures, and execution beyond the former slot window.
 The runner creates the recipient's account. The token transfer must credit the exact quoted amount.
 Transfer-fee tokens and hooks requiring extra accounts are unsupported.
 The vault needs SOL for account rent even when it pays the relay in a token.

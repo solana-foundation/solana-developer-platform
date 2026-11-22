@@ -30,8 +30,11 @@ sdp-intents-render = { path = "../../crates/render" }
 sdp-intents-lighthouse = { path = "../../crates/lighthouse" }
 sdp-intents-spec.workspace = true
 solana-instruction.workspace = true
+sdp-intents-bunker-wire = { path = "../../crates/bunker-wire" }
+brine-ed25519 = { version = "=0.10.0", default-features = false, features = ["fast-sha512"] }
 
 [dev-dependencies]
+solana-clock = { version = "=4.0.0", features = ["wincode"] }
 anchor-v2-testing.workspace = true
 bunker = { path = "../bunker", features = ["no-entrypoint"] }
 sdp-intents-bunker-text = { path = "../../crates/bunker-text" }

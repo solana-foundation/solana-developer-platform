@@ -843,9 +843,11 @@ dependencies = [
  "brine-ed25519",
  "pinocchio",
  "sdp-intents-bunker-text",
+ "sdp-intents-bunker-wire",
  "sdp-intents-inner-intent",
  "sdp-intents-render",
  "sdp-intents-spec",
+ "solana-clock 4.0.0",
 ]
 
 [[package]]
@@ -2815,12 +2817,14 @@ version = "0.1.0"
 dependencies = [
  "anchor-lang",
  "anchor-v2-testing",
+ "brine-ed25519",
  "bunker",
  "bytemuck",
  "pinocchio",
  "program-builder",
  "sdp-intents-builder",
  "sdp-intents-bunker-text",
+ "sdp-intents-bunker-wire",
  "sdp-intents-check-call",
  "sdp-intents-compiler",
  "sdp-intents-engine",
@@ -2832,6 +2836,7 @@ dependencies = [
  "sdp-intents-spec",
  "sdp-intents-squads",
  "solana-account",
+ "solana-clock 4.0.0",
  "solana-instruction 4.0.0",
  "solana-sha256-hasher 3.1.0",
  "squads-builder",
@@ -2917,10 +2922,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdp-intents-bunker-wire"
+version = "0.1.0"
+dependencies = [
+ "sdp-intents-spec",
+]
+
+[[package]]
 name = "sdp-intents-check-call"
 version = "0.1.0"
 dependencies = [
  "sdp-intents-bunker-text",
+ "sdp-intents-bunker-wire",
  "sdp-intents-planner",
  "sdp-intents-registry-client",
  "sdp-intents-render",

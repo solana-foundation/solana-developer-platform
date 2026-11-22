@@ -357,6 +357,7 @@ interface ErrorBody {
 /// An owner's bunker (`programs/bunker`): its account, and its vault, which holds the funds. The
 /// nonce is `null` before the bunker's first intent opens it.
 export interface Bunker {
+  maxMessageAgeSeconds: number;
   walletRegistered: boolean;
   owner: string;
   bunker: string;
@@ -520,6 +521,31 @@ export const api = {
       "/wallet"
     ),
   bunker: (owner: string) => call<Bunker>(`/v1/bunker/${owner}`),
+  prepareWalletSettings: (vault: string, maxMessageAgeSeconds: number, feePayer: string | null) =>
+    post<{
+      kind: "sign";
+      text: string;
+      authorization: {
+        maxMessageAgeSeconds: number;
+        issuedAt: number;
+        expiresAt: number;
+        nonce: string;
+        execution: unknown;
+        payers: unknown;
+      };
+    }>(`/v1/wallets/${vault}/settings`, {
+      kind: "prepare",
+      maxMessageAgeSeconds,
+      ...(feePayer === null
+        ? { execution: { type: "relay", relay: "local-kora" } }
+        : { payers: { fee: feePayer } }),
+    }),
+  submitWalletSettings: (vault: string, authorization: unknown, signature: string) =>
+    post<{
+      kind: "done";
+      signature: string | null;
+      transaction: NonNullable<Plan["transaction"]> | null;
+    }>(`/v1/wallets/${vault}/settings`, { kind: "submit", authorization, signature }),
   createBunkerWallet: (owner: string, feePayer: string | null) =>
     post<{
       wallet: { address: string; type: "bunker" };

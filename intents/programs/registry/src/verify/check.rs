@@ -30,7 +30,7 @@ use sdp_intents_spec::wire::PodU16;
 use sdp_intents_spec::{account_fixed, Address as SpecAddress, RecipeKind};
 
 use crate::error::RegistryError;
-use crate::instructions::{CheckArgs, CheckIntent};
+use crate::instructions::{AuthorizeIntentArgs, CheckArgs, CheckIntent};
 use crate::state::organization::OrganizationV1;
 use crate::state::{owned_data, spec_address};
 use crate::verify::chain::PassedAccounts;
@@ -74,6 +74,14 @@ pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args
 /// 1,024 bytes.
 pub fn check_intent_digest(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<()> {
     set_return_data(&anchor_lang::sha256(checked_part(accounts, passed, args)?.as_bytes()));
+
+    Ok(())
+}
+
+pub fn authorize_intent(accounts: &CheckIntent, passed: &[AccountView], args: AuthorizeIntentArgs<'_>) -> Result<()> {
+    let part = checked_part(accounts, passed, args.check)?;
+    brine_ed25519::verify_strict(&args.owner, &args.signature, &[part.as_bytes(), args.suffix])
+        .map_err(|_| RegistryError::WrongAuthorization)?;
 
     Ok(())
 }

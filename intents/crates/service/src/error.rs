@@ -185,6 +185,9 @@ impl IntoResponse for ServiceError {
     fn into_response(self) -> Response {
         let body = json!({ "error": { "code": self.code, "message": self.message, "details": self.details } });
 
-        (self.status, Json(body)).into_response()
+        let mut response = (self.status, Json(body)).into_response();
+        response.extensions_mut().insert(crate::http::ErrorCode(self.code));
+
+        response
     }
 }

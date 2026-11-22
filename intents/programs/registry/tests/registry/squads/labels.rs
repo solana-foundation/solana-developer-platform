@@ -2,6 +2,7 @@
 
 use anchor_lang::Address;
 use anchor_v2_testing::{Keypair, Signer};
+use registry::RegistryError;
 use sdp_intents_planner::{IntentDocuments, Plan, PlanRequest};
 use sdp_intents_registry_client as registry_client;
 use sdp_intents_spec::labels::{KindV1, LabelV1, LabelsHeaderV1, LABELS_DISCRIMINATOR};
@@ -120,8 +121,18 @@ fn swap_book(call: &mut BunkerCall, from: &sdp_intents_spec::Address, to: &sdp_i
     call.instructions
         .iter_mut()
         .map(|instruction| {
-            instruction.accounts.iter_mut().filter(|meta| meta.address == *from).for_each(|meta| meta.address = *to);
-            replace_all(&mut instruction.data, &from.0, &to.0)
+            let changed = instruction
+                .accounts
+                .iter_mut()
+                .filter(|meta| meta.address == *from)
+                .map(|meta| {
+                    meta.address = *to;
+
+                    1
+                })
+                .sum::<usize>();
+
+            changed.saturating_add(replace_all(&mut instruction.data, &from.0, &to.0))
         })
         .sum()
 }
@@ -141,5 +152,5 @@ fn a_label_that_changes_after_signing_fails_closed() {
     write_book(&mut setup, &voter, &[(multisig, "Our multisig")]).unwrap();
 
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap_err();
-    assert!(failed.is(bunker::BunkerError::WrongText), "{failed}");
+    assert!(failed.is(RegistryError::WrongAuthorization), "{failed}");
 }

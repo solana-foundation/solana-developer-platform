@@ -7,6 +7,7 @@
 pub mod add_labels;
 pub mod approve_implementation;
 pub mod approve_version;
+pub mod authorize_intent;
 pub mod build_approve_v1;
 pub mod build_publish_v1;
 pub mod build_remove_v1;
@@ -44,6 +45,7 @@ pub mod write_buffer;
 pub use add_labels::*;
 pub use approve_implementation::*;
 pub use approve_version::*;
+pub use authorize_intent::*;
 pub use build_approve_v1::*;
 pub use build_publish_v1::*;
 pub use build_remove_v1::*;

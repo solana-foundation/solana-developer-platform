@@ -68,15 +68,15 @@ async function send({ request = transfer, edit = (call) => call, signer = ownerK
 }
 
 /// Waits until the service reads the nonce after the one that `text` names. The service caches the
-/// bunker's account for a moment, and a text planned with the old nonce fails as WrongText.
+/// bunker's account for a moment, and a text planned with the old nonce fails as WrongAuthorization.
 async function nextNonce(text) {
   const used = Number(/ \| nonce (\d+) \| /.exec(text)?.[1]);
 
   await poll(() => call(SERVICE, `/v1/bunker/${owner}`), (bunker) => Number(bunker.nonce) > used, { attempts: 20, intervalMs: 250 });
 }
 
-/// The bunker's error code of a failed send: 6000 plus the variant's index in `BunkerError`.
-const WRONG_TEXT = "0x1773";
+/// The registry rejects a signature that does not match the canonical message.
+const WRONG_AUTHORIZATION = "0x17af";
 
 console.log("the owner signs the text, and the payer sends it");
 const bobBefore = await tokenAmount(rpc, bob, USDC);
@@ -92,14 +92,14 @@ const other = await send({ edit: (call) => ({ ...call, text: call.text.replace("
   () => "",
   (error) => error.message,
 );
-expect(other.includes(WRONG_TEXT), "text that the registry did not render fails with WrongText");
+expect(other.includes(WRONG_AUTHORIZATION), "text that the registry did not render fails with WrongAuthorization");
 
 console.log("the bunker refuses a replay");
 const replayed = await send({ started: first.started, edit: (call) => ({ ...call, computeUnitLimit: call.computeUnitLimit + 1, instructions: call.instructions.slice(-1) }) }).then(
   () => "",
   (error) => error.message,
 );
-expect(replayed.includes(WRONG_TEXT), "the first text, sent again, names a used nonce");
+expect(replayed.includes(WRONG_AUTHORIZATION), "the first text, sent again, names a used nonce");
 expect((await tokenAmount(rpc, bunker.vault, USDC)) === 9_000_000n, "the vault still holds 9 USDC");
 
 console.log("the vault sends SOL, as a system account");

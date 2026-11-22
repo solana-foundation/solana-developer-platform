@@ -3,6 +3,9 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
+  "imports": {
+    "#/*": "./src/*.ts"
+  },
   "exports": {
     ".": {
       "types": "./src/index.ts",
@@ -14,10 +17,12 @@
   "scripts": {
     "build:wasm": "node build-wasm.mjs",
     "typecheck": "tsc --noEmit",
+    "test": "node --test src/*.test.ts",
     "lint": "biome check src/"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.3",
+    "@types/node": "26.6.5",
     "typescript": "6.0.3"
   }
 }

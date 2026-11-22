@@ -1,34 +1,32 @@
 use anchor_lang::prelude::*;
-use sdp_intents_bunker_text::{bunker_rent_text, bunker_suffix, relay_fee_text, BunkerRent, RelayFee};
+use sdp_intents_bunker_text::{bunker_message_suffix, bunker_rent_text, relay_fee_text, BunkerRent, RelayFee};
 use sdp_intents_inner_intent::{InnerIntent, PdaSigner, RentPolicy, SignedTextPolicy};
 
-use crate::recent::recent_slot;
+use crate::policy;
 use crate::state::{BunkerV1, VAULT_SEED};
-use crate::{BunkerError, ExecuteArgs, CLUSTER};
+use crate::CompactExecuteArgs;
+use crate::{BunkerError, CLUSTER};
 
 pub(crate) struct Execution<'a> {
     pub bunker: &'a mut Account<BunkerV1>,
-    pub slot_hashes: &'a UncheckedAccount,
+    pub wallet_lookup: &'a UncheckedAccount,
     pub vault_bump: u8,
 }
 
 impl Execution<'_> {
-    pub(crate) fn run(
+    pub(crate) fn run_compact(
         &mut self,
-        args: &ExecuteArgs<'_>,
+        args: &CompactExecuteArgs<'_>,
         remaining: &[AccountView],
         fee: Option<&RelayFee>,
     ) -> Result<()> {
+        let check = crate::compact::expand(args.invocation, remaining)?;
         let owner = self.bunker.owner;
-        brine_ed25519::verify_strict(&owner, &args.signature, &[args.text]).map_err(|_| BunkerError::WrongSignature)?;
-
         let bump = [self.vault_bump];
         let vault_seeds = [VAULT_SEED, owner.as_ref(), &bump];
         let vault = PdaSigner::new(&vault_seeds, &crate::ID).map_err(ProgramError::from)?;
-        let inner =
-            InnerIntent::as_pda(remaining, args.check, vault, SignedTextPolicy::PdaBook, RentPolicy::SignedByOwner)
-                .map_err(ProgramError::from)?;
-
+        let inner = InnerIntent::as_pda(remaining, &check, vault, SignedTextPolicy::PdaBook, RentPolicy::SignedByOwner)
+            .map_err(ProgramError::from)?;
         let rent = inner
             .rent_allowance()
             .map(|rent| {
@@ -38,20 +36,17 @@ impl Execution<'_> {
                 })
             })
             .unwrap_or_default();
-
-        let recent = recent_slot(self.slot_hashes.account(), args.recent)?;
+        let maximum = policy::maximum(self.wallet_lookup.account(), &owner)?;
+        let window = policy::window(args.issued_at, inner.expires_at(), maximum)?;
         let suffix = alloc::format!(
             "{}{}{}",
             rent,
             fee.map(relay_fee_text).unwrap_or_default(),
-            bunker_suffix(CLUSTER, self.bunker.nonce(), inner.expires_at(), &recent)
+            bunker_message_suffix(CLUSTER, self.bunker.nonce(), window)
         );
-
-        let intent_text = args.text.strip_suffix(suffix.as_bytes()).ok_or(BunkerError::WrongText)?;
-        let checked = inner.checked_digest()?;
-        require!(anchor_lang::sha256(intent_text) == checked.digest, BunkerError::WrongText);
-
+        let checked = inner.authorized(&owner, &args.signature, suffix.as_bytes())?;
         self.bunker.nonce = self.bunker.nonce().checked_add(1).ok_or(BunkerError::BadData)?.to_le_bytes();
-        checked.intent.run()
+
+        checked.run()
     }
 }

@@ -1,0 +1,124 @@
+//! `POST /v1/read`: the outputs of a read interface (`DESIGN.md`, 4.20). A read lands nothing, so
+//! its outputs prove nothing onchain. A write that uses them bounds its amounts with its own
+//! postconditions.
+
+use serde_json::{json, Map, Value};
+
+use sdp_intents_chain::{CachedRpc, Freshness};
+use sdp_intents_client::fresh_address;
+use sdp_intents_client::json::from_base58;
+use sdp_intents_client::remote::{self, RemoteTransport};
+use sdp_intents_compiler::IdRange;
+use sdp_intents_planner::{
+    outputs_with_amounts_json, AccountMap, Funder, PlanError, ReadRequest, ReadResult, ReadStep, Reader, RemoteCall,
+};
+use sdp_intents_spec::{Implementation, Interface};
+
+use crate::describe::recipe_name;
+use crate::error::ServiceError;
+use crate::registry::{catalog, IntentReference, Registry};
+use crate::Service;
+
+/// A read takes at most 4 `hasOne` levels and 4 builder rounds, and one fetch of the mints that its
+/// templates name.
+const MAX_READ_ROUNDS: usize = 10;
+
+/// A body of `{ "interface", "implementation", "inputs", "allowUnapproved", "funder" }`. `funder`
+/// names an account that pays a builder simulation, which a service that simulates over RPC needs.
+pub async fn read(service: &Service, body: &crate::requests::planning::ReadRequest) -> Result<Value, ServiceError> {
+    let reference = reference(body)?;
+    let documents = Registry { chain: &service.chain }
+        .intent_documents(core::slice::from_ref(&reference))
+        .await?
+        .pop()
+        .ok_or_else(|| ServiceError::not_found("unknownInterface", "the registry holds no such read"))?;
+    let catalog = catalog([&documents.interface, &documents.implementation])?;
+    let intent = json!({
+        "spec": "sdp-intents@1.0",
+        "kind": "intent",
+        "interface": &body.interface,
+        "implementation": &body.implementation,
+        "inputs": &body.inputs,
+    });
+    let text = crate::amounts::in_base_units(&service.chain, &catalog, &intent, None).await?.to_string();
+    let compiled = catalog.compile_intent(&text).map_err(|report| ServiceError::compile(&report, &text))?;
+
+    let request = ReadRequest {
+        interface: &documents.interface.bytes,
+        implementation: &documents.implementation.bytes,
+        intent: &compiled.bytes,
+        funder: funder(&service.chain, body)?,
+    };
+    let result = run(service, request).await?;
+
+    let interface = Interface::parse(&documents.interface.bytes).map_err(PlanError::from)?;
+    let implementation = Implementation::parse(&documents.implementation.bytes).map_err(PlanError::from)?;
+    let interface_name = interface.name().map_err(PlanError::from)?;
+    let implementation_name = implementation.name().map_err(PlanError::from)?;
+    let id = |organization: &str, name: &[u8], version| {
+        format!("{organization}/{}@{}", String::from_utf8_lossy(name), version)
+    };
+
+    Ok(json!({
+        "interface": id(&documents.interface.organization, interface_name, interface.id().version),
+        "implementation": id(&documents.implementation.organization, implementation_name, implementation.id().version),
+        "recipe": recipe_name(implementation.recipe().map_err(PlanError::from)?),
+        "outputs": Value::Object(outputs_with_amounts_json(&interface, &result.outputs, &result.amounts)?),
+        "rawOutputs": sdp_intents_planner::json::hex(&result.outputs),
+        "message": result.message,
+        "display": result.display,
+    }))
+}
+
+fn reference(body: &crate::requests::planning::ReadRequest) -> Result<IntentReference, ServiceError> {
+    Ok(IntentReference {
+        interface: IdRange::parse(&body.interface).map_err(ServiceError::invalid_request)?,
+        implementation: IdRange::parse(&body.implementation).map_err(ServiceError::invalid_request)?,
+        allow_unapproved: body.allow_unapproved,
+    })
+}
+
+/// The service's simulator gives a fresh address the lamports. A simulation over RPC needs a funded
+/// account that the caller names, and without one a program read fails.
+fn funder(chain: &CachedRpc, body: &crate::requests::planning::ReadRequest) -> Result<Option<Funder>, ServiceError> {
+    let named = body.funder.as_deref();
+
+    match (named, chain.simulates_in_process()) {
+        (Some(text), _) => {
+            let address =
+                from_base58(text).ok_or_else(|| ServiceError::invalid_request("`funder` is a base58 address"))?;
+
+            Ok(Some(Funder::Account(address)))
+        }
+        (None, true) => Ok(Some(Funder::Simulated(fresh_address()))),
+        (None, false) => Ok(None),
+    }
+}
+
+async fn run(service: &Service, request: ReadRequest<'_>) -> Result<ReadResult, ServiceError> {
+    let chain = &service.chain;
+    let mut reader = Reader::new(request, fresh_address())?;
+    let mut accounts = AccountMap::default();
+
+    for _ in 0..MAX_READ_ROUNDS {
+        match reader.next(&accounts)? {
+            ReadStep::Fetch(addresses) => {
+                let fetched = chain.accounts(&addresses, Freshness::Live).await?;
+                accounts.insert_fetched(&addresses, fetched);
+            }
+            ReadStep::Simulate(simulation) => reader.simulated(chain.simulate(&simulation, &accounts).await?)?,
+            ReadStep::Call(call) => reader.called(&call_endpoint(&service.remote, &call).await?)?,
+            ReadStep::Done(result) => return Ok(*result),
+        }
+    }
+
+    Err(ServiceError::refused("read", format!("the read needs more than {MAX_READ_ROUNDS} rounds")))
+}
+
+/// Calls a remote read's endpoint through the service's one transport. The reader checks that each
+/// output is a value of its type.
+async fn call_endpoint(transport: &RemoteTransport, call: &RemoteCall) -> Result<Map<String, Value>, ServiceError> {
+    let reply = transport.post_json(&call.url, &remote::read_request_body(call)).await?;
+
+    Ok(remote::read_outputs(reply.status, &reply.answer)?)
+}

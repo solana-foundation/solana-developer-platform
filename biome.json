@@ -444,7 +444,8 @@
         "!**/app/**/robots.ts",
         "!**/app/**/robots.tsx",
         "!**/app/**/manifest.ts",
-        "!**/app/**/manifest.tsx"
+        "!**/app/**/manifest.tsx",
+        "!**/packages/sdp-intents-verifier/src/index.ts"
       ],
       "linter": {
         "rules": {

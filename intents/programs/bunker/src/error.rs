@@ -8,8 +8,6 @@ pub enum BunkerError {
     BadData,
     #[msg("The signature is not the owner's Ed25519 signature of the text")]
     WrongSignature,
-    #[msg("The owner signed other text than the intent's, with this bunker's nonce and the expiry")]
-    WrongText,
-    #[msg("The text names a slot that the SlotHashes sysvar no longer holds")]
-    StaleText,
+    #[msg("The message is expired, starts in the future, or exceeds the wallet's maximum message lifetime")]
+    InvalidWindow,
 }

@@ -1,0 +1,17 @@
+[package]
+name = "sdp-intents-bunker-wire"
+description = "Compact bunker invocation bytes and account references"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+sdp-intents-spec.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

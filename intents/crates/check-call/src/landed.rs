@@ -1,15 +1,12 @@
-//! Reads the intents back out of a landed transaction's top-level instructions. A registry call
-//! (`verify_intent`, `check_intent`, `check_intent_message`, or `check_intent_digest`) holds its
-//! intent as its first argument, and a bunker's `execute` holds a check's data as its first argument.
+//! Reads portable intents from the first argument of registry instructions.
 
 use sdp_intents_planner::REGISTRY_PROGRAM;
 use sdp_intents_spec::Address;
 
 use sdp_intents_registry_client::instruction_discriminator;
 
-use crate::bunker::BUNKER_PROGRAM;
-
-const REGISTRY_CALLS: [&str; 4] = ["verify_intent", "check_intent", "check_intent_message", "check_intent_digest"];
+const REGISTRY_CALLS: [&str; 5] =
+    ["verify_intent", "check_intent", "check_intent_message", "check_intent_digest", "authorize_intent"];
 
 /// One top-level instruction: the program that it calls, and its data.
 #[derive(Clone, Copy, Debug)]
@@ -18,19 +15,12 @@ pub struct ProgramCall<'a> {
     pub data: &'a [u8],
 }
 
-/// The intent of each registry call, directly or in a bunker's `execute`, in the order of the calls.
+/// The portable intent of each registry call, in instruction order.
 pub fn called_intents<'a>(calls: &[ProgramCall<'a>]) -> Vec<&'a [u8]> {
     calls
         .iter()
         .filter_map(|call| match call.program {
             REGISTRY_PROGRAM => registry_intent(call.data),
-            BUNKER_PROGRAM if call.data.starts_with(&instruction_discriminator("execute")) => {
-                first_argument(call.data).and_then(registry_intent)
-            }
-            BUNKER_PROGRAM if call.data.starts_with(&instruction_discriminator("execute_with_fee")) => {
-                // The fee is u64 amount, 32-byte mint, 32-byte recipient, before ExecuteArgs.
-                call.data.get(72..).and_then(first_argument).and_then(registry_intent)
-            }
             _ => None,
         })
         .collect()
@@ -60,15 +50,14 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_top_level_call_and_a_bunker_execute() {
+    fn reads_top_level_registry_calls() {
         let verify = call("verify_intent", b"first");
         let digest = call("check_intent_digest", b"second");
-        let execute = call("execute", &digest);
         let other = call("remember_guards", b"no");
         let calls = [
             ProgramCall { program: REGISTRY_PROGRAM, data: &verify },
             ProgramCall { program: REGISTRY_PROGRAM, data: &other },
-            ProgramCall { program: BUNKER_PROGRAM, data: &execute },
+            ProgramCall { program: REGISTRY_PROGRAM, data: &digest },
             ProgramCall { program: Address([3; 32]), data: &verify },
         ];
 
@@ -84,14 +73,11 @@ mod tests {
     }
 
     #[test]
-    fn reads_a_paid_bunker_execute() {
-        let digest = call("check_intent_digest", b"paid intent");
-        let execute = call("execute", &digest);
-        let paid = [&instruction_discriminator("execute_with_fee")[..], &[0; 72], &execute[8..]].concat();
-
+    fn reads_a_registry_authorization() {
+        let data = call("authorize_intent", b"authorized intent");
         assert_eq!(
-            called_intents(&[ProgramCall { program: BUNKER_PROGRAM, data: &paid }]),
-            [b"paid intent".as_slice()]
+            called_intents(&[ProgramCall { program: REGISTRY_PROGRAM, data: &data }]),
+            [b"authorized intent".as_slice()]
         );
     }
 }

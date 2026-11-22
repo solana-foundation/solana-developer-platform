@@ -88,3 +88,33 @@ async function waitForRegistration(owner: string): Promise<void> {
 
   throw new Error("The wallet registration has not appeared yet.");
 }
+
+export async function saveBunkerPolicy(
+  connected: Connected,
+  bunker: Bunker,
+  seconds: number
+): Promise<void> {
+  const wallets = bunker.relay ? [] : await api.wallets();
+  const payer = bunker.relay ? null : wallets.find((wallet) => wallet.name === "alice")?.address;
+  if (payer === undefined) throw new Error("No fee payer is available.");
+
+  const prepared = await api.prepareWalletSettings(bunker.vault, seconds, payer);
+  const authorization = prepared.authorization;
+  const utc = (seconds: number) => new Date(seconds * 1000).toISOString().replace(".000Z", "Z");
+  const expected =
+    `set maximum message lifetime to ${seconds} seconds for bunker vault ${bunker.vault}` +
+    ` || bunker settings on mainnet | nonce ${authorization.nonce}` +
+    ` | valid from ${utc(authorization.issuedAt)} | expires ${utc(authorization.expiresAt)}`;
+  if (
+    authorization.maxMessageAgeSeconds !== seconds ||
+    prepared.text !== expected ||
+    authorization.expiresAt <= authorization.issuedAt ||
+    authorization.expiresAt - authorization.issuedAt > bunker.maxMessageAgeSeconds
+  ) {
+    throw new Error("The service returned another settings authorization.");
+  }
+
+  const signature = await signText(connected, expected);
+  const completed = await api.submitWalletSettings(bunker.vault, authorization, signature);
+  if (completed.transaction !== null) await api.send(completed.transaction, []);
+}

@@ -21,7 +21,8 @@ impl RegisterWallet {
         lookup.version = WALLET_LOOKUP_VERSION;
         lookup.owner = ctx.accounts.bunker.owner;
         lookup.bump = ctx.bumps.lookup;
-        lookup.reserved = [0; 6];
+        lookup.max_message_age_seconds = [0; 4];
+        lookup.reserved = [0; 2];
 
         Ok(())
     }

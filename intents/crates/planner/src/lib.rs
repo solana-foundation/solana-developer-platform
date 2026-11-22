@@ -41,6 +41,7 @@ mod accounts;
 mod bound_output;
 mod error;
 mod flow_step;
+mod input_accounts;
 mod instruction;
 pub mod json;
 mod labels;
@@ -60,7 +61,8 @@ mod simulation;
 mod stated;
 mod stated_build;
 mod transaction;
-mod verifier;
+mod verification;
+use verification as verifier;
 mod verify;
 mod witness;
 
@@ -79,6 +81,7 @@ pub use landed::{
     absence_text, landed_json, landed_mints, landed_outputs, LandedEvent, LandedIntent, LandedMessage, LandedMint,
     LandedOutput, LandedTransaction,
 };
+
 pub use plan::{Digests, Plan, PlannedIntent};
 pub use planner::{PlanRequest, Planner, Step};
 pub use programs::{ASSOCIATED_TOKEN_PROGRAM, TOKEN_2022_PROGRAM, TOKEN_PROGRAM};
@@ -89,6 +92,7 @@ pub use remote::{
     FrozenTransaction, InputValue, ProviderSignature, RemoteAnswer, RemoteBody, RemoteCall, RemoteInput, RemoteOutput,
     VerifiedProvider,
 };
+
 pub use sdp_intents_engine::{Absence, Landed, Payers, Scalar, TokenBalance};
 pub use sdp_intents_render::{utc_time, with_decimals};
 pub use shielded::{ShieldedCall, ShieldedCircuit, ShieldedLeg, ShieldedNote, ShieldedSpend};
@@ -97,6 +101,7 @@ pub use transaction::{Budget, RequiredSignature, SignerRole, Transaction, COMPUT
 pub use verifier::{
     verify_transaction, verify_transaction_labeled, VerifiedIntent, VerifiedTransaction, VerifyError, VerifyStep,
 };
+
 pub use witness::IndexedInstructionsWriter;
 
 /// The compiled documents of one intent.

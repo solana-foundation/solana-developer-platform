@@ -109,6 +109,35 @@ impl<'a> InnerIntent<'a> {
         Ok(CheckedDigest { intent: CheckedIntent(self), digest })
     }
 
+    pub fn authorized(
+        self,
+        owner: &Address,
+        signature: &[u8; 64],
+        suffix: &[u8],
+    ) -> Result<CheckedIntent<'a>, ProgramError> {
+        if self.check.get(..8) != Some(&discriminator(b"global:check_intent_digest")[..]) {
+            return Err(InnerError::WrongCheck.into());
+        }
+
+        if suffix.len() > 512 {
+            return Err(InnerError::BadData.into());
+        }
+
+        let length = u32::try_from(suffix.len()).map_err(|_| InnerError::BadData)?.to_le_bytes();
+        let data = [
+            &discriminator(b"global:authorize_intent")[..],
+            self.check.get(8..).ok_or(InnerError::BadData)?,
+            owner.as_ref(),
+            signature,
+            &length,
+            suffix,
+        ]
+        .concat();
+        self.call_registry(&data)?;
+
+        Ok(CheckedIntent(self))
+    }
+
     fn call_named_check(&self, name: &[u8]) -> ProgramResult {
         if self.check.get(..8) != Some(&discriminator(name)[..]) {
             return Err(InnerError::WrongCheck.into());

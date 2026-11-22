@@ -115,3 +115,7 @@ playground-kora rpc="http://127.0.0.1:8899": build-kora
 
 e2e-bunker-kora rpc="http://127.0.0.1:8899" service="http://127.0.0.1:8787":
     node e2e/bunker-kora.mjs {{rpc}} {{service}}
+
+# Owner-configured message lifetimes and pending-message invalidation through local Kora.
+e2e-bunker-expiry rpc="http://127.0.0.1:8899" service="http://127.0.0.1:8787":
+    node e2e/bunker-expiry.mjs {{rpc}} {{service}}

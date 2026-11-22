@@ -3,18 +3,13 @@
 //! `prepare` plans intents over RPC, and `verify` and `send` act as the plan's signer.
 
 mod args;
-mod config;
-mod indexes;
-mod labels;
-mod lint;
-mod multisig;
+mod commands;
+mod definitions;
+mod publishing;
+use commands::{config, lint, multisig, prepare, registry, sign};
+use definitions::{indexes, labels, settings, tree};
+use publishing as sync;
 mod output;
-mod prepare;
-mod registry;
-mod settings;
-mod sign;
-mod sync;
-mod tree;
 
 use std::process::ExitCode;
 

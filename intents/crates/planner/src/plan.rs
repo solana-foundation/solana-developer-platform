@@ -41,6 +41,7 @@ pub struct PlannedIntent {
     pub text: String,
     /// The mints and the organization that the message names, which a renderer reads.
     pub message_accounts: Vec<Address>,
+    pub input_accounts: Vec<Address>,
     /// The interface's display, for people.
     pub display: String,
     /// The SHA-256 of the interface and the implementation documents.

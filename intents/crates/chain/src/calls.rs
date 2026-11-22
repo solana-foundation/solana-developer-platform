@@ -54,6 +54,11 @@ pub async fn counted<F: Future>(budget: RpcBudget, future: F) -> Counted<F::Outp
     Counted { output, calls: request.calls.snapshot() }
 }
 
+/// The current request's counters, before its response is serialized.
+pub fn request_calls() -> Option<RpcCalls> {
+    REQUEST.try_with(|request| request.calls.snapshot()).ok()
+}
+
 /// The RPC calls and the cache reads since the start, for the service's metrics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct RpcCalls {

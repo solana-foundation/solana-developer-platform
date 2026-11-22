@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import {
   call,
+  fromBase58,
   expect,
   poll,
   rpcClient,
@@ -13,6 +14,9 @@ import {
   textSigner,
   tokenAmount,
 } from "./surfnet.mjs";
+
+const registryIdl = JSON.parse(readFileSync(new URL("../programs/target/idl/registry.json", import.meta.url), "utf8"));
+const AUTHORIZATION_ERROR = `0x${registryIdl.errors.find((error) => error.name === "WrongAuthorization").code.toString(16)}`;
 
 const RPC = process.argv[2] ?? "http://127.0.0.1:8899";
 const SERVICE = process.argv[3] ?? "http://127.0.0.1:8787";
@@ -89,15 +93,58 @@ async function prepare(edit = () => {}, source = request, renderText = (text) =>
   return { text, transaction: answer.next.steps[0].transaction };
 }
 
-function setRentCap(call, amount) {
+function compactCheck(call) {
   const execute = call.instructions.at(-1);
   const data = Buffer.from(execute.data, "base64");
-  // The paid execute contains its discriminator, fee terms, and the check's length and discriminator.
-  let offset = 8 + 72 + 4 + 8;
-  for (let vector = 0; vector < 4; vector++) offset += 4 + data.readUInt32LE(offset);
+  const length = data.readUInt32LE(16);
+  const encoded = data.subarray(20, 20 + length);
+  const firstAccount = execute.accounts[5].address === SYSTEM ? 6 : 9;
+  const accounts = execute.accounts.slice(firstAccount).map((account) => Buffer.from(fromBase58(account.address)));
+  const chunks = [];
+  for (let at = 3; at < encoded.length;) {
+    const tag = encoded[at++];
+    if (tag < 128) {
+      chunks.push(encoded.subarray(at, at + tag + 1));
+      at += tag + 1;
+    } else {
+      chunks.push(accounts[tag === 255 ? encoded[at++] : tag - 128]);
+    }
+  }
+  const bytes = Buffer.concat(chunks);
+  expect(bytes.length === encoded.readUInt16LE(1), "the compact invocation has its declared length");
 
-  data.writeBigUInt64LE(amount, offset);
-  execute.data = data.toString("base64");
+  return { execute, data, length, bytes, accounts };
+}
+
+function encodedCheck(bytes, accounts) {
+  const parts = [Buffer.from([1, bytes.length & 255, bytes.length >> 8])];
+  const referenceAt = (at) => accounts.findIndex((account) => bytes.subarray(at, at + 32).equals(account));
+  for (let at = 0; at < bytes.length;) {
+    const account = referenceAt(at);
+    if (account >= 0) {
+      parts.push(Buffer.from(account < 127 ? [128 + account] : [255, account]));
+      at += 32;
+    } else {
+      const first = at++;
+      while (at < bytes.length && at - first < 128 && referenceAt(at) < 0) at++;
+      parts.push(Buffer.from([at - first - 1]), bytes.subarray(first, at));
+    }
+  }
+
+  return Buffer.concat(parts);
+}
+
+function setRentCap(call, amount) {
+  const compact = compactCheck(call);
+  let offset = 2 + compact.bytes.readUInt16LE(0);
+  for (let vector = 0; vector < 3; vector++) offset += 4 + compact.bytes.readUInt32LE(offset);
+  compact.bytes.writeBigUInt64LE(amount, offset);
+  const encoded = encodedCheck(compact.bytes, compact.accounts);
+  const length = Buffer.alloc(4);
+  length.writeUInt32LE(encoded.length);
+  compact.execute.data = Buffer.concat([
+    compact.data.subarray(0, 16), length, encoded, compact.data.subarray(20 + compact.length),
+  ]).toString("base64");
 }
 
 async function relay(prepared) {
@@ -209,6 +256,12 @@ expect(
 console.log(first.text);
 const sent = completed.transactions[0];
 console.log(`landed ${sent.signature}`);
+const landedBytes = await rpc("getTransaction", [sent.signature, {
+  encoding: "base64", maxSupportedTransactionVersion: 1, commitment: "confirmed",
+}]);
+const transactionBytes = Buffer.from(landedBytes.transaction[0], "base64");
+expect(!transactionBytes.includes(Buffer.from(first.text)), "the transaction omits the full signed text");
+console.log(`  compact transaction: ${transactionBytes.length} bytes; readable text: ${Buffer.byteLength(first.text)} bytes`);
 await nextNonce(first.text);
 expect(
   (await balance(recipient.address)) - recipientBefore === ACTION_AMOUNT,
@@ -245,6 +298,25 @@ await refused("an extra outer instruction fails", async () =>
 );
 await koraDirect(await prepare());
 console.log("  ok: the direct Kora test accepts an unchanged paid execute");
+await refused("the program rejects text that the registry did not render", async () =>
+  koraDirect(await prepare(() => {}, request, (text) => text.replace("transfer 0.001 SOL", "transfer 0.002 SOL"))),
+  AUTHORIZATION_ERROR
+);
+await refused("the program rejects a changed input account", async () =>
+  koraDirect(await prepare((call) => {
+    for (const account of call.instructions.at(-1).accounts) {
+      if (account.address === recipient.address) account.address = fee.recipient;
+    }
+  })), AUTHORIZATION_ERROR
+);
+await refused("the program rejects an unsupported compact format", async () =>
+  koraDirect(await prepare((call) => {
+    const execute = call.instructions.at(-1);
+    const data = Buffer.from(execute.data, "base64");
+    data[20] = 2;
+    execute.data = data.toString("base64");
+  }))
+);
 await refused("the program rejects a changed fee even without the gateway", async () =>
   koraDirect(
     await prepare((call) => {
@@ -260,8 +332,8 @@ await refused("the fee clause cannot authorize an unpaid execute", async () =>
     await prepare((call) => {
       const execute = call.instructions.at(-1);
       const data = Buffer.from(execute.data, "base64");
-      const discriminator = createHash("sha256").update("global:execute").digest().subarray(0, 8);
-      execute.data = Buffer.concat([discriminator, data.subarray(80)]).toString("base64");
+      const discriminator = createHash("sha256").update("global:execute_compact").digest().subarray(0, 8);
+      execute.data = Buffer.concat([discriminator, data.subarray(16)]).toString("base64");
       execute.accounts.splice(4, fee.mint === SYSTEM ? 2 : 5);
     })
   )
@@ -280,7 +352,7 @@ rentRequest.intents[0].inputs.memo = null;
 await refused(
   "the program rejects a changed rent cap",
   async () => koraDirect(await prepare((call) => setRentCap(call, 1n), rentRequest)),
-  "0x1773"
+  AUTHORIZATION_ERROR
 );
 await refused(
   "the signed rent cap bounds account creation",
@@ -329,6 +401,26 @@ expect(
     (fee.mint === SYSTEM ? 5000n - BigInt(fee.amount) : 5000n),
   "Kora pays only the network fee and receives the relay payment"
 );
+
+const longRequest = structuredClone(request);
+const labeledKeys = await Promise.all(Array.from({ length: 9 }, () => textSigner()));
+longRequest.intents = [{
+  interface: "solana.org/labels.add@^1", implementation: "solana.org/sdp.labels.add@^1",
+  inputs: { owner: bunker.vault, addresses: labeledKeys.map((key) => key.address),
+    labels: labeledKeys.map((_, index) => `label-${index}-` + "m".repeat(20)),
+    kinds: labeledKeys.map(() => "wallet") },
+}];
+const longStarted = await call(SERVICE, "/v1/intents", longRequest);
+const [longStep] = longStarted.next.steps;
+expect(Buffer.byteLength(longStep.text) > 1024, "the readable message exceeds the CPI return-data limit");
+const longCall = longStarted.progress.steps[longStep.name].text.call.instructions.at(-1);
+expect(labeledKeys.every((key) => longCall.accounts.some((account) => account.address === key.address)),
+  "public-key array inputs use the account table");
+const longSignature = await owner.signText(longStep.text);
+const longCompleted = await call(SERVICE, "/v1/intents/continue", {
+  progress: longStarted.progress, signatures: [longSignature],
+});
+expect(longCompleted.next.kind === "done", "the canonical long message verifies without returning it through CPI");
 
 const pending = await prepare();
 if (fee.mint === SYSTEM) {

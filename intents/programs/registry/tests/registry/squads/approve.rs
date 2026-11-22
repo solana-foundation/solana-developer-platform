@@ -85,45 +85,41 @@ fn a_bunker_approves_a_transaction_that_its_owner_read() {
         setup.multisig, setup.voter, setup.to
     );
     assert!(call.text.starts_with(&read), "{}", call.text);
-    assert!(call.text.contains(" || bunker on mainnet | nonce 0 | expires "), "{}", call.text);
+    assert!(call.text.contains(" || bunker on mainnet | nonce 0 | valid from "), "{}", call.text);
 
     send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
     assert_eq!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }
 
-/// The owner signed the text when the SlotHashes sysvar held its slot. Once the sysvar no longer
-/// holds it, the bunker refuses the text, whatever its expiry says.
+/// A message fails at its expiry, regardless of its signature.
 #[test]
-fn a_bunker_refuses_a_text_whose_slot_is_no_longer_recent() {
+fn a_bunker_refuses_an_expired_message() {
     let owner = Keypair::new();
     let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
-    assert!(call.text.contains(&format!(" | after slot {RECENT_SLOT} ")), "{}", call.text);
-
-    hold_only_slot(&mut setup.svm, RECENT_SLOT + 512).unwrap();
+    assert!(call.text.contains(" | valid from "), "{}", call.text);
+    let mut clock = setup.svm.get_sysvar::<solana_clock::Clock>();
+    clock.unix_timestamp = i64::try_from(call.expires_at).unwrap();
+    setup.svm.set_sysvar(&clock);
 
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap_err();
-    assert!(failed.is(bunker::BunkerError::StaleText), "{failed}");
+    assert!(failed.is(bunker::BunkerError::InvalidWindow), "{failed}");
     assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }
 
-/// A text signed before its slot cannot know the slot's hash. The bunker refuses one whose hash is
-/// not the hash that the sysvar holds.
+/// The signature binds the start of the validity window.
 #[test]
-fn a_bunker_refuses_a_text_that_names_another_hash_of_its_slot() {
+fn a_bunker_refuses_a_changed_valid_from_time() {
     let owner = Keypair::new();
     let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
-    let guessed = RecentSlot { slot: RECENT_SLOT, hash: Keypair::new().pubkey().to_bytes() };
-    let guessed_text = sdp_intents_bunker_text::bunker_suffix("mainnet", 0, 0, &guessed);
-    let [guessed_hash, real_hash] = [&guessed_text, &call.text].map(|text| text.rsplit(' ').next().unwrap_or_default());
-    let other = format!("{}{guessed_hash}", call.text.strip_suffix(real_hash).unwrap_or_default());
+    let other = call.text.replacen("valid from 1970-01-01T00:00:00Z", "valid from 1970-01-01T00:00:01Z", 1);
     assert_ne!(other, call.text);
 
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &other).unwrap_err();
-    assert!(failed.is(bunker::BunkerError::WrongText), "{failed}");
+    assert!(failed.is(RegistryError::WrongAuthorization), "{failed}");
 }
 
 /// The bunker refuses a valid signature of the text by a key other than its owner's.
@@ -135,14 +131,13 @@ fn a_bunker_refuses_another_keys_signature() {
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
 
     let failed = send_signed(&mut setup, &Keypair::new(), &relayer, &call, &call.text.clone()).unwrap_err();
-    assert!(failed.is(bunker::BunkerError::WrongSignature), "{failed}");
+    assert!(failed.is(RegistryError::WrongAuthorization), "{failed}");
     assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }
 
-/// The text travels beside the signature in `execute`'s data, so a relayer can swap it. The owner's
-/// signature of one text does not pass with another.
+/// Display metadata does not change the canonical message that the registry verifies.
 #[test]
-fn a_bunker_refuses_the_owners_signature_beside_other_text() {
+fn display_metadata_cannot_change_the_authorized_message() {
     let owner = Keypair::new();
     let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
@@ -153,9 +148,8 @@ fn a_bunker_refuses_the_owners_signature_beside_other_text() {
 
     let relayer_address = spec_address(&relayer.pubkey());
     let transaction = bunker_call::signed_transaction(&swapped, &signature, &relayer_address).unwrap();
-    let failed = send(&mut setup.svm, &relayer, &transaction.instructions, &[&relayer]).unwrap_err();
-    assert!(failed.is(bunker::BunkerError::WrongSignature), "{failed}");
-    assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
+    send(&mut setup.svm, &relayer, &transaction.instructions, &[&relayer]).unwrap();
+    assert_eq!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }
 
 /// The owner signed a text that names another transaction, so the bunker refuses to vote.
@@ -169,6 +163,6 @@ fn a_bunker_refuses_a_text_that_names_another_transaction() {
     assert_ne!(other, call.text);
 
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &other).unwrap_err();
-    assert!(failed.is(bunker::BunkerError::WrongText), "{failed}");
+    assert!(failed.is(RegistryError::WrongAuthorization), "{failed}");
     assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
 }

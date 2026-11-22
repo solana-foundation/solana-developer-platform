@@ -31,6 +31,7 @@ pub struct CircuitV1 {
 
 /// The discriminator and the fixed part, which every kind shares.
 pub const FIXED_LEN: usize = 8 + core::mem::size_of::<InterfaceV1>();
+const _: () = assert!(FIXED_LEN == sdp_intents_bunker_wire::VERSION_DOCUMENT_OFFSET);
 
 const _: () = assert!(core::mem::size_of::<InterfaceV1>() == core::mem::size_of::<ImplementationV1>());
 const _: () = assert!(core::mem::size_of::<InterfaceV1>() == core::mem::size_of::<CircuitV1>());

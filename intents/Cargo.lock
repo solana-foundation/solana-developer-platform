@@ -4173,6 +4173,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "sdp-intents-bunker-wire"
+version = "0.1.0"
+dependencies = [
+ "proptest",
+ "sdp-intents-spec",
+]
+
+[[package]]
 name = "sdp-intents-chain"
 version = "0.1.0"
 dependencies = [
@@ -4204,6 +4212,7 @@ name = "sdp-intents-check-call"
 version = "0.1.0"
 dependencies = [
  "sdp-intents-bunker-text",
+ "sdp-intents-bunker-wire",
  "sdp-intents-planner",
  "sdp-intents-registry-client",
  "sdp-intents-render",
@@ -4298,12 +4307,14 @@ version = "0.1.0"
 dependencies = [
  "axum",
  "base64 0.23.1",
+ "bs58",
  "clap",
  "sdp-intents-client",
  "sdp-intents-planner",
  "sdp-intents-privacy-rings",
  "sdp-intents-registry-client",
  "sdp-intents-spec",
+ "serde",
  "serde_json",
  "solana-address 2.7.0",
  "solana-keypair",
@@ -4499,6 +4510,7 @@ dependencies = [
  "sdp-intents-engine",
  "sdp-intents-planner",
  "sdp-intents-spec",
+ "serde",
  "serde_json",
  "solana-commitment-config",
  "solana-keypair",

@@ -10,6 +10,7 @@ import {
   watchWallets,
 } from "@/browser-wallet";
 import { bunkerMode } from "@/bunker";
+import { BunkerSettings } from "@/components/BunkerSettings";
 import { Switch } from "@/components/Switch";
 import { errorMessage } from "@/errors";
 import { shortAddress } from "@/known";
@@ -117,6 +118,9 @@ export function WalletMenu() {
             checked={mode}
             onChange={bunkerMode.set}
           />
+          {mode && connected !== null && bunker !== null && (
+            <BunkerSettings key={bunker.vault} connected={connected} bunker={bunker} />
+          )}
         </div>
       )}
     </div>

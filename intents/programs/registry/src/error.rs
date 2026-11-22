@@ -130,4 +130,6 @@ pub enum RegistryError {
     IncompatibleVersion,
     #[msg("A built instruction names a payer outside a funder slot, where it could pay more than rent")]
     PayerOutsideFunderSlot,
+    #[msg("The signature does not authorize the canonical intent text and wallet context")]
+    WrongAuthorization,
 }
