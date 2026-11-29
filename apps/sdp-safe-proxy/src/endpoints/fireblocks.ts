@@ -102,16 +102,6 @@ const cancelTransaction: AllowedEndpoint = {
   requestHeaders: [],
 };
 
-const signRawMessage: AllowedEndpoint = {
-  method: "POST",
-  path: "/v1/transactions",
-  parameters: {},
-  query: [],
-  callers: ["api", "cron"],
-  requestHeaders: [],
-  body: z.looseObject({ operation: z.literal("RAW") }),
-};
-
 const signProgramCall: AllowedEndpoint = {
   method: "POST",
   path: "/v1/transactions",
@@ -147,7 +137,6 @@ const endpoints: readonly AllowedEndpoint[] = [
   createVault,
   activateVaultAsset,
   cancelTransaction,
-  signRawMessage,
   signProgramCall,
   createTransfer,
 ];
