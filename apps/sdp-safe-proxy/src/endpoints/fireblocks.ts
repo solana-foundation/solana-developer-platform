@@ -108,7 +108,7 @@ const signProgramCall: AllowedEndpoint = {
   parameters: {},
   query: [],
   callers: ["api", "cron"],
-  requestHeaders: [],
+  requestHeaders: ["idempotency-key"],
   body: z.looseObject({
     operation: z.literal("PROGRAM_CALL"),
     extraParameters: z.looseObject({ signOnly: z.literal(true) }),
