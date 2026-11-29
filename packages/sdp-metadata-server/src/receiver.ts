@@ -33,7 +33,6 @@ const verifiedCallerClaims = z.object({
 
 export interface CallerIdentity {
   email: string;
-  // The token's `iat`, in seconds since the epoch.
   issuedAt: number;
 }
 
@@ -47,8 +46,6 @@ export function createCallerIdentityVerifier(options: {
   maxTokenAgeSeconds: number;
   now: () => number;
 }): (authorizationHeader: string | undefined) => Promise<CallerIdentity> {
-  // A token that names a key the set does not hold is the token's fault. Any other failure to
-  // produce a key is the key set's, and is reported apart from a bad token.
   const keys: JWTVerifyGetKey = async (protectedHeader, token) => {
     try {
       return await options.keys(protectedHeader, token);
