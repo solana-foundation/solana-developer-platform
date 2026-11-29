@@ -7,6 +7,7 @@ import { createLocalJWKSet, importPKCS8, type JWTVerifyGetKey, SignJWT } from "j
 import { z } from "zod";
 import { type AppDependencies, createApp, type ProviderCredentials } from "@/app";
 import { SAFE_PROXY_CALLERS, type SafeProxyCaller } from "@/endpoints/callers";
+import { providerSchema } from "@/endpoints/match";
 import { logger, type RequestLogLine } from "@/logger";
 import { googleCaller } from "@/middleware";
 import { EVERY_PROVIDER_CHANNEL } from "./release-channels";
@@ -51,7 +52,7 @@ const LogLine = z.strictObject({
   severity: z.string(),
   request_id: z.string(),
   caller: z.enum(SAFE_PROXY_CALLERS).nullable(),
-  provider: z.string().nullable(),
+  provider: providerSchema.nullable(),
   cluster: z.enum(SOLANA_CLUSTERS).nullable(),
   endpoint: z.string().nullable(),
   error: z.string().nullable(),
