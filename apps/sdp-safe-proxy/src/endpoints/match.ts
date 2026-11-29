@@ -67,7 +67,7 @@ const querySchema = z
   )
   .refine((pairs) => new Set(pairs.map((pair) => pair.name)).size === pairs.length);
 
-const providerSchema = z.enum(
+export const providerSchema = z.enum(
   // SAFETY: Object.keys of a const object returns exactly its declared keys.
   Object.keys(SAFE_PROXY_PROVIDERS) as [SafeProxyProvider, ...SafeProxyProvider[]]
 );

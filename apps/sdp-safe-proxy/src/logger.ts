@@ -2,11 +2,12 @@ import { scrubTelemetry } from "@sdp/redaction/scrub";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import pino from "pino";
 import type { SafeProxyCaller } from "./endpoints/callers";
+import type { SafeProxyProvider } from "./endpoints/providers";
 
 export interface RequestLogLine {
   request_id: string;
   caller: SafeProxyCaller | null;
-  provider: string | null;
+  provider: SafeProxyProvider | null;
   cluster: SolanaCluster | null;
   endpoint: string | null;
   error: string | null;
