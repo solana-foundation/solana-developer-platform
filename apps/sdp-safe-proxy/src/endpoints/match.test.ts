@@ -41,13 +41,13 @@ const cases = [
   [
     "refuses a body-rule value not allowed",
     ...TRANSACTIONS,
-    '{"operation":"BURN"}',
+    '{"operation":"RAW"}',
     "body_not_allowed",
   ],
   [
     "refuses a second key that differs from the ruled field only in case",
     ...TRANSACTIONS,
-    '{"operation":"RAW","Operation":"TRANSFER"}',
+    '{"operation":"TRANSFER","Operation":"PROGRAM_CALL"}',
     "body_not_allowed",
   ],
   [
@@ -68,13 +68,7 @@ const cases = [
     ([what, body]) =>
       [`refuses PROGRAM_CALL with ${what}`, ...TRANSACTIONS, body, "body_not_allowed"] as const
   ),
-  // Three endpoints share this method and path; the body picks the one whose callers apply.
-  [
-    "matches RAW to its own endpoint",
-    ...TRANSACTIONS,
-    '{"operation":"RAW"}',
-    "/v1/transactions for api cron",
-  ],
+  // Two endpoints share this method and path; the body picks the one whose callers apply.
   [
     "matches a sign-only PROGRAM_CALL to its own endpoint",
     ...TRANSACTIONS,
