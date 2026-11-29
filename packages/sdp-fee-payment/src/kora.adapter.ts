@@ -84,8 +84,6 @@ export class KoraAdapter implements FeePaymentPort {
     if (config.identityTokenProvider && !identityTokenAudience) {
       throw new Error("identityTokenAudience is required with an identityTokenProvider");
     }
-    // The destination check runs even when a provider is injected: it is what keeps a token for
-    // one audience from being sent to another origin.
     const metadataTokenProvider = identityTokenAudience
       ? createIdentityTokenProvider({
           url: rpcUrl,
