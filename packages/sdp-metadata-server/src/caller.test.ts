@@ -58,14 +58,27 @@ describe("createIdentityTokenProvider destination check", () => {
     assert.throws(() => providerFor("https://callee.mock.invalid", "not a url"), { message });
     assert.throws(() => providerFor("", "https://callee.mock.invalid"), { message });
   });
+
+  it("rejects an audience holding whitespace or a control character, naming the audience setting", () => {
+    const message = "CALLEE_AUDIENCE must not contain whitespace or control characters";
+    const audiences = [
+      "https://callee.mock.inv\talid",
+      "https://callee.mock.invalid/v1\nrpc",
+      "https://callee.mock.invalid/v1 rpc",
+      "https://callee.mock.invalid/v1\u007frpc",
+    ];
+    for (const audience of audiences) {
+      assert.throws(() => providerFor(audience, "https://callee.mock.invalid"), new Error(message));
+    }
+  });
 });
 
 describe("createIdentityTokenProvider token", () => {
-  it("asks the metadata server for a token for the audience and returns it trimmed", async (t) => {
+  it("asks the metadata server for a token for the trimmed audience and returns the token trimmed", async (t) => {
     const audience = "https://callee-request.mock.invalid";
     const calls = stubMetadata(t, () => new Response("synthetic-token-request\n"));
 
-    assert.equal(await providerFor(audience)(), "synthetic-token-request");
+    assert.equal(await providerFor(` ${audience}\n`, audience)(), "synthetic-token-request");
 
     assert.equal(calls.length, 1);
     const [call] = calls;
