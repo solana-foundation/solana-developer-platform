@@ -35,7 +35,6 @@ export function createCallerIdentityVerifier(options: {
       throw new CallerIdentityError("Authorization header has no bearer token", "missing_token");
     }
 
-    // The verification error is not kept as a cause: jose errors can carry the token's claims.
     let payload: unknown;
     try {
       ({ payload } = await jwtVerify(token, keys, {
