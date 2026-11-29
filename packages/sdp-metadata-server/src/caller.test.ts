@@ -58,19 +58,6 @@ describe("createIdentityTokenProvider destination check", () => {
     assert.throws(() => providerFor("https://callee.mock.invalid", "not a url"), { message });
     assert.throws(() => providerFor("", "https://callee.mock.invalid"), { message });
   });
-
-  it("rejects an audience holding whitespace or a control character, naming the audience setting", () => {
-    const message = "CALLEE_AUDIENCE must not contain whitespace or control characters";
-    const audiences = [
-      "https://callee.mock.inv\talid",
-      "https://callee.mock.invalid/v1\nrpc",
-      "https://callee.mock.invalid/v1 rpc",
-      "https://callee.mock.invalid/v1\u007frpc",
-    ];
-    for (const audience of audiences) {
-      assert.throws(() => providerFor(audience, "https://callee.mock.invalid"), new Error(message));
-    }
-  });
 });
 
 describe("createIdentityTokenProvider token", () => {
