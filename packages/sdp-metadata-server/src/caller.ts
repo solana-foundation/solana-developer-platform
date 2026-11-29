@@ -4,6 +4,28 @@ const METADATA_TIMEOUT_MS = 10_000;
 
 export const IDENTITY_TOKEN_REFETCH_AFTER_SECONDS = 240;
 
+export const IDENTITY_TOKEN_ERROR_CODES = [
+  "invalid_destination",
+  "metadata_unreachable",
+  "metadata_refused",
+  "empty_token",
+] as const;
+export type IdentityTokenErrorCode = (typeof IDENTITY_TOKEN_ERROR_CODES)[number];
+
+export class IdentityTokenError extends Error {
+  readonly status: number | undefined;
+
+  constructor(
+    message: string,
+    public readonly code: IdentityTokenErrorCode,
+    details: { status?: number; cause?: unknown } = {}
+  ) {
+    super(message, { cause: details.cause });
+    this.name = "IdentityTokenError";
+    this.status = details.status;
+  }
+}
+
 const heldTokens = new Map<string, { token: Promise<string>; fetchedAt: number }>();
 
 export function createIdentityTokenProvider(destination: {
@@ -33,17 +55,33 @@ async function fetchIdentityToken(audience: string): Promise<string> {
   const endpoint = new URL(METADATA_IDENTITY_URL);
   endpoint.searchParams.set("audience", audience);
   endpoint.searchParams.set("format", "full");
-  const response = await fetch(endpoint, {
-    headers: { "Metadata-Flavor": "Google" },
-    signal: AbortSignal.timeout(METADATA_TIMEOUT_MS),
-  });
+  let response: Response;
+  let body: string;
+  try {
+    response = await fetch(endpoint, {
+      headers: { "Metadata-Flavor": "Google" },
+      signal: AbortSignal.timeout(METADATA_TIMEOUT_MS),
+    });
+    body = response.ok ? await response.text() : "";
+  } catch (cause) {
+    const reason = cause instanceof Error ? cause.message : "unknown error";
+    throw new IdentityTokenError(
+      `Identity token request did not complete: ${reason}`,
+      "metadata_unreachable",
+      { cause }
+    );
+  }
   if (!response.ok) {
-    throw new Error(`Identity token request failed with HTTP ${response.status}`);
+    throw new IdentityTokenError(
+      `Identity token request failed with HTTP ${response.status}`,
+      "metadata_refused",
+      { status: response.status }
+    );
   }
 
-  const token = (await response.text()).trim();
+  const token = body.trim();
   if (!token) {
-    throw new Error("Identity token response was empty");
+    throw new IdentityTokenError("Identity token response was empty", "empty_token");
   }
   return token;
 }
@@ -61,7 +99,10 @@ function assertDestinationMatchesAudience(input: {
     destination = new URL(input.url);
     trustedAudience = new URL(input.audience);
   } catch {
-    throw new Error(`${urlSetting} and ${audienceSetting} must be valid URLs`);
+    throw new IdentityTokenError(
+      `${urlSetting} and ${audienceSetting} must be valid URLs`,
+      "invalid_destination"
+    );
   }
 
   const hasCredentials =
@@ -75,6 +116,9 @@ function assertDestinationMatchesAudience(input: {
     destination.origin !== trustedAudience.origin ||
     hasCredentials
   ) {
-    throw new Error(`${urlSetting} must use HTTPS and match the ${audienceSetting} origin`);
+    throw new IdentityTokenError(
+      `${urlSetting} must use HTTPS and match the ${audienceSetting} origin`,
+      "invalid_destination"
+    );
   }
 }
