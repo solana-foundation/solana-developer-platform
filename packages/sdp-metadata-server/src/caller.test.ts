@@ -1,9 +1,17 @@
 import assert from "node:assert/strict";
 import { describe, it, type TestContext } from "node:test";
-import { createIdentityTokenProvider, IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "./caller";
+import {
+  createIdentityTokenProvider,
+  IDENTITY_TOKEN_REFETCH_AFTER_SECONDS,
+  IdentityTokenError,
+} from "./caller";
 
 const SETTINGS = { urlSetting: "CALLEE_URL", audienceSetting: "CALLEE_AUDIENCE" };
-const ORIGIN_MISMATCH = "CALLEE_URL must use HTTPS and match the CALLEE_AUDIENCE origin";
+const ORIGIN_MISMATCH = {
+  name: "IdentityTokenError",
+  code: "invalid_destination",
+  message: "CALLEE_URL must use HTTPS and match the CALLEE_AUDIENCE origin",
+};
 
 function providerFor(audience: string, url = audience): () => Promise<string> {
   return createIdentityTokenProvider({ url, audience, ...SETTINGS });
@@ -49,14 +57,18 @@ describe("createIdentityTokenProvider destination check", () => {
       ["https://callee.mock.invalid", "https://user@callee.mock.invalid"],
     ];
     for (const [url, audience] of cases) {
-      assert.throws(() => providerFor(audience, url), new Error(ORIGIN_MISMATCH));
+      assert.throws(() => providerFor(audience, url), ORIGIN_MISMATCH);
     }
   });
 
   it("rejects unparseable input on either side, naming both settings", () => {
-    const message = "CALLEE_URL and CALLEE_AUDIENCE must be valid URLs";
-    assert.throws(() => providerFor("https://callee.mock.invalid", "not a url"), { message });
-    assert.throws(() => providerFor("", "https://callee.mock.invalid"), { message });
+    const invalid = {
+      name: "IdentityTokenError",
+      code: "invalid_destination",
+      message: "CALLEE_URL and CALLEE_AUDIENCE must be valid URLs",
+    };
+    assert.throws(() => providerFor("https://callee.mock.invalid", "not a url"), invalid);
+    assert.throws(() => providerFor("", "https://callee.mock.invalid"), invalid);
   });
 });
 
@@ -111,8 +123,43 @@ describe("createIdentityTokenProvider token", () => {
     );
     const provider = providerFor("https://callee-failure.mock.invalid");
 
-    await assert.rejects(provider(), { message: "Identity token request failed with HTTP 503" });
+    await assert.rejects(provider(), {
+      name: "IdentityTokenError",
+      code: "metadata_refused",
+      status: 503,
+      message: "Identity token request failed with HTTP 503",
+    });
     assert.equal(await provider(), "synthetic-token-after-failure");
     assert.equal(calls.length, 2);
+  });
+
+  it("rejects as unreachable when the metadata request does not complete, keeping its cause", async (t) => {
+    const failure = new Error("synthetic network failure");
+    stubMetadata(t, () => {
+      throw failure;
+    });
+
+    await assert.rejects(
+      providerFor("https://callee-unreachable.mock.invalid")(),
+      (error: unknown) => {
+        assert.ok(error instanceof IdentityTokenError);
+        assert.equal(error.code, "metadata_unreachable");
+        assert.equal(
+          error.message,
+          "Identity token request did not complete: synthetic network failure"
+        );
+        assert.equal(error.cause, failure);
+        return true;
+      }
+    );
+  });
+
+  it("rejects a blank metadata answer", async (t) => {
+    stubMetadata(t, () => new Response(" \n"));
+
+    await assert.rejects(providerFor("https://callee-empty.mock.invalid")(), {
+      name: "IdentityTokenError",
+      code: "empty_token",
+    });
   });
 });
