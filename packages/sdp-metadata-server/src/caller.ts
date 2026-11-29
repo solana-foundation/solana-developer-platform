@@ -12,7 +12,7 @@ export function createIdentityTokenProvider(destination: {
   urlSetting: string;
   audienceSetting: string;
 }): () => Promise<string> {
-  const audience = settingWithoutWhitespace(destination.audience, destination.audienceSetting);
+  const audience = destination.audience.trim();
   assertDestinationMatchesAudience({ ...destination, audience });
 
   return () => {
@@ -27,14 +27,6 @@ export function createIdentityTokenProvider(destination: {
     });
     return fetched.token;
   };
-}
-
-function settingWithoutWhitespace(value: string, setting: string): string {
-  const trimmed = value.trim();
-  if (/[\s\p{Cc}]/u.test(trimmed)) {
-    throw new Error(`${setting} must not contain whitespace or control characters`);
-  }
-  return trimmed;
 }
 
 async function fetchIdentityToken(audience: string): Promise<string> {
