@@ -7,7 +7,6 @@ import { IDENTITY_TOKEN_REFETCH_AFTER_SECONDS } from "@sdp/metadata-server/calle
 import type { SafeProxyProvider } from "@/endpoints/providers";
 import { channelOfferingOne, EVERY_PROVIDER_CHANNEL } from "./test/helpers/release-channels";
 
-// Every text value carries k4w, so stderr must never carry k4w. Cloud Run unless K_SERVICE is unset.
 const API_CALLER = "api-k4w@sdp-test.iam.gserviceaccount.com";
 const SETTINGS = {
   K_SERVICE: "sdp-safe-proxy",
@@ -20,7 +19,6 @@ const SETTINGS = {
   SAFE_PROXY_CRON_CALLER: "cron-k4w@sdp-test.iam.gserviceaccount.com",
 };
 
-// Starts the proxy with settings that fail before it fetches Google's keys.
 async function startupFailure(
   settings: Partial<typeof SETTINGS & { SAFE_PROXY_MAX_TOKEN_AGE_SECONDS: string }>
 ) {
@@ -28,7 +26,6 @@ async function startupFailure(
     cwd: fileURLToPath(new URL("..", import.meta.url)),
     env: { PATH: process.env.PATH, ...SETTINGS, ...settings },
     stdio: ["ignore", "ignore", "pipe"],
-    // A proxy that starts anyway is stopped here and fails the exit assertion.
     signal: AbortSignal.timeout(15_000),
   });
   let stderr = "";
@@ -52,8 +49,7 @@ it("on Cloud Run, does not start on a token age outside its bounds, naming only 
   }
 });
 
-it("on Cloud Run, does not start with one account for both callers, naming only that setting", async () => {
-  // Token ages at both bounds pass their check, so the caller check is the one that fails.
+it("on Cloud Run, does not start with one account for both callers at either token age bound, naming only that setting", async () => {
   for (const seconds of [IDENTITY_TOKEN_REFETCH_AFTER_SECONDS + 1, 3600]) {
     assert.equal(
       await startupFailure({

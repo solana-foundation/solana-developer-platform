@@ -5,8 +5,6 @@ import {
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 
-// Channels come from the shared maturity tables, so promoting a provider moves these with it. The
-// least mature channel offers every provider.
 export const EVERY_PROVIDER_CHANNEL: SdpReleaseChannel = SDP_RELEASE_CHANNEL_NAMES[0];
 
 export function channelOfferingOne() {

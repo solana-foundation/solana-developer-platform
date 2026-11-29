@@ -68,7 +68,6 @@ const cases = [
     ([what, body]) =>
       [`refuses PROGRAM_CALL with ${what}`, ...TRANSACTIONS, body, "body_not_allowed"] as const
   ),
-  // Two endpoints share this method and path; the body picks the one whose callers apply.
   [
     "matches a sign-only PROGRAM_CALL to its own endpoint",
     ...TRANSACTIONS,

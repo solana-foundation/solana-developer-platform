@@ -28,8 +28,7 @@ const FAILING_CREDENTIALS = {
   },
 } satisfies ProviderCredentials;
 
-// The body of an error the proxy answers itself.
-const own = (error: string) => JSON.stringify({ error });
+const errorBody = (error: string) => JSON.stringify({ error });
 
 const answerOf = async (response: Response) => ({
   status: response.status,
@@ -100,7 +99,7 @@ for (const [name, status, error, path, request, app] of ownAnswers) {
   it(`answers ${status} to ${name} and reaches no provider`, async (t) => {
     const forwardApp = createForwardApp(t, app);
     const answer = await answerOf(await forwardApp.send(path, request));
-    assert.deepEqual(answer, { status, fromProvider: null, body: own(error) });
+    assert.deepEqual(answer, { status, fromProvider: null, body: errorBody(error) });
     assert.equal(forwardApp.calls.length, 0);
   });
 }
@@ -120,9 +119,9 @@ it("a local proxy takes a caller only on its loopback address, by the name it gi
 
   assert.deepEqual(answers, [
     { status: 200, fromProvider: "1", body: '{"id":"wallet-1"}' },
-    { status: 403, fromProvider: null, body: own("sdp_safe_proxy_caller_not_allowed") },
-    { status: 401, fromProvider: null, body: own("sdp_safe_proxy_unauthorized") },
-    { status: 401, fromProvider: null, body: own("sdp_safe_proxy_unauthorized") },
+    { status: 403, fromProvider: null, body: errorBody("sdp_safe_proxy_caller_not_allowed") },
+    { status: 401, fromProvider: null, body: errorBody("sdp_safe_proxy_unauthorized") },
+    { status: 401, fromProvider: null, body: errorBody("sdp_safe_proxy_unauthorized") },
   ]);
   assert.equal(local.calls.length, 1);
 });
@@ -208,7 +207,7 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
 it("passes back the provider's status, body and content type, marked as the provider's", async (t) => {
   const forwardApp = createForwardApp(t, {
     answer: () =>
-      new Response(own("sdp_safe_proxy_caller_not_allowed"), {
+      new Response(errorBody("sdp_safe_proxy_caller_not_allowed"), {
         status: 403,
         headers: {
           "content-type": "application/problem+json",
@@ -233,7 +232,7 @@ it("passes back the provider's status, body and content type, marked as the prov
         [FROM_PROVIDER_HEADER]: "1",
         "x-request-id": "req-7d1",
       },
-      body: own("sdp_safe_proxy_caller_not_allowed"),
+      body: errorBody("sdp_safe_proxy_caller_not_allowed"),
     }
   );
 });
@@ -245,12 +244,11 @@ it("answers 502 when the provider call fails after it was sent", async (t) => {
   assert.deepEqual(await answerOf(await forwardApp.send(WALLETS)), {
     status: 502,
     fromProvider: null,
-    body: own("sdp_safe_proxy_provider_unreachable"),
+    body: errorBody("sdp_safe_proxy_provider_unreachable"),
   });
   assert.equal(forwardApp.calls.length, 1);
 });
 
-// A request line as the logger is handed it, at a level and its severity.
 type Written = Omit<LoggedLine, "level" | "severity" | "event" | "message">;
 const written = (level: LoggedLine["level"], severity: string, line: Written): LoggedLine => {
   const event = "sdp_safe_proxy_request";
@@ -314,8 +312,7 @@ it("logs the request id, the cluster, the endpoint's pattern and the outcome at 
   ]);
 });
 
-// One allowed endpoint per provider, with the pattern its log line names.
-const ENDPOINTS = {
+const ALLOWED_ENDPOINTS = {
   fireblocks: { path: VAULTS, endpoint: "GET /v1/vault/accounts_paged" },
   privy: { path: WALLETS, endpoint: "GET /v1/wallets" },
 } as const satisfies Record<SafeProxyProvider, { path: string; endpoint: string }>;
@@ -324,19 +321,19 @@ it("refuses a provider outside the release channel and still forwards one inside
   const { releaseChannel, offered, refused } = channelOfferingOne();
   const forwardApp = createForwardApp(t, { releaseChannel });
   const answers = [
-    await answerOf(await forwardApp.send(ENDPOINTS[refused].path)),
-    await answerOf(await forwardApp.send(ENDPOINTS[offered].path)),
+    await answerOf(await forwardApp.send(ALLOWED_ENDPOINTS[refused].path)),
+    await answerOf(await forwardApp.send(ALLOWED_ENDPOINTS[offered].path)),
   ];
 
   const error = "sdp_safe_proxy_provider_not_in_release_channel";
   assert.deepEqual(answers, [
-    { status: 403, fromProvider: null, body: own(error) },
+    { status: 403, fromProvider: null, body: errorBody(error) },
     { status: 200, fromProvider: "1", body: '{"id":"wallet-1"}' },
   ]);
   assert.equal(forwardApp.calls.length, 1);
   const [refusal] = forwardApp.logged;
   assert.deepEqual(
     { severity: refusal.severity, provider: refusal.provider, endpoint: refusal.endpoint },
-    { severity: "WARNING", provider: refused, endpoint: ENDPOINTS[refused].endpoint }
+    { severity: "WARNING", provider: refused, endpoint: ALLOWED_ENDPOINTS[refused].endpoint }
   );
 });

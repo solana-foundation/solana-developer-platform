@@ -46,8 +46,6 @@ export interface ProviderCall {
   redirect: RequestInit["redirect"];
 }
 
-// Strict, so a key the written line gains fails the parse; typed against the line, so a field the
-// type gains fails the typecheck.
 const LogLine = z.strictObject({
   event: z.string(),
   severity: z.string(),
@@ -61,7 +59,6 @@ const LogLine = z.strictObject({
   duration_ms: z.number(),
 }) satisfies z.ZodType<RequestLogLine>;
 
-// The logger methods a request line can be written at.
 const LOG_LEVELS = ["info", "warn", "error"] as const;
 
 export type LoggedLine = Omit<z.infer<typeof LogLine>, "duration_ms"> & {
@@ -71,7 +68,6 @@ export type LoggedLine = Omit<z.infer<typeof LogLine>, "duration_ms"> & {
 
 type IdentityToken = SafeProxyCaller | "stranger" | "forged";
 
-// The email each identity token names: a forged token names a real caller.
 const TOKEN_EMAILS = {
   ...CALLER_EMAILS,
   stranger: "stranger@callers.mock.invalid",
@@ -80,8 +76,6 @@ const TOKEN_EMAILS = {
 
 export interface ForwardRequest {
   method?: string;
-  // The identity token sent: one a caller's service account holds, one for a service account no
-  // caller has, one signed by a key Google never published, or none.
   token?: IdentityToken | null;
   headers?: Record<string, string>;
   body?: string;
@@ -95,7 +89,6 @@ export interface ForwardAppOptions {
   credentials?: ProviderCredentials;
 }
 
-// Issued against the clock the proxy reads, real or mocked.
 async function identityToken(token: IdentityToken): Promise<string> {
   const issuedAt = Math.floor(Date.now() / 1000) - 42;
   return new SignJWT({ email: TOKEN_EMAILS[token], email_verified: true })
@@ -107,9 +100,6 @@ async function identityToken(token: IdentityToken): Promise<string> {
     .sign(token === "forged" ? forgedKeys.privateKey : callerKeys.privateKey);
 }
 
-// Takes over the platform's `fetch`, the proxy's logger and the deployment's release channel until
-// the test ends, so build one app per test. `t.mock.property` refuses `process.env`, which takes
-// no accessors, so the channel is set and put back by hand.
 export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}) {
   const calls: ProviderCall[] = [];
   const logged: LoggedLine[] = [];
@@ -136,7 +126,6 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
   t.mock.method(globalThis, "fetch", provider);
   for (const level of LOG_LEVELS) {
     t.mock.method(logger, level, (fields: z.infer<typeof LogLine>, message: string) => {
-      // The duration is the one field a test cannot fix in advance: the schema holds it to a number.
       const { duration_ms, ...line } = LogLine.parse(fields);
       logged.push({ level, message, ...line });
     });
@@ -162,6 +151,5 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
     return app.request(path, { method: request.method ?? "GET", headers, body: request.body });
   }
 
-  // `calls` holds every provider call as sent, `logged` every line handed to the logger.
   return { calls, logged, send };
 }
