@@ -204,6 +204,23 @@ it("signs the Fireblocks target and body exactly as sent", async (t) => {
   );
 });
 
+it("sends Fireblocks the idempotency key of a sign-only program call and not of a transfer", async (t) => {
+  const forwardApp = createForwardApp(t);
+  for (const body of [
+    '{"operation":"PROGRAM_CALL","extraParameters":{"signOnly":true}}',
+    '{"operation":"TRANSFER"}',
+  ]) {
+    const headers = { "idempotency-key": "idem-3c8" };
+    await forwardApp.send(`${FIREBLOCKS_BASE}/v1/transactions`, { method: "POST", body, headers });
+  }
+
+  const sent = { "content-type": "application/json", "x-api-key": "fireblocks-key-k4w" };
+  assert.deepEqual(
+    forwardApp.calls.map(({ headers: { authorization, ...headers } }) => headers),
+    [{ ...sent, "idempotency-key": "idem-3c8" }, sent]
+  );
+});
+
 it("passes back the provider's status, body and content type, marked as the provider's", async (t) => {
   const forwardApp = createForwardApp(t, {
     answer: () =>
