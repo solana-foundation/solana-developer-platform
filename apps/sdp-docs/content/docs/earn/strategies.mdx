@@ -55,8 +55,9 @@ Discovery lists strategies whether or not your organization can use their
 provider. A deposit with a provider your organization isn't activated for
 returns `403 FORBIDDEN` with `details.reason: provider_not_entitled`.
 [Provider availability](/docs/reference/api/projects/get-project-provider-availability)
-shows which providers your project can use. Withdrawals skip this check, so
-turning a provider off never traps funds.
+shows which providers your project can use, and needs the Projects **Read**
+permission (`projects.read`). Withdrawals skip this check, so turning a provider
+off never traps funds.
 
 ## Read the terms
 

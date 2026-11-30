@@ -425,7 +425,8 @@ To see the whole flow offline,
 You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
 with the Earn **Execute** permission (`earn.execute`), which includes Read.
 Your organization also needs access to the strategy's
-[provider](/docs/earn/strategies#provider-access). Every `POST` needs an
+[provider](/docs/earn/strategies#provider-access). Checking that from the API
+takes the Projects **Read** permission (`projects.read`). Every `POST` needs an
 `Idempotency-Key`. If a response gets lost, resend
 the same request with the same key. SDP returns the first response and doesn't
 make a second deposit.
@@ -918,8 +919,9 @@ Discovery lists strategies whether or not your organization can use their
 provider. A deposit with a provider your organization isn't activated for
 returns `403 FORBIDDEN` with `details.reason: provider_not_entitled`.
 [Provider availability](/docs/reference/api/projects/get-project-provider-availability)
-shows which providers your project can use. Withdrawals skip this check, so
-turning a provider off never traps funds.
+shows which providers your project can use, and needs the Projects **Read**
+permission (`projects.read`). Withdrawals skip this check, so turning a provider
+off never traps funds.
 
 ## Read the terms
 
