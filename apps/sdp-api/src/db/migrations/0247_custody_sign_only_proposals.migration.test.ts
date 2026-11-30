@@ -87,6 +87,24 @@ interface ProposalOverrides {
 const NOW = "2026-11-11T00:00:00.000Z";
 let nextProposalId = 0;
 
+function signingDeadlineFor(
+  kind: CustodyProposalKind,
+  overrides: ProposalOverrides
+): string | null {
+  switch (kind) {
+    case "sign_only": {
+      const deadline = overrides.signingDeadline;
+      return deadline === undefined ? NOW : deadline;
+    }
+    case "transfer":
+      return overrides.signingDeadline ?? null;
+    default: {
+      const exhaustive: never = kind;
+      return exhaustive;
+    }
+  }
+}
+
 async function insertProposal(
   kind: CustodyProposalKind,
   overrides: ProposalOverrides = {}
@@ -116,11 +134,7 @@ async function insertProposal(
       payment,
       kind === "sign_only" ? "wallet" : null,
       kind,
-      kind === "sign_only"
-        ? "signingDeadline" in overrides
-          ? overrides.signingDeadline
-          : NOW
-        : (overrides.signingDeadline ?? null),
+      signingDeadlineFor(kind, overrides),
       kind === "sign_only" ? "transfer_sol" : null,
       kind === "sign_only" ? "request" : null,
       overrides.phase ?? "unsent",
@@ -199,12 +213,16 @@ describe("0247 custody sign-only proposals", () => {
     for (const [kind, transitions] of Object.entries(
       CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND
     )) {
+      // SAFETY: the map is keyed by the custody proposal kinds.
+      const proposalKind = kind as CustodyProposalKind;
       for (const phase of Object.keys(transitions)) {
+        // SAFETY: each kind's table is keyed by the provider phases it can hold.
+        const providerPhase = phase as CustodyProposalProviderPhase;
         for (const authorization of CUSTODY_PROPOSAL_VALID_AUTHORIZATION_STATES_BY_PHASE[
-          phase as CustodyProposalProviderPhase
+          providerPhase
         ]) {
-          await insertProposal(kind as CustodyProposalKind, {
-            ...productOverrides(phase as CustodyProposalProviderPhase, authorization),
+          await insertProposal(proposalKind, {
+            ...productOverrides(providerPhase, authorization),
             id: `${kind}_${phase}_${authorization}`,
           });
         }

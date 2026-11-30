@@ -3,6 +3,7 @@ import {
   CUSTODY_PROPOSAL_AUTHORIZATION_STATES,
   CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT,
   CUSTODY_PROPOSAL_OBSERVED_PHASES,
+  CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND,
   CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES,
   CUSTODY_PROPOSAL_PROVIDER_PHASES,
   CUSTODY_PROPOSAL_VALID_AUTHORIZATION_STATES_BY_PHASE,
@@ -164,7 +165,7 @@ describe("custody proposal state transitions", () => {
       { type: "payment_status", status: "failed" },
       { type: "close_audit_intent", outcome: "failure" },
     ]);
-    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES.filter((phase) => phase !== "signed")) {
+    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.transfer) {
       const accepted = apply(submitting(), observation(phase, LATER)).next;
       expect(
         transitionCustodyProposal("transfer", accepted, {
@@ -274,7 +275,7 @@ describe("custody proposal state transitions", () => {
   });
 
   it("refuses provider identity replacement before applying any observation", () => {
-    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES.filter((phase) => phase !== "signed")) {
+    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.transfer) {
       expect(
         transitionCustodyProposal("transfer", pending(), {
           ...observation(phase, LATER),
@@ -285,8 +286,8 @@ describe("custody proposal state transitions", () => {
   });
 
   it.each(
-    CUSTODY_PROPOSAL_OBSERVED_PHASES.filter(
-      (phase) => phase !== "signed" && isTerminalCustodyProposalPhase(phase)
+    CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.transfer.filter((phase) =>
+      isTerminalCustodyProposalPhase(phase)
     )
   )("does not reopen or duplicate settlement after %s", (phase) => {
     const terminal = apply(pending(), observation(phase, LATER));
@@ -342,8 +343,8 @@ describe("custody proposal state transitions", () => {
   });
 
   it("does not invent a refusal after executing or completed observations", () => {
-    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES.filter(
-      (candidate) => candidate !== "signed" && !isCancellableCustodyProposalPhase(candidate)
+    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.transfer.filter(
+      (candidate) => !isCancellableCustodyProposalPhase(candidate)
     )) {
       const state = apply(pending(), observation(phase, LATER)).next;
       expect(

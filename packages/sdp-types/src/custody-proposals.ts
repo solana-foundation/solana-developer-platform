@@ -328,12 +328,13 @@ export const CUSTODY_PROPOSAL_AUTHORIZATION_TRANSITIONS = {
 } as const satisfies AuthorizationTransitions;
 
 /** Normalized observations each kind accepts; a kind never observes the other's outcome. */
-export const CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND: Readonly<
-  Record<CustodyProposalKind, readonly CustodyProposalProviderPhase[]>
-> = {
-  transfer: CUSTODY_PROPOSAL_OBSERVED_PHASES.filter((phase) => phase !== "signed"),
-  sign_only: CUSTODY_PROPOSAL_OBSERVED_PHASES.filter((phase) => phase !== "completed"),
-};
+export const CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND = {
+  transfer: ["pending", "executing", "completed", "failed", "cancelled"],
+  sign_only: ["pending", "executing", "signed", "failed", "cancelled"],
+} as const satisfies Record<
+  CustodyProposalKind,
+  readonly (typeof CUSTODY_PROPOSAL_OBSERVED_PHASES)[number][]
+>;
 
 function acceptedProviderTransitions<
   Phase extends (typeof CUSTODY_PROPOSAL_ACCEPTED_ACTIVE_PHASES)[number],
@@ -854,7 +855,7 @@ export function transitionCustodyProposal(
   // Checked before the reducer: a foreign outcome is a caller error, not a table violation.
   if (
     event.type === "observed" &&
-    !CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND[kind].includes(event.phase)
+    !CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND[kind].some((candidate) => candidate === event.phase)
   )
     return rejected("The provider outcome does not belong to this proposal kind");
   const providerTargets = providerRow[event.type];
