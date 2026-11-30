@@ -87,7 +87,6 @@ const UNAVAILABLE_DESCRIPTIONS = {
   strategy_unavailable: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
   environment_unavailable: "DashboardMarkets.embeddedYield.unavailableEnvironmentDescription",
   access_unavailable: "DashboardMarkets.embeddedYield.unavailableAccessDescription",
-  provider_not_entitled: "DashboardMarkets.embeddedYield.unavailableNotOnPlanDescription",
   provider_not_configured: "DashboardMarkets.embeddedYield.unavailableNotConfiguredDescription",
   provider_disabled: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
 } as const satisfies Record<Exclude<EarnVaultDepositAvailability, "available">, MessageKey>;

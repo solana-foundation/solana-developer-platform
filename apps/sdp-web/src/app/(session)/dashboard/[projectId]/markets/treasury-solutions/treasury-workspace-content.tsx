@@ -53,7 +53,6 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
 import {
   type EarnProviderAccess,
-  earnDepositsNotOnPlan,
   earnVaultDepositAvailability,
   SURFACED_VAULT_DIRECT_EARN_PROVIDERS,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-surfacing";
@@ -134,7 +133,6 @@ const TREASURY_AVAILABILITY_LABELS = {
   strategy_unavailable: "DashboardMarkets.treasury.depositUnavailable",
   environment_unavailable: "DashboardMarkets.treasury.productionUnavailable",
   access_unavailable: "DashboardMarkets.treasury.accessUnavailable",
-  provider_not_entitled: "DashboardMarkets.treasury.notOnPlan",
   provider_not_configured: "DashboardMarkets.treasury.depositUnavailable",
   provider_disabled: "DashboardMarkets.treasury.depositUnavailable",
   production_only: "DashboardMarkets.treasury.sandboxUnavailable",
@@ -1454,11 +1452,6 @@ function TreasuryStrategies({
       hint={t(treasuryStrategiesDisclosureKey(depositsEnabled, providerAccess))}
       title={t("DashboardMarkets.treasury.strategiesTitle")}
     >
-      {/* Rendered from the server-read entitlement in every catalogue state, so it is on the
-          page before the rows load and never moves them. */}
-      {earnDepositsNotOnPlan(providerAccess) ? (
-        <Callout variant="neutral">{t("DashboardMarkets.treasury.notOnPlanNotice")}</Callout>
-      ) : null}
       {/* A failed or empty shelf sits in the middle of the four rows it replaces. */}
       <div className={cn(TREASURY_STRATEGIES_BODY, !isLoading && !hasRows && "justify-center")}>
         <StrategiesBody
