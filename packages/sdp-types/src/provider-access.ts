@@ -9,7 +9,6 @@ import {
 import { EARN_EXECUTION_MODELS } from "./earn";
 import {
   type EarnStrategyParticipation,
-  earnStrategyParticipationOverridesSchema,
   earnStrategyParticipationSchema,
   UNKNOWN_EARN_STRATEGY_PARTICIPATION,
 } from "./earn-participation";
@@ -155,7 +154,7 @@ export interface EarnProviderDescriptor {
    * catalogue sync and metrics refresh continue independently of surfacing.
    */
   readonly surfaced: boolean;
-  /** Informational provider defaults; strategy facts may override them. */
+  /** Informational provider requirements; stored strategy metadata cannot override them. */
   readonly participation: EarnStrategyParticipation;
   /** How money reaches the provider's vault; see `EARN_DEPOSIT_STYLES`. */
   readonly depositStyle: EarnDepositStyle;
@@ -494,27 +493,11 @@ export const EARN_PROVIDER_WITHDRAW_SLIPPAGE_FLOOR = descriptorColumn("withdrawS
 /** Clusters SDP can execute against (`EarnProviderDescriptor.deployedClusters`). */
 export const EARN_PROVIDER_DEPLOYED_CLUSTERS = descriptorColumn("deployedClusters");
 
-/**
- * Resolve strategy facts over provider defaults without consulting live admission.
- * Unknown providers and malformed stored overrides report unknown requirements.
- * Overrides cross the persisted JSON boundary here, independently of typed writes.
- */
-export function earnStrategyParticipation(
-  provider: string,
-  overrides?: unknown
-): EarnStrategyParticipation {
+/** Provider-declared requirements, independent of stored metadata and live admission. */
+export function earnStrategyParticipation(provider: string): EarnStrategyParticipation {
   const defaults =
     earnProviderDescriptor(provider)?.participation ?? UNKNOWN_EARN_STRATEGY_PARTICIPATION;
-  if (overrides === undefined) return earnStrategyParticipationSchema.parse(defaults);
-  const parsed = earnStrategyParticipationOverridesSchema.safeParse(overrides);
-  // Optional descriptive metadata must not break catalogue reads or imply
-  // verified participation rules when the stored overrides are malformed.
-  if (!parsed.success) return { ...UNKNOWN_EARN_STRATEGY_PARTICIPATION };
-  // Optional undefined fields inherit; explicit null and false override defaults.
-  const defined = Object.fromEntries(
-    Object.entries(parsed.data).filter(([, value]) => value !== undefined)
-  );
-  return earnStrategyParticipationSchema.parse({ ...defaults, ...defined });
+  return earnStrategyParticipationSchema.parse(defaults);
 }
 
 /** Unknown providers fail closed because atomicity is a positive settlement claim. */

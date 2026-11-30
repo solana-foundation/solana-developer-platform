@@ -1,5 +1,6 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { EarnMovementStatus, EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
+import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
 import type {
   Operation,
   OperationProposalBinding,
@@ -151,7 +152,7 @@ function positionSource(position: EarnPositionRow): OperationSource {
 
 /**
  * The error a projection reports. Evidence replaces a recovery error left by an earlier worker
- * pass: only a failure carries one, and a terminal operation keeps its own.
+ * pass: a failure or settlement hold carries one, and a terminal operation keeps its own.
  */
 function projectedError(
   operation: Operation,
@@ -285,6 +286,14 @@ function projectMovementOperation(
     (operation.intent.kind === "earn.deposit" ? operation.intent.strategyId : undefined);
   const progress = movementProgress(movement.status, movement.chain_finalized_at !== null);
   const { status } = progress;
+  const hold = providerSettlementHoldFromData(movement.provider_data);
+  const movementError: Operation["error"] =
+    status === "failed"
+      ? {
+          code: "TRANSACTION_FAILED",
+          message: movement.failure_reason ?? "Strategy transaction failed",
+        }
+      : null;
   return {
     ...operation,
     updatedAt:
@@ -292,15 +301,15 @@ function projectMovementOperation(
         ? movement.updated_at
         : operation.updatedAt,
     status: projectedOperationStatus(operation.status, status),
-    nextAction: waitFor(progress),
+    nextAction:
+      hold === null
+        ? waitFor(progress)
+        : { type: "wait", reason: "Provider settlement requires investigation" },
     error: projectedError(
       operation,
-      status === "failed"
-        ? {
-            code: "TRANSACTION_FAILED",
-            message: movement.failure_reason ?? "Strategy transaction failed",
-          }
-        : null
+      hold === null
+        ? movementError
+        : { code: "PROVIDER_SETTLEMENT_MISMATCH", message: hold.message }
     ),
     result: {
       positionId: position.id,
@@ -473,14 +482,16 @@ async function admitOperationEffect(
     ) {
       throw error;
     }
-    await createOperationsService(env).repository.restrictToObservation(scope, claim);
     // A strategy that stopped admitting the deposit refused it; the caller kept permission.
-    return stage === "deposit"
-      ? {
-          code: "DEPOSIT_REFUSED",
-          message: error.message || "The strategy no longer accepts this deposit",
-        }
-      : PERMISSION_WITHDRAWN;
+    const refusal: EffectRefusal =
+      stage === "deposit"
+        ? {
+            code: "DEPOSIT_REFUSED",
+            message: error.message || "The strategy no longer accepts this deposit",
+          }
+        : PERMISSION_WITHDRAWN;
+    await createOperationsService(env).repository.restrictToObservation(scope, claim, refusal);
+    return refusal;
   }
 }
 
@@ -934,7 +945,7 @@ export async function advanceEarnOperation(
     const exposureRefusal = depositExposureRefusal(error, built, broadcast);
     if (exposureRefusal !== null) {
       // The ledger refused before broadcast, but exposed bytes can still land independently.
-      await service.repository.restrictToObservation(scope, claim);
+      await service.repository.restrictToObservation(scope, claim, exposureRefusal);
       return update({
         status: "awaiting_signature",
         nextAction: {

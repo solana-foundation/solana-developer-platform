@@ -2,7 +2,10 @@ import { supportsProviderSettlement } from "@sdp/earn/capabilities";
 import { resetWisdomTreeTokenCache } from "@sdp/earn/providers/wisdomtree/connect";
 import type { EarnProviderSettlementInput, EarnRuntimeContext } from "@sdp/earn/types";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
-import { WISDOMTREE_ORDER_RECOVERY_STATUSES } from "@sdp/types/earn-provider-orders";
+import {
+  WISDOMTREE_ORDER_IN_FLIGHT_STATUSES,
+  WISDOMTREE_ORDER_RECOVERY_STATUSES,
+} from "@sdp/types/earn-provider-orders";
 import { SPL_TOKEN_PROGRAMS, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import { getBase58Decoder } from "@solana/kit";
@@ -125,22 +128,28 @@ describe("WisdomTree shared settlement capability", () => {
     expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
       destinationSignature: null,
       phase: "processing",
+      observation: { reason: "not_visible", httpStatus: status },
     });
   });
 
-  it.each([
-    "Order Received",
-    "Order Approved",
-    "Order Valid",
-    "Settling - Token Delivered",
-    "Settling - Tokens Burned",
-    "Settling - Conversion Token Received",
-    "A future status",
-  ])("keeps %s pending despite a candidate hash", async (status) => {
-    connect({ ...order(), status });
-    const result = await client().readProviderSettlement(ctx, deposit);
-    expect(result.destinationSignature).toBeNull();
-    expect(result.expectedAmount).toBeUndefined();
+  it.each(WISDOMTREE_ORDER_IN_FLIGHT_STATUSES)(
+    "keeps %s pending without an unknown-status diagnostic",
+    async (status) => {
+      connect({ ...order(), status });
+      const result = await client().readProviderSettlement(ctx, deposit);
+      expect(result.destinationSignature).toBeNull();
+      expect(result.expectedAmount).toBeUndefined();
+      expect(result.observation).toBeUndefined();
+    }
+  );
+
+  it("reports an unfamiliar status without inventing settlement or failing the read", async () => {
+    connect({ ...order(), status: "A future status" });
+    expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+      destinationSignature: null,
+      phase: "processing",
+      observation: { reason: "unknown_status", status: "A future status" },
+    });
   });
 
   it.each(WISDOMTREE_ORDER_RECOVERY_STATUSES)(
@@ -166,7 +175,7 @@ describe("WisdomTree shared settlement capability", () => {
   ])("refuses mismatched order identity %j", async (mismatch) => {
     connect({ ...order(), ...mismatch });
     await expect(client().readProviderSettlement(ctx, deposit)).rejects.toMatchObject({
-      code: "PROVIDER_UNAVAILABLE",
+      code: "CONFLICT",
     });
   });
 
@@ -178,7 +187,7 @@ describe("WisdomTree shared settlement capability", () => {
       issuer_order_hash: SOURCE,
     });
     await expect(client().readProviderSettlement(ctx, deposit)).rejects.toMatchObject({
-      code: "PROVIDER_UNAVAILABLE",
+      code: "CONFLICT",
     });
   });
 
@@ -194,7 +203,7 @@ describe("WisdomTree shared settlement capability", () => {
     async (issuer_order_hash) => {
       connect({ ...order(), issuer_order_hash });
       await expect(client().readProviderSettlement(ctx, deposit)).rejects.toMatchObject({
-        code: "PROVIDER_UNAVAILABLE",
+        code: "CONFLICT",
       });
     }
   );
@@ -211,7 +220,7 @@ describe("WisdomTree shared settlement capability", () => {
     async (token_amount) => {
       connect({ ...order(), token_amount });
       await expect(client().readProviderSettlement(ctx, deposit)).rejects.toMatchObject({
-        code: "PROVIDER_UNAVAILABLE",
+        code: "CONFLICT",
       });
     }
   );

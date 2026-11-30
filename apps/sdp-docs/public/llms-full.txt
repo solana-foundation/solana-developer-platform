@@ -763,7 +763,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown. |
 | `liquidityTerm` | `instant`, or `delayed` when withdrawals queue. |
 | `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. |
-| `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. Invalid participation metadata returns all four participation fields as `null`. |
+| `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
 
@@ -843,7 +843,7 @@ and every call after that returns its new state:
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | After submit, the record SDP tracks. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once final: `positionId`, `signature`, `settledAmount` and `settlementOutcome`. |
-| `error` | When it failed: a `code` and a `message`. |
+| `error` | A failure or settlement hold: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
 | `status` | Meaning |
 | --- | --- |
@@ -935,9 +935,8 @@ strategy route and may differ between products from one provider.
 
 For the three flags, `true` means a confirmed requirement or restriction,
 `false` means confirmed not required, and `null` means unknown or conditional.
-Keep unknown values visible instead of treating them as `false`. Invalid
-participation metadata returns all four fields as `null`; the strategy remains
-readable.
+Keep unknown values visible instead of treating them as `false`. Participation
+requirements come from provider defaults.
 
 These fields describe requirements, not your customer's approval status.
 `geographicallyRestricted` does not mean SDP performs an IP or jurisdiction
@@ -1300,6 +1299,11 @@ Keep polling when an order is missing or inaccessible, or its delivery hash is
 not available yet. A provider refusal or refund status alone does not prove a
 payout, a refund, or that the original transaction never executed.
 
+If settlement evidence conflicts with the recorded identity or finalized amount,
+the operation stays `settling` with `error.code: PROVIDER_SETTLEMENT_MISMATCH`.
+Automatic settlement checks pause for investigation. Contact support; do not
+resubmit the original transaction or treat the hold as proof of nonexecution.
+
 ## Refresh and cancel
 
 Both work only while an operation waits for a route choice (`select_option`),
@@ -1469,8 +1473,7 @@ on each strategy before offering it. `true` confirms a requirement;
 `false` confirms it is not required for that route; `null` means unknown or
 conditional. These fields do not approve a customer, enforce geography or
 record agreement acceptance. The terms link is a starting point; additional
-product agreements can apply. Invalid participation metadata returns all four
-fields as `null`; the strategy remains readable.
+product agreements can apply.
 
 Where a provider supports an eligibility check, Earn runs it before building the
 deposit and checks again before broadcasting, including after delayed custody
@@ -36320,7 +36323,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`termsUrl`** · `string | null` · required · format `uri`
 
-        Provider or strategy terms and conditions URL; null when unverified.
+        HTTPS provider or strategy terms and conditions URL with a hostname; null when unverified.
 
       - **`id`** · `string` · required · example `earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e`
 
@@ -39201,7 +39204,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
 `GET /v1/operations/{operationId}`
 
-Poll it after submitting. Each nextAction type says what to do next: sign_transaction asks the owner to sign, select_option asks you to choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider has yet to pay out. Provider-order operations remain settling after opening-transfer finality until correlated finalized delivery is verified. Missing or inaccessible orders and missing delivery hashes remain unresolved; a provider refusal or refund status alone never proves payout or nonexecution. completed means verified delivery; for a selected recovery, result.settlementOutcome recovered means assets were released, never withdrawal proceeds. A Hastra current-redemption release reports settledAmount null; read the position for live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED and no settled amount or settlement outcome. This ends tracking without proving nonexecution or establishing a historical payout; never automatically retry that original withdrawal. cancelled means a verified cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage; cancelRequestedAt alone is pending intent. result fields stay null until their source is known. Requires earn.read and source visibility.
+Poll it after submitting. Each nextAction type says what to do next: sign_transaction asks the owner to sign, select_option asks you to choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider has yet to pay out. Provider-order operations remain settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting amount or order identity holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Do not resubmit the original transaction. Missing or inaccessible orders and missing delivery hashes remain unresolved; a provider refusal or refund status alone never proves payout or nonexecution. completed means verified delivery; for a selected recovery, result.settlementOutcome recovered means assets were released, never withdrawal proceeds. A Hastra current-redemption release reports settledAmount null; read the position for live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED and no settled amount or settlement outcome. This ends tracking without proving nonexecution or establishing a historical payout; never automatically retry that original withdrawal. cancelled means a verified cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage; cancelRequestedAt alone is pending intent. result fields stay null until their source is known. Requires earn.read and source visibility.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 

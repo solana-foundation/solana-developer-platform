@@ -4,6 +4,7 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { MovementId } from "@sdp/types/movements";
 import type { Operation } from "@sdp/types/operations";
 import { operationResponseSchema } from "@sdp/types/operations";
+import * as providerPolicy from "@sdp/types/provider-access";
 import { isEarnProviderSurfaced } from "@sdp/types/provider-access";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -602,6 +603,38 @@ describe("Earn core operation HTTP flow", () => {
     expect(await getDb(env).queryMany("SELECT provider, direction FROM earn_movements")).toEqual([
       { provider: "ondo", direction: "withdrawal" },
     ]);
+  });
+
+  it("refuses a queued deposit after its provider is hidden without broadcasting exposed bytes", async () => {
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "queued-before-hide"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    expect((await readOperation(accepted)).status).toBe("queued");
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    vi.mocked(catalogue.isEarnStrategyInExecutionShelf).mockRestore();
+    vi.spyOn(providerPolicy, "isEarnProviderSurfaced").mockReturnValue(false);
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    );
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "DEPOSIT_REFUSED" },
+    });
+    expect(
+      await getDb(env).queryOne<{ observation_only: boolean; signed_transaction: string }>(
+        "SELECT observation_only, signed_transaction FROM operation_attempts WHERE operation_id=?",
+        [operation.id]
+      )
+    ).toEqual({ observation_only: true, signed_transaction: signed });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(await unfinishedCounts()).toEqual({ movements: 0, positions: 0 });
   });
 
   it.each(["true", "false"])(

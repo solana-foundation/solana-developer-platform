@@ -13,7 +13,7 @@ import {
   wisdomTreeModeratorSchema,
   wisdomTreeOnboardingRecoverySchema,
 } from "./onboarding-schemas";
-import { type WisdomTreeOrderDetails, wisdomTreeOrderDetailsSchema } from "./order-schemas";
+import { type WisdomTreeOrderLookup, wisdomTreeOrderDetailsSchema } from "./order-schemas";
 
 /**
  * WisdomTree Connect REST client — the HTTP half of the integration, shared by
@@ -260,7 +260,7 @@ async function connectGetJson<TResponse>(
 export async function getWisdomTreeOrderByHash(
   ctx: EarnRuntimeContext,
   sourceSignature: string
-): Promise<WisdomTreeOrderDetails | null> {
+): Promise<WisdomTreeOrderLookup> {
   let response: unknown;
   try {
     response = await connectGetJson<unknown>(
@@ -272,7 +272,7 @@ export async function getWisdomTreeOrderByHash(
       error instanceof SdpEarnError &&
       (error.details?.providerStatus === 403 || error.details?.providerStatus === 404)
     ) {
-      return null;
+      return { visibility: "not_visible", httpStatus: error.details.providerStatus };
     }
     throw error;
   }
@@ -280,7 +280,7 @@ export async function getWisdomTreeOrderByHash(
   if (!parsed.success) {
     throw providerUnavailable("WisdomTree returned a malformed order response");
   }
-  return parsed.data;
+  return { visibility: "visible", order: parsed.data };
 }
 
 export interface WisdomTreeProduct {

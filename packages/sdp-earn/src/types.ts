@@ -9,7 +9,10 @@ import type {
   EarnStrategySourceKind,
   EarnVaultPositionIntermediate,
 } from "@sdp/types/earn";
-import type { EarnProviderRedemptionMode } from "@sdp/types/earn-provider-orders";
+import type {
+  EarnProviderRedemptionMode,
+  EarnProviderSettlementObservation,
+} from "@sdp/types/earn-provider-orders";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { SdpEarnError } from "./errors";
@@ -137,6 +140,8 @@ export interface EarnProviderSettlementCandidate {
   programAddress: string;
   requiredAccount: string;
   phase: "processing" | "recovery_required";
+  /** Safe diagnostics for an observation that cannot yet propose a receipt. */
+  observation?: EarnProviderSettlementObservation;
 }
 
 /**

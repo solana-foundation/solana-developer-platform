@@ -1,5 +1,4 @@
 import {
-  earnStrategyParticipationOverridesSchema,
   earnStrategyParticipationSchema,
   UNKNOWN_EARN_STRATEGY_PARTICIPATION,
 } from "@sdp/types/earn-participation";
@@ -87,90 +86,36 @@ describe("strategy participation metadata", () => {
     }
   });
 
-  it("preserves explicit false and unknown strategy overrides over provider defaults", () => {
-    const strategy = mapToEarnStrategy(
-      {
-        ...hastraRow,
-        provider: "wisdomtree",
-        risk_metadata: {
-          participation: {
-            requiresKyc: false,
-            requiresKyb: null,
-            geographicallyRestricted: null,
-            termsUrl: null,
-          },
-        },
-      },
-      "production",
-      {}
-    );
-    expect(strategy).toMatchObject({
-      requiresKyc: false,
-      requiresKyb: null,
-      geographicallyRestricted: null,
-      termsUrl: null,
-    });
-  });
-
-  it("lets one strategy override a provider document without dropping other requirements", () => {
-    expect(
-      earnStrategyParticipation("wisdomtree", {
-        termsUrl: "https://example.com/fund-terms",
-        requiresKyb: undefined,
-      })
-    ).toMatchObject({
-      requiresKyc: true,
-      requiresKyb: true,
-      geographicallyRestricted: true,
-      termsUrl: "https://example.com/fund-terms",
-    });
-  });
-
-  it.each(["javascript:alert(1)", "data:text/html,test", "http://example.com/terms"])(
-    "refuses an unsafe terms URL: %s",
-    (termsUrl) => {
-      expect(earnStrategyParticipationOverridesSchema.safeParse({ termsUrl }).success).toBe(false);
+  it.each([null, { requiresKyc: false }, { requiresKyc: "false", unexpected: true }])(
+    "uses provider defaults regardless of unused stored participation metadata %j",
+    (participation) => {
+      const strategy = mapToEarnStrategy(
+        { ...hastraRow, provider: "wisdomtree", risk_metadata: { participation } },
+        "production",
+        {}
+      );
+      expect(strategy).toMatchObject(earnStrategyParticipation("wisdomtree"));
     }
   );
+
+  it.each([
+    "javascript:alert(1)",
+    "data:text/html,test",
+    "http://example.com/terms",
+    "https:",
+    "https://",
+  ])("refuses a terms URL without HTTPS and a hostname: %s", (termsUrl) => {
+    expect(
+      earnStrategyParticipationSchema.safeParse({
+        ...UNKNOWN_EARN_STRATEGY_PARTICIPATION,
+        termsUrl,
+      }).success
+    ).toBe(false);
+  });
 
   it("accepts explicitly unknown values for every participation field", () => {
     expect(
       earnStrategyParticipationSchema.safeParse(UNKNOWN_EARN_STRATEGY_PARTICIPATION).success
     ).toBe(true);
-  });
-
-  it.each([
-    null,
-    [],
-    "invalid",
-    { requiresKyc: "false" },
-    { requiresKyb: 0 },
-    { geographicallyRestricted: "true" },
-    { termsUrl: "javascript:alert(1)" },
-    { termsUrl: "http://example.com/terms" },
-    { requiresKyc: false, unexpected: true },
-  ])(
-    "keeps a strategy readable with unknown requirements for malformed metadata %j",
-    (participation) => {
-      const row: EarnStrategyRow = {
-        ...hastraRow,
-        provider: "wisdomtree",
-        risk_metadata: {},
-      };
-      // Simulate persisted JSON that bypassed the typed catalogue writer.
-      Object.assign(row.risk_metadata, { participation });
-      const strategy = mapToEarnStrategy(row, "production", {});
-      expect(strategy.id).toBe(row.id);
-      expect(strategy).toMatchObject(UNKNOWN_EARN_STRATEGY_PARTICIPATION);
-      expect(earnStrategyParticipation("wisdomtree", participation)).toEqual(
-        UNKNOWN_EARN_STRATEGY_PARTICIPATION
-      );
-    }
-  );
-
-  it("does not coerce unknown requirement text to false", () => {
-    expect(
-      earnStrategyParticipationOverridesSchema.safeParse({ requiresKyc: "false" }).success
-    ).toBe(false);
   });
 });

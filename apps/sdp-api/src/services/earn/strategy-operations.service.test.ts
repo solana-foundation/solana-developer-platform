@@ -421,7 +421,11 @@ describe("asynchronous operation execution", () => {
       nextAction: null,
       error: { code: "DEPOSIT_REFUSED", message: "Vault deposits are paused for this strategy" },
     });
-    expect(mocks.restrict).toHaveBeenCalledWith(scope, claim);
+    expect(mocks.restrict).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ code: "DEPOSIT_REFUSED" })
+    );
     expect(mocks.proposer).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
   });
@@ -441,7 +445,11 @@ describe("asynchronous operation execution", () => {
         nextAction: { type: "wait" },
         error: { code: "DEPOSIT_REFUSED", message: "Vault is exit-only" },
       });
-      expect(mocks.restrict).toHaveBeenCalledWith(scope, claim);
+      expect(mocks.restrict).toHaveBeenCalledWith(
+        scope,
+        claim,
+        expect.objectContaining({ code: "DEPOSIT_REFUSED" })
+      );
       expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(signed, true);
       claim.attempt.observationOnly = true;
       mocks.signatureStatus.mockResolvedValue(verdict === "landed");
@@ -706,6 +714,7 @@ describe("custody proposal recovery", () => {
       environment: scope.environment,
       project_id: scope.projectId,
       provider: "wisdomtree",
+      provider_data: {},
       position_id: "position",
       status: "confirmed" as const,
       signature: transactionSignature,
@@ -781,7 +790,11 @@ describe("custody proposal recovery", () => {
       signature: transactionSignature,
       lastValidBlockHeight: target.last_valid_block_height,
     });
-    expect(mocks.restrict).toHaveBeenCalledWith(scope, claim);
+    expect(mocks.restrict).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ code: "DEPOSIT_REFUSED" })
+    );
     expect(mocks.submit).not.toHaveBeenCalled();
     expect(mocks.eligibility).toHaveBeenCalledOnce();
 
@@ -834,7 +847,11 @@ describe("custody proposal recovery", () => {
         status: "awaiting_signature",
         error: { code: "DEPOSIT_REFUSED", message: "Issuer eligibility was withdrawn" },
       });
-      expect(mocks.restrict).toHaveBeenCalledWith(scope, claim);
+      expect(mocks.restrict).toHaveBeenCalledWith(
+        scope,
+        claim,
+        expect.objectContaining({ code: "DEPOSIT_REFUSED" })
+      );
       expect(mocks.submit).not.toHaveBeenCalled();
       expect(mocks.eligibility).toHaveBeenCalledOnce();
 
@@ -892,7 +909,11 @@ describe("custody proposal recovery", () => {
       status: "awaiting_signature",
       error: { code: "DEPOSIT_REFUSED", message: "This deposit provider is no longer available" },
     });
-    expect(mocks.restrict).toHaveBeenCalledWith(scope, claim);
+    expect(mocks.restrict).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ code: "DEPOSIT_REFUSED" })
+    );
     expect(mocks.eligibility).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
@@ -1265,6 +1286,7 @@ describe("operation settlement projection", () => {
     mocks.movement.mockResolvedValue({
       environment: scope.environment,
       project_id: scope.projectId,
+      provider_data: {},
       position_id: "position",
       status: "finalized",
       signature: "signature",
@@ -1336,7 +1358,11 @@ describe("live operation exit permission", () => {
       expect.objectContaining({ movement, requiredAction: "earn.execute" }),
       { custodyWalletId: "wallet" }
     );
-    expect(mocks.restrict).toHaveBeenCalledWith(scope, claim);
+    expect(mocks.restrict).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ code: "SIGNING_REJECTED" })
+    );
     expect(mocks.proposer).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -1482,7 +1508,11 @@ describe("live operation exit permission", () => {
       .mockRejectedValue(new MoneyMovementRefusedError("principal_not_live"));
     mocks.readProposal.mockResolvedValue(proposal("signed", signed));
     await advance();
-    expect(mocks.restrict).toHaveBeenCalledWith(scope, claim);
+    expect(mocks.restrict).toHaveBeenCalledWith(
+      scope,
+      claim,
+      expect.objectContaining({ code: "SIGNING_REJECTED" })
+    );
     expect(mocks.sponsor).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
@@ -1589,6 +1619,7 @@ describe("projected errors and statuses", () => {
     mocks.movement.mockResolvedValue({
       environment: scope.environment,
       project_id: scope.projectId,
+      provider_data: {},
       position_id: "position",
       status,
       signature: transactionSignature,
@@ -1604,6 +1635,32 @@ describe("projected errors and statuses", () => {
       token_mint: "mint",
     });
   }
+
+  it("keeps a provider settlement hold visible without inventing completion or failure", async () => {
+    movementOperation("confirmed");
+    mocks.movement.mockResolvedValue({
+      environment: scope.environment,
+      project_id: scope.projectId,
+      position_id: "position",
+      status: "confirmed",
+      signature: transactionSignature,
+      token_amount_settled: null,
+      chain_finalized_at: "2026-11-18T00:00:00.000Z",
+      provider_data: {
+        providerSettlementHold: {
+          reason: "amount_mismatch",
+          message: "Provider amount differs from finalized receipt",
+          observedAt: "2026-11-18T00:00:00.000Z",
+        },
+      },
+    });
+    expect(await scoped(() => projectEarnOperation(env, scope, claim.operation))).toMatchObject({
+      status: "settling",
+      nextAction: { type: "wait", reason: "Provider settlement requires investigation" },
+      error: { code: "PROVIDER_SETTLEMENT_MISMATCH" },
+      result: { settledAmount: null, settlementOutcome: null },
+    });
+  });
 
   it.each(["finalized", "confirmed"] as const)(
     "drops an earlier recovery error once a %s movement is observed",
@@ -1640,6 +1697,7 @@ describe("projected errors and statuses", () => {
     mocks.movement.mockResolvedValue({
       environment: scope.environment,
       project_id: scope.projectId,
+      provider_data: {},
       position_id: "position",
       status: "cancelled",
       chain_finalized_at: null,

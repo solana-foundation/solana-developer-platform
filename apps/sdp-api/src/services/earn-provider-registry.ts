@@ -56,13 +56,16 @@ const singletonDependencies: EarnExecutionDependencies = {
  * supersets and leaves the rest alone. Routes must resolve through this registry
  * when they need provider capabilities.
  */
-export const EARN_PROVIDER_CLIENTS: Record<EarnProviderId, EarnVaultProvider> = {
+const providerClients: Record<EarnProviderId, EarnVaultProvider> = {
   ...CATALOGUE_PROVIDER_CLIENTS,
 };
 for (const provider of EARN_PROVIDERS) {
   const client = createEarnExecutionClient(provider, singletonDependencies);
-  if (client !== null) EARN_PROVIDER_CLIENTS[provider] = client;
+  if (client !== null) providerClients[provider] = client;
 }
+
+/** Fixed singleton registry; callers cannot replace execution clients. */
+export const EARN_PROVIDER_CLIENTS = Object.freeze(providerClients);
 
 export function resolveEarnProviderClient(provider: string): EarnVaultProvider {
   if (!isEarnProviderId(provider)) {

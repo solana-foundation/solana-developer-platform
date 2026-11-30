@@ -498,9 +498,8 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   never `instanceof` or provider-id checks. Do not add unused future interfaces.
 - Every strategy exposes `requiresKyc`, `requiresKyb`,
   `geographicallyRestricted` and `termsUrl` from the shared
-  `earnStrategyParticipationSchema`. The provider descriptor owns defaults;
-  verified `riskMetadata.participation` facts may override them. Omitted fields
-  inherit, while explicit `false` and `null` replace the default. Unknown or
+  `earnStrategyParticipationSchema`. The provider descriptor owns these
+  requirements; stored strategy metadata does not override them. Unknown or
   conditional requirements stay `null`; never infer no KYC from an ungated
   transaction or Veda's compliance-mode flag. Geographic restrictions describe
   provider terms, not SDP IP enforcement. This metadata neither authorizes a

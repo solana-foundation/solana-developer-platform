@@ -22,22 +22,16 @@ export const earnStrategyParticipationSchema = z
         "Whether provider terms restrict participation by geography. This does not mean SDP enforces IP geofencing; null means unknown or conditional."
       ),
     termsUrl: z
-      .url({ protocol: /^https$/ })
+      .url({ protocol: /^https$/, hostname: /^.+$/ })
       .nullable()
-      .describe("Provider or strategy terms and conditions URL; null when unverified."),
+      .describe(
+        "HTTPS provider or strategy terms and conditions URL with a hostname; null when unverified."
+      ),
   })
   .strict();
 
 /** Resolved informational requirements, independent of live deposit admission. */
 export type EarnStrategyParticipation = z.infer<typeof earnStrategyParticipationSchema>;
-
-/** Strategy facts override provider defaults; omitted fields inherit them. */
-export const earnStrategyParticipationOverridesSchema = earnStrategyParticipationSchema.partial();
-
-/** Explicit null clears a known default; false never becomes unknown. */
-export type EarnStrategyParticipationOverrides = z.infer<
-  typeof earnStrategyParticipationOverridesSchema
->;
 
 /** Unknown requirements must never imply unrestricted or unverified access. */
 export const UNKNOWN_EARN_STRATEGY_PARTICIPATION = {

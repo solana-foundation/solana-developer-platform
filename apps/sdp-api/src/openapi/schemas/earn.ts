@@ -126,8 +126,7 @@ const earnStrategySchema = z
   })
   .openapi({
     description:
-      "One strategy in the catalog. Invalid stored participation metadata returns " +
-      "requiresKyc, requiresKyb, geographicallyRestricted and termsUrl as null; the strategy remains readable.",
+      "One strategy in the catalog. Participation requirements come from provider defaults.",
     example: EARN_STRATEGY_EXAMPLE,
   });
 

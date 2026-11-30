@@ -1,4 +1,5 @@
 import { supportsProviderSettlement } from "@sdp/earn/capabilities";
+import { ProviderSettlementMismatchError } from "@sdp/earn/errors";
 import type {
   EarnProviderSettlementCandidate,
   EarnProviderSettlementProvider,
@@ -14,6 +15,7 @@ import { getDb } from "@/db/client";
 import {
   createPostgresEarnMovementsRepository,
   type EarnMovementRow,
+  type EarnMovementsRepository,
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import { getLogger } from "@/runtime/logger";
@@ -41,7 +43,10 @@ export function verifyProviderDelivery(
     candidate.tokenMint !== expectedMint ||
     !candidate.destinationSignature
   )
-    throw new Error("Provider settlement identity differs from its recorded intent");
+    throw new ProviderSettlementMismatchError(
+      "identity_mismatch",
+      "Provider settlement identity differs from its recorded intent"
+    );
   if (
     !tx.executionResultKnown ||
     tx.err !== null ||
@@ -56,7 +61,14 @@ export function verifyProviderDelivery(
     acceptTokenAmount(candidate.expectedAmount, delta.decimals, { positive: true }).baseUnits !==
       delta.baseUnits
   )
-    return null;
+    throw new ProviderSettlementMismatchError(
+      "amount_mismatch",
+      "Provider settlement amount differs from its finalized receipt",
+      {
+        expectedAmount: candidate.expectedAmount,
+        observedAmount: formatDecimalAmount(delta.baseUnits, delta.decimals),
+      }
+    );
   return {
     outcome: "delivered",
     sourceSignature: candidate.sourceSignature,
@@ -91,56 +103,35 @@ export async function reconcileEarnProviderOrders(env: Env): Promise<void> {
     });
     if (movement === undefined) break;
     try {
-      const resolved = resolveEarnExecutionClient(env, movement.provider, createVaultDeadline());
-      const client = resolved !== null && supportsProviderSettlement(resolved) ? resolved : null;
-      const owner =
-        movement.direction === "deposit" ? movement.source_address : movement.destination_address;
-      if (!client || !owner || !movement.vault_address || !movement.signature)
-        throw new Error("Provider order lacks its recorded execution identity");
-      const candidate = await client.readProviderSettlement(earnRuntime(env), {
-        providerReference: movement.vault_address,
-        owner,
-        sourceSignature: movement.signature,
-        direction: movement.direction,
-      });
-      if (candidate.phase === "recovery_required")
-        getLogger().warn(
-          {
-            movementId: movement.id,
-            provider: movement.provider,
-            event: "earn_provider_order_recovery_required",
-            environment,
-          },
-          "Earn provider order requires recovery"
-        );
-      if (candidate.destinationSignature === null) continue;
-      const tx = await getTransaction(
-        createClusterRpc(),
-        signature(candidate.destinationSignature),
-        "finalized"
-      );
-      if (tx === null) continue;
-      const position = await ledger.getPositionById({
-        organizationId: movement.organization_id,
-        environment,
-        positionId: movement.position_id,
-      });
-      if (!position) throw new Error("Provider order position is missing");
-      const evidence = verifyProviderDelivery(movement, position, candidate, tx);
-      if (evidence === null) continue;
-      const observedAt = new Date().toISOString();
-      await ledger.advanceVaultMovement({
-        movementId: movement.id,
-        organizationId: movement.organization_id,
-        toStatus: "finalized",
-        confirmedAt: observedAt,
-        settledAt: observedAt,
-        providerSettlement: evidence,
-        ...(movement.direction === "deposit"
-          ? { sharesOut: evidence.amount }
-          : { tokenAmountSettled: evidence.amount }),
-      });
+      await reconcileProviderOrder(env, ledger, movement);
     } catch (cause) {
+      if (cause instanceof ProviderSettlementMismatchError) {
+        const held = await ledger.holdProviderOrderMovement({
+          movementId: movement.id,
+          organizationId: movement.organization_id,
+          projectId: movement.project_id,
+          environment,
+          hold: {
+            reason: cause.reason,
+            message: cause.message,
+            observedAt: new Date().toISOString(),
+          },
+        });
+        if (held !== null)
+          getLogger().error(
+            {
+              movementId: movement.id,
+              provider: movement.provider,
+              environment,
+              event: "earn_provider_settlement_mismatch",
+              reason: cause.reason,
+              amounts: cause.amounts,
+              error: cause,
+            },
+            "Earn provider settlement held for investigation"
+          );
+        continue;
+      }
       getLogger().error(
         {
           movementId: movement.id,
@@ -155,6 +146,78 @@ export async function reconcileEarnProviderOrders(env: Env): Promise<void> {
   }
   if (failures.length > 0)
     throw new AggregateError(failures, "Earn provider settlement reconciliation failed");
+}
+
+/** One claimed obligation; no signing, dispatch, or new provider order is permitted. */
+async function reconcileProviderOrder(
+  env: Env,
+  ledger: EarnMovementsRepository,
+  movement: EarnMovementRow
+): Promise<void> {
+  const { environment } = currentClusterScope();
+  const resolved = resolveEarnExecutionClient(env, movement.provider, createVaultDeadline());
+  const client = resolved !== null && supportsProviderSettlement(resolved) ? resolved : null;
+  const owner =
+    movement.direction === "deposit" ? movement.source_address : movement.destination_address;
+  if (!client || !owner || !movement.vault_address || !movement.signature)
+    throw new Error("Provider order lacks its recorded execution identity");
+  const candidate = await client.readProviderSettlement(earnRuntime(env), {
+    providerReference: movement.vault_address,
+    owner,
+    sourceSignature: movement.signature,
+    direction: movement.direction,
+  });
+  if (candidate.observation !== undefined)
+    getLogger().warn(
+      {
+        movementId: movement.id,
+        provider: movement.provider,
+        environment,
+        event:
+          candidate.observation.reason === "not_visible"
+            ? "earn_provider_order_not_visible"
+            : "earn_provider_order_unknown_status",
+        observation: candidate.observation,
+      },
+      "Earn provider order is not ready for settlement"
+    );
+  if (candidate.phase === "recovery_required")
+    getLogger().warn(
+      {
+        movementId: movement.id,
+        provider: movement.provider,
+        event: "earn_provider_order_recovery_required",
+        environment,
+      },
+      "Earn provider order requires recovery"
+    );
+  if (candidate.destinationSignature === null) return;
+  const tx = await getTransaction(
+    createClusterRpc(),
+    signature(candidate.destinationSignature),
+    "finalized"
+  );
+  if (tx === null) return;
+  const position = await ledger.getPositionById({
+    organizationId: movement.organization_id,
+    environment,
+    positionId: movement.position_id,
+  });
+  if (!position) throw new Error("Provider order position is missing");
+  const evidence = verifyProviderDelivery(movement, position, candidate, tx);
+  if (evidence === null) return;
+  const observedAt = new Date().toISOString();
+  await ledger.advanceVaultMovement({
+    movementId: movement.id,
+    organizationId: movement.organization_id,
+    toStatus: "finalized",
+    confirmedAt: observedAt,
+    settledAt: observedAt,
+    providerSettlement: evidence,
+    ...(movement.direction === "deposit"
+      ? { sharesOut: evidence.amount }
+      : { tokenAmountSettled: evidence.amount }),
+  });
 }
 
 function settlementClient(env: Env, provider: string): EarnProviderSettlementProvider | null {

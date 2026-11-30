@@ -30,10 +30,9 @@ not product-specific HTTP routes.
   global discovery shelf. Credentials and real cluster deployment are separate
   execution prerequisites. See [When changes appear](#when-changes-appear).
 
-See the [core contract](../../../../docs/architecture/earn-core-api-proposal.md) and
-[threat model](https://www.notion.so/422d36dad52d81e2bcf2cbd62c8e4622) before
-changing execution or recovery. Publication follows Earn's existing module tags and
-release-channel rules. Provider registration does not change those rules.
+See the [core contract](../../../../docs/architecture/earn-core-api-proposal.md)
+before changing execution or recovery. Publication follows Earn's existing
+module tags and release-channel rules. Provider registration does not change those rules.
 
 ## Catalogue changes
 
@@ -51,10 +50,9 @@ Deposit mints must resolve through the shared well-known token catalogue.
 Discovery filters derive from the shared enums.
 
 Declare participation defaults with the provider descriptor: `requiresKyc`,
-`requiresKyb`, `geographicallyRestricted` and `termsUrl`. A catalogue snapshot
-can provide typed `riskMetadata.participation` overrides for a particular
-strategy. The API projects the resolved values as always-present top-level
-strategy fields; existing rows inherit provider defaults without a resync.
+`requiresKyb`, `geographicallyRestricted` and `termsUrl`. The API projects these
+provider defaults as always-present top-level strategy fields without a resync.
+Stored risk metadata does not override these reviewed requirements.
 
 Use `true` for source-confirmed requirements or restrictions, `false` only
 for confirmed absence on that route, and `null` for unknown or conditional
@@ -186,8 +184,11 @@ For issuer orders or cross-chain delivery, implement
 Return the source-correlated destination transaction, expected token, program
 and required account. This is a candidate: the shared API verifier independently
 checks finalized delivery to the recorded owner before closing the operation.
-A pending or recovery-required response must not invent delivery. Registry tests
-refuse to launch a surfaced, deployed provider-order integration without this
+A pending or recovery-required response must not invent delivery.
+A conflicting identity or finalized amount creates a durable settlement hold;
+automatic provider reads stop until the evidence is investigated. Unknown
+statuses and inaccessible orders remain pending with structured diagnostics.
+Registry tests refuse to launch a surfaced, deployed provider-order integration without this
 observation capability. Keep an unfinished integration hidden and undeployed.
 
 A provider using the shared swap port can use `buildSwapLegWithFloor` from

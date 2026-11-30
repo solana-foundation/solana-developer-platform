@@ -56,7 +56,10 @@ describe("WisdomTree order lookup", () => {
   it("reads one exact hash using the environment's OAuth identity without money-in reads", async () => {
     const fetchMock = replies(ok(token), ok(order));
 
-    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), order);
+    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), {
+      visibility: "visible",
+      order: order,
+    });
     assert.equal(fetchMock.mock.callCount(), 2);
     assert.equal(
       String(fetchMock.mock.calls[0].arguments[0]),
@@ -101,7 +104,10 @@ describe("WisdomTree order lookup", () => {
   for (const status of [403, 404]) {
     it(`keeps a ${status} order lookup pending without another provider request`, async () => {
       const fetchMock = replies(ok(token), { status, body: { error: "Order unavailable" } });
-      assert.equal(await getWisdomTreeOrderByHash(production, "source-signature"), null);
+      assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), {
+        visibility: "not_visible",
+        httpStatus: status,
+      });
       assert.equal(fetchMock.mock.callCount(), 2);
     });
   }
@@ -115,13 +121,19 @@ describe("WisdomTree order lookup", () => {
       issuer_order_hash: null,
     };
     replies(ok(token), ok(reply));
-    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), reply);
+    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), {
+      visibility: "visible",
+      order: reply,
+    });
   });
 
   it("keeps an in-flight order with unknown amounts readable", async () => {
     const pending = { ...order, status: "FA Approval", token_amount: null, net_value: null };
     replies(ok(token), ok(pending));
-    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), pending);
+    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), {
+      visibility: "visible",
+      order: pending,
+    });
   });
 
   it("refreshes a revoked token once and retries only the GET", async () => {
@@ -131,7 +143,10 @@ describe("WisdomTree order lookup", () => {
       ok({ ...token, access_token: "replacement-token" }),
       ok(order)
     );
-    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), order);
+    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), {
+      visibility: "visible",
+      order: order,
+    });
     assert.equal(fetchMock.mock.callCount(), 4);
     assert.deepEqual(
       fetchMock.mock.calls.map((call) => call.arguments[1]?.method),
@@ -164,7 +179,10 @@ describe("WisdomTree order lookup", () => {
 
   it("ignores unused display fields rather than interpreting their numeric values", async () => {
     replies(ok(token), ok({ ...order, quantity: 1.000000001, org: "Private customer" }));
-    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), order);
+    assert.deepEqual(await getWisdomTreeOrderByHash(production, "source-signature"), {
+      visibility: "visible",
+      order: order,
+    });
   });
 
   it("refuses missing credentials before any request", async () => {

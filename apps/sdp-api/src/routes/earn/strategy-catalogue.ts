@@ -81,7 +81,7 @@ export function mapToEarnStrategy(
       : earnWithdrawSlippageFloor(row.provider);
   const fundable = isClusterFundableInEnvironment(row.host_cluster, environment);
   return {
-    ...earnStrategyParticipation(row.provider, row.risk_metadata.participation),
+    ...earnStrategyParticipation(row.provider),
     id: row.id,
     provider: row.provider,
     providerReference: row.provider_reference,

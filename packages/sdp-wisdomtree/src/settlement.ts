@@ -1,4 +1,4 @@
-import { providerUnavailable } from "@sdp/earn/errors";
+import { ProviderSettlementMismatchError, providerUnavailable } from "@sdp/earn/errors";
 import {
   getWisdomTreeOrderByHash,
   WISDOMTREE_SOLANA_BLOCKCHAIN_KEY,
@@ -11,6 +11,7 @@ import type {
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import { acceptTokenAmount, TokenAmountError } from "@sdp/solana/amount";
 import {
+  WISDOMTREE_ORDER_IN_FLIGHT_STATUSES,
   WISDOMTREE_ORDER_RECOVERY_STATUSES,
   WISDOMTREE_ORDER_SETTLED_STATUS,
 } from "@sdp/types/earn-provider-orders";
@@ -47,9 +48,11 @@ export async function readWisdomTreeSettlement(
   };
 
   assertActive();
-  const order = await getWisdomTreeOrderByHash(ctx, sourceSignature);
+  const lookup = await getWisdomTreeOrderByHash(ctx, sourceSignature);
   assertActive();
-  if (order === null) return candidate;
+  if (lookup.visibility === "not_visible")
+    return { ...candidate, observation: { reason: "not_visible", httpStatus: lookup.httpStatus } };
+  const { order } = lookup;
   const matchesSource = purchase
     ? order.conversion_order_hash === sourceSignature || order.deposit_hash === sourceSignature
     : order.deposit_hash === sourceSignature;
@@ -63,17 +66,27 @@ export async function readWisdomTreeSettlement(
     order.settlement_currency_name !== "USDC" ||
     (order.order_type !== undefined && order.order_type.toLowerCase() !== "primary")
   ) {
-    throw providerUnavailable("WisdomTree order differs from its recorded settlement identity");
+    throw new ProviderSettlementMismatchError(
+      "identity_mismatch",
+      "WisdomTree order differs from its recorded settlement identity"
+    );
   }
 
   if (WISDOMTREE_ORDER_RECOVERY_STATUSES.some((status) => status === order.status))
     return { ...candidate, phase: "recovery_required" };
   // Even a token-delivered intermediate status is not the issuer's completed order.
-  if (order.status !== WISDOMTREE_ORDER_SETTLED_STATUS) return candidate;
+  if (order.status !== WISDOMTREE_ORDER_SETTLED_STATUS) {
+    if (WISDOMTREE_ORDER_IN_FLIGHT_STATUSES.some((status) => status === order.status))
+      return candidate;
+    return { ...candidate, observation: { reason: "unknown_status", status: order.status } };
+  }
   const destination = purchase ? order.issuer_order_hash : order.conversion_order_hash;
   if (destination === undefined || destination === null || destination === "") return candidate;
   if (destination === sourceSignature || !isSignature(destination))
-    throw providerUnavailable("WisdomTree returned an invalid destination settlement signature");
+    throw new ProviderSettlementMismatchError(
+      "identity_mismatch",
+      "WisdomTree returned an invalid destination settlement signature"
+    );
 
   // Cross-check the completed order's reported output; never book this as a receipt.
   // Incompatible or aggregated delivery stays unresolved rather than overstating it.
@@ -86,6 +99,9 @@ export async function readWisdomTreeSettlement(
     return { ...candidate, destinationSignature: destination, expectedAmount: output.canonical };
   } catch (cause) {
     if (!(cause instanceof TokenAmountError)) throw cause;
-    throw providerUnavailable("WisdomTree returned an unusable settled output amount");
+    throw new ProviderSettlementMismatchError(
+      "amount_mismatch",
+      "WisdomTree returned an unusable settled output amount"
+    );
   }
 }

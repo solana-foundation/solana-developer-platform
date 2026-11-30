@@ -34,6 +34,11 @@ Keep polling when an order is missing or inaccessible, or its delivery hash is
 not available yet. A provider refusal or refund status alone does not prove a
 payout, a refund, or that the original transaction never executed.
 
+If settlement evidence conflicts with the recorded identity or finalized amount,
+the operation stays `settling` with `error.code: PROVIDER_SETTLEMENT_MISMATCH`.
+Automatic settlement checks pause for investigation. Contact support; do not
+resubmit the original transaction or treat the hold as proof of nonexecution.
+
 ## Refresh and cancel
 
 Both work only while an operation waits for a route choice (`select_option`),
@@ -203,8 +208,7 @@ on each strategy before offering it. `true` confirms a requirement;
 `false` confirms it is not required for that route; `null` means unknown or
 conditional. These fields do not approve a customer, enforce geography or
 record agreement acceptance. The terms link is a starting point; additional
-product agreements can apply. Invalid participation metadata returns all four
-fields as `null`; the strategy remains readable.
+product agreements can apply.
 
 Where a provider supports an eligibility check, Earn runs it before building the
 deposit and checks again before broadcasting, including after delayed custody

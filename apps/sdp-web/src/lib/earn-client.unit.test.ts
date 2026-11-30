@@ -33,7 +33,8 @@ function operation(): Operation {
 
 function strategy(): EarnCoreStrategy {
   return {
-    ...earnStrategyParticipation("kamino", { requiresKyc: false }),
+    ...earnStrategyParticipation("kamino"),
+    requiresKyc: false,
     id: "strategy",
     provider: "kamino",
     providerReference: "vault",

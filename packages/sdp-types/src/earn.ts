@@ -1,8 +1,5 @@
 import type { z } from "zod";
-import type {
-  EarnStrategyParticipation,
-  EarnStrategyParticipationOverrides,
-} from "./earn-participation";
+import type { EarnStrategyParticipation } from "./earn-participation";
 import type { earnBalanceReadContextSchema } from "./earn-wire";
 import type { SolanaCluster, WellKnownTokenSymbol } from "./well-known-tokens";
 import { WELL_KNOWN_TOKENS } from "./well-known-tokens";
@@ -108,8 +105,6 @@ export type EarnStrategyStatus = (typeof EARN_STRATEGY_STATUSES)[number];
  * well-known fields the dashboard can render consistently.
  */
 export interface EarnStrategyRiskMetadata {
-  /** Verified strategy-specific facts; omitted fields inherit provider defaults. */
-  participation?: EarnStrategyParticipationOverrides;
   /** Open curator id — see EARN_KNOWN_CURATOR_LABELS for display mapping. */
   curator?: string;
   riskTier?: string;

@@ -14,6 +14,7 @@ describe("API Earn provider registry", () => {
     const client = resolveEarnProviderClient("kamino");
 
     expect(client).toBe(EARN_PROVIDER_CLIENTS.kamino);
+    expect(Object.isFrozen(EARN_PROVIDER_CLIENTS)).toBe(true);
     expect(supportsVaultDirect(client)).toBe(true);
   });
 

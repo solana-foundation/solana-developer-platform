@@ -10,6 +10,50 @@ export const WISDOMTREE_ORDER_RECOVERY_STATUSES = [
   "Cancelled",
 ] as const;
 
+/** Known pending states; unfamiliar states remain pending and emit diagnostics. */
+export const WISDOMTREE_ORDER_IN_FLIGHT_STATUSES = [
+  "Order Received",
+  "Order Approved",
+  "Order Valid",
+  "FA Approval",
+  "Settling - Token Delivered",
+  "Settling - Tokens Burned",
+  "Settling - Conversion Token Received",
+] as const;
+
+/** A definitive correlation failure holds settlement for investigation, never a new send. */
+export const EARN_PROVIDER_SETTLEMENT_MISMATCH_REASONS = [
+  "amount_mismatch",
+  "identity_mismatch",
+] as const;
+export type EarnProviderSettlementMismatchReason =
+  (typeof EARN_PROVIDER_SETTLEMENT_MISMATCH_REASONS)[number];
+
+/** Durable settlement hold; it does not claim delivery, failure or nonexecution. */
+export const earnProviderSettlementHoldSchema = z.strictObject({
+  reason: z.enum(EARN_PROVIDER_SETTLEMENT_MISMATCH_REASONS),
+  message: z.string().min(1).max(2000),
+  observedAt: z.iso.datetime(),
+});
+export type EarnProviderSettlementHold = z.infer<typeof earnProviderSettlementHoldSchema>;
+
+/** Provider-read diagnostics carry no credentials or raw response payload. */
+export const earnProviderSettlementObservationSchema = z.discriminatedUnion("reason", [
+  z.strictObject({ reason: z.literal("not_visible"), httpStatus: z.literal([403, 404]) }),
+  z.strictObject({ reason: z.literal("unknown_status"), status: z.string().min(1) }),
+]);
+export type EarnProviderSettlementObservation = z.infer<
+  typeof earnProviderSettlementObservationSchema
+>;
+
+/** Read a durable hold from the movement's open provider metadata. */
+export function providerSettlementHoldFromData(
+  data: Record<string, unknown>
+): EarnProviderSettlementHold | null {
+  const result = earnProviderSettlementHoldSchema.safeParse(data.providerSettlementHold);
+  return result.success ? result.data : null;
+}
+
 export const EARN_PROVIDER_REDEMPTION_MODES = ["standard", "instant"] as const;
 export type EarnProviderRedemptionMode = (typeof EARN_PROVIDER_REDEMPTION_MODES)[number];
 /** Recorded only after a provider-correlated destination transaction is verified at finality. */

@@ -26,3 +26,10 @@ export const wisdomTreeOrderDetailsSchema = z.object({
 
 /** Parsed provider evidence; it is not proof of finalized on-chain delivery. */
 export type WisdomTreeOrderDetails = z.infer<typeof wisdomTreeOrderDetailsSchema>;
+
+/** Distinguish an inaccessible order from a visible order still being processed. */
+export const wisdomTreeOrderLookupSchema = z.discriminatedUnion("visibility", [
+  z.strictObject({ visibility: z.literal("visible"), order: wisdomTreeOrderDetailsSchema }),
+  z.strictObject({ visibility: z.literal("not_visible"), httpStatus: z.literal([403, 404]) }),
+]);
+export type WisdomTreeOrderLookup = z.infer<typeof wisdomTreeOrderLookupSchema>;
