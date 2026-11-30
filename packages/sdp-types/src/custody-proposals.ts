@@ -1,5 +1,8 @@
 import { z } from "zod";
 
+export const CUSTODY_PROPOSAL_KINDS = ["transfer", "sign_only"] as const;
+export type CustodyProposalKind = (typeof CUSTODY_PROPOSAL_KINDS)[number];
+
 /** Provider progress, independent of SDP's continuing authorization decision. */
 export const CUSTODY_PROPOSAL_PROVIDER_PHASES = [
   "unsent",
@@ -8,6 +11,7 @@ export const CUSTODY_PROPOSAL_PROVIDER_PHASES = [
   "pending",
   "executing",
   "completed",
+  "signed",
   "failed",
   "cancelled",
   "not_sent",
@@ -38,6 +42,7 @@ export const CUSTODY_PROPOSAL_MISSING_PHASES = [
 /** Terminal observations cannot be replaced by a later observation. */
 export const CUSTODY_PROPOSAL_TERMINAL_PHASES = [
   "completed",
+  "signed",
   "failed",
   "cancelled",
   "not_sent",
@@ -105,6 +110,7 @@ export const CUSTODY_PROPOSAL_OBSERVED_PHASES = [
   "pending",
   "executing",
   "completed",
+  "signed",
   "failed",
   "cancelled",
 ] as const satisfies readonly CustodyProposalProviderPhase[];
@@ -364,6 +370,7 @@ export const CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS = {
   },
   executing: acceptedProviderTransitions("executing"),
   completed: { observed: ["completed"], alert_delivered: ["completed"] },
+  signed: { observed: ["signed"] },
   failed: { observed: ["failed"] },
   cancelled: { observed: ["cancelled"] },
   not_sent: {},
@@ -389,6 +396,7 @@ export const CUSTODY_PROPOSAL_VALID_AUTHORIZATION_STATES_BY_PHASE = {
   pending: UNCOMMITTED_AUTHORIZATION_STATES,
   executing: UNCOMMITTED_AUTHORIZATION_STATES,
   completed: ["authorized", "committed_after_refusal", "refusal_alerted"],
+  signed: UNCOMMITTED_AUTHORIZATION_STATES,
   failed: UNCOMMITTED_AUTHORIZATION_STATES,
   cancelled: UNCOMMITTED_AUTHORIZATION_STATES,
   not_sent: ["authorized", "refused"],
@@ -406,6 +414,7 @@ export const CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES = {
   pending: { terminal: false, cancellable: true, identity: "required" },
   executing: { terminal: false, cancellable: false, identity: "required" },
   completed: { terminal: true, cancellable: false, identity: "required" },
+  signed: { terminal: true, cancellable: false, identity: "required" },
   failed: { terminal: true, cancellable: false, identity: "retained" },
   cancelled: { terminal: true, cancellable: false, identity: "retained" },
   not_sent: { terminal: true, cancellable: false, identity: "absent" },
@@ -578,6 +587,8 @@ function observed(
     firstMissingAt: null,
   };
   switch (event.phase) {
+    case "signed":
+      return { next, effects: [] };
     case "pending":
     case "executing":
       return { next, effects: [{ type: "payment_status", status: "processing" }] };
@@ -771,13 +782,32 @@ function reduceCustodyProposal(
 
 /** Enforces the complete state tables before and after reducing an event. */
 export function transitionCustodyProposal(
+  kind: CustodyProposalKind,
   state: CustodyProposalState,
   event: CustodyProposalEvent
 ): CustodyProposalTransition {
   const providerTransitions: ProviderTransitions = CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS;
   const authorizationTransitions: AuthorizationTransitions =
     CUSTODY_PROPOSAL_AUTHORIZATION_TRANSITIONS;
-  const providerTargets = providerTransitions[state.providerPhase][event.type];
+  if (
+    (kind === "transfer" && state.providerPhase === "signed") ||
+    (kind === "sign_only" && state.providerPhase === "completed")
+  )
+    return rejected("The stored outcome does not belong to this proposal kind");
+  if (
+    event.type === "observed" &&
+    ((kind === "transfer" && event.phase === "signed") ||
+      (kind === "sign_only" && event.phase === "completed"))
+  )
+    return rejected("The provider outcome does not belong to this proposal kind");
+  // Stopping a live sign-only request must also withhold a signature when its
+  // POST is ambiguous or the provider has already started signing it.
+  const providerTargets =
+    kind === "sign_only" &&
+    event.type === "admission_refused" &&
+    !isTerminalCustodyProposalPhase(state.providerPhase)
+      ? [state.providerPhase]
+      : providerTransitions[state.providerPhase][event.type];
   const authorizationTargets = authorizationTransitions[state.authorizationState][event.type];
   if (providerTargets === undefined || authorizationTargets === undefined)
     return rejected("The event is not allowed from this proposal state");
@@ -788,5 +818,22 @@ export function transitionCustodyProposal(
     !authorizationTargets.includes(result.next.authorizationState)
   )
     throw new Error("The custody proposal reducer violated its transition table");
-  return result;
+  return kind === "sign_only"
+    ? {
+        next: result.next,
+        // Sign-only never owns a payment or its audit intent. Operator requests retain
+        // the existing route-level cancellation audit; the proposal records its refusal.
+        effects: [],
+      }
+    : result;
+}
+
+/** Eligibility comes from durable stages, never provider status text. */
+export function canCancelCustodySigningProposal(state: CustodyProposalState): boolean {
+  return (
+    !isTerminalCustodyProposalPhase(state.providerPhase) &&
+    state.authorizationState === "authorized" &&
+    (CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES[state.providerPhase].identity === "absent" ||
+      isCancellableCustodyProposalPhase(state.providerPhase))
+  );
 }

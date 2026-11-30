@@ -1,4 +1,5 @@
 import { z } from "zod";
+import type { CustodyProposalEvent } from "./custody-proposals";
 import { SOL_MINT, type SolanaCluster, wellKnownMint } from "./well-known-tokens";
 
 /** The native TRANSFER path supports only SOL and this cluster's canonical USDC mint. */
@@ -93,12 +94,7 @@ export function isFireblocksProposalCancellable(status: string): boolean {
   return isFireblocksTransactionCancellable(status);
 }
 
-/**
- * The status column of a sign-only proposal: SDP's pre-acceptance state, then the provider
- * transaction statuses it can store. This contract stays independent of runtime cancellation
- * rules: adding a cancellable provider state must not widen the table's CHECK in
- * `0229_fireblocks_signing_proposals.sql` without a migration.
- */
+/** Historical values in migration 0229. Canonical and rollout status columns now accept open text. */
 export const FIREBLOCKS_SIGNING_PROPOSAL_STATUSES = [
   "SUBMITTING",
   "SUBMITTED",
@@ -152,3 +148,13 @@ export const fireblocksProposalSummarySchema = z.object({
   canCancel: z.boolean(),
 });
 export type FireblocksProposalSummary = z.infer<typeof fireblocksProposalSummarySchema>;
+
+/** Unknown status text is retained, but never proves cancellation is possible. */
+export function fireblocksSigningPhase(
+  status: string
+): Extract<CustodyProposalEvent, { type: "observed" }>["phase"] {
+  if (isFireblocksTransactionCancelled(status)) return "cancelled";
+  if (isFireblocksTransactionFailed(status)) return "failed";
+  if (isFireblocksSigningFinished(status)) return "signed";
+  return isFireblocksProposalCancellable(status) ? "pending" : "executing";
+}

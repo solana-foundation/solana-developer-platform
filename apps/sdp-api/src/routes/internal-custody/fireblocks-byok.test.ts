@@ -1323,6 +1323,8 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
         walletId: "fb_0",
         sourceAddress: ADDRESS,
         accountFingerprint: binding.provider_account_fingerprint,
+        movement: "custody.signer_check",
+        signingTimeoutMs: 75_000,
       }
     );
     if (!tracking.createExternalTxId || !tracking.onSigningStatus)
@@ -1389,6 +1391,57 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     fixture.fetch.mockClear();
     expect((await request(path, {}, PROJECT_ID, key)).status).toBe(403);
     expect(fixture.fetch).not.toHaveBeenCalled();
+  });
+
+  it("reconciles an expired sign-only request with one read and a durable cancellation", async () => {
+    const fixture = await tracked();
+    await getDb(env).execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
+      new Date(Date.now() - 1).toISOString(),
+      fixture.id,
+    ]);
+    await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      reconcileFireblocksProposals(testEnv)
+    );
+    expect(fixture.fetch.mock.calls.filter(([, init]) => init?.method === "GET")).toHaveLength(1);
+    expect(fixture.fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    expect(
+      await getDb(env).queryOne(
+        "SELECT provider_phase, authorization_state, refusal_reason, payment_transfer_id FROM custody_proposals WHERE id = ?",
+        [fixture.id]
+      )
+    ).toMatchObject({
+      provider_phase: "pending",
+      authorization_state: "cancel_acknowledged",
+      refusal_reason: "deadline_elapsed",
+      payment_transfer_id: null,
+    });
+    if (!fixture.tracking.onSigningStatus) throw new Error("Expected status tracking");
+    await expect(
+      fixture.tracking.onSigningStatus({
+        externalTxId: fixture.id,
+        providerTransactionId: "proposal-1",
+        status: "SIGNED",
+      })
+    ).rejects.toThrow("Cancellation was requested");
+  });
+
+  it("retains a keychain cleanup acknowledgement without another worker cancellation", async () => {
+    const fixture = await tracked();
+    if (!fixture.tracking.onSigningCleanup) throw new Error("Expected cleanup tracking");
+    await fixture.tracking.onSigningCleanup({
+      externalTxId: fixture.id,
+      providerTransactionId: "proposal-1",
+      cancelRequested: true,
+    });
+    await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      reconcileFireblocksProposals(testEnv)
+    );
+    expect(fixture.fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
+    expect(
+      await getDb(env).queryOne("SELECT authorization_state FROM custody_proposals WHERE id = ?", [
+        fixture.id,
+      ])
+    ).toEqual({ authorization_state: "cancel_acknowledged" });
   });
 
   it("preserves an accepted signature when an older poll or cancellation arrives later", async () => {

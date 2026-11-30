@@ -96,6 +96,7 @@ describe("Fireblocks reconciliation queue", () => {
       FROM generate_series(1, 2) n`,
       [org, projects.sandbox, address, old, old, old]
     );
+    await queue().adoptLegacySigning("sandbox", 100);
     const selected = await queue().list("sandbox", 100);
     const stats = await queue().stats("sandbox", Date.now());
     expect(selected.map((row) => row.id).sort()).toEqual([
@@ -264,7 +265,7 @@ describe("Fireblocks reconciliation queue", () => {
     expect(signingPoll).not.toHaveBeenCalled();
     expect(await ledger.proposals.getForTransfer(identity)).toEqual(canonical);
     expect(await db().queryOne("SELECT COUNT(*)::int AS count FROM custody_proposals")).toEqual({
-      count: 1,
+      count: 2,
     });
     expect(required(await ledger.repo.getTransferById(identity)).provider_data).toMatchObject({
       fireblocksTransfer: {},

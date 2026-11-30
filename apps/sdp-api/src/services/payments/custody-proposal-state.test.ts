@@ -31,7 +31,7 @@ const RETRY = "2026-11-12T12:06:00.000Z";
 type Observation = Extract<CustodyProposalEvent, { type: "observed" }>;
 
 function apply(state: CustodyProposalState, event: CustodyProposalEvent) {
-  const result = transitionCustodyProposal(state, event);
+  const result = transitionCustodyProposal("transfer", state, event);
   if ("rejected" in result) throw new Error(result.rejected);
   return result;
 }
@@ -120,7 +120,7 @@ describe("custody proposal state transitions", () => {
     const claimed = submitting();
     expect(claimed.submissionStartedAt).toBe(START);
     expect(
-      transitionCustodyProposal(claimed, { type: "submission_claimed", at: LATER })
+      transitionCustodyProposal("transfer", claimed, { type: "submission_claimed", at: LATER })
     ).toHaveProperty("rejected");
     const result = apply(claimed, {
       type: "submission_refused",
@@ -132,9 +132,9 @@ describe("custody proposal state transitions", () => {
       { type: "payment_status", status: "failed" },
       { type: "close_audit_intent", outcome: "failure" },
     ]);
-    expect(transitionCustodyProposal(result.next, observation("pending", LAST))).toHaveProperty(
-      "rejected"
-    );
+    expect(
+      transitionCustodyProposal("transfer", result.next, observation("pending", LAST))
+    ).toHaveProperty("rejected");
   });
 
   it("records a proven pre-send refusal without inventing a provider submission", () => {
@@ -164,10 +164,10 @@ describe("custody proposal state transitions", () => {
       { type: "payment_status", status: "failed" },
       { type: "close_audit_intent", outcome: "failure" },
     ]);
-    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES) {
+    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES.filter((phase) => phase !== "signed")) {
       const accepted = apply(submitting(), observation(phase, LATER)).next;
       expect(
-        transitionCustodyProposal(accepted, {
+        transitionCustodyProposal("transfer", accepted, {
           type: "submission_refused",
           at: LAST,
           error: "Cannot undo an accepted transaction",
@@ -188,7 +188,7 @@ describe("custody proposal state transitions", () => {
     });
     expect(missing.effects).toEqual([]);
     expect(
-      transitionCustodyProposal(missing.next, { type: "submission_claimed", at: LATER })
+      transitionCustodyProposal("transfer", missing.next, { type: "submission_claimed", at: LATER })
     ).toHaveProperty("rejected");
   });
 
@@ -220,7 +220,10 @@ describe("custody proposal state transitions", () => {
       expect(recorded.next.authorizationState).toBe("authorized");
       expect(recorded.next.refusal).toBeNull();
       expect(
-        transitionCustodyProposal(recorded.next, { type: "submission_claimed", at: LATER })
+        transitionCustodyProposal("transfer", recorded.next, {
+          type: "submission_claimed",
+          at: LATER,
+        })
       ).toHaveProperty("rejected");
     }
   );
@@ -246,7 +249,10 @@ describe("custody proposal state transitions", () => {
       { type: "close_audit_intent", outcome: "failure" },
     ]);
     expect(
-      transitionCustodyProposal(expired.next, { type: "submission_claimed", at: atHorizon })
+      transitionCustodyProposal("transfer", expired.next, {
+        type: "submission_claimed",
+        at: atHorizon,
+      })
     ).toHaveProperty("rejected");
   });
 
@@ -268,9 +274,9 @@ describe("custody proposal state transitions", () => {
   });
 
   it("refuses provider identity replacement before applying any observation", () => {
-    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES) {
+    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES.filter((phase) => phase !== "signed")) {
       expect(
-        transitionCustodyProposal(pending(), {
+        transitionCustodyProposal("transfer", pending(), {
           ...observation(phase, LATER),
           providerTransactionId: "another-transaction",
         })
@@ -278,26 +284,27 @@ describe("custody proposal state transitions", () => {
     }
   });
 
-  it.each(CUSTODY_PROPOSAL_OBSERVED_PHASES.filter(isTerminalCustodyProposalPhase))(
-    "does not reopen or duplicate settlement after %s",
-    (phase) => {
-      const terminal = apply(pending(), observation(phase, LATER));
-      expect(isTerminalCustodyProposalPhase(terminal.next.providerPhase)).toBe(true);
-      expect(apply(terminal.next, observation(phase, LAST))).toEqual({
-        next: terminal.next,
-        effects: [],
-      });
-      for (const nextPhase of CUSTODY_PROPOSAL_OBSERVED_PHASES) {
-        if (nextPhase === phase) continue;
-        expect(
-          transitionCustodyProposal(terminal.next, observation(nextPhase, LAST))
-        ).toHaveProperty("rejected");
-      }
+  it.each(
+    CUSTODY_PROPOSAL_OBSERVED_PHASES.filter(
+      (phase) => phase !== "signed" && isTerminalCustodyProposalPhase(phase)
+    )
+  )("does not reopen or duplicate settlement after %s", (phase) => {
+    const terminal = apply(pending(), observation(phase, LATER));
+    expect(isTerminalCustodyProposalPhase(terminal.next.providerPhase)).toBe(true);
+    expect(apply(terminal.next, observation(phase, LAST))).toEqual({
+      next: terminal.next,
+      effects: [],
+    });
+    for (const nextPhase of CUSTODY_PROPOSAL_OBSERVED_PHASES) {
+      if (nextPhase === phase) continue;
       expect(
-        transitionCustodyProposal(terminal.next, { type: "observed_absent", at: LAST })
+        transitionCustodyProposal("transfer", terminal.next, observation(nextPhase, LAST))
       ).toHaveProperty("rejected");
     }
-  );
+    expect(
+      transitionCustodyProposal("transfer", terminal.next, { type: "observed_absent", at: LAST })
+    ).toHaveProperty("rejected");
+  });
 
   it("audits the first authority refusal and keeps it and its attribution across repeated checks", () => {
     const recorded = apply(pending(), {
@@ -336,11 +343,11 @@ describe("custody proposal state transitions", () => {
 
   it("does not invent a refusal after executing or completed observations", () => {
     for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES.filter(
-      (candidate) => !isCancellableCustodyProposalPhase(candidate)
+      (candidate) => candidate !== "signed" && !isCancellableCustodyProposalPhase(candidate)
     )) {
       const state = apply(pending(), observation(phase, LATER)).next;
       expect(
-        transitionCustodyProposal(state, {
+        transitionCustodyProposal("transfer", state, {
           type: "admission_refused",
           at: LAST,
           reason: "principal_revoked",
@@ -353,13 +360,13 @@ describe("custody proposal state transitions", () => {
   it("stages cancellation before provider I/O and retries ambiguity without duplicate audit", () => {
     expect(canRequestCustodyProposalCancellation(pending(), LATER)).toBe(false);
     expect(
-      transitionCustodyProposal(pending(), { type: "cancel_requested", at: LATER })
+      transitionCustodyProposal("transfer", pending(), { type: "cancel_requested", at: LATER })
     ).toHaveProperty("rejected");
     const staged = apply(refused(), { type: "cancel_requested", at: LATER });
     expect(staged.effects).toEqual([{ type: "audit", event: "proposal_cancellation_requested" }]);
     expect(canRequestCustodyProposalCancellation(staged.next, LAST)).toBe(false);
     expect(
-      transitionCustodyProposal(staged.next, { type: "cancel_requested", at: LAST })
+      transitionCustodyProposal("transfer", staged.next, { type: "cancel_requested", at: LAST })
     ).toHaveProperty("rejected");
     expect(canRequestCustodyProposalCancellation(staged.next, "2026-11-12T12:05:59.999Z")).toBe(
       false
@@ -381,7 +388,7 @@ describe("custody proposal state transitions", () => {
     expect(canRequestCustodyProposalCancellation(accepted.next, RETRY)).toBe(false);
     expect(apply(accepted.next, { type: "cancel_accepted", at: LAST }).effects).toEqual([]);
     expect(
-      transitionCustodyProposal(accepted.next, { type: "cancel_requested", at: LAST })
+      transitionCustodyProposal("transfer", accepted.next, { type: "cancel_requested", at: LAST })
     ).toHaveProperty("rejected");
     const cancelled = apply(accepted.next, observation("cancelled", LAST));
     expect(cancelled.effects).toEqual([
@@ -432,7 +439,7 @@ describe("custody proposal state transitions", () => {
     expect(hasUnalertedCustodyProposalRefusal(committed.next)).toBe(true);
     expect(apply(committed.next, observation("completed", LAST)).effects).toEqual([]);
     expect(
-      transitionCustodyProposal(committed.next, { type: "cancel_accepted", at: LAST })
+      transitionCustodyProposal("transfer", committed.next, { type: "cancel_accepted", at: LAST })
     ).toHaveProperty("rejected");
     const delivered = apply(committed.next, { type: "alert_delivered", at: LAST });
     expect(delivered.effects).toEqual([{ type: "audit", event: "proposal_refusal_alerted" }]);
@@ -443,14 +450,14 @@ describe("custody proposal state transitions", () => {
 
   it("cannot acknowledge a cancellation or critical alert without its durable prerequisite", () => {
     expect(
-      transitionCustodyProposal(refused(), { type: "cancel_accepted", at: LAST })
+      transitionCustodyProposal("transfer", refused(), { type: "cancel_accepted", at: LAST })
     ).toHaveProperty("rejected");
     expect(
-      transitionCustodyProposal(refused(), { type: "cancel_declined", at: LAST })
+      transitionCustodyProposal("transfer", refused(), { type: "cancel_declined", at: LAST })
     ).toHaveProperty("rejected");
     const completed = apply(pending(), observation("completed", LATER)).next;
     expect(
-      transitionCustodyProposal(completed, { type: "alert_delivered", at: LAST })
+      transitionCustodyProposal("transfer", completed, { type: "alert_delivered", at: LAST })
     ).toHaveProperty("rejected");
   });
 
@@ -484,7 +491,7 @@ describe("custody proposal state transitions", () => {
     const maximum = apply(last, { type: "cancel_requested", at: RETRY }).next;
     expect(maximum.cancelAttempt).toBe(CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT);
     expect(
-      transitionCustodyProposal(maximum, {
+      transitionCustodyProposal("transfer", maximum, {
         type: "cancel_requested",
         at: "2026-11-12T12:12:00.000Z",
       })
@@ -542,7 +549,7 @@ describe("custody proposal state transitions", () => {
     } as const;
     expect(custodyProposalStateSchema.parse(retained)).toEqual(retained);
     expect(
-      transitionCustodyProposal(retained, { type: "submission_claimed", at: LAST })
+      transitionCustodyProposal("transfer", retained, { type: "submission_claimed", at: LAST })
     ).toHaveProperty("rejected");
   });
 
@@ -611,13 +618,54 @@ describe("custody proposal state transitions", () => {
           ...Object.values(events),
           ...CUSTODY_PROPOSAL_OBSERVED_PHASES.map((observed) => observation(observed, at)),
         ]) {
-          const result = transitionCustodyProposal(state, event);
+          const result = transitionCustodyProposal("transfer", state, event);
           if ("rejected" in result) continue;
           expect(
             custodyProposalStateSchema.safeParse(result.next).success,
             `${phase}/${authorization}/${event.type}`
           ).toBe(true);
         }
+      }
+    }
+  });
+});
+
+describe("sign-only lifecycle", () => {
+  it.each(["operator_cancelled", "deadline_elapsed", "request_ended"])(
+    "retains %s before acceptance and withholds a late signature without payment effects",
+    (reason) => {
+      const stopped = transitionCustodyProposal("sign_only", submitting(), {
+        type: "admission_refused",
+        at: LATER,
+        reason,
+        message: "Signing stopped",
+      });
+      if ("rejected" in stopped) throw new Error(stopped.rejected);
+      expect(stopped.effects).toEqual([]);
+      const signed = transitionCustodyProposal(
+        "sign_only",
+        stopped.next,
+        observation("signed", LAST)
+      );
+      if ("rejected" in signed) throw new Error(signed.rejected);
+      expect(signed.effects).toEqual([]);
+      expect(signed.next).toMatchObject({
+        providerPhase: "signed",
+        authorizationState: "refused",
+        refusal: { reason },
+      });
+      expect(isTerminalCustodyProposalPhase(signed.next.providerPhase)).toBe(true);
+      expect(hasUnalertedCustodyProposalRefusal(signed.next)).toBe(false);
+    }
+  );
+
+  it("never emits a payment projection or intent closure for any sign-only outcome", () => {
+    for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES) {
+      const result = transitionCustodyProposal("sign_only", pending(), observation(phase, LATER));
+      if (phase === "completed") expect(result).toHaveProperty("rejected");
+      else {
+        if ("rejected" in result) throw new Error(result.rejected);
+        expect(result.effects).toEqual([]);
       }
     }
   });

@@ -1,14 +1,16 @@
 import {
-  type FireblocksProposalSummary,
-  isFireblocksProposalCancellable,
-} from "@sdp/types/fireblocks";
+  canCancelCustodySigningProposal,
+  isCancellableCustodyProposalPhase,
+} from "@sdp/types/custody-proposals";
+import type { FireblocksProposalSummary } from "@sdp/types/fireblocks";
 import { Hono } from "hono";
 import { z } from "zod";
 import { getDb } from "@/db/client";
+import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import {
-  FireblocksProposalsRepository,
   type FireblocksSigningProposalRow,
-} from "@/db/repositories/fireblocks-proposals.repository";
+  signingProposalStatus,
+} from "@/db/repositories/fireblocks-signing-proposal";
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { getAuth, requireProjectId, walletAccessAllows } from "@/lib/auth";
 import { conflict, notFound } from "@/lib/errors";
@@ -24,7 +26,7 @@ import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
 import {
-  fireblocksSigningBinding,
+  cancelFireblocksSigningProposal,
   pollFireblocksSigningProposal,
   readFireblocksSigningProposal,
 } from "@/services/custody/fireblocks-proposal-reconciliation";
@@ -33,7 +35,6 @@ import {
   isFireblocksTransfer,
   refreshFireblocksTransfer,
 } from "@/services/payments/fireblocks-transfer";
-import { createOrgTransferProposalCanceller } from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 
 import { cancelFireblocksProposalParams, listFireblocksProposalsSchema } from "./schemas";
@@ -63,14 +64,12 @@ function signingSummary(row: FireblocksSigningProposalRow): FireblocksProposalSu
   return {
     id: row.id,
     kind: "signing",
-    operation: row.operation,
-    status: row.status,
-    transactionId: row.provider_transaction_id,
+    operation: row.binding.operation,
+    status: signingProposalStatus(row),
+    transactionId: row.state.providerTransactionId,
     createdAt: row.created_at,
-    cancellationRequestedAt: row.cancel_requested_at,
-    canCancel:
-      !row.finished_at &&
-      (row.status === "SUBMITTING" || isFireblocksProposalCancellable(row.status)),
+    cancellationRequestedAt: row.state.refusal?.at ?? null,
+    canCancel: canCancelCustodySigningProposal(row.state),
   };
 }
 const cancellationRequestedAtSchema = z.iso.datetime();
@@ -105,7 +104,9 @@ async function transferSummary(
     cancellationRequestedAt,
     canCancel:
       row.status === "processing" &&
-      (status === "SUBMITTING" || isFireblocksProposalCancellable(status)),
+      proposal !== null &&
+      (proposal.state.providerPhase === "unsent" ||
+        isCancellableCustodyProposalPhase(proposal.state.providerPhase)),
   };
 }
 
@@ -140,40 +141,22 @@ async function authorizeCancellation(c: AppContext, input: AuthorizeInput): Prom
   return { kind, row };
 }
 async function cancelSigning(c: AppContext, row: FireblocksSigningProposalRow) {
-  if (!(await proposals(c).requestCancellation(row.id)))
-    return {
-      acknowledged: false,
-      proposal: signingSummary(await proposals(c).require(row.id)),
-    };
-  // Claim before talking to Fireblocks: even a late SIGNED response must not reach SDP's broadcaster.
-  const canceller = await createOrgTransferProposalCanceller(
-    c.env,
-    row.organization_id,
-    row.project_id,
-    row.custody_wallet_id,
-    fireblocksSigningBinding(row)
-  );
-  const before = await readFireblocksSigningProposal(c.env, proposals(c), row);
+  const repo = proposals(c);
+  if (!(await repo.requestCancellation(row.id, "operator_cancelled")))
+    return { acknowledged: false, proposal: signingSummary(await repo.require(row.id)) };
+  // Refusal precedes provider reads: a late signature must never reach the broadcaster.
+  const before = await readFireblocksSigningProposal(c.env, repo, row);
   if (!before) throw conflict("Fireblocks proposal is unavailable; cancellation is unconfirmed");
-  let acknowledged = false;
-  if (isFireblocksProposalCancellable(before.status)) {
+  const { attempted, acknowledged } = await cancelFireblocksSigningProposal(c.env, repo, row.id);
+  if (attempted)
     try {
-      acknowledged = await canceller.cancel(before.id);
-    } catch (error) {
-      getLogger().warn(
-        { proposalId: row.id, ...describeError(error) },
-        "fireblocks_proposal_cancellation_unknown"
-      );
-    }
-    try {
-      await readFireblocksSigningProposal(c.env, proposals(c), row);
+      await readFireblocksSigningProposal(c.env, repo, await repo.require(row.id));
     } catch (error) {
       getLogger().warn(
         { proposalId: row.id, ...describeError(error) },
         "fireblocks_proposal_status_unavailable"
       );
     }
-  }
   return { acknowledged, proposal: signingSummary(await proposals(c).require(row.id)) };
 }
 
@@ -194,10 +177,27 @@ fireblocksProposals.get(
       for (const row of rows.slice(0, 20)) items.push(signingSummary(await refreshSigning(c, row)));
       return success(c, { proposals: items, hasMore: rows.length > 20 });
     }
+    // PRO-2520 retains only the identifier fallback for unadopted native history.
     const ids = await getDb(c.env).queryMany<{ id: string }>(
-      `SELECT id FROM payment_transfers WHERE organization_id = ? AND project_id = ? AND custody_wallet_id = ?
-     AND jsonb_exists(provider_data::jsonb, 'fireblocksTransfer') ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?`,
-      [scope(c).organizationId, scope(c).projectId, query.walletId, query.offset]
+      `SELECT id FROM (
+        SELECT payment_transfer_id AS id, created_at FROM custody_proposals
+          WHERE organization_id = ? AND project_id = ? AND custody_wallet_id = ?
+            AND kind = 'transfer' AND provider = 'fireblocks' AND status = 'active'
+        UNION ALL
+        SELECT pt.id, pt.created_at FROM payment_transfers pt
+          WHERE pt.organization_id = ? AND pt.project_id = ? AND pt.custody_wallet_id = ?
+            AND jsonb_exists(pt.provider_data, 'fireblocksTransfer')
+            AND NOT EXISTS (SELECT 1 FROM custody_proposals cp WHERE cp.payment_transfer_id = pt.id)
+       ) proposals ORDER BY created_at DESC, id DESC LIMIT 21 OFFSET ?`,
+      [
+        scope(c).organizationId,
+        scope(c).projectId,
+        query.walletId,
+        scope(c).organizationId,
+        scope(c).projectId,
+        query.walletId,
+        query.offset,
+      ]
     );
     const repo = getPaymentsRepository(c);
     const items: FireblocksProposalSummary[] = [];

@@ -45953,7 +45953,9 @@ in Fireblocks. Native transfers use their existing records.
 
 SDP refreshes pending proposal status in the background even when the wallet page
 is closed. This does not resume a signing request that already timed out or extend
-its signing window. Pending approvals have no new age-based expiry.
+its signing window. After a signing request's deadline, SDP requests cancellation
+and discards any late signature. Acknowledgement still does not prove cancellation.
+Native transfer approvals have no age-based expiry.
 
 ## Manage your connection
 
