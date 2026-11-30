@@ -1,6 +1,6 @@
 import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { currentMinimumRpcSlot, observeRpcRead } from "@sdp/rpc/read-context";
-import type { EarnPositionsResponse } from "@sdp/types/earn-core";
+import type { EarnDiscoveryResponse, EarnPositionsResponse } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -39,6 +39,14 @@ const { readVaultPositions } = vi.hoisted(() => ({ readVaultPositions: vi.fn() }
 vi.mock("@/services/earn/execution-registry", async (original) => ({
   ...(await original<typeof import("@/services/earn/execution-registry")>()),
   resolveVaultDirectClient: () => ({ readVaultPositions }),
+}));
+
+// Controlled Kamino picks, so discovery's curation is tested without today's shelf.
+// The file's other fixtures are Veda rows, which neither list names.
+vi.mock("@/routes/earn/handlers/curation", async (original) => ({
+  ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
+  CURATED_VAULTS: { devnet: { kamino: ["curated-kamino-vault", "hidden-kamino-vault"] } },
+  HIDDEN_VAULTS: { devnet: ["kamino:hidden-kamino-vault"] },
 }));
 
 const rpc = installClusterRpcStub();
@@ -232,6 +240,10 @@ describe("Earn core read contracts", () => {
     expect(earnDiscoveryQuerySchema.safeParse({ minApy: "0.08", maxApy: "0.01" }).success).toBe(
       false
     );
+    expect(earnDiscoveryQuerySchema.safeParse({ includeCatalogueOnly: "yes" }).success).toBe(false);
+    expect(earnDiscoveryQuerySchema.parse({ includeCatalogueOnly: "false" })).toMatchObject({
+      includeCatalogueOnly: false,
+    });
   });
 
   it("returns stable strategy IDs, narrowed filters and actual rate provenance", async () => {
@@ -273,7 +285,61 @@ describe("Earn core read contracts", () => {
     expect(readVaultPositions).not.toHaveBeenCalled();
   });
 
-  it("indexes formerly hidden strategies without widening their execution shelf", async () => {
+  it("lists only the curated vaults unless catalogue-only rows are requested", async () => {
+    const repo = createPostgresEarnRepository(getDb(env));
+    const ids = new Map<string, string>();
+    for (const reference of [
+      "curated-kamino-vault",
+      "uncurated-kamino-vault",
+      "hidden-kamino-vault",
+    ]) {
+      const row = await repo.upsertStrategy({
+        provider: "kamino",
+        providerReference: reference,
+        name: reference,
+        sourceKind: "defi",
+        underlyingSource: null,
+        depositMints: [TOKEN],
+        shareMint: SHARE,
+        apyType: "variable",
+        currentApy: "0.05",
+        liquidityTerm: "instant",
+        redemptionDelayDays: null,
+        riskMetadata: {},
+        status: "active",
+        hostCluster: "devnet",
+        environment: "sandbox",
+      });
+      if (!row) throw new Error("missing strategy");
+      ids.set(reference, row.id);
+    }
+    const listed = async (query: string) => {
+      const body: { data: EarnDiscoveryResponse } = await (
+        await get(`discovery?provider=kamino${query}`)
+      ).json();
+      return body.data;
+    };
+
+    const shelf = await listed("");
+    expect(shelf.total).toBe(1);
+    expect(shelf.strategies.map((strategy) => strategy.id)).toEqual([
+      ids.get("curated-kamino-vault"),
+    ]);
+
+    const catalogue = await listed("&includeCatalogueOnly=true");
+    expect(catalogue.total).toBe(3);
+    const reasons = new Map(
+      catalogue.strategies.map((strategy) => [
+        strategy.providerReference,
+        strategy.capabilities.depositUnavailableReason,
+      ])
+    );
+    expect(reasons.get("uncurated-kamino-vault")).toBe("catalogue_only");
+    expect(reasons.get("hidden-kamino-vault")).toBe("catalogue_only");
+    expect(reasons.get("curated-kamino-vault")).not.toBe("catalogue_only");
+  });
+
+  it("lists an off-shelf strategy only when catalogue-only rows are requested", async () => {
     const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
       provider: "veda",
       providerReference: "hidden-morpho-strategy",
@@ -293,6 +359,11 @@ describe("Earn core read contracts", () => {
     });
     if (!row) throw new Error("missing strategy");
     expect(await (await get(`discovery?id=${row.id}`)).json()).toMatchObject({
+      data: { total: 0, strategies: [] },
+    });
+    expect(
+      await (await get(`discovery?id=${row.id}&includeCatalogueOnly=true`)).json()
+    ).toMatchObject({
       data: {
         total: 1,
         strategies: [

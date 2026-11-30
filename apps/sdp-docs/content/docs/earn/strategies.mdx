@@ -4,8 +4,9 @@ title: Strategies
 description: Find a strategy that accepts deposits, then read its rate, slippage default and withdrawal terms.
 ---
 
-`GET /v1/earn/discovery` lists the strategies on your environment's cluster,
-with `api` and `headers` as in the [quickstart](/docs/earn/quickstart):
+`GET /v1/earn/discovery` lists the strategies SDP offers on your environment's
+cluster. The examples use `api` and `headers` from the
+[quickstart](/docs/earn/quickstart):
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
@@ -30,6 +31,10 @@ Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
 `pageSize` (at most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
 lists every allowed value.
 
+Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
+doesn't take deposits for, such as the strategy behind a
+[holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
+
 ## Pick one that accepts deposits
 
 Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
@@ -38,23 +43,23 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
 - `fundable` is `false` when the strategy's instrument doesn't exist on your
   environment's cluster, such as a mainnet vault listed for browsing on devnet.
 - When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
-  `catalogue_only` (listed for browsing, not open to deposits) or
-  `adapter_unavailable` (Earn can't build deposits for this provider).
+  `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
+  deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).
 
-A listed strategy can still refuse a deposit when you prepare it: provider
-limits, issuer rules and liquidity are checked live.
+A listed strategy can still refuse a deposit. SDP checks provider limits,
+issuer rules and liquidity live when you prepare it.
 
 ## Read the terms
 
-- `rate.value` is the provider-reported APY as a decimal fraction: `"0.062"` is
-  6.2%. `null` means unknown, not zero. `rate.observedAt` is when the provider
-  observed it, or `null` if that time is unknown.
+- `rate.value` is the provider-reported APY as a decimal fraction, so
+  `"0.062"` is 6.2%. A `null` rate is unknown, so don't show it as 0%.
+  `rate.observedAt` is when the rate was observed, or `null` if that's unknown.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
-  omit `slippageBps`; when it is `null`, the default is 50 (0.5%).
-- `liquidityTerm` is `instant` or `delayed`. A delayed strategy's
+  omit `slippageBps`. If it's `null`, the default is 50 (0.5%).
+- `liquidityTerm` is `instant` or `delayed`. For a delayed strategy,
   `redemptionDelayDays` estimates how long a withdrawal takes to settle.
 
 The [strategy object](/docs/earn/api-overview#strategy) shows a full example. A
-rate is not a promise of returns after costs; see
+rate isn't a promise of returns after costs. See
 [fees and rates](/docs/earn/integration-details#fees-and-rates). Discovery
-covers the providers Earn integrates, not every strategy on Solana.
+covers only the providers Earn integrates.

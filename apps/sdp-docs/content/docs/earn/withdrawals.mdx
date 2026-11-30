@@ -14,9 +14,10 @@ Send `POST /v1/earn/withdraw` with a position from
 }
 ```
 
-The position fixes the strategy and the owner, and the payout goes back to that
-owner. To check its balance first, [read the position](/docs/earn/balances#read-one-position).
-`slippageBps` is optional and sits at the top level. See
+The position sets the strategy and the owner. The payout goes to that
+owner. To check the balance first,
+[read the position](/docs/earn/balances#read-one-position). `slippageBps` is
+optional and goes at the top level. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
 
 | `amount.kind` | Withdraws |
@@ -26,26 +27,26 @@ owner. To check its balance first, [read the position](/docs/earn/balances#read-
 | `token` | Shares worth `value` of the strategy's deposit token `mint`. |
 | `intermediate` | `value` of a held intermediate token `mint`. Some strategies redeem in two steps, through a token you hold in between. |
 
-For `amount.kind: "token"`, values outside the supported numeric range or
-precision return `400 BAD_REQUEST`:
+A `token` amount outside the supported numeric range or precision returns
+`400 BAD_REQUEST` with
 `Withdrawal token amount is out of range or has unsupported precision`.
 
 ## Choose an exit route
 
-An instant exit burns the shares and pays out in one transaction. A queued
-exit files a withdrawal request instead: the shares move into the provider's
-escrow until the provider pays out, which can take days.
+An instant exit burns the shares and pays out in one transaction. A queued exit
+files a withdrawal request instead. The shares sit in the provider's escrow
+until the provider pays out, which can take days.
 
-When a strategy offers several routes, `nextAction.type` is `select_option`, and
-`terms.options` lists each route with its `settlement`, `estimatedSeconds` and
-`amount`. Call
-`POST /v1/operations/{operationId}/refresh` with the chosen `optionId` and the
-current `actionId` and `version`. SDP prepares that route's transaction for you
-to review, and the route stays fixed on later refreshes.
+When a strategy offers more than one route, `nextAction.type` is
+`select_option` and `terms.options` lists each route with its `settlement`,
+`estimatedSeconds` and `amount`. To choose one, call
+`POST /v1/operations/{operationId}/refresh` with its `optionId` and the current
+`actionId` and `version`. SDP prepares that route's transaction for you to
+review, and later refreshes keep the same route.
 
 While the withdrawal waits for your choice, `canCancel` is `true` and
-`POST /v1/operations/{operationId}/cancel` abandons it. Cancel needs the Earn
-**Manage** permission (`earn.manage`).
+`POST /v1/operations/{operationId}/cancel` cancels it. Cancelling needs the
+Earn **Manage** permission (`earn.manage`).
 
 ## Sign, submit and track
 
@@ -53,21 +54,25 @@ Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
 - A queued withdrawal shows `submitted` until its request confirms, then
-  `settling` until the provider pays out. Poll it every few minutes, not
-  seconds: `redemptionDelayDays` on the strategy estimates the wait.
-- A request ID or escrowed shares aren't a payout, and there is no separate
-  claim step.
-- `completed` means SDP verified the outcome. Normal withdrawals deliver the
-  payout; recovery returns shares or releases held tokens. A `null`
-  `result.settledAmount` gives no verified amount, not zero.
+  `settling` until the provider pays out. Poll it every few minutes. The
+  strategy's `redemptionDelayDays` estimates the wait.
+- A request ID or escrowed shares don't mean the payout happened. There's no
+  separate claim step.
+- `completed` means SDP verified the outcome. A normal withdrawal delivers the
+  payout. A recovery returns shares or releases held tokens instead. A `null`
+  `result.settledAmount` means there's no verified amount, so don't show it as
+  zero.
 
-Once submitted, a withdrawal can't be refreshed or cancelled, even while
-queued. If it ends `failed`, prepare a new one with a new `Idempotency-Key`; an
-unknown outcome is not a failure. If shares get stuck in an expired queue
-request, [recover them](/docs/earn/integration-details#recover-expired-withdrawal-escrow).
+You can't refresh or cancel a withdrawal once it's submitted, even while it's
+queued. If it ends `failed`, you can prepare a new one with a new
+`Idempotency-Key`, unless `error.code` is `REDEMPTION_SUPERSEDED`. That code
+ends tracking without proving the withdrawal never ran, so never retry it
+automatically. An unknown outcome isn't a failure, so keep tracking it. If
+shares get stuck in an expired queue request,
+[recover them](/docs/earn/integration-details#recover-expired-withdrawal-escrow).
 
-A pending Hastra redemption can instead offer
-[Release current pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption).
-Recovery always requires an explicit route choice, even when it is the only
-option. Hastra release applies to the request current at execution and reports
-no settled amount; it does not pay USDC or return PRIME.
+A pending Hastra redemption can offer
+[Release current pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
+instead. Recovery always needs an explicit route choice, even when it's the
+only option. A Hastra release applies to whichever request is current when it
+executes. It reports no settled amount and doesn't pay USDC or return PRIME.

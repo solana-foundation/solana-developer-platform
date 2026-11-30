@@ -334,35 +334,30 @@ Source: https://platform.solana.com/docs/earn
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-Earn puts vault, lending and real-world-asset yield strategies behind one API.
-Your customer's wallet signs every deposit and withdrawal, and SDP broadcasts it
-and tracks it to settlement. Funds move between the customer's wallet and the
-provider; SDP never holds them
-([follow the funds](/docs/earn/concepts#follow-the-funds)).
+Earn connects your app to vaults, lending markets and real-world-asset funds on
+Solana. Each deposit goes straight from your customer's wallet to the provider.
+SDP never holds the funds.
 
 - **Prepare**
 
-  `POST /v1/earn/deposit` returns an operation with an unsigned transaction.
+  `POST /v1/earn/deposit` returns an unsigned transaction.
 
 - **Sign and submit**
 
-  Your customer's wallet signs it, and `/submit` hands SDP the exact bytes.
+  Have your customer sign it, then submit it.
 
 - **Track**
 
-  Poll `GET /v1/operations/{operationId}` until it completes.
+  Poll the deposit's status until it completes.
 
-Any Solana wallet can sign, and you don't register it with SDP; a few
-real-world-asset funds accept only
-[issuer-approved wallets](/docs/earn/integration-details#provider-eligibility).
-Start with the
-[quickstart](/docs/earn/quickstart), or
+Start with the [quickstart](/docs/earn/quickstart), or
 [run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
-locally with no key, wallet or funds.
+locally without an API key, wallet or funds.
 
 ## Endpoints
 
-What each endpoint takes and returns is in the [API overview](/docs/earn/api-overview).
+The [API overview](/docs/earn/api-overview) shows what each endpoint takes and
+returns.
 
 | Endpoint | What it does |
 | --- | --- |
@@ -374,14 +369,14 @@ What each endpoint takes and returns is in the [API overview](/docs/earn/api-ove
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | Lists a wallet's deposits and withdrawals. |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Reads one operation's status and next action. |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Sends the signed transaction. |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Chooses a withdrawal route before you sign. |
-| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Abandons a withdrawal before you choose its route. |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Prepares the withdrawal route you choose, before you sign. |
+| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels a withdrawal that is still waiting for a route choice. |
 
 ## Guides
 
 - [Quickstart](/docs/earn/quickstart)
 
-  Make a first deposit in three calls.
+  Make a first deposit in three steps.
 
 - [API overview](/docs/earn/api-overview)
 
@@ -401,7 +396,7 @@ What each endpoint takes and returns is in the [API overview](/docs/earn/api-ove
 
 - [Balances and earnings](/docs/earn/balances)
 
-  Read holdings, totals and earned yield.
+  Read holdings and totals.
 
 - [Withdraw funds](/docs/earn/withdrawals)
 
@@ -409,7 +404,7 @@ What each endpoint takes and returns is in the [API overview](/docs/earn/api-ove
 
 - [Embedded Yield](/docs/guides/embedded-yield)
 
-  Put yield inside your app.
+  Add yield to your app.
 
 - [Integration details](/docs/earn/integration-details)
 
@@ -420,27 +415,24 @@ What each endpoint takes and returns is in the [API overview](/docs/earn/api-ove
 ### Quickstart
 Source: https://platform.solana.com/docs/earn/quickstart
 
-> Deposit into a yield strategy with three calls, prepare, submit and poll.
+> Deposit into a yield strategy in three steps: prepare, sign and submit, then track.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-A deposit is three calls: prepare it, submit the signed transaction, then poll
-until it settles. Your app signs with the customer's wallet in between, and SDP
-never holds keys. To see the whole flow offline,
+To see the whole flow offline,
 [run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart).
 
 You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
 with the Earn **Execute** permission (`earn.execute`), which includes Read.
-Every `POST` needs an `Idempotency-Key`. If a response
-gets lost, send the same request again with the same key: SDP returns the first
-response instead of making a second deposit.
+Every `POST` also needs an `Idempotency-Key`. If a response gets lost, resend
+the same request with the same key. SDP returns the first response and doesn't
+make a second deposit.
 
 ## 1. Prepare
 
 Send `POST /v1/earn/deposit` with a strategy from
-[discovery](/docs/earn/strategies), the wallet that signs and owns the position,
-and the amount. `value` is in whole tokens, so `"10"` is 10 USDC, not base
-units:
+[discovery](/docs/earn/strategies), the wallet that will sign and own the
+position, and the amount. `value` is in whole tokens, so `"10"` is 10 USDC:
 
 ```json title="deposit.json"
 {
@@ -475,8 +467,7 @@ curl -sS https://api-devnet.solana.com/v1/earn/deposit \
   --data-binary @deposit.json
 ```
 
-SDP returns `202` with an operation. It builds and simulates the transaction,
-but never signs or sends it:
+SDP returns `202` with an operation that holds the unsigned transaction:
 
 ```json title="202 response (trimmed)"
 {
@@ -502,17 +493,20 @@ but never signs or sends it:
 }
 ```
 
-Show your customer `terms`: `estimate` is the quoted share amount, `minimum` is
-the least the transaction accepts, and `null` means unknown, not zero.
+Show your customer the `terms` before they sign. `estimate` is the quoted share
+amount and `minimum` is the least the transaction accepts. A `null` value is
+unknown, so don't show it as zero.
 
 ## 2. Sign and submit
 
-Have the owner's wallet [sign](https://solana.com/docs/core/transactions)
-`nextAction.transaction`, a v0 transaction, without changing it, before the
-network passes `lastValidBlockHeight` (about a minute). Sign only: SDP
-broadcasts what you submit. Then send `POST /v1/operations/{operationId}/submit`
-with the signed transaction, base64-encoded, and the operation's `actionId` and
-`version`, which name the exact transaction you were shown:
+Have the customer's wallet [sign](https://solana.com/docs/core/transactions)
+`nextAction.transaction`, a v0 transaction, without changing it. Sign within
+about a minute, before the network passes `lastValidBlockHeight`. Don't
+broadcast it yourself. SDP does that after you submit.
+
+Send the signed transaction, base64-encoded, to
+`POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
+`version`:
 
 ```json title="submission.json"
 {
@@ -546,8 +540,8 @@ curl -sS "https://api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" \
   --data-binary @submission.json
 ```
 
-`202` means SDP matched the signed bytes to the transaction it prepared. It
-broadcasts them and tracks the outcome.
+A `202` means the signed transaction matches the one SDP prepared. SDP
+broadcasts it and tracks the result.
 
 ## 3. Poll
 
@@ -569,31 +563,32 @@ curl -sS "https://api-devnet.solana.com/v1/operations/$OPERATION_ID" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
-`completed` means SDP verified delivery, and `result.positionId` is the new
-position. `failed` means it didn't go through: read `error`, then prepare a new
-deposit with a new key. `cancelled` means nothing was deposited. Any other
-status is still in progress, so keep polling and don't start another deposit.
+`completed` means SDP verified the deposit. Read the new position's ID from
+`result.positionId`. `failed` means the deposit didn't go through. Read
+`error`, then prepare a new deposit with a new key. `cancelled` means nothing
+was deposited. Any other status is still in progress, so keep polling and
+don't start another deposit.
 
 ## Next steps
 
 - [Read positions and balances](/docs/earn/balances).
 - [Withdraw](/docs/earn/withdrawals) using the `positionId`.
-- [Integration details](/docs/earn/integration-details) cover retries, refresh,
-  cancellation, fees and eligibility.
+- [Integration details](/docs/earn/integration-details) covers retries,
+  refresh, cancellation, fees and eligibility.
 
 **Note**
 
 **Using an [SDP custody wallet](/docs/wallet-operations)?** Send
 `source: { "walletId": "<wallet-id>" }` instead of `ownerAddress`, and submit
-without `signedTransaction`: SDP requests the signature from the wallet's
-custody provider.
+without `signedTransaction`. SDP gets the signature from the wallet's custody
+provider.
 
 ---
 
 ### How Earn works
 Source: https://platform.solana.com/docs/earn/concepts
 
-> Strategies, positions and operations, who signs, and where the funds go on every deposit and withdrawal.
+> Strategies, positions and operations, who signs, and where the funds go.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
@@ -602,30 +597,33 @@ Source: https://platform.solana.com/docs/earn/concepts
 - A **strategy** is one yield product: a vault, a lending market or a
   real-world-asset fund. One protocol can list several, with different assets,
   rates and withdrawal terms. [Discovery](/docs/earn/strategies) lists them.
-- A **position** is one wallet's holding in one strategy. A deposit creates it;
-  a [withdrawal](/docs/earn/withdrawals) names it by `positionId`.
-- An **operation** is one deposit or withdrawal, from preparation through
-  signing, broadcast and settlement. Every write returns one, and you poll it
-  for progress.
+- A **position** is one wallet's holding in one strategy. A deposit creates it.
+  To [withdraw](/docs/earn/withdrawals), pass its `positionId`.
+- An **operation** tracks one deposit or withdrawal from preparation to
+  settlement. Every write returns one that you poll for progress.
 
 ## Who signs
 
-SDP prepares each transaction, and the wallet you name as `source.ownerAddress`
-signs it: SDP never holds its keys. The wallet signs the exact bytes SDP
-prepared, and SDP rejects any change to them. Preparing grants no permission to
-send: only your `/submit` call does, and only for the transaction you reviewed.
+SDP builds each transaction but never holds the keys that sign it. The signer
+is the wallet you pass as `source.ownerAddress`. Any wallet that can sign a v0
+transaction works. Some real-world-asset funds accept only
+[issuer-approved wallets](/docs/earn/integration-details#provider-eligibility).
 
-`completed` means SDP verified the operation's outcome. A withdrawal payout
-and [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
-are different outcomes: recovery can return shares or release held tokens
-without delivering the deposit token. A signature, confirmed request or escrow
-balance alone proves neither. If SDP can't tell whether something ran, the
-operation stays pending.
+The wallet must sign the transaction exactly as SDP built it, or SDP rejects it.
+SDP broadcasts nothing until you call `/submit`, and then only the transaction
+you reviewed.
+
+`completed` means SDP verified the outcome. For a withdrawal, that's a payout
+or a [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow),
+which returns shares or releases held tokens instead of the deposit token. A
+signature, confirmed request or escrow balance alone doesn't prove a payout or
+recovery.
+If SDP can't tell whether something ran, the operation stays pending.
 
 ## Follow the funds
 
-For a share-issuing strategy, the deposit moves assets into the provider's
-accounts and issues shares to the owner's token account:
+In a strategy that issues shares, a deposit sends assets to the provider's
+program, which issues shares to the owner's token account:
 
 - **Owner's wallet**
 
@@ -633,45 +631,46 @@ accounts and issues shares to the owner's token account:
 
 - **Provider's program and asset accounts**
 
-  Receive the deposit and issue the strategy's shares under protocol rules.
+  Take the deposit and issue shares under the protocol's rules.
 
 - **Owner's share token account**
 
-  Holds the receipt for the position. SDP's database records the activity.
+  Holds the shares that represent the position.
 
-On redemption, the provider redeems the shares under its own withdrawal rules
-and delivers assets to the owner. A delayed request can hold shares in escrow
-while it waits; the request alone is not delivery. Earn adds no SDP omnibus
-wallet or pool, but the underlying provider can pool assets, upgrade its
-program or restrict redemption.
+On a withdrawal, the provider redeems the shares under its own rules and pays
+the owner. A delayed withdrawal pays out only when the provider delivers. Until
+then, its shares can sit in escrow. SDP keeps no omnibus wallet or pool and only
+records these movements. Any pooling happens at the provider, which can also
+upgrade its program or restrict redemptions.
 
 For example, Kamino's K-Vault program is
 `KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd` on mainnet and
 `devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY` on devnet. The strategy's
-`providerReference` is the vault account and its `shareMint` is the receipt
-token. A deposit calls that program to mint shares to the owner; a withdrawal
+`providerReference` is the vault account, and its `shareMint` is the receipt
+token. A deposit calls that program to mint shares to the owner. A withdrawal
 burns them and pays the owner from the vault.
 
 Before signing, you can check that the transaction calls that program and pays
-into that vault; the
+into that vault. The
 [program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/kamino-programs.ts)
-lists each cluster's program. After it confirms, the transaction shows the
+lists the program on each cluster. Once the transaction confirms, it shows the
 shares the owner received. SDP runs the same checks against the strategy or
-position whenever it builds a transaction.
+position every time it builds a transaction.
 
-Provider orders work differently from a vault. A WisdomTree subscription sends
-USDC to an issuer-operated wallet, and its transfer agent delivers fund tokens
-later. Redemption sends fund tokens back to an issuer wallet and waits for USDC.
-Earn neither mints those tokens nor controls their backing. The
+Some funds work through orders instead of a vault. A WisdomTree subscription
+sends USDC to a wallet the issuer operates. The issuer's transfer agent delivers
+the fund tokens later. A redemption sends the fund tokens back to an
+issuer wallet and waits for USDC. Earn doesn't mint those tokens or control
+their backing. The
 [fund and compliance-program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/wisdomtree-programs.ts)
-lists the supported mints and transfer hook. Check each strategy's mechanism
-rather than assuming every real-world asset is a vault.
+lists the supported mints and transfer hook. Check how each strategy works
+instead of assuming every real-world asset is a vault.
 
 ## One integration, many customers
 
-One API key serves all your customers. Send each customer's wallet as
-`source.ownerAddress` when you prepare their deposit; there is no registration
-call. Withdrawals take the owner from the position. Keep the mapping from
+One API key serves all your customers. Pass each customer's wallet as
+`source.ownerAddress` when you prepare their deposit. There's no registration
+step. A withdrawal gets its owner from the position. Keep the mapping from
 customer to wallet in your backend, and filter reads by owner:
 
 ```http
@@ -679,11 +678,11 @@ GET /v1/earn/positions?ownerAddress=<customer-a-wallet>
 GET /v1/operations?ownerAddress=<customer-a-wallet>
 ```
 
-SDP isolates data by organization, project and environment, but the owner
-filter is not an access boundary: your key can read every customer's records in
-its project. Keep the key on your backend, authenticate each customer there and
-check they own the wallet before you forward a request. A public onchain balance
-does not prove the caller controls the address.
+The owner filter isn't access control. SDP separates data only by
+organization, project and environment, so your key can read every customer's
+records in its project. Keep the key on your backend, authenticate each customer there,
+and check that they own the wallet before you forward a request. A public
+onchain balance doesn't prove the caller controls the address.
 
 ---
 
@@ -695,29 +694,28 @@ Source: https://platform.solana.com/docs/earn/api-overview
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 Earn has ten endpoints. Three read strategies and positions, two prepare a
-deposit or withdrawal, and five submit and track the operation that comes
-back. Every call takes your API key as `Authorization: Bearer <key>`, and every
-`POST` an `Idempotency-Key`. Each endpoint links to its full reference, with
-every parameter, field and error.
+deposit or withdrawal, and five submit and track the operation that comes back.
+Every call takes your API key as `Authorization: Bearer <key>`, and every `POST`
+also takes an `Idempotency-Key`. Each endpoint links to its full reference.
 
 ## Endpoints
 
 | Endpoint | Send | Returns |
 | --- | --- | --- |
 | [`GET /v1/earn/discovery`](/docs/reference/api/earn/discover-earn-strategies) | Optional filters, such as `depositMint` | A page of [strategies](#strategy) |
-| [`GET /v1/earn/positions`](/docs/reference/api/earn/list-earn-core-positions) | `ownerAddress`; optional `discover`, `includeSummary` | A page of [positions](#position) |
+| [`GET /v1/earn/positions`](/docs/reference/api/earn/list-earn-core-positions) | `ownerAddress`, plus optional `discover` and `includeSummary` | A page of [positions](#position) |
 | [`GET /v1/earn/positions/{positionId}`](/docs/reference/api/earn/get-earn-position) | A position `id` | One [position](#position) |
 | [`POST /v1/earn/deposit`](/docs/reference/api/earn/prepare-earn-deposit) | `strategyId`, `source.ownerAddress`, `amount` | An [operation](#operation) to sign |
 | [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, `amount` | An [operation](#operation) to sign, or a route to choose |
-| [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`; optional `status`, `kind`, `operationIds` | A page of [operations](#operation) |
+| [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`, plus optional `status`, `kind` and `operationIds` | A page of [operations](#operation) |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Nothing | One [operation](#operation) |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | `actionId`, `version`, `signedTransaction` | The [operation](#operation), now `queued` |
 | [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version`, `optionId` | The [operation](#operation), with the chosen route to sign |
 | [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | An empty body, `{}` | The [operation](#operation), now `cancelled` |
 
-Every response wraps its payload in `data`, beside a `meta` object with the
+Every response puts its payload in `data`, next to a `meta` object with the
 `requestId`. Errors return `{ "error": { "code", "message", "details" } }` with
-a matching HTTP status; the Earn-specific `409` reasons are in
+a matching HTTP status. The Earn-specific `409` reasons are in
 [integration details](/docs/earn/integration-details#refresh-and-cancel).
 
 ## How the calls fit together
@@ -760,7 +758,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `liquidityTerm` | `instant`, or `delayed` when withdrawals queue. |
 | `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. |
 
-More on choosing one in [Strategies](/docs/earn/strategies).
+[Strategies](/docs/earn/strategies) covers how to choose one.
 
 ## Position
 
@@ -788,7 +786,7 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
 
-A live value SDP couldn't read is left out, never shown as zero. More in
+SDP leaves out a live value it can't read instead of showing zero. See
 [Balances and earnings](/docs/earn/balances).
 
 ## Operation
@@ -838,15 +836,25 @@ and every call after that returns its new state:
 | `status` | Meaning |
 | --- | --- |
 | `prepared` | Built and waiting for a signature or a route choice. |
-| `queued` | Submitted; SDP is about to broadcast it. |
+| `queued` | Submitted. SDP is about to broadcast it. |
 | `awaiting_signature` | Waiting on a signature step. Keep polling. |
-| `submitted` | Broadcast and waiting to confirm; for a queued withdrawal, its request. |
+| `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
 | `settling` | Confirmed and waiting for the provider to pay out. |
-| `completed` | Done, and SDP verified delivery. |
-| `failed` | It didn't go through; `error` says why. |
+| `completed` | Done, and SDP verified the outcome. |
+| `failed` | Final, without a verified result. `error` says why. |
 | `cancelled` | Stopped before anything moved. |
 
-Every field is in the reference, for example
+Once an operation is final, read its outcome before you act on it:
+
+| Outcome | What to do |
+| --- | --- |
+| `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
+| `completed` with `result.settlementOutcome: "recovered"` | A recovery finished. Don't show it as a withdrawal payout. |
+| `failed` | SDP knows the attempt didn't go through. Fix the cause in `error`, then prepare a new deposit or withdrawal with a new `Idempotency-Key`. |
+| `failed` with `error.code: "REDEMPTION_SUPERSEDED"` | Tracking ended without proof either way. Never retry the original withdrawal automatically. |
+| `cancelled` | Nothing moved, so you can prepare again. |
+
+The reference lists every field, for example in
 [Get an operation](/docs/reference/api/earn/get-operation).
 
 ---
@@ -858,8 +866,9 @@ Source: https://platform.solana.com/docs/earn/strategies
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-`GET /v1/earn/discovery` lists the strategies on your environment's cluster,
-with `api` and `headers` as in the [quickstart](/docs/earn/quickstart):
+`GET /v1/earn/discovery` lists the strategies SDP offers on your environment's
+cluster. The examples use `api` and `headers` from the
+[quickstart](/docs/earn/quickstart):
 
 **TypeScript**
 
@@ -883,6 +892,10 @@ Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
 `pageSize` (at most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
 lists every allowed value.
 
+Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
+doesn't take deposits for, such as the strategy behind a
+[holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
+
 ## Pick one that accepts deposits
 
 Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
@@ -891,26 +904,26 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
 - `fundable` is `false` when the strategy's instrument doesn't exist on your
   environment's cluster, such as a mainnet vault listed for browsing on devnet.
 - When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
-  `catalogue_only` (listed for browsing, not open to deposits) or
-  `adapter_unavailable` (Earn can't build deposits for this provider).
+  `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
+  deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).
 
-A listed strategy can still refuse a deposit when you prepare it: provider
-limits, issuer rules and liquidity are checked live.
+A listed strategy can still refuse a deposit. SDP checks provider limits,
+issuer rules and liquidity live when you prepare it.
 
 ## Read the terms
 
-- `rate.value` is the provider-reported APY as a decimal fraction: `"0.062"` is
-  6.2%. `null` means unknown, not zero. `rate.observedAt` is when the provider
-  observed it, or `null` if that time is unknown.
+- `rate.value` is the provider-reported APY as a decimal fraction, so
+  `"0.062"` is 6.2%. A `null` rate is unknown, so don't show it as 0%.
+  `rate.observedAt` is when the rate was observed, or `null` if that's unknown.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
-  omit `slippageBps`; when it is `null`, the default is 50 (0.5%).
-- `liquidityTerm` is `instant` or `delayed`. A delayed strategy's
+  omit `slippageBps`. If it's `null`, the default is 50 (0.5%).
+- `liquidityTerm` is `instant` or `delayed`. For a delayed strategy,
   `redemptionDelayDays` estimates how long a withdrawal takes to settle.
 
 The [strategy object](/docs/earn/api-overview#strategy) shows a full example. A
-rate is not a promise of returns after costs; see
+rate isn't a promise of returns after costs. See
 [fees and rates](/docs/earn/integration-details#fees-and-rates). Discovery
-covers the providers Earn integrates, not every strategy on Solana.
+covers only the providers Earn integrates.
 
 ---
 
@@ -932,21 +945,20 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | Field | Notes |
 | --- | --- |
 | `strategyId` | From [discovery](/docs/earn/strategies). |
-| `source.ownerAddress` | The wallet that signs and owns the position. It needs no registration in SDP. |
-| `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens: `"10"` is 10 USDC, not base units. |
+| `source.ownerAddress` | The wallet that signs and owns the position. |
+| `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
 | `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Defaults to the strategy's `depositSlippage.defaultToleranceBps`, else 50. |
 | `feePayer` | Optional address that pays network fees instead of the owner. It must also sign. |
 
-Funding with a token other than the strategy's deposit token puts the swap and
-the deposit in one transaction, so a deposit never half-executes. If the two
-don't fit in one transaction, preparation fails before anything is signed:
-fund the deposit token directly and try again.
+If you fund with a token other than the strategy's deposit token, SDP puts the
+swap and the deposit in one transaction, so a deposit can't half-execute. If
+they don't fit in one transaction, preparation fails before anything is
+signed. Fund with the deposit token instead.
 
 ## Review
 
-Preparation returns `202` with an [operation](/docs/earn/api-overview#operation).
-SDP quotes, plans and simulates the transaction, but signs and sends nothing.
-Show your customer:
+Preparation returns `202` with an [operation](/docs/earn/api-overview#operation),
+after SDP quotes and simulates the transaction. Show your customer:
 
 - `terms.estimate`: the quoted shares.
 - `terms.minimum`: the least the transaction accepts.
@@ -954,24 +966,25 @@ Show your customer:
 
 ## Sign and submit
 
-The owner, and the `feePayer` if you set one, sign `nextAction.transaction`, a
-v0 transaction, without changing it. Sign only, don't send it: SDP broadcasts
-what you submit. Send the signed transaction, base64-encoded, with the
-operation's `actionId` and `version` to `POST /v1/operations/{operationId}/submit`.
-SDP checks the bytes match what it prepared, then broadcasts them.
+`nextAction.transaction` is a v0 transaction. The owner signs it without
+changing it, and so does the `feePayer` if you set one. Don't broadcast it
+yourself. Send the signed transaction, base64-encoded, to
+`POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
+`version`. SDP checks that it matches the prepared transaction, then
+broadcasts it.
 
-If the customer declines to sign, nothing executes and no SDP call is needed.
-The operation stays `prepared`, and `status=active` keeps listing it. Once the
-network passes its `lastValidBlockHeight`, its transaction can't land, so you
-can prepare a new deposit.
+If the customer doesn't sign, nothing happens and you don't need to call SDP.
+The operation stays `prepared` and still appears under `status=active`. Once
+the network passes its `lastValidBlockHeight`, the transaction can no longer
+land. You can then prepare a new deposit.
 
 ## Track
 
 Poll `GET /v1/operations/{operationId}` until `status` is `completed`, `failed`
-or `cancelled`; anything else is still in progress. A submitted deposit can't
-be refreshed or cancelled, so keep tracking it. After you submit, only a
-`failed` deposit lets you prepare a new one, with a new `Idempotency-Key`. A
-timeout or an unknown outcome does not:
+or `cancelled`. Any other status is still in progress. You can't refresh or
+cancel a submitted deposit, so keep tracking it. Prepare a new deposit, with a
+new `Idempotency-Key`, only after this one ends `failed`. After a timeout or an
+unknown outcome,
 [retry the same request](/docs/earn/integration-details#retries-and-idempotency)
 instead.
 
@@ -980,12 +993,12 @@ instead.
 ### Balances and earnings
 Source: https://platform.solana.com/docs/earn/balances
 
-> Read a wallet's positions, find holdings opened outside SDP, and total its balances and earnings.
+> Read a wallet's positions, find holdings opened outside SDP, and total its balances.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-`GET /v1/earn/positions` lists a wallet's holdings, with `api` and `headers` as
-in the [quickstart](/docs/earn/quickstart):
+`GET /v1/earn/positions` lists a wallet's holdings. The examples use `api` and
+`headers` from the [quickstart](/docs/earn/quickstart):
 
 **TypeScript**
 
@@ -1003,13 +1016,16 @@ curl -sS "https://api-devnet.solana.com/v1/earn/positions?ownerAddress=<wallet-a
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
-Each position's `id` is the `positionId` you [withdraw](/docs/earn/withdrawals)
-with; the [position object](/docs/earn/api-overview#position) lists its fields. Without `ownerAddress`, the list covers every position your key can see
-in the project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
+Use a position's `id` as the `positionId` when you
+[withdraw](/docs/earn/withdrawals). The
+[position object](/docs/earn/api-overview#position) lists its fields. Without
+`ownerAddress`, the list covers every position your key can see in the
+project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
 
-Tracked holdings verified empty during a read are omitted from the list. Keep
-tracking outstanding withdrawals through their operations. Pages fill any gaps:
-when `hasMore` is true, the page contains `limit` holdings and a `nextCursor`.
+The list leaves out tracked holdings that a read finds empty, so track an
+outstanding withdrawal through its operation. Pages still fill up: when
+`hasMore` is `true`, the page has `limit` holdings. Pass its `nextCursor` as
+`before` to read the next page.
 
 ## Read one position
 
@@ -1033,68 +1049,72 @@ curl -sS "https://api-devnet.solana.com/v1/earn/positions/<position-id>" \
 ```
 
 - Any `id` from the list works, including holdings found with `discover=true`.
-  The ID already names the owner and strategy, so no wallet filter is needed.
+  The ID already identifies the owner and strategy, so you don't need a wallet
+  filter.
 - Reading a discovered holding doesn't start tracking it. If SDP already tracks
-  it, the response carries the tracked `id`.
+  it, the response includes the tracked `id`.
 - An unknown position, or one outside your project, returns `404`. A
   discovered holding SDP can't verify right now returns `503`.
-- A balance read right after a transaction can lag. When the operation is
+- A balance read right after a transaction can lag. Once the operation is
   `completed` and its `resourceRef.kind` is `earn.movement`, pass its
-  `resourceRef.id` as `afterMovementIds` to read a balance that includes it.
-  Another position's movement returns `404`.
+  `resourceRef.id` as `afterMovementIds` to read a balance that includes it. A
+  movement from another position returns `404`.
 
-  The response's `balanceReadContext.minimumSlot` is the floor for refreshing
-  the funding wallet at the same point. Refresh that wallet and position
-  together; keep the previous values if either read fails.
+  Read the funding wallet's balance at or after
+  `balanceReadContext.minimumSlot` so both balances match. Refresh the wallet
+  and the position together, and keep the old values if either read fails.
 
-  `balanceReadContext.minimumSlotMovementId` identifies the accepted movement
-  proving that position's strongest floor. Keep it for the next refresh instead
-  of accumulating every completed movement ID.
-  This also returns an authorized closed position after a full exit, so you can
-  remove its empty holding and refresh the wallet together.
+  Keep `balanceReadContext.minimumSlotMovementId`, the movement behind that
+  slot, for the next refresh instead of every completed movement ID. After a
+  full exit, the read still returns the closed position with its `closedAt`,
+  so you can drop the empty holding and refresh the wallet together.
 
-A value SDP couldn't read live is left out, never shown as zero. See
+SDP leaves out a value it can't read live instead of showing zero. See
 [position parameters](/docs/reference/api/earn/get-earn-position).
 
 ## Holdings opened outside SDP
 
-Add `discover=true` to an `ownerAddress` list to include the wallet's holdings
-in integrated strategies that SDP didn't open. You can withdraw from them the
+Add `discover=true` to an `ownerAddress` list to include holdings the wallet
+opened outside SDP, in strategies Earn integrates. You withdraw from them the
 same way. `discovery.unavailableStrategyCount` counts strategies SDP couldn't
-read: their balances are unknown, not zero. Holdings found this way have no
+read. Their balances are unknown, not zero. Holdings found this way have no
 purchase history, so their `costBasisKnown` is `false`.
 
-A withdrawal starts tracking a discovered holding, and it stays listed while it
-holds a balance, even if that withdrawal fails. Withdrawing through a discovered
-ID of a holding SDP already tracks uses that holding and keeps its cost basis.
+Withdrawing from a discovered holding starts tracking it. It stays listed while
+it holds a balance, even if the withdrawal fails. If SDP already tracks the
+holding, withdrawing through its discovered ID uses the tracked holding and
+keeps its cost basis.
 
 ## Totals and earnings
 
-`includeSummary=true` totals everything the filter selects, not only the
-current page. Add `includeOwnerAddresses=true` for totals per owner; with that
-set, `includePositions=true` adds each position.
+`includeSummary=true` totals everything the filter selects, across all pages.
+Add `includeOwnerAddresses=true` for totals per owner. With that set,
+`includePositions=true` adds each position.
 
-Show earned yield only where `costBasisKnown` is `true`;
-`summary.costBasisCoverage` is `complete` when that holds for every position.
+Earn doesn't return an earned-yield amount. If you show one, compute it only
+where `costBasisKnown` is `true`. `summary.costBasisCoverage` is `complete` when
+that's true for every position.
 Keep pending queue shares and intermediate tokens visible until they settle.
 
 ## Activity
 
 `GET /v1/operations?ownerAddress=<wallet-address>` lists the wallet's deposits
 and withdrawals, newest first, each with its current `nextAction`. Always pass
-`ownerAddress` here: unlike the positions list, an unfiltered operations list
-leaves out every `ownerAddress` operation. Narrow it with:
+`ownerAddress`. Unlike the positions list, the operations list leaves out every
+`ownerAddress` operation when you don't filter it. Narrow it with:
 
 - `status=active` for everything not yet final, including preparations still
   waiting for a signature or a route choice.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
   `limit=100` for the full set, or follow `nextCursor`.
-- `limit` and `cursor` to page through history.
+- `limit` and `cursor`, set to the previous page's `nextCursor`, to page
+  through history.
 
-Full history can push an older pending operation past the first page.
-`status=active` applies before paging, so it returns every unfinished operation
-up front. See [activity filters](/docs/reference/api/earn/list-operations).
+In full history, an older pending operation can fall past the first page.
+`status=active` filters before paging, so it returns only unfinished operations,
+starting on the first page. See
+[activity filters](/docs/reference/api/earn/list-operations).
 
 ---
 
@@ -1115,9 +1135,10 @@ Send `POST /v1/earn/withdraw` with a position from
 }
 ```
 
-The position fixes the strategy and the owner, and the payout goes back to that
-owner. To check its balance first, [read the position](/docs/earn/balances#read-one-position).
-`slippageBps` is optional and sits at the top level. See
+The position sets the strategy and the owner. The payout goes to that
+owner. To check the balance first,
+[read the position](/docs/earn/balances#read-one-position). `slippageBps` is
+optional and goes at the top level. See
 [all withdrawal parameters](/docs/reference/api/earn/prepare-earn-withdrawal).
 
 | `amount.kind` | Withdraws |
@@ -1127,26 +1148,26 @@ owner. To check its balance first, [read the position](/docs/earn/balances#read-
 | `token` | Shares worth `value` of the strategy's deposit token `mint`. |
 | `intermediate` | `value` of a held intermediate token `mint`. Some strategies redeem in two steps, through a token you hold in between. |
 
-For `amount.kind: "token"`, values outside the supported numeric range or
-precision return `400 BAD_REQUEST`:
+A `token` amount outside the supported numeric range or precision returns
+`400 BAD_REQUEST` with
 `Withdrawal token amount is out of range or has unsupported precision`.
 
 ## Choose an exit route
 
-An instant exit burns the shares and pays out in one transaction. A queued
-exit files a withdrawal request instead: the shares move into the provider's
-escrow until the provider pays out, which can take days.
+An instant exit burns the shares and pays out in one transaction. A queued exit
+files a withdrawal request instead. The shares sit in the provider's escrow
+until the provider pays out, which can take days.
 
-When a strategy offers several routes, `nextAction.type` is `select_option`, and
-`terms.options` lists each route with its `settlement`, `estimatedSeconds` and
-`amount`. Call
-`POST /v1/operations/{operationId}/refresh` with the chosen `optionId` and the
-current `actionId` and `version`. SDP prepares that route's transaction for you
-to review, and the route stays fixed on later refreshes.
+When a strategy offers more than one route, `nextAction.type` is
+`select_option` and `terms.options` lists each route with its `settlement`,
+`estimatedSeconds` and `amount`. To choose one, call
+`POST /v1/operations/{operationId}/refresh` with its `optionId` and the current
+`actionId` and `version`. SDP prepares that route's transaction for you to
+review, and later refreshes keep the same route.
 
 While the withdrawal waits for your choice, `canCancel` is `true` and
-`POST /v1/operations/{operationId}/cancel` abandons it. Cancel needs the Earn
-**Manage** permission (`earn.manage`).
+`POST /v1/operations/{operationId}/cancel` cancels it. Cancelling needs the
+Earn **Manage** permission (`earn.manage`).
 
 ## Sign, submit and track
 
@@ -1154,24 +1175,28 @@ Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
 - A queued withdrawal shows `submitted` until its request confirms, then
-  `settling` until the provider pays out. Poll it every few minutes, not
-  seconds: `redemptionDelayDays` on the strategy estimates the wait.
-- A request ID or escrowed shares aren't a payout, and there is no separate
-  claim step.
-- `completed` means SDP verified the outcome. Normal withdrawals deliver the
-  payout; recovery returns shares or releases held tokens. A `null`
-  `result.settledAmount` gives no verified amount, not zero.
+  `settling` until the provider pays out. Poll it every few minutes. The
+  strategy's `redemptionDelayDays` estimates the wait.
+- A request ID or escrowed shares don't mean the payout happened. There's no
+  separate claim step.
+- `completed` means SDP verified the outcome. A normal withdrawal delivers the
+  payout. A recovery returns shares or releases held tokens instead. A `null`
+  `result.settledAmount` means there's no verified amount, so don't show it as
+  zero.
 
-Once submitted, a withdrawal can't be refreshed or cancelled, even while
-queued. If it ends `failed`, prepare a new one with a new `Idempotency-Key`; an
-unknown outcome is not a failure. If shares get stuck in an expired queue
-request, [recover them](/docs/earn/integration-details#recover-expired-withdrawal-escrow).
+You can't refresh or cancel a withdrawal once it's submitted, even while it's
+queued. If it ends `failed`, you can prepare a new one with a new
+`Idempotency-Key`, unless `error.code` is `REDEMPTION_SUPERSEDED`. That code
+ends tracking without proving the withdrawal never ran, so never retry it
+automatically. An unknown outcome isn't a failure, so keep tracking it. If
+shares get stuck in an expired queue request,
+[recover them](/docs/earn/integration-details#recover-expired-withdrawal-escrow).
 
-A pending Hastra redemption can instead offer
-[Release current pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption).
-Recovery always requires an explicit route choice, even when it is the only
-option. Hastra release applies to the request current at execution and reports
-no settled amount; it does not pay USDC or return PRIME.
+A pending Hastra redemption can offer
+[Release current pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
+instead. Recovery always needs an explicit route choice, even when it's the
+only option. A Hastra release applies to whichever request is current when it
+executes. It reports no settled amount and doesn't pay USDC or return PRIME.
 
 ---
 
@@ -1180,12 +1205,13 @@ no settled amount; it does not pay USDC or return PRIME.
 ### Embedded Yield
 Source: https://platform.solana.com/docs/guides/embedded-yield
 
-> Offer yield inside your app, with your customers' own wallets signing every deposit and withdrawal.
+> Add yield to your app. Customers sign every deposit and withdrawal in their own wallets.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-Embedded Yield puts yield inside your app: customers browse strategies, deposit
-from their own wallets and watch their balances, while your backend calls SDP.
+With Embedded Yield, customers browse strategies, deposit from their own
+wallets and track their balances inside your app. Your backend makes the SDP
+calls.
 [Run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
 to see the flow, then follow the [quickstart](/docs/earn/quickstart).
 
@@ -1195,22 +1221,22 @@ to see the flow, then follow the [quickstart](/docs/earn/quickstart).
   the key to the browser.
 - **Your app** connects the customer's wallet (Privy, Wallet Standard or any
   other), shows the terms and asks the wallet to sign.
-- **SDP** prepares each transaction, checks the signed bytes, broadcasts them
-  and tracks settlement.
+- **SDP** builds each transaction, checks the signed one, broadcasts it and
+  tracks it until it settles.
 
 ## The flow
 
-1. List strategies with `GET /v1/earn/discovery` and show the ones accepting
+1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
 2. Prepare the deposit with the customer's wallet as `source.ownerAddress`.
 3. Show `terms`, have the wallet sign `nextAction.transaction`, and submit it.
-4. Poll the operation until it is `completed`, then show the customer's
-   `GET /v1/earn/positions?ownerAddress=...`.
+4. Poll the operation until it's `completed`, then show the customer's
+   positions from `GET /v1/earn/positions?ownerAddress=...`.
 
 Withdrawals follow the same steps with a `positionId`, plus a route choice when
-a strategy offers more than one exit. Before you handle
-retries, refresh or cancellation, read [integration details](/docs/earn/integration-details);
-to scope reads per customer, see
+a strategy offers more than one exit. Before you handle retries, refresh or
+cancellation, read [integration details](/docs/earn/integration-details). To
+scope reads to each customer, see
 [one integration, many customers](/docs/earn/concepts#one-integration-many-customers).
 
 ---
@@ -1231,122 +1257,135 @@ Every operation says what to do next in `nextAction`:
 | `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
 | `select_option` | Choose an `id` from `terms.options` and call `/refresh` with it as `optionId`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
-| `null` | Nothing left to do: the operation is final. |
+| `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP requests the custody provider's signature. |
+| `sign_in_provider` | SDP custody wallets only. Sign at the custody provider by following `instructions`, or `handoffUrl` when present, then keep polling. Don't call `/submit` again. |
+| `refresh` | Earn doesn't return this type today. If it appears, call `/refresh` with the current `actionId` and `version`, then review the new transaction. |
+| `null` | Nothing left to do. The operation is final. |
 
-These calls live under `/v1/operations/{operationId}`. Only `/submit` lets SDP
-send anything; there is no separate approval step. `actionId` and `version`
-name the exact transaction you were shown: each refresh issues a new pair, and
-submitting an old pair returns `409`.
+Treat any other `type` as unsupported. Don't submit, refresh or prepare again
+because of it, and stop polling the operation automatically until someone
+reviews it.
 
-Signing or broadcasting outside SDP does not update the operation. Send the
-exact signed bytes to `/submit` for operation tracking, even if you already
-broadcast them yourself.
+These calls live under `/v1/operations/{operationId}`. SDP sends a transaction
+only after you call `/submit`, and there's no separate approval step. `actionId`
+and `version` identify the exact transaction you were shown. Each refresh
+issues a new pair, and submitting an old pair returns `409`.
+
+Signing or broadcasting outside SDP doesn't update the operation. Send the same
+signed transaction to `/submit` even if you already broadcast it yourself, so
+SDP can track it.
 
 ## Refresh and cancel
 
 Both work only while an operation waits for a route choice (`select_option`),
-before SDP hands you a transaction to sign:
+before SDP gives you a transaction to sign:
 
-- **Refresh** picks a withdrawal route and prepares its transaction. It never
-  signs, sends or cancels anything, and the chosen route stays fixed.
-- **Cancel** abandons the operation while `canCancel` is `true`, and needs the
-  `earn.manage` grant. Read `canCancel`; don't infer it from `status` or time.
+- **Refresh** picks a withdrawal route and prepares its transaction. It doesn't
+  sign, send or cancel anything. The chosen route stays fixed.
+- **Cancel** stops the operation while `canCancel` is `true`, and needs the
+  `earn.manage` grant. Check `canCancel` instead of inferring it from `status`
+  or time.
 
 After SDP accepts a `/submit`, both return `409 CONFLICT` with `details.reason`
-`operation_already_submitted`, even if the operation later fails. Track it to
-the end instead.
+`operation_already_submitted`, even if the operation later fails. Track the
+operation to the end instead.
 
-SDP can't take back a transaction it handed you to sign, because you could still
-sign and broadcast it yourself. Once an operation shows `sign_transaction`,
-refresh and cancel return `409` with `details.reason`
-`wallet_transaction_outcome_unknown`. If the customer declines to sign, close
-the prompt: nothing executes and no SDP call is needed. SDP can't revoke a
-signature or pull a broadcast transaction from Solana.
+Once an operation shows `sign_transaction`, refresh and cancel return `409`
+with `details.reason` `wallet_transaction_outcome_unknown`, because you could
+still sign and broadcast that transaction. SDP can't revoke a signature or pull
+a broadcast transaction back. If the customer declines to sign, close the
+prompt. Nothing executes, and you don't need to call SDP.
 
 ## Recover expired withdrawal escrow
 
 A queued withdrawal that isn't filled before its deadline can leave its shares
-in the provider's escrow. To get them back, prepare `POST /v1/earn/withdraw` for the
-same tracked `positionId` with `amount: { "kind": "all" }`. When the provider
-proves the recorded request still holds those expired shares, `terms.options`
-offers **Recover expired escrowed shares** through `select_option`.
+in the provider's escrow. To get them back, send `POST /v1/earn/withdraw` for
+the same tracked `positionId` with `amount: { "kind": "all" }`. When the
+provider proves the recorded request still holds those expired shares,
+`terms.options` offers **Recover expired escrowed shares** through
+`select_option`.
 
 Select it with `/refresh`, review the new transaction, then sign and submit as
-usual. Recovery returns the shares to the same owner, not the deposit token.
-After SDP verifies the transaction and the provider's outcome, the result has
-`settlementOutcome: "recovered"` with the returned share mint and amount.
+usual. Recovery returns the shares to the same owner. It doesn't pay out the
+deposit token. Once SDP verifies the transaction and the provider's outcome,
+the result has `settlementOutcome: "recovered"` with the returned share mint and
+amount.
 
-Each review checks up to three recorded requests in creation order and offers
-the first escrow that is still recoverable. Closed or no-longer-expired requests
-are skipped. If all three are stale and more remain, the recovery option is
-omitted while other available withdrawal routes remain usable. Preparation
-returns `503 SERVICE_UNAVAILABLE` only if no route remains.
+Each preparation checks up to three recorded requests, oldest first, and offers
+the first escrow that can still be recovered. It skips closed requests and
+requests that are no longer expired. If all three are stale and more remain,
+the recovery option is left out and the other withdrawal routes still work.
+Preparation returns `503 SERVICE_UNAVAILABLE` only when no route is left.
 
-Recover one request per review, then prepare another withdrawal for the next.
-The original operation is not reopened, and its `/cancel` stays unavailable.
-Expiry alone, or a missing provider request, does not authorize recovery.
+Recover one request at a time, then prepare another withdrawal for the next.
+Recovery doesn't reopen the original operation, and its `/cancel` stays
+unavailable. Expiry alone doesn't make shares recoverable, and neither does a
+missing provider request.
 
 ## Release a pending Hastra redemption
 
-For a tracked Hastra position with a recorded pending operator redemption,
-prepare the same `POST /v1/earn/withdraw` with `amount: { "kind": "all" }`.
-SDP checks the current provider request and offers
-**Release current pending redemption**
-(`release_current_redemption`), even with no free PRIME or wYLDS balance.
-Explicitly select it with `/refresh`, review the transaction, then sign and
-submit as usual.
+If a tracked Hastra position has a pending operator redemption on record, send
+the same `POST /v1/earn/withdraw` with `amount: { "kind": "all" }`. SDP checks
+the current provider request and offers **Release current pending redemption**
+(`release_current_redemption`), even when the wallet holds no free PRIME or
+wYLDS. Select it with `/refresh`, review the transaction, then sign and submit
+as usual.
 
-This closes whichever Hastra request is current **when the transaction
-executes**, including a replacement created after review. It revokes Hastra's
-burn delegation if still present and preserves unrelated delegates. Hastra's
-instruction cannot target a historical request cycle or guarantee an unlocked
-amount. Review that scope before signing.
+The release closes whichever Hastra request is current **when the transaction
+executes**, including a replacement created after you reviewed it. It revokes
+Hastra's burn delegation if it's still there and leaves other delegates alone.
+Hastra's instruction can't target an earlier request cycle or guarantee an
+unlocked amount, so review that before signing.
 
-Release does not mint PRIME or deliver USDC. After SDP verifies its cancellation
+A release doesn't mint PRIME or deliver USDC. Once SDP verifies the cancellation
 transaction, the result is `settlementOutcome: "recovered"` with
 `settledAmount: null`. Read the position's `parIntermediate` for its current
-wYLDS balance. Issuer freezes can still block release.
+wYLDS balance. An issuer freeze can still block a release.
 
-The historical redemption's financial record stays unchanged. Its operation
-ends `failed` with `REDEMPTION_SUPERSEDED`, no settled amount and no settlement
-outcome. That ends tracking without proving nonexecution or establishing a
-historical payout. Do not automatically retry the original withdrawal. The new
-release operation completes; it does not reopen the original or enable its
-`/cancel`. An uncertain broadcast is not permission to build another release.
+The earlier redemption's financial record doesn't change. Its operation ends
+`failed` with `REDEMPTION_SUPERSEDED`, with no settled amount or settlement
+outcome. That ends tracking, but it doesn't prove the redemption never ran or
+that it paid out. Don't retry the original withdrawal automatically. The
+release operation completes on its own and doesn't reopen the original or
+enable its `/cancel`. If you're unsure whether a release was broadcast, don't
+build another one.
 
 A release that never lands ends `failed` with `TRANSACTION_EXPIRED`. SDP
-decides that only after the transaction's blockhash has expired and finalized
-history misses it twice, at least 30 seconds apart, the second time on every
-RPC endpoint SDP uses, with at least two distinct endpoints answering. A
-single-endpoint pool keeps an uncertain outcome pending. Proven nonexecution
-frees the redemption address, so you can prepare a new release.
+decides that only after the blockhash expires and two finalized-history checks,
+at least 30 seconds apart, both miss the transaction. The second check must
+miss it on every RPC endpoint SDP uses, with at least two different endpoints
+answering. With only one endpoint, the outcome stays pending. Once SDP proves
+the release never ran, the redemption address is free and you can prepare a
+new release.
 
 ## Retries and idempotency
 
-Save a fresh `Idempotency-Key` with each request body before you send it. After
-an uncertain response, such as a timeout or a `5xx`, resend the exact same body,
-signed bytes included, with the same key: SDP returns the original response.
-Don't rebuild a retry from a newer quote or balance.
+Generate a new `Idempotency-Key` for each request and save it with the body
+before you send it. After an uncertain response, such as a timeout or a `5xx`,
+resend the same body with the same key, including the same signed transaction.
+SDP returns the original response. Don't rebuild a retry from a newer quote or
+balance.
 
-To pick up work you already started, list `GET /v1/operations?ownerAddress=...`
-and continue from its `nextAction` instead of preparing another deposit or
-withdrawal.
+To resume work you already started, list `GET /v1/operations?ownerAddress=...`
+and continue from each operation's `nextAction` instead of preparing another
+deposit or withdrawal.
 
-Track several known operations in one request with
+To track several known operations in one request, use
 `GET /v1/operations?ownerAddress=...&operationIds=op_a,op_b&limit=100`.
-`operationIds` accepts up to 100 comma-separated IDs. The same wallet visibility
-and other filters apply; missing or inaccessible IDs are omitted. Keep the
-owner filter for owner-address operations. Refresh recent user actions quickly,
-then back off while a provider is settling. A status read never executes work.
+`operationIds` takes up to 100 comma-separated IDs. The usual wallet visibility
+and filters still apply, and missing or inaccessible IDs are left out. Keep the
+owner filter for owner-address operations. Poll quickly right after a user
+acts, then back off while a provider settles. Reading a status never runs
+anything.
 
 Replaying a refresh with its original key returns the original response, even
-after a later submit; it builds nothing new. Read
+after a later submit. It doesn't build anything new. Read
 `GET /v1/operations/{operationId}` for the current state.
 
-Once you submit, start over with a new key only after the operation is
-`failed` with a definitive rejection or proven nonexecution. A
-`REDEMPTION_SUPERSEDED` result ends tracking without that proof and must not
-trigger an automatic retry.
+After you submit, start over with a new key only when the operation is `failed`
+because the transaction was definitively rejected or proven never to have run.
+`REDEMPTION_SUPERSEDED` ends tracking without that proof, so never retry it
+automatically.
 
 A definitive refusal from the fee sponsor's transaction signing call ends the
 operation `failed` with `SIGNING_REJECTED` and `nextAction: null`. Retrying the
@@ -1356,70 +1395,72 @@ released. Fee-payer discovery failures, sponsor authentication failures and
 unknown sponsor outcomes keep their recovery and accounting protection.
 
 A timeout, an expired blockhash, an unknown provider response or missing RPC
-history doesn't prove a submitted transaction never ran: keep
-tracking until SDP knows. A transaction you never submitted or sent can't land
-once the network passes its `lastValidBlockHeight`, so you can prepare again.
+history doesn't prove a submitted transaction never ran. Keep tracking until
+SDP knows. A transaction you never submitted or sent can't land once the
+network passes its `lastValidBlockHeight`, so you can prepare a new one then.
 
-When SDP stops before sending signed bytes, for example because the key lost
-`earn.execute`, it keeps watching for them. Once their blockhash has expired
-and every configured RPC endpoint misses the signature at a finalized read
-floor, with at least two distinct endpoints answering, the operation ends
-`failed` with `TRANSACTION_EXPIRED`. One endpoint alone leaves it pending.
+If SDP stops before sending a signed transaction, for example because the key
+lost `earn.execute`, it keeps watching for it. Once its blockhash has expired
+and every configured RPC endpoint misses the signature in a finalized read,
+with at least two different endpoints answering, the operation ends `failed`
+with `TRANSACTION_EXPIRED`. With only one endpoint, it stays pending.
 
 If the vault exposure cap refuses a deposit before broadcast, SDP stops trying
-to send it and reports `DEPOSIT_REFUSED` while watching the exposed bytes. The
-refusal becomes final only when SDP proves they never executed. A deposit
-observed on chain is still recorded even when current caps or an unreadable
-exposure figure prevent new deposits.
+to send it and reports `DEPOSIT_REFUSED`, but keeps watching for the signed
+transaction. The refusal is final only once SDP proves the transaction never
+ran. If the deposit does land on chain, SDP still records it, even when current
+caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
 | Cost | What you can know |
 | --- | --- |
 | Network fees and rent | The owner pays them, unless you set a separate `feePayer`, which must also sign. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
-| Provider costs | Management, performance, swap and redemption charges depend on the strategy and route. Show the provider's metadata and the reviewed estimate; a queue discount also lowers proceeds. |
+| Provider costs | Management, performance, swap and redemption charges depend on the strategy and route. Show the provider's metadata and the reviewed estimate. A queue discount also lowers proceeds. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
-`terms.fees` lists known fees for the transaction: `null` means unavailable, not
-free, and it is not an invoice for ongoing provider costs. `rate.value` is the
-provider-reported APY, not a promise of returns after every cost, and Earn
-doesn't normalize rates across providers into one comparable net yield.
+`terms.fees` lists the known fees for the transaction. `null` means they're
+unavailable, not free. The field also doesn't cover ongoing provider costs.
+`rate.value` is the APY the provider reports. It isn't a promise of returns
+after costs, and Earn doesn't normalize rates across providers into one net
+yield.
 
 ## Permissioned tokens and transfer hooks
 
 Earn supports specific provider instruments and their token programs.
 WisdomTree fund tokens, for example, use Token-2022 with an issuer compliance
-hook: Earn pins that program and supplies the hook's accounts in the
-transaction. The signing wallet must allow every program and instruction in the
-reviewed transaction.
+hook. Earn pins that program and adds the hook's accounts to the transaction.
+The signing wallet must allow every program and instruction in the transaction
+you reviewed.
 
-This is not generic support for any transfer hook, gated mint or Token ACL
-policy, and a listing doesn't prove an arbitrary token can be deposited or
+That doesn't make Earn compatible with every transfer hook, gated mint or Token
+ACL policy. A listing doesn't prove an arbitrary token can be deposited or
 moved. Issuer freezes, delegates and transfer restrictions can still affect
 holdings and exits.
 
 SDP's [tokenization tools](/docs/tokens/tokenize-an-asset) are a separate
-module, with their own availability. Using Earn doesn't issue a token,
-configure its access list or enroll an issuer policy.
+module with their own availability. Earn doesn't issue tokens, configure access
+lists or enroll issuer policies.
 
 ## Provider eligibility
 
-An SDP API key grants API access, not investment eligibility. For each customer
-and wallet, confirm the issuer's rules on jurisdiction, investor qualification
-or accreditation, KYC/AML, subscriptions and redemptions. They differ by
-product, and Earn has no universal compliance approval or jurisdiction screen.
+An SDP API key gives you API access. It doesn't make your customers eligible to
+invest. For each customer and wallet, confirm the issuer's rules on
+jurisdiction, investor qualification or accreditation, KYC/AML, subscriptions
+and redemptions. The rules differ by product, and Earn has no universal
+compliance approval or jurisdiction screen.
 
-Where a provider supports an eligibility check, Earn runs it before building the
+When a provider supports an eligibility check, Earn runs it before building the
 deposit. WisdomTree requires a customer mapping in the same project, an approved
 wallet and access to the selected fund. Its onboarding (KYC/KYB, documents and
 wallet registration) is a separate issuer workflow. Only an active business
-customer can register a wallet; a retail application alone doesn't make a
+customer can register a wallet. A retail application alone doesn't make a
 wallet eligible.
 
-For other providers, screen customers in your integration and confirm the
-issuer's terms before you offer a strategy. Withdrawals get no new eligibility
-gate, but issuer hooks, freezes, liquidity and redemption decisions can still
-delay or block delivery.
+For other providers, screen customers yourself and confirm the issuer's terms
+before you offer a strategy. Earn adds no eligibility check to withdrawals, but
+issuer hooks, freezes, liquidity and redemption decisions can still delay or
+block a payout.
 
 ---
 
@@ -36190,11 +36231,13 @@ Source: https://platform.solana.com/docs/reference/api/earn
 ### Discover strategies
 Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strategies
 
-> Lists the strategies you can deposit into, with their rates and capabilities. rate.value is the provider-reported APY as a decimal fraction; null means unknown, not zero. capabilities.deposit is false for discovery-only rows, and preparation still checks admission live for each wallet.
+> Lists the strategies SDP offers for deposit, with their rates and capabilities. rate.value is the provider-reported APY as a decimal fraction.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `GET /v1/earn/discovery`
+
+A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. Preparing a deposit still checks each wallet's admission live.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36222,6 +36265,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`maxApy`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$`
 
+- **`includeCatalogueOnly`** · `string` · one of `true`, `false`
+
+  true also lists indexed strategies that take no new deposits, marked depositUnavailableReason catalogue_only, such as the strategy of a holding found with discover=true.
+
 ## Headers
 
 - **`x-project-id`** · `string` · min length 1 · example `prj_example`
@@ -36246,7 +36293,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`providerReference`** · `string` · required · example `7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx`
 
-        The strategy's onchain address at the provider, such as a vault. It identifies the instrument; never send funds to it.
+        The strategy's onchain address at the provider, such as a vault. It identifies the instrument. Never send funds to it.
 
       - **`name`** · `string` · required · example `Allez USDC`
 
@@ -36324,7 +36371,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`fundable`** · `boolean` · required
 
-        Whether the strategy exists on your project's cluster. `false` means a deposit can never work from this project. `true` is necessary but not sufficient: the strategy must also be `active`, and your organization must be activated for the provider.
+        Whether the strategy exists on your project's cluster. `false` means a deposit can never work from this project. `true` alone isn't enough: the strategy must also be `active`, and your organization must be activated for the provider.
 
       - **`feeSponsored`** · `boolean` · required
 
@@ -36348,7 +36395,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`observedAt`** · `string | null` · required · format `date-time`
 
-          Rate observation time; null when the provider observation time is unknown.
+          When the rate was observed. Null when that time is unknown.
 
         - **`source`** · `object` · required
 
@@ -36489,10 +36536,25 @@ r = requests.get("https://api.solana.com/v1/earn/discovery",
         "fundable": true,
         "feeSponsored": false,
         "createdAt": "2026-11-04T00:17:15.491Z",
-        "updatedAt": "2026-11-06T17:52:10.042Z"
+        "updatedAt": "2026-11-06T17:52:10.042Z",
+        "rate": {
+          "value": "0.045113",
+          "measure": "apy",
+          "basis": "provider_reported",
+          "observedAt": "2026-11-06T17:52:10.042Z",
+          "source": {
+            "provider": "kamino",
+            "providerReference": "BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2"
+          }
+        },
+        "capabilities": {
+          "deposit": true,
+          "withdraw": true,
+          "admission": "evaluated_on_prepare"
+        }
       }
     ],
-    "total": 6,
+    "total": 1,
     "page": 1,
     "pageSize": 20
   },
@@ -36525,13 +36587,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### List positions
 Source: https://platform.solana.com/docs/reference/api/earn/list-earn-core-positions
 
-> Lists positions, filtered by ownerAddress; the wallet needs no registration in SDP.
+> Lists one wallet's positions, or every position the key can see.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `GET /v1/earn/positions`
 
-Without a filter, the page covers every position the key can see, and sourceType=address or sourceType=wallet narrows it. walletId filters to one SDP custody wallet instead. discover=true, with one owner filter, adds holdings in integrated strategies that SDP did not open, without importing ownership or inventing acquisition history. Unavailable live reads stay unavailable, never zero. includeSummary=true totals the whole selected scope; costBasisKnown and costBasisCoverage mark unknown earnings history. Pending queue shares and intermediate-token balances stay visible. Tracked holdings verified empty during this read are omitted; an outstanding withdrawal remains visible through its operation. Pages fill any resulting gaps before returning: hasMore=true still means limit holdings and a non-null nextCursor.
+Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Pending queue shares and intermediate-token balances stay visible. Tracked holdings that this read finds empty are omitted, so follow an outstanding withdrawal through its operation. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36593,7 +36655,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`shares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-        Live share balance. Absent when the live read is unavailable; never zero-filled.
+        Live share balance. Absent when the live read is unavailable, instead of zero.
 
       - **`withdrawableShares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36605,7 +36667,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-        Live value of the position in the deposit token (`tokenMint`), as the provider reports it: shares times the rate for rate-based strategies, or a withdrawal quote for the whole position for quote-based providers such as Veda and Ondo. A quote already includes spread and price impact, so it does not scale to other share amounts. It is a deposit-token amount, not a share count or a USD conversion; no USD conversion is implied. Absent when the live read is unavailable.
+        Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read is unavailable.
 
       - **`parIntermediate`** · `object`
 
@@ -36615,7 +36677,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-          Live decimal value returned by the vault provider; never a float.
+          Live decimal string from the vault provider. Never a float.
 
         - **`withdrawableAmount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36635,7 +36697,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-            The wallet that signs and owns the position. It needs no registration in SDP.
+            The wallet that signs and owns the position.
 
         - **object**
 
@@ -36711,7 +36773,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`shares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-            Live share balance. Absent when the live read is unavailable; never zero-filled.
+            Live share balance. Absent when the live read is unavailable, instead of zero.
 
           - **`withdrawableShares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36723,7 +36785,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-            Live value of the position in the deposit token (`tokenMint`), as the provider reports it: shares times the rate for rate-based strategies, or a withdrawal quote for the whole position for quote-based providers such as Veda and Ondo. A quote already includes spread and price impact, so it does not scale to other share amounts. It is a deposit-token amount, not a share count or a USD conversion; no USD conversion is implied. Absent when the live read is unavailable.
+            Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read is unavailable.
 
           - **`parIntermediate`** · `object`
 
@@ -36733,7 +36795,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-              Live decimal value returned by the vault provider; never a float.
+              Live decimal string from the vault provider. Never a float.
 
             - **`withdrawableAmount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36761,7 +36823,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-            Exact live total in the deposit token (`tokenMint`): the sum of the positions' `tokenValue` plus any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any contributing position is unavailable, so partial money is never presented as complete.
+            Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any contributing position is unavailable, so a partial total never looks complete.
 
       - **`totalsByToken`** · `object[]` · required
 
@@ -36775,7 +36837,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-          Exact live total in the deposit token (`tokenMint`): the sum of the positions' `tokenValue` plus any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any contributing position is unavailable, so partial money is never presented as complete.
+          Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any contributing position is unavailable, so a partial total never looks complete.
 
       - **`costBasisCoverage`** · `string` · required · one of `complete`, `unknown`
 
@@ -36883,68 +36945,30 @@ r = requests.get("https://api.solana.com/v1/earn/positions",
         "label": "Allez USDC",
         "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
         "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
-        "createdAt": "2026-01-01T00:00:00.000Z",
-        "closedAt": "2025-01-01T00:00:00.000Z",
-        "shares": "25.42",
-        "withdrawableShares": "25.42",
-        "unlockTimestamp": "1789722000",
-        "tokenValue": "25.42",
-        "parIntermediate": {
-          "mint": "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih",
-          "amount": "25.42",
-          "withdrawableAmount": "25.42",
-          "tokenValue": "25.42"
-        },
+        "createdAt": "2026-11-20T15:00:41.000Z",
+        "closedAt": null,
         "feeSponsored": false,
+        "shares": "98.41",
+        "withdrawableShares": "98.41",
+        "tokenValue": "100.37",
         "source": {
-          "ownerAddress": "11111111111111111111111111111111"
+          "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
         },
-        "costBasisKnown": false
+        "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+        "costBasisKnown": true
       }
     ],
     "hasMore": false,
-    "nextCursor": "example",
-    "balanceReadContext": {
-      "afterMovementIds": [
-        "example"
-      ],
-      "minimumSlot": 1
-    },
+    "nextCursor": null,
     "summary": {
       "walletCount": 1,
       "positionCount": 1,
-      "unavailablePositionCount": 1,
+      "unavailablePositionCount": 0,
       "totalsByStrategy": [
         {
           "provider": "kamino",
           "providerReference": "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
           "label": "Allez USDC",
-          "ownerAddresses": [
-            "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
-          ],
-          "positions": [
-            {
-              "id": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
-              "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM",
-              "provider": "kamino",
-              "providerReference": "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
-              "label": "Allez USDC",
-              "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
-              "createdAt": "2026-01-01T00:00:00.000Z",
-              "closedAt": "2025-01-01T00:00:00.000Z",
-              "shares": "25.42",
-              "withdrawableShares": "25.42",
-              "unlockTimestamp": "1789722000",
-              "tokenValue": "25.42",
-              "parIntermediate": {
-                "mint": "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih",
-                "amount": "25.42",
-                "withdrawableAmount": "25.42",
-                "tokenValue": "25.42"
-              }
-            }
-          ],
           "walletCount": 1,
           "positionCount": 1,
           "totalsByToken": [
@@ -36952,8 +36976,8 @@ r = requests.get("https://api.solana.com/v1/earn/positions",
               "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
               "walletCount": 1,
               "positionCount": 1,
-              "unavailablePositionCount": 1,
-              "tokenValue": "25.42"
+              "unavailablePositionCount": 0,
+              "tokenValue": "100.37"
             }
           ]
         }
@@ -36963,18 +36987,14 @@ r = requests.get("https://api.solana.com/v1/earn/positions",
           "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
           "walletCount": 1,
           "positionCount": 1,
-          "unavailablePositionCount": 1,
-          "tokenValue": "25.42"
+          "unavailablePositionCount": 0,
+          "tokenValue": "100.37"
         }
       ],
       "costBasisCoverage": "complete",
-      "unknownCostBasisPositionCount": 1
+      "unknownCostBasisPositionCount": 0
     },
-    "coverage": "sdp_tracked_positions",
-    "discovery": {
-      "strategyCount": 1,
-      "unavailableStrategyCount": 1
-    }
+    "coverage": "sdp_tracked_positions"
   },
   "meta": {
     "requestId": "req_example",
@@ -37011,7 +37031,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-earn-position
 
 `GET /v1/earn/positions/{positionId}`
 
-Pass any position ID the list returns, including a holding found with discover=true; no wallet filter or SDP wallet registration is needed, and the authenticated project and environment still control visibility. A discovered holding is verified live without importing it or inventing acquisition history; if SDP already tracks it, the response carries the tracked position ID, pending queued withdrawals included. An unknown or inaccessible position returns 404. Values SDP can't read live are left out of a tracked position, never shown as zero; a discovered holding SDP can't verify returns 503. afterMovementIds reads the balance from a point that includes those movements, which must belong to this position (another position's movement returns 404). When supplied, balanceReadContext returns the accepted movement IDs and minimumSlot for a paired funding-wallet balance read; minimumSlotMovementId identifies the accepted movement proving the strongest floor for this position. An authorized full exit remains readable with afterMovementIds and returns its persisted closedAt so the first refresh can remove the empty holding. Reading never prepares, signs or submits a transaction.
+Pass any position ID the list returns, including a holding found with discover=true. You don't need a wallet filter. The authenticated project and environment still control what you can see. SDP verifies a discovered holding live without importing it or inventing acquisition history. If SDP already tracks it, the response includes the tracked position ID, pending queued withdrawals included. An unknown or inaccessible position returns 404. A tracked position leaves out live values SDP can't read instead of showing zero. A discovered holding SDP can't verify returns 503. afterMovementIds reads the balance from a point that includes those movements. Each movement must belong to this position, or the read returns 404. With afterMovementIds, balanceReadContext returns the accepted movement IDs and the minimumSlot for reading the funding wallet's balance at the same point. minimumSlotMovementId is the accepted movement that sets this position's highest slot floor. After a full exit, the read still returns the closed position with its closedAt, so the first refresh can remove the empty holding. Reading never prepares, signs or submits a transaction.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -37057,7 +37077,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`shares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-      Live share balance. Absent when the live read is unavailable; never zero-filled.
+      Live share balance. Absent when the live read is unavailable, instead of zero.
 
     - **`withdrawableShares`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -37069,7 +37089,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-      Live value of the position in the deposit token (`tokenMint`), as the provider reports it: shares times the rate for rate-based strategies, or a withdrawal quote for the whole position for quote-based providers such as Veda and Ondo. A quote already includes spread and price impact, so it does not scale to other share amounts. It is a deposit-token amount, not a share count or a USD conversion; no USD conversion is implied. Absent when the live read is unavailable.
+      Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read is unavailable.
 
     - **`parIntermediate`** · `object`
 
@@ -37079,7 +37099,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-        Live decimal value returned by the vault provider; never a float.
+        Live decimal string from the vault provider. Never a float.
 
       - **`withdrawableAmount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -37099,7 +37119,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-          The wallet that signs and owns the position. It needs no registration in SDP.
+          The wallet that signs and owns the position.
 
       - **object**
 
@@ -37219,28 +37239,23 @@ r = requests.get("https://api.solana.com/v1/earn/positions/position_example",
     "label": "Allez USDC",
     "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
     "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
-    "createdAt": "2026-01-01T00:00:00.000Z",
-    "closedAt": "2025-01-01T00:00:00.000Z",
-    "shares": "25.42",
-    "withdrawableShares": "25.42",
-    "unlockTimestamp": "1789722000",
-    "tokenValue": "25.42",
-    "parIntermediate": {
-      "mint": "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih",
-      "amount": "25.42",
-      "withdrawableAmount": "25.42",
-      "tokenValue": "25.42"
-    },
+    "createdAt": "2026-11-20T15:00:41.000Z",
+    "closedAt": null,
     "feeSponsored": false,
+    "shares": "98.41",
+    "withdrawableShares": "98.41",
+    "tokenValue": "100.37",
     "source": {
-      "ownerAddress": "11111111111111111111111111111111"
+      "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
     },
-    "costBasisKnown": false,
+    "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+    "costBasisKnown": true,
     "balanceReadContext": {
       "afterMovementIds": [
-        "example"
+        "earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21"
       ],
-      "minimumSlot": 1
+      "minimumSlot": 381245113,
+      "minimumSlotMovementId": "earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21"
     }
   },
   "meta": {
@@ -37278,7 +37293,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 
 `POST /v1/earn/deposit`
 
-Send strategyId, source.ownerAddress and the amount; the wallet needs no registration in SDP. nextAction sign_transaction carries the unsigned transaction: sign its exact message in the owner's wallet, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparation never signs or broadcasts. Funding with another token puts the swap and the deposit in one transaction; a pair too large for one transaction is refused before signing, never split. An SDP custody wallet can use source.walletId instead: nextAction is then submit, and SDP requests the signature from its custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
+Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. Funding with another token puts the swap and the deposit in one transaction. If they don't fit in one transaction, preparation refuses the deposit before signing and never splits it. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -37306,7 +37321,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
     - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-      The wallet that signs and owns the position. It needs no registration in SDP.
+      The wallet that signs and owns the position.
 
   - **object**
 
@@ -37358,7 +37373,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It needs no registration in SDP.
+                The wallet that signs and owns the position.
 
             - **object**
 
@@ -37534,7 +37549,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether state permits cancelling this preparation before any submission has been accepted. Does not grant permission or revoke exposed wallet transactions.
+        Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -37560,7 +37575,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It needs no registration in SDP.
+              The wallet that signs and owns the position.
 
           - **object**
 
@@ -37576,7 +37591,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
-          Recovered means held assets were released; it does not mean withdrawal proceeds were paid. settledAmount is null when no returned amount is proven.
+          recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
 
       - **`createdAt`** · `string` · required · format `date-time`
 
@@ -37594,7 +37609,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`202`** Prepared operation; review, sign and submit the returned action
+- **`202`** Prepared operation. Review, sign and submit the returned action.
 
   Same fields as `200`.
 
@@ -37904,7 +37919,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 
 `POST /v1/earn/withdraw`
 
-The position fixes the strategy and owner; amount.kind is all, shares, token or intermediate. With amount.kind token, an amount outside the supported numeric range or precision returns 400 BAD_REQUEST. When the strategy offers more than one exit route, nextAction is select_option: call POST /v1/operations/\{operationId\}/refresh with an advertised optionId to prepare that route's transaction, then review and submit its new actionId and version. With amount.kind all, an expired solver escrow can advertise a recovery option even at a zero share balance; it prepares a new transaction that returns the escrowed shares and leaves the original withdrawal unchanged. Recovery checks up to three recorded requests in creation order and offers the first recoverable live escrow, skipping closed or no-longer-expired candidates. If all three are stale and more remain, the recovery option is omitted while other available withdrawal routes remain usable. Preparation returns 503 SERVICE_UNAVAILABLE only if no route remains. A tracked Hastra operator redemption can advertise release_current_redemption, including with no free PRIME or wYLDS. Select it explicitly: it authorizes releasing the wallet's current pending redemption at execution, including any replacement request. This leaves available wYLDS in the wallet, returns no PRIME or USDC payout, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null; position.parIntermediate reports live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparation never signs or broadcasts, and a queued request is not a payout: track the operation through settlement.
+The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount outside the supported numeric range or precision returns 400 BAD_REQUEST. When the strategy offers more than one exit route, nextAction is select_option. Call POST /v1/operations/\{operationId\}/refresh with an offered optionId to prepare that route's transaction, then review it and submit its new actionId and version. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares and leaves the original withdrawal unchanged. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -37992,7 +38007,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It needs no registration in SDP.
+                The wallet that signs and owns the position.
 
             - **object**
 
@@ -38168,7 +38183,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether state permits cancelling this preparation before any submission has been accepted. Does not grant permission or revoke exposed wallet transactions.
+        Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -38194,7 +38209,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It needs no registration in SDP.
+              The wallet that signs and owns the position.
 
           - **object**
 
@@ -38210,7 +38225,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
-          Recovered means held assets were released; it does not mean withdrawal proceeds were paid. settledAmount is null when no returned amount is proven.
+          recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
 
       - **`createdAt`** · `string` · required · format `date-time`
 
@@ -38228,7 +38243,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       ISO 8601 timestamp.
 
-- **`202`** Prepared operation; review, sign and submit the returned action
+- **`202`** Prepared operation. Review, sign and submit the returned action.
 
   Same fields as `200`.
 
@@ -38556,7 +38571,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/list-operations
 
 `GET /v1/operations`
 
-Pass ownerAddress to list a wallet's operations; the wallet needs no registration in SDP. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one. status=active returns every operation not yet final, preparations included; an exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds accepts up to 100 comma-separated IDs for a batched status read; it never broadens source visibility. Use limit=100 to read that whole set, or follow nextCursor. Every filter applies before cursor pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution.
+Pass ownerAddress to list one wallet's operations. Without a filter, the list holds only SDP custody wallet operations, and walletId narrows it to one wallet. status=active returns every operation not yet final, preparations included. An exact status returns only that state, and no status returns full history. kind=earn.deposit or kind=earn.withdraw returns one type. operationIds takes up to 100 comma-separated IDs for a batched status read and doesn't widen which wallets you can see. Use limit=100 to read that whole set, or follow nextCursor. Every filter applies before pagination. A returned operation can already show a newer final result than the status the filter matched. Requires earn.read. Reading never starts execution.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -38622,7 +38637,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It needs no registration in SDP.
+                The wallet that signs and owns the position.
 
             - **object**
 
@@ -38798,7 +38813,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`canCancel`** · `boolean` · required
 
-        Whether state permits cancelling this preparation before any submission has been accepted. Does not grant permission or revoke exposed wallet transactions.
+        Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -38824,7 +38839,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It needs no registration in SDP.
+              The wallet that signs and owns the position.
 
           - **object**
 
@@ -38840,7 +38855,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
-          Recovered means held assets were released; it does not mean withdrawal proceeds were paid. settledAmount is null when no returned amount is proven.
+          recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
 
       - **`createdAt`** · `string` · required · format `date-time`
 
@@ -39111,7 +39126,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
 `GET /v1/operations/{operationId}`
 
-Poll it after submitting. Each nextAction type says what to do next: sign_transaction asks the owner to sign, select_option asks you to choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider has yet to pay out. completed means verified delivery; for a selected recovery, result.settlementOutcome recovered means assets were released, never withdrawal proceeds. A Hastra current-redemption release reports settledAmount null; read the position for live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED and no settled amount or settlement outcome. This ends tracking without proving nonexecution or establishing a historical payout; never automatically retry that original withdrawal. cancelled means a verified cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage; cancelRequestedAt alone is pending intent. result fields stay null until their source is known. Requires earn.read and source visibility.
+Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A Hastra current-redemption release reports settledAmount null, so read the position for the live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -39159,7 +39174,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It needs no registration in SDP.
+                The wallet that signs and owns the position.
 
             - **object**
 
@@ -39335,7 +39350,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`canCancel`** · `boolean` · required
 
-        Whether state permits cancelling this preparation before any submission has been accepted. Does not grant permission or revoke exposed wallet transactions.
+        Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -39361,7 +39376,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It needs no registration in SDP.
+              The wallet that signs and owns the position.
 
           - **object**
 
@@ -39377,7 +39392,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
-          Recovered means held assets were released; it does not mean withdrawal proceeds were paid. settledAmount is null when no returned amount is proven.
+          recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
 
       - **`createdAt`** · `string` · required · format `date-time`
 
@@ -39568,13 +39583,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Submit an operation
 Source: https://platform.solana.com/docs/reference/api/earn/submit-operation
 
-> Submits the reviewed transaction for asynchronous broadcast and returns 202.
+> Submits the reviewed transaction for broadcast and returns 202.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/operations/{operationId}/submit`
 
-Pass the current actionId and version and, for an ownerAddress source, signedTransaction: the prepared transaction signed in the owner's wallet, base64-encoded. SDP verifies the exact stored message and required signatures and records the authorization; a worker then broadcasts and tracks the transaction, so poll GET /v1/operations/\{operationId\}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast effect, the worker rechecks the credential, execute permission, project membership and wallet binding; losing authority stops new effects but never proves a transaction did not execute. Signed bytes the worker then never sends end failed with TRANSACTION_EXPIRED only once their blockhash has expired and every configured RPC endpoint, with at least two distinct endpoints answering, misses them at a finalized read floor. A single-endpoint pool leaves uncertain outcomes pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps observing exposed bytes; only proven nonexecution makes that refusal final. Deposits observed on chain are still recorded when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction: the worker requests the custody provider's signature, which can return sign_in_provider instructions but never needs a second submit. A wallet policy at the provider that refuses to sign ends the operation failed with CUSTODY_POLICY_REFUSED. A definitive refusal from the transaction fee sponsor's signing call ends the operation failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer discovery failures, sponsor authentication failures and unknown sponsor outcomes remain under recovery instead of being declared failed.
+Pass the current actionId and version. For an ownerAddress source, also pass signedTransaction, the prepared transaction signed in the owner's wallet and base64-encoded. SDP checks it against the stored message and the required signatures, then records your authorization. A worker broadcasts and tracks the transaction, so poll GET /v1/operations/\{operationId\}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast step, the worker rechecks the credential, execute permission, project membership and wallet binding. Losing authority stops new steps, but it never proves a transaction didn't run. If the worker never sends the signed transaction, the operation ends failed with TRANSACTION_EXPIRED only once its blockhash has expired and every configured RPC endpoint misses it in a finalized read, with at least two different endpoints answering. With a single endpoint, an uncertain outcome stays pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps watching for the signed transaction. The refusal becomes final only once SDP proves the transaction never ran. SDP still records a deposit it sees on chain, even when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction. The worker requests the custody provider's signature, which can return sign_in_provider instructions but never needs a second submit. If a wallet policy at the provider refuses to sign, the operation ends failed with CUSTODY_POLICY_REFUSED. If the fee sponsor rejects the transaction during signing, the operation ends failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer lookup failures, sponsor authentication failures and unknown sponsor outcomes stay in recovery.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -39602,11 +39617,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`signedTransaction`** · `string` · min length 1 · max length 1700 · pattern `^[A-Za-z0-9+/]+={0,2}$`
 
-  Required for an ownerAddress source: the prepared transaction, unchanged, signed by its required signers and base64-encoded. Omit it for an SDP custody wallet, whose custody provider signs.
+  Required for an ownerAddress source. Send the prepared transaction unchanged, signed by its required signers and base64-encoded. Omit it for an SDP custody wallet, whose custody provider signs.
 
 ## Responses
 
-- **`202`** Submission accepted; poll the operation for progress
+- **`202`** Submission accepted. Poll the operation for progress.
 
   - **`data`** · `object` · required
 
@@ -39638,7 +39653,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It needs no registration in SDP.
+                The wallet that signs and owns the position.
 
             - **object**
 
@@ -39814,7 +39829,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether state permits cancelling this preparation before any submission has been accepted. Does not grant permission or revoke exposed wallet transactions.
+        Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -39840,7 +39855,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It needs no registration in SDP.
+              The wallet that signs and owns the position.
 
           - **object**
 
@@ -39856,7 +39871,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
-          Recovered means held assets were released; it does not mean withdrawal proceeds were paid. settledAmount is null when no returned amount is proven.
+          recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
 
       - **`createdAt`** · `string` · required · format `date-time`
 
@@ -40091,13 +40106,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Refresh an operation
 Source: https://platform.solana.com/docs/reference/api/earn/refresh-operation
 
-> Prepares a new unsigned transaction and terms before submission; it never signs, broadcasts or cancels.
+> Prepares a new unsigned transaction and terms before submission.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/operations/{operationId}/refresh`
 
-Pass the current actionId and version, plus an optionId from terms.options when nextAction is select_option; the chosen route stays fixed on later refreshes. Review the returned action and sign it before submitting. After any accepted submit, refresh returns 409 CONFLICT with details.reason operation_already_submitted, even after a definitive failure: track that operation, and start a new deposit or withdrawal only after a known failure. Once an owner transaction is exposed for signing, refresh returns 409 with details.reason wallet_transaction_outcome_unknown, because SDP cannot invalidate bytes the owner holds. Timeout, blockhash expiry and missing RPC history never authorize a replacement. Replaying the original Idempotency-Key returns the original response without rebuilding; GET returns the current state. Requires earn.execute and fresh source admission.
+It never signs, broadcasts or cancels anything. Pass the current actionId and version, plus an optionId from terms.options when nextAction is select_option. The chosen route stays fixed on later refreshes. Review the returned action and sign it before you submit. After any accepted submit, refresh returns 409 CONFLICT with details.reason operation_already_submitted, even after a definitive failure. Track that operation, and start a new deposit or withdrawal only after a known failure. Once the owner has a transaction to sign, refresh returns 409 with details.reason wallet_transaction_outcome_unknown, because SDP can't invalidate a transaction the owner already holds. A timeout, an expired blockhash or missing RPC history never permits a replacement. Replaying the original Idempotency-Key returns the original response without rebuilding, and GET returns the current state. Requires earn.execute and a fresh admission check on the source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -40127,7 +40142,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ## Responses
 
-- **`202`** Rebuilt preparation; review the returned transaction
+- **`202`** Rebuilt preparation. Review the returned transaction.
 
   - **`data`** · `object` · required
 
@@ -40159,7 +40174,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It needs no registration in SDP.
+                The wallet that signs and owns the position.
 
             - **object**
 
@@ -40335,7 +40350,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
       - **`canCancel`** · `boolean` · required
 
-        Whether state permits cancelling this preparation before any submission has been accepted. Does not grant permission or revoke exposed wallet transactions.
+        Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -40361,7 +40376,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It needs no registration in SDP.
+              The wallet that signs and owns the position.
 
           - **object**
 
@@ -40377,7 +40392,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
-          Recovered means held assets were released; it does not mean withdrawal proceeds were paid. settledAmount is null when no returned amount is proven.
+          recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
 
       - **`createdAt`** · `string` · required · format `date-time`
 
@@ -40622,13 +40637,13 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Cancel a preparation
 Source: https://platform.solana.com/docs/reference/api/earn/cancel-operation
 
-> Cancels a preparation while canCancel is true, before any submission has been accepted.
+> Cancels a preparation while canCancel is true, before any submission is accepted.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `POST /v1/operations/{operationId}/cancel`
 
-Otherwise it returns 409 CONFLICT: details.reason operation_already_submitted after an accepted submit, including while queued or waiting for a signature; wallet_transaction_outcome_unknown once an owner transaction is exposed for signing, because SDP cannot invalidate bytes the owner holds; operation_not_cancellable for any other state. It never cancels an onchain transaction, revokes a signature or cancels a submitted queued withdrawal, and closing your own wallet's signing prompt needs no API call. Success marks only an undispatched preparation cancelled. Requires earn.manage and current source authority.
+Otherwise it returns 409 CONFLICT with one of three details.reason values. operation_already_submitted means a submit was accepted, including while the operation is queued or waiting for a signature. wallet_transaction_outcome_unknown means the owner already has a transaction to sign, which SDP can't invalidate. operation_not_cancellable covers any other state. This route never cancels an onchain transaction, revokes a signature or stops a submitted queued withdrawal. Closing your own wallet's signing prompt needs no API call. Success marks only an undispatched preparation cancelled. Requires earn.manage and current authority over the source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.manage` action.
 
@@ -40684,7 +40699,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
               - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-                The wallet that signs and owns the position. It needs no registration in SDP.
+                The wallet that signs and owns the position.
 
             - **object**
 
@@ -40860,7 +40875,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
       - **`canCancel`** · `boolean` · required
 
-        Whether state permits cancelling this preparation before any submission has been accepted. Does not grant permission or revoke exposed wallet transactions.
+        Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has.
 
       - **`cancelRequestedAt`** · `string | null` · required · format `date-time`
 
@@ -40886,7 +40901,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
             - **`ownerAddress`** · `string` · required · min length 1 · max length 256
 
-              The wallet that signs and owns the position. It needs no registration in SDP.
+              The wallet that signs and owns the position.
 
           - **object**
 
@@ -40902,7 +40917,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
         - **`settlementOutcome`** · `string | null` · required · one of `delivered`, `cancelled`, `recovered`
 
-          Recovered means held assets were released; it does not mean withdrawal proceeds were paid. settledAmount is null when no returned amount is proven.
+          recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount.
 
       - **`createdAt`** · `string` · required · format `date-time`
 
@@ -41147,7 +41162,7 @@ Give your coding agent these entry points. They cover the supported public surfa
 
 ## Machine-readable resources
 
-- [llms.txt](/docs/ai/llms.txt): canonical URLs, supported surfaces, the public endpoint families, and the key pages to start from. The site root serves it too, at `/llms.txt`.
+- [llms.txt](/docs/ai/llms.txt): this site's URLs, supported surfaces, the public endpoint families, and the key pages to start from. The site root serves it too, at `/llms.txt`.
 - [llms-full.txt](/docs/ai/llms-full.txt): the full text of every published page, the API reference included, in one file. Also at `/llms-full.txt`.
 - Markdown pages: add `.md` to any docs URL (`/docs/reference/docs-for-ai.md`), or request the page with `Accept: text/markdown`. `/docs.md` lists every page. Each page's **Copy page** menu copies the same Markdown.
 - [SKILL.md](/SKILL.md): an agent skill with SDP's rules for environments, API key grants, idempotency, and prepare versus execute. The sidebar's **Agent setup** menu has the install command for your agent. The agent-neutral one is `npx skills add solana-foundation/solana-developer-platform --skill sdp-docs`.
@@ -41164,6 +41179,8 @@ Give your coding agent these entry points. They cover the supported public surfa
 4. Use the product guides for workflow order, operational limits, and supported patterns.
 
 ## Scope
+
+Each SDP deployment publishes these resources for its own release channel, and every link here points at the deployment you're reading. The devnet sandbox can document modules production doesn't publish yet, so read the resources of the deployment you build against.
 
 Treat the public docs as the source of truth over internal implementation details. Hidden and internal-only route families are left out of every resource on this page.
 
@@ -41453,7 +41470,7 @@ The full key is shown only once. Store it in your secrets manager right away; SD
 
 ### 4. Wire up your client and verify
 
-The API base URL is `https://api.solana.com`. Wire two HTTP clients, one per key, with a thin wrapper around `fetch`:
+The API base URL is https://api.solana.com. Wire two HTTP clients, one per key, with a thin wrapper around `fetch`:
 
 ```javascript title="sdp-client.js"
 const BASE = "https://api.solana.com";

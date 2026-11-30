@@ -1,11 +1,11 @@
 ---
 module: earn
 title: Balances and earnings
-description: Read a wallet's positions, find holdings opened outside SDP, and total its balances and earnings.
+description: Read a wallet's positions, find holdings opened outside SDP, and total its balances.
 ---
 
-`GET /v1/earn/positions` lists a wallet's holdings, with `api` and `headers` as
-in the [quickstart](/docs/earn/quickstart):
+`GET /v1/earn/positions` lists a wallet's holdings. The examples use `api` and
+`headers` from the [quickstart](/docs/earn/quickstart):
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
@@ -24,13 +24,16 @@ curl -sS "https://api-devnet.solana.com/v1/earn/positions?ownerAddress=<wallet-a
 </Tab>
 </Tabs>
 
-Each position's `id` is the `positionId` you [withdraw](/docs/earn/withdrawals)
-with; the [position object](/docs/earn/api-overview#position) lists its fields. Without `ownerAddress`, the list covers every position your key can see
-in the project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
+Use a position's `id` as the `positionId` when you
+[withdraw](/docs/earn/withdrawals). The
+[position object](/docs/earn/api-overview#position) lists its fields. Without
+`ownerAddress`, the list covers every position your key can see in the
+project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
 
-Tracked holdings verified empty during a read are omitted from the list. Keep
-tracking outstanding withdrawals through their operations. Pages fill any gaps:
-when `hasMore` is true, the page contains `limit` holdings and a `nextCursor`.
+The list leaves out tracked holdings that a read finds empty, so track an
+outstanding withdrawal through its operation. Pages still fill up: when
+`hasMore` is `true`, the page has `limit` holdings. Pass its `nextCursor` as
+`before` to read the next page.
 
 ## Read one position
 
@@ -55,65 +58,69 @@ curl -sS "https://api-devnet.solana.com/v1/earn/positions/<position-id>" \
 </Tabs>
 
 - Any `id` from the list works, including holdings found with `discover=true`.
-  The ID already names the owner and strategy, so no wallet filter is needed.
+  The ID already identifies the owner and strategy, so you don't need a wallet
+  filter.
 - Reading a discovered holding doesn't start tracking it. If SDP already tracks
-  it, the response carries the tracked `id`.
+  it, the response includes the tracked `id`.
 - An unknown position, or one outside your project, returns `404`. A
   discovered holding SDP can't verify right now returns `503`.
-- A balance read right after a transaction can lag. When the operation is
+- A balance read right after a transaction can lag. Once the operation is
   `completed` and its `resourceRef.kind` is `earn.movement`, pass its
-  `resourceRef.id` as `afterMovementIds` to read a balance that includes it.
-  Another position's movement returns `404`.
+  `resourceRef.id` as `afterMovementIds` to read a balance that includes it. A
+  movement from another position returns `404`.
 
-  The response's `balanceReadContext.minimumSlot` is the floor for refreshing
-  the funding wallet at the same point. Refresh that wallet and position
-  together; keep the previous values if either read fails.
+  Read the funding wallet's balance at or after
+  `balanceReadContext.minimumSlot` so both balances match. Refresh the wallet
+  and the position together, and keep the old values if either read fails.
 
-  `balanceReadContext.minimumSlotMovementId` identifies the accepted movement
-  proving that position's strongest floor. Keep it for the next refresh instead
-  of accumulating every completed movement ID.
-  This also returns an authorized closed position after a full exit, so you can
-  remove its empty holding and refresh the wallet together.
+  Keep `balanceReadContext.minimumSlotMovementId`, the movement behind that
+  slot, for the next refresh instead of every completed movement ID. After a
+  full exit, the read still returns the closed position with its `closedAt`,
+  so you can drop the empty holding and refresh the wallet together.
 
-A value SDP couldn't read live is left out, never shown as zero. See
+SDP leaves out a value it can't read live instead of showing zero. See
 [position parameters](/docs/reference/api/earn/get-earn-position).
 
 ## Holdings opened outside SDP
 
-Add `discover=true` to an `ownerAddress` list to include the wallet's holdings
-in integrated strategies that SDP didn't open. You can withdraw from them the
+Add `discover=true` to an `ownerAddress` list to include holdings the wallet
+opened outside SDP, in strategies Earn integrates. You withdraw from them the
 same way. `discovery.unavailableStrategyCount` counts strategies SDP couldn't
-read: their balances are unknown, not zero. Holdings found this way have no
+read. Their balances are unknown, not zero. Holdings found this way have no
 purchase history, so their `costBasisKnown` is `false`.
 
-A withdrawal starts tracking a discovered holding, and it stays listed while it
-holds a balance, even if that withdrawal fails. Withdrawing through a discovered
-ID of a holding SDP already tracks uses that holding and keeps its cost basis.
+Withdrawing from a discovered holding starts tracking it. It stays listed while
+it holds a balance, even if the withdrawal fails. If SDP already tracks the
+holding, withdrawing through its discovered ID uses the tracked holding and
+keeps its cost basis.
 
 ## Totals and earnings
 
-`includeSummary=true` totals everything the filter selects, not only the
-current page. Add `includeOwnerAddresses=true` for totals per owner; with that
-set, `includePositions=true` adds each position.
+`includeSummary=true` totals everything the filter selects, across all pages.
+Add `includeOwnerAddresses=true` for totals per owner. With that set,
+`includePositions=true` adds each position.
 
-Show earned yield only where `costBasisKnown` is `true`;
-`summary.costBasisCoverage` is `complete` when that holds for every position.
+Earn doesn't return an earned-yield amount. If you show one, compute it only
+where `costBasisKnown` is `true`. `summary.costBasisCoverage` is `complete` when
+that's true for every position.
 Keep pending queue shares and intermediate tokens visible until they settle.
 
 ## Activity
 
 `GET /v1/operations?ownerAddress=<wallet-address>` lists the wallet's deposits
 and withdrawals, newest first, each with its current `nextAction`. Always pass
-`ownerAddress` here: unlike the positions list, an unfiltered operations list
-leaves out every `ownerAddress` operation. Narrow it with:
+`ownerAddress`. Unlike the positions list, the operations list leaves out every
+`ownerAddress` operation when you don't filter it. Narrow it with:
 
 - `status=active` for everything not yet final, including preparations still
   waiting for a signature or a route choice.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
   `limit=100` for the full set, or follow `nextCursor`.
-- `limit` and `cursor` to page through history.
+- `limit` and `cursor`, set to the previous page's `nextCursor`, to page
+  through history.
 
-Full history can push an older pending operation past the first page.
-`status=active` applies before paging, so it returns every unfinished operation
-up front. See [activity filters](/docs/reference/api/earn/list-operations).
+In full history, an older pending operation can fall past the first page.
+`status=active` filters before paging, so it returns only unfinished operations,
+starting on the first page. See
+[activity filters](/docs/reference/api/earn/list-operations).

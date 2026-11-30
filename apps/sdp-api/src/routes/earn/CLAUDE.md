@@ -9,7 +9,9 @@ program creation, allocation configuration or automation.
 
 `index.ts` mounts five core endpoints and six WisdomTree eligibility operations:
 
-- `GET /discovery`: a filtered catalogue, rates and execution capabilities.
+- `GET /discovery`: the reviewed deposit shelf (`handlers/curation.ts`), rates and
+  execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
+  as `catalogue_only`; editing curation changes the listing and admission together.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
@@ -37,6 +39,12 @@ Regenerate OpenAPI, route actions, served paths, playground, API reference,
 Postman, AI resources and module map using their owning generators. Generated
 files must not be edited manually. The consumer integration guide lives at
 `apps/sdp-docs/content/docs/earn/integration-details.mdx`.
+
+Every Earn and operation response carries a curated example
+(`openapi/schemas/earn-examples.ts`, `earn-operation-examples.ts`). Without one,
+the API reference assembles field examples into a state the API can't return,
+such as `closedAt` before `createdAt`. `openapi/earn-examples.test.ts` checks
+each curated example against its schema and the business rules.
 
 ## Preparation and authority
 

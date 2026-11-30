@@ -84,13 +84,16 @@ function discoverySourceOf(
   return null;
 }
 
-/** The validated ingested strategy catalogue, without provider I/O. */
+/**
+ * The reviewed deposit shelf, without provider I/O. Catalogue-only rows appear
+ * only on request, so curation decides what is listed as well as what is fundable.
+ */
 export async function readEarnDiscovery(
   c: AppContext,
   query: z.output<typeof earnDiscoveryQuerySchema>
 ): Promise<EarnDiscoveryResponse> {
   const { rows, total, environment } = await readEarnStrategyPage(c, query, {
-    includeCatalogueOnly: true,
+    includeCatalogueOnly: query.includeCatalogueOnly === true,
   });
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();

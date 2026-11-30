@@ -1,5 +1,5 @@
 import type { EarnDiscoveryResponse } from "@sdp/types/earn-core";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -14,6 +14,14 @@ import {
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount } from "@/test/mocks/kv";
+
+// Discovery lists the reviewed shelf, so the indexed fixtures must not depend on today's picks.
+vi.mock("@/routes/earn/handlers/curation", async (original) => ({
+  ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
+  CURATED_VAULTS: {},
+  HIDDEN_VAULTS: {},
+  HIDDEN_STRATEGY_TERMS: [],
+}));
 
 // These product-specific routes are absent, including their former 410 stubs.
 const REMOVED_EARN_ROUTES = [

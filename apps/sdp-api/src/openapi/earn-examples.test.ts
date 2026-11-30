@@ -1,3 +1,4 @@
+import type { EarnCorePosition, EarnPositionsResponse } from "@sdp/types/earn-core";
 import {
   operationResponseSchema,
   operationsPageSchema,
@@ -7,8 +8,17 @@ import {
 import { describe, expect, it } from "vitest";
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
 import { emptyOperationBodySchema } from "@/routes/operations/schemas";
-import { earnDiscoveryResponseSchema, earnPositionsResponseSchema } from "./schemas/earn-core";
-import { EARN_STRATEGY_EXAMPLE } from "./schemas/earn-examples";
+import {
+  earnCorePositionDetailSchema,
+  earnDiscoveryResponseSchema,
+  earnPositionsResponseSchema,
+} from "./schemas/earn-core";
+import {
+  EARN_DISCOVERY_EXAMPLE,
+  EARN_POSITION_DETAIL_EXAMPLE,
+  EARN_POSITIONS_EXAMPLE,
+  EARN_STRATEGY_EXAMPLE,
+} from "./schemas/earn-examples";
 import { createOpenApiDocument } from "./spec";
 
 const meta = { requestId: "req_example", timestamp: "2026-11-06T18:00:00.000Z" };
@@ -125,6 +135,9 @@ describe("Earn core contract examples", () => {
     ["post", "/v1/operations/{operationId}/cancel", "200", operationResponseSchema, null],
     ["get", "/v1/operations/{operationId}", "200", operationResponseSchema, null],
     ["get", "/v1/operations", "200", operationsPageSchema, undefined],
+    ["get", "/v1/earn/discovery", "200", earnDiscoveryResponseSchema.shape.data, undefined],
+    ["get", "/v1/earn/positions", "200", earnPositionsResponseSchema.shape.data, undefined],
+    ["get", "/v1/earn/positions/{positionId}", "200", earnCorePositionDetailSchema, undefined],
   ] as const)(
     "publishes a valid response example for %s %s",
     (method, path, status, schema, nextAction) => {
@@ -143,4 +156,60 @@ describe("Earn core contract examples", () => {
       }
     }
   );
+});
+
+describe("Earn position examples", () => {
+  const document = createOpenApiDocument();
+  const publishedExample = (path: string) => {
+    const response = document.paths[path]?.get?.responses?.["200"];
+    if (response === undefined || "$ref" in response) throw new Error(`Missing 200 for ${path}`);
+    const envelope = response.content?.["application/json"]?.schema;
+    if (envelope === undefined || "$ref" in envelope) throw new Error(`Missing schema for ${path}`);
+    const data = envelope.properties?.data;
+    if (data === undefined || "$ref" in data) throw new Error(`Missing data for ${path}`);
+    return data.example;
+  };
+
+  it("publishes the curated examples instead of field-by-field samples", () => {
+    expect(publishedExample("/v1/earn/positions")).toEqual(EARN_POSITIONS_EXAMPLE);
+    expect(publishedExample("/v1/earn/positions/{positionId}")).toEqual(
+      EARN_POSITION_DETAIL_EXAMPLE
+    );
+  });
+
+  it("shows a discovery page whose counts match its rows", () => {
+    expect(publishedExample("/v1/earn/discovery")).toEqual(EARN_DISCOVERY_EXAMPLE);
+    const { strategies, total, page, pageSize } = EARN_DISCOVERY_EXAMPLE;
+    expect(strategies.length).toBeLessThanOrEqual(pageSize);
+    if (page === 1 && total <= pageSize) expect(strategies.length).toBe(total);
+    for (const strategy of strategies) expect(strategy.rate.value).toBe(strategy.currentApy);
+  });
+
+  it("only shows states the API can return", () => {
+    const page: EarnPositionsResponse = EARN_POSITIONS_EXAMPLE;
+    const detail: EarnCorePosition = EARN_POSITION_DETAIL_EXAMPLE;
+    expect(page.nextCursor === null).toBe(!page.hasMore);
+    for (const position of [...page.positions, detail]) {
+      if (position.closedAt !== null && position.createdAt !== null) {
+        expect(Date.parse(position.closedAt)).toBeGreaterThanOrEqual(
+          Date.parse(position.createdAt)
+        );
+      }
+    }
+    const summary = page.summary;
+    if (summary === undefined) throw new Error("The positions example needs a summary");
+    const unknown = page.positions.filter((position) => !position.costBasisKnown).length;
+    expect(summary.unknownCostBasisPositionCount).toBe(unknown);
+    expect(summary.costBasisCoverage).toBe(unknown === 0 ? "complete" : "unknown");
+    const totals = [
+      ...summary.totalsByToken,
+      ...summary.totalsByStrategy.flatMap((strategy) => strategy.totalsByToken),
+    ];
+    for (const total of totals) {
+      if (total.unavailablePositionCount > 0) expect(total.tokenValue).toBeUndefined();
+    }
+    const context = detail.balanceReadContext;
+    if (context === undefined) throw new Error("The detail example needs a balance read context");
+    expect(context.afterMovementIds).toContain(context.minimumSlotMovementId);
+  });
 });

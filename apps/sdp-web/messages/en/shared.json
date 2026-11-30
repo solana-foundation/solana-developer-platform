@@ -378,6 +378,8 @@
     "organizationNamePlaceholder": "Acme Inc.",
     "createOrganizationSubmit": "Create organization",
     "createOrganizationFailed": "Could not create the organization: {error}",
+    "loadOrganizationsFailedTitle": "Could not load your organizations",
+    "loadOrganizationsFailedDescription": "Your organizations and invitations did not load. Try again.",
     "pendingInvitationsTitle": "You have been invited",
     "acceptInvitation": "Join {organization}",
     "acceptInvitationFailed": "Could not accept the invitation. Try the link in your invitation email.",
