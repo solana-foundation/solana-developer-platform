@@ -763,7 +763,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown. |
 | `liquidityTerm` | `instant`, or `delayed` when withdrawals queue. |
 | `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. |
-| `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
+| `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. Invalid participation metadata returns all four participation fields as `null`. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
 
@@ -935,7 +935,9 @@ strategy route and may differ between products from one provider.
 
 For the three flags, `true` means a confirmed requirement or restriction,
 `false` means confirmed not required, and `null` means unknown or conditional.
-Keep unknown values visible instead of treating them as `false`.
+Keep unknown values visible instead of treating them as `false`. Invalid
+participation metadata returns all four fields as `null`; the strategy remains
+readable.
 
 These fields describe requirements, not your customer's approval status.
 `geographicallyRestricted` does not mean SDP performs an IP or jurisdiction
@@ -1467,7 +1469,8 @@ on each strategy before offering it. `true` confirms a requirement;
 `false` confirms it is not required for that route; `null` means unknown or
 conditional. These fields do not approve a customer, enforce geography or
 record agreement acceptance. The terms link is a starting point; additional
-product agreements can apply.
+product agreements can apply. Invalid participation metadata returns all four
+fields as `null`; the strategy remains readable.
 
 Where a provider supports an eligibility check, Earn runs it before building the
 deposit and checks again before broadcasting, including after delayed custody

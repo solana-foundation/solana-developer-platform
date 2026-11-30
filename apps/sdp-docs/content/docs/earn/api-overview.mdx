@@ -73,7 +73,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown. |
 | `liquidityTerm` | `instant`, or `delayed` when withdrawals queue. |
 | `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. |
-| `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
+| `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. Invalid participation metadata returns all four participation fields as `null`. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
 

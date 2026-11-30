@@ -108,6 +108,25 @@ describe("buildSwapLegWithFloor", () => {
     });
   });
 
+  it("floors tolerance exactly for quotes beyond the Number range", async () => {
+    const atoms = 10n ** 400n;
+    const minimumOutput = (atoms * 99n) / 100n + 1n;
+    let builds = 0;
+    await buildSwapLegWithFloor({
+      quote: { text: atoms.toString(), atoms },
+      minimumOutput,
+      assertActive: () => undefined,
+      build: async (slippageBps) => {
+        builds++;
+        assert.equal(slippageBps, 99);
+        const guaranteed = (atoms * (10_000n - BigInt(slippageBps))) / 10_000n;
+        assert.ok(guaranteed >= minimumOutput);
+        return { value: "leg", minimumOutput: { text: guaranteed.toString(), atoms: guaranteed } };
+      },
+    });
+    assert.equal(builds, 1);
+  });
+
   it("rejects a nonpositive floor before attempting a build", async () => {
     for (const minimumOutput of [0n, -1n]) {
       await assert.rejects(

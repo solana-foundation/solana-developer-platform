@@ -203,7 +203,8 @@ on each strategy before offering it. `true` confirms a requirement;
 `false` confirms it is not required for that route; `null` means unknown or
 conditional. These fields do not approve a customer, enforce geography or
 record agreement acceptance. The terms link is a starting point; additional
-product agreements can apply.
+product agreements can apply. Invalid participation metadata returns all four
+fields as `null`; the strategy remains readable.
 
 Where a provider supports an eligibility check, Earn runs it before building the
 deposit and checks again before broadcasting, including after delayed custody

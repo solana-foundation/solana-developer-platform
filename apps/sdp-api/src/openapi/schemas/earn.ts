@@ -124,7 +124,12 @@ const earnStrategySchema = z
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "One strategy in the catalog.", example: EARN_STRATEGY_EXAMPLE });
+  .openapi({
+    description:
+      "One strategy in the catalog. Invalid stored participation metadata returns " +
+      "requiresKyc, requiresKyb, geographicallyRestricted and termsUrl as null; the strategy remains readable.",
+    example: EARN_STRATEGY_EXAMPLE,
+  });
 
 export const earnStrategiesResponse = successResponseSchema(
   z.object({

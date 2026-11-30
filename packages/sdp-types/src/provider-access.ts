@@ -9,7 +9,6 @@ import {
 import { EARN_EXECUTION_MODELS } from "./earn";
 import {
   type EarnStrategyParticipation,
-  type EarnStrategyParticipationOverrides,
   earnStrategyParticipationOverridesSchema,
   earnStrategyParticipationSchema,
   UNKNOWN_EARN_STRATEGY_PARTICIPATION,
@@ -497,19 +496,23 @@ export const EARN_PROVIDER_DEPLOYED_CLUSTERS = descriptorColumn("deployedCluster
 
 /**
  * Resolve strategy facts over provider defaults without consulting live admission.
- * Unknown providers inherit unknown requirements, never unrestricted access.
+ * Unknown providers and malformed stored overrides report unknown requirements.
+ * Overrides cross the persisted JSON boundary here, independently of typed writes.
  */
 export function earnStrategyParticipation(
   provider: string,
-  overrides?: EarnStrategyParticipationOverrides
+  overrides?: unknown
 ): EarnStrategyParticipation {
   const defaults =
     earnProviderDescriptor(provider)?.participation ?? UNKNOWN_EARN_STRATEGY_PARTICIPATION;
   if (overrides === undefined) return earnStrategyParticipationSchema.parse(defaults);
-  const parsed = earnStrategyParticipationOverridesSchema.parse(overrides);
+  const parsed = earnStrategyParticipationOverridesSchema.safeParse(overrides);
+  // Optional descriptive metadata must not break catalogue reads or imply
+  // verified participation rules when the stored overrides are malformed.
+  if (!parsed.success) return { ...UNKNOWN_EARN_STRATEGY_PARTICIPATION };
   // Optional undefined fields inherit; explicit null and false override defaults.
   const defined = Object.fromEntries(
-    Object.entries(parsed).filter(([, value]) => value !== undefined)
+    Object.entries(parsed.data).filter(([, value]) => value !== undefined)
   );
   return earnStrategyParticipationSchema.parse({ ...defaults, ...defined });
 }

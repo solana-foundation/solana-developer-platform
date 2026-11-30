@@ -72,7 +72,9 @@ strategy route and may differ between products from one provider.
 
 For the three flags, `true` means a confirmed requirement or restriction,
 `false` means confirmed not required, and `null` means unknown or conditional.
-Keep unknown values visible instead of treating them as `false`.
+Keep unknown values visible instead of treating them as `false`. Invalid
+participation metadata returns all four fields as `null`; the strategy remains
+readable.
 
 These fields describe requirements, not your customer's approval status.
 `geographicallyRestricted` does not mean SDP performs an IP or jurisdiction
