@@ -1,3 +1,4 @@
+import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
 import type { Operation, OperationProposalBinding, SubmitOperation } from "@sdp/types/operations";
@@ -1287,6 +1288,68 @@ describe("unsent signed transactions", () => {
     expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(signed, false);
     expect(mocks.dispatch).not.toHaveBeenCalled();
   });
+});
+
+describe("deterministic sponsorship refusal", () => {
+  it.each(["custody signer", "custody proposal"] as const)(
+    "ends Kora -32092 from the %s without retrying the refused bytes",
+    async (path) => {
+      target.fee_mode = "sponsored";
+      const refusal = new FeePaymentError(
+        "Kora Error -32092: Serialization error",
+        "PROVIDER_REJECTED"
+      );
+      if (path === "custody proposal") {
+        useExistingProposal();
+        mocks.readProposal.mockResolvedValue(proposal("signed", signed));
+        mocks.sponsor.mockRejectedValue(refusal);
+      } else {
+        mocks.sign.mockRejectedValue(refusal);
+      }
+      const failed = await advance();
+      expect(failed).toMatchObject({
+        status: "failed",
+        nextAction: null,
+        resourceRef: null,
+        error: {
+          code: "SIGNING_REJECTED",
+          message: expect.stringContaining("Retrying will not help"),
+        },
+      });
+      expect(mocks.recordSigned).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+      claim.operation = failed;
+      expect(await advance()).toBe(failed);
+      expect(mocks.sign).toHaveBeenCalledTimes(path === "custody signer" ? 1 : 0);
+      expect(mocks.sponsor).toHaveBeenCalledTimes(path === "custody proposal" ? 1 : 0);
+    }
+  );
+
+  it("preserves the HTTP classification for a definitively rejected simulation", async () => {
+    mocks.sign.mockRejectedValue(
+      new FeePaymentError(
+        "Kora Error -32000: Error processing Instruction 0: custom program error: 0x1",
+        "PROVIDER_REJECTED"
+      )
+    );
+    expect(await advance()).toMatchObject({
+      status: "failed",
+      nextAction: null,
+      error: { code: "TRANSACTION_FAILED" },
+    });
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it.each(["NETWORK_ERROR", "SIGNING_FAILED", "PROVIDER_NOT_AVAILABLE"] as const)(
+    "keeps %s recoverable instead of claiming nonexecution",
+    async (code) => {
+      const uncertain = new FeePaymentError("Sponsor response unavailable", code);
+      mocks.sign.mockRejectedValue(uncertain);
+      await expect(advance()).rejects.toBe(uncertain);
+      expect(mocks.transition).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+    }
+  );
 });
 
 describe("custody policy refusal", () => {

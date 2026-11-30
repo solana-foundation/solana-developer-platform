@@ -3,6 +3,7 @@ import path from "node:path";
 import * as feePayment from "@sdp/fee-payment";
 import { createKoraAdapter } from "@sdp/fee-payment";
 import { KoraAdapter } from "@sdp/fee-payment/kora.adapter";
+import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import {
   type Address,
@@ -20,6 +21,7 @@ import { Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MoneyAdmissionSubject } from "@/lib/money-admission";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
+import * as moneyEvents from "@/runtime/money-path-events";
 import { ProjectService } from "@/services/project.service";
 import {
   createSponsorshipFeePayment,
@@ -199,23 +201,89 @@ describe("sponsorship identity boundary", () => {
   );
   function selfHostedFeePayment(
     signAsFeePayer: (transaction: Uint8Array) => Promise<Uint8Array>,
-    subject: MoneyAdmissionSubject
+    subject: MoneyAdmissionSubject,
+    movement: "payments.transfer" | "earn.deposit" = "payments.transfer"
   ) {
     vi.spyOn(KoraAdapter.prototype, "getFeePayer").mockResolvedValue(FEE_PAYER);
     vi.spyOn(KoraAdapter.prototype, "signAsFeePayer").mockImplementation(signAsFeePayer);
     return runInClusterScope(SANDBOX, () =>
-      createSponsorshipFeePayment<"payments">(
+      createSponsorshipFeePayment<"payments" | "earn">(
         { ...testEnv, SDP_DEPLOYMENT_MODE: "self_hosted" },
         {
           organizationId: "org_test_sponsorship",
           projectId: "project_1",
           actor: { type: "user", id: "usr_test_sponsorship" },
         },
-        "payments.transfer",
+        movement,
         subject
       )
     );
   }
+  it.each(["HTTP", "worker"] as const)(
+    "emits one structured refusal from %s sponsorship without logging provider payloads",
+    async (source) => {
+      const refusal = new FeePaymentError(
+        "Kora Error -32092: private-provider-payload",
+        "PROVIDER_REJECTED"
+      );
+      const event = vi.spyOn(moneyEvents, "logEvent");
+      const sponsor = selfHostedFeePayment(
+        async () => {
+          throw refusal;
+        },
+        SIGNING_WALLET,
+        "earn.deposit"
+      );
+      if (source === "HTTP") {
+        let result: PromiseSettledResult<Uint8Array> | undefined;
+        const app = new Hono().post("/v1/operations/operation/submit", async (c) => {
+          [result] = await Promise.allSettled([sponsor.signAsFeePayer(buildTransaction())]);
+          return c.body(null, 204);
+        });
+        await app.request("/v1/operations/operation/submit", { method: "POST" });
+        expect(result).toEqual({ status: "rejected", reason: refusal });
+      } else {
+        await expect(sponsor.signAsFeePayer(buildTransaction())).rejects.toBe(refusal);
+      }
+      const refusals = event.mock.calls.filter(
+        ([, payload]) => payload.event === "sdp_api_sponsorship_refused"
+      );
+      expect(refusals).toEqual([
+        [
+          "warn",
+          {
+            event: "sdp_api_sponsorship_refused",
+            environment: "sandbox",
+            cluster: "devnet",
+            organization_id: "org_test_sponsorship",
+            project_id: "project_1",
+            custody_wallet_id: "cwlt_1",
+            movement: "earn.deposit",
+            provider: "kora",
+            code: "PROVIDER_REJECTED",
+          },
+        ],
+      ]);
+      expect(JSON.stringify(refusals)).not.toContain("private-provider-payload");
+    }
+  );
+
+  it("does not emit a deterministic refusal for a lost sponsor response", async () => {
+    const event = vi.spyOn(moneyEvents, "logEvent");
+    const error = new FeePaymentError("Response lost", "NETWORK_ERROR");
+    const sponsor = selfHostedFeePayment(
+      async () => {
+        throw error;
+      },
+      SIGNING_WALLET,
+      "earn.deposit"
+    );
+    await expect(sponsor.signAsFeePayer(buildTransaction())).rejects.toBe(error);
+    expect(
+      event.mock.calls.filter(([, payload]) => payload.event === "sdp_api_sponsorship_refused")
+    ).toEqual([]);
+  });
+
   it("refuses a self-hosted sponsor signature for a start the organization may not make", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(
       admittedMoneyFacts({ organizationStatus: "deleted" })
