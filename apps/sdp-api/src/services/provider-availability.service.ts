@@ -168,8 +168,8 @@ function keyPairCredentialDefinition(
  * projects into the local and Docker env files; a declared secret nothing reads
  * is a standing question for whoever next provisions this service.
  *
- * Note what this does NOT relax: entitlement. An org still needs the
- * `providerOverrides.earn.<provider>` override for any money-in path.
+ * Earn has no per-organization gate either: once the release channel offers
+ * Earn and a provider is surfaced, every organization may deposit with it.
  */
 function publicApiDefinition(label: string): ProviderAvailabilityDefinition {
   return { label, isConfigured: () => true };
@@ -430,11 +430,6 @@ export function parseProviderOverridesFromClerkMetadata(
   const ramps = parseBooleanOverrides(record.ramps, RAMP_PROVIDERS);
   if (ramps) {
     next.ramps = ramps;
-  }
-
-  const earn = parseBooleanOverrides(record.earn, EARN_PROVIDERS);
-  if (earn) {
-    next.earn = earn;
   }
 
   return hasOwnEntries(next as Record<string, unknown>) ? next : undefined;

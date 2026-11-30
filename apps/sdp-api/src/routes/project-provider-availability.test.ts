@@ -89,7 +89,6 @@ const GRANT_API_KEYS = [
 ] as const satisfies Array<TestApiKeyMaterial & { label: string; grants: readonly Action[] }>;
 const FIXTURE_PROVIDER_OVERRIDES: OrganizationProviderOverrides = {
   compliance: { range: true },
-  earn: { veda: true },
 };
 const DEPLOYMENT_CREDENTIALS = {
   PRIVY_APP_ID: "privy_project_provider_availability_app",
@@ -125,9 +124,10 @@ const EARN_AVAILABILITY: ProjectProviderAvailabilityEntry[] = [
   { family: "earn", provider: "veda", available: true },
   { family: "earn", provider: "upshift", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "perena", available: false, reason: "provider_not_offered" },
-  { family: "earn", provider: "kamino", available: false, reason: "provider_not_entitled" },
-  { family: "earn", provider: "jupiter_lend", available: false, reason: "provider_not_entitled" },
-  { family: "earn", provider: "ondo", available: false, reason: "provider_not_entitled" },
+  { family: "earn", provider: "kamino", available: true },
+  { family: "earn", provider: "jupiter_lend", available: true },
+  // Ondo's execution swaps through the platform Jupiter key, which this deployment lacks.
+  { family: "earn", provider: "ondo", available: false, reason: "provider_not_configured" },
   { family: "earn", provider: "hastra", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "wisdomtree", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "plume", available: false, reason: "provider_not_offered" },
@@ -545,7 +545,6 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
       custody: { privy: false },
       compliance: { range: false },
       ramps: { moonpay: false },
-      earn: { veda: false },
     });
 
     const availability = await readAvailability("sandbox", deploymentEnv({}));
@@ -571,11 +570,28 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
       available: false,
       reason: "provider_not_entitled",
     });
+  });
+
+  it("ignores an Earn override stored before Earn dropped organization gates", async () => {
+    await getDb(env).execute(
+      `UPDATE organizations
+       SET settings = (COALESCE(NULLIF(settings, ''), '{}')::jsonb
+                       || jsonb_build_object('providerOverrides', ?::jsonb))::text
+       WHERE id = ?`,
+      [JSON.stringify({ earn: { veda: false, kamino: false } }), ORGANIZATION_ID]
+    );
+
+    const availability = await readAvailability("sandbox", deploymentEnv({}));
+
     expect(availability.providers).toContainEqual({
       family: "earn",
       provider: "veda",
-      available: false,
-      reason: "provider_not_entitled",
+      available: true,
+    });
+    expect(availability.providers).toContainEqual({
+      family: "earn",
+      provider: "kamino",
+      available: true,
     });
   });
 
@@ -592,10 +608,7 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
 
   it("reports providers the deployment holds no credentials for as unavailable, except BYOK custody", async () => {
     providerMaturity.surfacedEarnProvider = "upshift";
-    await setProviderOverrides({
-      ...FIXTURE_PROVIDER_OVERRIDES,
-      earn: { veda: true, upshift: true },
-    });
+    await setProviderOverrides(FIXTURE_PROVIDER_OVERRIDES);
     const unconfigured = deploymentEnv({
       PRIVY_APP_ID: undefined,
       PRIVY_APP_SECRET: undefined,
