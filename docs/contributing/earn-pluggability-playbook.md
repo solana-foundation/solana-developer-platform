@@ -46,7 +46,8 @@ surfacing the provider:
    in `packages/sdp-types/src/provider-access.ts`. The descriptor states every
    policy: surfacing, deposit style, settlement, slippage floors and deployed
    clusters. The per-policy tables are derived from it.
-   Earn entitlement is override-only; registration grants no organization access.
+   Earn has no organization gate: a surfaced, configured provider is open to every
+   organization the release channel serves.
 2. Add an SDK-free catalogue client under
    `packages/sdp-earn/src/providers/<id>/client.ts`, its entry in
    `EARN_PROVIDER_CLIENTS` and its package subpath export. Declare the supported
@@ -197,7 +198,7 @@ simulations; they do not create swap-status polling or a second deposit build.
 `EARN_PROVIDER_SURFACING` controls new exposure. Hiding a provider does not remove
 its credentials, strategy records, positions or exit capability. An operator
 pause must survive catalogue refresh. Keep reads and withdrawals available for
-held positions, independent of new-deposit entitlement or surfacing gates.
+held positions, independent of new-deposit surfacing gates.
 
 Catalogue sync and metrics refresh continue for hidden integrations so stored
 holdings and later re-surfacing use truthful metadata. Do not make a client-side
