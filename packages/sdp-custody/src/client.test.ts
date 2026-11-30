@@ -22,12 +22,7 @@ import {
   createCustodyClient,
   type ProviderCallRecord,
 } from "#/client";
-import {
-  type CancelResult,
-  type ProposalReading,
-  ProviderCallError,
-  type SignResult,
-} from "#/outcome";
+import { type Proposal, ProviderCallError, type SignResult } from "#/outcome";
 import type { CustodyProviderDefinition, ProviderRequest, Sender, SignRequest } from "#/provider";
 import { localProvider } from "#/providers/local/definition";
 import { createLocalSender } from "#/providers/local/sender";
@@ -72,12 +67,12 @@ const otherKey = await signBytes(
 );
 
 const REFUSED: SignResult = {
-  status: "refused",
+  phase: "failed",
   reason: "policy",
   providerStatus: "BLOCKED_BY_POLICY",
 };
-const SIGNED_READING: ProposalReading = {
-  status: "signed",
+const SIGNED_READING: Proposal = {
+  phase: "signed",
   signature: walletSignature,
   providerStatus: "COMPLETED",
   providerId: "p-1",
@@ -85,7 +80,7 @@ const SIGNED_READING: ProposalReading = {
 
 interface ProviderAnswers {
   sign: SignResult;
-  read: ProposalReading;
+  read: Proposal | null;
 }
 const ANSWERS: ProviderAnswers = { sign: REFUSED, read: SIGNED_READING };
 
@@ -104,7 +99,7 @@ function fakeProvider(answers: ProviderAnswers): CustodyProviderDefinition {
     proposal: {
       async create(send, { externalId }) {
         await send({ method: "POST", path: "/proposals", body: { externalId } });
-        return { status: "pending", providerStatus: "PENDING_SIGNATURE", providerId: "p-1" };
+        return { phase: "pending", providerStatus: "PENDING_SIGNATURE", providerId: "p-1" };
       },
       async read(send, ref) {
         await send({ method: "GET", path: `/proposals/${ref.id}` });
@@ -112,7 +107,7 @@ function fakeProvider(answers: ProviderAnswers): CustodyProviderDefinition {
       },
       async cancel(send, providerId) {
         await send({ method: "POST", path: `/proposals/${providerId}/cancel` });
-        return { status: "accepted" };
+        return true;
       },
     },
   };
@@ -150,7 +145,7 @@ function record(
   return { provider: "fireblocks", operation, durationMs: expect.any(Number), ...end };
 }
 
-type ClientAnswer = { address: Address } | SignResult | ProposalReading | CancelResult;
+type ClientAnswer = { address: Address } | SignResult | Proposal | null | boolean;
 
 const INVOKE = {
   get_wallet: (client, signal?) => client.getWallet("wallet-1", signal),
@@ -197,7 +192,7 @@ describe("createCustodyClient", () => {
     const client = createCustodyClient(localProvider, sender, hooks);
 
     await expect(INVOKE.sign(client)).resolves.toEqual({
-      status: "signed",
+      phase: "signed",
       signature: walletSignature,
       providerStatus: "signed",
     });
@@ -216,7 +211,7 @@ describe("createCustodyClient", () => {
         operation: "sign",
         durationMs: expect.any(Number),
         outcome: "succeeded",
-        verdict: { status: "signed", providerStatus: "signed" },
+        verdict: { phase: "signed", providerStatus: "signed" },
       },
       {
         provider: "local",
@@ -237,8 +232,8 @@ describe("createCustodyClient", () => {
     const { records, hooks } = recorder(ADMITTED);
     const client = createCustodyClient(
       fakeProvider({
-        sign: { status: "signed", signature, providerStatus: "COMPLETED" },
-        read: { status: "signed", signature, providerStatus: "COMPLETED", providerId: "p-1" },
+        sign: { phase: "signed", signature, providerStatus: "COMPLETED" },
+        read: { phase: "signed", signature, providerStatus: "COMPLETED", providerId: "p-1" },
       }),
       answering,
       hooks
@@ -269,7 +264,7 @@ describe("createCustodyClient", () => {
   it.each([
     ["get_wallet", { address: walletAddress }],
     ["proposal.read", SIGNED_READING],
-    ["proposal.cancel", { status: "accepted" }],
+    ["proposal.cancel", true],
   ] as const)("runs %s without asking for admission", async (operation, answer) => {
     const admit = vi.fn(async () => {
       throw new Error("Not admitted");
@@ -284,11 +279,11 @@ describe("createCustodyClient", () => {
 
   it.each([
     ["get_wallet", null, ANSWERS],
-    ["sign", { status: "refused", providerStatus: "BLOCKED_BY_POLICY" }, ANSWERS],
-    ["proposal.create", { status: "pending", providerStatus: "PENDING_SIGNATURE" }, ANSWERS],
-    ["proposal.read", { status: "signed", providerStatus: "COMPLETED" }, ANSWERS],
-    ["proposal.read", null, { ...ANSWERS, read: { status: "not_found" } }],
-    ["proposal.cancel", { status: "accepted", providerStatus: null }, ANSWERS],
+    ["sign", { phase: "failed", providerStatus: "BLOCKED_BY_POLICY" }, ANSWERS],
+    ["proposal.create", { phase: "pending", providerStatus: "PENDING_SIGNATURE" }, ANSWERS],
+    ["proposal.read", { phase: "signed", providerStatus: "COMPLETED" }, ANSWERS],
+    ["proposal.read", null, { ...ANSWERS, read: null }],
+    ["proposal.cancel", null, ANSWERS],
   ] as const)(
     "records one succeeded %s call with verdict %j",
     async (operation, verdict, answers) => {
@@ -392,7 +387,7 @@ describe("createCustodyClient", () => {
     const error = await failure;
 
     expect(error).toMatchObject({ kind: "no_answer", mayHaveExecuted: true });
-    expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+    expect(signals.map((signal) => signal.reason)).toEqual([error]);
     expect(records).toEqual([
       { ...record("sign", { outcome: "failed", cause: error }), durationMs: 10_000 },
     ]);
