@@ -129,6 +129,30 @@ Two live paths write `earn_strategies`, split by how fast the data they own
 moves. The catalogue sync is the only path that can admit rows; the metrics
 refresh is update-only.
 
+### Vault composition cache
+
+`refresh-earn-compositions` runs every five minutes. Providers opt in through
+`EarnCompositionProvider`; Kamino reads its public
+`GET /kvaults/vaults/{vault}/allocations` endpoint for actual reserve percentages
+and the idle share. These are public descriptions, never execution inputs.
+
+The `earn_vault_compositions` Postgres table keys snapshots by provider, vault
+reference and host cluster. An atomic slot claim deduplicates worker replicas
+and sandbox mainnet mirrors; only admitted, non-deprecated catalogue rows are
+claimed. Up to 100 due vaults are processed per registration with six concurrent
+reads and a ten-second HTTP deadline per vault. A failed read keeps the previous
+snapshot; older observations and late workers cannot replace a newer snapshot.
+`asOf` records the provider's observation, and `fetchedAt` the successful read.
+The hourly catalogue sync never rewrites either marker.
+
+Discovery joins its authorized catalogue page to this public cache in one
+batched database read. Dashboard requests cause **zero provider or RPC calls**.
+Previously, an actively viewed vault could cost one HTTP read per 45 seconds
+per dashboard process; it now costs at most one per five-minute slot across
+replicas and environments, with zero Solana RPC calls in either path. Each
+vault read is one sequential HTTP round trip. Devnet has no Kamino REST source
+and is never sent to the mainnet endpoint.
+
 ### The metrics refresh — the fast half
 
 `apps/sdp-api/src/cron/earn-metrics-refresh.ts`

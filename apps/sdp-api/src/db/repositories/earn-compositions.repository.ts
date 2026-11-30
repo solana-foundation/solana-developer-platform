@@ -1,0 +1,115 @@
+import type { SdpEnvironment } from "@sdp/types/api-keys";
+import {
+  EARN_COMPOSITION_REFRESH_MINUTES,
+  type EarnCachedVaultComposition,
+  earnCachedVaultCompositionSchema,
+} from "@sdp/types/earn-composition";
+import type { EarnProviderId } from "@sdp/types/provider-access";
+import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
+import { z } from "zod";
+import type { DatabaseClient } from "@/db/client";
+import type { EarnStrategyRow } from "./earn.repository";
+
+const claimSchema = z.object({
+  provider_reference: z.string(),
+  host_cluster: z.enum(SOLANA_CLUSTERS),
+  last_attempt_slot: z.coerce.number().int(),
+});
+export type CompositionClaim = z.infer<typeof claimSchema>;
+
+/** Public market data is shared; catalogue access remains environment scoped. */
+export function createEarnCompositionsRepository(db: DatabaseClient) {
+  return {
+    async claim(
+      provider: EarnProviderId,
+      environment: SdpEnvironment,
+      clusters: readonly SolanaCluster[]
+    ): Promise<CompositionClaim[]> {
+      // The upsert reserves each five-minute slot atomically across worker replicas
+      // and mirrored catalogues. Failed reads retain their previous snapshot.
+      const rows = await db.queryMany<Record<string, unknown>>(
+        `
+        INSERT INTO earn_vault_compositions AS cache
+          (provider, provider_reference, host_cluster, last_attempt_slot)
+        SELECT DISTINCT strategy.provider, strategy.provider_reference, strategy.host_cluster,
+          floor(extract(epoch from now()) / ?)::bigint
+        FROM earn_strategies strategy
+        LEFT JOIN earn_vault_compositions existing
+          ON existing.provider = strategy.provider
+          AND existing.provider_reference = strategy.provider_reference
+          AND existing.host_cluster = strategy.host_cluster
+        WHERE strategy.provider = ? AND strategy.environment = ?
+          AND strategy.host_cluster = ANY(?::text[]) AND strategy.status <> 'deprecated'
+          AND (existing.last_attempt_slot IS NULL OR
+            existing.last_attempt_slot < floor(extract(epoch from now()) / ?)::bigint)
+        ORDER BY strategy.provider, strategy.provider_reference, strategy.host_cluster
+        LIMIT 100
+        ON CONFLICT (provider, provider_reference, host_cluster) DO UPDATE
+          SET last_attempt_slot = EXCLUDED.last_attempt_slot
+          WHERE cache.status = 'active' AND cache.last_attempt_slot < EXCLUDED.last_attempt_slot
+        RETURNING provider_reference, host_cluster, last_attempt_slot`,
+        [
+          EARN_COMPOSITION_REFRESH_MINUTES * 60,
+          provider,
+          environment,
+          [...clusters],
+          EARN_COMPOSITION_REFRESH_MINUTES * 60,
+        ]
+      );
+      return rows.map((row) => claimSchema.parse(row));
+    },
+
+    async save(
+      provider: EarnProviderId,
+      claim: CompositionClaim,
+      snapshot: EarnCachedVaultComposition
+    ): Promise<void> {
+      const parsed = earnCachedVaultCompositionSchema.parse(snapshot);
+      await db
+        .prepare(`UPDATE earn_vault_compositions SET snapshot = ?::jsonb
+        WHERE provider = ? AND provider_reference = ? AND host_cluster = ?
+          AND status = 'active' AND last_attempt_slot = ?
+          AND (snapshot IS NULL OR (snapshot->>'asOf')::timestamptz <= ?::timestamptz)`)
+        .bind(
+          JSON.stringify(parsed),
+          provider,
+          claim.provider_reference,
+          claim.host_cluster,
+          claim.last_attempt_slot,
+          parsed.asOf
+        )
+        .run();
+    },
+
+    async read(
+      strategies: readonly Pick<
+        EarnStrategyRow,
+        "id" | "provider" | "provider_reference" | "host_cluster"
+      >[]
+    ): Promise<Map<string, EarnCachedVaultComposition>> {
+      if (strategies.length === 0) return new Map();
+      const rows = await db.queryMany<{ id: string; snapshot: unknown }>(
+        `
+        SELECT requested.id, cache.snapshot
+        FROM jsonb_to_recordset(?::jsonb) AS requested(id text, provider text, provider_reference text, host_cluster text)
+        JOIN earn_vault_compositions cache USING (provider, provider_reference, host_cluster)
+        WHERE cache.status = 'active' AND cache.snapshot IS NOT NULL`,
+        [
+          JSON.stringify(
+            strategies.map(({ id, provider, provider_reference, host_cluster }) => ({
+              id,
+              provider,
+              provider_reference,
+              host_cluster,
+            }))
+          ),
+        ]
+      );
+      return new Map(
+        rows.map((row) => [row.id, earnCachedVaultCompositionSchema.parse(row.snapshot)])
+      );
+    },
+  };
+}
+
+export type EarnCompositionsRepository = ReturnType<typeof createEarnCompositionsRepository>;

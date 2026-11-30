@@ -1248,6 +1248,26 @@ Source: https://platform.solana.com/docs/earn/integration-details
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
+## Vault composition
+
+`GET /v1/earn/discovery` includes an optional `composition` for mainnet Kamino
+vaults after their first successful refresh. It describes how deposited assets
+are allocated across Kamino lending reserves:
+
+- `allocations[].marketName` names the lending market; `reserve` identifies the reserve.
+- `allocations[].actualPct` is that reserve's percentage of all vault assets.
+  `"90"` means 90%, not a target weight, utilization rate or APY.
+- `unallocated.pct` is the percentage held idle by the vault.
+- `asOf` is Kamino's observation time; `fetchedAt` is SDP's last successful fetch.
+
+SDP refreshes the database cache about every five minutes. Discovery reads the
+cache without calling Kamino. Mainnet previews in sandbox use the same public
+snapshot; devnet vaults have no composition from this source. A provider outage
+retains the last successful snapshot and both timestamps, so check `asOf` before
+presenting it as recent. An absent field means no snapshot is available, not
+zero allocation. These figures explain the vault; deposits and withdrawals
+still use their live preparation terms.
+
 ## Next actions
 
 Every operation says what to do next in `nextAction`:
@@ -36324,6 +36344,34 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
       - **`redemptionDelayDays`** · `number` · example `2`
 
         For `delayed` liquidity: the provider's stated redemption delay.
+
+      - **`composition`** · `object`
+
+        Cached actual lending reserve composition. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote.
+
+        - **`asOf`** · `string` · required · format `date-time`
+
+          Provider observation time; use this to assess staleness.
+
+        - **`allocations`** · `object[]` · required
+
+          - **`reserve`** · `string` · required · min length 1
+
+          - **`marketName`** · `string` · required · min length 1
+
+          - **`actualPct`** · `string` · required · pattern `^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i`
+
+            Actual percentage of total vault assets allocated to this lending reserve, not its target weight or APY.
+
+        - **`unallocated`** · `object` · required
+
+          - **`pct`** · `string` · required · pattern `^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i`
+
+            Percentage of vault assets held idle rather than allocated to lending reserves.
+
+        - **`fetchedAt`** · `string` · required · format `date-time`
+
+          Last successful fetch by SDP. Refreshed about every five minutes; outages retain the previous snapshot and timestamps.
 
       - **`riskMetadata`** · `object`
 

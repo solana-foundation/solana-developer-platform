@@ -19,7 +19,7 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
-import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, InfoIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, RefreshCwIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding-wallets";
@@ -91,16 +91,8 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { type KaminoVaultAllocationsRead, kaminoAllocationsVault } from "./kamino-allocations";
-import {
-  formatAllocationWeight,
-  formatKaminoAsOf,
-  hasKaminoAllocationContent,
-  kaminoDeployedWeightPct,
-  kaminoDisclosureRows,
-  kaminoMarketLabel,
-} from "./kamino-allocations-format";
-import type { KaminoVaultAllocations } from "./kamino-allocations-schema";
+import type { KaminoVaultAllocationsRead } from "./kamino-allocations";
+import { StrategyAllocations } from "./kamino-vault-composition";
 import {
   isOpenVaultPosition,
   type TreasuryAllocation,
@@ -934,134 +926,6 @@ function TreasuryPositions({
     <RecordBlock title={t("DashboardMarkets.treasury.vaultPositionsTitle")}>
       <div className={cn(TREASURY_POSITIONS_BODY, centered && "justify-center")}>{body}</div>
     </RecordBlock>
-  );
-}
-
-function KaminoAllocationsTooltipContent({
-  allocations,
-  locale,
-}: {
-  allocations: KaminoVaultAllocations;
-  locale: string;
-}) {
-  const t = useTranslations();
-  const rows = kaminoDisclosureRows(allocations);
-  const asOfLabel = formatKaminoAsOf(allocations.asOf, locale);
-
-  return (
-    <>
-      {/* Two columns in a FIXED layout inside the tooltip's fixed width: the market column
-      truncates on its child span (never the cell, see CLAUDE.md), the weight column is sized
-      for "100.0%" and never wraps, so no market name or figure can run past the tooltip's
-      edge. The caption names the table for assistive technology; the trigger's own summary is
-      the visible title. */}
-      <table className="w-full table-fixed border-collapse">
-        <caption className="sr-only">{t("DashboardMarkets.treasury.allocationsTitle")}</caption>
-        <colgroup>
-          <col />
-          <col className="w-16" />
-        </colgroup>
-        <thead>
-          <tr className="text-tertiary">
-            <th className="pb-1.5 text-left font-normal" scope="col">
-              {t("DashboardMarkets.treasury.allocationsMarket")}
-            </th>
-            <th className="pb-1.5 text-right font-normal" scope="col">
-              {t("DashboardMarkets.treasury.allocationsAllocation")}
-            </th>
-          </tr>
-        </thead>
-        <tbody className="border-t border-border-subtle">
-          {rows.map((row) =>
-            row.kind === "market" ? (
-              <tr key={row.reserve}>
-                <td className="pt-1.5 pe-4">
-                  <span className="block truncate" title={row.marketName}>
-                    {kaminoMarketLabel(row.marketName)}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap pt-1.5 text-right tabular-nums">
-                  {formatAllocationWeight(row.pct, locale)}
-                </td>
-              </tr>
-            ) : (
-              <tr className="text-tertiary" key="idle">
-                <td className="pt-1.5 pe-4">
-                  <span className="block truncate">
-                    {t("DashboardMarkets.treasury.allocationsIdle")}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap pt-1.5 text-right tabular-nums">
-                  {formatAllocationWeight(row.pct, locale)}
-                </td>
-              </tr>
-            )
-          )}
-        </tbody>
-      </table>
-      {asOfLabel ? (
-        <span className="mt-2 block truncate text-tertiary">
-          {t("DashboardMarkets.treasury.allocationsAsOf", { date: asOfLabel })}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-/**
- * How a Kamino vault's capital is deployed, as the last part of its row's detail line: the
- * deployed weight, with the vault's own allocations on hover and focus, from the table's one
- * read. Other providers, and devnet vaults Kamino's mainnet-only source cannot describe, add
- * nothing and are never part of that read. A later failed read keeps the last disclosure rather
- * than blanking it.
- */
-function StrategyAllocations({
-  allocationsRead,
-  strategy,
-}: {
-  allocationsRead: KaminoVaultAllocationsRead;
-  strategy: EarnStrategy;
-}) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const vaultAddress = kaminoAllocationsVault(strategy);
-  const allocations =
-    vaultAddress === undefined ? undefined : allocationsRead.allocationsByVault?.[vaultAddress];
-  if (!allocations || !hasKaminoAllocationContent(allocations)) return null;
-
-  const deployedPct = kaminoDeployedWeightPct(allocations.unallocated?.pct);
-  // A missing unallocated share only hides the SUMMARY weight; the per-reserve
-  // rows in the disclosure are still a real read worth disclosing.
-  const summaryLabel =
-    deployedPct !== undefined
-      ? t("DashboardMarkets.treasury.allocationsSummary", {
-          weight: formatAllocationWeight(deployedPct, locale),
-        })
-      : t("DashboardMarkets.treasury.allocationsSummaryUnavailable");
-
-  // A phone's detail line has room for the provider alone.
-  return (
-    <span className="hidden @2xl:inline">
-      {" · "}
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              className="inline-flex items-center gap-1 rounded-sm align-bottom text-tertiary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
-              type="button"
-            >
-              <span className={deployedPct !== undefined ? "tabular-nums" : undefined}>
-                {summaryLabel}
-              </span>
-              <InfoIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent className="w-64 text-xs leading-5">
-            <KaminoAllocationsTooltipContent allocations={allocations} locale={locale} />
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </span>
   );
 }
 

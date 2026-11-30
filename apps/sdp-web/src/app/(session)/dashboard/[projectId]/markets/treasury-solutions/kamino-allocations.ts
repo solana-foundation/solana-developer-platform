@@ -13,9 +13,8 @@ import {
 /**
  * Allocations for every Kamino vault the strategies table shows, in ONE read
  * through the dashboard BFF (`/api/dashboard/markets/earn/kamino-allocations`)
- * so the browser never touches api.kamino.finance and never issues one request
- * per row. The BFF fans the batch out to its 45s per-vault cache and SWR keeps
- * the column fresh at its own slower cadence. A failed refresh surfaces as
+ * from SDP's database-backed discovery cache. No page view causes provider I/O.
+ * SWR checks the stored snapshot once per minute; the worker refreshes it every five. A failed refresh surfaces as
  * `error` but keeps the last good read, which the rows go on showing; a vault
  * no read has answered shows no allocations.
  *

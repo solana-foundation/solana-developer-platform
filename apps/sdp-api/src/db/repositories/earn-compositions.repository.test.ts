@@ -1,0 +1,120 @@
+import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
+import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { getDb } from "@/db/client";
+import { env } from "@/test/helpers/env";
+import { seedTestDatabase } from "@/test/mocks/db";
+import type { UpsertEarnStrategyInput } from "./earn.repository";
+import { createPostgresEarnRepository } from "./earn.repository.postgres";
+import { createEarnCompositionsRepository } from "./earn-compositions.repository";
+
+const snapshot: EarnCachedVaultComposition = {
+  asOf: "2026-01-01T00:00:00.000Z",
+  fetchedAt: "2026-01-01T00:00:01.000Z",
+  allocations: [{ reserve: "reserve-a", marketName: "Main market", actualPct: "90" }],
+  unallocated: { pct: "10" },
+};
+
+describe("Earn composition database cache", () => {
+  const db = getDb(env);
+  const repo = createEarnCompositionsRepository(db);
+  const strategies = createPostgresEarnRepository(db);
+
+  beforeAll(async () => {
+    await seedTestDatabase(env);
+  });
+  beforeEach(async () => {
+    await db.prepare("DELETE FROM earn_vault_compositions").run();
+    await db.prepare("DELETE FROM earn_movements").run();
+    await db.prepare("DELETE FROM earn_positions").run();
+    await db.prepare("DELETE FROM earn_strategies").run();
+  });
+
+  async function seed(overrides: Partial<UpsertEarnStrategyInput> = {}) {
+    const row = await strategies.upsertStrategy({
+      provider: "kamino",
+      providerReference: "vault-a",
+      name: "Vault A",
+      sourceKind: "defi",
+      underlyingSource: "kamino",
+      depositMints: [],
+      shareMint: null,
+      apyType: "variable",
+      currentApy: "0.04",
+      liquidityTerm: "instant",
+      redemptionDelayDays: null,
+      riskMetadata: {},
+      status: "active",
+      hostCluster: "mainnet-beta",
+      environment: "production",
+      ...overrides,
+    });
+    if (!row) throw new Error("Expected strategy fixture");
+    return row;
+  }
+
+  it("claims once across replicas and mirrored catalogues, then serves the same snapshot", async () => {
+    const production = await seed();
+    const mirror = await seed({ environment: "sandbox" });
+    const claims = (
+      await Promise.all([
+        repo.claim("kamino", "production", ["mainnet-beta"]),
+        repo.claim("kamino", "sandbox", ["mainnet-beta"]),
+      ])
+    ).flat();
+    expect(claims).toHaveLength(1);
+    const claim = claims[0];
+    if (!claim) throw new Error("Missing claim");
+    await repo.save("kamino", claim, snapshot);
+    expect(await repo.claim("kamino", "production", ["mainnet-beta"])).toEqual([]);
+    expect(await repo.read([production, mirror])).toEqual(
+      new Map([
+        [production.id, snapshot],
+        [mirror.id, snapshot],
+      ])
+    );
+    // An hourly catalogue upsert must not erase or re-date the composition.
+    await seed({ riskMetadata: { holders: 42 } });
+    expect((await repo.read([production])).get(production.id)).toEqual(snapshot);
+  });
+
+  it("limits claims to the requested environment, supported cluster and admitted strategies", async () => {
+    await seed({ environment: "sandbox" });
+    await seed({ providerReference: "devnet", hostCluster: "devnet" });
+    await seed({ providerReference: "retired", status: "deprecated" });
+    expect(await repo.claim("kamino", "production", ["mainnet-beta"])).toEqual([]);
+    expect(await repo.claim("veda", "sandbox", ["mainnet-beta"])).toEqual([]);
+    expect(await repo.claim("kamino", "sandbox", ["mainnet-beta"])).toHaveLength(1);
+  });
+
+  it("retains old timestamps after a failed attempt and fences a late writer from an earlier slot", async () => {
+    const strategy = await seed();
+    const [first] = await repo.claim("kamino", "production", ["mainnet-beta"]);
+    if (!first) throw new Error("Missing first claim");
+    await repo.save("kamino", first, snapshot);
+    await db
+      .prepare("UPDATE earn_vault_compositions SET last_attempt_slot = last_attempt_slot - 1")
+      .run();
+    const [retry] = await repo.claim("kamino", "production", ["mainnet-beta"]);
+    if (!retry) throw new Error("Missing retry claim");
+    // No save is made on failure: the snapshot and its source age stay intact.
+    expect((await repo.read([strategy])).get(strategy.id)).toEqual(snapshot);
+    await repo.save(
+      "kamino",
+      { ...first, last_attempt_slot: first.last_attempt_slot - 1 },
+      { ...snapshot, asOf: "2026-01-02T00:00:00.000Z" }
+    );
+    expect((await repo.read([strategy])).get(strategy.id)).toEqual(snapshot);
+    await repo.save("kamino", retry, { ...snapshot, asOf: "2025-12-31T00:00:00.000Z" });
+    expect((await repo.read([strategy])).get(strategy.id)).toEqual(snapshot);
+  });
+
+  it("never overlays a mainnet snapshot onto the same reference on devnet or another provider", async () => {
+    const mainnet = await seed();
+    const devnet = await seed({ environment: "sandbox", hostCluster: "devnet" });
+    const other = await seed({ provider: "veda" });
+    const [claim] = await repo.claim("kamino", "production", ["mainnet-beta"]);
+    if (!claim) throw new Error("Missing claim");
+    await repo.save("kamino", claim, snapshot);
+    expect(await repo.read([mainnet, devnet, other])).toEqual(new Map([[mainnet.id, snapshot]]));
+  });
+});

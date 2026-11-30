@@ -4,6 +4,26 @@ title: Integration details
 description: Next actions, retries, refresh and cancellation, withdrawal recovery, fees, permissioned tokens and eligibility.
 ---
 
+## Vault composition
+
+`GET /v1/earn/discovery` includes an optional `composition` for mainnet Kamino
+vaults after their first successful refresh. It describes how deposited assets
+are allocated across Kamino lending reserves:
+
+- `allocations[].marketName` names the lending market; `reserve` identifies the reserve.
+- `allocations[].actualPct` is that reserve's percentage of all vault assets.
+  `"90"` means 90%, not a target weight, utilization rate or APY.
+- `unallocated.pct` is the percentage held idle by the vault.
+- `asOf` is Kamino's observation time; `fetchedAt` is SDP's last successful fetch.
+
+SDP refreshes the database cache about every five minutes. Discovery reads the
+cache without calling Kamino. Mainnet previews in sandbox use the same public
+snapshot; devnet vaults have no composition from this source. A provider outage
+retains the last successful snapshot and both timestamps, so check `asOf` before
+presenting it as recent. An absent field means no snapshot is available, not
+zero allocation. These figures explain the vault; deposits and withdrawals
+still use their live preparation terms.
+
 ## Next actions
 
 Every operation says what to do next in `nextAction`:

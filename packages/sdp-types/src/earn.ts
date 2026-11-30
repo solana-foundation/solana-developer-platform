@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { EarnCachedVaultComposition } from "./earn-composition";
 import type { earnBalanceReadContextSchema } from "./earn-wire";
 import type { SolanaCluster, WellKnownTokenSymbol } from "./well-known-tokens";
 import { WELL_KNOWN_TOKENS } from "./well-known-tokens";
@@ -144,6 +145,8 @@ export interface EarnStrategy {
   /** Days until a redemption settles, for delayed-liquidity strategies. */
   redemptionDelayDays?: number;
   riskMetadata?: EarnStrategyRiskMetadata;
+  /** Cached public reserve composition; absent before a successful observation. */
+  composition?: EarnCachedVaultComposition;
   status: EarnStrategyStatus;
   /** Null when this provider's deposit builder needs no quote-derived floor. */
   depositSlippage: EarnStrategySlippagePolicy | null;

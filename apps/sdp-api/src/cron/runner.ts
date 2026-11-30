@@ -13,6 +13,7 @@ import { adminAlertEmailsCron } from "@/cron/admin-alert-emails";
 import { custodyProviderPoliciesCron } from "@/cron/custody-provider-policies";
 import { dvpTradesCron } from "@/cron/dvp-trades";
 import { earnCatalogueSyncCron } from "@/cron/earn-catalogue-sync";
+import { earnCompositionsRefreshCron } from "@/cron/earn-compositions-refresh";
 import { earnMetricsRefreshCron } from "@/cron/earn-metrics-refresh";
 import { earnVaultMovementsCron } from "@/cron/earn-vault-movements";
 import { fireblocksProposalsCron } from "@/cron/fireblocks-proposals";
@@ -83,6 +84,7 @@ export const CRON_DEFINITIONS: readonly CronDefinition[] = [
   custodyProviderPoliciesCron,
   earnCatalogueSyncCron,
   earnMetricsRefreshCron,
+  earnCompositionsRefreshCron,
   adminAlertEmailsCron,
   slackDailyGrowthCron,
 ];

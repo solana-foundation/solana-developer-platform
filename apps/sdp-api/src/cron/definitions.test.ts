@@ -37,11 +37,12 @@ describe("CRON_DEFINITIONS", () => {
       [
         "reconcile-earn-vault-movements",
         "refresh-earn-metrics",
+        "refresh-earn-compositions",
         "track-pending-withdrawals",
         "track-pending-deposits",
         "poll-rings-indexing",
       ].map((name) => scopeByName.get(name))
-    ).toEqual(["cluster", "cluster", "cluster", "cluster", "cluster"]);
+    ).toEqual(["cluster", "cluster", "cluster", "cluster", "cluster", "cluster"]);
   });
 
   it("runs the payment request hot lane every 30 seconds and its sweep and expiry every minute", () => {
