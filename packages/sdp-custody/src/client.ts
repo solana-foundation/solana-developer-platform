@@ -107,8 +107,16 @@ export function createCustodyClient(
     // Admission comes first and is not a provider call: a refusal is neither timed nor recorded.
     if (STARTS_AT_PROVIDER[operation]) await hooks.admit();
     const startedAt = Date.now();
-    const timeout = AbortSignal.timeout(PROVIDER_CALL_TIMEOUT_MS);
-    const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+    // The deadline aborts with the error the caller is to see, so a sender that honours its
+    // signal and one that ignores it end the call the same way.
+    const deadline = new AbortController();
+    const timer = setTimeout(
+      () => deadline.abort(new ProviderCallError("no_answer", null)),
+      PROVIDER_CALL_TIMEOUT_MS
+    );
+    const signal = callerSignal
+      ? AbortSignal.any([callerSignal, deadline.signal])
+      : deadline.signal;
     const send: Send = async (request) => {
       // A handler that sends more than once stops sending when the call has ended.
       signal.throwIfAborted();
@@ -123,11 +131,7 @@ export function createCustodyClient(
     try {
       // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
       result = await getAbortablePromise(work(send), signal);
-    } catch (thrown) {
-      const cause =
-        timeout.aborted && thrown === timeout.reason
-          ? new ProviderCallError("no_answer", null, { cause: thrown })
-          : thrown;
+    } catch (cause) {
       hooks.onCall({
         provider: provider.id,
         operation,
@@ -136,6 +140,8 @@ export function createCustodyClient(
         cause,
       });
       throw cause;
+    } finally {
+      clearTimeout(timer);
     }
     hooks.onCall({
       provider: provider.id,
