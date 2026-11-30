@@ -1,6 +1,7 @@
 "use client";
 
 import { useOrganization, useOrganizationList } from "@clerk/nextjs";
+import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { ChevronRightIcon, LoaderCircleIcon } from "lucide-react";
 import Image from "next/image";
@@ -41,15 +42,25 @@ const ENTRY_ROW_CLASS =
 /** Why SDP refused the session's organization, as the dashboard layout read it. */
 export type OrganizationRefusal = "no-access" | "invitation-expired" | "organization-suspended";
 
-type EntryState = OrganizationRefusal | "create" | "select";
+type EntryState = OrganizationRefusal | "create" | "select" | "load-failed";
+
+/**
+ * Clerk's lists of the person's memberships and invitations, as far as they
+ * have answered: "loading" until both first pages land, since Clerk reports
+ * `isLoaded` once the user is known and serves each list as empty until its
+ * request returns, and "failed" when either request failed, which is no
+ * evidence the person has no organization.
+ */
+type ChoicesState = "loading" | "failed" | "loaded";
 
 function resolveEntryState(params: {
   refusal: OrganizationRefusal | null;
-  isLoaded: boolean;
+  choices: ChoicesState;
   hasChoices: boolean;
 }): EntryState {
   if (params.refusal) return params.refusal;
-  if (params.isLoaded && !params.hasChoices) return "create";
+  if (params.choices === "failed") return "load-failed";
+  if (params.choices === "loaded" && !params.hasChoices) return "create";
   return "select";
 }
 
@@ -72,6 +83,11 @@ function entryCopy(
       return {
         title: t("Shared.SharedComponents.noOrganizationAccessTitle"),
         description: t("Shared.SharedComponents.noOrganizationAccessDescription"),
+      };
+    case "load-failed":
+      return {
+        title: t("Shared.SharedComponents.loadOrganizationsFailedTitle"),
+        description: t("Shared.SharedComponents.loadOrganizationsFailedDescription"),
       };
     case "create":
       return {
@@ -117,14 +133,19 @@ export function SelectExistingOrganizationPanel({
     (membership) => refusal === null || membership.organization.id !== activeOrganization?.id
   );
   const invitations = userInvitations.data ?? [];
-  const copy = entryCopy(
-    resolveEntryState({
-      refusal,
-      isLoaded,
-      hasChoices: memberships.length > 0 || invitations.length > 0,
-    }),
-    t
-  );
+  const choices: ChoicesState = !isLoaded
+    ? "loading"
+    : userMemberships.isError || userInvitations.isError
+      ? "failed"
+      : userMemberships.isLoading || userInvitations.isLoading
+        ? "loading"
+        : "loaded";
+  const entryState = resolveEntryState({
+    refusal,
+    choices,
+    hasChoices: memberships.length > 0 || invitations.length > 0,
+  });
+  const copy = entryCopy(entryState, t);
 
   return (
     <section className="flex flex-col gap-8">
@@ -135,16 +156,31 @@ export function SelectExistingOrganizationPanel({
 
       <div
         className="flex flex-col gap-2"
-        aria-busy={switchingTo !== null || !isLoaded || userMemberships.isFetching}
+        aria-busy={switchingTo !== null || choices === "loading" || userMemberships.isFetching}
       >
-        {!isLoaded ? (
+        {choices === "loading" ? (
           <div className="flex items-center gap-2 text-body text-secondary">
             <LoaderCircleIcon className="size-4 animate-spin" aria-hidden="true" />
             {t("Shared.SharedComponents.loading")}
           </div>
         ) : null}
 
-        {isLoaded && memberships.length === 0 && invitations.length === 0 ? (
+        {choices === "failed" ? (
+          <Button
+            type="button"
+            variant="secondary"
+            className="w-full"
+            loading={userMemberships.isFetching || userInvitations.isFetching}
+            onClick={() => {
+              void userMemberships.revalidate?.();
+              void userInvitations.revalidate?.();
+            }}
+          >
+            {t("Shared.SharedComponents.retry")}
+          </Button>
+        ) : null}
+
+        {choices === "loaded" && memberships.length === 0 && invitations.length === 0 ? (
           <CreateOrganizationForm />
         ) : null}
 
