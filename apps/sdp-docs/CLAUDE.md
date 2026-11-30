@@ -370,13 +370,14 @@ second hidden core contract.
 
 Guides walk the `source.ownerAddress` flow only: the owner's wallet signs, and
 SDP never needs it registered. An SDP custody wallet (`source.walletId`) gets
-one note, at the end of the quickstart. Guides document the Earn API and how to
-integrate it, nothing more: assume readers know Solana signing and wallets, show
-no signing or environment setup code, and link Solana's docs instead. Code
-examples are TypeScript first, with curl as the second tab.
-`earn-guide-examples.test.ts` parses each titled request block
-(`deposit.json`, `submission.json`, `withdrawal.json`) with the API's own
-schemas.
+one note, at the end of the quickstart, and rows for its next actions (`submit`,
+`sign_in_provider`) in Integration details' table, which lists every
+`nextAction.type` the operation schema allows. Guides document the Earn API and
+how to integrate it, nothing more: assume readers know Solana signing and
+wallets, show no signing or environment setup code, and link Solana's docs
+instead. Code examples are TypeScript first, with curl as the second tab.
+`earn-guide-examples.test.ts` parses each titled request block (`deposit.json`,
+`submission.json`, `withdrawal.json`) with the API's own schemas.
 
 ## Do's and Don'ts
 
