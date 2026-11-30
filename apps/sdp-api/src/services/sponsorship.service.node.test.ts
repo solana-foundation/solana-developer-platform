@@ -202,7 +202,7 @@ describe("sponsorship identity boundary", () => {
   function selfHostedFeePayment(
     signAsFeePayer: (transaction: Uint8Array) => Promise<Uint8Array>,
     subject: MoneyAdmissionSubject,
-    movement: "payments.transfer" | "earn.deposit" = "payments.transfer"
+    movement: "payments.transfer" | "earn.deposit"
   ) {
     vi.spyOn(KoraAdapter.prototype, "getFeePayer").mockResolvedValue(FEE_PAYER);
     vi.spyOn(KoraAdapter.prototype, "signAsFeePayer").mockImplementation(signAsFeePayer);
@@ -289,7 +289,7 @@ describe("sponsorship identity boundary", () => {
       admittedMoneyFacts({ organizationStatus: "deleted" })
     );
     const signAsFeePayer = vi.fn(async (transaction: Uint8Array) => transaction);
-    const feePayment = selfHostedFeePayment(signAsFeePayer, SIGNING_WALLET);
+    const feePayment = selfHostedFeePayment(signAsFeePayer, SIGNING_WALLET, "payments.transfer");
 
     await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toMatchObject({
       code: "FORBIDDEN",
@@ -346,7 +346,7 @@ describe("sponsorship identity boundary", () => {
   it("reads the sponsored custody wallet and refuses a key whose scope no longer lists it", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(selectedKey(false));
     const signAsFeePayer = vi.fn(async (transaction: Uint8Array) => transaction);
-    const feePayment = selfHostedFeePayment(signAsFeePayer, SIGNING_WALLET);
+    const feePayment = selfHostedFeePayment(signAsFeePayer, SIGNING_WALLET, "payments.transfer");
 
     await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toMatchObject({
       code: "FORBIDDEN",
@@ -363,7 +363,11 @@ describe("sponsorship identity boundary", () => {
   it("sponsors a key that still lists the custody wallet", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(selectedKey(true));
     const signedTransaction = await sponsorSignTestTransaction(buildTransaction());
-    const feePayment = selfHostedFeePayment(async () => signedTransaction, SIGNING_WALLET);
+    const feePayment = selfHostedFeePayment(
+      async () => signedTransaction,
+      SIGNING_WALLET,
+      "payments.transfer"
+    );
 
     await expect(feePayment.signAsFeePayer(buildTransaction())).resolves.toStrictEqual(
       signedTransaction
@@ -394,7 +398,11 @@ describe("sponsorship identity boundary", () => {
   it("sponsors a `/pay` transaction, which names no custody wallet, without a wallet check", async () => {
     readMoneyAdmissionFacts.mockResolvedValue(selectedKey(null));
     const signedTransaction = await sponsorSignTestTransaction(buildTransaction());
-    const feePayment = selfHostedFeePayment(async () => signedTransaction, NO_CUSTODY_WALLET);
+    const feePayment = selfHostedFeePayment(
+      async () => signedTransaction,
+      NO_CUSTODY_WALLET,
+      "payments.transfer"
+    );
 
     await expect(feePayment.signAsFeePayer(buildTransaction())).resolves.toStrictEqual(
       signedTransaction
@@ -407,7 +415,11 @@ describe("sponsorship identity boundary", () => {
     );
   });
   it("refuses self-hosted sponsor bytes without the sponsor signature", async () => {
-    const feePayment = selfHostedFeePayment(async (transaction) => transaction, SIGNING_WALLET);
+    const feePayment = selfHostedFeePayment(
+      async (transaction) => transaction,
+      SIGNING_WALLET,
+      "payments.transfer"
+    );
     await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toThrow(
       "missing the sponsor fee-payer signature"
     );
@@ -415,7 +427,8 @@ describe("sponsorship identity boundary", () => {
   it("refuses self-hosted sponsor bytes whose signature does not verify", async () => {
     const feePayment = selfHostedFeePayment(
       async (transaction) => garbageSignTestTransaction(transaction),
-      SIGNING_WALLET
+      SIGNING_WALLET,
+      "payments.transfer"
     );
     await expect(feePayment.signAsFeePayer(buildTransaction())).rejects.toThrow(
       "invalid sponsor fee-payer signature"
@@ -424,7 +437,8 @@ describe("sponsorship identity boundary", () => {
   it("refuses self-hosted sponsor bytes returned over a different message", async () => {
     const feePayment = selfHostedFeePayment(
       () => sponsorSignTestTransaction(otherTransaction()),
-      SIGNING_WALLET
+      SIGNING_WALLET,
+      "payments.transfer"
     );
     const lifecycle = {
       persistSigned: vi.fn(),
@@ -438,7 +452,11 @@ describe("sponsorship identity boundary", () => {
   });
   it("adapts self-hosted providers to the owned persist-before-marker lifecycle", async () => {
     const signedTransaction = await sponsorSignTestTransaction(buildTransaction());
-    const feePayment = selfHostedFeePayment(async () => signedTransaction, SIGNING_WALLET);
+    const feePayment = selfHostedFeePayment(
+      async () => signedTransaction,
+      SIGNING_WALLET,
+      "payments.transfer"
+    );
     const lifecycle = {
       persistSigned: vi.fn().mockResolvedValue(undefined),
       markStarted: vi.fn().mockResolvedValue(undefined),
