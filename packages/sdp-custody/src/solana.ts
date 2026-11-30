@@ -1,9 +1,9 @@
 import {
   type Address,
   getPublicKeyFromAddress,
+  isSignatureBytes,
   type ReadonlyUint8Array,
   type SignatureBytes,
-  signatureBytes,
   verifySignature,
 } from "@solana/kit";
 
@@ -19,10 +19,8 @@ export async function isSignatureOver(
   signature: SignatureBytes,
   messageBytes: ReadonlyUint8Array
 ): Promise<boolean> {
+  const signatureCopy = new Uint8Array(signature);
+  if (!isSignatureBytes(signatureCopy)) return false;
   const publicKey = await getPublicKeyFromAddress(address);
-  return verifySignature(
-    publicKey,
-    signatureBytes(new Uint8Array(signature)),
-    new Uint8Array(messageBytes)
-  );
+  return verifySignature(publicKey, signatureCopy, new Uint8Array(messageBytes));
 }

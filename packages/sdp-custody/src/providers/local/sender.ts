@@ -15,7 +15,13 @@ import { encodeLocalBytes, LOCAL_SIGN_PATH, LOCAL_WALLET_PATH, localSignBodySche
  * @param privateKeyBase58 - A 64-byte, Base58-encoded Solana keypair.
  */
 export async function createLocalSender(privateKeyBase58: string): Promise<Sender> {
-  const secretKey = getBase58Codec().encode(privateKeyBase58);
+  let secretKey: ReturnType<ReturnType<typeof getBase58Codec>["encode"]>;
+  try {
+    secretKey = getBase58Codec().encode(privateKeyBase58);
+  } catch {
+    // The decoder's own error quotes its input, so it is not kept as the cause.
+    throw new SigningError("Invalid local keypair encoding", "PROVIDER_NOT_CONFIGURED");
+  }
   if (secretKey.length !== 64) {
     throw new SigningError(
       `Invalid keypair length: expected 64 bytes, got ${secretKey.length}`,

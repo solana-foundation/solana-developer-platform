@@ -51,6 +51,7 @@ export const PROVIDER_CALL_FAILURES = {
   provider_fault: { mayHaveExecuted: true },
   unreadable_answer: { mayHaveExecuted: true },
   invalid_signature: { mayHaveExecuted: true },
+  conflict: { mayHaveExecuted: true },
   credential: { mayHaveExecuted: false },
   rate_limited: { mayHaveExecuted: false },
   rejected: { mayHaveExecuted: false },
@@ -82,6 +83,8 @@ function failureForStatus(status: number): ProviderCallFailure {
   if (status === 401 || status === 403) return "credential";
   if (status === 429) return "rate_limited";
   if (status === 408 || status >= 500) return "provider_fault";
+  // A conflict can mean an earlier request under the same id was accepted.
+  if (status === 409) return "conflict";
   if (status >= 400) return "rejected";
   return "unreadable_answer";
 }

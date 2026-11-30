@@ -1,5 +1,5 @@
 import type { CustodyProvider } from "@sdp/types/custody";
-import type { Address } from "@solana/kit";
+import { type Address, getAbortablePromise } from "@solana/kit";
 import {
   type CancelResult,
   type Proposal,
@@ -29,8 +29,17 @@ export const CUSTODY_OPERATIONS = [
 ] as const;
 export type CustodyOperation = (typeof CUSTODY_OPERATIONS)[number];
 
+/** Whether an operation starts something at the provider, and so asks for admission first. */
+const STARTS_AT_PROVIDER = {
+  get_wallet: false,
+  sign: true,
+  "proposal.create": true,
+  "proposal.read": false,
+  "proposal.cancel": false,
+} as const satisfies Record<CustodyOperation, boolean>;
+
 interface Verdict {
-  status: string;
+  status: (SignResult | Proposal | CancelResult)["status"];
   providerStatus: string | null;
 }
 
@@ -47,6 +56,7 @@ export interface CustodyClientHooks {
    * throws to refuse it. Reads and cancellations never ask.
    */
   admit(): Promise<void>;
+  /** Synchronous and must not throw: it runs after the provider has answered. */
   onCall(record: ProviderCallRecord): void;
 }
 
@@ -63,15 +73,7 @@ export interface CustodyClient {
     | undefined;
 }
 
-function settledOrAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
-  return new Promise<T>((resolve, reject) => {
-    const onAbort = () => reject(signal.reason);
-    signal.addEventListener("abort", onAbort, { once: true });
-    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
-  });
-}
-
-function verdictOf(result: { status: string; providerStatus: string }): Verdict {
+function verdictOf(result: SignResult | Proposal): Verdict {
   return { status: result.status, providerStatus: result.providerStatus };
 }
 
@@ -106,26 +108,26 @@ export function createCustodyClient(
     work: (send: Send) => Promise<T>,
     verdict: (result: T) => Verdict | null
   ): Promise<T> {
+    callerSignal?.throwIfAborted();
     // Admission comes first and is not a provider call: a refusal is neither timed nor recorded.
-    if (operation === "sign" || operation === "proposal.create") await hooks.admit();
+    if (STARTS_AT_PROVIDER[operation]) await hooks.admit();
     const startedAt = Date.now();
     const timeout = AbortSignal.timeout(PROVIDER_CALL_TIMEOUT_MS);
     const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
     const send: Send = async (request) => {
+      // A handler that sends more than once stops sending when the call has ended.
+      signal.throwIfAborted();
       try {
         return await sender(request, signal);
       } catch (cause) {
-        // The caller giving up is its own reason, not a provider failure.
-        callerSignal?.throwIfAborted();
         if (cause instanceof ProviderCallError) throw cause;
         throw new ProviderCallError("no_answer", null, { cause });
       }
     };
     let result: T;
     try {
-      signal.throwIfAborted();
       // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
-      result = await settledOrAborted(work(send), signal);
+      result = await getAbortablePromise(work(send), signal);
     } catch (thrown) {
       const cause =
         timeout.aborted && thrown === timeout.reason
