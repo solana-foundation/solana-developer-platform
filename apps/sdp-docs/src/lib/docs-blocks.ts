@@ -502,14 +502,14 @@ function referenceNodes(child: RootContent, parent: Parent): RootContent[] | und
  * Text as the page shows it: calling this deployment's API. Docs links keep their canonical host
  * in the page; the `.md` route and the llms files rewrite those too.
  */
-function toThisDeploymentApi(text: string): string {
-  return toDeploymentUrls(text, { docsUrl: canonicalSite.docsUrl, apiUrl });
+function toThisDeploymentApi(text: string, options: { raw?: boolean } = {}): string {
+  return toDeploymentUrls(text, { docsUrl: canonicalSite.docsUrl, apiUrl }, options);
 }
 
 /** A code block or link as the page shows it; other nodes stay as they are. */
 function pointAtThisDeployment(node: RootContent, searchable: boolean): void {
   if (node.type === "code") prepareCode(node, searchable);
-  else if (node.type === "link") node.url = toThisDeploymentApi(node.url);
+  else if (node.type === "link") node.url = toThisDeploymentApi(node.url, { raw: true });
 }
 
 /**
@@ -521,7 +521,7 @@ function pointAtThisDeployment(node: RootContent, searchable: boolean): void {
  * @param searchable - Whether search indexes the code (a published Earn page).
  */
 function prepareCode(code: Code, searchable: boolean): void {
-  code.value = toThisDeploymentApi(code.value);
+  code.value = toThisDeploymentApi(code.value, { raw: true });
   if (!searchable) return;
   // Code identifiers are useful Earn queries too. Fumadocs keeps the enclosing heading, so a hit
   // opens the correct stage or example.

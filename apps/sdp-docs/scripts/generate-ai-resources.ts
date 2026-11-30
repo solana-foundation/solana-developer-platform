@@ -305,7 +305,7 @@ function renderSkill(pages: Map<string, DocsPage>): string {
     "",
     "## API basics",
     "",
-    `- Base URL \`${apiUrl}\`. Send the key as \`Authorization: Bearer <key>\`; current keys start with \`sf_\`.`,
+    `- Base URL: ${apiUrl}, the \`servers\` URL in the OpenAPI document. Send the key as \`Authorization: Bearer <key>\`; current keys start with \`sf_\`.`,
     '- A success wraps its payload as `{ "data": ..., "meta": { "requestId": ... } }`, and an error is `{ "error": { "code": ..., "message": ... } }`. Branch on `error.code`, and quote `meta.requestId` when reporting a problem.',
     "- Keep the key out of code, prompts and logs: read it from an environment variable such as `SDP_API_KEY`.",
     "",
