@@ -1303,7 +1303,7 @@ describe("Fireblocks vault discovery and selection", () => {
 });
 
 describe("manual Fireblocks signing-proposal cancellation", () => {
-  async function tracked() {
+  async function tracked(options: { submitted?: boolean } = {}) {
     const fetch = providerResponse();
     const connection = await connect();
     const binding = await getDb(env).queryOne<{
@@ -1333,11 +1333,13 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
       operation: "PROGRAM_CALL",
       assetId: "SOL_TEST",
     });
-    await tracking.onSigningStatus({
-      externalTxId: id,
-      providerTransactionId: "proposal-1",
-      status: "PENDING_AUTHORIZATION",
-    });
+    // A lost create response never reports a status; the provider accepted it anyway.
+    if (options.submitted !== false)
+      await tracking.onSigningStatus({
+        externalTxId: id,
+        providerTransactionId: "proposal-1",
+        status: "PENDING_AUTHORIZATION",
+      });
     let status = "PENDING_AUTHORIZATION";
     fetch.mockReset().mockImplementation(async (url, init) => {
       if (String(url).endsWith("/cancel") && init?.method === "POST") {
@@ -1442,6 +1444,32 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
         fixture.id,
       ])
     ).toEqual({ authorization_state: "cancel_acknowledged" });
+  });
+
+  it("keeps a cleanup cancellation found after a lost create response", async () => {
+    const fixture = await tracked({ submitted: false });
+    if (!fixture.tracking.onSigningCleanup) throw new Error("Expected cleanup tracking");
+    await fixture.tracking.onSigningCleanup({
+      externalTxId: fixture.id,
+      providerTransactionId: "proposal-1",
+      cancelRequested: true,
+    });
+    expect(
+      await getDb(env).queryOne(
+        "SELECT provider_phase, authorization_state, provider_transaction_id, provider_status, cancel_attempt FROM custody_proposals WHERE id = ?",
+        [fixture.id]
+      )
+    ).toEqual({
+      provider_phase: "pending",
+      authorization_state: "cancel_acknowledged",
+      provider_transaction_id: "proposal-1",
+      provider_status: "SUBMITTED",
+      cancel_attempt: 1,
+    });
+    await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      reconcileFireblocksProposals(testEnv)
+    );
+    expect(fixture.fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
   });
 
   it("preserves an accepted signature when an older poll or cancellation arrives later", async () => {
