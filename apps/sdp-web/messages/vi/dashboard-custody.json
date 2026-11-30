@@ -257,6 +257,7 @@
     "providerTurnkeyDescription": "Custody khóa theo policy cho khối lượng ký production.",
     "providerDfnsDescription": "Điều phối Wallet MPC với ký bảo mật qua API.",
     "providerIbmHavenDescription": "Custody tổ chức trên IBM Digital Asset Haven.",
+    "providerAnchorageDescription": "Custody tổ chức với quản lý vòng đời Wallet.",
     "providerUtilaDescription": "Ký Wallet Solana theo vault qua tài khoản dịch vụ Utila.",
     "providerCredentialLabel": "Nhãn credential",
     "providerCredentialLabelDescription": "Chọn tên có thể sửa cho credential Provider này.",
