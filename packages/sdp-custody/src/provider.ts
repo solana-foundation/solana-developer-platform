@@ -1,0 +1,64 @@
+import type { CustodyProvider } from "@sdp/types/custody";
+import type { Address, Transaction } from "@solana/kit";
+import type { CancelResult, Proposal, ProposalReading, SignResult } from "#/outcome";
+
+/** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
+export interface ProviderRequest {
+  method: "GET" | "POST";
+  path: string;
+  body?: Record<string, unknown>;
+  idempotencyKey?: string;
+}
+
+/** Any HTTP answer, whatever its status. The handler that sent the request reads it. */
+export interface ProviderResponse {
+  status: number;
+  body: unknown;
+}
+
+/**
+ * Carries a request to a provider and returns its answer. Supplied by the application, which
+ * owns auth and transport. A sender stops when `signal` aborts and throws when no answer arrived.
+ */
+export type Sender = (request: ProviderRequest, signal: AbortSignal) => Promise<ProviderResponse>;
+
+/** What a handler sends through: the sender, already bound to the call's deadline. */
+export type Send = (request: ProviderRequest) => Promise<ProviderResponse>;
+
+/** The wallet as SDP recorded it: the provider's id for it and the address on the wallet row. */
+export interface WalletRef {
+  walletId: string;
+  address: Address;
+}
+
+export interface SignRequest {
+  wallet: WalletRef;
+  transaction: Transaction;
+}
+
+export interface CreateProposalRequest extends SignRequest {
+  /** SDP's own id for the proposal, sent so an unanswered create can be found again. */
+  externalId: string;
+}
+
+export interface ProposalRef {
+  by: "provider_id" | "external_id";
+  id: string;
+}
+
+/**
+ * One custody provider: stateless functions that build requests and read answers in that
+ * provider's vocabulary. A provider that cannot do something has no handler for it.
+ */
+export interface CustodyProviderDefinition {
+  id: CustodyProvider;
+  getWallet(send: Send, walletId: string): Promise<{ address: Address }>;
+  /** Direct Signing. */
+  sign?(send: Send, request: SignRequest): Promise<SignResult>;
+  /** Custody Proposal, sign-only. */
+  proposal?: {
+    create(send: Send, request: CreateProposalRequest): Promise<Proposal>;
+    read(send: Send, ref: ProposalRef): Promise<ProposalReading>;
+    cancel(send: Send, providerId: string): Promise<CancelResult>;
+  };
+}

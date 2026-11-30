@@ -1,0 +1,196 @@
+import type { CustodyProvider } from "@sdp/types/custody";
+import type { Address } from "@solana/kit";
+import {
+  type CancelResult,
+  type Proposal,
+  type ProposalReading,
+  ProviderCallError,
+  type SignResult,
+} from "#/outcome";
+import type {
+  CreateProposalRequest,
+  CustodyProviderDefinition,
+  ProposalRef,
+  Send,
+  Sender,
+  SignRequest,
+} from "#/provider";
+import { isSignatureOver } from "#/solana";
+
+/** How long one provider call may take, the answer's body included. */
+const PROVIDER_CALL_TIMEOUT_MS = 10_000;
+
+export const CUSTODY_OPERATIONS = [
+  "get_wallet",
+  "sign",
+  "proposal.create",
+  "proposal.read",
+  "proposal.cancel",
+] as const;
+export type CustodyOperation = (typeof CUSTODY_OPERATIONS)[number];
+
+interface Verdict {
+  status: string;
+  providerStatus: string | null;
+}
+
+/** One provider call, reported once when it ends. `verdict` is null for a call that returns none. */
+export type ProviderCallRecord = {
+  provider: CustodyProvider;
+  operation: CustodyOperation;
+  durationMs: number;
+} & ({ outcome: "succeeded"; verdict: Verdict | null } | { outcome: "failed"; cause: unknown });
+
+export interface CustodyClientHooks {
+  /**
+   * Runs before every call that starts something at the provider (`sign`, `proposal.create`) and
+   * throws to refuse it. Reads and cancellations never ask.
+   */
+  admit(): Promise<void>;
+  onCall(record: ProviderCallRecord): void;
+}
+
+export interface CustodyClient {
+  getWallet(walletId: string, signal?: AbortSignal): Promise<{ address: Address }>;
+  sign: ((request: SignRequest, signal?: AbortSignal) => Promise<SignResult>) | undefined;
+  proposal:
+    | {
+        create(request: CreateProposalRequest, signal?: AbortSignal): Promise<Proposal>;
+        /** `signed` names the wallet and transaction the proposal was created for. */
+        read(ref: ProposalRef, signed: SignRequest, signal?: AbortSignal): Promise<ProposalReading>;
+        cancel(providerId: string, signal?: AbortSignal): Promise<CancelResult>;
+      }
+    | undefined;
+}
+
+function settledOrAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+    work.then(resolve, reject).finally(() => signal.removeEventListener("abort", onAbort));
+  });
+}
+
+function verdictOf(result: { status: string; providerStatus: string }): Verdict {
+  return { status: result.status, providerStatus: result.providerStatus };
+}
+
+/** Passes a result through unless it carries a signature that is not the wallet's over the transaction. */
+async function withVerifiedSignature<T extends SignResult | ProposalReading>(
+  result: T,
+  { wallet, transaction }: SignRequest
+): Promise<T> {
+  if (
+    result.status === "signed" &&
+    !(await isSignatureOver(wallet.address, result.signature, transaction.messageBytes))
+  ) {
+    throw new ProviderCallError("invalid_signature", null);
+  }
+  return result;
+}
+
+/**
+ * Binds a provider's handlers to a sender. Every provider call goes through the one wrapper here:
+ * admission for calls that start something, the per-call deadline, one {@link ProviderCallRecord},
+ * and classification of a call that got no answer. A signature is returned only after it verifies
+ * against the wallet address and transaction the caller named.
+ */
+export function createCustodyClient(
+  provider: CustodyProviderDefinition,
+  sender: Sender,
+  hooks: CustodyClientHooks
+): CustodyClient {
+  async function call<T>(
+    operation: CustodyOperation,
+    callerSignal: AbortSignal | undefined,
+    work: (send: Send) => Promise<T>,
+    verdict: (result: T) => Verdict | null
+  ): Promise<T> {
+    // Admission comes first and is not a provider call: a refusal is neither timed nor recorded.
+    if (operation === "sign" || operation === "proposal.create") await hooks.admit();
+    const startedAt = Date.now();
+    const timeout = AbortSignal.timeout(PROVIDER_CALL_TIMEOUT_MS);
+    const signal = callerSignal ? AbortSignal.any([callerSignal, timeout]) : timeout;
+    const send: Send = async (request) => {
+      try {
+        return await sender(request, signal);
+      } catch (cause) {
+        // The caller giving up is its own reason, not a provider failure.
+        callerSignal?.throwIfAborted();
+        if (cause instanceof ProviderCallError) throw cause;
+        throw new ProviderCallError("no_answer", null, { cause });
+      }
+    };
+    try {
+      signal.throwIfAborted();
+      // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
+      const result = await settledOrAborted(work(send), signal);
+      hooks.onCall({
+        provider: provider.id,
+        operation,
+        durationMs: Date.now() - startedAt,
+        outcome: "succeeded",
+        verdict: verdict(result),
+      });
+      return result;
+    } catch (thrown) {
+      const cause =
+        thrown === timeout.reason
+          ? new ProviderCallError("no_answer", null, { cause: thrown })
+          : thrown;
+      hooks.onCall({
+        provider: provider.id,
+        operation,
+        durationMs: Date.now() - startedAt,
+        outcome: "failed",
+        cause,
+      });
+      throw cause;
+    }
+  }
+
+  const { sign, proposal } = provider;
+  return {
+    getWallet: (walletId, signal) =>
+      call(
+        "get_wallet",
+        signal,
+        (send) => provider.getWallet(send, walletId),
+        () => null
+      ),
+    sign: sign
+      ? (request, signal) =>
+          call(
+            "sign",
+            signal,
+            async (send) => withVerifiedSignature(await sign(send, request), request),
+            verdictOf
+          )
+      : undefined,
+    proposal: proposal
+      ? {
+          create: (request, signal) =>
+            call(
+              "proposal.create",
+              signal,
+              async (send) => withVerifiedSignature(await proposal.create(send, request), request),
+              verdictOf
+            ),
+          read: (ref, signed, signal) =>
+            call(
+              "proposal.read",
+              signal,
+              async (send) => withVerifiedSignature(await proposal.read(send, ref), signed),
+              (reading) => (reading.status === "not_found" ? null : verdictOf(reading))
+            ),
+          cancel: (providerId, signal) =>
+            call(
+              "proposal.cancel",
+              signal,
+              (send) => proposal.cancel(send, providerId),
+              (result) => ({ status: result.status, providerStatus: null })
+            ),
+        }
+      : undefined,
+  };
+}
