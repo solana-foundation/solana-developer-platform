@@ -639,7 +639,7 @@ jobs:
         run: |
           set -euo pipefail
           ready=""
-          for attempt in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             if ready=$(curl -fsS http://127.0.0.1:8787/health/ready); then break; fi
             sleep 1
           done
