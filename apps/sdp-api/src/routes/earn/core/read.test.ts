@@ -2,6 +2,7 @@ import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { currentMinimumRpcSlot, observeRpcRead } from "@sdp/rpc/read-context";
 import type { EarnPositionsResponse } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
@@ -313,7 +314,7 @@ describe("Earn core read contracts", () => {
     });
   });
 
-  it("retains strategy requirements across metrics refresh and exposes their exact values", async () => {
+  it("retains provider defaults across metrics refresh despite unused stored participation", async () => {
     const participation = {
       requiresKyc: true,
       requiresKyb: false,
@@ -334,7 +335,7 @@ describe("Earn core read contracts", () => {
     expect(response.status).toBe(200);
     const payload = earnDiscoveryResponseSchema.parse(await response.json());
     expect(payload.data.strategies).toHaveLength(1);
-    expect(payload.data.strategies[0]).toMatchObject(participation);
+    expect(payload.data.strategies[0]).toMatchObject(earnStrategyParticipation("veda"));
     expect(readVaultPositions).not.toHaveBeenCalled();
   });
 

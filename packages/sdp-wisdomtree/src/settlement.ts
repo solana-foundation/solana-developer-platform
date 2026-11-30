@@ -11,9 +11,9 @@ import type {
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import { acceptTokenAmount, TokenAmountError } from "@sdp/solana/amount";
 import {
-  WISDOMTREE_ORDER_IN_FLIGHT_STATUSES,
   WISDOMTREE_ORDER_RECOVERY_STATUSES,
   WISDOMTREE_ORDER_SETTLED_STATUS,
+  WISDOMTREE_ORDER_STATUSES,
 } from "@sdp/types/earn-provider-orders";
 import { SPL_TOKEN_PROGRAMS, wellKnownDecimals, wellKnownMint } from "@sdp/types/well-known-tokens";
 import type { WisdomTreeFund } from "@sdp/types/wisdomtree-programs";
@@ -53,11 +53,15 @@ export async function readWisdomTreeSettlement(
   if (lookup.visibility === "not_visible")
     return { ...candidate, observation: { reason: "not_visible", httpStatus: lookup.httpStatus } };
   const { order } = lookup;
-  const matchesSource = purchase
-    ? order.conversion_order_hash === sourceSignature || order.deposit_hash === sourceSignature
-    : order.deposit_hash === sourceSignature;
+  const sourceHashes = purchase
+    ? [order.conversion_order_hash, order.deposit_hash]
+    : [order.deposit_hash];
+  const matchesSource = sourceHashes.some((hash) => hash === sourceSignature);
+  const sourceHashesComplete = sourceHashes.every(
+    (hash) => hash !== undefined && hash !== null && hash !== ""
+  );
   if (
-    !matchesSource ||
+    (!matchesSource && sourceHashesComplete) ||
     order.settlement_wallet_address !== owner ||
     order.exchange_code !== fund.exchangeCode ||
     order.token_contract_address !== fund.mint ||
@@ -72,14 +76,15 @@ export async function readWisdomTreeSettlement(
     );
   }
 
+  if (!WISDOMTREE_ORDER_STATUSES.some((status) => status === order.status))
+    candidate.observation = { reason: "unknown_status", status: order.status };
+  // Missing correlation is not conflicting evidence: a later provider read can
+  // populate either accepted purchase hash or the withdrawal's deposit hash.
+  if (!matchesSource) return candidate;
   if (WISDOMTREE_ORDER_RECOVERY_STATUSES.some((status) => status === order.status))
     return { ...candidate, phase: "recovery_required" };
   // Even a token-delivered intermediate status is not the issuer's completed order.
-  if (order.status !== WISDOMTREE_ORDER_SETTLED_STATUS) {
-    if (WISDOMTREE_ORDER_IN_FLIGHT_STATUSES.some((status) => status === order.status))
-      return candidate;
-    return { ...candidate, observation: { reason: "unknown_status", status: order.status } };
-  }
+  if (order.status !== WISDOMTREE_ORDER_SETTLED_STATUS) return candidate;
   const destination = purchase ? order.issuer_order_hash : order.conversion_order_hash;
   if (destination === undefined || destination === null || destination === "") return candidate;
   if (destination === sourceSignature || !isSignature(destination))

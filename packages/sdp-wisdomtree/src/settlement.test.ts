@@ -123,6 +123,52 @@ describe("WisdomTree shared settlement capability", () => {
     });
   });
 
+  it.each(["deposit", "withdrawal"] as const)(
+    "keeps a %s with absent source hashes pending until correlation appears",
+    async (direction) => {
+      const {
+        conversion_order_hash: _conversion,
+        deposit_hash: _deposit,
+        ...pending
+      } = order(direction);
+      connect(pending);
+      const input = direction === "deposit" ? deposit : withdrawal;
+      expect(await client().readProviderSettlement(ctx, input)).toMatchObject({
+        destinationSignature: null,
+        phase: "processing",
+      });
+      connect(order(direction));
+      expect(await client().readProviderSettlement(ctx, input)).toMatchObject({
+        destinationSignature: DESTINATION,
+      });
+    }
+  );
+
+  it.each([null, ""])("keeps unpopulated purchase hashes %j pending", async (hash) => {
+    connect({ ...order(), conversion_order_hash: hash, deposit_hash: hash });
+    expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+      destinationSignature: null,
+      phase: "processing",
+    });
+  });
+
+  it("waits for a missing alternative source hash without suppressing unknown-status diagnostics", async () => {
+    connect({
+      ...order(),
+      conversion_order_hash: OTHER,
+      deposit_hash: null,
+      status: "A future status",
+    });
+    expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+      destinationSignature: null,
+      observation: { reason: "unknown_status", status: "A future status" },
+    });
+    connect(order());
+    expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+      destinationSignature: DESTINATION,
+    });
+  });
+
   it.each([403, 404])("keeps an inaccessible or unrecorded order pending (%i)", async (status) => {
     connect(order(), status);
     expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({

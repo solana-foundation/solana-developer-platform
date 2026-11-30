@@ -21,6 +21,13 @@ export const WISDOMTREE_ORDER_IN_FLIGHT_STATUSES = [
   "Settling - Conversion Token Received",
 ] as const;
 
+/** Complete known lifecycle vocabulary, derived from its canonical status sets. */
+export const WISDOMTREE_ORDER_STATUSES = [
+  ...WISDOMTREE_ORDER_IN_FLIGHT_STATUSES,
+  WISDOMTREE_ORDER_SETTLED_STATUS,
+  ...WISDOMTREE_ORDER_RECOVERY_STATUSES,
+] as const;
+
 /** A definitive correlation failure holds settlement for investigation, never a new send. */
 export const EARN_PROVIDER_SETTLEMENT_MISMATCH_REASONS = [
   "amount_mismatch",
