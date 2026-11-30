@@ -349,12 +349,12 @@ gcloud run jobs update sdp-prod-api-public-migrate \
 
 Safe Proxy is its own Cloud Run service (`sdp-<env>-safe-proxy`) with its own image repository and its own deploy account in each environment. It deploys from four workflows, one per environment, and from nothing else:
 
-| Environment | Workflow | Starts on |
-| --- | --- | --- |
-| dev | `deploy-safe-proxy-gcp-dev.yml` | a push to `main` that touches the app, its workspace packages or the lockfile; manual dispatch |
-| stage | `deploy-safe-proxy-gcp-stage.yml` | the same pushes; manual dispatch |
-| beta | `deploy-safe-proxy-gcp-beta.yml` | dispatched by the stage workflow once stage serves the commit |
-| prod | `deploy-safe-proxy-gcp-prod.yml` | dispatched by the stage workflow once stage serves the commit, when `CONTINUOUS_PROD_DEPLOY` is `true`; runs in the `production` environment |
+| Environment | Workflow                          | Starts on                                                                                                                                    |
+| ----------- | --------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| dev         | `deploy-safe-proxy-gcp-dev.yml`   | a push to `main` that touches the app, its workspace packages or the lockfile; manual dispatch                                               |
+| stage       | `deploy-safe-proxy-gcp-stage.yml` | the same pushes; manual dispatch                                                                                                             |
+| beta        | `deploy-safe-proxy-gcp-beta.yml`  | dispatched by the stage workflow once stage serves the commit                                                                                |
+| prod        | `deploy-safe-proxy-gcp-prod.yml`  | dispatched by the stage workflow once stage serves the commit, when `CONTINUOUS_PROD_DEPLOY` is `true`; runs in the `production` environment |
 
 Each workflow signs in as that environment's Safe Proxy deploy account, builds the image, pushes it, deploys the pushed digest and confirms that digest takes all traffic. It changes the image and nothing else; every other setting on the service belongs to sdp-infra.
 
@@ -365,10 +365,10 @@ The workflows must keep their file names and must not be called from another wor
 
 What each identity can touch:
 
-| Identity | Can | Cannot |
-| --- | --- | --- |
+| Identity                  | Can                                                                                                      | Cannot                                                                                       |
+| ------------------------- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
 | Safe Proxy deploy account | push to the Safe Proxy image repository; deploy revisions of the Safe Proxy service and move its traffic | touch sdp-api, cron, jobs or any other service; change who may call Safe Proxy; read secrets |
-| sdp-api deploy account | deploy sdp-api, cron and their jobs | deploy Safe Proxy or push to its image repository |
+| sdp-api deploy account    | deploy sdp-api, cron and their jobs                                                                      | deploy Safe Proxy or push to its image repository                                            |
 
 ### Safe Proxy rollback
 
