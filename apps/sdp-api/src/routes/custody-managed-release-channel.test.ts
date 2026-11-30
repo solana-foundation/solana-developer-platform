@@ -23,7 +23,6 @@ const ORGANIZATION_ID = "org_managed_release_channel";
 const PROJECT_ID = "prj_managed_release_channel";
 const USER_ID = "usr_managed_release_channel";
 const PRIVY_CONFIG_ID = "cust_managed_channel_privy";
-const ANCHORAGE_CONFIG_ID = "cust_managed_channel_anchorage";
 const API_KEY = {
   id: "key_managed_release_channel",
   raw: "sk_test_managed_release_channel",
@@ -43,7 +42,6 @@ const CACHED_API_KEY: SeededApiKey = {
 const PUBLIC_KEYS = {
   privyA: TEST_SOLANA_ADDRESSES.wallet1,
   privyB: TEST_SOLANA_ADDRESSES.wallet2,
-  anchorage: TEST_SOLANA_ADDRESSES.wallet3,
 } as const;
 
 describe("Managed custody out of the release channel", () => {
@@ -76,13 +74,6 @@ describe("Managed custody out of the release channel", () => {
       data: {
         wallets: [
           configWallet({
-            id: "cwlt_managed_channel_anchorage",
-            custodyConfigId: ANCHORAGE_CONFIG_ID,
-            provider: "anchorage",
-            walletId: "anchorage_managed_channel",
-            publicKey: PUBLIC_KEYS.anchorage,
-          }),
-          configWallet({
             id: "cwlt_managed_channel_privy_a",
             custodyConfigId: PRIVY_CONFIG_ID,
             provider: "privy",
@@ -104,15 +95,15 @@ describe("Managed custody out of the release channel", () => {
 
   it("refuses Config wallet deletion before any Provider call", async () => {
     const response = await send("/v1/wallets", "DELETE", {
-      walletId: "anchorage_managed_channel",
-      provider: "anchorage",
+      walletId: "privy_managed_channel_a",
+      provider: "privy",
     });
 
     expect(response.status).toBe(403);
-    expect(await response.json()).toEqual(channelRefusalBody("anchorage"));
+    expect(await response.json()).toEqual(channelRefusalBody("privy"));
     expect(
       await getDb(env).queryOne("SELECT status FROM custody_wallets WHERE id = ?", [
-        "cwlt_managed_channel_anchorage",
+        "cwlt_managed_channel_privy_a",
       ])
     ).toEqual({ status: "active" });
     expect(fetch).not.toHaveBeenCalled();
@@ -222,14 +213,6 @@ async function seedFixture(): Promise<void> {
         configEncrypted: "not-read",
         status: "active",
       },
-      {
-        id: ANCHORAGE_CONFIG_ID,
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "anchorage",
-        configEncrypted: "not-read",
-        status: "active",
-      },
     ],
     wallets: [
       {
@@ -246,15 +229,6 @@ async function seedFixture(): Promise<void> {
         owner: { kind: "config", custodyConfigId: PRIVY_CONFIG_ID },
         walletId: "privy_managed_channel_b",
         publicKey: PUBLIC_KEYS.privyB,
-        label: null,
-        purpose: null,
-        status: "active",
-      },
-      {
-        id: "cwlt_managed_channel_anchorage",
-        owner: { kind: "config", custodyConfigId: ANCHORAGE_CONFIG_ID },
-        walletId: "anchorage_managed_channel",
-        publicKey: PUBLIC_KEYS.anchorage,
         label: null,
         purpose: null,
         status: "active",

@@ -42,23 +42,6 @@ describe("Managed custody config adapters", () => {
       message: "Custody configuration must be a valid JSON object",
     });
   });
-
-  it("builds an anchorage adapter that refuses to sign", async () => {
-    const record: SigningConfigRecord = {
-      ...createRecord({
-        config: await encryptConfig(JSON.stringify({})),
-      }),
-      provider: "anchorage",
-    };
-
-    const adapter = await createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record);
-
-    expect(adapter.providerId).toBe("anchorage");
-    await expect(adapter.getTransactionSigner()).rejects.toMatchObject({
-      code: "INVALID_REQUEST",
-      message: "Provider does not support transaction signing: anchorage",
-    });
-  });
 });
 
 async function encryptConfig(plaintext: string): Promise<string> {
