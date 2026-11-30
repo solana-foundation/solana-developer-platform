@@ -1,4 +1,4 @@
-import { type Address, address } from "@solana/kit";
+import type { Address } from "@solana/kit";
 import { parseAnswer, type Signed } from "#/outcome";
 import type { CustodyProviderDefinition } from "#/provider";
 import {
@@ -13,11 +13,10 @@ import {
 export const localProvider = {
   id: "local",
   async getWallet(send): Promise<{ address: Address }> {
-    const answer = parseAnswer(
+    return parseAnswer(
       localWalletAnswerSchema,
       await send({ method: "GET", path: LOCAL_WALLET_PATH })
     );
-    return { address: address(answer.address) };
   },
   async sign(send, { transaction }): Promise<Signed> {
     const answer = parseAnswer(

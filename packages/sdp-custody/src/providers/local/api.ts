@@ -1,4 +1,4 @@
-import { getBase64Codec, isSignatureBytes, type ReadonlyUint8Array } from "@solana/kit";
+import { getBase64Codec, isAddress, isSignatureBytes, type ReadonlyUint8Array } from "@solana/kit";
 import { z } from "zod";
 
 const base64 = getBase64Codec();
@@ -7,10 +7,11 @@ const base64 = getBase64Codec();
 export const LOCAL_WALLET_PATH = "/wallet";
 export const LOCAL_SIGN_PATH = "/sign";
 
-export const localWalletAnswerSchema = z.object({ address: z.string() });
+export const localWalletAnswerSchema = z.object({ address: z.string().refine(isAddress) });
 
 export const localSignBodySchema = z.object({
-  message: z.base64().transform((message) => base64.encode(message)),
+  // Copied into its own buffer: the installed Kit signs a view's whole backing buffer.
+  message: z.base64().transform((message) => new Uint8Array(base64.encode(message))),
 });
 
 export const localSignAnswerSchema = z.object({

@@ -121,21 +121,14 @@ export function createCustodyClient(
         throw new ProviderCallError("no_answer", null, { cause });
       }
     };
+    let result: T;
     try {
       signal.throwIfAborted();
       // Raced as well as signalled, so the bound holds for a sender that ignores its signal.
-      const result = await settledOrAborted(work(send), signal);
-      hooks.onCall({
-        provider: provider.id,
-        operation,
-        durationMs: Date.now() - startedAt,
-        outcome: "succeeded",
-        verdict: verdict(result),
-      });
-      return result;
+      result = await settledOrAborted(work(send), signal);
     } catch (thrown) {
       const cause =
-        thrown === timeout.reason
+        timeout.aborted && thrown === timeout.reason
           ? new ProviderCallError("no_answer", null, { cause: thrown })
           : thrown;
       hooks.onCall({
@@ -147,6 +140,14 @@ export function createCustodyClient(
       });
       throw cause;
     }
+    hooks.onCall({
+      provider: provider.id,
+      operation,
+      durationMs: Date.now() - startedAt,
+      outcome: "succeeded",
+      verdict: verdict(result),
+    });
+    return result;
   }
 
   const { sign, proposal } = provider;
