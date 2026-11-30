@@ -33,7 +33,10 @@ describe("OpenAPI response delivery", () => {
   it("lists production as its server when no public origin is configured", async () => {
     const response = await openapi.request("/", {}, stableEnv);
     const { servers } = await response.json();
-    expect(servers).toContainEqual({ url: "https://sdp-api.solana.com", description: "Production" });
+    expect(servers).toContainEqual({
+      url: "https://sdp-api.solana.com",
+      description: "Production",
+    });
   });
 
   it("lists this deployment as its server, never production", async () => {
