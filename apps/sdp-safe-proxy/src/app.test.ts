@@ -104,6 +104,17 @@ for (const [name, status, error, path, request, app] of ownAnswers) {
   });
 }
 
+it("answers readiness with the revision and commit it was created with, to a request with no caller identity", async (t) => {
+  const forwardApp = createForwardApp(t);
+  const answer = await forwardApp.send("/health/ready", { token: null });
+  assert.equal(answer.status, 200);
+  assert.deepEqual(await answer.json(), {
+    status: "ok",
+    revision: "sdp-safe-proxy-00042-q7z",
+    commit: "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e3f8b4d9a0c",
+  });
+});
+
 it("a local proxy takes a caller only on its loopback address, by the name it gives", async (t) => {
   const local = createForwardApp(t, { caller: localCaller({ hostname: "127.0.0.1", port: 8791 }) });
   const answers = [];

@@ -37,6 +37,8 @@ function privyCredentials() {
 async function cloudRun() {
   const cloud = readEnv({
     PORT: positiveInteger,
+    K_REVISION: z.string().min(1),
+    SDP_BUILD_SHA: z.string().min(1),
     SAFE_PROXY_AUDIENCE: z.url({ protocol: /^https$/ }),
     SAFE_PROXY_API_CALLER: z.email(),
     SAFE_PROXY_CRON_CALLER: z.email(),
@@ -57,13 +59,18 @@ async function cloudRun() {
       callerEmails: { api: cloud.SAFE_PROXY_API_CALLER, cron: cloud.SAFE_PROXY_CRON_CALLER },
     }),
     listensOn: { port: cloud.PORT },
+    build: { revision: cloud.K_REVISION, commit: cloud.SDP_BUILD_SHA },
   };
 }
 
 function local() {
   const { SDP_SAFE_PROXY_PORT: port } = readEnv({ SDP_SAFE_PROXY_PORT: positiveInteger });
   const listensOn = { hostname: "127.0.0.1", port };
-  return { caller: localCaller(listensOn), listensOn };
+  return {
+    caller: localCaller(listensOn),
+    listensOn,
+    build: { revision: "local", commit: "local" },
+  };
 }
 
 const runtime = process.env.K_SERVICE === undefined ? local() : await cloudRun();
@@ -75,6 +82,7 @@ const app = createApp({
     privy: inReleaseChannel("privy") ? privyCredentials() : null,
   },
   providerTimeoutMs: env.SAFE_PROXY_PROVIDER_TIMEOUT_MS,
+  build: runtime.build,
 });
 
 const server = serve({ fetch: app.fetch, ...runtime.listensOn });

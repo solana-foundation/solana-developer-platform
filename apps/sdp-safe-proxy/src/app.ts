@@ -19,12 +19,21 @@ export interface AppDependencies {
   caller: MiddlewareHandler<AppEnv>;
   credentials: ProviderCredentials;
   providerTimeoutMs: number;
+  build: { revision: string; commit: string };
 }
 
 export function createApp(dependencies: AppDependencies): Hono<AppEnv> {
   const app = new Hono<AppEnv>();
 
   app.get("/health", (c) => c.json({ status: "ok" }));
+
+  app.get("/health/ready", (c) =>
+    c.json({
+      status: "ok",
+      revision: dependencies.build.revision,
+      commit: dependencies.build.commit,
+    })
+  );
 
   app.use(requestId());
 

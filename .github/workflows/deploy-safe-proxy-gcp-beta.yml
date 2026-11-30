@@ -1,0 +1,106 @@
+name: Deploy Safe Proxy to Cloud Run (beta)
+
+# Starts on its own and is never called from another workflow: the beta Safe Proxy deploy account
+# accepts a sign-in only from a run that this file started, on main. The stage workflow dispatches
+# it once stage serves the commit.
+on:
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Commit on main to build and deploy (40 hex characters)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: safe-proxy-gcp-deploy-beta
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and deploy
+    if: >-
+      github.repository == 'solana-foundation/solana-developer-platform' &&
+      github.ref == 'refs/heads/main' &&
+      vars.SAFE_PROXY_BETA_DEPLOY_WIF_PROVIDER != '' && vars.SAFE_PROXY_BETA_DEPLOY_SA != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PROJECT_ID: solana-developer-platform-beta
+      REGION: us-central1
+      REPO: sdp-beta-safe-proxy
+      SERVICE: sdp-beta-safe-proxy
+      DEPLOY_SHA: ${{ inputs.sha }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          fetch-depth: 0
+
+      - name: Check out the commit, which must be on main
+        run: |
+          set -euo pipefail
+          [[ "${DEPLOY_SHA}" =~ ^[0-9a-f]{40}$ ]]
+          git merge-base --is-ancestor "${DEPLOY_SHA}" origin/main
+          git checkout --detach "${DEPLOY_SHA}"
+
+      - name: Authenticate to GCP
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.SAFE_PROXY_BETA_DEPLOY_WIF_PROVIDER }}
+          service_account: ${{ vars.SAFE_PROXY_BETA_DEPLOY_SA }}
+
+      - name: Set up gcloud
+        uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+
+      - name: Configure Docker for Artifact Registry
+        run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
+
+      - name: Build and push image
+        run: |
+          set -euo pipefail
+          TAG="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/sdp-safe-proxy:${DEPLOY_SHA}"
+          docker build -f apps/sdp-safe-proxy/Dockerfile --build-arg GIT_SHA="${DEPLOY_SHA}" -t "${TAG}" .
+          docker push "${TAG}"
+          # Deploy the pushed digest, so the revision cannot follow a moved tag.
+          IMAGE="$(docker inspect --format '{{index .RepoDigests 0}}' "${TAG}")"
+          echo "IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+
+      - name: Record the revision serving before this deploy
+        run: |
+          set -euo pipefail
+          # The rollback target, should this deploy need undoing.
+          PREVIOUS="$(gcloud run services describe "${SERVICE}" \
+            --region "${REGION}" --project "${PROJECT_ID}" --format json \
+            | jq -r '[.status.traffic[] | select((.percent // 0) > 0) | .revisionName] | join(", ")')"
+          echo "Serving before this deploy: \`${PREVIOUS}\`" >> "${GITHUB_STEP_SUMMARY}"
+
+      - name: Deploy service
+        run: |
+          # Changes the image and nothing else: Terraform owns every other setting on the service.
+          # Returns once the new revision has passed its startup probe; a revision that fails to
+          # start fails this step and the previous one keeps serving.
+          gcloud run services update "${SERVICE}" \
+            --region "${REGION}" --project "${PROJECT_ID}" --image "${IMAGE}"
+
+      - name: Confirm the pushed digest takes all traffic
+        run: |
+          set -euo pipefail
+          STATE="$(gcloud run services describe "${SERVICE}" \
+            --region "${REGION}" --project "${PROJECT_ID}" --format json \
+            | jq --arg image "${IMAGE}" '{
+                image_is_pushed_digest: (.spec.template.spec.containers[0].image == $image),
+                latest_revision_is_ready: (.status.latestReadyRevisionName == .status.latestCreatedRevisionName),
+                latest_revision: .status.latestCreatedRevisionName,
+                serving: [.status.traffic[] | select((.percent // 0) > 0) | {revisionName, percent}]
+              }')"
+          echo "${STATE}"
+          # Fails while traffic is pinned to an earlier revision after a rollback; see
+          # docs/ops/release-operations.md, "Safe Proxy".
+          jq -e '
+            .image_is_pushed_digest and .latest_revision_is_ready and
+            .serving == [{revisionName: .latest_revision, percent: 100}]
+          ' <<<"${STATE}" >/dev/null
