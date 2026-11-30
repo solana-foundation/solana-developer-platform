@@ -217,16 +217,14 @@ describe("custody adapter factories and the release channel", () => {
     );
     const logEvent = vi.spyOn(events, "logEvent");
 
-    await inSandboxScope(async () =>
-      (await build()).getPublicKey("privy-wallet-factory-release-channel")
-    );
+    await inSandboxScope(async () => (await build()).getTransactionSigner(PRIVY_WALLET_ID));
 
     expect(logEvent).toHaveBeenCalledWith(
       "info",
       expect.objectContaining({
         event: "sdp_api_vendor_call",
         vendor: "privy",
-        operation: "getPublicKey",
+        operation: "getTransactionSigner",
         outcome: "succeeded",
         custody_mode: mode,
         cluster: "devnet",
