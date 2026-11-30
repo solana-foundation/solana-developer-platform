@@ -107,7 +107,8 @@ export async function pollFireblocksSigningProposal(
   await repo.expire(row.id);
   // A dashboard viewer's status-read lease only dedups the provider read; cancellation
   // keeps its own claim, so an open page cannot starve a stopped request's cancellation.
-  if (await repo.claimPoll(row.id)) await readFireblocksSigningProposal(env, repo, row);
+  const readRan = await repo.claimPoll(row.id);
+  if (readRan) await readFireblocksSigningProposal(env, repo, row);
   await cancelFireblocksSigningProposal(env, repo, row.id);
-  return { row: await repo.require(row.id), polled: true };
+  return { row: await repo.require(row.id), polled: readRan };
 }
