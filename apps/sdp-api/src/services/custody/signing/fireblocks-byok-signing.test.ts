@@ -323,15 +323,8 @@ describe("Fireblocks BYOK policy refusals", () => {
     const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
     const signer = admittedSigner(
       await adapter.getTransactionSigner("fb_42", publicKey),
-      async () => ({ admitted: true }),
-      {
-        movement: "payments.transfer",
-        organizationId: "org_fireblocks_refusal",
-        projectId: "prj_fireblocks_refusal",
-        custodyWalletId: "cwlt_fireblocks_refusal",
-        provider: "fireblocks",
-        credential: null,
-      }
+      async () => {},
+      "fireblocks"
     );
     if (!isTransactionPartialSigner(signer)) throw new Error("Expected partial signer");
     return signer.signTransactions([testTransaction()]);

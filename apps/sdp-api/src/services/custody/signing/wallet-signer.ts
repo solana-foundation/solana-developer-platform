@@ -10,6 +10,7 @@ import {
   type SignatureBytes,
   type SignatureDictionary,
   type TransactionPartialSigner,
+  type TransactionSigner,
 } from "@solana/kit";
 import { custodyPolicyRefused, internalError } from "@/lib/errors";
 import {
@@ -18,27 +19,7 @@ import {
   type VendorCallDetails,
 } from "@/runtime/vendor-calls";
 
-/** A provider SDP's own custody client serves. */
-export type ClientCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
-
-export function isClientCustodyProvider(
-  provider: CustodyProvider
-): provider is ClientCustodyProvider {
-  return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
-}
-
-/** A resolved provider whose signatures come through SDP's own custody client. */
-export interface ClientSigningBackend {
-  kind: "client";
-  provider: ClientCustodyProvider;
-  custodyMode: CustodyMode;
-  sender: Sender;
-  /** Spacing between the requests of one batch, as the provider's request delay asks. */
-  requestDelayMs: number;
-}
-
-export interface CustodyClientSignerInput {
-  backend: ClientSigningBackend;
+export interface WalletSignerInput {
   wallet: WalletRef;
   /** Runs before every signature and throws to refuse it. */
   admit: () => Promise<void>;
@@ -46,30 +27,48 @@ export interface CustodyClientSignerInput {
   timeoutMs: number;
 }
 
+/** What a resolved custody provider hands the signer waist: a Kit signer for one wallet. */
+export type MakeWalletSigner = (input: WalletSignerInput) => Promise<TransactionSigner>;
+
+export type DefinedCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
+
+export function hasCustodyDefinition(
+  provider: CustodyProvider
+): provider is DefinedCustodyProvider {
+  return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
+}
+
+interface WalletSignerSetup extends WalletSignerInput {
+  provider: DefinedCustodyProvider;
+  custodyMode: CustodyMode;
+  sender: Sender;
+  /** Spacing between the requests of one batch, as the provider's request delay asks. */
+  requestDelayMs: number;
+}
+
 /**
  * The Kit signer for one wallet, built on the custody client. It signs transactions only, under
  * the wallet row's address. Each signature is admitted, bounded, logged once and verified by the
  * client; a refusal or a failed call becomes the API's error here, once.
  */
-export function custodyClientSigner({
-  backend,
+export function walletSigner({
+  provider,
+  custodyMode,
+  sender,
+  requestDelayMs,
   wallet,
   admit,
   timeoutMs,
-}: CustodyClientSignerInput): TransactionPartialSigner {
+}: WalletSignerSetup): TransactionPartialSigner {
   const details: VendorCallDetails = {
     boundary: "adapter_operation",
     cluster: currentClusterScope().cluster,
-    custody_mode: backend.custodyMode,
+    custody_mode: custodyMode,
   };
-  const client = createCustodyClient(
-    CUSTODY_PROVIDER_DEFINITIONS[backend.provider],
-    backend.sender,
-    {
-      admit,
-      onCall: (record) => logProviderCall(record, details),
-    }
-  );
+  const client = createCustodyClient(CUSTODY_PROVIDER_DEFINITIONS[provider], sender, {
+    admit,
+    onCall: (record) => logProviderCall(record, details),
+  });
   const sign = client.sign;
   if (!sign) throw internalError("Custody provider has no signing handler");
 
@@ -90,20 +89,21 @@ export function custodyClientSigner({
       try {
         return await Promise.all(
           transactions.map(async (transaction, index) => {
-            if (index > 0 && backend.requestDelayMs > 0) {
+            if (index > 0 && requestDelayMs > 0) {
               await getAbortablePromise(
-                new Promise((resolve) => setTimeout(resolve, index * backend.requestDelayMs)),
+                new Promise((resolve) => setTimeout(resolve, index * requestDelayMs)),
                 signal
               );
             }
             const result = await sign({ wallet, transaction }, signal);
-            return { [wallet.address]: signatureOf(result, backend.provider) };
+            return { [wallet.address]: signatureOf(result, provider) };
           })
         );
       } catch (error) {
+        const answer = apiErrorFor(error, signal);
         // The rest of the batch stops sending once one signature has failed.
         batch.abort(error);
-        throw apiErrorFor(error);
+        throw answer;
       } finally {
         clearTimeout(timer);
       }
@@ -144,28 +144,20 @@ function refusalFor(failed: Failed, provider: CustodyProvider): Error {
 }
 
 /**
- * Today's API answer for a provider call that returned no verdict: one that did not answer in
- * time is the signing timeout's `CUSTODY_ERROR`; any other is an unexpected error, as it was
- * before SDP had its own client.
+ * Only a provider that did not answer in time becomes the signing timeout's `CUSTODY_ERROR`: the
+ * client's per-call deadline (a `no_answer` with no cause) or this batch's signal ending the
+ * send. A connection failure, and every other failure, answers as an unexpected error, as it did
+ * before SDP had its own client. Read before the batch is aborted.
  */
-function apiErrorFor(error: unknown): unknown {
-  if (!(error instanceof ProviderCallError)) return error;
-  switch (error.kind) {
-    case "no_answer":
-      return new SigningError("The custody provider did not answer", "NETWORK_ERROR", error);
-    case "provider_fault":
-    case "unreadable_answer":
-    case "invalid_signature":
-    case "conflict":
-    case "credential":
-    case "rate_limited":
-    case "rejected":
-      return error;
-    default: {
-      const unhandled: never = error.kind;
-      throw new Error(`Unhandled provider call failure: ${String(unhandled)}`);
-    }
+function apiErrorFor(error: unknown, signal: AbortSignal): unknown {
+  if (
+    error instanceof ProviderCallError &&
+    error.kind === "no_answer" &&
+    (error.cause === undefined || (signal.aborted && error.cause === signal.reason))
+  ) {
+    return new SigningError("The custody provider did not answer", "NETWORK_ERROR", error);
   }
+  return error;
 }
 
 function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {

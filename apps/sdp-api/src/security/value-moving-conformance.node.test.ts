@@ -824,7 +824,7 @@ describe("value-moving authorization and replay conformance", () => {
   });
 
   it("never loads or creates a stored local signing key in a managed deployment", async () => {
-    const { createSigningBackendFromEncryptedConfig } = await import(
+    const { createSignerFromEncryptedConfig } = await import(
       "@/services/custody/signing/provider-adapter-factory"
     );
     const localRecord = {
@@ -853,12 +853,12 @@ describe("value-moving authorization and replay conformance", () => {
     const cipher = { decrypt } as never;
 
     await expect(
-      createSigningBackendFromEncryptedConfig(managedEnv, "org_1", localRecord, cipher)
+      createSignerFromEncryptedConfig(managedEnv, "org_1", localRecord, cipher)
     ).rejects.toThrow(/Local signing/);
     expect(decrypt).not.toHaveBeenCalled();
 
     await expect(
-      createSigningBackendFromEncryptedConfig(selfHostedEnv, "org_1", localRecord, cipher)
+      createSignerFromEncryptedConfig(selfHostedEnv, "org_1", localRecord, cipher)
     ).rejects.toThrow("decrypt reached");
 
     const { SigningService } = await import("@/services/custody/signing.service");

@@ -48,7 +48,7 @@ import * as meteredQuota from "@/middleware/metered-quota";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
-import { admittedSigner } from "@/services/custody/signing/admitted-signer";
+import { admittedSigner, signerAdmission } from "@/services/custody/signing/admitted-signer";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
@@ -706,13 +706,16 @@ describe("Earn core operation HTTP flow", () => {
           const subject = { custodyWalletId };
           return admittedSigner(
             { address: rawSigner.address, signTransactions: providerSign },
-            async () =>
-              decideMovement(
-                movement,
-                await readMoneyAdmissionFacts(binding, scope, movement, subject),
-                subject
-              ),
-            { ...scope, ...subject, movement, provider: "privy", credential: null }
+            signerAdmission(
+              async () =>
+                decideMovement(
+                  movement,
+                  await readMoneyAdmissionFacts(binding, scope, movement, subject),
+                  subject
+                ),
+              { ...scope, ...subject, movement, provider: "privy", credential: null }
+            ),
+            "privy"
           );
         }
       );
@@ -1954,13 +1957,16 @@ describe("Earn core operation HTTP flow", () => {
           const subject = { custodyWalletId };
           return admittedSigner(
             { address: rawSigner.address, signTransactions: providerSign },
-            async () =>
-              decideMovement(
-                movement,
-                await readMoneyAdmissionFacts(binding, scope, movement, subject),
-                subject
-              ),
-            { ...scope, ...subject, movement, provider: "privy", credential: null }
+            signerAdmission(
+              async () =>
+                decideMovement(
+                  movement,
+                  await readMoneyAdmissionFacts(binding, scope, movement, subject),
+                  subject
+                ),
+              { ...scope, ...subject, movement, provider: "privy", credential: null }
+            ),
+            "privy"
           );
         }
       );

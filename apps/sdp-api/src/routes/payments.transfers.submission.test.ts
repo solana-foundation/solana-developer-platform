@@ -114,15 +114,8 @@ describe("Payments routes — signed submission", () => {
                   throw options.custodyError;
                 },
               },
-              async () => ({ admitted: true }),
-              {
-                movement: "payments.transfer",
-                organizationId: TEST_ORG.id,
-                projectId: TEST_PROJECT.id,
-                custodyWalletId: TEST_CUSTODY_WALLET_ID,
-                provider: "privy",
-                credential: null,
-              }
+              async () => {},
+              "privy"
             )
           : source
       );

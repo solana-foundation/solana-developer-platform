@@ -34,13 +34,15 @@ import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
-import {
-  type ClientCustodyProvider,
-  type ClientSigningBackend,
-  isClientCustodyProvider,
-} from "./custody-client-signer";
-import { type CustodySenderCredential, createCustodySender } from "./custody-sender";
+import { createCustodySender } from "./custody-sender";
+import { keychainSigner } from "./keychain-signer";
 import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config";
+import {
+  type DefinedCustodyProvider,
+  hasCustodyDefinition,
+  type MakeWalletSigner,
+  walletSigner,
+} from "./wallet-signer";
 
 type AdapterFactoryContext<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = {
   env: Env;
@@ -53,14 +55,9 @@ type AdapterFactory<TParsed extends ProviderConfigRecord = ProviderConfigRecord>
   context: AdapterFactoryContext<TParsed>
 ) => Promise<SigningPort>;
 
-/** What a custody signer is built from: a keychain adapter, or SDP's own client and its sender. */
-export type CustodySigningBackend =
-  | { kind: "adapter"; adapter: SigningPort }
-  | ClientSigningBackend;
-
-type ClientCredentialReader<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = (
+type SignerFactory<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = (
   context: AdapterFactoryContext<TParsed>
-) => Promise<{ credential: CustodySenderCredential; requestDelayMs: number }>;
+) => Promise<MakeWalletSigner>;
 
 export interface PrivyCredentialAdapterInput {
   appId: string;
@@ -156,12 +153,12 @@ const providerAdapterFactories = {
     );
   },
 } satisfies {
-  [K in Exclude<ProviderConfigRecord["provider"], ClientCustodyProvider>]: AdapterFactory<
+  [K in Exclude<ProviderConfigRecord["provider"], DefinedCustodyProvider>]: AdapterFactory<
     Extract<ProviderConfigRecord, { provider: K }>
   >;
 };
 
-const clientCredentialReaders = {
+const walletSignerFactories = {
   local: async ({ orgId, parsed, cipher }) => {
     if (!parsed.encryptedPrivateKey) {
       throw new SigningError(
@@ -170,7 +167,15 @@ const clientCredentialReaders = {
       );
     }
     const privateKeyBase58 = await cipher.decrypt(orgId, parsed.encryptedPrivateKey);
-    return { credential: { provider: "local", privateKeyBase58 }, requestDelayMs: 0 };
+    const sender = await createCustodySender({ provider: "local", privateKeyBase58 });
+    return async (input) =>
+      walletSigner({
+        provider: "local",
+        custodyMode: "managed",
+        sender,
+        requestDelayMs: 0,
+        ...input,
+      });
   },
   privy: async ({ env, parsed }) => {
     const appId = env.PRIVY_APP_ID ?? parsed.privyAppId;
@@ -181,15 +186,10 @@ const clientCredentialReaders = {
         "PROVIDER_NOT_CONFIGURED"
       );
     }
-    return {
-      credential: { provider: "privy", appId, appSecret },
-      requestDelayMs: parsed.requestDelayMs ?? 0,
-    };
+    return privySigner("managed", { appId, appSecret }, parsed.requestDelayMs ?? 0);
   },
 } satisfies {
-  [K in ClientCustodyProvider]: ClientCredentialReader<
-    Extract<ProviderConfigRecord, { provider: K }>
-  >;
+  [K in DefinedCustodyProvider]: SignerFactory<Extract<ProviderConfigRecord, { provider: K }>>;
 };
 
 /**
@@ -201,15 +201,15 @@ const clientCredentialReaders = {
  * @param orgId - The organization that owns the config, the decryption context.
  * @param record - The stored custody config row.
  * @param cipher - Decrypts the config's sealed fields.
- * @returns The custody client's sender for a provider it serves, else the instrumented adapter.
+ * @returns What makes the config's provider's signer for one wallet.
  * @throws 403 when the (provider, managed) pair is outside the release channel.
  */
-export async function createSigningBackendFromEncryptedConfig(
+export async function createSignerFromEncryptedConfig(
   env: Env,
   orgId: string,
   record: SigningConfigRecord,
   cipher: CustodyCipher = createCustodyCipher(env)
-): Promise<CustodySigningBackend> {
+): Promise<MakeWalletSigner> {
   assertCustodyProviderAvailable(env, record.provider, "managed");
   // Checked before parsing, which can decrypt: a stored local key must never be
   // loaded in a managed deployment, whatever row exists.
@@ -217,30 +217,33 @@ export async function createSigningBackendFromEncryptedConfig(
     assertLocalSigningAllowed(env);
   }
   const parsed = await parseConfigRecord(env, orgId, record, cipher);
-  if (isClientCustodyProvider(parsed.provider)) {
-    const read = clientCredentialReaders[parsed.provider] as ClientCredentialReader;
-    const { credential, requestDelayMs } = await read({ env, orgId, parsed, cipher });
-    return {
-      kind: "client",
-      provider: parsed.provider,
-      custodyMode: "managed",
-      sender: await createCustodySender(credential),
-      requestDelayMs,
-    };
+  if (hasCustodyDefinition(parsed.provider)) {
+    const makeSigner = walletSignerFactories[parsed.provider] as SignerFactory;
+    return await makeSigner({ env, orgId, parsed, cipher });
   }
   const factory = providerAdapterFactories[parsed.provider] as AdapterFactory;
   // `return await`, not bare `return`: factories are async and can reject before
   // their first await. Some runtimes report the adopted, briefly
   // handler-less promise as an unhandled rejection — dropping the await fails
   // shared-module test runs and would log rejection noise in production.
-  return {
-    kind: "adapter",
-    adapter: instrumentCustodyPort(
+  return keychainSigner(
+    instrumentCustodyPort(
       parsed.provider,
       "managed",
       await factory({ env, orgId, parsed, cipher })
     ),
-  };
+    parsed.provider
+  );
+}
+
+async function privySigner(
+  custodyMode: CustodyMode,
+  credential: { appId: string; appSecret: string },
+  requestDelayMs: number
+): Promise<MakeWalletSigner> {
+  const sender = await createCustodySender({ provider: "privy", ...credential });
+  return async (input) =>
+    walletSigner({ provider: "privy", custodyMode, sender, requestDelayMs, ...input });
 }
 
 // Adapters cache one signer per wallet and kit rejects two signer objects for
@@ -354,28 +357,22 @@ function defineTimedCall<TArgs extends unknown[], TResult>(
  *
  * @param env - Process environment naming the release channel.
  * @param input - The connection's decrypted Privy credential and request delay.
- * @returns The custody client's sender for the Connection.
+ * @returns What makes the Connection's signer for one wallet.
  * @throws 403 when the (privy, byok) pair is outside the release channel.
  */
-export async function createPrivyBackendFromCredential(
+export async function createPrivySignerFromCredential(
   env: Env,
   input: PrivyCredentialAdapterInput
-): Promise<ClientSigningBackend> {
+): Promise<MakeWalletSigner> {
   assertCustodyProviderAvailable(env, "privy", "byok");
   if (!input.appId || !input.appSecret || !input.walletId) {
     throw new SigningError("Privy credential or wallet is unavailable", "PROVIDER_NOT_CONFIGURED");
   }
-  return {
-    kind: "client",
-    provider: "privy",
-    custodyMode: "byok",
-    sender: await createCustodySender({
-      provider: "privy",
-      appId: input.appId,
-      appSecret: input.appSecret,
-    }),
-    requestDelayMs: input.requestDelayMs ?? 0,
-  };
+  return privySigner(
+    "byok",
+    { appId: input.appId, appSecret: input.appSecret },
+    input.requestDelayMs ?? 0
+  );
 }
 
 /** Resolve only this connection's credentials and its exact stored vault wallet. */

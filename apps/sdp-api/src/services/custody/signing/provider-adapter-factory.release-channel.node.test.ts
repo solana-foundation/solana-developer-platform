@@ -2,8 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import {
   createFireblocksAdapterFromCredential,
-  createPrivyBackendFromCredential,
-  createSigningBackendFromEncryptedConfig,
+  createPrivySignerFromCredential,
+  createSignerFromEncryptedConfig,
   type PrivyCredentialAdapterInput,
 } from "@/services/custody/signing/provider-adapter-factory";
 import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
@@ -82,7 +82,7 @@ describe("custody adapter factories and the release channel", () => {
     const decrypt = createRejectingDecrypt();
 
     await expect(
-      createSigningBackendFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
+      createSignerFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
         encrypt: vi.fn<CustodyCipher["encrypt"]>(),
         decrypt,
       })
@@ -95,7 +95,7 @@ describe("custody adapter factories and the release channel", () => {
     const decrypt = createRejectingDecrypt();
 
     await expect(
-      createSigningBackendFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
+      createSignerFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
         encrypt: vi.fn<CustodyCipher["encrypt"]>(),
         decrypt,
       })
@@ -108,7 +108,7 @@ describe("custody adapter factories and the release channel", () => {
     const read = vi.fn();
 
     await expect(
-      createPrivyBackendFromCredential(createEnv(), createObservedCredential(read))
+      createPrivySignerFromCredential(createEnv(), createObservedCredential(read))
     ).rejects.toEqual(custodyProviderNotInReleaseChannel("privy", "byok"));
     expect(read).not.toHaveBeenCalled();
   });
@@ -135,13 +135,13 @@ describe("custody adapter factories and the release channel", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("builds a BYOK Privy signer backend while only Managed is out of channel", async () => {
+  it("builds a BYOK Privy signer while only Managed is out of channel", async () => {
     custodyReleaseChannel.outOfChannelMode = "managed";
     const read = vi.fn();
 
     await expect(
-      createPrivyBackendFromCredential(createEnv(), createObservedCredential(read))
-    ).resolves.toMatchObject({ provider: "privy", custodyMode: "byok" });
+      createPrivySignerFromCredential(createEnv(), createObservedCredential(read))
+    ).resolves.toBeTypeOf("function");
     expect(read).toHaveBeenCalled();
   });
 });

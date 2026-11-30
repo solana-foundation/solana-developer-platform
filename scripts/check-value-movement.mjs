@@ -147,7 +147,7 @@ export const CAPABILITIES = [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
         // biome-ignore lint/security/noSecrets: a function name, not a secret.
-        name: "createSigningBackendFromEncryptedConfig",
+        name: "createSignerFromEncryptedConfig",
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
@@ -159,8 +159,7 @@ export const CAPABILITIES = [
     symbols: [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
-        // biome-ignore lint/security/noSecrets: a function name, not a secret.
-        name: "createPrivyBackendFromCredential",
+        name: "createPrivySignerFromCredential",
       },
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
@@ -175,19 +174,14 @@ export const CAPABILITIES = [
     why: "Binds a provider definition to a sender; only the custody signer, which admits every signature, may.",
     symbols: [{ file: "packages/sdp-custody/src/client.ts", name: "createCustodyClient" }],
     owners: [CUSTODY_PACKAGE],
-    allow: [`${API}/services/custody/signing/custody-client-signer.ts`],
+    allow: [`${API}/services/custody/signing/wallet-signer.ts`],
   },
   {
-    id: "custody-client-signer",
-    why: "Builds a custody signer from a resolved sender; only the custody signer waist may.",
-    symbols: [
-      {
-        file: `${API}/services/custody/signing/custody-client-signer.ts`,
-        name: "custodyClientSigner",
-      },
-    ],
-    owners: [`${API}/services/custody/signing/custody-client-signer.ts`],
-    allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
+    id: "wallet-signer",
+    why: "Builds a custody signer from a resolved sender; only the signer factory, whose signers the custody signer waist admits, may.",
+    symbols: [{ file: `${API}/services/custody/signing/wallet-signer.ts`, name: "walletSigner" }],
+    owners: [`${API}/services/custody/signing/wallet-signer.ts`],
+    allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
     id: "custody-provider-sender",
@@ -201,7 +195,7 @@ export const CAPABILITIES = [
   },
   {
     id: "custody-sender-choice",
-    why: "Turns a resolved credential into a provider sender; only the signing backend factory may.",
+    why: "Turns a resolved credential into a provider sender; only the signer factory may.",
     symbols: [
       { file: `${API}/services/custody/signing/custody-sender.ts`, name: "createCustodySender" },
     ],

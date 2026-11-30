@@ -43,10 +43,8 @@ import type { SigningConfigRecord } from "@/services/adapters/signing";
 import * as credentialSecretStore from "@/services/credential-secret-store";
 import * as custodyProvisioning from "@/services/custody/provisioning";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import {
-  type CustodySigningBackend,
-  createSigningBackendFromEncryptedConfig,
-} from "@/services/custody/signing/provider-adapter-factory";
+import { keychainSigner } from "@/services/custody/signing/keychain-signer";
+import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { createSigningService } from "@/services/custody/signing.service";
 import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
@@ -1247,6 +1245,24 @@ describe("CustodyRuntimeTargets", () => {
       expect(error.code).toBe("NETWORK_ERROR");
     });
 
+    it("answers a Privy call that fails to connect as an unexpected error, not the signing network error", async () => {
+      const wallet = await seedPrivyWallet("managed");
+      const signer = await exitSigner(wallet.custodyWalletId);
+      const transport = new TypeError("fetch failed");
+      providerFetch.mockRejectedValueOnce(transport);
+
+      const error = await signer.signTransactions([transactionFor(wallet.address)]).then(
+        () => {
+          throw new Error("A call that failed to connect signed");
+        },
+        (error: unknown) => error
+      );
+
+      assert.instanceOf(error, ProviderCallError);
+      expect(error.kind).toBe("no_answer");
+      expect(error.cause).toBe(transport);
+    });
+
     it("spaces a Connection's signing requests by its request delay", async () => {
       const wallet = await seedPrivyWallet("byok");
       await getDb(env).execute(
@@ -1297,7 +1313,7 @@ describe("CustodyRuntimeTargets", () => {
       `cwlt_${config.id}`,
       "recurring.cancel",
       (organizationId, record) =>
-        createSigningBackendFromEncryptedConfig(
+        createSignerFromEncryptedConfig(
           { ...env, SDP_DEPLOYMENT_MODE: "self_hosted" },
           organizationId,
           record,
@@ -1661,9 +1677,9 @@ function createConfigAdapterFactory(signerAddress: string) {
       signTransactions: vi.fn(async () => []),
     })),
   };
-  const backend: CustodySigningBackend = { kind: "adapter", adapter };
+  const makeSigner = keychainSigner(adapter, "privy");
 
-  return vi.fn(async (_orgId: string, _config: SigningConfigRecord) => backend);
+  return vi.fn(async (_orgId: string, _config: SigningConfigRecord) => makeSigner);
 }
 
 interface SeededPrivyWallet {

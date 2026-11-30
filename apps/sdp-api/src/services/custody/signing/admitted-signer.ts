@@ -72,8 +72,24 @@ function isSameCredential(
 }
 
 /**
- * The check a custody signer runs before each signature: the movement is still admitted, and a
- * Connection signer's credential is still the one it was built from. Throws to refuse.
+ * The check a custody signer runs before each signature, for one movement
+ * (HOO-1955, HOO-2099). It decides admission again, from live rows, and refuses what
+ * is no longer admitted: a start the organization may no longer make, or any
+ * movement, exits included, the ambient credential may no longer make with
+ * this wallet (revoked, out of its wallet scope). An exit never depends on the
+ * organization, so a suspended one can always unwind. A flow that holds a
+ * signer across slow calls (Private Channels' gateway reads, retries)
+ * therefore cannot sign after a suspension or revocation landed in between.
+ *
+ * Deciding at signing rather than at resolution also keeps work that only
+ * confirms an earlier signature working: several flows resolve a signer before
+ * they know whether they still need one.
+ *
+ * A Connection signer also holds the BYOK credential it was built from, and
+ * each signature checks that the Connection still uses that exact credential.
+ * A signer resolved before the tenant rotated or revoked it at SDP refuses to
+ * sign rather than keep using the old secret, which SDP cannot invalidate at
+ * the provider.
  */
 export function signerAdmission(
   decide: () => Promise<MoneyAdmissionDecision>,
@@ -112,36 +128,17 @@ export function signerAdmission(
 }
 
 /**
- * The custody signer for one movement (HOO-1955, HOO-2099). Each time it is
- * asked to sign it decides admission again, from live rows, and refuses what
- * is no longer admitted: a start the organization may no longer make, or any
- * movement, exits included, the ambient credential may no longer make with
- * this wallet (revoked, out of its wallet scope). An exit never depends on the
- * organization, so a suspended one can always unwind. A flow that holds a
- * signer across slow calls (Private Channels' gateway reads, retries)
- * therefore cannot sign after a suspension or revocation landed in between.
- *
- * Deciding at signing rather than at resolution also keeps work that only
- * confirms an earlier signature working: several flows resolve a signer before
- * they know whether they still need one. The wrapper offers exactly the
- * signing kinds the real signer does, so the kit guards classify it the same.
- * It is also where a custody provider's policy refusal becomes the API's 422
- * `CUSTODY_POLICY_REFUSED` (HOO-2333), once, for every flow that signs, with
- * the provider's `SigningError` as its cause.
- *
- * A Connection signer also holds the BYOK credential it was built from, and
- * each signature checks that the Connection still uses that exact credential.
- * A signer resolved before the tenant rotated or revoked it at SDP refuses to
- * sign rather than keep using the old secret, which SDP cannot invalidate at
- * the provider.
+ * Runs `admit` before every signature of a signer a provider built. It offers exactly the signing kinds
+ * the real signer does, so the kit guards classify it the same, and turns the provider's policy
+ * refusal into the API's 422 `CUSTODY_POLICY_REFUSED` (HOO-2333), with the provider's
+ * `SigningError` as its cause.
  */
 export function admittedSigner(
   signer: TransactionSigner,
-  decide: () => Promise<MoneyAdmissionDecision>,
-  context: AdmittedSignerContext
+  admit: () => Promise<void>,
+  provider: CustodyProvider
 ): TransactionSigner {
-  const rethrow = (error: unknown): never => rethrowPolicyRefusal(error, context.provider);
-  const admit = signerAdmission(decide, context);
+  const rethrow = (error: unknown): never => rethrowPolicyRefusal(error, provider);
   const admitted = {
     address: signer.address,
     ...(isTransactionPartialSigner(signer)

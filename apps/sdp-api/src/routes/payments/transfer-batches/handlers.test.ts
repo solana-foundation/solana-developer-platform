@@ -881,15 +881,8 @@ describe("payment transfer batches", () => {
               throw new SigningError("private provider response", "POLICY_REFUSED");
             },
           },
-          async () => ({ admitted: true }),
-          {
-            movement: "payments.transfer_batch",
-            organizationId: TEST_ORG.id,
-            projectId: TEST_PROJECT.id,
-            custodyWalletId: TEST_CUSTODY_WALLET_ID,
-            provider: "privy",
-            credential: null,
-          }
+          async () => {},
+          "privy"
         )
       );
       const recipients = await seedTwoChunkRecipients();

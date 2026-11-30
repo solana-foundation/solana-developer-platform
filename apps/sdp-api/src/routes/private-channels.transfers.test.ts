@@ -7,7 +7,7 @@ import { createPrivateChannelTransferRepository } from "@/db/repositories/reposi
 import { app } from "@/index";
 import { verifyClerkJwt } from "@/lib/clerk-token";
 import { buildPrivateChannelTransferFingerprint } from "@/lib/idempotency";
-import * as custodyClientSignerModule from "@/services/custody/signing/custody-client-signer";
+import * as walletSignerModule from "@/services/custody/signing/wallet-signer";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
@@ -31,8 +31,8 @@ const { createChannelTransferMock, resolveGatewayAuthMock } = vi.hoisted(() => (
   resolveGatewayAuthMock: vi.fn(),
 }));
 // Counts the custody signers built for the source wallet.
-const getProviderSigner = custodyClientSignerModule.custodyClientSigner;
-const providerSignerMock = vi.spyOn(custodyClientSignerModule, "custodyClientSigner");
+const getProviderSigner = walletSignerModule.walletSigner;
+const providerSignerMock = vi.spyOn(walletSignerModule, "walletSigner");
 const providerFetch = vi.fn<typeof fetch>();
 const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 

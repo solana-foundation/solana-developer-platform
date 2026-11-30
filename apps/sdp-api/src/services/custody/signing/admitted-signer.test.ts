@@ -17,7 +17,7 @@ import { describe, expect, it, vi } from "vitest";
 import { AppError } from "@/lib/errors";
 import { type MoneyAdmissionDecision, MoneyMovementRefusedError } from "@/lib/money-admission";
 import * as moneyPathEvents from "@/runtime/money-path-events";
-import { admittedSigner } from "./admitted-signer";
+import { admittedSigner, signerAdmission } from "./admitted-signer";
 
 const CONTEXT = {
   movement: "payments.transfer",
@@ -31,6 +31,8 @@ const CONTEXT = {
 const ADMITTED: MoneyAdmissionDecision = { admitted: true };
 const REFUSED: MoneyAdmissionDecision = { admitted: false, reason: "organization_inactive" };
 
+const admitAll = async (): Promise<void> => {};
+
 async function partialSigner(
   sign: TransactionPartialSigner["signTransactions"]
 ): Promise<TransactionPartialSigner> {
@@ -42,7 +44,7 @@ describe("admittedSigner", () => {
   it("offers exactly the real signer's signing kinds, so the kit guards classify it the same", async () => {
     const signer = await generateKeyPairSigner();
 
-    const admitted = admittedSigner(signer, async () => ADMITTED, CONTEXT);
+    const admitted = admittedSigner(signer, admitAll, "privy");
 
     expect(admitted.address).toBe(signer.address);
     expect(Object.keys(admitted).sort()).toEqual(["address", "signMessages", "signTransactions"]);
@@ -53,7 +55,11 @@ describe("admittedSigner", () => {
     const events = vi.spyOn(moneyPathEvents, "logEvent").mockImplementation(() => {});
 
     const refusal = await signTransactions(
-      admittedSigner(await partialSigner(sign), async () => REFUSED, CONTEXT)
+      admittedSigner(
+        await partialSigner(sign),
+        signerAdmission(async () => REFUSED, CONTEXT),
+        "privy"
+      )
     ).catch((error: unknown) => error);
 
     expect(refusal).toBeInstanceOf(MoneyMovementRefusedError);
@@ -83,7 +89,11 @@ describe("admittedSigner", () => {
       .mockResolvedValueOnce(ADMITTED)
       .mockResolvedValueOnce(REFUSED);
     const events = vi.spyOn(moneyPathEvents, "logEvent").mockImplementation(() => {});
-    const admitted = admittedSigner(await partialSigner(sign), decide, CONTEXT);
+    const admitted = admittedSigner(
+      await partialSigner(sign),
+      signerAdmission(decide, CONTEXT),
+      "privy"
+    );
 
     await expect(signTransactions(admitted)).resolves.toEqual([]);
     await expect(signTransactions(admitted)).rejects.toMatchObject({
@@ -98,7 +108,7 @@ describe("admittedSigner", () => {
   it("decides only when asked to sign, so resolving a signer that is never used stays harmless", async () => {
     const decide = vi.fn<() => Promise<MoneyAdmissionDecision>>();
 
-    admittedSigner(await partialSigner(vi.fn()), decide, CONTEXT);
+    admittedSigner(await partialSigner(vi.fn()), signerAdmission(decide, CONTEXT), "privy");
 
     expect(decide).not.toHaveBeenCalled();
   });
@@ -163,11 +173,7 @@ describe("admittedSigner custody policy refusals", () => {
     "raises a policy refusal from %s as CUSTODY_POLICY_REFUSED, keeping the refusal as its cause",
     async (_method, sign) => {
       const refusal = new SigningError("Private provider failure details", "POLICY_REFUSED");
-      const signer = admittedSigner(
-        await signerRejectingWith(refusal),
-        async () => ADMITTED,
-        CONTEXT
-      );
+      const signer = admittedSigner(await signerRejectingWith(refusal), admitAll, "privy");
 
       const error = await sign(signer).catch((cause: unknown) => cause);
 
@@ -187,10 +193,7 @@ describe("admittedSigner custody policy refusals", () => {
     ["turnkey", "Turnkey"],
   ] as const)("names %s as the provider whose policy refused", async (provider, label) => {
     const refusal = new SigningError("Private provider failure details", "POLICY_REFUSED");
-    const signer = admittedSigner(await signerRejectingWith(refusal), async () => ADMITTED, {
-      ...CONTEXT,
-      provider,
-    });
+    const signer = admittedSigner(await signerRejectingWith(refusal), admitAll, provider);
 
     await expect(signTransactions(signer)).rejects.toMatchObject({
       code: "CUSTODY_POLICY_REFUSED",
@@ -200,11 +203,7 @@ describe("admittedSigner custody policy refusals", () => {
 
   it("rethrows any other signing failure unchanged", async () => {
     const unavailable = new SigningError("Privy unreachable", "NETWORK_ERROR");
-    const signer = admittedSigner(
-      await signerRejectingWith(unavailable),
-      async () => ADMITTED,
-      CONTEXT
-    );
+    const signer = admittedSigner(await signerRejectingWith(unavailable), admitAll, "privy");
 
     await expect(signTransactions(signer)).rejects.toBe(unavailable);
   });
