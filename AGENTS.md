@@ -25,6 +25,7 @@ commit PR screenshots or create a repository folder for them.
 ## Generated files
 
 Do not hand-edit generated artifacts. Regenerate them with the owning script.
+
 - OpenAPI JSON: `pnpm -C apps/sdp-api openapi:generate`
 - Route actions inventory (`apps/sdp-api/src/openapi/route-actions.generated.json`): `pnpm -C apps/sdp-api route-actions:generate`
 - API playground catalog: `pnpm generate:api-playground`
@@ -34,6 +35,7 @@ Do not hand-edit generated artifacts. Regenerate them with the owning script.
 ## Public vs internal surfaces
 
 Public docs and AI artifacts should mirror the supported public surface only.
+
 - Public API families are the ones the deployment's release channel runs (`SDP_RELEASE_CHANNEL`; prod and stage run `stable`, dev `experimental`), so no deployment documents a route it refuses with 403. Every surface derives from the module maturity in `packages/sdp-types/src/release-channels.ts` and the route inventory in `apps/sdp-api/src/routes/route-modules.ts`; never hand-maintain another list or move content to hide a module.
   - Public OpenAPI: `createPublicOpenApiDocument({ releaseChannel })` in `apps/sdp-api/src/openapi/spec.ts` drops other modules' routes, and `openapi/release-channel-values.ts` drops their enum values, examples and `oneOf` branches from shared schemas (classify a new wallet-binding permission there and a new wallet purpose in `WALLET_PURPOSE_OWNERS` in `packages/sdp-types/src/release-channels.ts`, which the dashboard's purpose pickers filter by too; an action's owner comes from the registry in `packages/sdp-types/src/actions.ts`). A custody provider is named where `isCustodyProviderPublished` in `packages/sdp-types/src/release-channels.ts` allows it: the channel offers it in some custody mode, and never `local`, which runs only self-hosted. A field about one custody mode declares `CUSTODY_MODE_GATE`, and a provider's own fields `CUSTODY_PROVIDER_GATE`. The API serves `/openapi.json` and `/llms.txt` for its own channel at runtime.
   - Docs site, API reference, Postman and `llms*.txt`: the docs build reads `SDP_RELEASE_CHANNEL` (required on Vercel, set per environment like sdp-web; the Dockerfile build arg defaults to `experimental`). The API writes what the channel publishes (modules and ramp providers) to a manifest the docs build reads. Gates follow module declarations: a page about one module takes `module: <module>` frontmatter (or `rampProvider: <provider>`), shared pages never name a module, and lists of modules, providers or operations are generated blocks (see `apps/sdp-docs/CLAUDE.md`, "Release Channels"). Committed generated artifacts are built at `experimental` (an unset channel), so CI drift checks see every module; CI also checks links on `stable`.
@@ -131,6 +133,7 @@ Public docs and AI artifacts should mirror the supported public surface only.
 - `.agents/skills/sdp-module-alignment/SKILL.md`: internal engineering checklist and scanner (`scripts/scan-module.sh`) for bringing a module onto the current architecture and the 2026 design before it is promoted or released, built from Earn's October 2026 alignment.
 
 When updating repo-local skills:
+
 - keep them grounded in the public docs and API reference instead of internal handlers
 - prefer concise `SKILL.md` files with deeper material moved into `references/`
 - expose new skills from this file so they remain discoverable through the repo's AI entry point
