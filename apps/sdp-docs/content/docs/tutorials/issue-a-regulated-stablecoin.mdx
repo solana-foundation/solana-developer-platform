@@ -47,10 +47,10 @@ The full key is shown only once. Store it in your secrets manager right away; SD
 
 ### 4. Wire up your client and verify
 
-The API base URL is `https://api.solana.com`. Wire two HTTP clients, one per key, with a thin wrapper around `fetch`:
+The API base URL is `https://sdp-api.solana.com`. Wire two HTTP clients, one per key, with a thin wrapper around `fetch`:
 
 ```javascript title="sdp-client.js"
-const BASE = "https://api.solana.com";
+const BASE = "https://sdp-api.solana.com";
 
 class SdpClient {
   constructor(apiKey, baseUrl = BASE) {

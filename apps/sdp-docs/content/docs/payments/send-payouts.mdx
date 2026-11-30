@@ -10,7 +10,7 @@ A payout run pays many recipients at once: marketplace sellers, payroll, affilia
 One request creates a durable batch, chunks its recipients into Solana transactions, and returns the batch, recipient, and transfer records:
 
 ```bash
-curl -X POST https://api.solana.com/v1/payments/transfer-batches/execute \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: 3f0c9e7a-5b1d-4c2e-9a8f-6d4b2e1c0a97" \
@@ -53,7 +53,7 @@ Derive the `externalId` from data you already have, so a worker that crashes and
 ```ts title="payroll-worker.ts"
 // Safe to run again after a crash: the run's id comes from the period, not from storage.
 const externalId = `payroll-${period}`;
-const response = await fetch("https://api.solana.com/v1/payments/transfer-batches/execute", {
+const response = await fetch("https://sdp-api.solana.com/v1/payments/transfer-batches/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -85,7 +85,7 @@ if (response.ok) {
 A batch with `failed` recipients paid some recipients and not others. A `failed` recipient was not paid: its transaction never reached the network, or the network rejected it. Its `error` says why; when the source wallet could not cover the amount, it reads "The wallet used for this payment does not have enough funds", so fund the wallet before you retry. To finish the run, retry the batch:
 
 ```bash
-curl -X POST https://api.solana.com/v1/payments/transfer-batches/{batchId}/retry \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/{batchId}/retry \
   -H "Authorization: Bearer sf_..." \
   -H "Idempotency-Key: 8b2e4f1c-7d3a-4e9b-a6c5-1f0d9e8c7b6a"
 ```
@@ -140,7 +140,7 @@ A new key is a new payment, even with an identical body. The `signature` is uniq
 <Tabs items={["curl", "TypeScript", "Java"]}>
 <Tab value="curl">
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/payments/transfers/execute \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: payout-row-4837" \
@@ -159,7 +159,7 @@ async function payoutRecipient(row: PayoutRow): Promise<string> {
   if (row.transferId) return row.transferId; // already submitted
 
   const response = await fetch(
-    "https://api.solana.com/v1/payments/transfers/execute",
+    "https://sdp-api.solana.com/v1/payments/transfers/execute",
     {
       method: "POST",
       headers: {
@@ -187,7 +187,7 @@ async function payoutRecipient(row: PayoutRow): Promise<string> {
 <Tab value="Java">
 ```java title="PayoutRecipient.java"
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/payments/transfers/execute"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/payments/transfers/execute"))
     .header("Authorization", "Bearer sf_...")
     .header("Content-Type", "application/json")
     .header("Idempotency-Key", idempotencyKey)
@@ -211,7 +211,7 @@ After the loop finishes, list all outbound transfers in the run's time window an
 <Tabs items={["curl", "TypeScript"]}>
 <Tab value="curl">
 ```bash title="Terminal"
-curl "https://api.solana.com/v1/payments/transfers?direction=outbound&from=2026-05-14T00:00:00Z&to=2026-05-14T23:59:59Z&pageSize=100" \
+curl "https://sdp-api.solana.com/v1/payments/transfers?direction=outbound&from=2026-05-14T00:00:00Z&to=2026-05-14T23:59:59Z&pageSize=100" \
   -H "Authorization: Bearer sf_..."
 ```
 </Tab>
@@ -220,7 +220,7 @@ curl "https://api.solana.com/v1/payments/transfers?direction=outbound&from=2026-
 async function* listOutboundTransfers(from: string, to: string) {
   let page = 1;
   while (true) {
-    const url = new URL("https://api.solana.com/v1/payments/transfers");
+    const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
     url.searchParams.set("direction", "outbound");
     url.searchParams.set("from", from);
     url.searchParams.set("to", to);

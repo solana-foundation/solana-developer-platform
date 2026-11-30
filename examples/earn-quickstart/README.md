@@ -31,7 +31,7 @@ with Earn Execute, which includes Read, and keep it on your server. Then:
 import { deposit } from "./earn.ts";
 
 const operation = await deposit({
-  apiUrl: "https://api-devnet.solana.com",
+  apiUrl: "https://sdp-api-devnet.solana.com",
   apiKey: process.env.SDP_API_KEY,
   deposit: {
     strategyId: "<strategy-id>",

@@ -46,7 +46,7 @@ calls, discovery and webhook verification never disagree.
 2. **Provider dashboard.** Create a sandbox webhook endpoint at
    `/webhooks/payments/ramps/sandbox/<id>` on each deployment whose release
    channel runs the provider, and one production endpoint at
-   `https://api.solana.com/webhooks/payments/ramps/production/<id>`.
+   `https://sdp-api.solana.com/webhooks/payments/ramps/production/<id>`.
    Subscribe each only to the events the parser reads. Create it through the
    provider's CLI or API with the secret written to a private file, and never
    paste the secret anywhere.

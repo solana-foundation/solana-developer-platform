@@ -1,6 +1,6 @@
 ---
 name: sdp-docs
-description: Answer questions and write code for Solana Developer Platform (SDP) from its public docs and OpenAPI contract. Use when building against the SDP REST API at api.solana.com, or when asked how SDP environments, API keys, idempotency or transaction signing work.
+description: Answer questions and write code for Solana Developer Platform (SDP) from its public docs and OpenAPI contract. Use when building against the SDP REST API at sdp-api.solana.com, or when asked how SDP environments, API keys, idempotency or transaction signing work.
 ---
 
 # Solana Developer Platform docs
@@ -13,7 +13,7 @@ Read the published SDP docs before you answer or write code. This skill only rea
 - [llms.txt](https://platform.solana.com/docs/ai/llms.txt): the key pages and the API reference.
 - Any docs page as Markdown: add `.md` to its URL, as in https://platform.solana.com/docs/developing-with-sdp/idempotency.md.
 - [llms-full.txt](https://platform.solana.com/docs/ai/llms-full.txt): every page in one file.
-- [OpenAPI](https://api.solana.com/openapi.json): every public route, field and error code. Take paths, fields and enum values from it, never from memory.
+- [OpenAPI](https://sdp-api.solana.com/openapi.json): every public route, field and error code. Take paths, fields and enum values from it, never from memory.
 
 These files list what the platform publishes. A route or page they leave out is not public: don't use it, and don't infer one from SDP's source code.
 
@@ -26,6 +26,6 @@ These files list what the platform publishes. A route or page they leave out is 
 
 ## API basics
 
-- Base URL `https://api.solana.com`. Send the key as `Authorization: Bearer <key>`; current keys start with `sf_`.
+- Base URL `https://sdp-api.solana.com`. Send the key as `Authorization: Bearer <key>`; current keys start with `sf_`.
 - A success wraps its payload as `{ "data": ..., "meta": { "requestId": ... } }`, and an error is `{ "error": { "code": ..., "message": ... } }`. Branch on `error.code`, and quote `meta.requestId` when reporting a problem.
 - Keep the key out of code, prompts and logs: read it from an environment variable such as `SDP_API_KEY`.

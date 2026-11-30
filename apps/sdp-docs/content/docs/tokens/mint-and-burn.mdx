@@ -84,7 +84,7 @@ The toast reads "Mint transaction finalized." and **Transactions** lists the min
 <Tab value="API">
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: mint-001" \
@@ -100,7 +100,7 @@ curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute \
 
 ```typescript title="mint-tokens.ts"
 const res = await fetch(
-  "https://api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute",
+  "https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute",
   {
     method: "POST",
     headers: {
@@ -160,7 +160,7 @@ For a force burn, open **Recovery** on **Operations** and click **Force burn**. 
 **Burn from a custody wallet.** The `source` must be the signing wallet or its token account, or the call fails with `400 INVALID_BURN_SOURCE`. A wallet that holds too little gets `400 INSUFFICIENT_TOKEN_BALANCE`.
 
 ```typescript title="burn-tokens.ts"
-await fetch("https://api.solana.com/v1/issuance/tokens/tok_abc123/burn/execute", {
+await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/burn/execute", {
   method: "POST",
   headers: {
     Authorization: "Bearer sf_...",
@@ -177,7 +177,7 @@ await fetch("https://api.solana.com/v1/issuance/tokens/tok_abc123/burn/execute",
 **Force burn from any holder** (needs `issuance.enforce`):
 
 ```typescript title="force-burn-tokens.ts"
-await fetch("https://api.solana.com/v1/issuance/tokens/tok_abc123/force-burn/execute", {
+await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/force-burn/execute", {
   method: "POST",
   headers: {
     Authorization: "Bearer sf_...",

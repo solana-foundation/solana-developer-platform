@@ -11,7 +11,7 @@ describe("guide API examples", () => {
   it("gives the browser and Markdown the same catalog request, including its replay key", () => {
     const source = '<ApiExample operation="create-wallet" />\n';
     const markdown = expandDocsBlocks(source, "content/docs/guides/setup-wallets.mdx");
-    assert.match(markdown, /curl -X POST 'https:\/\/api\.solana\.com\/v1\/wallets'/);
+    assert.match(markdown, /curl -X POST 'https:\/\/sdp-api\.solana\.com\/v1\/wallets'/);
     assert.match(markdown, /Authorization: Bearer \$SDP_API_KEY/);
     assert.match(
       markdown,

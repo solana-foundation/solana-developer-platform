@@ -63,7 +63,7 @@
   "variable": [
     {
       "key": "baseUrl",
-      "value": "https://api.solana.com",
+      "value": "https://sdp-api.solana.com",
       "type": "string"
     },
     {

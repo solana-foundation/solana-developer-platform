@@ -279,7 +279,7 @@ function renderSkill(pages: Map<string, DocsPage>): string {
   return [
     "---",
     `name: ${DOCS_SKILL_NAME}`,
-    "description: Answer questions and write code for Solana Developer Platform (SDP) from its public docs and OpenAPI contract. Use when building against the SDP REST API at api.solana.com, or when asked how SDP environments, API keys, idempotency or transaction signing work.",
+    "description: Answer questions and write code for Solana Developer Platform (SDP) from its public docs and OpenAPI contract. Use when building against the SDP REST API at sdp-api.solana.com, or when asked how SDP environments, API keys, idempotency or transaction signing work.",
     "---",
     "",
     "# Solana Developer Platform docs",

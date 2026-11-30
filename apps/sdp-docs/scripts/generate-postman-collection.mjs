@@ -359,7 +359,7 @@ function toPostmanCollection(spec) {
     spec.servers?.find((server) => server.description === "Production")?.url ||
     spec.servers?.find((server) => typeof server.url === "string" && server.url.startsWith("https"))
       ?.url ||
-    "https://api.solana.com";
+    "https://sdp-api.solana.com";
 
   const folders = new Map();
 

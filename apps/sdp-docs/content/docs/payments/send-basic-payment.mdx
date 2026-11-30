@@ -84,7 +84,7 @@ The page waits while Solana finalizes the transfer, then shows the outcome: **Tr
 <Tabs items={["curl", "TypeScript", "Java"]}>
 <Tab value="curl">
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/payments/transfers/execute \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: payment-invoice-1234" \
@@ -100,7 +100,7 @@ curl -X POST https://api.solana.com/v1/payments/transfers/execute \
 <Tab value="TypeScript">
 ```typescript title="execute-transfer.ts"
 const response = await fetch(
-  "https://api.solana.com/v1/payments/transfers/execute",
+  "https://sdp-api.solana.com/v1/payments/transfers/execute",
   {
     method: "POST",
     headers: {
@@ -124,7 +124,7 @@ const { data } = await response.json();
 <Tab value="Java">
 ```java title="ExecuteTransfer.java"
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/payments/transfers/execute"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/payments/transfers/execute"))
     .header("Authorization", "Bearer sf_...")
     .header("Content-Type", "application/json")
     .header("Idempotency-Key", "payment-invoice-1234")

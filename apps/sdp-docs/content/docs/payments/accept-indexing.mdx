@@ -12,13 +12,13 @@ The minimal inbound request:
 <Tabs items={["curl", "TypeScript"]}>
 <Tab value="curl">
 ```bash title="Terminal"
-curl "https://api.solana.com/v1/payments/transfers?direction=inbound&pageSize=50" \
+curl "https://sdp-api.solana.com/v1/payments/transfers?direction=inbound&pageSize=50" \
   -H "Authorization: Bearer sf_..."
 ```
 </Tab>
 <Tab value="TypeScript">
 ```typescript title="list-inbound-transfers.ts"
-const url = new URL("https://api.solana.com/v1/payments/transfers");
+const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
 url.searchParams.set("direction", "inbound");
 url.searchParams.set("pageSize", "50");
 
@@ -93,7 +93,7 @@ async function reconcileTick(openOrders: Order[]) {
   orders: for (const order of openOrders) {
     let page = 1;
     while (true) {
-      const url = new URL("https://api.solana.com/v1/payments/transfers");
+      const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
       url.searchParams.set("custodyWalletId", order.custodyWalletId);
       url.searchParams.set("includeObserved", "true");
       url.searchParams.set("direction", "inbound");

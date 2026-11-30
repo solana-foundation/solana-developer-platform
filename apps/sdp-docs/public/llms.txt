@@ -4,9 +4,9 @@
 
 ## Canonical URLs
 - Docs: https://platform.solana.com/docs
-- API: https://api.solana.com
+- API: https://sdp-api.solana.com
 - API reference: https://platform.solana.com/docs/reference/api
-- OpenAPI: https://api.solana.com/openapi.json
+- OpenAPI: https://sdp-api.solana.com/openapi.json
 - AI guide: https://platform.solana.com/docs/reference/docs-for-ai
 
 ## Supported surfaces
@@ -20,15 +20,15 @@
 - Asset profiles and public token metadata
 
 ## Public endpoint families
-- Health: https://api.solana.com/health
-- Wallets: https://api.solana.com/v1/wallets
-- Projects: https://api.solana.com/v1/projects
-- Issuance: https://api.solana.com/v1/issuance
-- Payments: https://api.solana.com/v1/payments
-- Compliance: https://api.solana.com/v1/compliance
-- Counterparties: https://api.solana.com/v1/counterparties
-- Asset Profiles: https://api.solana.com/v1/issuance
-- Earn: https://api.solana.com/v1/earn
+- Health: https://sdp-api.solana.com/health
+- Wallets: https://sdp-api.solana.com/v1/wallets
+- Projects: https://sdp-api.solana.com/v1/projects
+- Issuance: https://sdp-api.solana.com/v1/issuance
+- Payments: https://sdp-api.solana.com/v1/payments
+- Compliance: https://sdp-api.solana.com/v1/compliance
+- Counterparties: https://sdp-api.solana.com/v1/counterparties
+- Asset Profiles: https://sdp-api.solana.com/v1/issuance
+- Earn: https://sdp-api.solana.com/v1/earn
 
 ## Start here
 - [What is SDP?](https://platform.solana.com/docs/introduction): One API for building on Solana with your chosen providers, from devnet to mainnet.
@@ -71,7 +71,7 @@
 - [llms-full.txt](https://platform.solana.com/docs/ai/llms-full.txt)
 - [SKILL.md](https://platform.solana.com/SKILL.md): Agent skill with the rules for building on SDP.
 - Any docs page as Markdown: add `.md` to its URL.
-- [OpenAPI](https://api.solana.com/openapi.json)
+- [OpenAPI](https://sdp-api.solana.com/openapi.json)
 
 ## Scope
 - Public AI artifacts intentionally exclude hidden or internal-only API families.

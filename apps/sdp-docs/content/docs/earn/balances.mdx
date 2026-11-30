@@ -18,7 +18,7 @@ const { positions } = (await response.json()).data;
 </Tab>
 <Tab value="curl">
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/earn/positions?ownerAddress=<wallet-address>" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/earn/positions?ownerAddress=<wallet-address>" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 </Tab>
@@ -48,7 +48,7 @@ const position = (await response.json()).data;
 </Tab>
 <Tab value="curl">
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/earn/positions/<position-id>" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/earn/positions/<position-id>" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 </Tab>
