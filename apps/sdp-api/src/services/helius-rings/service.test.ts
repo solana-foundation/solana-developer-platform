@@ -2467,10 +2467,15 @@ describe("computeIntentKey", () => {
     // when the format drifts. If you change the format deliberately,
     // regenerate the digests and say why existing rows re-key in the PR.
     const RING_PROGRAM = "RingProgram1111111111111111111111111111111";
+    // A synthetic fixture mint, not a real token: these literals pin the
+    // byte-level canonical format, so no real mint belongs here (real mints
+    // come from @sdp/types/well-known-tokens — see
+    // docs/contributing/code-standards.md).
+    const SYNTHETIC_MINT = "SyntheticMint1111111111111111111111111111111";
     const full: PrivateOperationInput = {
       walletId: "hrw_1",
       opType: "shield",
-      asset: { mint: USDC_MINT, amountRaw: "1000000" },
+      asset: { mint: SYNTHETIC_MINT, amountRaw: "1000000" },
       from: "From1111111111111111111111111111111111111111",
       to: "To2222222222222222222222222222222222222222",
       zoneId: "zone_1",
@@ -2486,26 +2491,26 @@ describe("computeIntentKey", () => {
     // default pool omits the ringProgramId key entirely, a pinned ring slots
     // it between transferMode and timelock.
     const defaultPoolCanonical =
-      '{"walletId":"hrw_1","opType":"shield","asset":{"mint":"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU","amountRaw":"1000000"},"from":"From1111111111111111111111111111111111111111","to":"To2222222222222222222222222222222222222222","zoneId":"zone_1","transferMode":"registered","timelock":{"unlockAt":"2027-01-01T00:00:00.000Z","beneficiary":"Benef1111111111111111111111111111111111111"},"clientNonce":"n1"}';
+      '{"walletId":"hrw_1","opType":"shield","asset":{"mint":"SyntheticMint1111111111111111111111111111111","amountRaw":"1000000"},"from":"From1111111111111111111111111111111111111111","to":"To2222222222222222222222222222222222222222","zoneId":"zone_1","transferMode":"registered","timelock":{"unlockAt":"2027-01-01T00:00:00.000Z","beneficiary":"Benef1111111111111111111111111111111111111"},"clientNonce":"n1"}';
     const ringCanonical =
-      '{"walletId":"hrw_1","opType":"shield","asset":{"mint":"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU","amountRaw":"1000000"},"from":"From1111111111111111111111111111111111111111","to":"To2222222222222222222222222222222222222222","zoneId":"zone_1","transferMode":"registered","ringProgramId":"RingProgram1111111111111111111111111111111","timelock":{"unlockAt":"2027-01-01T00:00:00.000Z","beneficiary":"Benef1111111111111111111111111111111111111"},"clientNonce":"n1"}';
+      '{"walletId":"hrw_1","opType":"shield","asset":{"mint":"SyntheticMint1111111111111111111111111111111","amountRaw":"1000000"},"from":"From1111111111111111111111111111111111111111","to":"To2222222222222222222222222222222222222222","zoneId":"zone_1","transferMode":"registered","ringProgramId":"RingProgram1111111111111111111111111111111","timelock":{"unlockAt":"2027-01-01T00:00:00.000Z","beneficiary":"Benef1111111111111111111111111111111111111"},"clientNonce":"n1"}';
 
     // Guard the goldens against a mistyped literal: each digest really is the
     // hash of the canonical string documented above.
     const sha256 = (canonical: string) =>
       `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
     expect(sha256(defaultPoolCanonical)).toBe(
-      "sha256:4d3dd7df1cf269eeaa66c06fabf363df55d9cd710abc7c484d39e4b5257bbc01"
+      "sha256:e9d20133cf251b70130b0712fb89b2a8e158a23caaf183b1faed736932e12002"
     );
     expect(sha256(ringCanonical)).toBe(
-      "sha256:83bef748fb2536f1e266f08fb9c81aada1298739a8c92af1b7bb27769e96d6e7"
+      "sha256:24062675fe0c01c29fe3f98dfd45540a1b0a97db657d5a8cbad805d6687f2926"
     );
 
     expect(computeIntentKey(full, null)).toBe(
-      "sha256:4d3dd7df1cf269eeaa66c06fabf363df55d9cd710abc7c484d39e4b5257bbc01"
+      "sha256:e9d20133cf251b70130b0712fb89b2a8e158a23caaf183b1faed736932e12002"
     );
     expect(computeIntentKey(full, RING_PROGRAM)).toBe(
-      "sha256:83bef748fb2536f1e266f08fb9c81aada1298739a8c92af1b7bb27769e96d6e7"
+      "sha256:24062675fe0c01c29fe3f98dfd45540a1b0a97db657d5a8cbad805d6687f2926"
     );
 
     // Absent optionals serialize as explicit nulls in field order.
