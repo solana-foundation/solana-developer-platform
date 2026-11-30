@@ -12,10 +12,13 @@ import {
 import { conflict, custodyPolicyRefused } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { boundSigningTime } from "./signing-timeout";
-import type { MakeWalletSigner } from "./wallet-signer";
+import type { WalletSignerFactory } from "./wallet-signer";
 
 /** A provider's signer taken from its keychain adapter, for providers not yet on the custody client. */
-export function keychainSigner(adapter: SigningPort, provider: CustodyProvider): MakeWalletSigner {
+export function keychainSigner(
+  adapter: SigningPort,
+  provider: CustodyProvider
+): WalletSignerFactory {
   return async ({ wallet, admit, timeoutMs }) => {
     // Bounded, so a hung custody provider fails the request instead of holding
     // its Idempotency-Key (HOO-1918).

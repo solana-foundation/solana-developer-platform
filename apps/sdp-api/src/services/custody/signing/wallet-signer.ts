@@ -28,7 +28,7 @@ export interface WalletSignerInput {
 }
 
 /** What a resolved custody provider hands the signer waist: a Kit signer for one wallet. */
-export type MakeWalletSigner = (input: WalletSignerInput) => Promise<TransactionSigner>;
+export type WalletSignerFactory = (input: WalletSignerInput) => Promise<TransactionSigner>;
 
 export type DefinedCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
 

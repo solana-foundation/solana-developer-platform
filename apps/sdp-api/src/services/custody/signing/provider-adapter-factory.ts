@@ -40,7 +40,7 @@ import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config"
 import {
   type DefinedCustodyProvider,
   hasCustodyDefinition,
-  type MakeWalletSigner,
+  type WalletSignerFactory,
   walletSigner,
 } from "./wallet-signer";
 
@@ -57,7 +57,7 @@ type AdapterFactory<TParsed extends ProviderConfigRecord = ProviderConfigRecord>
 
 type SignerFactory<TParsed extends ProviderConfigRecord> = (
   context: AdapterFactoryContext<TParsed>
-) => Promise<MakeWalletSigner>;
+) => Promise<WalletSignerFactory>;
 
 export interface PrivyCredentialAdapterInput {
   appId: string;
@@ -209,7 +209,7 @@ export async function createSignerFromEncryptedConfig(
   orgId: string,
   record: SigningConfigRecord,
   cipher: CustodyCipher = createCustodyCipher(env)
-): Promise<MakeWalletSigner> {
+): Promise<WalletSignerFactory> {
   assertCustodyProviderAvailable(env, record.provider, "managed");
   // Checked before parsing, which can decrypt: a stored local key must never be
   // loaded in a managed deployment, whatever row exists.
@@ -249,7 +249,7 @@ async function privySigner(
   custodyMode: CustodyMode,
   credential: { appId: string; appSecret: string },
   requestDelayMs: number
-): Promise<MakeWalletSigner> {
+): Promise<WalletSignerFactory> {
   const sender = await createCustodySender({ provider: "privy", ...credential });
   return async (input) =>
     walletSigner({ provider: "privy", custodyMode, sender, requestDelayMs, ...input });
@@ -372,7 +372,7 @@ function defineTimedCall<TArgs extends unknown[], TResult>(
 export async function createPrivySignerFromCredential(
   env: Env,
   input: PrivyCredentialAdapterInput
-): Promise<MakeWalletSigner> {
+): Promise<WalletSignerFactory> {
   assertCustodyProviderAvailable(env, "privy", "byok");
   if (!input.appId || !input.appSecret || !input.walletId) {
     throw new SigningError("Privy credential or wallet is unavailable", "PROVIDER_NOT_CONFIGURED");

@@ -62,7 +62,7 @@ import {
   admissionCheck,
   type SignerCredentialBinding,
 } from "@/services/custody/signing/signer-admission";
-import type { MakeWalletSigner } from "@/services/custody/signing/wallet-signer";
+import type { WalletSignerFactory } from "@/services/custody/signing/wallet-signer";
 import { assertCustodyProviderCanCreateWallet } from "@/services/custody-provider-lifecycle.service";
 import {
   assertCustodyProviderEntitled,
@@ -98,7 +98,7 @@ import { custodySigningTimeoutMs } from "./signing-timeout";
 type ConfigSignerResolver = (
   organizationId: string,
   config: SigningConfigRecord
-) => Promise<MakeWalletSigner>;
+) => Promise<WalletSignerFactory>;
 
 interface RuntimeWallet {
   walletId: string;
@@ -337,7 +337,7 @@ export class CustodyRuntimeTargets {
   constructor(
     private readonly db: DatabaseClient,
     private readonly env: Env,
-    private readonly signerCache: Map<string, MakeWalletSigner>
+    private readonly signerCache: Map<string, WalletSignerFactory>
   ) {}
 
   async resolve(query: CustodyRuntimeTargetQuery): Promise<CustodyRuntimeTarget | null> {
@@ -751,7 +751,7 @@ export class CustodyRuntimeTargets {
       movement,
     });
 
-    let makeSigner: MakeWalletSigner;
+    let makeSigner: WalletSignerFactory;
     let credential: AdmissionContext["credential"] = null;
     if (target.kind === "config") {
       makeSigner = await getConfigSigner(organizationId, target.config);
@@ -1246,7 +1246,7 @@ export class CustodyRuntimeTargets {
     target: ConnectionRuntimeTarget,
     wallet: RuntimeWallet,
     movement: MovementId
-  ): Promise<{ makeSigner: MakeWalletSigner; credential: SignerCredentialBinding }> {
+  ): Promise<{ makeSigner: WalletSignerFactory; credential: SignerCredentialBinding }> {
     const row = await this.loadConnectionCredential(target);
     if (!row || !isUsableCredentialOwner(row)) {
       this.logUnavailable(target, "connection_changed");
@@ -1286,7 +1286,7 @@ export class CustodyRuntimeTargets {
     }
 
     const secret = await this.readByokCredential(target, row);
-    const makeSigner: MakeWalletSigner =
+    const makeSigner: WalletSignerFactory =
       secret.provider === "fireblocks"
         ? keychainSigner(
             createFireblocksAdapterFromCredential(this.env, {

@@ -59,7 +59,7 @@ import {
   createProviderWallet,
   deleteProviderWallet,
 } from "@/services/custody/signing/provider-wallet-lifecycle";
-import type { MakeWalletSigner } from "@/services/custody/signing/wallet-signer";
+import type { WalletSignerFactory } from "@/services/custody/signing/wallet-signer";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import {
   assertCustodyProviderCanCreateWallet,
@@ -213,7 +213,7 @@ type ProviderConfigJson =
  * Manages provider resolution, initialization, and async signing coordination.
  */
 export class SigningService {
-  private providerCache = new Map<string, MakeWalletSigner>();
+  private providerCache = new Map<string, WalletSignerFactory>();
   private custodyCipher: CustodyCipher | null = null;
   private readonly runtimeTargets: CustodyRuntimeTargets;
 
@@ -1093,7 +1093,7 @@ export class SigningService {
   private async getSignerForConfig(
     orgId: string,
     config: SigningConfigRecord
-  ): Promise<MakeWalletSigner> {
+  ): Promise<WalletSignerFactory> {
     await this.assertManagedConfigUsable(config);
 
     const cacheKey = config.id;
