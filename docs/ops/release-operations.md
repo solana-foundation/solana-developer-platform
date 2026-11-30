@@ -345,6 +345,47 @@ gcloud run jobs update sdp-prod-api-public-migrate \
   --update-labels sdp_schema_sha=$(git rev-parse v0.80.0)
 ```
 
+## Safe Proxy
+
+Safe Proxy is its own Cloud Run service (`sdp-<env>-safe-proxy`) with its own image repository and its own deploy account in each environment. It deploys from four workflows, one per environment, and from nothing else:
+
+| Environment | Workflow | Starts on |
+| --- | --- | --- |
+| dev | `deploy-safe-proxy-gcp-dev.yml` | a push to `main` that touches the app, its workspace packages or the lockfile; manual dispatch |
+| stage | `deploy-safe-proxy-gcp-stage.yml` | the same pushes; manual dispatch |
+| beta | `deploy-safe-proxy-gcp-beta.yml` | dispatched by the stage workflow once stage serves the commit |
+| prod | `deploy-safe-proxy-gcp-prod.yml` | dispatched by the stage workflow once stage serves the commit, when `CONTINUOUS_PROD_DEPLOY` is `true`; runs in the `production` environment |
+
+Each workflow signs in as that environment's Safe Proxy deploy account, builds the image, pushes it, deploys the pushed digest and confirms that digest takes all traffic. It changes the image and nothing else; every other setting on the service belongs to sdp-infra.
+
+The workflows must keep their file names and must not be called from another workflow: each deploy account accepts a sign-in only from a run its own file started on `main`. An environment deploys once its two repository variables are set:
+
+- `SAFE_PROXY_<ENV>_DEPLOY_WIF_PROVIDER`: Google Workload Identity provider
+- `SAFE_PROXY_<ENV>_DEPLOY_SA`: the Safe Proxy deploy account
+
+What each identity can touch:
+
+| Identity | Can | Cannot |
+| --- | --- | --- |
+| Safe Proxy deploy account | push to the Safe Proxy image repository; deploy revisions of the Safe Proxy service and move its traffic | touch sdp-api, cron, jobs or any other service; change who may call Safe Proxy; read secrets |
+| sdp-api deploy account | deploy sdp-api, cron and their jobs | deploy Safe Proxy or push to its image repository |
+
+### Safe Proxy rollback
+
+Rolling back Safe Proxy alone is one command: send traffic back to the revision that served before. Each deploy run's summary names it ("Serving before this deploy").
+
+```bash
+gcloud run services update-traffic sdp-<env>-safe-proxy \
+  --region us-central1 --project <project> --to-revisions <previous-revision>=100
+```
+
+Traffic stays on that revision until it is released. While it is pinned, a new deploy still creates a revision but fails at its last step, because the new revision takes no traffic. Once `main` is fixed, release it and the newest revision serves again:
+
+```bash
+gcloud run services update-traffic sdp-<env>-safe-proxy \
+  --region us-central1 --project <project> --to-latest
+```
+
 ## One-time Cloudflare teardown
 
 This repository no longer contains a Cloudflare runtime or deployment path. The steps below retire only the SDP API Worker runtime resources.
