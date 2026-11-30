@@ -38,8 +38,8 @@ export const EARN_STRATEGY_EXAMPLE = {
   updatedAt: "2026-11-06T17:52:10.042Z",
 } satisfies EarnStrategy;
 
-/** Devnet USDC, the deposit token of the example strategy. */
-const DEVNET_USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+/** Devnet USDC, the deposit token of the example strategy and positions. */
+export const EARN_DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 
 /**
  * The open position the example deposit created: 100 USDC bought 98.41 shares,
@@ -51,7 +51,7 @@ export const EARN_POSITION_EXAMPLE = {
   provider: "kamino",
   providerReference: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
   label: "Allez USDC",
-  tokenMint: DEVNET_USDC,
+  tokenMint: EARN_DEVNET_USDC_MINT,
   shareMint: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
   createdAt: "2026-11-20T15:00:41.000Z",
   closedAt: null,
@@ -75,7 +75,7 @@ export const EARN_POSITION_DETAIL_EXAMPLE = {
 } satisfies EarnCorePosition;
 
 const EXAMPLE_TOKEN_TOTAL = {
-  tokenMint: DEVNET_USDC,
+  tokenMint: EARN_DEVNET_USDC_MINT,
   walletCount: 1,
   positionCount: 1,
   unavailablePositionCount: 0,

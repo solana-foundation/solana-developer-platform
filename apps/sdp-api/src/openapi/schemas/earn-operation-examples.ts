@@ -1,9 +1,13 @@
 import { type Operation, operationResponseSchema } from "@sdp/types/operations";
 import { successResponseSchema, withOpenApi } from "./base";
-import { EARN_EXAMPLE_IDS, EARN_OWNER_ADDRESS_EXAMPLE } from "./earn-examples";
+import {
+  EARN_DEVNET_USDC_MINT,
+  EARN_EXAMPLE_IDS,
+  EARN_OWNER_ADDRESS_EXAMPLE,
+} from "./earn-examples";
 
 /** Devnet USDC and the example position's share mint, as in the positions examples. */
-const USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+const USDC = EARN_DEVNET_USDC_MINT;
 const SHARES = "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2";
 const OWNER = { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE };
 

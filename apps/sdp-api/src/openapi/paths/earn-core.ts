@@ -6,6 +6,7 @@ import {
   earnPositionsResponseSchema,
 } from "@/openapi/schemas/earn-core";
 import {
+  EARN_DEVNET_USDC_MINT,
   EARN_EXAMPLE_IDS,
   EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_POSITION_DETAIL_EXAMPLE,
@@ -126,7 +127,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
                         strategyId: EARN_EXAMPLE_IDS.strategy,
                         source: { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE },
                         amount: {
-                          mint: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+                          mint: EARN_DEVNET_USDC_MINT,
                           value: "100",
                         },
                       }

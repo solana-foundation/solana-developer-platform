@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { errorResponseSchema, isoDateTimeSchema, successResponseSchema } from "./base";
 import {
+  EARN_DEVNET_USDC_MINT,
   EARN_EXAMPLE_IDS,
   EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_STRATEGY_EXAMPLE,
@@ -60,7 +61,7 @@ const earnStrategySchema = z
     }),
     depositMints: z.array(z.string()).openapi({
       description: "Mints the strategy accepts directly. The first is the deposit token.",
-      example: ["4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"],
+      example: [EARN_DEVNET_USDC_MINT],
     }),
     shareMint: z.string().optional().openapi({
       description: "The share token a deposit mints, when the strategy has one.",
@@ -155,7 +156,7 @@ export const earnWalletPositionSchema = z
       example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
     }),
     label: z.string().openapi({ example: "Allez USDC" }),
-    tokenMint: z.string().openapi({ example: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" }),
+    tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
     shareMint: z.string().openapi({ example: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2" }),
     createdAt: isoDateTimeSchema,
     closedAt: isoDateTimeSchema.nullable(),
@@ -209,7 +210,7 @@ export const earnWalletPositionSchema = z
   .openapi({ description: "One live position held by a customer wallet." });
 
 const earnWalletTokenTotalSchema = z.object({
-  tokenMint: z.string().openapi({ example: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" }),
+  tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
   walletCount: z.number().int().nonnegative(),
   positionCount: z.number().int().nonnegative(),
   unavailablePositionCount: z.number().int().nonnegative(),
