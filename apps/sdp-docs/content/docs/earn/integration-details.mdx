@@ -130,11 +130,12 @@ Once you submit, start over with a new key only after the operation is
 `REDEMPTION_SUPERSEDED` result ends tracking without that proof and must not
 trigger an automatic retry.
 
-A definitive fee sponsor policy or serialization refusal ends the operation
-`failed` with `SIGNING_REJECTED` and `nextAction: null`. Retrying the same
-transaction will not help; check the transaction and sponsorship policy before
-preparing a corrected one with a new key. Its sponsorship reservation is released.
-Unknown sponsor outcomes keep their recovery and accounting protection.
+A definitive refusal from the fee sponsor's transaction signing call ends the
+operation `failed` with `SIGNING_REJECTED` and `nextAction: null`. Retrying the
+same transaction will not help; check the transaction and sponsorship policy
+before preparing a corrected one with a new key. Its sponsorship reservation is
+released. Fee-payer discovery failures, sponsor authentication failures and
+unknown sponsor outcomes keep their recovery and accounting protection.
 
 A timeout, an expired blockhash, an unknown provider response or missing RPC
 history doesn't prove a submitted transaction never ran: keep

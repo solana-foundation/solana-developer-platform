@@ -41,6 +41,10 @@ import { AppError, type ErrorCode } from "@/lib/errors";
 export const INSUFFICIENT_FUNDS_MESSAGE =
   "The wallet used for this payment does not have enough funds. Add funds and try again.";
 
+/** Non-retry copy for a definitive refusal to sponsor the transaction's exact bytes. */
+export const SPONSORSHIP_REFUSAL_MESSAGE =
+  "The transaction fee sponsor rejected this transaction. Retrying will not help; check the transaction and sponsorship policy.";
+
 const SIMULATED_PROGRAM_ERROR =
   /(?:Error processing Instruction (\d+): )?custom program error: (0x[0-9a-f]+)/i;
 
@@ -263,8 +267,7 @@ export function mapFeePaymentError(err: FeePaymentError): {
       return {
         status: 422,
         code: "SIGNING_REJECTED",
-        message:
-          "The transaction fee sponsor rejected this transaction. Retrying will not help; check the transaction and sponsorship policy.",
+        message: SPONSORSHIP_REFUSAL_MESSAGE,
       };
     case "PROVIDER_NOT_AVAILABLE":
     case "NETWORK_ERROR":

@@ -1348,11 +1348,12 @@ Once you submit, start over with a new key only after the operation is
 `REDEMPTION_SUPERSEDED` result ends tracking without that proof and must not
 trigger an automatic retry.
 
-A definitive fee sponsor policy or serialization refusal ends the operation
-`failed` with `SIGNING_REJECTED` and `nextAction: null`. Retrying the same
-transaction will not help; check the transaction and sponsorship policy before
-preparing a corrected one with a new key. Its sponsorship reservation is released.
-Unknown sponsor outcomes keep their recovery and accounting protection.
+A definitive refusal from the fee sponsor's transaction signing call ends the
+operation `failed` with `SIGNING_REJECTED` and `nextAction: null`. Retrying the
+same transaction will not help; check the transaction and sponsorship policy
+before preparing a corrected one with a new key. Its sponsorship reservation is
+released. Fee-payer discovery failures, sponsor authentication failures and
+unknown sponsor outcomes keep their recovery and accounting protection.
 
 A timeout, an expired blockhash, an unknown provider response or missing RPC
 history doesn't prove a submitted transaction never ran: keep
@@ -39573,7 +39574,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/submit-operation
 
 `POST /v1/operations/{operationId}/submit`
 
-Pass the current actionId and version and, for an ownerAddress source, signedTransaction: the prepared transaction signed in the owner's wallet, base64-encoded. SDP verifies the exact stored message and required signatures and records the authorization; a worker then broadcasts and tracks the transaction, so poll GET /v1/operations/\{operationId\}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast effect, the worker rechecks the credential, execute permission, project membership and wallet binding; losing authority stops new effects but never proves a transaction did not execute. Signed bytes the worker then never sends end failed with TRANSACTION_EXPIRED only once their blockhash has expired and every configured RPC endpoint, with at least two distinct endpoints answering, misses them at a finalized read floor. A single-endpoint pool leaves uncertain outcomes pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps observing exposed bytes; only proven nonexecution makes that refusal final. Deposits observed on chain are still recorded when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction: the worker requests the custody provider's signature, which can return sign_in_provider instructions but never needs a second submit. A wallet policy at the provider that refuses to sign ends the operation failed with CUSTODY_POLICY_REFUSED. A definitive transaction fee sponsor policy or serialization refusal ends the operation failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Unknown sponsor outcomes remain under recovery instead of being declared failed.
+Pass the current actionId and version and, for an ownerAddress source, signedTransaction: the prepared transaction signed in the owner's wallet, base64-encoded. SDP verifies the exact stored message and required signatures and records the authorization; a worker then broadcasts and tracks the transaction, so poll GET /v1/operations/\{operationId\}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast effect, the worker rechecks the credential, execute permission, project membership and wallet binding; losing authority stops new effects but never proves a transaction did not execute. Signed bytes the worker then never sends end failed with TRANSACTION_EXPIRED only once their blockhash has expired and every configured RPC endpoint, with at least two distinct endpoints answering, misses them at a finalized read floor. A single-endpoint pool leaves uncertain outcomes pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps observing exposed bytes; only proven nonexecution makes that refusal final. Deposits observed on chain are still recorded when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction: the worker requests the custody provider's signature, which can return sign_in_provider instructions but never needs a second submit. A wallet policy at the provider that refuses to sign ends the operation failed with CUSTODY_POLICY_REFUSED. A definitive refusal from the transaction fee sponsor's signing call ends the operation failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer discovery failures, sponsor authentication failures and unknown sponsor outcomes remain under recovery instead of being declared failed.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

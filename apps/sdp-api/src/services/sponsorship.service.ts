@@ -1,7 +1,7 @@
 import { createKoraAdapter, resolveKoraEndpoint } from "@sdp/fee-payment";
 import {
-  FeePaymentError,
   type FeePaymentPort,
+  isStructuredProviderRejection,
   type SponsorshipProviderConfiguration,
 } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
@@ -175,7 +175,7 @@ function withRefusalEvents(
       try {
         return await provider.signAsFeePayer(transaction);
       } catch (error) {
-        if (error instanceof FeePaymentError && error.code === "PROVIDER_REJECTED") {
+        if (isStructuredProviderRejection(error)) {
           logEvent("warn", {
             event: "sdp_api_sponsorship_refused",
             environment,

@@ -368,20 +368,18 @@ describe("BudgetedFeePayment", () => {
     }
   );
 
-  it("retains ambiguous sign-only failures and blocks an unsafe retry", async () => {
+  it.each([
+    ["SIGNING_FAILED", "KMS response timed out after signing"],
+    ["PROVIDER_NOT_AVAILABLE", "Kora Error -32092: fee-payer discovery refused"],
+    ["PROVIDER_NOT_AVAILABLE", "Kora Error -32032: Unauthorized"],
+  ] as const)("retains %s (%s) and blocks an unsafe retry", async (code, message) => {
     const { feePayment, provider, repository, budgetRedis } = harness();
     const transaction = buildTransaction();
-    vi.mocked(provider.signAsFeePayer).mockRejectedValueOnce(
-      new FeePaymentError("KMS response timed out after signing", "SIGNING_FAILED")
-    );
+    vi.mocked(provider.signAsFeePayer).mockRejectedValueOnce(new FeePaymentError(message, code));
 
-    await expect(feePayment.signAsFeePayer(transaction)).rejects.toThrow("timed out");
+    await expect(feePayment.signAsFeePayer(transaction)).rejects.toThrow(message);
 
-    expect(repository.markChargedUnknown).toHaveBeenCalledWith(
-      expect.any(String),
-      1,
-      "KMS response timed out after signing"
-    );
+    expect(repository.markChargedUnknown).toHaveBeenCalledWith(expect.any(String), 1, message);
     expect(repository.markReleased).not.toHaveBeenCalled();
     expect(repository.markRedisSettled).not.toHaveBeenCalled();
     expect(budgetRedis.settle).not.toHaveBeenCalled();

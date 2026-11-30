@@ -268,9 +268,13 @@ describe("sponsorship identity boundary", () => {
     }
   );
 
-  it("does not emit a deterministic refusal for a lost sponsor response", async () => {
+  it.each([
+    ["NETWORK_ERROR", "Response lost"],
+    ["PROVIDER_NOT_AVAILABLE", "Kora Error -32092: discovery refused"],
+    ["PROVIDER_NOT_AVAILABLE", "Kora Error -32032: Unauthorized"],
+  ] as const)("does not emit a deterministic refusal for %s (%s)", async (code, message) => {
     const event = vi.spyOn(moneyEvents, "logEvent");
-    const error = new FeePaymentError("Response lost", "NETWORK_ERROR");
+    const error = new FeePaymentError(message, code);
     const sponsor = selfHostedFeePayment(
       async () => {
         throw error;

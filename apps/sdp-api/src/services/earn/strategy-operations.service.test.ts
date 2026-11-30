@@ -1,3 +1,4 @@
+import { KoraAdapter } from "@sdp/fee-payment/kora.adapter";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
@@ -1325,7 +1326,7 @@ describe("deterministic sponsorship refusal", () => {
     }
   );
 
-  it("preserves the HTTP classification for a definitively rejected simulation", async () => {
+  it("records a rejected simulation as SIGNING_REJECTED without retry copy", async () => {
     mocks.sign.mockRejectedValue(
       new FeePaymentError(
         "Kora Error -32000: Error processing Instruction 0: custom program error: 0x1",
@@ -1335,10 +1336,50 @@ describe("deterministic sponsorship refusal", () => {
     expect(await advance()).toMatchObject({
       status: "failed",
       nextAction: null,
-      error: { code: "TRANSACTION_FAILED" },
+      error: {
+        code: "SIGNING_REJECTED",
+        message: expect.stringContaining("Retrying will not help"),
+      },
     });
     expect(mocks.submit).not.toHaveBeenCalled();
   });
+
+  it.each(["discovery", "authorization"] as const)(
+    "keeps a real Kora %s refusal under worker recovery",
+    async (stage) => {
+      target.fee_mode = "sponsored";
+      const getPayerSigner = vi.fn(async () => {
+        if (stage === "discovery") throw new Error("Kora Error -32092: discovery refused");
+        return { signer_address: owner };
+      });
+      const signTransaction = vi.fn(async () => {
+        throw new Error("Kora Error -32032: Unauthorized");
+      });
+      const unexpectedRead = async (): Promise<never> => {
+        throw new Error("Unexpected Kora read");
+      };
+      const adapter = new KoraAdapter({
+        rpcUrl: `https://worker-${stage}-refusal.mock.invalid`,
+        userId: "worker-refusal-test",
+        client: {
+          getPayerSigner,
+          signTransaction,
+          getConfig: unexpectedRead,
+          getSupportedTokens: unexpectedRead,
+          estimateTransactionFee: unexpectedRead,
+        },
+      });
+      mocks.sign.mockImplementation(async () =>
+        Buffer.from(await adapter.signAsFeePayer(Uint8Array.of(1))).toString("base64")
+      );
+      await expect(advance()).rejects.toMatchObject({ code: "PROVIDER_NOT_AVAILABLE" });
+      expect(mocks.transition).not.toHaveBeenCalled();
+      expect(mocks.recordSigned).not.toHaveBeenCalled();
+      expect(mocks.submit).not.toHaveBeenCalled();
+      expect(getPayerSigner).toHaveBeenCalledTimes(1);
+      expect(signTransaction).toHaveBeenCalledTimes(stage === "discovery" ? 0 : 1);
+    }
+  );
 
   it.each(["NETWORK_ERROR", "SIGNING_FAILED", "PROVIDER_NOT_AVAILABLE"] as const)(
     "keeps %s recoverable instead of claiming nonexecution",

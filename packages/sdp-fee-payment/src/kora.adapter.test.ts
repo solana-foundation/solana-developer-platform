@@ -215,6 +215,61 @@ describe("KoraAdapter fee-payer address cache", () => {
   });
 });
 
+describe("Kora discovery failures are not signing verdicts", () => {
+  for (const code of [-32001, -32092, -32032]) {
+    for (const operation of ["getFeePayer", "signAsFeePayer"] as const) {
+      it(`${operation} keeps a getPayerSigner ${code} failure recoverable`, async () => {
+        let reads = 0;
+        let signs = 0;
+        const adapter = new KoraAdapter({
+          rpcUrl: `https://kora-discovery-${operation}-${code}.mock.invalid`,
+          userId: USER_ID,
+          client: koraTransport({
+            getPayerSigner: async () => {
+              reads += 1;
+              throw new Error(`Kora Error ${code}: discovery refused`);
+            },
+            signTransaction: async () => {
+              signs += 1;
+              throw new Error("Signing must not start after failed discovery");
+            },
+          }),
+        });
+        await assert.rejects(
+          operation === "getFeePayer"
+            ? adapter.getFeePayer()
+            : adapter.signAsFeePayer(new Uint8Array([1])),
+          (error: unknown) =>
+            error instanceof FeePaymentError && error.code === "PROVIDER_NOT_AVAILABLE"
+        );
+        assert.equal(reads, 1);
+        assert.equal(signs, 0);
+      });
+    }
+  }
+
+  it("keeps getConfig's structured refusal recoverable", async () => {
+    const adapter = new KoraAdapter({
+      rpcUrl: "https://kora-config-refusal.mock.invalid",
+      userId: USER_ID,
+      client: {
+        ...koraTransport({
+          getPayerSigner: async () => ({ signer_address: SIGNER }),
+          signTransaction: unstubbed,
+        }),
+        getConfig: async () => {
+          throw new Error("Kora Error -32092: configuration refused");
+        },
+      },
+    });
+    await assert.rejects(
+      adapter.getSponsorshipConfiguration(),
+      (error: unknown) =>
+        error instanceof FeePaymentError && error.code === "PROVIDER_NOT_AVAILABLE"
+    );
+  });
+});
+
 describe("KoraAdapter sign refusals", () => {
   it("maps each Kora refusal of a sign to its FeePaymentError code", async () => {
     const refusals: Array<[Error, FeePaymentErrorCode]> = [
@@ -236,6 +291,7 @@ describe("KoraAdapter sign refusals", () => {
       ],
       [new Error("RPC Error -32602: invalid params"), "SIGNING_FAILED"],
       [new Error("Kora Error -32030: Rate limit exceeded"), "RATE_LIMITED"],
+      [new Error("Kora Error -32032: Unauthorized"), "PROVIDER_NOT_AVAILABLE"],
     ];
     for (const [refusal, expectedCode] of refusals) {
       const adapter = new KoraAdapter({

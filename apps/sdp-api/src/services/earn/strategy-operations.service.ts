@@ -1,4 +1,4 @@
-import { FeePaymentError } from "@sdp/fee-payment/port";
+import { isStructuredProviderRejection } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { EarnMovementStatus, EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
 import type {
@@ -42,7 +42,7 @@ import type {
   CustodyTransactionProposer,
   TransactionProposalObservation,
 } from "@/services/custody/signing/admitted-transaction-proposer";
-import { mapFeePaymentError } from "@/services/fee-payment-errors";
+import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
 import { createOrgTransactionProposerForCustodyWallet } from "@/services/solana/signer";
@@ -574,9 +574,8 @@ async function operationSigningResult(
     return await sign();
   } catch (error) {
     let refusal: Operation["error"];
-    if (error instanceof FeePaymentError && error.code === "PROVIDER_REJECTED") {
-      const mapped = mapFeePaymentError(error);
-      refusal = { code: mapped.code, message: mapped.message };
+    if (isStructuredProviderRejection(error)) {
+      refusal = { code: "SIGNING_REJECTED", message: SPONSORSHIP_REFUSAL_MESSAGE };
     } else if (error instanceof AppError && error.code === "CUSTODY_POLICY_REFUSED") {
       refusal = { code: error.code, message: error.message };
     } else {
