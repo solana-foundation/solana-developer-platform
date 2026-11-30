@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { expandDocsBlocks, stripMdxEsm } from "@/lib/docs-blocks";
 import { renderDocsIndexMarkdown } from "@/lib/docs-index-markdown";
-import { aiLlmsUrl, aiSkillUrl, getDocsMarkdownUrl } from "@/lib/site";
+import { aiLlmsUrl, aiSkillUrl, getDocsMarkdownUrl, toThisDeployment } from "@/lib/site";
 import { source } from "@/lib/source";
 
 export const runtime = "nodejs";
@@ -36,7 +36,8 @@ function pageMarkdown(data: { title?: string; description?: string }, body: stri
 }
 
 function markdownResponse(body: string, pageUrl: string): Response {
-  return new Response(`${AGENT_CONTEXT}\n\n${body.trim()}\n`, {
+  // Pages are written with production's URLs; this deployment serves its own.
+  return new Response(`${AGENT_CONTEXT}\n\n${toThisDeployment(body).trim()}\n`, {
     headers: {
       "Content-Type": "text/markdown; charset=utf-8",
       "Cache-Control": "public, max-age=300",
