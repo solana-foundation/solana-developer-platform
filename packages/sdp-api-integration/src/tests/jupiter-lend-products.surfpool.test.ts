@@ -301,7 +301,7 @@ describe.skipIf(!ENABLED)("Jupiter Lend USDT through core Earn operations", () =
       .bind(
         JSON.stringify({
           enableProductionProject: true,
-          providerOverrides: { custody: { local: true }, earn: { jupiter_lend: true } },
+          providerOverrides: { custody: { local: true } },
         }),
         TEST_ORG.id
       )

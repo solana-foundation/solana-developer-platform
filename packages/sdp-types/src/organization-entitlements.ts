@@ -14,7 +14,6 @@ export const organizationEntitlementsSchema = z.object({
       custody: providerFlagsSchema.optional(),
       compliance: providerFlagsSchema.optional(),
       ramps: providerFlagsSchema.optional(),
-      earn: providerFlagsSchema.optional(),
     })
     .optional(),
 });

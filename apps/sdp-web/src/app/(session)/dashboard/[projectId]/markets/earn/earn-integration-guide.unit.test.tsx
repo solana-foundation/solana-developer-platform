@@ -253,10 +253,10 @@ describe("EarnIntegrationGuide", () => {
     expect(screen.queryByRole("combobox")).toBeNull();
   });
 
-  it("names the network, not the plan, for a mainnet pick the organization is not entitled to", () => {
+  it("names the network for a mainnet pick", () => {
     renderWithEnglish(
       <EarnIntegrationGuide
-        providerAccess={{ kamino: { entitled: false, configured: true, enabled: false } }}
+        providerAccess={{ kamino: { entitled: true, configured: true, enabled: true } }}
         strategyId={mainnetStrategy.id}
       />
     );
@@ -348,36 +348,23 @@ describe("EarnIntegrationGuide", () => {
     expect(screen.getByText(/STRATEGY_ID = "earn_strategy_veda"/)).toBeTruthy();
   });
 
-  it("says a strategy is off the organization's plan while its code stays readable", () => {
-    renderWithEnglish(
-      <EarnIntegrationGuide
-        providerAccess={{ kamino: { entitled: false, configured: true, enabled: false } }}
-        strategyId="earn_strategy_live"
-      />
-    );
-
-    expect(screen.getByText("Kamino isn't on your plan. Contact us to enable it.")).toBeTruthy();
-    expect(screen.queryByText(/Setup required/)).toBeNull();
-    expect(screen.getByText(/STRATEGY_ID = "earn_strategy_live"/)).toBeTruthy();
-  });
-
   it("opens on the first listed strategy when the organization can fund none", () => {
     renderWithEnglish(
       <EarnIntegrationGuide
         providerAccess={{
-          kamino: { entitled: false, configured: true, enabled: false },
-          veda: { entitled: false, configured: true, enabled: false },
-          jupiter_lend: { entitled: false, configured: true, enabled: false },
+          kamino: { entitled: true, configured: false, enabled: false },
+          veda: { entitled: true, configured: false, enabled: false },
+          jupiter_lend: { entitled: true, configured: false, enabled: false },
         }}
       />
     );
 
     expect(screen.getByText(/STRATEGY_ID = "earn_strategy_live"/)).toBeTruthy();
-    expect(screen.getByText(/Kamino isn't on your plan/)).toBeTruthy();
+    expect(screen.getByText(/Kamino credentials aren't configured here/)).toBeTruthy();
     expect(screen.queryByText("No strategy selected")).toBeNull();
   });
 
-  it("names missing provider credentials apart from the plan", () => {
+  it("names missing provider credentials", () => {
     renderWithEnglish(
       <EarnIntegrationGuide
         providerAccess={{ kamino: { entitled: true, configured: false, enabled: false } }}

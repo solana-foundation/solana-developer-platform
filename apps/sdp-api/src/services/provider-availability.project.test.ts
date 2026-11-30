@@ -199,7 +199,7 @@ describe("assertProjectProviderAdmitted", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("checks a below-stable Earn provider's channel, surfacing, entitlement and credentials in that order in a Production project", async () => {
+  it("checks a below-stable Earn provider's channel, surfacing and credentials in that order in a Production project", async () => {
     await expect(
       admit(projects.production, deploymentEnv(STABLE_CHANNEL), UPSHIFT)
     ).rejects.toMatchObject(
@@ -211,11 +211,8 @@ describe("assertProjectProviderAdmitted", () => {
     await expect(admit(projects.production, deploymentEnv({}), UPSHIFT)).rejects.toMatchObject(
       refusal("Upshift is not currently offered.", "provider_not_offered")
     );
+    // No organization override: Earn has no per-organization gate.
     providerMaturity.surfacedEarnProvider = "upshift";
-    await expect(admit(projects.production, deploymentEnv({}), UPSHIFT)).rejects.toMatchObject(
-      refusal("Upshift requires manual activation for this organization.", "provider_not_entitled")
-    );
-    await setProviderOverrides({ earn: { upshift: true } });
     await expect(
       admit(
         projects.production,
@@ -236,7 +233,6 @@ describe("assertProjectProviderAdmitted", () => {
 
   it("refuses an otherwise admissible Earn provider on the stable release channel", async () => {
     providerMaturity.surfacedEarnProvider = "upshift";
-    await setProviderOverrides({ earn: { upshift: true } });
 
     await expect(
       admit(

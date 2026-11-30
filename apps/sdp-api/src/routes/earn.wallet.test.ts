@@ -105,8 +105,7 @@ const SHARE_MINT = "So11111111111111111111111111111111111111112";
 const VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
 const OWNER = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
-async function seedAuth(options: { entitled?: boolean } = {}): Promise<void> {
-  const entitled = options.entitled ?? true;
+async function seedAuth(): Promise<void> {
   const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
   await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
   const prodKeyHash = await hashString(PROD_API_KEY.raw, env.API_KEY_PEPPER);
@@ -117,16 +116,7 @@ async function seedAuth(options: { entitled?: boolean } = {}): Promise<void> {
       .prepare(
         "INSERT INTO organizations (id, name, slug, tier, status, settings) VALUES (?, ?, ?, ?, ?, ?)"
       )
-      .bind(
-        TEST_ORG.id,
-        TEST_ORG.name,
-        TEST_ORG.slug,
-        "enterprise",
-        "active",
-        entitled
-          ? JSON.stringify({ providerOverrides: { earn: { kamino: true, jupiter_lend: true } } })
-          : "{}"
-      ),
+      .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, "enterprise", "active", "{}"),
     getDb(env)
       .prepare("INSERT INTO users (id, email, email_verified, status) VALUES (?, ?, 1, 'active')")
       .bind(TEST_USER.id, TEST_USER.email),
@@ -431,14 +421,23 @@ describe("core deposit preparation replaces legacy deposit builds", () => {
     expect(spies.deposit).not.toHaveBeenCalled();
   });
 
-  it.each(["surfacing", "entitlement"] as const)("rechecks provider %s", async (gate) => {
-    await seedAuth({ entitled: gate !== "entitlement" });
-    surfacingEnabled.value = gate !== "surfacing";
+  it("rechecks provider surfacing", async () => {
+    await seedAuth();
+    surfacingEnabled.value = false;
     const strategy = await seedStrategy();
-    expect((await prepareDeposit(depositBody(strategy.id))).status).toBe(
-      gate === "surfacing" ? 400 : 403
-    );
+    expect((await prepareDeposit(depositBody(strategy.id))).status).toBe(400);
     expect(spies.deposit).not.toHaveBeenCalled();
+  });
+
+  it("admits a deposit for any organization, ignoring a stored earn override", async () => {
+    await seedAuth();
+    await getDb(env)
+      .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
+      .bind(JSON.stringify({ providerOverrides: { earn: { kamino: false } } }), TEST_ORG.id)
+      .run();
+    const strategy = await seedStrategy();
+    expect((await prepareDeposit(depositBody(strategy.id))).status).toBe(202);
+    expect(spies.deposit).toHaveBeenCalledTimes(1);
   });
 
   it.each([
@@ -565,8 +564,8 @@ describe("core wallet withdrawal preparation", () => {
 });
 
 describe("exit safety (ADR 0002): the exit outlives every money-in gate", () => {
-  it("builds the exit for an unentitled org while the provider is un-surfaced and the strategy is paused", async () => {
-    await seedAuth({ entitled: false });
+  it("builds the exit while the provider is un-surfaced and the strategy is paused", async () => {
+    await seedAuth();
     surfacingEnabled.value = false;
     await seedStrategy({ status: "paused" });
     const positionId = await seedWalletPosition();

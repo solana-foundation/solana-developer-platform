@@ -89,7 +89,7 @@ async function seedAuth(): Promise<void> {
   const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
   await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
 
-  const settings = JSON.stringify({ providerOverrides: { earn: { kamino: true, veda: true } } });
+  const settings = "{}";
   await getDb(env).batch([
     getDb(env)
       .prepare(

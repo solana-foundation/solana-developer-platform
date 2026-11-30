@@ -1773,13 +1773,11 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
   });
 });
 
-describe("TreasurySolutionsWorkspace — provider plan", () => {
-  const notEntitled = { entitled: false, configured: true, enabled: false };
-  const entitled = { entitled: true, configured: true, enabled: true };
-  const noneEntitled: EarnProviderAccess = Object.fromEntries(
-    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, notEntitled])
+describe("TreasurySolutionsWorkspace: provider access", () => {
+  const available = { entitled: true, configured: true, enabled: true };
+  const everyProvider: EarnProviderAccess = Object.fromEntries(
+    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
   );
-  const planNotice = "New deposits aren't on your plan. Contact us to enable them.";
 
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
     return render(
@@ -1789,41 +1787,21 @@ describe("TreasurySolutionsWorkspace — provider plan", () => {
     );
   }
 
-  function strategyRow(name: string): HTMLTableRowElement {
-    const row = screen.getByText(name).closest("tr");
-    if (!row) throw new Error(`Expected a strategy row for ${name}`);
-    return row;
-  }
+  it("offers deposits when every provider is configured and running", () => {
+    renderWithAccess(everyProvider);
 
-  it("says once that new deposits are off the plan and names it on each affected row", () => {
-    renderWithAccess(noneEntitled);
-
-    const section = screen
-      .getByRole("heading", { name: "Available strategies" })
-      .closest("section");
-    if (!section) throw new Error("Expected the strategies section");
-    expect(within(section).getByText(planNotice)).toBeTruthy();
     const row = devnetStrategyRow("Steakhouse USDC");
     if (!row) throw new Error("Expected the devnet Steakhouse row");
-    expect(within(row).getByText("Not on your plan")).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: "Deposit" })).toBeNull();
-    expect(screen.queryByText("Setup required")).toBeNull();
+    expect(within(row).getByRole("button", { name: "Deposit" }).hasAttribute("disabled")).toBe(
+      false
+    );
   });
 
-  it("keeps the notice off while any offered provider is on the plan", () => {
-    renderWithAccess({ ...noneEntitled, kamino: entitled });
-
-    expect(screen.queryByText(planNotice)).toBeNull();
-    expect(within(strategyRow("Veda Treasury Fund")).getByText("Not on your plan")).toBeTruthy();
-  });
-
-  it("says access could not be checked, never that it is off the plan, when the read failed", () => {
+  it("says access could not be checked when the read failed", () => {
     renderWithAccess(null);
 
-    expect(screen.queryByText(planNotice)).toBeNull();
     const row = devnetStrategyRow("Steakhouse USDC");
     if (!row) throw new Error("Expected the devnet Steakhouse row");
     expect(within(row).getByText("Couldn't check access")).toBeTruthy();
-    expect(screen.queryByText("Not on your plan")).toBeNull();
   });
 });

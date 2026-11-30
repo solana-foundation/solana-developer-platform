@@ -612,6 +612,16 @@ describe("provider-availability.service", () => {
     expect(parseProviderOverridesFromClerkMetadata({ rpc: { helius: true } })).toBeUndefined();
   });
 
+  it("parseProviderOverridesFromClerkMetadata drops an earn family, since Earn takes no overrides", () => {
+    expect(
+      parseProviderOverridesFromClerkMetadata({
+        earn: { veda: false, kamino: false },
+        ramps: { moonpay: false },
+      })
+    ).toEqual({ ramps: { moonpay: false } });
+    expect(parseProviderOverridesFromClerkMetadata({ earn: { veda: true } })).toBeUndefined();
+  });
+
   it("syncs enableProductionProject into settings when true and strips it when absent, preserving unrelated keys", async () => {
     await getDb(env)
       .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
@@ -691,34 +701,31 @@ describe("provider-availability.service", () => {
     });
   });
 
-  it("resolves earn entitlements as override-only", () => {
-    const overridden = resolveOrganizationProviderEntitlements({ earn: { veda: true } });
-    expect(overridden.earn.veda).toBe(true);
-    expect(overridden.earn.upshift).toBe(false);
-
-    const defaults = resolveOrganizationProviderEntitlements(undefined);
-    // Exhaustive on purpose: a new earn provider must show up here as a failing
-    // assertion, so nobody adds one that is silently entitled by default. `kamino`
-    // defaults false like the rest even though it needs no credential —
-    // entitlement and configuration are separate gates, and only money-in
-    // consults entitlement (a catalogue-only provider never reaches it).
-    expect(defaults.earn).toEqual({
-      veda: false,
-      upshift: false,
-      perena: false,
-      kamino: false,
-      jupiter_lend: false,
-      ondo: false,
-      hastra: false,
-      wisdomtree: false,
-      plume: false,
-    });
+  it("entitles every organization to every earn provider", () => {
+    // Exhaustive on purpose: a new earn provider must show up here. Earn has no
+    // organization gate (ADR 0002), so the release channel, surfacing and
+    // credentials decide money-in, and another family's override changes nothing.
+    const everyProvider = {
+      veda: true,
+      upshift: true,
+      perena: true,
+      kamino: true,
+      jupiter_lend: true,
+      ondo: true,
+      hastra: true,
+      wisdomtree: true,
+      plume: true,
+    };
+    expect(resolveOrganizationProviderEntitlements(undefined).earn).toEqual(everyProvider);
+    expect(resolveOrganizationProviderEntitlements({ ramps: { moonpay: false } }).earn).toEqual(
+      everyProvider
+    );
   });
 
-  it("reports earn provider availability from override entitlement plus configured credentials", async () => {
+  it("reports earn provider availability from configured credentials, with no organization gate", async () => {
     await getDb(env)
       .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
-      .bind(JSON.stringify({ providerOverrides: { earn: { upshift: true } } }), TEST_ORG_ID)
+      .bind(null, TEST_ORG_ID)
       .run();
     env.UPSHIFT_API_KEY = "upshift_test_key";
 
@@ -735,16 +742,16 @@ describe("provider-availability.service", () => {
       enabled: true,
     });
     expect(availability.providers.earn.perena).toEqual({
-      entitled: false,
+      entitled: true,
       configured: false,
       enabled: false,
     });
   });
 
-  it("reports an entitled, configured earn provider as not enabled on the stable release channel", async () => {
+  it("reports a configured earn provider as not enabled on the stable release channel", async () => {
     await getDb(env)
       .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
-      .bind(JSON.stringify({ providerOverrides: { earn: { upshift: true } } }), TEST_ORG_ID)
+      .bind(null, TEST_ORG_ID)
       .run();
     env.UPSHIFT_API_KEY = "upshift_test_key";
 
@@ -771,7 +778,7 @@ describe("provider-availability.service", () => {
   it("reports a keyless earn provider as configured with no credentials set", async () => {
     await getDb(env)
       .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
-      .bind(JSON.stringify({ providerOverrides: { earn: { veda: true } } }), TEST_ORG_ID)
+      .bind(null, TEST_ORG_ID)
       .run();
 
     const availability = await getProviderAvailability(
@@ -797,7 +804,7 @@ describe("provider-availability.service", () => {
   it("reports Ondo configured only when the platform Jupiter swap key is set", async () => {
     await getDb(env)
       .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
-      .bind(JSON.stringify({ providerOverrides: { earn: { ondo: true } } }), TEST_ORG_ID)
+      .bind(null, TEST_ORG_ID)
       .run();
 
     env.JUPITER_SWAP_API_KEY = undefined;
@@ -825,7 +832,7 @@ describe("provider-availability.service", () => {
   it("keeps Hastra configured for keyless deposits and par redemption", async () => {
     await getDb(env)
       .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
-      .bind(JSON.stringify({ providerOverrides: { earn: { hastra: true } } }), TEST_ORG_ID)
+      .bind(null, TEST_ORG_ID)
       .run();
 
     env.JUPITER_SWAP_API_KEY = undefined;
@@ -855,9 +862,8 @@ describe("provider-availability.service", () => {
   });
 
   it("assertEarnProviderConfigured gates on credentials only, ignoring entitlement (exit safety)", () => {
-    // No earn override is granted, so zero providers are entitled, but
-    // withdrawals must still pass as long as the provider credentials exist
-    // for the mode.
+    // Withdrawals gate on provider credentials only, so an exit passes as long
+    // as the credentials exist for the mode.
     env.UPSHIFT_API_KEY = "upshift_production_key";
 
     expect(() => assertEarnProviderConfigured(env, "upshift", false)).not.toThrow();

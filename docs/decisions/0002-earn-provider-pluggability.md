@@ -48,8 +48,8 @@ funds in a strategy whose provider was switched off.
    compiler enumerates every registration point, so "a lot of lift" is
    replaced by "follow the type errors". Full checklist:
    - `packages/sdp-types/src/provider-access.ts` — add the id to
-     `EARN_PROVIDERS` (entitlement is override-only; there is no tier
-     default list to fill).
+     `EARN_PROVIDERS` (Earn has no organization entitlement to configure;
+     see the 2026-11-30 addendum).
    - `packages/sdp-earn/src/providers/<id>/client.ts` — subclass
      `StubEarnClient` (`providers/stub.ts`), declaring only the `provider`
      literal and `declaredSupport`; every operation throws `NOT_IMPLEMENTED`
@@ -75,10 +75,9 @@ Independent switches, all runtime-safe:
   `configured: false` — hidden from availability and refused at money-in with
   a clean 503. Removing a key disables the provider for that deployment;
   no code change.
-- **Org-level entitlement:** earn providers are override-only — the general
-  defaults enable none (`createBooleanRecord(EARN_PROVIDERS, [])`), so every
-  organization requires an explicit `providerOverrides.earn.<id>` (manual
-  activation), unlike ramps which are on by default.
+- **No org-level entitlement (2026-11-30 addendum):** every organization may
+  use every Earn provider the release channel offers and SDP surfaces. Earn
+  takes no `providerOverrides`, unlike custody, compliance and ramps.
 - **Strategy status:** `active | paused | deprecated` gates individual
   strategies without touching the provider, and an operator stop is durable —
   catalogue sync cannot overwrite `paused`/`deprecated`, so an emergency pause
@@ -89,13 +88,12 @@ Independent switches, all runtime-safe:
   registered providers SDP currently OFFERS. An un-surfaced provider keeps its
   code, credentials, crons and catalogue rows, but its strategies vanish from
   every public read and `POST /portfolio-accounts` refuses it. This is the _product_
-  switch — the four above are deployment and customer switches — and it is the
-  only one that no per-organization override can lift.
+  switch. The ones above are deployment switches.
 
 ### Invariants that make disabling safe
 
 - **Money out always beats money off.** Deposits require an _active_ strategy
-  and the full entitled+configured provider gate. Withdrawals ignore strategy
+  and the full offered+configured provider gate. Withdrawals ignore strategy
   status (paused/deprecated stop money in, never money out) and only require
   provider credentials (`assertEarnProviderConfigured`) — a commercial
   disablement can never trap funds. Unwinding credentials for a provider with
@@ -1358,3 +1356,21 @@ its own scope.
    shared and never provider-specific.
 
 2026-11-05: MARKETS_ENABLED and EARN_ENABLED were removed; the release channel alone gates Markets and Earn.
+
+## Addendum (2026-11-30): no organization gate
+
+Earn drops its per-organization provider gate. What a deployment's release
+channel offers and SDP surfaces is open to every organization, so an API key
+with the Earn grants can deposit with any provider the API lists as fundable.
+
+- `providerOverrides.earn` is gone from the overrides type, the Clerk metadata
+  parser and the settings schema. A stale value in Clerk or the database is
+  ignored, and the next sync drops it.
+- `PROVIDER_FAMILY_DEFAULT_ENTITLEMENT.earn` is `true` and takes no overrides,
+  so the shared provider rule never refuses Earn with `provider_not_entitled`.
+- Deposits still need the release channel, surfacing, the deployment's
+  credentials, an active strategy on the project's cluster and the exposure
+  caps. Withdrawals are unchanged: they never read entitlement.
+
+This supersedes "Org-level entitlement" in the enable/disable section and the
+"Entitlement corrected to override-only" amendment above.

@@ -113,8 +113,7 @@ const earnStrategySchema = z
       description:
         "Whether the strategy exists on your project's cluster. `false` means a " +
         "deposit can never work from this project. `true` alone isn't enough: " +
-        "the strategy must also be `active`, and your organization must be " +
-        "activated for the provider.",
+        "the strategy must also be `active`.",
     }),
     feeSponsored: z.boolean().openapi({
       description:

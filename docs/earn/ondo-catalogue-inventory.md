@@ -100,5 +100,5 @@ lists. The row names the US and Canada and links the page for the rest.
   `ctx.catalogueRpcUrl`); without one the production pass skips and the
   sandbox mirror stays empty. The rate and TVL need nothing
   extra: Ondo's assets API is public.
-- **Per-org**: `providerOverrides.earn.ondo` in the organization's Clerk
-  private metadata, synced by the `organization.updated` webhook.
+- **Per-org**: nothing. Earn has no organization gate (ADR 0002, 2026-11-30
+  addendum).
