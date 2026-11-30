@@ -18,6 +18,7 @@ import {
   projectEarnOperation,
   projectEarnOperations,
 } from "@/services/earn/strategy-operations.service";
+import { clerkHeaders } from "@/test/helpers/clerk";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import {
@@ -33,7 +34,11 @@ import {
   encodeDiscoveredEarnPositionLocator,
   parseDiscoveredEarnPositionLocator,
 } from "./discovered-position";
-import { earnDiscoveryQuerySchema, earnPositionsQuerySchema } from "./read-schemas";
+import {
+  earnDashboardDiscoveryQuerySchema,
+  earnDiscoveryQuerySchema,
+  earnPositionsQuerySchema,
+} from "./read-schemas";
 
 const { readVaultPositions } = vi.hoisted(() => ({ readVaultPositions: vi.fn() }));
 vi.mock("@/services/earn/execution-registry", async (original) => ({
@@ -45,7 +50,10 @@ vi.mock("@/services/earn/execution-registry", async (original) => ({
 // The file's other fixtures are Veda rows, which neither list names.
 vi.mock("@/routes/earn/handlers/curation", async (original) => ({
   ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
-  CURATED_VAULTS: { devnet: { kamino: ["curated-kamino-vault", "hidden-kamino-vault"] } },
+  CURATED_VAULTS: {
+    devnet: { kamino: ["curated-kamino-vault", "hidden-kamino-vault"] },
+    "mainnet-beta": { kamino: ["curated-mainnet-vault"] },
+  },
   HIDDEN_VAULTS: { devnet: ["kamino:hidden-kamino-vault"] },
 }));
 
@@ -244,6 +252,13 @@ describe("Earn core read contracts", () => {
     expect(earnDiscoveryQuerySchema.parse({ includeCatalogueOnly: "false" })).toMatchObject({
       includeCatalogueOnly: false,
     });
+    expect(earnDiscoveryQuerySchema.safeParse({ cluster: "mainnet-beta" }).success).toBe(false);
+    expect(earnDashboardDiscoveryQuerySchema.parse({ cluster: "mainnet-beta" })).toMatchObject({
+      cluster: "mainnet-beta",
+    });
+    expect(
+      earnDashboardDiscoveryQuerySchema.safeParse({ minApy: "0.08", maxApy: "0.01" }).success
+    ).toBe(false);
   });
 
   it("returns stable strategy IDs, narrowed filters and actual rate provenance", async () => {
@@ -374,6 +389,52 @@ describe("Earn core read contracts", () => {
         ],
       },
     });
+  });
+
+  it("gives an API key its own cluster's shelf and only a dashboard session another", async () => {
+    const repo = createPostgresEarnRepository(getDb(env));
+    const seed = async (reference: string, hostCluster: "devnet" | "mainnet-beta") => {
+      const row = await repo.upsertStrategy({
+        provider: "kamino",
+        providerReference: reference,
+        name: reference,
+        sourceKind: "defi",
+        underlyingSource: null,
+        depositMints: [TOKEN],
+        shareMint: SHARE,
+        apyType: "variable",
+        currentApy: "0.05",
+        liquidityTerm: "instant",
+        redemptionDelayDays: null,
+        riskMetadata: {},
+        status: "active",
+        hostCluster,
+        environment: "sandbox",
+      });
+      if (!row) throw new Error("missing strategy");
+      return row.id;
+    };
+    const devnet = await seed("curated-kamino-vault", "devnet");
+    const mainnet = await seed("curated-mainnet-vault", "mainnet-beta");
+    await seed("uncurated-mainnet-vault", "mainnet-beta");
+    const ids = async (response: Response) => {
+      expect(response.status).toBe(200);
+      const body: { data: EarnDiscoveryResponse } = await response.json();
+      return body.data.strategies.map(({ id, fundable }) => ({ id, fundable }));
+    };
+
+    expect(await ids(await get("discovery?provider=kamino"))).toEqual([
+      { id: devnet, fundable: true },
+    ]);
+    expect((await get("discovery?provider=kamino&cluster=mainnet-beta")).status).toBe(400);
+
+    // The Treasury page's mainnet preview: curated, and never fundable from sandbox.
+    const preview = await app.request(
+      "/v1/earn/discovery?provider=kamino&cluster=mainnet-beta",
+      { headers: clerkHeaders(tenant.token, tenant.project.id) },
+      env
+    );
+    expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
   });
 
   it("keeps owner-address reads exact-project scoped", async () => {

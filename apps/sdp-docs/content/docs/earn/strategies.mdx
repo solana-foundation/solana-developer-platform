@@ -27,9 +27,10 @@ curl -sS "https://api-devnet.solana.com/v1/earn/discovery?depositMint=<token-min
 </Tabs>
 
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
-`liquidityTerm`, `cluster`, `minApy` or `maxApy`, and page with `page` and
-`pageSize` (at most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
-lists every allowed value.
+`liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
+most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
+lists every allowed value. Sandbox strategies have no rate, so `minApy` and
+`maxApy` match none of them there.
 
 Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
 doesn't take deposits for, such as the strategy behind a
@@ -40,8 +41,8 @@ doesn't take deposits for, such as the strategy behind a
 Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
 and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposits):
 
-- `fundable` is `false` when the strategy's instrument doesn't exist on your
-  environment's cluster, such as a mainnet vault listed for browsing on devnet.
+- `fundable` says whether the strategy runs on your environment's cluster.
+  Discovery lists only your cluster's strategies, so it's always `true` there.
 - When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
   `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
   deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).

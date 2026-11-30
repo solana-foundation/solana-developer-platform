@@ -16,6 +16,7 @@ import {
   operationResponseExample,
 } from "@/openapi/schemas/earn-operation-examples";
 import {
+  earnDashboardDiscoveryQuerySchema,
   earnDiscoveryQuerySchema,
   earnPositionParamsSchema,
   earnPositionQuerySchema,
@@ -49,7 +50,10 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     summary: "Discover strategies",
     description:
       "Lists the strategies SDP offers for deposit, with their rates and capabilities. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. Preparing a deposit still checks each wallet's admission live.",
-    request: { headers: projectScopeHeaders, query: earnDiscoveryQuerySchema },
+    request: {
+      headers: projectScopeHeaders,
+      query: publicOnly ? earnDiscoveryQuerySchema : earnDashboardDiscoveryQuerySchema,
+    },
     responses: {
       200: { description: "One catalogue page", content: jsonContent(earnDiscoveryResponseSchema) },
       ...earnErrorResponses([400, 401, 403, 429, 500, 503]),

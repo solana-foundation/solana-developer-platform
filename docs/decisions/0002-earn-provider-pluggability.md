@@ -924,9 +924,10 @@ environment (the fundable shelf, exactly as before), plus a browse-only MIRROR
 of the production pass's accepted mainnet shelf. One fetch per data source per
 pass; the mirror is a second WRITE, never a second provider read. Reads default
 to the environment's own cluster; the mirror is an explicit `?cluster=` opt-in
-(the Treasury strategies card's toggle, sandbox-only). Mirrored rows derive
-`fundable: false` on every read and every provider mutation refuses them
-(`isClusterFundableInEnvironment`), so the honesty the old persistence refusal
+(the Treasury strategies card's toggle, sandbox-only). _(Narrowed 2026-11-30,
+addendum at the end: only a dashboard session may pass `cluster`.)_ Mirrored
+rows derive `fundable: false` on every read and every provider mutation refuses
+them (`isClusterFundableInEnvironment`), so the honesty the old persistence refusal
 protected lives in the read model and the UI. The refusal itself survives as
 the own-lane foreign-cluster drop: a provider's non-production source reporting
 mainnet instruments is still drift, warned and skipped.
@@ -1374,3 +1375,23 @@ with the Earn grants can deposit with any provider the API lists as fundable.
 
 This supersedes "Org-level entitlement" in the enable/disable section and the
 "Entitlement corrected to override-only" amendment above.
+
+## Addendum (2026-11-30): the mainnet mirror is a Treasury preview
+
+`GET /v1/earn/discovery` answers an API key with its project's own cluster
+only. `cluster` is no longer a public filter: the strict query schema refuses
+it from an API key with 400, and the public OpenAPI document omits it.
+
+- A dashboard session may still pass `cluster`. The SDP Treasury page is its
+  one caller: a sandbox project shows the mirrored mainnet shelf beside its own
+  devnet shelf as a preview, and those rows stay `fundable: false`.
+- Every other surface, the API and the Embedded Yield guide included, lists the
+  project's shelf only.
+- Treasury no longer filters devnet rows by a mainnet name match. Once discovery
+  listed only the curated shelf (#3001), that filter hid four of the five
+  curated devnet Kamino vaults. `CURATED_VAULTS` and `HIDDEN_VAULTS` in
+  `apps/sdp-api/src/routes/earn/handlers/curation.ts`, keyed by cluster, are
+  the only curation.
+
+This narrows the PRO-1742 addendum's `?cluster=` opt-in to dashboard sessions.
+The mirror lane and what it stores are unchanged.

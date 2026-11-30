@@ -172,8 +172,9 @@ refresh is update-only.
   for that environment (the fundable shelf), plus a browse-only MIRROR of the
   production pass's accepted mainnet shelf, written from the same fetch (the
   mirror never re-reads the provider). Mirrored rows derive `fundable: false`
-  and every provider mutation refuses them; reads default to the environment's
-  own cluster and only serve the mirror on an explicit `?cluster=` opt-in. A
+  and every provider mutation refuses them; reads answer the environment's own
+  cluster, and only the dashboard's Treasury preview reads the mirror (a
+  session-only `cluster` parameter). A
   reference both sources list stays on the own (fundable) shelf: the mirror
   under-reports it, warned hourly (ADR 0002, PRO-1742 addendum: this caps a
   fully-faithful mirror to cluster-distinct, address-keyed references).

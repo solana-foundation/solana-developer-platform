@@ -1,3 +1,4 @@
+import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import {
   earnVaultPositionsQuerySchema,
@@ -13,10 +14,11 @@ const booleanFlag = z.enum(["true", "false"]).transform((value) => value === "tr
 const optionalBoolean = booleanFlag.optional();
 
 /**
- * Discovery filters narrow the reviewed deposit shelf. `includeCatalogueOnly`
- * widens the listing to every indexed strategy; it never widens deposit admission.
+ * Discovery filters narrow the reviewed deposit shelf of the project's own
+ * cluster. `includeCatalogueOnly` widens the listing to every indexed strategy;
+ * it never widens deposit admission.
  */
-export const earnDiscoveryQuerySchema = listEarnStrategiesQuerySchema
+const earnDiscoveryQueryObject = listEarnStrategiesQuerySchema
   .extend({
     id: z.string().min(1).max(128).optional(),
     provider: z.string().min(1).max(128).optional(),
@@ -29,17 +31,40 @@ export const earnDiscoveryQuerySchema = listEarnStrategiesQuerySchema
       )
       .optional(),
   })
-  .strict()
-  .refine(
-    (query) =>
-      query.minApy === undefined ||
-      query.maxApy === undefined ||
-      Number(query.minApy) <= Number(query.maxApy),
-    {
-      message: "minApy must not exceed maxApy",
-      path: ["minApy"],
-    }
+  .strict();
+
+function minApyWithinMaxApy(query: { minApy?: string; maxApy?: string }): boolean {
+  return (
+    query.minApy === undefined ||
+    query.maxApy === undefined ||
+    Number(query.minApy) <= Number(query.maxApy)
   );
+}
+
+const MIN_APY_ABOVE_MAX_APY = { message: "minApy must not exceed maxApy", path: ["minApy"] };
+
+/** An API key's discovery query: its project's shelf, never another cluster's. */
+export const earnDiscoveryQuerySchema = earnDiscoveryQueryObject.refine(
+  minApyWithinMaxApy,
+  MIN_APY_ABOVE_MAX_APY
+);
+
+/**
+ * A dashboard session may also name a cluster. The SDP Treasury page is the
+ * one caller: a sandbox project shows the mainnet shelf beside its own as a
+ * preview, and those rows arrive `fundable: false`.
+ */
+export const earnDashboardDiscoveryQuerySchema = earnDiscoveryQueryObject
+  .extend({
+    cluster: z
+      .enum(SOLANA_CLUSTERS)
+      .describe(
+        "Dashboard sessions only. Reads this cluster's curated shelf instead of the project's own."
+      )
+      .optional(),
+  })
+  .strict()
+  .refine(minApyWithinMaxApy, MIN_APY_ABOVE_MAX_APY);
 
 /** One optional owner filter; broad queries retain each ownership boundary. */
 export const earnPositionsQuerySchema = z

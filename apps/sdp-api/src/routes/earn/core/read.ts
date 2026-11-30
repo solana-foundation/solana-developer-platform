@@ -63,7 +63,11 @@ import {
   hydrateEarnPositionRows,
   projectEarnCorePosition,
 } from "./position-hydration";
-import { earnDiscoveryQuerySchema, earnPositionsQuerySchema } from "./read-schemas";
+import {
+  earnDashboardDiscoveryQuerySchema,
+  earnDiscoveryQuerySchema,
+  earnPositionsQuerySchema,
+} from "./read-schemas";
 
 /** Why a catalogue row takes no new deposits: retained for discovery, or no adapter can build one. */
 function depositUnavailableReason(
@@ -90,7 +94,7 @@ function discoverySourceOf(
  */
 export async function readEarnDiscovery(
   c: AppContext,
-  query: z.output<typeof earnDiscoveryQuerySchema>
+  query: z.output<typeof earnDashboardDiscoveryQuerySchema>
 ): Promise<EarnDiscoveryResponse> {
   const { rows, total, environment } = await readEarnStrategyPage(c, query, {
     includeCatalogueOnly: query.includeCatalogueOnly === true,
@@ -137,9 +141,14 @@ export async function readEarnDiscovery(
   };
 }
 
-/** GET /v1/earn/discovery. */
+/**
+ * GET /v1/earn/discovery. An API key reads its project's shelf only; a
+ * dashboard session may also name a cluster, for the Treasury preview.
+ */
 export async function listEarnDiscovery(c: AppContext) {
-  return success(c, await readEarnDiscovery(c, parseQuery(c, earnDiscoveryQuerySchema)));
+  const schema =
+    getAuth(c).authType === "clerk" ? earnDashboardDiscoveryQuerySchema : earnDiscoveryQuerySchema;
+  return success(c, await readEarnDiscovery(c, parseQuery(c, schema)));
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {
