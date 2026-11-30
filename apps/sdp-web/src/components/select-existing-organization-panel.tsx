@@ -53,6 +53,16 @@ type EntryState = OrganizationRefusal | "create" | "select" | "load-failed";
  */
 type ChoicesState = "loading" | "failed" | "loaded";
 
+function resolveChoicesState(params: {
+  isLoaded: boolean;
+  lists: readonly { isLoading: boolean; isError: boolean }[];
+}): ChoicesState {
+  if (!params.isLoaded) return "loading";
+  if (params.lists.some((list) => list.isError)) return "failed";
+  if (params.lists.some((list) => list.isLoading)) return "loading";
+  return "loaded";
+}
+
 function resolveEntryState(params: {
   refusal: OrganizationRefusal | null;
   choices: ChoicesState;
@@ -133,13 +143,10 @@ export function SelectExistingOrganizationPanel({
     (membership) => refusal === null || membership.organization.id !== activeOrganization?.id
   );
   const invitations = userInvitations.data ?? [];
-  const choices: ChoicesState = !isLoaded
-    ? "loading"
-    : userMemberships.isError || userInvitations.isError
-      ? "failed"
-      : userMemberships.isLoading || userInvitations.isLoading
-        ? "loading"
-        : "loaded";
+  const choices = resolveChoicesState({
+    isLoaded,
+    lists: [userMemberships, userInvitations],
+  });
   const entryState = resolveEntryState({
     refusal,
     choices,
