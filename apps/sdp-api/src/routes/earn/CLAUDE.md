@@ -38,6 +38,12 @@ Postman, AI resources and module map using their owning generators. Generated
 files must not be edited manually. The consumer integration guide lives at
 `apps/sdp-docs/content/docs/earn/integration-details.mdx`.
 
+Every Earn and operation response carries a curated example
+(`openapi/schemas/earn-examples.ts`, `earn-operation-examples.ts`). Without one,
+the API reference assembles field examples into a state the API can't return,
+such as `closedAt` before `createdAt`. `openapi/earn-examples.test.ts` checks
+each curated example against its schema and the business rules.
+
 ## Preparation and authority
 
 `core/prepare.ts` resolves source ownership and the position's authoritative

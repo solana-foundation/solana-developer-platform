@@ -47,7 +47,7 @@ const earnStrategySchema = z
     providerReference: z.string().openapi({
       description:
         "The strategy's onchain address at the provider, such as a vault. It " +
-        "identifies the instrument; never send funds to it.",
+        "identifies the instrument. Never send funds to it.",
       example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
     }),
     name: z.string().openapi({ example: "Allez USDC" }),
@@ -111,9 +111,9 @@ const earnStrategySchema = z
     fundable: z.boolean().openapi({
       description:
         "Whether the strategy exists on your project's cluster. `false` means a " +
-        "deposit can never work from this project. `true` is necessary but not " +
-        "sufficient: the strategy must also be `active`, and your organization " +
-        "must be activated for the provider.",
+        "deposit can never work from this project. `true` alone isn't enough: " +
+        "the strategy must also be `active`, and your organization must be " +
+        "activated for the provider.",
     }),
     feeSponsored: z.boolean().openapi({
       description:
@@ -141,7 +141,7 @@ const earnLiveDecimalAmountSchema = z
   .max(128)
   .regex(/^\d+(\.\d+)?$/)
   .openapi({
-    description: "Live decimal value returned by the vault provider; never a float.",
+    description: "Live decimal string from the vault provider. Never a float.",
     example: "25.42",
   });
 
@@ -160,8 +160,7 @@ export const earnWalletPositionSchema = z
     createdAt: isoDateTimeSchema,
     closedAt: isoDateTimeSchema.nullable(),
     shares: earnLiveDecimalAmountSchema.optional().openapi({
-      description:
-        "Live share balance. Absent when the live read is unavailable; never " + "zero-filled.",
+      description: "Live share balance. Absent when the live read is unavailable, instead of zero.",
     }),
     withdrawableShares: earnLiveDecimalAmountSchema.optional().openapi({
       description:
@@ -182,11 +181,11 @@ export const earnWalletPositionSchema = z
     tokenValue: earnLiveDecimalAmountSchema.optional().openapi({
       description:
         "Live value of the position in the deposit token (`tokenMint`), as the " +
-        "provider reports it: shares times the rate for rate-based strategies, " +
-        "or a withdrawal quote for the whole position for quote-based providers " +
-        "such as Veda and Ondo. A quote already includes spread and price " +
-        "impact, so it does not scale to other share amounts. It is a " +
-        "deposit-token amount, not a share count or a USD conversion; no USD conversion is implied. Absent when the live read is unavailable.",
+        "provider reports it. Rate-based strategies multiply shares by the rate. " +
+        "Quote-based providers such as Veda and Ondo quote a withdrawal of the " +
+        "whole position, which already includes spread and price impact, so it " +
+        "doesn't scale to other share amounts. It's a deposit-token amount, not " +
+        "a share count or a USD value. Absent when the live read is unavailable.",
     }),
     parIntermediate: z
       .object({
@@ -216,9 +215,9 @@ const earnWalletTokenTotalSchema = z.object({
   unavailablePositionCount: z.number().int().nonnegative(),
   tokenValue: earnLiveDecimalAmountSchema.optional().openapi({
     description:
-      "Exact live total in the deposit token (`tokenMint`): the sum of the positions' `tokenValue` " +
-      "plus any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any " +
-      "contributing position is unavailable, so partial money is never presented as complete.",
+      "Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` " +
+      "and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any " +
+      "contributing position is unavailable, so a partial total never looks complete.",
   }),
 });
 
@@ -243,8 +242,8 @@ const earnWalletStrategyTotalSchema = z.object({
     .openapi({
       description:
         "Complete live positions contributing to this strategy total. Present only when the " +
-        "request passes `includePositions=true` together with `includeOwnerAddresses=true`; use " +
-        "this single drill-down instead of one live request per owner.",
+        "request passes `includePositions=true` with `includeOwnerAddresses=true`. Use it " +
+        "instead of one live request per owner.",
     }),
   walletCount: z.number().int().nonnegative(),
   positionCount: z.number().int().nonnegative(),

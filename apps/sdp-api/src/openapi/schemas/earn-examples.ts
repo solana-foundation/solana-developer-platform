@@ -1,4 +1,9 @@
 import type { EarnStrategy } from "@sdp/types/earn";
+import type {
+  EarnCorePosition,
+  EarnDiscoveryResponse,
+  EarnPositionsResponse,
+} from "@sdp/types/earn-core";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 
 /** Stable identities shared by the core contract examples. */
@@ -32,3 +37,96 @@ export const EARN_STRATEGY_EXAMPLE = {
   createdAt: "2026-11-04T00:17:15.491Z",
   updatedAt: "2026-11-06T17:52:10.042Z",
 } satisfies EarnStrategy;
+
+/** Devnet USDC, the deposit token of the example strategy. */
+const DEVNET_USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
+
+/**
+ * The open position the example deposit created: 100 USDC bought 98.41 shares,
+ * since worth 100.37 USDC. One state that can really occur, unlike an example
+ * assembled field by field.
+ */
+export const EARN_POSITION_EXAMPLE = {
+  id: IDS.position,
+  provider: "kamino",
+  providerReference: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
+  label: "Allez USDC",
+  tokenMint: DEVNET_USDC,
+  shareMint: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+  createdAt: "2026-11-20T15:00:41.000Z",
+  closedAt: null,
+  feeSponsored: false,
+  shares: "98.41",
+  withdrawableShares: "98.41",
+  tokenValue: "100.37",
+  source: { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE },
+  strategyId: IDS.strategy,
+  costBasisKnown: true,
+} satisfies EarnCorePosition;
+
+/** The same position read with the deposit's movement ID as `afterMovementIds`. */
+export const EARN_POSITION_DETAIL_EXAMPLE = {
+  ...EARN_POSITION_EXAMPLE,
+  balanceReadContext: {
+    afterMovementIds: ["earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21"],
+    minimumSlot: 381245113,
+    minimumSlotMovementId: "earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21",
+  },
+} satisfies EarnCorePosition;
+
+const EXAMPLE_TOKEN_TOTAL = {
+  tokenMint: DEVNET_USDC,
+  walletCount: 1,
+  positionCount: 1,
+  unavailablePositionCount: 0,
+  tokenValue: "100.37",
+};
+
+/** One wallet's only position, read with `includeSummary=true`. */
+export const EARN_POSITIONS_EXAMPLE = {
+  positions: [EARN_POSITION_EXAMPLE],
+  hasMore: false,
+  nextCursor: null,
+  summary: {
+    walletCount: 1,
+    positionCount: 1,
+    unavailablePositionCount: 0,
+    totalsByStrategy: [
+      {
+        provider: EARN_POSITION_EXAMPLE.provider,
+        providerReference: EARN_POSITION_EXAMPLE.providerReference,
+        label: EARN_POSITION_EXAMPLE.label,
+        walletCount: 1,
+        positionCount: 1,
+        totalsByToken: [EXAMPLE_TOKEN_TOTAL],
+      },
+    ],
+    totalsByToken: [EXAMPLE_TOKEN_TOTAL],
+    costBasisCoverage: "complete",
+    unknownCostBasisPositionCount: 0,
+  },
+  coverage: "sdp_tracked_positions",
+} satisfies EarnPositionsResponse;
+
+/** A one-strategy discovery page, with the rate and capabilities discovery adds. */
+export const EARN_DISCOVERY_EXAMPLE = {
+  strategies: [
+    {
+      ...EARN_STRATEGY_EXAMPLE,
+      rate: {
+        value: EARN_STRATEGY_EXAMPLE.currentApy,
+        measure: "apy",
+        basis: "provider_reported",
+        observedAt: EARN_STRATEGY_EXAMPLE.updatedAt,
+        source: {
+          provider: EARN_STRATEGY_EXAMPLE.provider,
+          providerReference: EARN_STRATEGY_EXAMPLE.providerReference,
+        },
+      },
+      capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
+    },
+  ],
+  total: 1,
+  page: 1,
+  pageSize: 20,
+} satisfies EarnDiscoveryResponse;
