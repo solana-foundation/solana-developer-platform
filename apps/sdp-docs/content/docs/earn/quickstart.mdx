@@ -9,7 +9,9 @@ To see the whole flow offline,
 
 You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
 with the Earn **Execute** permission (`earn.execute`), which includes Read.
-Every `POST` also needs an `Idempotency-Key`. If a response gets lost, resend
+Your organization also needs access to the strategy's
+[provider](/docs/earn/strategies#provider-access). Every `POST` needs an
+`Idempotency-Key`. If a response gets lost, resend
 the same request with the same key. SDP returns the first response and doesn't
 make a second deposit.
 

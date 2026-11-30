@@ -49,6 +49,15 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
 A listed strategy can still refuse a deposit. SDP checks provider limits,
 issuer rules and liquidity live when you prepare it.
 
+## Provider access
+
+Discovery lists strategies whether or not your organization can use their
+provider. A deposit with a provider your organization isn't activated for
+returns `403 FORBIDDEN` with `details.reason: provider_not_entitled`.
+[Provider availability](/docs/reference/api/projects/get-project-provider-availability)
+shows which providers your project can use. Withdrawals skip this check, so
+turning a provider off never traps funds.
+
 ## Read the terms
 
 - `rate.value` is the provider-reported APY as a decimal fraction, so
