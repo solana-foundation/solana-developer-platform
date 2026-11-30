@@ -6,9 +6,7 @@ import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapte
 import { KeychainFireblocksAdapter } from "@sdp/custody/providers/fireblocks/keychain.adapter";
 import type { FireblocksProposalTracking } from "@sdp/custody/providers/fireblocks/proposals";
 import { KeychainIbmHavenAdapter } from "@sdp/custody/providers/ibm-haven/keychain.adapter";
-import { KeychainMemoryAdapter } from "@sdp/custody/providers/local/keychain.adapter";
 import { KeychainParaAdapter } from "@sdp/custody/providers/para/keychain.adapter";
-import { KeychainPrivyAdapter } from "@sdp/custody/providers/privy/keychain.adapter";
 import { KeychainTurnkeyAdapter } from "@sdp/custody/providers/turnkey/keychain.adapter";
 import { buildKeychainUtilaConfig } from "@sdp/custody/providers/utila/config";
 import { KeychainUtilaAdapter } from "@sdp/custody/providers/utila/keychain.adapter";
@@ -36,6 +34,12 @@ import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
+import {
+  type ClientCustodyProvider,
+  type ClientSigningBackend,
+  isClientCustodyProvider,
+} from "./custody-client-signer";
+import { type CustodySenderCredential, createCustodySender } from "./custody-sender";
 import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config";
 
 type AdapterFactoryContext<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = {
@@ -49,6 +53,15 @@ type AdapterFactory<TParsed extends ProviderConfigRecord = ProviderConfigRecord>
   context: AdapterFactoryContext<TParsed>
 ) => Promise<SigningPort>;
 
+/** What a custody signer is built from: a keychain adapter, or SDP's own client and its sender. */
+export type CustodySigningBackend =
+  | { kind: "adapter"; adapter: SigningPort }
+  | ClientSigningBackend;
+
+type ClientCredentialReader<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = (
+  context: AdapterFactoryContext<TParsed>
+) => Promise<{ credential: CustodySenderCredential; requestDelayMs: number }>;
+
 export interface PrivyCredentialAdapterInput {
   appId: string;
   appSecret: string;
@@ -57,17 +70,6 @@ export interface PrivyCredentialAdapterInput {
 }
 
 const providerAdapterFactories = {
-  local: async ({ orgId, parsed, cipher }) => {
-    if (!("encryptedPrivateKey" in parsed) || !parsed.encryptedPrivateKey) {
-      throw new SigningError(
-        "Local custody config missing encrypted private key",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-
-    const privateKeyBase58 = await cipher.decrypt(orgId, parsed.encryptedPrivateKey);
-    return KeychainMemoryAdapter.fromBase58(privateKeyBase58);
-  },
   fireblocks: async ({ orgId, parsed, cipher }) => {
     if (!("apiSecretEncrypted" in parsed) || !parsed.apiSecretEncrypted) {
       throw new SigningError(
@@ -82,25 +84,6 @@ const providerAdapterFactories = {
       apiKey: parsed.apiKey,
       apiSecretPem,
       vaultAccountId: parsed.vaultAccountId,
-    });
-  },
-  privy: async ({ env, parsed }) => {
-    const appId = env.PRIVY_APP_ID ?? parsed.privyAppId;
-    const appSecret = env.PRIVY_APP_SECRET;
-
-    if (!appId || !appSecret) {
-      throw new SigningError(
-        "Privy environment variables not configured: PRIVY_APP_ID, PRIVY_APP_SECRET",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-
-    const requestDelayMs = parsed.requestDelayMs;
-
-    return new KeychainPrivyAdapter({
-      appId,
-      appSecret,
-      requestDelayMs,
     });
   },
   coinbase_cdp: async ({ env, parsed }) => {
@@ -173,29 +156,60 @@ const providerAdapterFactories = {
     );
   },
 } satisfies {
-  [K in ProviderConfigRecord["provider"]]: AdapterFactory<
+  [K in Exclude<ProviderConfigRecord["provider"], ClientCustodyProvider>]: AdapterFactory<
+    Extract<ProviderConfigRecord, { provider: K }>
+  >;
+};
+
+const clientCredentialReaders = {
+  local: async ({ orgId, parsed, cipher }) => {
+    if (!parsed.encryptedPrivateKey) {
+      throw new SigningError(
+        "Local custody config missing encrypted private key",
+        "PROVIDER_NOT_CONFIGURED"
+      );
+    }
+    const privateKeyBase58 = await cipher.decrypt(orgId, parsed.encryptedPrivateKey);
+    return { credential: { provider: "local", privateKeyBase58 }, requestDelayMs: 0 };
+  },
+  privy: async ({ env, parsed }) => {
+    const appId = env.PRIVY_APP_ID ?? parsed.privyAppId;
+    const appSecret = env.PRIVY_APP_SECRET;
+    if (!appId || !appSecret) {
+      throw new SigningError(
+        "Privy environment variables not configured: PRIVY_APP_ID, PRIVY_APP_SECRET",
+        "PROVIDER_NOT_CONFIGURED"
+      );
+    }
+    return {
+      credential: { provider: "privy", appId, appSecret },
+      requestDelayMs: parsed.requestDelayMs ?? 0,
+    };
+  },
+} satisfies {
+  [K in ClientCustodyProvider]: ClientCredentialReader<
     Extract<ProviderConfigRecord, { provider: K }>
   >;
 };
 
 /**
- * Builds the signing adapter for a stored Managed custody config. The one function
- * every Managed signing path passes through, so it refuses a (provider, managed)
- * pair the release channel leaves out before any decrypt.
+ * Builds what signs for a stored Managed custody config. The one function every Managed signing
+ * path passes through, so it refuses a (provider, managed) pair the release channel leaves out
+ * before any decrypt.
  *
  * @param env - Process environment naming the release channel and provider credentials.
  * @param orgId - The organization that owns the config, the decryption context.
  * @param record - The stored custody config row.
  * @param cipher - Decrypts the config's sealed fields.
- * @returns The instrumented signing adapter for the config's provider.
+ * @returns The custody client's sender for a provider it serves, else the instrumented adapter.
  * @throws 403 when the (provider, managed) pair is outside the release channel.
  */
-export async function createAdapterFromEncryptedConfig(
+export async function createSigningBackendFromEncryptedConfig(
   env: Env,
   orgId: string,
   record: SigningConfigRecord,
   cipher: CustodyCipher = createCustodyCipher(env)
-): Promise<SigningPort> {
+): Promise<CustodySigningBackend> {
   assertCustodyProviderAvailable(env, record.provider, "managed");
   // Checked before parsing, which can decrypt: a stored local key must never be
   // loaded in a managed deployment, whatever row exists.
@@ -203,16 +217,30 @@ export async function createAdapterFromEncryptedConfig(
     assertLocalSigningAllowed(env);
   }
   const parsed = await parseConfigRecord(env, orgId, record, cipher);
+  if (isClientCustodyProvider(parsed.provider)) {
+    const read = clientCredentialReaders[parsed.provider] as ClientCredentialReader;
+    const { credential, requestDelayMs } = await read({ env, orgId, parsed, cipher });
+    return {
+      kind: "client",
+      provider: parsed.provider,
+      custodyMode: "managed",
+      sender: await createCustodySender(credential),
+      requestDelayMs,
+    };
+  }
   const factory = providerAdapterFactories[parsed.provider] as AdapterFactory;
   // `return await`, not bare `return`: factories are async and can reject before
   // their first await. Some runtimes report the adopted, briefly
   // handler-less promise as an unhandled rejection — dropping the await fails
   // shared-module test runs and would log rejection noise in production.
-  return instrumentCustodyPort(
-    parsed.provider,
-    "managed",
-    await factory({ env, orgId, parsed, cipher })
-  );
+  return {
+    kind: "adapter",
+    adapter: instrumentCustodyPort(
+      parsed.provider,
+      "managed",
+      await factory({ env, orgId, parsed, cipher })
+    ),
+  };
 }
 
 // Adapters cache one signer per wallet and kit rejects two signer objects for
@@ -320,38 +348,34 @@ function defineTimedCall<TArgs extends unknown[], TResult>(
 }
 
 /**
- * Builds the Privy signing adapter for a BYOK custody connection's stored credential.
- * The one function every BYOK signing path passes through, so it refuses the
- * (privy, byok) pair when the release channel leaves it out, before reading the input.
+ * Builds what signs for a BYOK Privy Connection's stored credential. The one function every BYOK
+ * Privy signing path passes through, so it refuses the (privy, byok) pair when the release
+ * channel leaves it out, before reading the input.
  *
- * @param env - Process environment naming the release channel and Privy API settings.
- * @param input - The connection's decrypted Privy credential and the exact wallet to sign with.
- * @param input.appId - The Privy app ID.
- * @param input.appSecret - The Privy app secret.
- * @param input.walletId - The connection's Privy wallet the adapter signs with.
- * @param input.requestDelayMs - The connection's request delay.
- * @returns The Privy signing adapter.
+ * @param env - Process environment naming the release channel.
+ * @param input - The connection's decrypted Privy credential and request delay.
+ * @returns The custody client's sender for the Connection.
  * @throws 403 when the (privy, byok) pair is outside the release channel.
  */
-export function createPrivyAdapterFromCredential(
+export async function createPrivyBackendFromCredential(
   env: Env,
   input: PrivyCredentialAdapterInput
-): SigningPort {
+): Promise<ClientSigningBackend> {
   assertCustodyProviderAvailable(env, "privy", "byok");
   if (!input.appId || !input.appSecret || !input.walletId) {
     throw new SigningError("Privy credential or wallet is unavailable", "PROVIDER_NOT_CONFIGURED");
   }
-
-  return instrumentCustodyPort(
-    "privy",
-    "byok",
-    new KeychainPrivyAdapter({
+  return {
+    kind: "client",
+    provider: "privy",
+    custodyMode: "byok",
+    sender: await createCustodySender({
+      provider: "privy",
       appId: input.appId,
       appSecret: input.appSecret,
-      defaultWalletId: input.walletId,
-      requestDelayMs: input.requestDelayMs,
-    })
-  );
+    }),
+    requestDelayMs: input.requestDelayMs ?? 0,
+  };
 }
 
 /** Resolve only this connection's credentials and its exact stored vault wallet. */

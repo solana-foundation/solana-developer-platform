@@ -5,9 +5,9 @@ import {
 } from "@sdp/custody/provider-wallet-ids";
 import type { DfnsApiClient } from "@sdp/custody/providers/dfns/client";
 import { KeychainIbmHavenAdapter } from "@sdp/custody/providers/ibm-haven/keychain.adapter";
-import { aroundEach, describe, expect, it } from "vitest";
+import { aroundEach, assert, describe, expect, it } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
-import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { createSigningBackendFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { createEncryptionService } from "@/services/encryption.service";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { env as testEnv } from "@/test/helpers/env";
@@ -25,11 +25,12 @@ describe("signing.service ibm_haven (IBM Digital Asset Haven)", () => {
     const encryptedConfig = await encryptConfig(env, JSON.stringify({ walletId: "wa_haven_1" }));
     const record = createRecord({ config: encryptedConfig });
 
-    const adapter = await createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record);
+    const backend = await createSigningBackendFromEncryptedConfig(env, TEST_ORG_ID, record);
+    assert(backend.kind === "adapter");
 
     // IBM Haven reuses the Dfns signing stack but must surface as its own provider.
-    expect(adapter).toBeInstanceOf(KeychainIbmHavenAdapter);
-    expect(adapter.providerId).toBe("ibm_haven");
+    expect(backend.adapter).toBeInstanceOf(KeychainIbmHavenAdapter);
+    expect(backend.adapter.providerId).toBe("ibm_haven");
   });
 });
 

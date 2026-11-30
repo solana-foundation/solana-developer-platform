@@ -72,6 +72,46 @@ function isSameCredential(
 }
 
 /**
+ * The check a custody signer runs before each signature: the movement is still admitted, and a
+ * Connection signer's credential is still the one it was built from. Throws to refuse.
+ */
+export function signerAdmission(
+  decide: () => Promise<MoneyAdmissionDecision>,
+  context: AdmittedSignerContext
+): () => Promise<void> {
+  const assertCredentialUnchanged = async () => {
+    const credential = context.credential;
+    if (!credential) return;
+    if (isSameCredential(credential.bound, await credential.readCurrent())) return;
+    getLogger().warn(
+      {
+        organizationId: context.organizationId,
+        projectId: context.projectId,
+        provider: context.provider,
+        connectionId: credential.bound.connectionId,
+        custodyWalletId: context.custodyWalletId,
+        movement: context.movement,
+      },
+      "custody_signer_credential_changed"
+    );
+    throw conflict("Custody Connection credential changed after the signer was resolved", {
+      reason: "runtime_execution_unavailable",
+    });
+  };
+  return async () => {
+    // Both reads are by primary key and independent, so they run together.
+    const [decision] = await Promise.all([decide(), assertCredentialUnchanged()]);
+    assertMovementAdmitted(decision, {
+      surface: "signer",
+      movement: context.movement,
+      organizationId: context.organizationId,
+      projectId: context.projectId,
+      subjectId: context.custodyWalletId,
+    });
+  };
+}
+
+/**
  * The custody signer for one movement (HOO-1955, HOO-2099). Each time it is
  * asked to sign it decides admission again, from live rows, and refuses what
  * is no longer admitted: a start the organization may no longer make, or any
@@ -101,36 +141,7 @@ export function admittedSigner(
   context: AdmittedSignerContext
 ): TransactionSigner {
   const rethrow = (error: unknown): never => rethrowPolicyRefusal(error, context.provider);
-  const assertCredentialUnchanged = async () => {
-    const credential = context.credential;
-    if (!credential) return;
-    if (isSameCredential(credential.bound, await credential.readCurrent())) return;
-    getLogger().warn(
-      {
-        organizationId: context.organizationId,
-        projectId: context.projectId,
-        provider: context.provider,
-        connectionId: credential.bound.connectionId,
-        custodyWalletId: context.custodyWalletId,
-        movement: context.movement,
-      },
-      "custody_signer_credential_changed"
-    );
-    throw conflict("Custody Connection credential changed after the signer was resolved", {
-      reason: "runtime_execution_unavailable",
-    });
-  };
-  const admit = async () => {
-    // Both reads are by primary key and independent, so they run together.
-    const [decision] = await Promise.all([decide(), assertCredentialUnchanged()]);
-    assertMovementAdmitted(decision, {
-      surface: "signer",
-      movement: context.movement,
-      organizationId: context.organizationId,
-      projectId: context.projectId,
-      subjectId: context.custodyWalletId,
-    });
-  };
+  const admit = signerAdmission(decide, context);
   const admitted = {
     address: signer.address,
     ...(isTransactionPartialSigner(signer)

@@ -153,13 +153,23 @@ export function createCustodyClient(
     return result;
   }
 
+  // SDP stores some providers' wallet ids under a prefix; handlers see the provider's own id.
+  const providerWalletId = (walletId: string): string =>
+    provider.walletIdPrefix !== null && walletId.startsWith(provider.walletIdPrefix)
+      ? walletId.slice(provider.walletIdPrefix.length)
+      : walletId;
+  const forProvider = <T extends SignRequest>(request: T): T => ({
+    ...request,
+    wallet: { ...request.wallet, walletId: providerWalletId(request.wallet.walletId) },
+  });
+
   const { sign, proposal } = provider;
   return {
     getWallet: (walletId, signal) =>
       call(
         "get_wallet",
         signal,
-        (send) => provider.getWallet(send, walletId),
+        (send) => provider.getWallet(send, providerWalletId(walletId)),
         () => null
       ),
     sign: sign
@@ -167,7 +177,7 @@ export function createCustodyClient(
           call(
             "sign",
             signal,
-            async (send) => withVerifiedSignature(await sign(send, request), request),
+            async (send) => withVerifiedSignature(await sign(send, forProvider(request)), request),
             verdictOf
           )
       : undefined,
@@ -177,7 +187,8 @@ export function createCustodyClient(
             call(
               "proposal.create",
               signal,
-              async (send) => withVerifiedSignature(await proposal.create(send, request), request),
+              async (send) =>
+                withVerifiedSignature(await proposal.create(send, forProvider(request)), request),
               verdictOf
             ),
           read: (ref, signed, signal) =>

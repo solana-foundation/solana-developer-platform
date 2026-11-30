@@ -1,4 +1,4 @@
-import { KeychainPrivyAdapter } from "@sdp/custody/providers/privy/keychain.adapter";
+import * as privySender from "@sdp/custody/providers/privy/sender";
 import { hashString } from "@sdp/payments/hash";
 import type { PrivateChannelTransfer } from "@sdp/types/private-channels";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -7,6 +7,7 @@ import { createPrivateChannelTransferRepository } from "@/db/repositories/reposi
 import { app } from "@/index";
 import { verifyClerkJwt } from "@/lib/clerk-token";
 import { buildPrivateChannelTransferFingerprint } from "@/lib/idempotency";
+import * as custodyClientSignerModule from "@/services/custody/signing/custody-client-signer";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
@@ -20,7 +21,6 @@ import {
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
-import { lastPrivyAdapter } from "@/test/helpers/privy-adapter";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -30,8 +30,9 @@ const { createChannelTransferMock, resolveGatewayAuthMock } = vi.hoisted(() => (
   createChannelTransferMock: vi.fn(),
   resolveGatewayAuthMock: vi.fn(),
 }));
-const getProviderSigner = KeychainPrivyAdapter.prototype.getTransactionSigner;
-const providerSignerMock = vi.spyOn(KeychainPrivyAdapter.prototype, "getTransactionSigner");
+// Counts the custody signers built for the source wallet.
+const getProviderSigner = custodyClientSignerModule.custodyClientSigner;
+const providerSignerMock = vi.spyOn(custodyClientSignerModule, "custodyClientSigner");
 const providerFetch = vi.fn<typeof fetch>();
 const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
@@ -612,6 +613,7 @@ describe("Private Channels — transfer access and routes", () => {
 
   it("admits an explicitly chosen nondefault Connection before transfer setup", async () => {
     await useConnectionSource();
+    const createPrivySender = vi.spyOn(privySender, "createPrivySender");
     const response = await postTransfer(
       {
         walletId: ACTOR_WALLET_ID,
@@ -622,7 +624,9 @@ describe("Private Channels — transfer access and routes", () => {
     );
     expect(response.status).toBe(200);
     expect(providerSignerMock).toHaveBeenCalledOnce();
-    expect(lastPrivyAdapter(providerSignerMock).appId).toBe("pc-transfer-connection-app");
+    expect(createPrivySender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ appId: "pc-transfer-connection-app" })
+    );
     expect(resolveGatewayAuthMock).toHaveBeenCalledOnce();
   });
 
@@ -893,7 +897,9 @@ describe("Private Channels — transfer access and routes", () => {
   });
 
   it("rejects an active custody wallet whose provider cannot produce a signer", async () => {
-    providerSignerMock.mockRejectedValueOnce(new Error("custody provider unavailable"));
+    providerSignerMock.mockImplementationOnce(() => {
+      throw new Error("custody provider unavailable");
+    });
 
     const response = await postTransfer(
       {
@@ -905,29 +911,9 @@ describe("Private Channels — transfer access and routes", () => {
     );
 
     expect(response.status).toBe(503);
-    expect(providerSignerMock).toHaveBeenCalledWith(ACTOR_WALLET_ID, ACTOR_ADDRESS);
-    expect(createChannelTransferMock).not.toHaveBeenCalled();
-    const persisted = await getDb(env)
-      .prepare("SELECT COUNT(*)::int AS count FROM private_channel_transfers")
-      .first<{ count: number }>();
-    expect(required(persisted).count).toBe(0);
-  });
-
-  it("rejects a signer whose address does not match the verified source wallet", async () => {
-    providerFetch.mockImplementationOnce(async () =>
-      Response.json({ address: RECIPIENT_ADDRESS, chain_type: "solana", id: ACTOR_WALLET_ID })
+    expect(providerSignerMock).toHaveBeenCalledWith(
+      expect.objectContaining({ wallet: { walletId: ACTOR_WALLET_ID, address: ACTOR_ADDRESS } })
     );
-
-    const response = await postTransfer(
-      {
-        walletId: ACTOR_WALLET_ID,
-        recipientVerifiedWalletId: RECIPIENT_VERIFIED_WALLET_ID,
-        amount: "1.5",
-      },
-      humanHeaders({ "Idempotency-Key": "idem_route_transfer" })
-    );
-
-    expect(response.status).toBe(409);
     expect(createChannelTransferMock).not.toHaveBeenCalled();
     const persisted = await getDb(env)
       .prepare("SELECT COUNT(*)::int AS count FROM private_channel_transfers")

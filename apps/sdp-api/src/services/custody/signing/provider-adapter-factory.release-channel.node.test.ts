@@ -1,27 +1,14 @@
-import { KeychainPrivyAdapter } from "@sdp/custody/providers/privy/keychain.adapter";
-import type { SigningPort } from "@sdp/custody/signing";
-import type { CustodyMode } from "@sdp/types/custody";
-import { SignerErrorCode } from "@solana/keychain-core";
-import {
-  createSignableMessage,
-  getBase64Decoder,
-  isMessagePartialSigner,
-  signBytes,
-} from "@solana/kit";
-import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
-import * as events from "@/runtime/money-path-events";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import {
-  createAdapterFromEncryptedConfig,
   createFireblocksAdapterFromCredential,
-  createPrivyAdapterFromCredential,
+  createPrivyBackendFromCredential,
+  createSigningBackendFromEncryptedConfig,
   type PrivyCredentialAdapterInput,
 } from "@/services/custody/signing/provider-adapter-factory";
 import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
-import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
-import { TEST_MOCK_FEE_PAYER, TEST_MOCK_FEE_PAYER_KEY_PAIR } from "@/test/helpers/sponsor-signing";
 import type { Env } from "@/types/env";
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
@@ -81,34 +68,6 @@ function createObservedCredential(read: () => void): PrivyCredentialAdapterInput
   };
 }
 
-const PRIVY_WALLET_ID = "privy-wallet-factory-release-channel";
-const SIGNED_CONTENT = new Uint8Array([1, 2, 3]);
-const BYOK_PRIVY_SIGN_MESSAGES_CALL = {
-  event: "sdp_api_vendor_call",
-  vendor: "privy",
-  operation: "signMessages",
-  boundary: "adapter_operation",
-  custody_mode: "byok",
-  cluster: "devnet",
-} as const;
-
-function createByokPrivyPort(): SigningPort {
-  vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
-    Response.json({ address: TEST_MOCK_FEE_PAYER, chain_type: "solana" })
-  );
-  return inSandboxScope(() =>
-    createPrivyAdapterFromCredential(createEnv(), createObservedCredential(vi.fn()))
-  );
-}
-
-async function signMessageWithByokPrivy(signResponse: Response) {
-  const port = createByokPrivyPort();
-  vi.mocked(globalThis.fetch).mockResolvedValueOnce(signResponse);
-  const signer = await port.getTransactionSigner(PRIVY_WALLET_ID);
-  assert(isMessagePartialSigner(signer));
-  return signer.signMessages([createSignableMessage(SIGNED_CONTENT)]);
-}
-
 describe("custody adapter factories and the release channel", () => {
   beforeEach(() => {
     custodyReleaseChannel.outOfChannelMode = null;
@@ -123,7 +82,7 @@ describe("custody adapter factories and the release channel", () => {
     const decrypt = createRejectingDecrypt();
 
     await expect(
-      createAdapterFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
+      createSigningBackendFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
         encrypt: vi.fn<CustodyCipher["encrypt"]>(),
         decrypt,
       })
@@ -136,7 +95,7 @@ describe("custody adapter factories and the release channel", () => {
     const decrypt = createRejectingDecrypt();
 
     await expect(
-      createAdapterFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
+      createSigningBackendFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
         encrypt: vi.fn<CustodyCipher["encrypt"]>(),
         decrypt,
       })
@@ -144,13 +103,13 @@ describe("custody adapter factories and the release channel", () => {
     expect(decrypt).toHaveBeenCalledWith(ORGANIZATION_ID, "fireblocks-sealed-secret");
   });
 
-  it("refuses a BYOK Privy credential out of channel before reading it", () => {
+  it("refuses a BYOK Privy credential out of channel before reading it", async () => {
     custodyReleaseChannel.outOfChannelMode = "byok";
     const read = vi.fn();
 
-    expect(() =>
-      createPrivyAdapterFromCredential(createEnv(), createObservedCredential(read))
-    ).toThrow(custodyProviderNotInReleaseChannel("privy", "byok"));
+    await expect(
+      createPrivyBackendFromCredential(createEnv(), createObservedCredential(read))
+    ).rejects.toEqual(custodyProviderNotInReleaseChannel("privy", "byok"));
     expect(read).not.toHaveBeenCalled();
   });
 
@@ -176,103 +135,13 @@ describe("custody adapter factories and the release channel", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("builds a BYOK Privy adapter while only Managed is out of channel", () => {
+  it("builds a BYOK Privy signer backend while only Managed is out of channel", async () => {
     custodyReleaseChannel.outOfChannelMode = "managed";
     const read = vi.fn();
 
-    const adapter = inSandboxScope(() =>
-      createPrivyAdapterFromCredential(createEnv(), createObservedCredential(read))
-    );
-
-    expect(adapter).toBeInstanceOf(KeychainPrivyAdapter);
+    await expect(
+      createPrivyBackendFromCredential(createEnv(), createObservedCredential(read))
+    ).resolves.toMatchObject({ provider: "privy", custodyMode: "byok" });
     expect(read).toHaveBeenCalled();
-  });
-
-  it.each<[CustodyMode, () => Promise<SigningPort>]>([
-    [
-      "byok",
-      async () => createPrivyAdapterFromCredential(createEnv(), createObservedCredential(vi.fn())),
-    ],
-    [
-      "managed",
-      () =>
-        createAdapterFromEncryptedConfig(
-          {
-            ...createEnv(),
-            PRIVY_APP_ID: "privy-app-factory-managed",
-            PRIVY_APP_SECRET: "privy-secret-factory-managed",
-          },
-          ORGANIZATION_ID,
-          {
-            ...FIREBLOCKS_RECORD,
-            provider: "privy",
-            config: JSON.stringify({ provider: "privy" }),
-          },
-          { encrypt: vi.fn<CustodyCipher["encrypt"]>(), decrypt: createRejectingDecrypt() }
-        ),
-    ],
-  ])("logs a %s Privy adapter's calls with its custody mode and cluster", async (mode, build) => {
-    vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      Response.json({ address: TEST_MOCK_FEE_PAYER, chain_type: "solana" })
-    );
-    const logEvent = vi.spyOn(events, "logEvent");
-
-    await inSandboxScope(async () => (await build()).getTransactionSigner(PRIVY_WALLET_ID));
-
-    expect(logEvent).toHaveBeenCalledWith(
-      "info",
-      expect.objectContaining({
-        event: "sdp_api_vendor_call",
-        vendor: "privy",
-        operation: "getTransactionSigner",
-        outcome: "succeeded",
-        custody_mode: mode,
-        cluster: "devnet",
-      })
-    );
-  });
-
-  it("logs a BYOK Privy signer's signMessages with its custody mode and cluster", async () => {
-    const signature = await signBytes(TEST_MOCK_FEE_PAYER_KEY_PAIR.privateKey, SIGNED_CONTENT);
-    const logEvent = vi.spyOn(events, "logEvent");
-
-    await expect(
-      signMessageWithByokPrivy(
-        Response.json({ data: { signature: getBase64Decoder().decode(signature) } })
-      )
-    ).resolves.toEqual([{ [TEST_MOCK_FEE_PAYER]: signature }]);
-    expect(logEvent).toHaveBeenCalledWith(
-      "info",
-      expect.objectContaining({ ...BYOK_PRIVY_SIGN_MESSAGES_CALL, outcome: "succeeded" })
-    );
-  });
-
-  it("logs a BYOK Privy signer's failed signMessages and rejects with the provider error", async () => {
-    const logEvent = vi.spyOn(events, "logEvent");
-
-    await expect(
-      signMessageWithByokPrivy(new Response("unavailable", { status: 503 }))
-    ).rejects.toMatchObject({
-      name: "SignerError",
-      code: SignerErrorCode.REMOTE_API_ERROR,
-      context: expect.objectContaining({ status: 503 }),
-    });
-    expect(logEvent).toHaveBeenCalledWith(
-      "error",
-      expect.objectContaining({
-        ...BYOK_PRIVY_SIGN_MESSAGES_CALL,
-        outcome: "failed",
-        error_name: "SignerError",
-        error_code: SignerErrorCode.REMOTE_API_ERROR,
-      })
-    );
-  });
-
-  it("hands out one instrumented signer per BYOK Privy wallet", async () => {
-    const port = createByokPrivyPort();
-
-    const signer = await port.getTransactionSigner(PRIVY_WALLET_ID);
-
-    expect(await port.getTransactionSigner(PRIVY_WALLET_ID)).toBe(signer);
   });
 });

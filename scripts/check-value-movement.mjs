@@ -61,7 +61,6 @@ const KEYCHAIN_SDKS = [
   "@solana/keychain-cdp",
   "@solana/keychain-fireblocks",
   "@solana/keychain-para",
-  "@solana/keychain-privy",
   "@solana/keychain-turnkey",
   "@solana/keychain-utila",
 ];
@@ -143,12 +142,12 @@ export const CAPABILITIES = [
   },
   {
     id: "config-signing-adapter",
-    why: "Builds a signing adapter from an encrypted custody config; only the custody signer waist may.",
+    why: "Builds what signs from an encrypted custody config; only the custody signer waist may.",
     symbols: [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
         // biome-ignore lint/security/noSecrets: a function name, not a secret.
-        name: "createAdapterFromEncryptedConfig",
+        name: "createSigningBackendFromEncryptedConfig",
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
@@ -156,11 +155,12 @@ export const CAPABILITIES = [
   },
   {
     id: "credential-signing-adapter",
-    why: "Builds a signing adapter from a BYOK provider credential; only the custody signer waist may.",
+    why: "Builds what signs from a BYOK provider credential; only the custody signer waist may.",
     symbols: [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
-        name: "createPrivyAdapterFromCredential",
+        // biome-ignore lint/security/noSecrets: a function name, not a secret.
+        name: "createPrivyBackendFromCredential",
       },
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
@@ -169,6 +169,44 @@ export const CAPABILITIES = [
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
     allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
+  },
+  {
+    id: "custody-client",
+    why: "Binds a provider definition to a sender; only the custody signer, which admits every signature, may.",
+    symbols: [{ file: "packages/sdp-custody/src/client.ts", name: "createCustodyClient" }],
+    owners: [CUSTODY_PACKAGE],
+    allow: [`${API}/services/custody/signing/custody-client-signer.ts`],
+  },
+  {
+    id: "custody-client-signer",
+    why: "Builds a custody signer from a resolved sender; only the custody signer waist may.",
+    symbols: [
+      {
+        file: `${API}/services/custody/signing/custody-client-signer.ts`,
+        name: "custodyClientSigner",
+      },
+    ],
+    owners: [`${API}/services/custody/signing/custody-client-signer.ts`],
+    allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
+  },
+  {
+    id: "custody-provider-sender",
+    why: "Holds a provider credential and carries requests to the provider; only the sender choice may build one.",
+    symbols: [
+      { file: "packages/sdp-custody/src/providers/local/sender.ts", name: "createLocalSender" },
+      { file: "packages/sdp-custody/src/providers/privy/sender.ts", name: "createPrivySender" },
+    ],
+    owners: [CUSTODY_PACKAGE],
+    allow: [`${API}/services/custody/signing/custody-sender.ts`],
+  },
+  {
+    id: "custody-sender-choice",
+    why: "Turns a resolved credential into a provider sender; only the signing backend factory may.",
+    symbols: [
+      { file: `${API}/services/custody/signing/custody-sender.ts`, name: "createCustodySender" },
+    ],
+    owners: [`${API}/services/custody/signing/custody-sender.ts`],
+    allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
     id: "fee-payment-adapter",
@@ -284,7 +322,7 @@ export const CAPABILITIES = [
     allow: [
       `${API}/services/custody/signing.service.ts`,
       // Each builds the keypair inside a constructor that is pinned itself.
-      `${KEYCHAIN}/local/keychain.adapter.ts`,
+      "packages/sdp-custody/src/providers/local/sender.ts",
     ],
   },
 ];

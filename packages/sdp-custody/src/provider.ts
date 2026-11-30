@@ -52,6 +52,11 @@ export interface ProposalRef {
  */
 export interface CustodyProviderDefinition {
   id: CustodyProvider;
+  /**
+   * The prefix SDP stores before the provider's own wallet id, or null for none. Handlers receive
+   * the provider's id with it removed.
+   */
+  walletIdPrefix: string | null;
   getWallet(send: Send, walletId: string): Promise<{ address: Address }>;
   /** Direct Signing. */
   sign?(send: Send, request: SignRequest): Promise<SignResult>;

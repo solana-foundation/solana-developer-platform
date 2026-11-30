@@ -1,7 +1,7 @@
 import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapter";
-import { aroundEach, describe, expect, it } from "vitest";
+import { aroundEach, assert, describe, expect, it } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
-import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { createSigningBackendFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { createEncryptionService } from "@/services/encryption.service";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { TEST_LEGACY_CUSTODY_KEY } from "@/test/helpers/custody-cipher";
@@ -28,16 +28,19 @@ describe("Managed custody config adapters", () => {
       config: await encryptConfig(JSON.stringify({ walletId: "wa_managed_1" })),
     });
 
-    const adapter = await createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record);
+    const backend = await createSigningBackendFromEncryptedConfig(env, TEST_ORG_ID, record);
+    assert(backend.kind === "adapter");
 
-    expect(adapter).toBeInstanceOf(KeychainDfnsAdapter);
-    expect(adapter.providerId).toBe("dfns");
+    expect(backend.adapter).toBeInstanceOf(KeychainDfnsAdapter);
+    expect(backend.adapter.providerId).toBe("dfns");
   });
 
   it("rejects an encrypted config that is not a JSON object", async () => {
     const record = createRecord({ config: await encryptConfig("not-a-json-config") });
 
-    await expect(createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record)).rejects.toMatchObject({
+    await expect(
+      createSigningBackendFromEncryptedConfig(env, TEST_ORG_ID, record)
+    ).rejects.toMatchObject({
       code: "PROVIDER_NOT_CONFIGURED",
       message: "Custody configuration must be a valid JSON object",
     });

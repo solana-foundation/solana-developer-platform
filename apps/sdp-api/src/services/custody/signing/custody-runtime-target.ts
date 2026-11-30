@@ -56,10 +56,13 @@ import {
   type AdmittedSignerContext,
   admittedSigner,
   type SignerCredentialBinding,
+  signerAdmission,
 } from "@/services/custody/signing/admitted-signer";
+import { custodyClientSigner } from "@/services/custody/signing/custody-client-signer";
 import {
+  type CustodySigningBackend,
   createFireblocksAdapterFromCredential,
-  createPrivyAdapterFromCredential,
+  createPrivyBackendFromCredential,
 } from "@/services/custody/signing/provider-adapter-factory";
 import { assertCustodyProviderCanCreateWallet } from "@/services/custody-provider-lifecycle.service";
 import {
@@ -93,10 +96,10 @@ import {
 import { privyWalletExternalId } from "./provider-wallet-lifecycle";
 import { boundSigningTime, custodySigningTimeoutMs } from "./signing-timeout";
 
-type ConfigAdapterResolver = (
+type ConfigBackendResolver = (
   organizationId: string,
   config: SigningConfigRecord
-) => Promise<SigningPort>;
+) => Promise<CustodySigningBackend>;
 
 interface RuntimeWallet {
   walletId: string;
@@ -335,7 +338,7 @@ export class CustodyRuntimeTargets {
   constructor(
     private readonly db: DatabaseClient,
     private readonly env: Env,
-    private readonly adapterCache: Map<string, SigningPort>
+    private readonly backendCache: Map<string, CustodySigningBackend>
   ) {}
 
   async resolve(query: CustodyRuntimeTargetQuery): Promise<CustodyRuntimeTarget | null> {
@@ -738,7 +741,7 @@ export class CustodyRuntimeTargets {
     projectId: string,
     custodyWalletId: string,
     movement: MovementId,
-    getConfigAdapter: ConfigAdapterResolver
+    getConfigBackend: ConfigBackendResolver
   ): Promise<TransactionSigner> {
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
@@ -749,33 +752,48 @@ export class CustodyRuntimeTargets {
       movement,
     });
 
-    let adapter: SigningPort;
+    let backend: CustodySigningBackend;
     let credential: AdmittedSignerContext["credential"] = null;
     if (target.kind === "config") {
-      adapter = await getConfigAdapter(organizationId, target.config);
+      backend = await getConfigBackend(organizationId, target.config);
     } else {
-      const connection = await this.getConnectionAdapter(target, target.wallet, movement);
-      adapter = connection.adapter;
+      const connection = await this.getConnectionBackend(target, target.wallet, movement);
+      backend = connection.backend;
       // The signer re-reads this Connection's credential before each signature.
       credential = {
         bound: connection.credential,
         readCurrent: () => this.readCurrentConnectionCredential(target),
       };
     }
-    const signer = await getTransactionSigner(
-      adapter,
-      target.wallet,
-      custodySigningTimeoutMs(this.env)
-    );
-    this.assertSignerMatchesWallet(target, signer, custodyWalletId);
-    return admittedSigner(signer, decide, {
+    const context: AdmittedSignerContext = {
       movement,
       organizationId,
       projectId,
       custodyWalletId,
       provider: target.provider,
       credential,
-    });
+    };
+    const timeoutMs = custodySigningTimeoutMs(this.env);
+    switch (backend.kind) {
+      case "client":
+        // A new signer per resolution, under the wallet row's address: Kit refuses two signer
+        // objects for one address in a transaction, so a flow uses the one it resolved.
+        return custodyClientSigner({
+          backend,
+          wallet: { walletId: target.wallet.walletId, address: target.wallet.publicKey },
+          admit: signerAdmission(decide, context),
+          timeoutMs,
+        });
+      case "adapter": {
+        const signer = await getTransactionSigner(backend.adapter, target.wallet, timeoutMs);
+        this.assertSignerMatchesWallet(target, signer, custodyWalletId);
+        return admittedSigner(signer, decide, context);
+      }
+      default: {
+        const unhandled: never = backend;
+        throw new Error(`Unhandled custody signing backend: ${JSON.stringify(unhandled)}`);
+      }
+    }
   }
 
   /**
@@ -1239,11 +1257,11 @@ export class CustodyRuntimeTargets {
     return null;
   }
 
-  private async getConnectionAdapter(
+  private async getConnectionBackend(
     target: ConnectionRuntimeTarget,
     wallet: RuntimeWallet,
     movement: MovementId
-  ): Promise<{ adapter: SigningPort; credential: SignerCredentialBinding }> {
+  ): Promise<{ backend: CustodySigningBackend; credential: SignerCredentialBinding }> {
     const row = await this.loadConnectionCredential(target);
     if (!row || !isUsableCredentialOwner(row)) {
       this.logUnavailable(target, "connection_changed");
@@ -1277,34 +1295,37 @@ export class CustodyRuntimeTargets {
       row.request_delay_ms ?? "env",
     ].join(":");
     const credential = connectionCredentialBinding(row);
-    const cached = this.adapterCache.get(cacheKey);
+    const cached = this.backendCache.get(cacheKey);
     if (cached) {
-      return { adapter: cached, credential };
+      return { backend: cached, credential };
     }
 
     const secret = await this.readByokCredential(target, row);
-    const adapter =
+    const backend: CustodySigningBackend =
       secret.provider === "fireblocks"
-        ? createFireblocksAdapterFromCredential(this.env, {
-            ...secret,
-            walletId: wallet.walletId,
-            requestDelayMs: row.request_delay_ms ?? undefined,
-            proposalTracking: trackFireblocksProposals(this.db, target, {
-              connectionId: target.connectionId,
+        ? {
+            kind: "adapter",
+            adapter: createFireblocksAdapterFromCredential(this.env, {
+              ...secret,
               walletId: wallet.walletId,
-              sourceAddress: wallet.publicKey,
-              accountFingerprint: row.provider_account_fingerprint,
-              movement,
-              signingTimeoutMs: custodySigningTimeoutMs(this.env),
+              requestDelayMs: row.request_delay_ms ?? undefined,
+              proposalTracking: trackFireblocksProposals(this.db, target, {
+                connectionId: target.connectionId,
+                walletId: wallet.walletId,
+                sourceAddress: wallet.publicKey,
+                accountFingerprint: row.provider_account_fingerprint,
+                movement,
+                signingTimeoutMs: custodySigningTimeoutMs(this.env),
+              }),
             }),
-          })
-        : createPrivyAdapterFromCredential(this.env, {
+          }
+        : await createPrivyBackendFromCredential(this.env, {
             ...secret,
             walletId: wallet.walletId,
             requestDelayMs: row.request_delay_ms ?? undefined,
           });
-    this.adapterCache.set(cacheKey, adapter);
-    return { adapter, credential };
+    this.backendCache.set(cacheKey, backend);
+    return { backend, credential };
   }
 
   /**
