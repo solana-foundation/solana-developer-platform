@@ -26,6 +26,7 @@ filled slot on the wrong host still fails the pool (`not_configured`).
 `apps/sdp-api/src/runtime/outbound-dispatcher.ts` installs one undici `Agent`
 as the global dispatcher at API and job boot, so every `fetch` (kit, web3.js,
 REST) shares it:
+
 - `keepAliveTimeout` 19 s: past the ~16 s Treasury refresh and under a Solana
   RPC node's 20 s idle close, so steady refreshes reuse sockets (each closed
   socket holds a Cloud NAT port for 120 s).
@@ -44,6 +45,7 @@ seams) re-send one JSON-RPC request once, at once, to the same URL, and only
 when `fetch` rejected because the socket closed or reset before any response
 (`UND_ERR_SOCKET`, `ECONNRESET`, "other side closed"). That is a pooled
 keep-alive socket the server closed as it was reused.
+
 - Re-sent: the plain reads in `READ_METHODS` (accounts, balances, blocks,
   slots, signatures, token reads).
 - Never re-sent: `sendTransaction`, `simulateTransaction`, `requestAirdrop`,
@@ -76,6 +78,7 @@ cannot change an RPC result. Events name the configured provider, cluster and
 method; they never include endpoint URLs or request payloads. The package
 passes every event through unsampled; sampling and caller attribution are the
 API sink's job (`apps/sdp-api/src/runtime/rpc-telemetry.ts`).
+
 - `managed_pool` counts each request sent: `withAttemptTelemetry` sits directly
   around kit's transport in every pooled endpoint, so a genesis probe is its own
   `getGenesisHash` attempt and a dead-socket re-send is its own attempt marked
@@ -132,6 +135,7 @@ their own transports from a URL and pin one endpoint per operation, until they
 take clients (HOO-1881) and `withConsistentRpcReads` (HOO-2025). `factory.ts`
 therefore exports two Earn-only functions, fenced by Biome to
 `apps/sdp-api/src/services/earn/cluster-rpc.ts`:
+
 - `earnClusterEndpointUrls(cluster)`: the scope's pool URLs in failover order,
   or none.
 - `proveEarnClusterEndpoint(cluster, url)`: the pool's own genesis probe and

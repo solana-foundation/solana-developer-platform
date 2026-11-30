@@ -248,6 +248,7 @@ Every MDX under `content/docs/` is built, served, indexed for search, and
 included in `llms-full.txt` when its release channel publishes it. Removing a
 nav entry only hides the sidebar link. To take a page down while keeping it in
 the repo:
+
 1. `git mv` it under `content/unpublished/` (same relative path). Production
    builds and public generators do not read that directory.
 2. Remove it from the section `meta.json`.
@@ -264,6 +265,7 @@ evidence. Describe provider `settled` as pending chain verification, not final
 delivery.
 
 Gates follow module declarations, never sentences:
+
 - A page about one module takes `module: issuance` (or `ramps`, …) frontmatter; a page about one ramp provider takes `rampProvider: moonpay` (ramp provider pages are `payments/ramps-<provider>.mdx`). Outside the channel the page leaves `source` (it 404s and drops out of the sidebar, search, sitemap and the Markdown route) and the `llms*.txt` files.
 - A custody-provider guide takes `custodyProvider: <provider>` frontmatter,
   or `byokCustodyProvider: fireblocks` when it covers only BYOK setup (a
@@ -297,6 +299,7 @@ its only operation table, with links to the dedicated operation pages. The
 generator checks directory coverage and each family's operation coverage.
 The canonical stable API's `/docs` redirects to the directory; other API hosts
 keep Swagger UI for their own release channel.
+
 - `openapi:generate` also writes the channel's reference model (`apps/sdp-api/generated/api-reference.json`, gitignored; the contract is `@sdp/api-catalog/reference`, built by `apps/sdp-api/src/openapi/reference.ts`). A schema keyword the model cannot carry fails the build there, and so does a `oneOf` or `anyOf` variant it cannot title (no property each variant pins to its own value, no description, no type): give that variant a `description` in its zod schema.
 - `@sdp/api-catalog/catalog` lists every operation in that reference,
   including Health and Projects. `playground:generate` projects the existing
@@ -389,8 +392,8 @@ schemas.
 - **Don't** change `--color-fd-*` tokens independently: they point at the palette
 - **Don't** drop the `*` border rule in the base layer of `globals.css`: Tailwind's preflight resets every border to `currentColor` after Fumadocs' base layer sets it
 
-
 When working on design or frontend changes:
+
 - Reuse existing templates and typography styles from the codebase rather than creating new ones when something suitable already exists.
 - When adding images, download and store a local copy in the project. Never reference external URLs directly.
 - Raw `<img>` srcs (JSX/TSX or inline `<img>` in MDX) must point at `/docs/images/...`, not `/images/...`. Production traffic arrives through sdp-web's `/docs/:path*` proxy, which never forwards root-level `/images` requests; a rewrite in `next.config.mjs` maps `/docs/images/*` back onto `public/images/*`. Markdown-syntax images (`![](/images/...)`) are exempt: fumadocs-mdx compiles them to static imports that already resolve correctly.
