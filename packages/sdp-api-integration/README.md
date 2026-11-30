@@ -44,6 +44,7 @@ pnpm test:integration -- --verbose
 ```
 
 **Notes:**
+
 - Surfpool-backed shards still sponsor through Kora; the harness swaps hosted Kora for a local Kora-compatible endpoint.
 - Live Kora smoke validates Kora connectivity and fee-payer balance up front so it fails fast if Kora is unreachable or underfunded.
 - The live smoke suite seeds tenant and API-key state, then initializes its own project-scoped Privy signer. Its signer-check simulation does not need a funded organization wallet. Other integration suites retain funded custody setup.

@@ -129,7 +129,6 @@ from observed payouts and excludes queue quotes from current value and earnings.
 Provider-order confirmation stays pending; the wallet movement contract
 now explicitly identifies atomic versus provider-order settlement.
 
-
 A devnet read reproduced a response-shape regression in Veda: adding RPC context
 changed `getProgramAccounts` from an array to an envelope, breaking the SDK's
 `listAssets().filter` path. The shared transport now verifies the bank slot and

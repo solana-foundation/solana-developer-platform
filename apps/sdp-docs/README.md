@@ -87,11 +87,13 @@ Your content here...
 Use standard Markdown with these extensions:
 
 **Code blocks with language highlighting:**
+
 ```typescript
 const greeting = "Hello, SDP!";
 ```
 
 **Info boxes:**
+
 ```markdown
 :::info
 This is important information.
@@ -107,6 +109,7 @@ This is a success message.
 ```
 
 **API reference (if applicable):**
+
 ````markdown
 ## POST /v1/wallets
 
@@ -154,6 +157,7 @@ Output goes to `apps/sdp-docs/.next/`
 ### Publishing
 
 Docs are deployed via:
+
 - **Staging**: Automatically on commits to `main`
 - **Production**: Automatically on release tags (`v*.*.*` or `solana-developer-platform-v*.*.*`)
 

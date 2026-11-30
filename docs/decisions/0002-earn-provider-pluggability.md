@@ -1284,7 +1284,6 @@ reference, Embedded Yield guide, and AI discovery files are one public
 contract. Any future operation-list or OpenAPI security change is another
 EARN-027 scope change and requires a new named security approval.
 
-
 ## Addendum: 2026-09-29 Kamino observed deposits and rent provenance
 
 Kamino encodes a maximum deposit, so a successful transaction can debit less

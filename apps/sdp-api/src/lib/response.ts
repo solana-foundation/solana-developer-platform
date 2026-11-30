@@ -2,8 +2,9 @@
  * Standardized API Response Utilities
  */
 
-import type { Context } from "hono";
+import type { Context, TypedResponse } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
+import type { JSONParsed } from "hono/utils/types";
 import type { Env } from "@/types/env";
 import type { AppError, ErrorResponse } from "./errors";
 
@@ -26,6 +27,8 @@ interface PaginatedResponse<T> {
   };
 }
 
+type SuccessJson<T> = Response & TypedResponse<JSONParsed<SuccessResponse<T>>, 200, "json">;
+
 function jsonSafe<T>(value: T): T {
   return JSON.parse(
     JSON.stringify(value, (_key, val) => (typeof val === "bigint" ? val.toString() : val))
@@ -35,7 +38,7 @@ function jsonSafe<T>(value: T): T {
 /**
  * Send a successful JSON response
  */
-export function success<T>(c: Context<{ Bindings: Env }>, data: T, status = 200) {
+export function success<T>(c: Context<{ Bindings: Env }>, data: T, status = 200): SuccessJson<T> {
   const response: SuccessResponse<T> = {
     data,
     meta: {
@@ -53,7 +56,7 @@ export function paginated<T>(
   c: Context<{ Bindings: Env }>,
   data: T[],
   options: { total: number; page: number; pageSize: number }
-) {
+): Response & TypedResponse<JSONParsed<PaginatedResponse<T>>, 200, "json"> {
   const response: PaginatedResponse<T> = {
     data,
     meta: {
@@ -120,7 +123,11 @@ export function appErrorResponse(c: Context<{ Bindings: Env }>, err: AppError): 
 /**
  * Send a 201 Created response with location header
  */
-export function created<T>(c: Context<{ Bindings: Env }>, data: T, location?: string) {
+export function created<T>(
+  c: Context<{ Bindings: Env }>,
+  data: T,
+  location?: string
+): SuccessJson<T> {
   if (location) {
     c.header("Location", location);
   }

@@ -98,6 +98,7 @@ const twMerge = extendTailwindMerge({
 ## Storybook
 
 The package is laid out so a Storybook can document it without new plumbing:
+
 - Swatch and scale stories can read live values with
   `getComputedStyle(element).getPropertyValue(name)`. Light and dark then come from the same
   stories, by toggling `.dark` on the story root. A typed list of the tokens to iterate over can

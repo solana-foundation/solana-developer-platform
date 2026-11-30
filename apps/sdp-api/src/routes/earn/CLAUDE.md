@@ -275,7 +275,6 @@ audit atomically under a fresh worker claim. See
 `docs/ops/earn-redemption-release-recovery.md`. Automatic event verification
 remains required in the normal worker.
 
-
 Atomic swap-funded builds retain one compute probe and one final simulation per
 attempt. An oversized request no longer reads a split baseline balance or runs
 two standalone-swap simulations. Successful atomic builds make no extra reads.

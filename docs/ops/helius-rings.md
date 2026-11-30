@@ -52,6 +52,7 @@ randomize the signature by design and are refused — see
 [helius-rings-custody-providers.md](helius-rings-custody-providers.md).
 
 Two consequences worth knowing before provisioning:
+
 - **The identity follows the owner key, not the project.** One custody wallet gives one
   shielded identity, so two Rings wallets over the same custody wallet — in different
   projects or different organizations — converge on it. That matches the chain, whose
@@ -118,6 +119,7 @@ recorded for Rings.
 ## Withdraw (SOL)
 
 Spends consume notes and need a proof. The pipeline:
+
 1. **Prepare** — spend-slot preflight; reserve intent.
 2. **Build + prove** — sync wallet at `requireSlot`, select notes, prove in one port call.
 3. **Persist outbox** — `signed_transaction`, `last_valid_block_height`, `input_notes` before broadcast.
@@ -134,6 +136,7 @@ wallet. A signed failure holds the slot until completed or voided.
 A row reaches `manual_reconciliation_required` (non-retryable) only once the
 sweep has asked both the indexer and the chain and neither accounts for its
 signature. The row then offers two actions:
+
 - **Recheck** — `POST /operations/:id/recheck`, no body. Asks the indexer again
   and completes the row on a hit. It can never conclude absence, so it is safe
   to press repeatedly, and an indexer lagging the chain is the likelier
@@ -229,6 +232,7 @@ outbox first so the same bytes can be resubmitted after a lost RPC response.
 `runPipeline` returns as soon as the broadcast succeeds, so an operation ends
 the request in `indexing`. Only `executeOperation` completes it, by asking
 Photon, and two things call it:
+
 - The dashboard, every 4s while a row is `indexing` and the page is open. This
   is what makes the UI track the chain rather than the cron.
 - `poll-rings-indexing`, as the backstop when no one is watching.
@@ -242,6 +246,7 @@ row with no bytes the same call concludes signing died and fails it.
 
 `poll-rings-indexing` (every minute in-process; every 5 min on Cloud Run) runs
 three passes per tick:
+
 1. **Expired bytes** — signed rows past `last_valid_block_height` get one Photon
    check, then a `getSignatureStatuses` check with history search, and only a
    signature the chain cannot account for becomes
@@ -314,6 +319,7 @@ SDP_API_KEY=sk_... scripts/deploy-custom-ring.sh <ring-label>
 Then record the printed program id under a name in the dashboard's _Custom
 rings_ card. The manual steps below are the reference for what the script
 does.
+
 1. Get the `zolana-ring` CLI from the `custom-rings` release of
    [`helius-labs/zolana`](https://github.com/helius-labs/zolana).
    `zolana-ring new` writes the ring's `ring.toml` and program keypair —

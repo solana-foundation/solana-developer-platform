@@ -32,6 +32,7 @@ operational details are not part of the public surface.
 ## Local Development
 
 Prerequisites:
+
 - Node.js 24+
 - pnpm 10.16+
 - Git
@@ -60,6 +61,7 @@ pnpm dev
 ```
 
 Useful local URLs:
+
 - API: http://localhost:8787
 - API docs: http://localhost:8787/docs
 - Cron worker (logs under `@sdp/api:dev:worker`): http://localhost:8789/health

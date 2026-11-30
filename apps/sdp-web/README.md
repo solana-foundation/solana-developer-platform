@@ -130,6 +130,7 @@ sdp-web routes         → sdp-api routes
 ```
 
 This allows:
+
 - Session-based auth (Clerk tokens)
 - Server-side secret management
 - CORS handling
@@ -144,6 +145,7 @@ pnpm --filter sdp-web test:e2e
 ```
 
 Requires:
+
 - Clerk test instance configured
 - SDP API running
 - `.env.local` with test credentials
@@ -198,11 +200,11 @@ vercel deploy
 ```
 
 Requires environment variables set in Vercel project settings:
+
 - `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY`
 - `CLERK_SECRET_KEY`
 - `NEXT_PUBLIC_SDP_API_BASE_URL`
 - `NEXT_PUBLIC_SENTRY_DSN` (optional)
-
 
 ## Troubleshooting
 

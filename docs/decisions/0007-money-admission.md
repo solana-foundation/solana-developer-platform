@@ -188,7 +188,6 @@ Approval record (must be completed by the security owner): reviewer name,
 review date, PR/comment link, accepted exposure, and approval of both this
 exception and the `fireblocks-native-transfer` allowlist entry.
 
-
 ### D5 reconciliation target and current evidence (2026-11-12)
 
 The independent `reconcile-fireblocks-proposals` cron visits both native and

@@ -41,6 +41,7 @@ FRONTEND_URL=http://localhost:3000   # the dashboard's URL; with ENVIRONMENT=pro
 ## 3. Customize the session token
 
 Clerk's default session token does not include `org_id`. Without the custom claims below, the API will reject every request because `clerk-token.ts` requires both `sub` and `org_id` claims. This step is mandatory. The dashboard forwards the session token itself as the API bearer token, so the claims live in the session token — there is no JWT template and no per-request token minting.
+
 1. Clerk dashboard → **Sessions** → **Customize session token**.
 2. **Claims** (paste this into the editor):
 
