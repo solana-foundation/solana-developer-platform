@@ -143,6 +143,13 @@ because the transaction was definitively rejected or proven never to have run.
 `REDEMPTION_SUPERSEDED` ends tracking without that proof, so never retry it
 automatically.
 
+A definitive refusal from the fee sponsor's transaction signing call ends the
+operation `failed` with `SIGNING_REJECTED` and `nextAction: null`. Retrying the
+same transaction will not help; check the transaction and sponsorship policy
+before preparing a corrected one with a new key. Its sponsorship reservation is
+released. Fee-payer discovery failures, sponsor authentication failures and
+unknown sponsor outcomes keep their recovery and accounting protection.
+
 A timeout, an expired blockhash, an unknown provider response or missing RPC
 history doesn't prove a submitted transaction never ran. Keep tracking until
 SDP knows. A transaction you never submitted or sent can't land once the

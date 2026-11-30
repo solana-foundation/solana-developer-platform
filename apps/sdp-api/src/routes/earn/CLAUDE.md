@@ -154,7 +154,14 @@ needs an authoritative resource reference, which unsent bytes never have. An
 endpoint that cannot answer, or an expiry past the horizon, keeps waiting and
 logs. A
 synchronous signer's `CUSTODY_POLICY_REFUSED` is a definitive refusal: the
-operation ends `failed` with that code, as a rejected proposal does. Only
+operation ends `failed` with that code, as a rejected proposal does. A sponsor's
+`PROVIDER_REJECTED` (including Kora `-32092`) also ends signing without retrying
+the refused bytes, for both synchronous custody and signed proposals. It uses
+`SIGNING_REJECTED` and fixed non-retry copy, even for simulated program failures,
+with `nextAction: null`. Only the sign RPC supplies this verdict: fee-payer
+lookup/config reads and Kora `-32032` authentication failures stay recoverable
+and retain budget protection. The shared sponsor boundary emits
+`sdp_api_sponsorship_refused` without depending on an HTTP route. Only
 verified chain/provider observations establish payout; never copy expected
 amounts into settled fields. A projection of movement or request evidence
 replaces an earlier pass's recovery error; a terminal operation keeps its own.
