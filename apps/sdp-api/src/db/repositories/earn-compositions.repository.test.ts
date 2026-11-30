@@ -86,6 +86,32 @@ describe("Earn composition database cache", () => {
     expect(await repo.claim("kamino", "sandbox", ["mainnet-beta"])).toHaveLength(1);
   });
 
+  it("claims oldest-attempt-first so catalogues larger than the claim limit drain", async () => {
+    const references = Array.from({ length: 105 }, (_, i) => `vault-${String(i).padStart(3, "0")}`);
+    for (const providerReference of references) await seed({ providerReference });
+    const first = await repo.claim("kamino", "production", ["mainnet-beta"]);
+    expect(first).toHaveLength(100);
+    // Simulate the next refresh slot: the claimed hundred become stale again,
+    // the last five have never been attempted.
+    await db
+      .prepare("UPDATE earn_vault_compositions SET last_attempt_slot = last_attempt_slot - 1")
+      .run();
+    const second = await repo.claim("kamino", "production", ["mainnet-beta"]);
+    const alreadyClaimed = new Set(first.map((claim) => claim.provider_reference));
+    const missing = references.filter((reference) => !alreadyClaimed.has(reference));
+    // Never-attempted vaults come ahead of re-claims, so the unclaimed tail
+    // drains instead of starving behind the same first hundred addresses.
+    expect(second).toHaveLength(100);
+    expect(second.map((claim) => claim.provider_reference)).toEqual(
+      expect.arrayContaining(missing)
+    );
+    const covered = new Set([
+      ...alreadyClaimed,
+      ...second.map((claim) => claim.provider_reference),
+    ]);
+    expect(covered).toEqual(new Set(references));
+  });
+
   it("retains old timestamps after a failed attempt and fences a late writer from an earlier slot", async () => {
     const strategy = await seed();
     const [first] = await repo.claim("kamino", "production", ["mainnet-beta"]);

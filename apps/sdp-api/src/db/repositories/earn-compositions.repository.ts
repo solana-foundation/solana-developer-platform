@@ -27,23 +27,30 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
     ): Promise<CompositionClaim[]> {
       // The upsert reserves each five-minute slot atomically across worker replicas
       // and mirrored catalogues. Failed reads retain their previous snapshot.
+      // Claims rotate oldest-attempt-first (never-attempted vaults first), so a
+      // catalogue larger than the per-run limit still drains across slots
+      // instead of starving the same tail of addresses.
       const rows = await db.queryMany<Record<string, unknown>>(
         `
         INSERT INTO earn_vault_compositions AS cache
           (provider, provider_reference, host_cluster, last_attempt_slot)
-        SELECT DISTINCT strategy.provider, strategy.provider_reference, strategy.host_cluster,
-          floor(extract(epoch from now()) / ?)::bigint
-        FROM earn_strategies strategy
-        LEFT JOIN earn_vault_compositions existing
-          ON existing.provider = strategy.provider
-          AND existing.provider_reference = strategy.provider_reference
-          AND existing.host_cluster = strategy.host_cluster
-        WHERE strategy.provider = ? AND strategy.environment = ?
-          AND strategy.host_cluster = ANY(?::text[]) AND strategy.status <> 'deprecated'
-          AND (existing.last_attempt_slot IS NULL OR
-            existing.last_attempt_slot < floor(extract(epoch from now()) / ?)::bigint)
-        ORDER BY strategy.provider, strategy.provider_reference, strategy.host_cluster
-        LIMIT 100
+        SELECT DISTINCT provider, provider_reference, host_cluster, slot FROM (
+          SELECT strategy.provider, strategy.provider_reference, strategy.host_cluster,
+            floor(extract(epoch from now()) / ?)::bigint AS slot,
+            existing.last_attempt_slot
+          FROM earn_strategies strategy
+          LEFT JOIN earn_vault_compositions existing
+            ON existing.provider = strategy.provider
+            AND existing.provider_reference = strategy.provider_reference
+            AND existing.host_cluster = strategy.host_cluster
+          WHERE strategy.provider = ? AND strategy.environment = ?
+            AND strategy.host_cluster = ANY(?::text[]) AND strategy.status <> 'deprecated'
+            AND (existing.last_attempt_slot IS NULL OR
+              existing.last_attempt_slot < floor(extract(epoch from now()) / ?)::bigint)
+          ORDER BY existing.last_attempt_slot ASC NULLS FIRST,
+            strategy.provider_reference, strategy.host_cluster
+          LIMIT 100
+        ) candidates
         ON CONFLICT (provider, provider_reference, host_cluster) DO UPDATE
           SET last_attempt_slot = EXCLUDED.last_attempt_slot
           WHERE cache.status = 'active' AND cache.last_attempt_slot < EXCLUDED.last_attempt_slot

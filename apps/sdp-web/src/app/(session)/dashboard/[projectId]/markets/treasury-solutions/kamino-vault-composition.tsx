@@ -17,6 +17,23 @@ import {
 } from "./kamino-allocations-format";
 import type { KaminoVaultAllocations } from "./kamino-allocations-schema";
 
+/** How current a composition snapshot is, named so its message can be selected with a switch. */
+type KaminoCompositionFreshness =
+  | { state: "unknown" }
+  | { state: "stale"; ageMinutes: number }
+  | { state: "fresh" };
+
+function kaminoCompositionFreshness(
+  asOf: string | undefined,
+  now: number | null
+): KaminoCompositionFreshness {
+  if (now === null || asOf === undefined) return { state: "unknown" };
+  const ageMinutes = Math.max(0, Math.ceil((now - Date.parse(asOf)) / 60_000));
+  if (!Number.isFinite(ageMinutes)) return { state: "unknown" };
+  if (ageMinutes > EARN_COMPOSITION_REFRESH_MINUTES) return { state: "stale", ageMinutes };
+  return { state: "fresh" };
+}
+
 function KaminoAllocationsTooltipContent({
   allocations,
   locale,
@@ -29,18 +46,30 @@ function KaminoAllocationsTooltipContent({
   const timeZone = useTimeZone();
   const now = useClientNow(15_000);
   const asOfLabel = formatKaminoAsOf(allocations.asOf, locale, timeZone);
-  const ageMinutes =
-    now !== null && allocations.asOf !== undefined
-      ? Math.max(0, Math.ceil((now - Date.parse(allocations.asOf)) / 60_000))
-      : null;
-  const freshnessNote =
-    ageMinutes === null || !Number.isFinite(ageMinutes)
-      ? t("DashboardMarkets.treasury.allocationsFreshnessUnknown")
-      : ageMinutes > EARN_COMPOSITION_REFRESH_MINUTES
-        ? t("DashboardMarkets.treasury.allocationsStale", { minutes: ageMinutes })
-        : t("DashboardMarkets.treasury.allocationsFreshness", {
-            minutes: EARN_COMPOSITION_REFRESH_MINUTES,
-          });
+  const freshness = kaminoCompositionFreshness(allocations.asOf, now);
+  let freshnessNote: string;
+  switch (freshness.state) {
+    case "unknown": {
+      freshnessNote = t("DashboardMarkets.treasury.allocationsFreshnessUnknown");
+      break;
+    }
+    case "stale": {
+      freshnessNote = t("DashboardMarkets.treasury.allocationsStale", {
+        minutes: freshness.ageMinutes,
+      });
+      break;
+    }
+    case "fresh": {
+      freshnessNote = t("DashboardMarkets.treasury.allocationsFreshness", {
+        minutes: EARN_COMPOSITION_REFRESH_MINUTES,
+      });
+      break;
+    }
+    default: {
+      const exhaustive: never = freshness;
+      throw new Error(`Unhandled composition freshness: ${String(exhaustive)}`);
+    }
+  }
 
   return (
     <>
