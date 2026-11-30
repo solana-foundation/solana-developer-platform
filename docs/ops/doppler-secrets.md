@@ -13,6 +13,8 @@ The monorepo uses these shared configs:
 | `dev`    | Team development and the source for personal developer configs |
 | `dev_ci` | Secret-aware CI and integration tests                          |
 | `stg`    | Preview/staging web and docs configuration                     |
+| `stg_ci` | Stage CI: the stage smoke and the stage refresh's identity map |
+| `beta`   | The beta (devnet sandbox) deployment                           |
 | `prd`    | Production web/docs configuration and operator access          |
 
 For local development, create a personal config cloned from `dev` and set `DOPPLER_CONFIG` before running root commands.
@@ -43,7 +45,7 @@ At minimum, the configs used by local development and CI should contain the valu
 - authentication values under `CLERK_*`. Each deployment has its own Clerk application:
   prod signs in on the production instance of "Solana Developer Platform", stage on "SDP
   Stage" and beta on "SDP Beta". The production instance's secret key is configured only on
-  prod (`prd`, `prd_ci`), because the mainnet entitlement lives in its organizations' private
+  prod (`prd`), because the mainnet entitlement lives in its organizations' private
   metadata; `stg`, `stg_ci` and `beta` hold their own application's keys.
 - Solana RPC URLs and API keys
 - Kora and custody-provider values used by integration tests
