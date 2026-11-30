@@ -700,7 +700,7 @@ export const PROVIDER_FAMILY_DEFAULT_ENTITLEMENT = {
 function resolveFamilyEntitlements<const Provider extends string>(
   providers: readonly Provider[],
   entitledByDefault: boolean,
-  overrides: Partial<Record<Provider, boolean>> | undefined
+  overrides?: Partial<Record<Provider, boolean>>
 ): Record<Provider, boolean> {
   // SAFETY: the entries are built from `providers`, so the keys are exactly `Provider`.
   return Object.fromEntries(
@@ -725,6 +725,6 @@ export function resolveOrganizationProviderEntitlements(
       overrides?.compliance
     ),
     ramps: resolveFamilyEntitlements(RAMP_PROVIDERS, defaults.ramps, overrides?.ramps),
-    earn: resolveFamilyEntitlements(EARN_PROVIDERS, defaults.earn, undefined),
+    earn: resolveFamilyEntitlements(EARN_PROVIDERS, defaults.earn),
   };
 }
