@@ -10,7 +10,7 @@ This tutorial issues a regulated stablecoin on Solana: a product a Federal Reser
 
 ## 1. What this work demands
 
-**Custody is not your laptop.** A federally chartered custodian, such as Anchorage Digital Bank, holds the signing keys for the mint, freeze and permanent-delegate authorities. The engineer at the issuer doesn't.
+**Custody is not your laptop.** A federally chartered custodian holds the signing keys for the mint, freeze and permanent-delegate authorities. The engineer at the issuer doesn't.
 
 **Compliance is integrated from day one.** You screen every transfer destination before the transfer is built, and every freeze ties back to a court order, sanctions notice or compliance ticket. Screening runs on the same API as mint and burn.
 
@@ -28,7 +28,7 @@ Sign up at [platform.solana.com](https://platform.solana.com) with email, Google
 
 ### 2. Custody wallet
 
-In production, a US institutional issuer holds its keys with a federally chartered custodian such as [Anchorage Digital Bank](https://www.anchorage.com/platform/stablecoin-issuance), one of SDP's custody providers. In the sandbox, [create a wallet](/docs/guides/setup-wallets) with SDP's Privy account instead. The API is the same; only the wallet record's `provider` differs.
+In production, a US institutional issuer holds its keys with a federally chartered custodian. In the sandbox, [create a wallet](/docs/guides/setup-wallets) with SDP's Privy account instead. The API is the same; only the wallet record's `provider` differs.
 
 SDP's fee sponsor pays the network fees for the issuance calls in this tutorial, and for transfers from a Privy wallet, so the sandbox wallet needs no SOL.
 
@@ -546,7 +546,7 @@ Moving from sandbox to production keys is not a flag flip. It's the moment your 
 ### 1. What changes mechanically
 
 - **API keys**: create new Developer and Admin keys in your production project, as in Section 2.
-- **Custody**: production uses your custodian's wallets (Anchorage Digital Bank for most US institutional issuers). The sandbox Privy wallet doesn't carry over.
+- **Custody**: production uses your custodian's wallets. The sandbox Privy wallet doesn't carry over.
 - **Network**: production projects run on mainnet; the sandbox runs on devnet.
 - **Screening providers**: confirm the production provider mix matches your compliance policy. Screen a known address and check that each provider returns `status: "ok"` before live traffic.
 - **Idempotency keys**: derive them from the operation, for example `mint-${reserveDepositReference}`, rather than at random, so your runbook can resend without minting twice.

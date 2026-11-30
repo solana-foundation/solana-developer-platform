@@ -23,7 +23,6 @@
     "turnkey",
     "dfns",
     "ibm_haven",
-    "anchorage",
     "utila"
   ],
   "byokCustodyProviders": ["fireblocks", "privy"],

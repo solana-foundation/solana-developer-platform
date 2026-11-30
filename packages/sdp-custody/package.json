@@ -109,11 +109,6 @@
       "import": "./src/providers/utila/provisioning.ts",
       "default": "./src/providers/utila/provisioning.ts"
     },
-    "./providers/anchorage/provisioning": {
-      "types": "./src/providers/anchorage/provisioning.ts",
-      "import": "./src/providers/anchorage/provisioning.ts",
-      "default": "./src/providers/anchorage/provisioning.ts"
-    },
     "./shared/common": {
       "types": "./src/shared/common.ts",
       "import": "./src/shared/common.ts",

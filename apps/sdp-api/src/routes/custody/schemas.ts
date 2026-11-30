@@ -61,11 +61,6 @@ const initializeIbmHavenSchema = z.strictObject({
   walletLabel: z.string().max(100).optional(),
 });
 
-const initializeAnchorageSchema = z.strictObject({
-  provider: z.literal("anchorage"),
-  walletLabel: z.string().max(100).optional(),
-});
-
 // Utila is platform-managed (single configured vault); connecting only needs an
 // optional label for the first wallet, like the other hosted providers.
 const initializeUtilaSchema = z.strictObject({
@@ -82,7 +77,6 @@ export const initializeSigningSchema = z.discriminatedUnion("provider", [
   initializeTurnkeySchema,
   initializeDfnsSchema,
   initializeIbmHavenSchema,
-  initializeAnchorageSchema,
   initializeUtilaSchema,
 ]);
 

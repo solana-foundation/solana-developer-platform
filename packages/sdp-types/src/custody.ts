@@ -27,7 +27,6 @@ export const CUSTODY_PROVIDERS = [
   "turnkey",
   "dfns",
   "ibm_haven",
-  "anchorage",
   "utila",
 ] as const;
 
@@ -215,11 +214,6 @@ export const CUSTODY_PROVIDER_CAPABILITIES: Record<CustodyProvider, CustodyProvi
     supportsSigning: true,
     supportsAdditionalWalletCreation: true,
     supportsWalletDeletion: false,
-  },
-  anchorage: {
-    supportsSigning: false,
-    supportsAdditionalWalletCreation: true,
-    supportsWalletDeletion: true,
   },
   utila: {
     supportsSigning: true,
@@ -482,16 +476,6 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
     useCases: DEFAULT_CUSTODY_PROVIDER_USE_CASES,
     storedCredentialSetup: { mode: "none" },
   },
-  anchorage: {
-    id: "anchorage",
-    label: "Anchorage",
-    descriptionKey: "DashboardCustody.providerAnchorageDescription",
-    category: "institutional",
-    visible: true,
-    technicalCapabilities: CUSTODY_PROVIDER_CAPABILITIES.anchorage,
-    useCases: ["transfers", "compliance"],
-    storedCredentialSetup: { mode: "none" },
-  },
   utila: {
     id: "utila",
     label: "Utila",
@@ -602,11 +586,6 @@ export interface IbmHavenCustodyOptions {
   signingKeyId?: string;
 }
 
-export interface AnchorageCustodyOptions {
-  provider: "anchorage";
-  walletId?: string;
-}
-
 export interface UtilaCustodyOptions {
   provider: "utila";
 }
@@ -652,11 +631,6 @@ export interface InitializeIbmHavenSigningRequest extends IbmHavenCustodyOptions
   walletLabel?: string;
 }
 
-export interface InitializeAnchorageSigningRequest extends AnchorageCustodyOptions {
-  projectId?: string;
-  walletLabel?: string;
-}
-
 export interface InitializeUtilaSigningRequest extends UtilaCustodyOptions {
   projectId?: string;
   walletLabel?: string;
@@ -671,7 +645,6 @@ export type InitializeSigningRequest =
   | InitializeTurnkeySigningRequest
   | InitializeDfnsSigningRequest
   | InitializeIbmHavenSigningRequest
-  | InitializeAnchorageSigningRequest
   | InitializeUtilaSigningRequest;
 
 /**

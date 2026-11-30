@@ -56,17 +56,6 @@ export interface PrivyCredentialAdapterInput {
   requestDelayMs?: number;
 }
 
-class LifecycleOnlyAdapter implements SigningPort {
-  constructor(public readonly providerId: string) {}
-
-  async getTransactionSigner(): Promise<TransactionSigner> {
-    throw new SigningError(
-      `Provider does not support transaction signing: ${this.providerId}`,
-      "INVALID_REQUEST"
-    );
-  }
-}
-
 const providerAdapterFactories = {
   local: async ({ orgId, parsed, cipher }) => {
     if (!("encryptedPrivateKey" in parsed) || !parsed.encryptedPrivateKey) {
@@ -176,7 +165,6 @@ const providerAdapterFactories = {
       client: await createIbmHavenApiClient(env),
     });
   },
-  anchorage: async () => new LifecycleOnlyAdapter("anchorage"),
   utila: async ({ env, parsed }) => {
     return new KeychainUtilaAdapter(
       buildKeychainUtilaConfig(env, {

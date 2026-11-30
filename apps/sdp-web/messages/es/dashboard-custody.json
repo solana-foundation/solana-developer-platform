@@ -256,7 +256,6 @@
     "providerTurnkeyDescription": "Custodia de claves basada en políticas para cargas de firma en producción.",
     "providerDfnsDescription": "Orquestación de Wallets con MPC y firma segura basada en API.",
     "providerIbmHavenDescription": "Custodia institucional en IBM Digital Asset Haven.",
-    "providerAnchorageDescription": "Custodia institucional con gestión del ciclo de vida de la Wallet.",
     "providerUtilaDescription": "Firma de Wallets de Solana respaldada por bóveda mediante cuentas de servicio de Utila.",
     "providerCredentialLabel": "Etiqueta de credencial",
     "providerCredentialLabelDescription": "Elige un nombre editable para esta credencial de proveedor.",

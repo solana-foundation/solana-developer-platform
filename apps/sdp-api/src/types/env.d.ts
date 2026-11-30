@@ -157,7 +157,6 @@ export interface Env extends ManagedRpcEnv {
   | "turnkey"
   | "dfns"
   | "ibm_haven"
-  | "anchorage"
   | "utila";
 
   FIREBLOCKS_API_KEY?: string;
@@ -189,9 +188,6 @@ export interface Env extends ManagedRpcEnv {
   IBM_HAVEN_AUTH_TOKEN?: string;
   IBM_HAVEN_CREDENTIAL_ID?: string;
   IBM_HAVEN_PRIVATE_KEY?: string;
-
-  // Anchorage wallet lifecycle configuration
-  ANCHORAGE_API_KEY?: string;
 
   // Utila Server Wallet configuration (Solana)
   UTILA_SERVICE_ACCOUNT_EMAIL?: string;
