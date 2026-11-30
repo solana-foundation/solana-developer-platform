@@ -1,5 +1,4 @@
 import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapter";
-import { isFullSigningPort } from "@sdp/custody/signing";
 import { aroundEach, describe, expect, it } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
@@ -44,7 +43,7 @@ describe("Managed custody config adapters", () => {
     });
   });
 
-  it("treats anchorage as lifecycle-only (non-signing) configuration", async () => {
+  it("builds an anchorage adapter that refuses to sign", async () => {
     const record: SigningConfigRecord = {
       ...createRecord({
         config: await encryptConfig(JSON.stringify({})),
@@ -55,7 +54,10 @@ describe("Managed custody config adapters", () => {
     const adapter = await createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record);
 
     expect(adapter.providerId).toBe("anchorage");
-    expect(isFullSigningPort(adapter)).toBe(false);
+    await expect(adapter.getTransactionSigner()).rejects.toMatchObject({
+      code: "INVALID_REQUEST",
+      message: "Provider does not support transaction signing: anchorage",
+    });
   });
 });
 

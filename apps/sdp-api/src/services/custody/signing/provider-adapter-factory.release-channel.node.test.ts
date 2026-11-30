@@ -1,5 +1,5 @@
 import { KeychainPrivyAdapter } from "@sdp/custody/providers/privy/keychain.adapter";
-import { type FullSigningPort, isFullSigningPort, type SigningPort } from "@sdp/custody/signing";
+import type { SigningPort } from "@sdp/custody/signing";
 import type { CustodyMode } from "@sdp/types/custody";
 import { SignerErrorCode } from "@solana/keychain-core";
 import {
@@ -92,15 +92,13 @@ const BYOK_PRIVY_SIGN_MESSAGES_CALL = {
   cluster: "devnet",
 } as const;
 
-function createByokPrivyPort(): FullSigningPort {
+function createByokPrivyPort(): SigningPort {
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
     Response.json({ address: TEST_MOCK_FEE_PAYER, chain_type: "solana" })
   );
-  const port = inSandboxScope(() =>
+  return inSandboxScope(() =>
     createPrivyAdapterFromCredential(createEnv(), createObservedCredential(vi.fn()))
   );
-  assert(isFullSigningPort(port));
-  return port;
 }
 
 async function signMessageWithByokPrivy(signResponse: Response) {
