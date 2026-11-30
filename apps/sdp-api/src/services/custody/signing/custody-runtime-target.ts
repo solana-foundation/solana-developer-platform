@@ -52,16 +52,16 @@ import {
   provisionFireblocksVaultAccount,
   provisionPrivyWallet,
 } from "@/services/custody/provisioning";
-import {
-  type AdmittedSignerContext,
-  type SignerCredentialBinding,
-  signerAdmission,
-} from "@/services/custody/signing/admitted-signer";
 import { keychainSigner } from "@/services/custody/signing/keychain-signer";
 import {
   createFireblocksAdapterFromCredential,
   createPrivySignerFromCredential,
 } from "@/services/custody/signing/provider-adapter-factory";
+import {
+  type AdmissionContext,
+  admissionCheck,
+  type SignerCredentialBinding,
+} from "@/services/custody/signing/signer-admission";
 import type { MakeWalletSigner } from "@/services/custody/signing/wallet-signer";
 import { assertCustodyProviderCanCreateWallet } from "@/services/custody-provider-lifecycle.service";
 import {
@@ -730,7 +730,7 @@ export class CustodyRuntimeTargets {
    * This is the one place in the API a custody wallet's signer comes from, so
    * it is where money admission is enforced for every module (HOO-1955,
    * APE-564): a start's signer reads the organization's live state each time
-   * it signs and refuses if the start is no longer admitted (`admittedSigner`).
+   * it signs and refuses if the start is no longer admitted (`admissionCheck`).
    * The same read checks the ambient principal (HOO-2099): live, holding the
    * movement's action, and allowed to sign with this exact custody wallet.
    * Callers never authorize the wallet themselves.
@@ -752,7 +752,7 @@ export class CustodyRuntimeTargets {
     });
 
     let makeSigner: MakeWalletSigner;
-    let credential: AdmittedSignerContext["credential"] = null;
+    let credential: AdmissionContext["credential"] = null;
     if (target.kind === "config") {
       makeSigner = await getConfigSigner(organizationId, target.config);
     } else {
@@ -764,7 +764,7 @@ export class CustodyRuntimeTargets {
         readCurrent: () => this.readCurrentConnectionCredential(target),
       };
     }
-    const context: AdmittedSignerContext = {
+    const context: AdmissionContext = {
       movement,
       organizationId,
       projectId,
@@ -776,7 +776,7 @@ export class CustodyRuntimeTargets {
     // for one address in a transaction, so a flow uses the one it resolved.
     return makeSigner({
       wallet: { walletId: target.wallet.walletId, address: target.wallet.publicKey },
-      admit: signerAdmission(decide, context),
+      admit: admissionCheck(decide, context),
       timeoutMs: custodySigningTimeoutMs(this.env),
     });
   }

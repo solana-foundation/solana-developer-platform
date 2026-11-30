@@ -48,7 +48,7 @@ import * as meteredQuota from "@/middleware/metered-quota";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
-import { admittedSigner, signerAdmission } from "@/services/custody/signing/admitted-signer";
+import { admissionCheck } from "@/services/custody/signing/signer-admission";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
@@ -69,6 +69,7 @@ import * as operationsService from "@/services/operations.service";
 import * as signers from "@/services/solana/signer";
 import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
+import { keychainTestSigner } from "@/test/helpers/custody-signer";
 import {
   type EarnAuthzTenant,
   type EarnTestApiKey,
@@ -704,9 +705,10 @@ describe("Earn core operation HTTP flow", () => {
         ) => {
           const scope = { organizationId, projectId };
           const subject = { custodyWalletId };
-          return admittedSigner(
+          return keychainTestSigner(
             { address: rawSigner.address, signTransactions: providerSign },
-            signerAdmission(
+            "privy",
+            admissionCheck(
               async () =>
                 decideMovement(
                   movement,
@@ -714,8 +716,7 @@ describe("Earn core operation HTTP flow", () => {
                   subject
                 ),
               { ...scope, ...subject, movement, provider: "privy", credential: null }
-            ),
-            "privy"
+            )
           );
         }
       );
@@ -1955,9 +1956,10 @@ describe("Earn core operation HTTP flow", () => {
         ) => {
           const scope = { organizationId, projectId };
           const subject = { custodyWalletId };
-          return admittedSigner(
+          return keychainTestSigner(
             { address: rawSigner.address, signTransactions: providerSign },
-            signerAdmission(
+            "privy",
+            admissionCheck(
               async () =>
                 decideMovement(
                   movement,
@@ -1965,8 +1967,7 @@ describe("Earn core operation HTTP flow", () => {
                   subject
                 ),
               { ...scope, ...subject, movement, provider: "privy", credential: null }
-            ),
-            "privy"
+            )
           );
         }
       );

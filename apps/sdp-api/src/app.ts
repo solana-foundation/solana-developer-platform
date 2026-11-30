@@ -134,7 +134,7 @@ const MAX_PAY_BODY_BYTES = 4 * 1024;
 /**
  * The `ErrorCode` a custody signing failure that reaches the handler answers, never the custody
  * package's own code. It answers at that code's own status, so a signing error and an `AppError`
- * with the same code never disagree. The signer waist (`walletSigner`, `admittedSigner`) turns a
+ * with the same code never disagree. The signer waist (`walletSigner`, `keychainSigner`) turns a
  * policy refusal into `CUSTODY_POLICY_REFUSED` naming the provider; that row here covers one that
  * arrives any other way.
  */

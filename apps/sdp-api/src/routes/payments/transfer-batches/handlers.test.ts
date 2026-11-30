@@ -45,12 +45,12 @@ import { createTenantScope } from "@/lib/tenant-scope";
 import { requestFingerprint } from "@/middleware/idempotency";
 import { runInEachClusterScope } from "@/runtime/cluster-scope-runs";
 import { AuditService } from "@/services/audit.service";
-import { admittedSigner } from "@/services/custody/signing/admitted-signer";
 import { SigningService } from "@/services/custody/signing.service";
 import { trackPendingTransfers } from "@/services/jobs/track-pending-transfers";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { installClusterRpcResponder, tokenAccountsByOwnerResult } from "@/test/helpers/cluster-rpc";
+import { keychainTestSigner } from "@/test/helpers/custody-signer";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { countStoredIdempotencyKeys } from "@/test/helpers/idempotency-records";
@@ -872,7 +872,7 @@ describe("payment transfer batches", () => {
     async ({ allowed, batchStatus, failed: failedCount, transfers, sends }) => {
       let signings = 0;
       createOrgSignerForCustodyWalletMock.mockResolvedValueOnce(
-        admittedSigner(
+        await keychainTestSigner(
           {
             ...source,
             signTransactions: async (...args) => {
@@ -881,8 +881,8 @@ describe("payment transfer batches", () => {
               throw new SigningError("private provider response", "POLICY_REFUSED");
             },
           },
-          async () => {},
-          "privy"
+          "privy",
+          async () => {}
         )
       );
       const recipients = await seedTwoChunkRecipients();
