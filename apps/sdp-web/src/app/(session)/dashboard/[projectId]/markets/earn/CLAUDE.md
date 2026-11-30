@@ -93,7 +93,9 @@ Use decimal strings and exact decimal helpers, never `Number` for money.
 ## Catalogue and availability
 
 Strategy visibility, executability and wallet funding are separate decisions.
-Show returned catalogue rows even when deposits are unavailable. Treasury rows
+Discovery returns the API's reviewed shelf; the dashboard never asks for
+catalogue-only rows. Show returned rows even when deposits are unavailable
+(another cluster, plan or adapter). Treasury rows
 carry their reason; the Embedded Yield picker lists every strategy as a plain
 option and says why the selected one can't be funded under it, code still
 shown. Provider entitlement reads through `providerAccessRefusal`

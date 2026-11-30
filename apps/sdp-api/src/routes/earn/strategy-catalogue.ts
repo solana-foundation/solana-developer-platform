@@ -18,7 +18,8 @@ import { pageWindow } from "./handlers/shared";
 
 /**
  * Execution admission uses provider surfacing and reviewed source curation.
- * Discovery can list these strategies without granting deposit eligibility.
+ * Discovery lists these strategies only when asked for catalogue-only rows,
+ * and listing one never grants deposit eligibility.
  */
 function isHiddenStrategy(row: EarnStrategyRow): boolean {
   if (!isEarnProviderSurfaced(row.provider)) {
@@ -108,7 +109,7 @@ export function mapToEarnStrategy(
   };
 }
 
-/** Shared catalogue filters; only the core read can include discovery-only rows. */
+/** Shared catalogue filters; only discovery's explicit opt-in includes catalogue-only rows. */
 export async function readEarnStrategyPage(
   c: AppContext,
   query: {

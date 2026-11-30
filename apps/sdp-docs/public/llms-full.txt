@@ -858,8 +858,8 @@ Source: https://platform.solana.com/docs/earn/strategies
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-`GET /v1/earn/discovery` lists the strategies on your environment's cluster,
-with `api` and `headers` as in the [quickstart](/docs/earn/quickstart):
+`GET /v1/earn/discovery` lists the strategies SDP offers on your environment's
+cluster, with `api` and `headers` as in the [quickstart](/docs/earn/quickstart):
 
 **TypeScript**
 
@@ -883,6 +883,10 @@ Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
 `pageSize` (at most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
 lists every allowed value.
 
+Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
+doesn't take deposits for, such as the strategy behind a
+[holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
+
 ## Pick one that accepts deposits
 
 Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
@@ -891,8 +895,8 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
 - `fundable` is `false` when the strategy's instrument doesn't exist on your
   environment's cluster, such as a mainnet vault listed for browsing on devnet.
 - When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
-  `catalogue_only` (listed for browsing, not open to deposits) or
-  `adapter_unavailable` (Earn can't build deposits for this provider).
+  `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
+  deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).
 
 A listed strategy can still refuse a deposit when you prepare it: provider
 limits, issuer rules and liquidity are checked live.
@@ -36183,11 +36187,13 @@ Source: https://platform.solana.com/docs/reference/api/earn
 ### Discover strategies
 Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strategies
 
-> Lists the strategies you can deposit into, with their rates and capabilities. rate.value is the provider-reported APY as a decimal fraction; null means unknown, not zero. capabilities.deposit is false for discovery-only rows, and preparation still checks admission live for each wallet.
+> Lists the strategies SDP offers for deposit, with their rates and capabilities. rate.value is the provider-reported APY as a decimal fraction; null means unknown, not zero. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogueonly.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `GET /v1/earn/discovery`
+
+Preparation still checks admission live for each wallet.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36214,6 +36220,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 - **`minApy`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$`
 
 - **`maxApy`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$`
+
+- **`includeCatalogueOnly`** · `string` · one of `true`, `false`
+
+  true also lists indexed strategies that take no new deposits, marked depositUnavailableReason catalogue_only, such as the strategy of a holding found with discover=true.
 
 ## Headers
 

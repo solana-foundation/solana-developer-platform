@@ -4,8 +4,8 @@ title: Strategies
 description: Find a strategy that accepts deposits, then read its rate, slippage default and withdrawal terms.
 ---
 
-`GET /v1/earn/discovery` lists the strategies on your environment's cluster,
-with `api` and `headers` as in the [quickstart](/docs/earn/quickstart):
+`GET /v1/earn/discovery` lists the strategies SDP offers on your environment's
+cluster, with `api` and `headers` as in the [quickstart](/docs/earn/quickstart):
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
@@ -30,6 +30,10 @@ Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
 `pageSize` (at most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
 lists every allowed value.
 
+Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
+doesn't take deposits for, such as the strategy behind a
+[holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
+
 ## Pick one that accepts deposits
 
 Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
@@ -38,8 +42,8 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
 - `fundable` is `false` when the strategy's instrument doesn't exist on your
   environment's cluster, such as a mainnet vault listed for browsing on devnet.
 - When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
-  `catalogue_only` (listed for browsing, not open to deposits) or
-  `adapter_unavailable` (Earn can't build deposits for this provider).
+  `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
+  deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).
 
 A listed strategy can still refuse a deposit when you prepare it: provider
 limits, issuer rules and liquidity are checked live.
