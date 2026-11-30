@@ -4,7 +4,6 @@ import {
   formatKaminoAsOf,
   hasKaminoAllocationContent,
   kaminoAllocationsByWeight,
-  kaminoDeployedWeightPct,
   kaminoDisclosureRows,
   kaminoMarketLabel,
 } from "./kamino-allocations-format";
@@ -24,6 +23,7 @@ function payload(actualPcts: string[], unallocatedPct?: string): KaminoVaultAllo
 describe("formatAllocationWeight", () => {
   it("shows a live sliver as <0.1% instead of a misleading 0.0%", () => {
     expect(formatAllocationWeight("0.02", "en")).toBe("<0.1%");
+    expect(formatAllocationWeight("1e-7", "en")).toBe("<0.1%");
     expect(formatAllocationWeight("0.049", "en")).toBe("<0.1%");
     expect(formatAllocationWeight("0.05", "en")).toBe("0.1%");
     expect(formatAllocationWeight("0", "en")).toBe("0.0%");
@@ -43,24 +43,6 @@ describe("formatAllocationWeight", () => {
   it("formats in the caller's locale", () => {
     // `Intl` separates the number and % sign with a non-breaking space.
     expect(formatAllocationWeight("23.94", "de")).toBe("23,9\u00A0%");
-  });
-});
-
-describe("kaminoDeployedWeightPct", () => {
-  it("complements the unallocated share as a percent-unit decimal string", () => {
-    expect(kaminoDeployedWeightPct("0.061363718634853357161")).toBe("99.938636281365146642839");
-    expect(kaminoDeployedWeightPct("0")).toBe("100");
-    expect(kaminoDeployedWeightPct("100")).toBe("0");
-  });
-
-  it("cannot certify a complement from a missing or malformed share", () => {
-    expect(kaminoDeployedWeightPct(undefined)).toBeUndefined();
-    expect(kaminoDeployedWeightPct("soon")).toBeUndefined();
-  });
-
-  it("refuses a share outside 0-100 rather than projecting it", () => {
-    expect(kaminoDeployedWeightPct("-1")).toBeUndefined();
-    expect(kaminoDeployedWeightPct("100.5")).toBeUndefined();
   });
 });
 
@@ -143,11 +125,11 @@ describe("hasKaminoAllocationContent", () => {
 
 describe("formatKaminoAsOf", () => {
   it("renders the provider timestamp in the caller's locale", () => {
-    expect(formatKaminoAsOf("2026-09-14T17:53:52.895Z", "en-US")).toMatch(/2026/);
+    expect(formatKaminoAsOf("2026-09-14T17:53:52.895Z", "en-US", "UTC")).toMatch(/2026/);
   });
 
   it("stays silent for a missing or unusable timestamp", () => {
-    expect(formatKaminoAsOf(undefined, "en")).toBeUndefined();
-    expect(formatKaminoAsOf("yesterday", "en")).toBeUndefined();
+    expect(formatKaminoAsOf(undefined, "en", "UTC")).toBeUndefined();
+    expect(formatKaminoAsOf("yesterday", "en", "UTC")).toBeUndefined();
   });
 });

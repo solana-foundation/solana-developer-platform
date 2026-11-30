@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
+import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
 import {
   claimDiscoveredStrategyPosition,
   createPostgresEarnMovementsRepository,
@@ -244,6 +245,29 @@ describe("Earn core read contracts", () => {
     expect(earnDiscoveryQuerySchema.parse({ includeCatalogueOnly: "false" })).toMatchObject({
       includeCatalogueOnly: false,
     });
+  });
+
+  it("returns cached mainnet composition with its original timestamps and performs no provider read", async () => {
+    const row = await seedStrategy("kamino-composition", {
+      provider: "kamino",
+      hostCluster: "mainnet-beta",
+    });
+    const cache = createEarnCompositionsRepository(getDb(env));
+    const [claim] = await cache.claim("kamino", "sandbox", ["mainnet-beta"]);
+    if (!claim) throw new Error("Missing composition claim");
+    const composition = {
+      asOf: "2026-01-01T00:00:00.000Z",
+      fetchedAt: "2026-01-01T00:00:01.000Z",
+      allocations: [{ reserve: "reserve-a", marketName: "Main market", actualPct: "90" }],
+      unallocated: { pct: "10" },
+    };
+    await cache.save("kamino", claim, composition);
+    const response = await get(`discovery?id=${row.id}&cluster=mainnet-beta`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: { strategies: [{ id: row.id, fundable: false, composition }] },
+    });
+    expect(readVaultPositions).not.toHaveBeenCalled();
   });
 
   it("returns stable strategy IDs, narrowed filters and actual rate provenance", async () => {

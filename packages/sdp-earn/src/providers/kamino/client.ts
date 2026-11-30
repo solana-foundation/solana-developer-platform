@@ -11,6 +11,7 @@ import type {
   ProviderStrategyMetrics,
   ProviderStrategySnapshot,
 } from "#/types";
+import { readKaminoComposition } from "./composition";
 import { listKaminoDevnetVaults } from "./devnet";
 
 /**
@@ -471,6 +472,9 @@ export function distillKaminoVault(
  * have caught the error. The chain would have.
  */
 export class KaminoEarnClient extends StubEarnClient implements EarnLiveMetricsProvider {
+  readonly compositionClusters = ["mainnet-beta"] as const;
+  readStrategyComposition = readKaminoComposition;
+
   readonly provider = "kamino" as const;
   readonly declaredSupport: EarnDeclaredStrategySupport = {
     // `defi` only. Vaults with real-world backing do exist on the shelf, but

@@ -16,6 +16,7 @@ import type {
 } from "@sdp/types/earn-core";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
+import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
 import {
   createPostgresEarnMovementsRepository,
   type EarnPositionRow,
@@ -95,6 +96,7 @@ export async function readEarnDiscovery(
   const { rows, total, environment } = await readEarnStrategyPage(c, query, {
     includeCatalogueOnly: query.includeCatalogueOnly === true,
   });
+  const compositions = await createEarnCompositionsRepository(getDb(c.env)).read(rows);
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();
   return {
@@ -117,6 +119,7 @@ export async function readEarnDiscovery(
       }
       return {
         ...mapToEarnStrategy(row, environment, c.env),
+        composition: compositions.get(row.id),
         rate: {
           value: row.current_apy,
           measure: "apy",
