@@ -751,7 +751,7 @@ export class CustodyRuntimeTargets {
     if (target.kind === "config") {
       adapter = await getConfigAdapter(organizationId, target.config);
     } else {
-      const connection = await this.getConnectionAdapter(target, target.wallet);
+      const connection = await this.getConnectionAdapter(target, target.wallet, movement);
       adapter = connection.adapter;
       // The signer re-reads this Connection's credential before each signature.
       credential = {
@@ -1238,7 +1238,8 @@ export class CustodyRuntimeTargets {
 
   private async getConnectionAdapter(
     target: ConnectionRuntimeTarget,
-    wallet: RuntimeWallet
+    wallet: RuntimeWallet,
+    movement: MovementId
   ): Promise<{ adapter: SigningPort; credential: SignerCredentialBinding }> {
     const row = await this.loadConnectionCredential(target);
     if (!row || !isUsableCredentialOwner(row)) {
@@ -1269,6 +1270,7 @@ export class CustodyRuntimeTargets {
       row.secret_version_ref ?? "none",
       row.connection_id,
       wallet.walletId,
+      movement,
       row.request_delay_ms ?? "env",
     ].join(":");
     const credential = connectionCredentialBinding(row);
@@ -1289,6 +1291,8 @@ export class CustodyRuntimeTargets {
               walletId: wallet.walletId,
               sourceAddress: wallet.publicKey,
               accountFingerprint: row.provider_account_fingerprint,
+              movement,
+              signingTimeoutMs: custodySigningTimeoutMs(this.env),
             }),
           })
         : createPrivyAdapterFromCredential(this.env, {
