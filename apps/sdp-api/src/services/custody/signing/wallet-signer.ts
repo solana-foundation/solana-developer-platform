@@ -12,7 +12,7 @@ import {
   type TransactionPartialSigner,
   type TransactionSigner,
 } from "@solana/kit";
-import { custodyPolicyRefused, internalError } from "@/lib/errors";
+import { custodyPolicyRefused } from "@/lib/errors";
 import {
   logVendorCallFailure,
   logVendorCallSuccess,
@@ -69,8 +69,7 @@ export function walletSigner({
     admit,
     onCall: (record) => logProviderCall(record, details),
   });
-  const sign = client.sign;
-  if (!sign) throw internalError("Custody provider has no signing handler");
+  const { sign } = client;
 
   return Object.freeze({
     address: wallet.address,
@@ -100,10 +99,12 @@ export function walletSigner({
           })
         );
       } catch (error) {
-        const answer = apiErrorFor(error, signal);
-        // The rest of the batch stops sending once one signature has failed.
-        batch.abort(error);
-        throw answer;
+        try {
+          throwApiError(error, signal);
+        } finally {
+          // The rest of the batch stops sending once one signature has failed.
+          batch.abort(error);
+        }
       } finally {
         clearTimeout(timer);
       }
@@ -149,15 +150,15 @@ function refusalFor(failed: Failed, provider: CustodyProvider): Error {
  * send. A connection failure, and every other failure, answers as an unexpected error, as it did
  * before SDP had its own client. Read before the batch is aborted.
  */
-function apiErrorFor(error: unknown, signal: AbortSignal): unknown {
+function throwApiError(cause: unknown, signal: AbortSignal): never {
   if (
-    error instanceof ProviderCallError &&
-    error.kind === "no_answer" &&
-    (error.cause === undefined || (signal.aborted && error.cause === signal.reason))
+    cause instanceof ProviderCallError &&
+    cause.kind === "no_answer" &&
+    (cause.cause === undefined || (signal.aborted && cause.cause === signal.reason))
   ) {
-    return new SigningError("The custody provider did not answer", "NETWORK_ERROR", error);
+    throw new SigningError("The custody provider did not answer", "NETWORK_ERROR", cause);
   }
-  return error;
+  throw cause;
 }
 
 function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {

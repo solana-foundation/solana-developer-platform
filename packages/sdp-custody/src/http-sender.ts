@@ -53,7 +53,7 @@ async function readJsonBody(response: Response): Promise<ProviderResponse["body"
   const text = new TextDecoder().decode(Buffer.concat(chunks));
   if (text === "") return null;
   try {
-    return JSON.parse(text) as unknown;
+    return JSON.parse(text);
   } catch {
     return null;
   }

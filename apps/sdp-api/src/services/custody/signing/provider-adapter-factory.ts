@@ -55,7 +55,7 @@ type AdapterFactory<TParsed extends ProviderConfigRecord = ProviderConfigRecord>
   context: AdapterFactoryContext<TParsed>
 ) => Promise<SigningPort>;
 
-type SignerFactory<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = (
+type SignerFactory<TParsed extends ProviderConfigRecord> = (
   context: AdapterFactoryContext<TParsed>
 ) => Promise<MakeWalletSigner>;
 
@@ -218,8 +218,17 @@ export async function createSignerFromEncryptedConfig(
   }
   const parsed = await parseConfigRecord(env, orgId, record, cipher);
   if (hasCustodyDefinition(parsed.provider)) {
-    const makeSigner = walletSignerFactories[parsed.provider] as SignerFactory;
-    return await makeSigner({ env, orgId, parsed, cipher });
+    const context = { env, orgId, cipher };
+    switch (parsed.provider) {
+      case "local":
+        return await walletSignerFactories.local({ ...context, parsed });
+      case "privy":
+        return await walletSignerFactories.privy({ ...context, parsed });
+      default: {
+        const unhandled: never = parsed.provider;
+        throw new Error(`Unhandled custody definition: ${String(unhandled)}`);
+      }
+    }
   }
   const factory = providerAdapterFactories[parsed.provider] as AdapterFactory;
   // `return await`, not bare `return`: factories are async and can reject before

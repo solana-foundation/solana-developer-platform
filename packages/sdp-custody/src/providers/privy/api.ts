@@ -6,6 +6,7 @@ import {
   isAddress,
   type SignatureBytes,
   type SignaturesMap,
+  signatureBytes,
   type Transaction,
 } from "@solana/kit";
 import { z } from "zod";
@@ -61,5 +62,5 @@ export function signatureFromSignedTransaction(
     return null;
   }
   const signature = signatures[address];
-  return signature ? (new Uint8Array(signature) as SignatureBytes) : null;
+  return signature ? signatureBytes(new Uint8Array(signature)) : null;
 }
