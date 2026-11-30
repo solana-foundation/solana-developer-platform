@@ -2,6 +2,7 @@ import { supportsProviderSettlement } from "@sdp/earn/capabilities";
 import { resetWisdomTreeTokenCache } from "@sdp/earn/providers/wisdomtree/connect";
 import type { EarnProviderSettlementInput, EarnRuntimeContext } from "@sdp/earn/types";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
+import { WISDOMTREE_ORDER_RECOVERY_STATUSES } from "@sdp/types/earn-provider-orders";
 import { SPL_TOKEN_PROGRAMS, wellKnownMint } from "@sdp/types/well-known-tokens";
 import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import { getBase58Decoder } from "@solana/kit";
@@ -142,7 +143,7 @@ describe("WisdomTree shared settlement capability", () => {
     expect(result.expectedAmount).toBeUndefined();
   });
 
-  it.each(["Failed", "Order Failed", "Order Refunded", "Cancelled"])(
+  it.each(WISDOMTREE_ORDER_RECOVERY_STATUSES)(
     "keeps %s in recovery without claiming payout",
     async (status) => {
       connect({ ...order(), status });

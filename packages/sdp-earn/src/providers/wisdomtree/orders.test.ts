@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it, mock } from "node:test";
+import { WISDOMTREE_FUNDS } from "@sdp/types/wisdomtree-programs";
 import { SdpEarnError } from "#/errors";
 import type { EarnRuntimeContext } from "#/types";
 import { getWisdomTreeOrderByHash, resetWisdomTreeTokenCache } from "./connect";
@@ -22,8 +23,8 @@ const sandbox: EarnRuntimeContext = {
 const token = { access_token: "bearer-token", expires_in: 600 };
 const order = {
   blockchain: "Solana",
-  exchange_code: "WTGXX",
-  token_contract_address: "Em46fxxwgY2RRoUbBMSbEjJwY62x3ESMNdhnsGpEKewm",
+  exchange_code: WISDOMTREE_FUNDS[0].exchangeCode,
+  token_contract_address: WISDOMTREE_FUNDS[0].mint,
   settlement_wallet_address: "owner",
   trade_type: "Purchase",
   settlement_currency: "2",

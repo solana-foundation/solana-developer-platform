@@ -4,7 +4,7 @@ import {
   supportsVaultWithdraw,
 } from "@sdp/earn/capabilities";
 import { describe, expect, it } from "vitest";
-import type { Env } from "@/types/env";
+import { env } from "@/test/helpers/env";
 import { resolveEarnExecutionClient } from "./earn/execution-registry";
 import { createVaultDeadline } from "./earn/vault-deadline";
 import { EARN_PROVIDER_CLIENTS, resolveEarnProviderClient } from "./earn-provider-registry";
@@ -31,8 +31,8 @@ describe("API Earn provider registry", () => {
   });
   it("preserves singleton identity while creating a fresh client for each operation", () => {
     const singleton = resolveEarnProviderClient("hastra");
-    const first = resolveEarnExecutionClient({} as Env, "hastra", createVaultDeadline());
-    const second = resolveEarnExecutionClient({} as Env, "hastra", createVaultDeadline());
+    const first = resolveEarnExecutionClient(env, "hastra", createVaultDeadline());
+    const second = resolveEarnExecutionClient(env, "hastra", createVaultDeadline());
 
     expect(resolveEarnProviderClient("hastra")).toBe(singleton);
     expect(first).not.toBe(singleton);
@@ -44,7 +44,7 @@ describe("API Earn provider registry", () => {
     "keeps unknown provider %s unavailable in both registries",
     (provider) => {
       expect(() => resolveEarnProviderClient(provider)).toThrow("is not available");
-      expect(resolveEarnExecutionClient({} as Env, provider, createVaultDeadline())).toBeNull();
+      expect(resolveEarnExecutionClient(env, provider, createVaultDeadline())).toBeNull();
     }
   );
 });
