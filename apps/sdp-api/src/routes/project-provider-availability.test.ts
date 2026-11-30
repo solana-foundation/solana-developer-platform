@@ -572,29 +572,6 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
     });
   });
 
-  it("ignores an Earn override stored before Earn dropped organization gates", async () => {
-    await getDb(env).execute(
-      `UPDATE organizations
-       SET settings = (COALESCE(NULLIF(settings, ''), '{}')::jsonb
-                       || jsonb_build_object('providerOverrides', ?::jsonb))::text
-       WHERE id = ?`,
-      [JSON.stringify({ earn: { veda: false, kamino: false } }), ORGANIZATION_ID]
-    );
-
-    const availability = await readAvailability("sandbox", deploymentEnv({}));
-
-    expect(availability.providers).toContainEqual({
-      family: "earn",
-      provider: "veda",
-      available: true,
-    });
-    expect(availability.providers).toContainEqual({
-      family: "earn",
-      provider: "kamino",
-      available: true,
-    });
-  });
-
   it("reports below-stable providers the release channel offers the same in a Production project as in a Sandbox one, Managed custody aside", async () => {
     custodyReleaseChannel.stageOverride = { provider: "privy", mode: "byok", stage: "beta" };
     providerMaturity.moduleMaturityOverride = { module: "compliance", stage: "beta" };

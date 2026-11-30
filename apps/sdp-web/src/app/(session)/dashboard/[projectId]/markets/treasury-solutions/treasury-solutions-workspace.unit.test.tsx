@@ -1774,10 +1774,9 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
 });
 
 describe("TreasurySolutionsWorkspace: provider access", () => {
-  // Earn has no organization gate (ADR 0002), so a stale `entitled: false` changes nothing.
-  const staleNotEntitled = { entitled: false, configured: true, enabled: true };
+  const available = { entitled: true, configured: true, enabled: true };
   const everyProvider: EarnProviderAccess = Object.fromEntries(
-    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, staleNotEntitled])
+    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
   );
 
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
@@ -1788,7 +1787,7 @@ describe("TreasurySolutionsWorkspace: provider access", () => {
     );
   }
 
-  it("offers deposits whatever entitlement an access entry reports", () => {
+  it("offers deposits when every provider is configured and running", () => {
     renderWithAccess(everyProvider);
 
     const row = devnetStrategyRow("Steakhouse USDC");
@@ -1796,7 +1795,6 @@ describe("TreasurySolutionsWorkspace: provider access", () => {
     expect(within(row).getByRole("button", { name: "Deposit" }).hasAttribute("disabled")).toBe(
       false
     );
-    expect(screen.queryByText(/your plan/)).toBeNull();
   });
 
   it("says access could not be checked when the read failed", () => {

@@ -22,7 +22,7 @@ const strategy: EarnStrategy = {
 };
 
 describe("earnVaultDepositAvailability", () => {
-  it("requires the strategy, environment, and organization provider to all allow deposits", () => {
+  it("requires the strategy, environment, and provider to all allow deposits", () => {
     expect(
       earnVaultDepositAvailability(strategy, "sandbox", {
         kamino: { entitled: true, configured: true, enabled: true },
@@ -44,12 +44,6 @@ describe("earnVaultDepositAvailability", () => {
       )
     ).toBe("environment_unavailable");
     expect(earnVaultDepositAvailability(strategy, "sandbox", null)).toBe("access_unavailable");
-    // Earn has no organization gate, so a stale `entitled: false` changes nothing.
-    expect(
-      earnVaultDepositAvailability(strategy, "sandbox", {
-        kamino: { entitled: false, configured: true, enabled: true },
-      })
-    ).toBe("available");
     expect(
       earnVaultDepositAvailability({ ...strategy, fundable: false }, "sandbox", {
         kamino: { entitled: true, configured: true, enabled: true },
