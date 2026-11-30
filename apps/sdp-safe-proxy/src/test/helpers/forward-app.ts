@@ -143,6 +143,10 @@ export function createForwardApp(t: TestContext, options: ForwardAppOptions = {}
       }),
     credentials: options.credentials ?? PLATFORM_CREDENTIALS,
     providerTimeoutMs: 10_000,
+    build: {
+      revision: "sdp-safe-proxy-00042-q7z",
+      commit: "3f9c2a7e5b1d4c8a9e0f6b2d7a1c5e3f8b4d9a0c",
+    },
   });
 
   async function send(path: string, request: ForwardRequest = {}): Promise<Response> {

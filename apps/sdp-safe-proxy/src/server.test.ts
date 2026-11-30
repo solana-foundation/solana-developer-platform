@@ -10,6 +10,8 @@ import { channelOfferingOne, EVERY_PROVIDER_CHANNEL } from "./test/helpers/relea
 const API_CALLER = "api-k4w@sdp-test.iam.gserviceaccount.com";
 const SETTINGS = {
   K_SERVICE: "sdp-safe-proxy",
+  K_REVISION: "sdp-safe-proxy-00042-k4w",
+  SDP_BUILD_SHA: "k4w-build",
   PORT: "48791",
   SAFE_PROXY_PROVIDER_TIMEOUT_MS: "30000",
   SDP_RELEASE_CHANNEL: EVERY_PROVIDER_CHANNEL,
