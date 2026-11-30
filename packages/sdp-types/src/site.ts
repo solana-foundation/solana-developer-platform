@@ -10,8 +10,8 @@ export const SDP_TERMS_PATH = "/terms";
 export const DEFAULT_SDP_TERMS_URL = `${DEFAULT_SDP_WEB_URL}${SDP_TERMS_PATH}`;
 export const DEFAULT_SDP_API_URL = "https://sdp-api.solana.com";
 /**
- * The production API's host before sdp-api.solana.com. It still serves the same API: token
- * metadata URLs minted on-chain before the move name it, and so do older integrations.
+ * The production API's host before sdp-api.solana.com. It serves the same API only while callers
+ * and provider webhooks move off it; it is then removed and handed back, with this constant.
  */
 export const LEGACY_SDP_API_URL = "https://api.solana.com";
 /** The docs page that guides agents and AI systems, as a slug under the docs URL. */
