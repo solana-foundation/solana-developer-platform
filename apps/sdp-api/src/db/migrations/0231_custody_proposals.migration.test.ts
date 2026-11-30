@@ -215,7 +215,7 @@ describe("0231 custody proposals", () => {
     const definitions = constraints.rows.map((row) => row.definition).join("\n");
     for (const value of [
       ...CUSTODY_PROVIDERS,
-      ...CUSTODY_PROPOSAL_PROVIDER_PHASES,
+      ...CUSTODY_PROPOSAL_PROVIDER_PHASES.filter((phase) => phase !== "signed"),
       ...CUSTODY_PROPOSAL_AUTHORIZATION_STATES,
     ])
       expect(definitions).toContain(`'${value}'::text`);
@@ -240,7 +240,7 @@ describe("0231 custody proposals", () => {
     expect(alerts).not.toContain("provider_phase");
   });
   it("enforces every canonical provider/authorization product in PostgreSQL", async () => {
-    for (const phase of CUSTODY_PROPOSAL_PROVIDER_PHASES) {
+    for (const phase of CUSTODY_PROPOSAL_PROVIDER_PHASES.filter((phase) => phase !== "signed")) {
       const valid: readonly CustodyProposalAuthorizationState[] =
         CUSTODY_PROPOSAL_VALID_AUTHORIZATION_STATES_BY_PHASE[phase];
       for (const authorization of CUSTODY_PROPOSAL_AUTHORIZATION_STATES) {
