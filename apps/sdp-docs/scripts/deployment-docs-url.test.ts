@@ -21,6 +21,16 @@ describe("deployment docs URLs", () => {
     assert.equal(site.getDocsMarkdownUrl("earn"), `${DEPLOYMENT_DOCS}/earn.md`);
   });
 
+  it("serves the agent files with this deployment's URLs", async () => {
+    const { readAiResourceResponse } = await import("@/lib/ai-resources");
+    for (const name of ["llms", "llmsFull", "skill"] as const) {
+      const body = await (await readAiResourceResponse(name)).text();
+      assert.ok(body.includes(DEPLOYMENT_DOCS), name);
+      assert.ok(!body.includes(DEFAULT_SDP_DOCS_URL), name);
+      assert.ok(!body.includes(`${DEFAULT_SDP_API_URL}/`), name);
+    }
+  });
+
   it("keeps generated discovery URLs canonical", async () => {
     const { canonicalSite } = await import("@/lib/site");
     assert.equal(canonicalSite.docsUrl, DEFAULT_SDP_DOCS_URL);

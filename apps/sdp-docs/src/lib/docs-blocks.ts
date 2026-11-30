@@ -1,6 +1,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import type { ApiMethod } from "@sdp/api-catalog/reference";
 import type { ManagedCustodyProvider } from "@sdp/types/custody";
+import { toDeploymentUrls } from "@sdp/types/site";
 import { embedSource } from "fumadocs-core/mdx-plugins/stringifier";
 import type { Code, Parent, Root, RootContent } from "mdast";
 import remarkGfm from "remark-gfm";
@@ -409,13 +410,9 @@ function embedGuideExample(
 ): RootContent[] | undefined {
   const directive = apiExampleOf(child, where);
   if (directive === undefined) return undefined;
-  const markdown = renderApiExample(
-    directive,
-    examples,
-    surface.releaseChannel,
-    where,
-    pagePublished
-  ).replaceAll(canonicalSite.apiUrl, apiUrl);
+  const markdown = toThisDeploymentApi(
+    renderApiExample(directive, examples, surface.releaseChannel, where, pagePublished)
+  );
   if (markdown === "") return [];
   const content = parser.parse(markdown).children;
   embedSource(file, child, markdown, content);
@@ -467,7 +464,7 @@ export function remarkDocsBlocks(
           };
           return [child];
         }
-        if (child.type === "code") prepareCode(child, earnPage && pagePublished);
+        pointAtThisDeployment(child, earnPage && pagePublished);
         const referenceContent = referencePage ? referenceNodes(child, parent) : undefined;
         if (referenceContent !== undefined) return referenceContent;
         if ("children" in child) walk(child);
@@ -502,6 +499,20 @@ function referenceNodes(child: RootContent, parent: Parent): RootContent[] | und
 }
 
 /**
+ * Text as the page shows it: calling this deployment's API. Docs links keep their canonical host
+ * in the page; the `.md` route and the llms files rewrite those too.
+ */
+function toThisDeploymentApi(text: string): string {
+  return toDeploymentUrls(text, { docsUrl: canonicalSite.docsUrl, apiUrl });
+}
+
+/** A code block or link as the page shows it; other nodes stay as they are. */
+function pointAtThisDeployment(node: RootContent, searchable: boolean): void {
+  if (node.type === "code") prepareCode(node, searchable);
+  else if (node.type === "link") node.url = toThisDeploymentApi(node.url);
+}
+
+/**
  * A code block as the page shows it: calling this deployment's API (beta docs show api-devnet) where
  * the Markdown agents get and the llms files keep the canonical host, and, on a published Earn
  * page, searchable by its identifiers.
@@ -510,7 +521,7 @@ function referenceNodes(child: RootContent, parent: Parent): RootContent[] | und
  * @param searchable - Whether search indexes the code (a published Earn page).
  */
 function prepareCode(code: Code, searchable: boolean): void {
-  code.value = code.value.replaceAll(canonicalSite.apiUrl, apiUrl);
+  code.value = toThisDeploymentApi(code.value);
   if (!searchable) return;
   // Code identifiers are useful Earn queries too. Fumadocs keeps the enclosing heading, so a hit
   // opens the correct stage or example.

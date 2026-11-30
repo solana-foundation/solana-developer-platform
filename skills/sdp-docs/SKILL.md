@@ -1,6 +1,6 @@
 ---
 name: sdp-docs
-description: Answer questions and write code for Solana Developer Platform (SDP) from its public docs and OpenAPI contract. Use when building against the SDP REST API at api.solana.com, or when asked how SDP environments, API keys, idempotency or transaction signing work.
+description: Answer questions and write code for Solana Developer Platform (SDP) from its public docs and OpenAPI contract. Use when building against the SDP REST API, or when asked how SDP environments, API keys, idempotency or transaction signing work.
 ---
 
 # Solana Developer Platform docs
@@ -15,7 +15,7 @@ Read the published SDP docs before you answer or write code. This skill only rea
 - [llms-full.txt](https://platform.solana.com/docs/ai/llms-full.txt): every page in one file.
 - [OpenAPI](https://api.solana.com/openapi.json): every public route, field and error code. Take paths, fields and enum values from it, never from memory.
 
-These files list what the platform publishes. A route or page they leave out is not public: don't use it, and don't infer one from SDP's source code.
+Each SDP deployment serves these files for its own release channel, so they differ: the devnet sandbox publishes modules production doesn't yet. Read the files of the deployment the user works on, or the one whose docs you started from: its `/docs.md`, `/docs/ai/llms.txt` and its API's `/openapi.json`. A route or page they leave out is not public on that deployment: don't use it, and don't infer one from SDP's source code.
 
 ## Grounding rules
 

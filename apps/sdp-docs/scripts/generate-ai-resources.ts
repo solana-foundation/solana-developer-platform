@@ -279,7 +279,7 @@ function renderSkill(pages: Map<string, DocsPage>): string {
   return [
     "---",
     `name: ${DOCS_SKILL_NAME}`,
-    "description: Answer questions and write code for Solana Developer Platform (SDP) from its public docs and OpenAPI contract. Use when building against the SDP REST API at api.solana.com, or when asked how SDP environments, API keys, idempotency or transaction signing work.",
+    "description: Answer questions and write code for Solana Developer Platform (SDP) from its public docs and OpenAPI contract. Use when building against the SDP REST API, or when asked how SDP environments, API keys, idempotency or transaction signing work.",
     "---",
     "",
     "# Solana Developer Platform docs",
@@ -294,7 +294,7 @@ function renderSkill(pages: Map<string, DocsPage>): string {
     `- [llms-full.txt](${aiLlmsFullUrl}): every page in one file.`,
     `- [OpenAPI](${apiOpenApiUrl}): every public route, field and error code. Take paths, fields and enum values from it, never from memory.`,
     "",
-    "These files list what the platform publishes. A route or page they leave out is not public: don't use it, and don't infer one from SDP's source code.",
+    "Each SDP deployment serves these files for its own release channel, so they differ: the devnet sandbox publishes modules production doesn't yet. Read the files of the deployment the user works on, or the one whose docs you started from: its `/docs.md`, `/docs/ai/llms.txt` and its API's `/openapi.json`. A route or page they leave out is not public on that deployment: don't use it, and don't infer one from SDP's source code.",
     "",
     "## Grounding rules",
     "",

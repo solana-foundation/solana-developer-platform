@@ -41140,7 +41140,7 @@ Give your coding agent these entry points. They cover the supported public surfa
 
 ## Machine-readable resources
 
-- [llms.txt](/docs/ai/llms.txt): canonical URLs, supported surfaces, the public endpoint families, and the key pages to start from. The site root serves it too, at `/llms.txt`.
+- [llms.txt](/docs/ai/llms.txt): this site's URLs, supported surfaces, the public endpoint families, and the key pages to start from. The site root serves it too, at `/llms.txt`.
 - [llms-full.txt](/docs/ai/llms-full.txt): the full text of every published page, the API reference included, in one file. Also at `/llms-full.txt`.
 - Markdown pages: add `.md` to any docs URL (`/docs/reference/docs-for-ai.md`), or request the page with `Accept: text/markdown`. `/docs.md` lists every page. Each page's **Copy page** menu copies the same Markdown.
 - [SKILL.md](/SKILL.md): an agent skill with SDP's rules for environments, API key grants, idempotency, and prepare versus execute. The sidebar's **Agent setup** menu has the install command for your agent. The agent-neutral one is `npx skills add solana-foundation/solana-developer-platform --skill sdp-docs`.
@@ -41157,6 +41157,8 @@ Give your coding agent these entry points. They cover the supported public surfa
 4. Use the product guides for workflow order, operational limits, and supported patterns.
 
 ## Scope
+
+Each SDP deployment publishes these resources for its own release channel, and every link here points at the deployment you're reading. The devnet sandbox can document modules production doesn't publish yet, so read the resources of the deployment you build against.
 
 Treat the public docs as the source of truth over internal implementation details. Hidden and internal-only route families are left out of every resource on this page.
 
