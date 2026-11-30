@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { HeliusRingsError, RINGS_IDENTITY_MISMATCH } from "@sdp/helius-rings/errors";
 import type { BuildOperationInput } from "@sdp/helius-rings/port";
 import type { PrivateOperationInput } from "@sdp/helius-rings/types";
@@ -2454,5 +2455,70 @@ describe("computeIntentKey", () => {
     // Same input, different ring: a second operation, never a replay.
     expect(computeIntentKey(base, null)).not.toBe(computeIntentKey(base, RING_PROGRAM));
     expect(computeIntentKey(base, null)).toMatch(/^sha256:[0-9a-f]{64}$/);
+  });
+
+  it("pins the persisted key format against golden digests", () => {
+    // The canonical string is the persisted idempotency contract (see
+    // computeIntentKey): field order, the null defaults, the nested shapes and
+    // the ringProgramId slot are load-bearing — a replay across a deploy
+    // boundary only deduplicates while these bytes stay identical. Every other
+    // assertion in this file derives its expectation by calling
+    // computeIntentKey itself, so these literals are the one check that fails
+    // when the format drifts. If you change the format deliberately,
+    // regenerate the digests and say why existing rows re-key in the PR.
+    const RING_PROGRAM = "RingProgram1111111111111111111111111111111";
+    const full: PrivateOperationInput = {
+      walletId: "hrw_1",
+      opType: "shield",
+      asset: { mint: USDC_MINT, amountRaw: "1000000" },
+      from: "From1111111111111111111111111111111111111111",
+      to: "To2222222222222222222222222222222222222222",
+      zoneId: "zone_1",
+      transferMode: "registered",
+      timelock: {
+        unlockAt: "2027-01-01T00:00:00.000Z",
+        beneficiary: "Benef1111111111111111111111111111111111111",
+      },
+      clientNonce: "n1",
+    };
+
+    // The canonical string for each case, hand-written in contract order:
+    // default pool omits the ringProgramId key entirely, a pinned ring slots
+    // it between transferMode and timelock.
+    const defaultPoolCanonical =
+      '{"walletId":"hrw_1","opType":"shield","asset":{"mint":"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU","amountRaw":"1000000"},"from":"From1111111111111111111111111111111111111111","to":"To2222222222222222222222222222222222222222","zoneId":"zone_1","transferMode":"registered","timelock":{"unlockAt":"2027-01-01T00:00:00.000Z","beneficiary":"Benef1111111111111111111111111111111111111"},"clientNonce":"n1"}';
+    const ringCanonical =
+      '{"walletId":"hrw_1","opType":"shield","asset":{"mint":"4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU","amountRaw":"1000000"},"from":"From1111111111111111111111111111111111111111","to":"To2222222222222222222222222222222222222222","zoneId":"zone_1","transferMode":"registered","ringProgramId":"RingProgram1111111111111111111111111111111","timelock":{"unlockAt":"2027-01-01T00:00:00.000Z","beneficiary":"Benef1111111111111111111111111111111111111"},"clientNonce":"n1"}';
+
+    // Guard the goldens against a mistyped literal: each digest really is the
+    // hash of the canonical string documented above.
+    const sha256 = (canonical: string) =>
+      `sha256:${createHash("sha256").update(canonical).digest("hex")}`;
+    expect(sha256(defaultPoolCanonical)).toBe(
+      "sha256:4d3dd7df1cf269eeaa66c06fabf363df55d9cd710abc7c484d39e4b5257bbc01"
+    );
+    expect(sha256(ringCanonical)).toBe(
+      "sha256:83bef748fb2536f1e266f08fb9c81aada1298739a8c92af1b7bb27769e96d6e7"
+    );
+
+    expect(computeIntentKey(full, null)).toBe(
+      "sha256:4d3dd7df1cf269eeaa66c06fabf363df55d9cd710abc7c484d39e4b5257bbc01"
+    );
+    expect(computeIntentKey(full, RING_PROGRAM)).toBe(
+      "sha256:83bef748fb2536f1e266f08fb9c81aada1298739a8c92af1b7bb27769e96d6e7"
+    );
+
+    // Absent optionals serialize as explicit nulls in field order.
+    const base: PrivateOperationInput = {
+      walletId: "hrw_1",
+      opType: "shield",
+      clientNonce: "n1",
+    };
+    expect(computeIntentKey(base, null)).toBe(
+      "sha256:48de9e955f453bd8094a9c3d435a0521a60af2952d7eeba1b6a9f5e7602c54cb"
+    );
+    expect(computeIntentKey(base, RING_PROGRAM)).toBe(
+      "sha256:ee39787efdaa073e1e90f01fcf4f21a47e55b4cd15a74f94ee370c23f6770845"
+    );
   });
 });
