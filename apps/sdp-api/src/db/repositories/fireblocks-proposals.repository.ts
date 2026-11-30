@@ -1,5 +1,4 @@
 import {
-  CUSTODY_PROPOSAL_ACTIVE_PHASES,
   type CustodyProposalEvent,
   canRequestCustodyProposalCancellation,
   createCustodyProposalState,
@@ -11,25 +10,26 @@ import { z } from "zod";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { conflict, notFound } from "@/lib/errors";
 import {
+  ACTIVE_PHASES_SQL,
   persistCustodyProposalTransition,
   STATE_COLUMNS,
   stateValues,
 } from "./custody-proposal-lifecycle";
 import {
-  type LegacySigningProposal,
+  adoptLegacySigningProposal,
+  legacySigningProposalDrifted,
+  legacySigningProposalEvents,
   lockLegacySigningProposal,
   projectLegacySigningProposal,
+  type SigningStopReason,
+  signingStopMessage,
 } from "./fireblocks-signing-legacy.repository";
 import {
   type FireblocksProposalScope,
   type FireblocksSigningProposalRow,
   signingBindingSchema,
-  signingProposalStatus,
   signingRow,
 } from "./fireblocks-signing-proposal";
-
-const ACTIVE_PHASES_SQL = CUSTODY_PROPOSAL_ACTIVE_PHASES.map((phase) => `'${phase}'`).join(", ");
-export type SigningStopReason = "deadline_elapsed" | "operator_cancelled" | "request_ended";
 
 /** Canonical sign-only storage. Legacy projection is removed after old revisions drain. */
 export class FireblocksProposalsRepository {
@@ -103,85 +103,16 @@ export class FireblocksProposalsRepository {
        AND kind = 'sign_only' AND status = 'active' FOR UPDATE`,
       [id, this.scope.organizationId, this.scope.projectId]
     );
-    if (!raw && legacy) raw = await this.adopt(tx, legacy);
+    if (!raw && legacy) raw = await adoptLegacySigningProposal(tx, legacy);
     if (!raw) return null;
     let row = signingRow(raw);
     if (legacy) {
-      if (
-        legacy.cancel_requested_at !== null &&
-        !isTerminalCustodyProposalPhase(row.state.providerPhase)
-      ) {
-        row = await this.stop(tx, row, "request_ended", legacy.cancel_requested_at);
+      for (const event of legacySigningProposalEvents(row, legacy)) {
+        row = await this.apply(tx, row, event);
       }
-      if (
-        legacy.provider_transaction_id !== null &&
-        (row.state.providerTransactionId !== legacy.provider_transaction_id ||
-          row.state.providerStatus !== legacy.status)
-      ) {
-        const observedAt = legacy.finished_at ?? legacy.updated_at;
-        if (Date.parse(observedAt) >= Date.parse(row.signing_deadline))
-          row = await this.stop(tx, row, "deadline_elapsed", row.signing_deadline);
-        row = await this.apply(tx, row, {
-          type: "observed",
-          at: observedAt,
-          phase: fireblocksSigningPhase(legacy.status),
-          providerTransactionId: legacy.provider_transaction_id,
-          providerStatus: legacy.status,
-          providerSubStatus: null,
-        });
-      } else if (legacy.finished_at !== null && row.state.providerTransactionId === null) {
-        row = await this.apply(tx, row, {
-          type: "submission_refused",
-          at: legacy.updated_at,
-          error: "Provider never accepted signing request",
-        });
-      }
+      if (legacySigningProposalDrifted(row, legacy)) await projectLegacySigningProposal(tx, row);
     }
-    if (
-      legacy &&
-      (legacy.status !== signingProposalStatus(row) ||
-        legacy.provider_transaction_id !== row.state.providerTransactionId ||
-        legacy.cancel_requested_at !== (row.state.refusal?.at ?? null) ||
-        legacy.updated_at > row.updated_at)
-    )
-      await projectLegacySigningProposal(tx, row);
     return row;
-  }
-
-  private async adopt(tx: DatabaseExecutor, legacy: LegacySigningProposal) {
-    // Older rows did not record a movement or deadline. Preserve that provenance explicitly;
-    // their conservative deadline is the old signing cap, never renewed by an observation.
-    const inserted = await tx.queryOne(
-      `INSERT INTO custody_proposals
-       (id, organization_id, project_id, custody_wallet_id, kind, provider, binding,
-        signing_deadline, movement, request_id, signing_origin,
-        ${STATE_COLUMNS.join(", ")}, next_check_at, last_polled_at, created_at, updated_at)
-       VALUES (?, ?, ?, ?, 'sign_only', 'fireblocks', ?::jsonb, ?, NULL, ?, 'legacy',
-         ${STATE_COLUMNS.map(() => "?").join(", ")}, ?, ?, ?, ?) RETURNING *`,
-      [
-        legacy.id,
-        legacy.organization_id,
-        legacy.project_id,
-        legacy.custody_wallet_id,
-        JSON.stringify({
-          connectionId: legacy.connection_id,
-          accountFingerprint: legacy.account_fingerprint,
-          vaultAccountId: legacy.vault_account_id,
-          sourceAddress: legacy.source_address,
-          assetId: legacy.asset_id,
-          operation: legacy.operation,
-        }),
-        new Date(Date.parse(legacy.created_at) + 90_000).toISOString(),
-        legacy.request_id,
-        ...stateValues(createCustodyProposalState()),
-        legacy.created_at,
-        legacy.last_polled_at,
-        legacy.created_at,
-        legacy.updated_at,
-      ]
-    );
-    if (!inserted) throw conflict("Legacy signing proposal could not be adopted");
-    return inserted;
   }
 
   private async apply(
@@ -217,10 +148,7 @@ export class FireblocksProposalsRepository {
       type: "admission_refused",
       at,
       reason,
-      message:
-        reason === "deadline_elapsed"
-          ? "The signing deadline elapsed"
-          : "The signing request was cancelled",
+      message: signingStopMessage(reason),
     });
   }
 
@@ -235,7 +163,8 @@ export class FireblocksProposalsRepository {
       const current = await this.load(tx, id);
       if (!current) throw notFound("Fireblocks proposal");
       const { row, result } = await work(tx, current);
-      await projectLegacySigningProposal(tx, row);
+      // load() already synced a diverged legacy twin; skip the write for unchanged rows.
+      if (row.version !== current.version) await projectLegacySigningProposal(tx, row);
       return result;
     });
   }
@@ -252,7 +181,7 @@ export class FireblocksProposalsRepository {
   async list(walletId: string, offset: number): Promise<FireblocksSigningProposalRow[]> {
     // Merge identifiers only during rollout, then load every lifecycle from canonical storage.
     // Page before adoption so direct links to later pages cannot skip unadopted history.
-    const rows = await this.db.queryMany<{ id: string }>(
+    const ids = await this.db.queryMany<{ id: string }>(
       `SELECT id FROM (
         SELECT id, created_at FROM custody_proposals WHERE organization_id = ? AND project_id = ?
           AND custody_wallet_id = ? AND kind = 'sign_only' AND status = 'active'
@@ -271,7 +200,21 @@ export class FireblocksProposalsRepository {
         offset,
       ]
     );
-    return Promise.all(rows.map(({ id }) => this.require(id)));
+    if (ids.length === 0) return [];
+    const canonical = new Map(
+      (
+        await this.db.queryMany<Record<string, unknown>>(
+          `SELECT * FROM custody_proposals WHERE organization_id = ? AND project_id = ?
+            AND kind = 'sign_only' AND status = 'active' AND id IN (${ids.map(() => "?").join(", ")})`,
+          [this.scope.organizationId, this.scope.projectId, ...ids.map(({ id }) => id)]
+        )
+      ).map((raw) => [signingRow(raw).id, signingRow(raw)])
+    );
+    // Only unadopted legacy ids take their own adoption transaction, sequentially so a
+    // page cannot stampede the lifecycle lock the way parallel loads would.
+    const rows: FireblocksSigningProposalRow[] = [];
+    for (const { id } of ids) rows.push(canonical.get(id) ?? (await this.require(id)));
+    return rows;
   }
 
   /** Cancellation and signature delivery serialize on the same row and lifecycle CAS. */
@@ -358,16 +301,56 @@ export class FireblocksProposalsRepository {
     });
   }
 
+  /** Cleanup records the identity it found, stops the request and settles the
+   * acknowledgement in one CAS, so a lost create response cannot drop its outcome. */
+  settleCleanup(
+    id: string,
+    providerTransactionId: string | undefined,
+    outcome: "cancel_accepted" | "cancel_ambiguous"
+  ): Promise<void> {
+    return this.change(id, async (tx, current) => {
+      const at = new Date().toISOString();
+      // A create response lost before its status arrives leaves the proposal in
+      // submitting although the provider accepted it. Record the status the
+      // create would have reported, with the identity the unchanged keychain
+      // hook found, so the cancellation below keeps its acknowledgement instead
+      // of reconciliation sending the same cancellation again.
+      const stopped =
+        providerTransactionId !== undefined && current.state.providerTransactionId === null
+          ? await this.apply(tx, current, {
+              type: "observed",
+              at,
+              phase: fireblocksSigningPhase("SUBMITTED"),
+              providerTransactionId,
+              providerStatus: "SUBMITTED",
+              providerSubStatus: null,
+            })
+          : current;
+      const row = await this.stop(
+        tx,
+        stopped,
+        Date.parse(at) >= Date.parse(stopped.signing_deadline)
+          ? "deadline_elapsed"
+          : "request_ended",
+        at
+      );
+      if (!canRequestCustodyProposalCancellation(row.state, at)) return { row, result: undefined };
+      const claimed = await this.apply(tx, row, { type: "cancel_requested", at });
+      if (claimed.version !== row.version)
+        await this.apply(tx, claimed, { type: outcome, at: new Date().toISOString() });
+      return { row: claimed, result: undefined };
+    });
+  }
+
   async claimPoll(id: string): Promise<boolean> {
-    await this.require(id);
+    // Poll claiming changes scheduling only, never the authority worker's clock.
     return (
       (await this.db.queryOne(
-        `UPDATE custody_proposals SET last_polled_at = ?, updated_at = ?
-       WHERE id = ? AND organization_id = ? AND project_id = ? AND kind = 'sign_only'
-         AND status = 'active' AND provider_phase IN (${ACTIVE_PHASES_SQL})
-         AND (last_polled_at IS NULL OR last_polled_at < ?) RETURNING id`,
+        `UPDATE custody_proposals SET last_polled_at = ?
+        WHERE id = ? AND organization_id = ? AND project_id = ? AND kind = 'sign_only'
+          AND status = 'active' AND provider_phase IN (${ACTIVE_PHASES_SQL})
+          AND (last_polled_at IS NULL OR last_polled_at < ?) RETURNING id`,
         [
-          new Date().toISOString(),
           new Date().toISOString(),
           id,
           this.scope.organizationId,

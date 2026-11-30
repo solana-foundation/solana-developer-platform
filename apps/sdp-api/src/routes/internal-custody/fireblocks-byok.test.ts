@@ -1424,7 +1424,7 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
         providerTransactionId: "proposal-1",
         status: "SIGNED",
       })
-    ).rejects.toThrow("Cancellation was requested");
+    ).rejects.toThrow("The signing request was stopped");
   });
 
   it("retains a keychain cleanup acknowledgement without another worker cancellation", async () => {
@@ -1578,6 +1578,6 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
         providerTransactionId: "proposal-1",
         status: "SIGNED",
       })
-    ).rejects.toThrow("Cancellation was requested");
+    ).rejects.toThrow("The signing request was stopped");
   });
 });

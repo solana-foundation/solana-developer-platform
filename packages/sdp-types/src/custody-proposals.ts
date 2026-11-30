@@ -260,12 +260,6 @@ type AuthorizationTransitions = Readonly<
       { cancel_requested: readonly [CustodyProposalAuthorizationState] }
     >
   >;
-type ProviderTransitions = Readonly<
-  Record<
-    CustodyProposalProviderPhase,
-    Partial<Record<EventType, readonly CustodyProposalProviderPhase[]>>
-  >
->;
 
 function continuingAuthorization<State extends CustodyProposalAuthorizationState>(state: State) {
   return {
@@ -333,11 +327,19 @@ export const CUSTODY_PROPOSAL_AUTHORIZATION_TRANSITIONS = {
   refusal_alerted: { observed: ["refusal_alerted"], alert_delivered: ["refusal_alerted"] },
 } as const satisfies AuthorizationTransitions;
 
+/** Normalized observations each kind accepts; a kind never observes the other's outcome. */
+export const CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND: Readonly<
+  Record<CustodyProposalKind, readonly CustodyProposalProviderPhase[]>
+> = {
+  transfer: CUSTODY_PROPOSAL_OBSERVED_PHASES.filter((phase) => phase !== "signed"),
+  sign_only: CUSTODY_PROPOSAL_OBSERVED_PHASES.filter((phase) => phase !== "completed"),
+};
+
 function acceptedProviderTransitions<
   Phase extends (typeof CUSTODY_PROPOSAL_ACCEPTED_ACTIVE_PHASES)[number],
->(phase: Phase) {
+>(phase: Phase, kind: CustodyProposalKind) {
   return {
-    observed: CUSTODY_PROPOSAL_OBSERVED_PHASES,
+    observed: CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND[kind],
     observed_absent: [phase],
     cancel_accepted: [phase],
     cancel_ambiguous: [phase],
@@ -345,37 +347,91 @@ function acceptedProviderTransitions<
   } as const;
 }
 
-/** Every provider phase names its legal events and resulting phases. */
-export const CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS = {
-  unsent: {
-    submission_claimed: ["submitting"],
-    submission_refused: ["not_sent"],
-    observed: CUSTODY_PROPOSAL_OBSERVED_PHASES,
-    observed_absent: ["absent"],
+/** The terminal provider outcome each kind owns; the other kind's is unreachable. */
+const CUSTODY_PROPOSAL_OUTCOME_PHASES_BY_KIND = {
+  transfer: "signed",
+  sign_only: "completed",
+} as const satisfies Record<CustodyProposalKind, CustodyProposalProviderPhase>;
+
+type ProviderPhaseTransitions = Partial<Record<EventType, readonly CustodyProposalProviderPhase[]>>;
+type ProviderTransitionsFor<Kind extends CustodyProposalKind> = Readonly<
+  Record<
+    Exclude<CustodyProposalProviderPhase, (typeof CUSTODY_PROPOSAL_OUTCOME_PHASES_BY_KIND)[Kind]>,
+    ProviderPhaseTransitions
+  >
+>;
+
+/** Every provider phase names its legal events and resulting phases for its kind. */
+export const CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND = {
+  transfer: {
+    unsent: {
+      submission_claimed: ["submitting"],
+      submission_refused: ["not_sent"],
+      observed: CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.transfer,
+      observed_absent: ["absent"],
+    },
+    submitting: {
+      submission_refused: ["not_sent"],
+      observed: CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.transfer,
+      observed_absent: ["absent"],
+    },
+    absent: {
+      submission_refused: ["not_sent"],
+      observed: CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.transfer,
+      observed_absent: CUSTODY_PROPOSAL_MISSING_PHASES,
+    },
+    pending: {
+      ...acceptedProviderTransitions("pending", "transfer"),
+      admission_refused: ["pending"],
+      cancel_requested: ["pending"],
+    },
+    executing: acceptedProviderTransitions("executing", "transfer"),
+    completed: { observed: ["completed"], alert_delivered: ["completed"] },
+    failed: { observed: ["failed"] },
+    cancelled: { observed: ["cancelled"] },
+    not_sent: {},
+    never_accepted: {},
   },
-  submitting: {
-    submission_refused: ["not_sent"],
-    observed: CUSTODY_PROPOSAL_OBSERVED_PHASES,
-    observed_absent: ["absent"],
+  sign_only: {
+    unsent: {
+      submission_claimed: ["submitting"],
+      submission_refused: ["not_sent"],
+      observed: CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.sign_only,
+      observed_absent: ["absent"],
+      // Stopping a live sign-only request withholds a signature instead of failing it.
+      admission_refused: ["unsent"],
+    },
+    submitting: {
+      submission_refused: ["not_sent"],
+      observed: CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.sign_only,
+      observed_absent: ["absent"],
+      admission_refused: ["submitting"],
+    },
+    absent: {
+      submission_refused: ["not_sent"],
+      observed: CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND.sign_only,
+      observed_absent: CUSTODY_PROPOSAL_MISSING_PHASES,
+      admission_refused: ["absent"],
+    },
+    pending: {
+      ...acceptedProviderTransitions("pending", "sign_only"),
+      admission_refused: ["pending"],
+      cancel_requested: ["pending"],
+    },
+    executing: {
+      ...acceptedProviderTransitions("executing", "sign_only"),
+      admission_refused: ["executing"],
+    },
+    signed: { observed: ["signed"] },
+    failed: { observed: ["failed"] },
+    cancelled: { observed: ["cancelled"] },
+    not_sent: {},
+    never_accepted: {},
   },
-  absent: {
-    submission_refused: ["not_sent"],
-    observed: CUSTODY_PROPOSAL_OBSERVED_PHASES,
-    observed_absent: CUSTODY_PROPOSAL_MISSING_PHASES,
-  },
-  pending: {
-    ...acceptedProviderTransitions("pending"),
-    admission_refused: ["pending"],
-    cancel_requested: ["pending"],
-  },
-  executing: acceptedProviderTransitions("executing"),
-  completed: { observed: ["completed"], alert_delivered: ["completed"] },
-  signed: { observed: ["signed"] },
-  failed: { observed: ["failed"] },
-  cancelled: { observed: ["cancelled"] },
-  not_sent: {},
-  never_accepted: {},
-} as const satisfies ProviderTransitions;
+} as const satisfies {
+  transfer: ProviderTransitionsFor<"transfer">;
+  sign_only: ProviderTransitionsFor<"sign_only">;
+};
 
 const UNCOMMITTED_AUTHORIZATION_STATES = [
   "authorized",
@@ -786,28 +842,22 @@ export function transitionCustodyProposal(
   state: CustodyProposalState,
   event: CustodyProposalEvent
 ): CustodyProposalTransition {
-  const providerTransitions: ProviderTransitions = CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS;
+  const providerTransitions: Partial<
+    Record<CustodyProposalProviderPhase, ProviderPhaseTransitions>
+  > = CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND[kind];
   const authorizationTransitions: AuthorizationTransitions =
     CUSTODY_PROPOSAL_AUTHORIZATION_TRANSITIONS;
-  if (
-    (kind === "transfer" && state.providerPhase === "signed") ||
-    (kind === "sign_only" && state.providerPhase === "completed")
-  )
+  // Each kind owns one terminal provider outcome; the other kind's cannot be stored.
+  const providerRow = providerTransitions[state.providerPhase];
+  if (providerRow === undefined)
     return rejected("The stored outcome does not belong to this proposal kind");
+  // Checked before the reducer: a foreign outcome is a caller error, not a table violation.
   if (
     event.type === "observed" &&
-    ((kind === "transfer" && event.phase === "signed") ||
-      (kind === "sign_only" && event.phase === "completed"))
+    !CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND[kind].includes(event.phase)
   )
     return rejected("The provider outcome does not belong to this proposal kind");
-  // Stopping a live sign-only request must also withhold a signature when its
-  // POST is ambiguous or the provider has already started signing it.
-  const providerTargets =
-    kind === "sign_only" &&
-    event.type === "admission_refused" &&
-    !isTerminalCustodyProposalPhase(state.providerPhase)
-      ? [state.providerPhase]
-      : providerTransitions[state.providerPhase][event.type];
+  const providerTargets = providerRow[event.type];
   const authorizationTargets = authorizationTransitions[state.authorizationState][event.type];
   if (providerTargets === undefined || authorizationTargets === undefined)
     return rejected("The event is not allowed from this proposal state");
@@ -835,5 +885,12 @@ export function canCancelCustodySigningProposal(state: CustodyProposalState): bo
     state.authorizationState === "authorized" &&
     (CUSTODY_PROPOSAL_PROVIDER_PHASE_PROPERTIES[state.providerPhase].identity === "absent" ||
       isCancellableCustodyProposalPhase(state.providerPhase))
+  );
+}
+
+/** A transfer can be stopped while its submission is in flight or awaiting execution. */
+export function canCancelCustodyTransferProposal(state: CustodyProposalState): boolean {
+  return (
+    state.providerPhase === "submitting" || isCancellableCustodyProposalPhase(state.providerPhase)
   );
 }

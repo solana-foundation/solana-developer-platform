@@ -94,25 +94,6 @@ export function isFireblocksProposalCancellable(status: string): boolean {
   return isFireblocksTransactionCancellable(status);
 }
 
-/** Historical values in migration 0229. Canonical and rollout status columns now accept open text. */
-export const FIREBLOCKS_SIGNING_PROPOSAL_STATUSES = [
-  "SUBMITTING",
-  "SUBMITTED",
-  "QUEUED",
-  "PENDING_AML_SCREENING",
-  "PENDING_AUTHORIZATION",
-  "PENDING_SIGNATURE",
-  "PENDING_3RD_PARTY_MANUAL_APPROVAL",
-  "PENDING_3RD_PARTY",
-  "PENDING_STATUS_UPDATE",
-  "SIGNED",
-  "BROADCASTING",
-  "CONFIRMING",
-  "COMPLETED",
-  ...FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
-] as const;
-export type FireblocksSigningProposalStatus = (typeof FIREBLOCKS_SIGNING_PROPOSAL_STATUSES)[number];
-
 /** A recovered signature that must never reach a broadcaster the moment it is cancelled. */
 export const FIREBLOCKS_SIGNATURE_ACCEPTED_STATUSES = ["SIGNED", "COMPLETED"] as const;
 const signatureAccepted: ReadonlySet<string> = new Set(FIREBLOCKS_SIGNATURE_ACCEPTED_STATUSES);

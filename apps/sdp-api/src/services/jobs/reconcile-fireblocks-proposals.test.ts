@@ -341,6 +341,8 @@ describe("Fireblocks reconciliation queue", () => {
       organizationId: org,
       projectId: projects.sandbox,
     });
+    // Poll claiming leases canonical rows; the rollout row adopts through load first.
+    if ((await signing.get("fbp_lease")) === null) throw new Error("Missing legacy adoption");
     expect(
       (await Promise.all([signing.claimPoll("fbp_lease"), signing.claimPoll("fbp_lease")])).filter(
         Boolean

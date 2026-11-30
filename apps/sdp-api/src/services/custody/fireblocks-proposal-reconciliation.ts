@@ -13,11 +13,6 @@ import type { Env } from "@/types/env";
 /** A create the provider never accepted is expired once it ages past a day unread. */
 export const FIREBLOCKS_UNACCEPTED_PROPOSAL_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-/** The recorded intent, never a newly resolved wallet binding. */
-export function fireblocksSigningBinding(row: FireblocksSigningProposalRow) {
-  return row.binding;
-}
-
 export async function readFireblocksSigningProposal(
   env: Env,
   repo: FireblocksProposalsRepository,
@@ -88,8 +83,8 @@ export async function cancelFireblocksSigningProposal(
   return { attempted: true, acknowledged };
 }
 
-/** Recovery never returns signatures or resumes a request. It can only observe and cancel. */
-export async function pollFireblocksSigningProposal(
+/** Viewer refresh observes without provider cancellation; the reconciliation worker owns that. */
+export async function refreshFireblocksSigningProposal(
   env: Env,
   repo: FireblocksProposalsRepository,
   row: FireblocksSigningProposalRow
@@ -98,6 +93,17 @@ export async function pollFireblocksSigningProposal(
     return { row: await repo.require(row.id), polled: false };
   await repo.expire(row.id);
   await readFireblocksSigningProposal(env, repo, row);
+  return { row: await repo.require(row.id), polled: true };
+}
+
+/** Recovery never returns signatures or resumes a request. It can only observe and cancel. */
+export async function pollFireblocksSigningProposal(
+  env: Env,
+  repo: FireblocksProposalsRepository,
+  row: FireblocksSigningProposalRow
+): Promise<{ row: FireblocksSigningProposalRow; polled: boolean }> {
+  const refreshed = await refreshFireblocksSigningProposal(env, repo, row);
+  if (!refreshed.polled) return refreshed;
   await cancelFireblocksSigningProposal(env, repo, row.id);
   return { row: await repo.require(row.id), polled: true };
 }

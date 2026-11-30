@@ -1,6 +1,6 @@
 import {
   canCancelCustodySigningProposal,
-  isCancellableCustodyProposalPhase,
+  canCancelCustodyTransferProposal,
 } from "@sdp/types/custody-proposals";
 import type { FireblocksProposalSummary } from "@sdp/types/fireblocks";
 import { Hono } from "hono";
@@ -27,8 +27,8 @@ import { describeError } from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
 import {
   cancelFireblocksSigningProposal,
-  pollFireblocksSigningProposal,
   readFireblocksSigningProposal,
+  refreshFireblocksSigningProposal,
 } from "@/services/custody/fireblocks-proposal-reconciliation";
 import {
   cancelPendingFireblocksTransfer,
@@ -105,14 +105,13 @@ async function transferSummary(
     canCancel:
       row.status === "processing" &&
       proposal !== null &&
-      (proposal.state.providerPhase === "unsent" ||
-        isCancellableCustodyProposalPhase(proposal.state.providerPhase)),
+      canCancelCustodyTransferProposal(proposal.state),
   };
 }
 
 async function refreshSigning(c: AppContext, row: FireblocksSigningProposalRow) {
   try {
-    return (await pollFireblocksSigningProposal(c.env, proposals(c), row)).row;
+    return (await refreshFireblocksSigningProposal(c.env, proposals(c), row)).row;
   } catch (error) {
     getLogger().warn(
       { proposalId: row.id, ...describeError(error) },

@@ -33,7 +33,7 @@ export function trackFireblocksProposals(
       const accepted = await proposals.observe(externalTxId, providerTransactionId, status);
       if (!accepted && isFireblocksSignatureAccepted(status)) {
         throw new SigningError(
-          "Cancellation was requested for this Fireblocks proposal",
+          "The signing request was stopped for this Fireblocks proposal",
           "INVALID_REQUEST"
         );
       }
@@ -49,24 +49,13 @@ export function trackFireblocksProposals(
         );
     },
     onSigningCleanup: async ({ externalTxId, providerTransactionId, cancelRequested }) => {
-      // A create response lost before its status arrives leaves the proposal in
-      // submitting although the provider accepted it. Record the status the
-      // create would have reported, with the identity the unchanged keychain
-      // hook found, so the cancellation below keeps its acknowledgement instead
-      // of reconciliation sending the same cancellation again.
-      const current = await proposals.get(externalTxId);
-      if (providerTransactionId !== undefined && current?.state.providerTransactionId === null)
-        await proposals.observe(externalTxId, providerTransactionId, "SUBMITTED");
-      await proposals.requestCancellation(externalTxId, "request_ended");
       // The unchanged keychain hook reports its own cleanup attempt after I/O.
       // Retain that evidence so the worker does not immediately send a duplicate.
-      const claimed = await proposals.claimCancellation(externalTxId);
-      if (claimed)
-        await proposals.recordCancellation(
-          externalTxId,
-          claimed.state.cancelAttempt,
-          cancelRequested ? "cancel_accepted" : "cancel_ambiguous"
-        );
+      await proposals.settleCleanup(
+        externalTxId,
+        providerTransactionId,
+        cancelRequested ? "cancel_accepted" : "cancel_ambiguous"
+      );
     },
   };
 }

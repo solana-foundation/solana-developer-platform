@@ -1,4 +1,5 @@
 import {
+  CUSTODY_PROPOSAL_ACTIVE_PHASES,
   CUSTODY_PROPOSAL_AUTHORIZATION_STATES,
   CUSTODY_PROPOSAL_MAX_CANCEL_ATTEMPT,
   CUSTODY_PROPOSAL_PROVIDER_PHASES,
@@ -10,6 +11,11 @@ import {
 } from "@sdp/types/custody-proposals";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
+
+/** Active provider phases as inline SQL literals for repository predicates. */
+export const ACTIVE_PHASES_SQL = CUSTODY_PROPOSAL_ACTIVE_PHASES.map((phase) => `'${phase}'`).join(
+  ", "
+);
 
 const nullableTimestampSchema = z.string().datetime().nullable();
 export const custodyProposalStateColumnsSchema = z.object({

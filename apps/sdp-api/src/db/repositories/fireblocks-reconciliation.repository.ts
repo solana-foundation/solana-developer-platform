@@ -1,15 +1,16 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
-import { CUSTODY_PROPOSAL_ACTIVE_PHASES } from "@sdp/types/custody-proposals";
 import type { DatabaseClient } from "@/db/client";
 import { currentDatabaseIdentity } from "@/db/identity";
 import { TenantScopeViolationError } from "@/lib/tenant-scope";
+import { getLogger } from "@/runtime/logger";
+import { describeError } from "@/runtime/money-path-events";
+import { ACTIVE_PHASES_SQL } from "./custody-proposal-lifecycle";
 import { FireblocksProposalsRepository } from "./fireblocks-proposals.repository";
 
 // Selection and metrics share this predicate: terminal rows and the other environment
 // must never inflate a queue the worker cannot drain. No pending-age cutoff.
 // Viewer claims only stamp the proposal, so failed provider reads must rotate by that
 // clock too. Legacy poll facts remain readable while older revisions still serve.
-const ACTIVE_PHASES_SQL = CUSTODY_PROPOSAL_ACTIVE_PHASES.map((phase) => `'${phase}'`).join(", ");
 const PENDING = `WITH pending AS (
   SELECT CASE WHEN cp.kind = 'transfer' THEN 'transfer' ELSE 'signing' END AS kind,
     CASE WHEN cp.kind = 'transfer' THEN cp.payment_transfer_id ELSE cp.id END AS id,
@@ -62,11 +63,20 @@ export class FireblocksReconciliationRepository {
        ORDER BY sp.updated_at, sp.id LIMIT ?`,
       [environment, limit]
     );
-    for (const row of rows)
-      await new FireblocksProposalsRepository(this.db, {
-        organizationId: row.organization_id,
-        projectId: row.project_id,
-      }).get(row.id);
+    for (const row of rows) {
+      // One malformed row must not fail the tick: the rest of the queue still reconciles.
+      try {
+        await new FireblocksProposalsRepository(this.db, {
+          organizationId: row.organization_id,
+          projectId: row.project_id,
+        }).get(row.id);
+      } catch (error) {
+        getLogger().warn(
+          { proposalId: row.id, ...describeError(error) },
+          "fireblocks_legacy_proposal_adoption_failed"
+        );
+      }
+    }
   }
 
   async list(
