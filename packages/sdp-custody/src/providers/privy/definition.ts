@@ -2,8 +2,6 @@ import type { Address } from "@solana/kit";
 import { type Failed, ProviderCallError, parseAnswer, type Signed } from "#/outcome";
 import type { CustodyProviderDefinition } from "#/provider";
 import {
-  PRIVY_POLICY_VIOLATION_CODE,
-  privyErrorAnswerSchema,
   privyRpcPath,
   privySignTransactionAnswerSchema,
   privySignTransactionBody,
@@ -11,6 +9,7 @@ import {
   privyWalletPath,
   signatureFromSignedTransaction,
 } from "./api";
+import { privySignRefusal } from "./status";
 
 /** Privy server wallets. Direct Signing only: one request, a signature or a policy refusal. */
 export const privyProvider = {
@@ -29,14 +28,8 @@ export const privyProvider = {
       path: privyRpcPath(wallet.walletId),
       body: privySignTransactionBody(transaction),
     });
-    const refusal = privyErrorAnswerSchema.safeParse(response.body);
-    if (
-      response.status >= 400 &&
-      refusal.success &&
-      refusal.data.code === PRIVY_POLICY_VIOLATION_CODE
-    ) {
-      return { phase: "failed", reason: "policy", providerStatus: PRIVY_POLICY_VIOLATION_CODE };
-    }
+    const refusal = privySignRefusal(response);
+    if (refusal) return refusal;
     const answer = parseAnswer(privySignTransactionAnswerSchema, response);
     const signature = signatureFromSignedTransaction(
       answer.data.signed_transaction,

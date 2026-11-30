@@ -39,12 +39,6 @@ export const privySignTransactionAnswerSchema = z.object({
   data: z.object({ encoding: z.literal("base64"), signed_transaction: z.base64() }),
 });
 
-/** Privy's error body; only its code is read, never its message. */
-export const privyErrorAnswerSchema = z.object({ code: z.string() });
-
-/** https://docs.privy.io/basics/troubleshooting/error-handling/api-errors */
-export const PRIVY_POLICY_VIOLATION_CODE = "policy_violation";
-
 /**
  * The signature `address` holds in a signed transaction Privy returned, or null when it holds
  * none or is not a transaction. The rest of the returned transaction, its message included, is not used.
