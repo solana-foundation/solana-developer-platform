@@ -25,7 +25,6 @@ import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspac
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { type EarnOperationsFeed, isEarnOperationTerminal } from "@/lib/earn-core-data";
-import { kaminoAllocationsVaults, useKaminoVaultAllocations } from "./kamino-allocations";
 import {
   estimatedTreasuryApy,
   isOpenVaultPosition,
@@ -268,12 +267,6 @@ export function TreasurySolutionsWorkspace({
     strategiesError,
     strategiesLoading,
   } = useTreasuryCatalogueShelves(sdpEnvironment);
-  // The Information column's one read for every Kamino row the table shows.
-  const kaminoAllocationVaults = useMemo(
-    () => kaminoAllocationsVaults(catalogueStrategies ?? []),
-    [catalogueStrategies]
-  );
-  const kaminoAllocations = useKaminoVaultAllocations(kaminoAllocationVaults);
   const [depositStrategy, setDepositStrategy] = useState<EarnStrategy | null>(null);
   // One value, so an exit opened from a holding row never inherits a recovery's All.
   const [vaultExit, setVaultExit] = useState<{
@@ -423,7 +416,6 @@ export function TreasurySolutionsWorkspace({
         devnetCatalogueFailed={Boolean(devnetCatalogueError)}
         devnetCatalogueLoading={devnetCatalogueLoading}
         environment={sdpEnvironment}
-        kaminoAllocations={kaminoAllocations}
         mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
         mainnetCatalogueLoading={mainnetCatalogueLoading}
         onDeposit={setDepositStrategy}

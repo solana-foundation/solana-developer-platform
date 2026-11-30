@@ -1,13 +1,13 @@
 "use client";
 
-import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
 import { InfoIcon } from "lucide-react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { useClientNow } from "@/lib/use-client-now";
-import { type KaminoVaultAllocationsRead, kaminoAllocationsVault } from "./kamino-allocations";
 import {
   formatAllocationWeight,
   formatKaminoAsOf,
@@ -15,7 +15,15 @@ import {
   kaminoDisclosureRows,
   kaminoMarketLabel,
 } from "./kamino-allocations-format";
-import type { KaminoVaultAllocations } from "./kamino-allocations-schema";
+
+/**
+ * A healthy worker refreshes every EARN_COMPOSITION_REFRESH_MINUTES, but the
+ * snapshot's own markers can lag that: `fetchedAt` only moves when a refresh
+ * SUCCEEDS, and an outage keeps the previous one. Judging staleness at the
+ * interval itself would brand an ordinary outage-delayed snapshot stale one
+ * run after it was fresh, so the threshold gets one full interval of headroom.
+ */
+const EARN_COMPOSITION_STALE_MINUTES = EARN_COMPOSITION_REFRESH_MINUTES * 2;
 
 /** How current a composition snapshot is, named so its message can be selected with a switch. */
 type KaminoCompositionFreshness =
@@ -24,29 +32,29 @@ type KaminoCompositionFreshness =
   | { state: "fresh" };
 
 function kaminoCompositionFreshness(
-  asOf: string | undefined,
+  fetchedAt: string,
   now: number | null
 ): KaminoCompositionFreshness {
-  if (now === null || asOf === undefined) return { state: "unknown" };
-  const ageMinutes = Math.max(0, Math.ceil((now - Date.parse(asOf)) / 60_000));
+  if (now === null) return { state: "unknown" };
+  const ageMinutes = Math.max(0, Math.ceil((now - Date.parse(fetchedAt)) / 60_000));
   if (!Number.isFinite(ageMinutes)) return { state: "unknown" };
-  if (ageMinutes > EARN_COMPOSITION_REFRESH_MINUTES) return { state: "stale", ageMinutes };
+  if (ageMinutes > EARN_COMPOSITION_STALE_MINUTES) return { state: "stale", ageMinutes };
   return { state: "fresh" };
 }
 
 function KaminoAllocationsTooltipContent({
-  allocations,
+  composition,
   locale,
 }: {
-  allocations: KaminoVaultAllocations;
+  composition: EarnCachedVaultComposition;
   locale: string;
 }) {
   const t = useTranslations();
-  const rows = kaminoDisclosureRows(allocations);
+  const rows = kaminoDisclosureRows(composition);
   const timeZone = useTimeZone();
   const now = useClientNow(15_000);
-  const asOfLabel = formatKaminoAsOf(allocations.asOf, locale, timeZone);
-  const freshness = kaminoCompositionFreshness(allocations.asOf, now);
+  const asOfLabel = formatKaminoAsOf(composition.asOf, locale, timeZone);
+  const freshness = kaminoCompositionFreshness(composition.fetchedAt, now);
   let freshnessNote: string;
   switch (freshness.state) {
     case "unknown": {
@@ -144,25 +152,22 @@ function KaminoAllocationsTooltipContent({
 }
 
 /**
- * An info icon beside Kamino's name explains how the vault earns interest, with its own
- * allocations on hover and focus from the table's one read. Other providers, and devnet
- * vaults Kamino's mainnet-only source cannot describe, add
- * nothing and are never part of that read. A later failed read keeps the last disclosure rather
- * than blanking it.
+ * An info icon beside Kamino's name explains how the vault earns interest, with
+ * its own composition on hover and focus. The composition rides the strategy
+ * row itself — discovery attaches the one shared database snapshot, so this
+ * costs no read of its own. A row without a snapshot (a devnet vault Kamino's
+ * mainnet-only source cannot describe, a non-Kamino strategy, or a mainnet
+ * vault before its first successful refresh) adds nothing.
  */
 export function StrategyAllocations({
-  allocationsRead,
   strategy,
 }: {
-  allocationsRead: KaminoVaultAllocationsRead;
-  strategy: Pick<EarnStrategy, "provider" | "providerReference" | "hostCluster">;
+  strategy: Pick<EarnCoreStrategy, "composition">;
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const vaultAddress = kaminoAllocationsVault(strategy);
-  const allocations =
-    vaultAddress === undefined ? undefined : allocationsRead.allocationsByVault?.[vaultAddress];
-  if (!allocations || !hasKaminoAllocationContent(allocations)) return null;
+  const { composition } = strategy;
+  if (!composition || !hasKaminoAllocationContent(composition)) return null;
 
   // A phone's detail line has room for the provider alone.
   return (
@@ -179,7 +184,7 @@ export function StrategyAllocations({
             </button>
           </TooltipTrigger>
           <TooltipContent className="w-72 text-xs leading-5">
-            <KaminoAllocationsTooltipContent allocations={allocations} locale={locale} />
+            <KaminoAllocationsTooltipContent composition={composition} locale={locale} />
           </TooltipContent>
         </Tooltip>
       </TooltipProvider>

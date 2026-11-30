@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -12,27 +13,24 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
+/** A snapshot reported `ageMinutes` ago, observed at the same instant. */
+function composition(ageMinutes: number): EarnCachedVaultComposition {
+  return {
+    asOf: new Date(now - ageMinutes * 60_000).toISOString(),
+    fetchedAt: new Date(now - ageMinutes * 60_000).toISOString(),
+    allocations: [
+      { reserve: "a", marketName: "Main market", actualPct: "90" },
+      { reserve: "b", marketName: "Other market", actualPct: "7" },
+    ],
+    unallocated: { pct: "3" },
+  };
+}
+
 async function openComposition(ageMinutes: number, interaction: "hover" | "keyboard" = "hover") {
   vi.spyOn(Date, "now").mockReturnValue(now);
   render(
     <I18nProvider locale="en" messages={getMessages("en")}>
-      <StrategyAllocations
-        strategy={{ provider: "kamino", providerReference: "vault-a", hostCluster: "mainnet-beta" }}
-        allocationsRead={{
-          isLoading: false,
-          error: undefined,
-          allocationsByVault: {
-            "vault-a": {
-              asOf: new Date(now - ageMinutes * 60_000).toISOString(),
-              allocations: [
-                { reserve: "a", marketName: "Main market", actualPct: "90" },
-                { reserve: "b", marketName: "Other market", actualPct: "7" },
-              ],
-              unallocated: { pct: "3" },
-            },
-          },
-        }}
-      />
+      <StrategyAllocations strategy={{ composition: composition(ageMinutes) }} />
     </I18nProvider>
   );
   const button = screen.getByRole("button", { name: "How this vault earns" });
@@ -64,5 +62,26 @@ describe("vault composition disclosure", () => {
       await screen.findByText(/last reported 17 minutes ago. Refresh is delayed/)
     ).toBeTruthy();
     expect(screen.queryByText(/may be up to 5 minutes/)).toBeNull();
+  });
+  it("judges freshness from the fetch time, not the provider's older observation time", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(now);
+    render(
+      <I18nProvider locale="en" messages={getMessages("en")}>
+        <StrategyAllocations
+          strategy={{
+            composition: {
+              ...composition(2),
+              // The provider observed an hour ago; SDP refetched the snapshot
+              // two minutes ago, so the copy must not brand it stale.
+              asOf: new Date(now - 60 * 60_000).toISOString(),
+            },
+          }}
+        />
+      </I18nProvider>
+    );
+    const user = userEvent.setup();
+    await user.hover(screen.getByRole("button", { name: "How this vault earns" }));
+    expect(await screen.findByText(/may be up to 5 minutes/)).toBeTruthy();
+    expect(screen.queryByText(/last reported/)).toBeNull();
   });
 });
