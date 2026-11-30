@@ -3,6 +3,7 @@ import {
   DEFAULT_SDP_DOCS_URL,
   SDP_AI_GUIDE_DOCS_SLUG,
   SDP_GITHUB_REPO_URL,
+  toDeploymentUrls,
 } from "@sdp/types/site";
 
 export function normalizeDocsPageSlug(pageSlug: string): string {
@@ -108,3 +109,13 @@ export const {
   getDocsPageUrl,
   getDocsMarkdownUrl,
 } = site;
+
+/**
+ * Agent-facing text (the llms files, a page's Markdown, SKILL.md) as this deployment serves it.
+ * The committed files keep the canonical URLs; a deployment that isn't production points their
+ * docs, discovery and API links at itself, so an agent that starts here reads what this
+ * deployment's release channel publishes. Dashboard pages stay canonical.
+ */
+export function toThisDeployment(text: string): string {
+  return toDeploymentUrls(text, { docsUrl, apiUrl });
+}

@@ -126,6 +126,12 @@ export type PublicOpenApiDocumentOptions = {
    * 403: production (`stable`) documents less than dev (`experimental`).
    */
   releaseChannel: SdpReleaseChannel;
+  /**
+   * The serving deployment's public API origin (`PUBLIC_API_ORIGIN`). The document lists it as
+   * its server in place of production's, so a client on devnet calls devnet. Omitted, as for
+   * the committed document, the server is production's.
+   */
+  apiOrigin?: string;
 };
 
 /**
@@ -304,9 +310,11 @@ function describeActionRefusals(document: OpenAPIObject): void {
 function createDocument({
   publicOnly,
   releaseChannel,
+  apiOrigin = DEFAULT_SDP_API_URL,
 }: {
   publicOnly: boolean;
   releaseChannel?: SdpReleaseChannel;
+  apiOrigin?: string;
 }): OpenAPIObject {
   const registry = new OpenAPIRegistry();
 
@@ -341,8 +349,8 @@ function createDocument({
         description: "Local development",
       },
       {
-        url: DEFAULT_SDP_API_URL,
-        description: "Production",
+        url: apiOrigin,
+        description: apiOrigin === DEFAULT_SDP_API_URL ? "Production" : "This deployment",
       },
     ],
   });
@@ -359,11 +367,27 @@ export function createOpenApiDocument(): OpenAPIObject {
   return createDocument({ publicOnly: false });
 }
 
+/**
+ * `PUBLIC_API_ORIGIN` as an origin, or undefined when it is unset or not an http(s) URL. A
+ * deployment without one documents production's server, as before.
+ */
+export function publicApiOriginOf(env: { PUBLIC_API_ORIGIN?: string }): string | undefined {
+  const configured = env.PUBLIC_API_ORIGIN?.trim();
+  if (!configured) return undefined;
+  try {
+    const url = new URL(configured);
+    return url.protocol === "http:" || url.protocol === "https:" ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 export function createPublicOpenApiDocument(options: PublicOpenApiDocumentOptions): OpenAPIObject {
-  const { releaseChannel } = options;
+  const { releaseChannel, apiOrigin } = options;
   return createDocument({
     publicOnly: true,
     releaseChannel,
+    apiOrigin,
   });
 }
 

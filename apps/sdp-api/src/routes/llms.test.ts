@@ -4,8 +4,15 @@ import { app } from "@/index";
 import { createPublicOpenApiDocument } from "@/openapi/spec";
 import { env } from "@/test/helpers/env";
 
-async function llmsBody(releaseChannel: string): Promise<string> {
-  const res = await app.request("/llms.txt", {}, { ...env, SDP_RELEASE_CHANNEL: releaseChannel });
+async function llmsBody(
+  releaseChannel: string,
+  deployment: { PUBLIC_API_ORIGIN?: string; FRONTEND_URL?: string } = {}
+): Promise<string> {
+  const res = await app.request(
+    "/llms.txt",
+    {},
+    { ...env, ...deployment, SDP_RELEASE_CHANNEL: releaseChannel }
+  );
   expect(res.status).toBe(200);
   expect(res.headers.get("content-type")).toContain("text/plain");
   return res.text();
@@ -63,6 +70,19 @@ describe("GET /llms.txt", () => {
       new URL("../../../sdp-docs/public/llms.txt", import.meta.url),
       "utf8"
     );
-    expect(familySection(docs)).toBe(familySection(await llmsBody("experimental")));
+    const production = { PUBLIC_API_ORIGIN: "https://sdp-api.solana.com" };
+    expect(familySection(docs)).toBe(familySection(await llmsBody("experimental", production)));
+  });
+
+  it("points a devnet reader at devnet's API and docs, never production's", async () => {
+    const body = await llmsBody("beta", {
+      PUBLIC_API_ORIGIN: "https://sdp-api-devnet.solana.com",
+      FRONTEND_URL: "https://platform-devnet.solana.com",
+    });
+
+    expect(body).toContain("https://sdp-api-devnet.solana.com/openapi.json");
+    expect(body).toContain("https://platform-devnet.solana.com/docs/reference/api");
+    expect(body).not.toContain("https://sdp-api.solana.com");
+    expect(body).not.toContain("https://platform.solana.com");
   });
 });

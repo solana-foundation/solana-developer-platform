@@ -37,6 +37,8 @@ const mocks = vi.hoisted(() => {
     fetchNext: vi.fn(),
     hasNextPage: false,
     isFetching: false,
+    listsLoading: false,
+    listsError: false,
     setActive: vi.fn(),
     revalidateMemberships: vi.fn(),
     revalidateInvitations: vi.fn(),
@@ -54,9 +56,16 @@ vi.mock("@clerk/nextjs", () => ({
       fetchNext: mocks.fetchNext,
       hasNextPage: mocks.hasNextPage,
       isFetching: mocks.isFetching,
+      isLoading: mocks.listsLoading,
+      isError: mocks.listsError,
       revalidate: mocks.revalidateMemberships,
     },
-    userInvitations: { data: mocks.invitations, revalidate: mocks.revalidateInvitations },
+    userInvitations: {
+      data: mocks.invitations,
+      isLoading: mocks.listsLoading,
+      isError: false,
+      revalidate: mocks.revalidateInvitations,
+    },
   }),
 }));
 
@@ -88,6 +97,8 @@ describe("SelectExistingOrganizationPanel", () => {
     mocks.fetchNext.mockReset();
     mocks.hasNextPage = false;
     mocks.isFetching = false;
+    mocks.listsLoading = false;
+    mocks.listsError = false;
     mocks.setActive.mockReset();
     mocks.setActive.mockResolvedValue(undefined);
     mocks.session.activeOrganization = null;
@@ -119,6 +130,34 @@ describe("SelectExistingOrganizationPanel", () => {
 
     expect(screen.getByRole("heading", { name: "Name your organization" })).toBeTruthy();
     expect(screen.getByRole("textbox", { name: "Organization name" })).toBeTruthy();
+  });
+
+  it("waits for Clerk's lists before offering to create an organization", () => {
+    // Clerk reports isLoaded once the user is known and serves each list as
+    // empty until its request lands: a person with an organization must not be
+    // asked to create one meanwhile.
+    mocks.memberships = [];
+    mocks.listsLoading = true;
+    renderPanel(null);
+
+    expect(screen.getByText("Loading…")).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Organization name" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Name your organization" })).toBeNull();
+  });
+
+  it("offers a retry, not organization creation, when Clerk's lists fail to load", async () => {
+    const user = userEvent.setup();
+    mocks.memberships = [];
+    mocks.listsError = true;
+    renderPanel(null);
+
+    expect(screen.getByRole("heading", { name: "Could not load your organizations" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "Organization name" })).toBeNull();
+
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+
+    expect(mocks.revalidateMemberships).toHaveBeenCalledOnce();
+    expect(mocks.revalidateInvitations).toHaveBeenCalledOnce();
   });
 
   it("accepts a pending invitation before activating its organization", async () => {

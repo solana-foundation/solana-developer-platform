@@ -251,7 +251,7 @@ jobs:
             fi
           }
           detect api '^(apps/sdp-api/|packages/|package\.json|\.npmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|turbo\.json|scripts/run-workspace-tests\.mjs|scripts/doppler/|\.github/workflows/ci\.yml)'
-          detect rest '^(apps/|packages/|package\.json|\.npmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|turbo\.json|scripts/|\.github/workflows/ci\.yml)'
+          detect rest '^(apps/|packages/|package\.json|\.npmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|turbo\.json|scripts/|\.github/workflows/(ci|deploy-safe-proxy-gcp-(dev|stage|beta|prod))\.yml)'
           detect e2e '^(apps/sdp-api/|apps/sdp-web/|packages/|package\.json|\.npmrc|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|turbo\.json|scripts/|\.github/workflows/ci\.yml)'
           detect docker '^(apps/|packages/|package\.json|\.npmrc|tsconfig\.json|pnpm-lock\.yaml|pnpm-workspace\.yaml|patches/|scripts/docker/|docker-compose(\.ci)?\.yml|\.dockerignore|\.github/workflows/ci\.yml)'
           detect embedded_yield_example '^(examples/embedded-yield-bank/|\.github/workflows/ci\.yml)'
@@ -596,6 +596,74 @@ jobs:
             GIT_SHA=${{ github.sha }}
           cache-from: type=gha,scope=sdp-api
           cache-to: type=gha,scope=sdp-api,mode=max
+
+  docker_boot_safe_proxy:
+    name: Docker Boot Safe Proxy
+    needs: unit_test_scope
+    if: needs.unit_test_scope.outputs.docker == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Build sdp-safe-proxy image
+        run: docker build -f apps/sdp-safe-proxy/Dockerfile --build-arg GIT_SHA="${GITHUB_SHA}" -t sdp-safe-proxy:ci .
+
+      - name: A deployed start without its settings exits non-zero
+        run: |
+          set -euo pipefail
+          if docker run --rm -e K_SERVICE=ci sdp-safe-proxy:ci; then
+            echo "the container started without its settings" >&2
+            exit 1
+          fi
+
+      # The deployed start fetches Google's signing keys before it listens.
+      - name: Start with the deployed settings
+        run: |
+          docker run -d --name safe-proxy -p 8787:8787 \
+            -e K_SERVICE=ci \
+            -e K_REVISION=ci-1 \
+            -e PORT=8787 \
+            -e SDP_RELEASE_CHANNEL=stable \
+            -e SAFE_PROXY_PROVIDER_TIMEOUT_MS=30000 \
+            -e SAFE_PROXY_AUDIENCE=https://safe-proxy.invalid \
+            -e SAFE_PROXY_API_CALLER=api@example.iam.gserviceaccount.com \
+            -e SAFE_PROXY_CRON_CALLER=cron@example.iam.gserviceaccount.com \
+            -e SAFE_PROXY_MAX_TOKEN_AGE_SECONDS=300 \
+            -e PRIVY_APP_ID=ci \
+            -e PRIVY_APP_SECRET=ci \
+            sdp-safe-proxy:ci
+
+      - name: Readiness reports this revision and commit
+        run: |
+          set -euo pipefail
+          ready=""
+          for _ in $(seq 1 30); do
+            if ready=$(curl -fsS http://127.0.0.1:8787/health/ready); then break; fi
+            sleep 1
+          done
+          if [ -z "$ready" ]; then
+            echo "/health/ready did not answer" >&2
+            exit 1
+          fi
+          printf '%s\n' "$ready"
+          jq -e '.status == "ok" and .revision == "ci-1" and .commit == env.GITHUB_SHA' <<<"$ready"
+
+      - name: An unauthenticated provider call is refused
+        run: |
+          set -euo pipefail
+          code=$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8787/privy/devnet/v1/wallets)
+          echo "status: $code"
+          test "$code" = 401
+
+      - name: Dump container logs
+        if: always()
+        run: docker logs safe-proxy
+
+      - name: Tear down
+        if: always()
+        run: docker rm -f safe-proxy
 
   docker_build_docs:
     name: Docker Build Docs
