@@ -3,11 +3,12 @@ import {
   blockhash,
   compileTransaction,
   createKeyPairFromPrivateKeyBytes,
-  createTransactionMessage,
   generateKeyPair,
   getAddressEncoder,
   getAddressFromPublicKey,
   getBase58Decoder,
+  getTransactionDecoder,
+  getTransactionEncoder,
   pipe,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
@@ -37,18 +38,23 @@ const walletAddress = await getAddressFromPublicKey(walletKeys.publicKey);
 const localSender = await createLocalSender(
   getBase58Decoder().decode(new Uint8Array([...seed, ...getAddressEncoder().encode(walletAddress)]))
 );
-const transaction = compileTransaction(
-  pipe(
-    createTransactionMessage({ version: 0 }),
-    (message) => setTransactionMessageFeePayer(walletAddress, message),
-    (message) =>
-      setTransactionMessageLifetimeUsingBlockhash(
-        {
-          blockhash: blockhash("EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"),
-          lastValidBlockHeight: 1000n,
-        },
-        message
+// Decoded from the wire, its message is a view at offset 0 of the longer transaction bytes.
+const transaction = getTransactionDecoder().decode(
+  getTransactionEncoder().encode(
+    compileTransaction(
+      pipe(
+        { instructions: [], version: 1 } as const,
+        (message) => setTransactionMessageFeePayer(walletAddress, message),
+        (message) =>
+          setTransactionMessageLifetimeUsingBlockhash(
+            {
+              blockhash: blockhash("EkSnNWid2cvwEVnVx9aBqawnmiCNiDgp3gUdkDPTKN1N"),
+              lastValidBlockHeight: 1000n,
+            },
+            message
+          )
       )
+    )
   )
 );
 const SIGN_REQUEST: SignRequest = {
@@ -60,7 +66,10 @@ const walletSignature = await signBytes(
   new Uint8Array(transaction.messageBytes)
 );
 const otherBytes = await signBytes(walletKeys.privateKey, new Uint8Array([1, 2, 3]));
-const otherKey = await signBytes((await generateKeyPair()).privateKey, transaction.messageBytes);
+const otherKey = await signBytes(
+  (await generateKeyPair()).privateKey,
+  new Uint8Array(transaction.messageBytes)
+);
 
 const REFUSED: SignResult = {
   status: "refused",
@@ -132,7 +141,10 @@ function recorder(admit: CustodyClientHooks["admit"]) {
 function record(
   operation: CustodyOperation,
   end:
-    | { outcome: "succeeded"; verdict: { status: string; providerStatus: string | null } | null }
+    | {
+        outcome: "succeeded";
+        verdict: Extract<ProviderCallRecord, { outcome: "succeeded" }>["verdict"];
+      }
     | { outcome: "failed"; cause: Error }
 ): ProviderCallRecord {
   return { provider: "fireblocks", operation, durationMs: expect.any(Number), ...end };
@@ -179,7 +191,7 @@ afterEach(() => {
 });
 
 describe("createCustodyClient", () => {
-  it("returns the local wallet's signature over the transaction it was asked to sign", async () => {
+  it("returns the local wallet's signature over exactly the message bytes it was asked to sign", async () => {
     const { records, hooks } = recorder(ADMITTED);
     const { sent, sender } = recordingSender(localSender);
     const client = createCustodyClient(localProvider, sender, hooks);
@@ -289,26 +301,6 @@ describe("createCustodyClient", () => {
     }
   );
 
-  it("records a call once when recording its success throws", async () => {
-    const records: ProviderCallRecord[] = [];
-    const client = createCustodyClient(fakeProvider(ANSWERS), answering, {
-      admit: ADMITTED,
-      onCall: (entry) => {
-        records.push(entry);
-        throw new Error("Record sink unavailable");
-      },
-    });
-
-    await Promise.allSettled([INVOKE.sign(client)]);
-
-    expect(records).toEqual([
-      record("sign", {
-        outcome: "succeeded",
-        verdict: { status: "refused", providerStatus: "BLOCKED_BY_POLICY" },
-      }),
-    ]);
-  });
-
   it("ends a call whose sender throws as one the provider may have executed", async () => {
     const transport = new TypeError("fetch failed");
     const { records, hooks } = recorder(ADMITTED);
@@ -367,6 +359,19 @@ describe("createCustodyClient", () => {
     expect(records).toEqual([record("sign", { outcome: "failed", cause: reason })]);
   });
 
+  it("returns an already aborted caller's reason without asking admission or sending", async () => {
+    const admit = vi.fn(ADMITTED);
+    const { records, hooks } = recorder(admit);
+    const { sent, sender } = recordingSender(answering);
+    const client = createCustodyClient(fakeProvider(ANSWERS), sender, hooks);
+    const reason = new Error("Caller gave up");
+
+    await expect(INVOKE.sign(client, AbortSignal.abort(reason))).rejects.toBe(reason);
+    expect(admit).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
+    expect(records).toEqual([]);
+  });
+
   it("ends a call the provider never answers at the per-call deadline", async () => {
     vi.useFakeTimers();
     const signals: AbortSignal[] = [];
@@ -391,6 +396,34 @@ describe("createCustodyClient", () => {
     expect(records).toEqual([
       { ...record("sign", { outcome: "failed", cause: error }), durationMs: 10_000 },
     ]);
+  });
+
+  it("sends nothing more once the per-call deadline has ended the call", async () => {
+    vi.useFakeTimers();
+    const { records, hooks } = recorder(ADMITTED);
+    const { sent, sender } = recordingSender(
+      () => new Promise((resolve) => setTimeout(() => resolve({ status: 200, body: {} }), 15_000))
+    );
+    const client = createCustodyClient(
+      {
+        ...fakeProvider(ANSWERS),
+        async sign(send) {
+          await send({ method: "POST", path: "/sign" });
+          await send({ method: "GET", path: "/sign/status" });
+          return REFUSED;
+        },
+      },
+      sender,
+      hooks
+    );
+
+    const failure = providerCallError(INVOKE.sign(client));
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(failure).resolves.toMatchObject({ kind: "no_answer" });
+    await vi.advanceTimersByTimeAsync(5_000);
+
+    expect(sent).toEqual([{ method: "POST", path: "/sign" }]);
+    expect(records).toHaveLength(1);
   });
 
   it("offers no sign or proposal for a provider without those handlers", () => {

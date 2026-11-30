@@ -9,6 +9,7 @@ describe("unexpectedAnswer", () => {
     [429, "rate_limited", false],
     [408, "provider_fault", true],
     [500, "provider_fault", true],
+    [409, "conflict", true],
     [400, "rejected", false],
     [404, "rejected", false],
     [204, "unreadable_answer", true],
