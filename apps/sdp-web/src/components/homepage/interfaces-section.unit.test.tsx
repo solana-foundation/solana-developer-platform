@@ -148,6 +148,18 @@ describe("interface snippets", () => {
     }
   );
 
+  it("gates no snippet today", () => {
+    // `it.each([])` runs zero tests, so the held-back block below is vacuously
+    // green while no snippet declares a gate (the subscriptions gate left in
+    // #2708). Pin the empty set: a snippet that grows a gate fails here until
+    // the held-back block exercises its channel contract again.
+    expect(
+      INTERFACE_SNIPPETS.filter((snippet) => snippet.gate !== undefined).map(
+        (snippet) => `${snippet.method} ${snippet.path}`
+      )
+    ).toEqual([]);
+  });
+
   it.each(INTERFACE_SNIPPETS.filter((snippet) => snippet.gate !== undefined))(
     "$method $path is held back on stable and public on beta",
     (snippet) => {

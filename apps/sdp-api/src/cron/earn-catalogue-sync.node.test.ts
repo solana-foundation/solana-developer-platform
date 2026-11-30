@@ -646,6 +646,10 @@ describe("runEarnCatalogueSyncIfDue", () => {
       ),
     });
     expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+    // The two own shelves must have been skipped and only the mirror's
+    // authorized convergence fired, or the every() below is vacuously true
+    // over zero calls.
+    expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(1);
     expect(mocks.deprecateUnlistedStrategies.mock.calls.every(isMirrorConvergence)).toBe(true);
 
     mocks.deprecateUnlistedStrategies.mockClear();
@@ -660,6 +664,9 @@ describe("runEarnCatalogueSyncIfDue", () => {
     });
 
     expect(await runEarnCatalogueSyncIfDue(env)).toBe("synced");
+    // Same floor: the pass with a failed write must still converge the mirror
+    // (and only the mirror) rather than skip every deprecation call.
+    expect(mocks.deprecateUnlistedStrategies).toHaveBeenCalledTimes(1);
     expect(mocks.deprecateUnlistedStrategies.mock.calls.every(isMirrorConvergence)).toBe(true);
   });
 

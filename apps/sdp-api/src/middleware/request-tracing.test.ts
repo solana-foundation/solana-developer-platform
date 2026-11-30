@@ -109,6 +109,8 @@ describe("requestTracingMiddleware", () => {
       headers: { "X-SDP-Trace-ID": malformed },
     });
 
+    // Both handlers must have run, or the every() below is vacuously true.
+    expect(contexts).toHaveLength(2);
     expect(contexts.every((context) => context.web_trace_hash === undefined)).toBe(true);
     expect(JSON.stringify([contexts, info.mock.calls])).not.toContain(oversized);
     expect(JSON.stringify([contexts, info.mock.calls])).not.toContain(malformed);
