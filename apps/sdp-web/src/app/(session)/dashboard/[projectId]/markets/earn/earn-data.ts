@@ -64,10 +64,10 @@ export function earnVaultPositionsRefreshInterval(
  * Read the complete strategy catalogue for the shelf. Tables sort locally, so
  * every page is required before rendering catalogue totals or ordering.
  *
- * `cluster` is the PRO-1742 opt-in: omitted, the API answers the environment's
- * own shelf (the one a caller can act on); named, it browses that cluster's
- * sub-shelf — in practice the sandbox toggle reading the mirrored mainnet
- * catalogue, whose rows arrive `fundable: false`.
+ * Omit `cluster` everywhere except the Treasury page's mainnet preview. Omitted,
+ * the API answers the project's own shelf (the one a caller can act on). Named,
+ * it reads that cluster's curated shelf, whose rows arrive `fundable: false`
+ * from a sandbox project. The API accepts it from a dashboard session only.
  */
 export async function fetchEarnStrategies(cluster?: SolanaCluster): Promise<EarnCoreStrategy[]> {
   const strategies: EarnCoreStrategy[] = [];

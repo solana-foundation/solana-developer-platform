@@ -224,7 +224,7 @@ ADR 0002's 2026-08-14 addendum.
 | Need devnet USDC to fund a program                                                                              | Circle's faucet: <https://faucet.circle.com/> — USDC + Solana Devnet (§4b)                                                                                                                                                                                                                                                                                                                                                                                            |
 | No Veda rows in the PRODUCTION catalogue                                                                        | the production sync needs a mainnet RPC: with no `SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL`, production `listStrategies` throws `PROVIDER_NOT_CONFIGURED` and the sync skips that lane without touching other providers' rows. With one, the catalogue carries the two PRIME vault rows from `VEDA_DEPLOYMENTS` (`@sdp/types/veda-programs`). Sandbox carries the devnet Test Vault row                                                                              |
 | A Veda deposit answers 403 "is not currently offered"                                                           | stale build — `EARN_PROVIDER_SURFACING.veda` flipped `true` on 2026-08-31 (Kamino, Veda, Jupiter Lend and Ondo are offered). The gate still exists and still answers this for upshift/perena, and no org override lifts it (§5b)                                                                                                                                                                                                                                      |
-| No Ondo rows in the sandbox catalogue's own lane; USDY only appears under the mainnet-mirror toggle             | correct — Ondo has no devnet deployment anywhere (even its staging runs on mainnet), so sandbox carries USDY only as the PRO-1742 browse-only mirror row. See the Ondo section below                                                                                                                                                                                                                                                                                  |
+| No Ondo rows in the sandbox catalogue's own lane; USDY only appears in the Treasury mainnet preview             | correct: Ondo has no devnet deployment anywhere (even its staging runs on mainnet), so sandbox carries USDY only as the PRO-1742 browse-only mirror row. See the Ondo section below                                                                                                                                                                                                                                                                                   |
 | The Ondo pass fails with `Ondo assets API listed no usdy entry` or `Ondo USDY apy is not a non-negative number` | `ondo.finance/api/v1/assets` changed shape (the `usdy` entry or its numeric `apy` percent). Check the live body; the row keeps its last figures until fixed                                                                                                                                                                                                                                                                                                           |
 | No Ondo row in the sandbox MIRROR either, on a deployment with no mainnet RPC                                   | the production pass needs a mainnet RPC: the catalogue sync hands every on-chain read the preferred endpoint of the requested cluster's managed pool (`ctx.catalogueRpcUrl`, read by `resolveCatalogueRpcUrl`), with no process-default fallback. With no `SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL` the pass is a steady-state skip and the mirror converges to empty. A devnet-only beta mirrors only the keyless Kamino and Jupiter Lend; a local stack sets one. |
 
@@ -432,11 +432,12 @@ Since PRO-1742 a sandbox catalogue holds BOTH kinds of row on purpose: its own
 cluster's shelf (fundable) plus a browse-only MIRROR of the production mainnet
 shelf, written by the sync as two cluster-scoped lanes so each sub-shelf
 converges independently (`apps/sdp-api/src/cron/earn-catalogue-sync.ts`). List
-reads default to the environment's own cluster; the mirrored shelf is an
-explicit `?cluster=` opt-in. A mirrored row names a live mainnet strategy and
-mint, but cannot receive devnet funds. `isClusterFundableInEnvironment`
-(src/support.ts) owns that comparison. `mapToEarnStrategy` calls it to emit
-the per-request `fundable` field, which clients consume. The core deposit
+reads answer the environment's own cluster; only a dashboard session reads the
+mirrored shelf (`cluster`, the Treasury preview). A mirrored row names a live
+mainnet strategy and mint, but cannot receive devnet funds.
+`isClusterFundableInEnvironment` (src/support.ts) owns that comparison.
+`mapToEarnStrategy` calls it to emit the per-request `fundable` field, which
+clients consume. The core deposit
 admission path calls it through `assertStrategyDepositable`, both when
 preparing and before requesting a custody signature. Never re-derive the
 comparison in a client or provider adapter.

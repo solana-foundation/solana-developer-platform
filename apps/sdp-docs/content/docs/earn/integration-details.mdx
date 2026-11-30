@@ -17,8 +17,8 @@ are allocated across Kamino lending reserves:
 - `asOf` is Kamino's observation time; `fetchedAt` is SDP's last successful fetch.
 
 SDP refreshes the database cache about every five minutes. Discovery reads the
-cache without calling Kamino. Mainnet previews in sandbox use the same public
-snapshot; devnet vaults have no composition from this source. A provider outage
+cache without calling Kamino. The dashboard's mainnet preview in sandbox uses
+the same public snapshot; devnet vaults have no composition from this source. A provider outage
 retains the last successful snapshot and both timestamps, so check `asOf` before
 presenting it as recent. An absent field means no snapshot is available, not
 zero allocation. These figures explain the vault; deposits and withdrawals

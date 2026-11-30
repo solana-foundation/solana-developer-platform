@@ -172,8 +172,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
   >()),
   useEarnStrategies: (options?: { cluster?: "devnet" | "mainnet-beta" }) => {
     mocks.strategiesClusterRequests.push(options?.cluster);
-    // The mirrored mainnet shelf (PRO-1742) is the sandbox catalogue's base
-    // list. Rows arrive `fundable: false`, exactly as the API derives them.
+    // The Treasury preview's mainnet shelf. Rows arrive `fundable: false`,
+    // exactly as the API derives them for a sandbox project.
     if (options?.cluster === "mainnet-beta") {
       const mainnetUnavailable =
         mocks.mainnetStrategiesUnavailable || mocks.mainnetStrategiesLoading;
@@ -204,10 +204,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                 createdAt: "2026-08-18T00:00:00.000Z",
                 updatedAt: "2026-08-18T00:00:00.000Z",
               },
-              // The mainnet counterparts the intersection filter demands: the
-              // devnet rows may only advertise names this shelf actually
-              // offers, from the same provider. RockawayX is deliberately
-              // absent — the devnet vault mapping to it must stay hidden.
+              // Mainnet rows that share a name with devnet rows, so tests must
+              // pick a row by its network.
               {
                 id: "earn_strategy_mainnet_steakhouse",
                 provider: "kamino",
@@ -296,9 +294,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
               createdAt: "2026-08-18T00:00:00.000Z",
               updatedAt: "2026-08-18T00:00:00.000Z",
             },
-            // A devnet vault with NO mainnet counterpart: the Sandbox shelf
-            // hides it (the rough-name intersection), so nothing below may
-            // treat it as rendered.
+            // A devnet vault with no mainnet namesake still shows: curation
+            // decides the shelf, not a name match.
             {
               id: "earn_strategy_devnet_only",
               provider: "kamino",
@@ -317,9 +314,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
               createdAt: "2026-08-18T00:00:00.000Z",
               updatedAt: "2026-08-18T00:00:00.000Z",
             },
-            // A mapped name whose mainnet counterpart the loaded mainnet shelf
-            // never lists: the catalogue check must veto the mapping, so this
-            // row stays off the Sandbox shelf too (the RockawayX case).
+            // Its mainnet namesake is off the mainnet shelf; the devnet row shows anyway.
             {
               id: "earn_strategy_rockaway_devnet",
               provider: "kamino",
@@ -1153,9 +1148,7 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(within(strategyCell).getByText("Kamino · Devnet")).toBeTruthy();
     expect(within(strategyCell).queryByRole("button")).toBeNull();
     expect(mocks.allocationsRequests).not.toContain("Kvault11111111111111111111111111111111111");
-    // The devnet-only vault has no mainnet counterpart: the rough-name
-    // intersection hides the whole row, so no cell of it can render at all.
-    expect(screen.queryByText("Kamino Vault USDC")).toBeNull();
+    expect(mocks.allocationsRequests).not.toContain("KvaultDevnetOnly11111111111111111111111111");
   });
 
   it("adds no allocation detail to a non-Kamino strategy", () => {
@@ -1218,6 +1211,8 @@ describe("TreasurySolutionsWorkspace", () => {
       "Steakhouse USDCKamino",
       "Allez USDCKamino",
       "Steakhouse USDCKamino · Devnet",
+      "Kamino Vault USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
       "Allez USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
     ]);
@@ -1229,6 +1224,8 @@ describe("TreasurySolutionsWorkspace", () => {
       "Steakhouse USDCKamino",
       "Kamino JLP VaultKamino",
       "Allez USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
+      "Kamino Vault USDCKamino · Devnet",
       "Steakhouse USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
     ]);
@@ -1242,6 +1239,8 @@ describe("TreasurySolutionsWorkspace", () => {
       "Allez USDCKamino",
       "Allez USDCKamino · Devnet",
       "Steakhouse USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
+      "Kamino Vault USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
     ]);
 
@@ -1251,6 +1250,8 @@ describe("TreasurySolutionsWorkspace", () => {
       "Allez USDCKamino",
       "Kamino JLP VaultKamino",
       "Steakhouse USDCKamino",
+      "Kamino Vault USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
       "Steakhouse USDCKamino · Devnet",
       "Allez USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
@@ -1657,7 +1658,7 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
     expect(mocks.strategiesClusterRequests).not.toContain("mainnet-beta");
   });
 
-  it("shows the Sandbox devnet shelf as the rough-name intersection with mainnet, Veda excepted", () => {
+  it("shows the whole curated devnet shelf in Sandbox, whatever the mainnet shelf lists", () => {
     renderWorkspace();
 
     const section = screen
@@ -1665,18 +1666,16 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
       .closest("section");
     if (!section) throw new Error("Expected the strategy catalogue");
     const catalogue = within(section);
-    // Matched to a mainnet counterpart the loaded mainnet shelf actually
-    // offers, from the same provider.
-    expect(devnetStrategyRow("Steakhouse USDC")).toBeDefined();
-    expect(devnetStrategyRow("Allez USDC")).toBeDefined();
-    // Veda is exempt by provider, so its strategies skip the intersection.
+    // The API curates each cluster's shelf; the page adds no filter of its own.
+    for (const name of [
+      "Steakhouse USDC",
+      "Allez USDC",
+      "Kamino Vault USDC",
+      "RockawayX RWA USDC",
+    ]) {
+      expect(devnetStrategyRow(name)).toBeDefined();
+    }
     expect(catalogue.getByText("Veda Treasury Fund")).toBeTruthy();
-    // A devnet vault with no mainnet counterpart stays off the shelf.
-    expect(catalogue.queryByText("Kamino Vault USDC")).toBeNull();
-    // And so does a mapped name the mainnet shelf never lists: the recorded
-    // RockawayX pair is vetoed by the catalogue check, so the Sandbox shelf
-    // cannot advertise what Production does not offer.
-    expect(devnetStrategyRow("RockawayX RWA USDC")).toBeUndefined();
   });
 
   it("keeps mainnet strategies visible while the Devnet catalogue loads", () => {
