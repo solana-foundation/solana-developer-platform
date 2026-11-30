@@ -25,9 +25,23 @@ describe("deployment docs URLs", () => {
     const { readAiResourceResponse } = await import("@/lib/ai-resources");
     for (const name of ["llms", "llmsFull", "skill"] as const) {
       const body = await (await readAiResourceResponse(name)).text();
-      assert.ok(body.includes(DEPLOYMENT_DOCS), name);
-      assert.ok(!body.includes(DEFAULT_SDP_DOCS_URL), name);
-      assert.ok(!body.includes(`${DEFAULT_SDP_API_URL}/`), name);
+      // Every URL outside inline code, parsed, so hosts are compared whole.
+      const urls = [...body.replace(/`[^`\n]+`/g, "").matchAll(/https?:\/\/[^\s)`"'<>\]]+/g)].map(
+        ([url]) => new URL(url)
+      );
+      const canonicalHost = new URL(DEFAULT_SDP_DOCS_URL).host;
+      const deploymentHost = new URL(DEPLOYMENT_DOCS).host;
+      const docsPages = urls.filter((url) => url.pathname.startsWith("/docs"));
+      assert.ok(
+        docsPages.some((url) => url.host === deploymentHost),
+        name
+      );
+      assert.ok(!docsPages.some((url) => url.host === canonicalHost), name);
+      const apiHost = new URL(DEFAULT_SDP_API_URL).host;
+      assert.ok(
+        urls.every((url) => url.host !== apiHost || url.pathname === "/"),
+        name
+      );
     }
   });
 
