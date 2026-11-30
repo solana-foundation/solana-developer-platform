@@ -216,7 +216,7 @@ ADR 0002's 2026-08-14 addendum.
 | "requires manual activation"                                                                                    | org lacks the earn provider override                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | API waits then dies on boot                                                                                     | `DATABASE_URL` not preserved → Doppler's Cloud SQL URL won                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Web typecheck fails in `.next/dev/types`                                                                        | stale generated cache: `rm -rf apps/sdp-web/.next/dev/types`                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Discovery returns `strategies: []` unexpectedly                                                                 | Check the credential's project environment and the requested `cluster`; local calls must use a sandbox project.                                                                                                                                                                                                                                                                                                                                                       |
+| Discovery returns `strategies: []` unexpectedly                                                                 | Check the credential's project environment and the requested `cluster`; local calls must use a sandbox project. A provider with a `CURATED_VAULTS` entry lists only those addresses; `includeCatalogueOnly=true` shows the rest.                                                                                                                                                                                                                                      |
 | Catalogue empty right after boot                                                                                | the sync runs on cron service start and then once per hourly slot; verify the release channel, provider credentials, and scheduler registration, then wait for a live pass                                                                                                                                                                                                                                                                                            |
 | A discovered strategy cannot accept a deposit                                                                   | Check `capabilities.deposit` and its unavailable reason. Preparation also checks cluster, provider availability, active status and entitlement.                                                                                                                                                                                                                                                                                                                       |
 | Kamino APY is blank in sandbox                                                                                  | correct: the metrics endpoint is mainnet's and 404s for devnet pubkeys, so `listStrategyMetrics` returns `[]` outside production and the row renders "—" rather than a fabricated rate                                                                                                                                                                                                                                                                                |
@@ -363,9 +363,9 @@ page it links is fetchable as raw markdown):
   docs/earn/kamino-catalogue-inventory.md including the largest near-misses.
   Sync admission determines the indexed catalogue. Legacy strategy reads and
   core deposit admission additionally apply the reviewed execution allowlists
-  (`routes/earn/handlers/curation.ts` in apps/sdp-api). Core discovery includes
-  indexed rows outside that shelf with deposits marked `catalogue_only`; a
-  broader discovery result never widens execution admission.
+  (`routes/earn/handlers/curation.ts` in apps/sdp-api). Core discovery lists
+  that shelf; only `includeCatalogueOnly=true` adds indexed rows outside it,
+  marked `catalogue_only`, and a broader listing never widens execution admission.
 
   Permissionless also means **the vault NAME is attacker-controlled** — free
   text chosen by whoever called `createVaultIxs`. SDP may quote it (it is the
@@ -561,8 +561,8 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
 - **Persistence and visibility are separate.** A provider's distillation indexes
   sources within its declared support. The catalogue sync deprecates unlisted
   active strategies and retains their stable exit metadata; operator pauses
-  remain sticky. Legacy strategy reads apply the reviewed execution shelf,
-  while core discovery can show catalogue-only rows. Deposit admission still
+  remain sticky. Discovery lists the reviewed execution shelf and shows
+  catalogue-only rows only on explicit request. Deposit admission still
   enforces that shelf. Keep product curation out of provider clients.
 - Missing required provider configuration ⇒ throw `PROVIDER_NOT_CONFIGURED`
   **before** any network call.

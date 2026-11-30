@@ -9,7 +9,9 @@ program creation, allocation configuration or automation.
 
 `index.ts` mounts five core endpoints and six WisdomTree eligibility operations:
 
-- `GET /discovery`: a filtered catalogue, rates and execution capabilities.
+- `GET /discovery`: the reviewed deposit shelf (`handlers/curation.ts`), rates and
+  execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
+  as `catalogue_only`; editing curation changes the listing and admission together.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.

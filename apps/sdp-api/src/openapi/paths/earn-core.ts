@@ -48,7 +48,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     operationId: "discoverEarnStrategies",
     summary: "Discover strategies",
     description:
-      "Lists strategies with their rates and capabilities. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. capabilities.deposit is false for strategies listed only for browsing. Preparing a deposit still checks each wallet's admission live.",
+      "Lists the strategies SDP offers for deposit, with their rates and capabilities. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. Preparing a deposit still checks each wallet's admission live.",
     request: { headers: projectScopeHeaders, query: earnDiscoveryQuerySchema },
     responses: {
       200: { description: "One catalogue page", content: jsonContent(earnDiscoveryResponseSchema) },
