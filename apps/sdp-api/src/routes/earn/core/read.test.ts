@@ -53,7 +53,7 @@ vi.mock("@/routes/earn/handlers/curation", async (original) => ({
   ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
   CURATED_VAULTS: {
     devnet: { kamino: ["curated-kamino-vault", "hidden-kamino-vault"] },
-    "mainnet-beta": { kamino: ["curated-mainnet-vault"] },
+    "mainnet-beta": { kamino: ["curated-mainnet-vault", "kamino-composition"] },
   },
   HIDDEN_VAULTS: { devnet: ["kamino:hidden-kamino-vault"] },
 }));
@@ -134,6 +134,15 @@ beforeEach(async () => {
 
 async function get(path: string) {
   return app.request(`/v1/earn/${path}`, { headers: { Authorization: `Bearer ${key.raw}` } }, env);
+}
+
+/** A signed-in dashboard session, the only caller that may name a `cluster`. */
+async function getAsDashboard(path: string) {
+  return app.request(
+    `/v1/earn/${path}`,
+    { headers: clerkHeaders(tenant.token, tenant.project.id) },
+    env
+  );
 }
 
 async function seedPosition(input: {
@@ -277,7 +286,8 @@ describe("Earn core read contracts", () => {
       unallocated: { pct: "10" },
     };
     await cache.save("kamino", claim, composition);
-    const response = await get(`discovery?id=${row.id}&cluster=mainnet-beta`);
+    // Only the Treasury page's dashboard session reads the mainnet preview.
+    const response = await getAsDashboard(`discovery?id=${row.id}&cluster=mainnet-beta`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       data: { strategies: [{ id: row.id, fundable: false, composition }] },
@@ -453,11 +463,7 @@ describe("Earn core read contracts", () => {
     expect((await get("discovery?provider=kamino&cluster=mainnet-beta")).status).toBe(400);
 
     // The Treasury page's mainnet preview: curated, and never fundable from sandbox.
-    const preview = await app.request(
-      "/v1/earn/discovery?provider=kamino&cluster=mainnet-beta",
-      { headers: clerkHeaders(tenant.token, tenant.project.id) },
-      env
-    );
+    const preview = await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta");
     expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
   });
 
