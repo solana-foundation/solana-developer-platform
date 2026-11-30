@@ -31,6 +31,8 @@ const SHARED_TABLES: Record<string, string> = {
     "system webhook inbox; rows are persisted before tenant resolution and only system jobs read them",
   earn_vault_withdrawal_request_pda_leases:
     "public chain PDA coordination only; contains no tenant, owner, or intent data",
+  earn_vault_compositions:
+    "public provider market data shared across environments (0247_earn_vault_compositions)",
 };
 
 interface TableSecurityRow {

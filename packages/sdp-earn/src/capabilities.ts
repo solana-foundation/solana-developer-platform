@@ -1,4 +1,5 @@
 import type {
+  EarnCompositionProvider,
   EarnDepositEligibilityProvider,
   EarnLiveMetricsProvider,
   EarnOnboardingProvider,
@@ -261,4 +262,13 @@ export function supportsOnboarding(client: EarnVaultProvider): client is EarnOnb
   // client is narrowed only when all of them are functions.
   const candidate = client as Partial<Record<(typeof ONBOARDING_METHODS)[number], unknown>>;
   return ONBOARDING_METHODS.every((method) => typeof candidate[method] === "function");
+}
+
+export function supportsComposition(client: EarnVaultProvider): client is EarnCompositionProvider {
+  // SAFETY: the optional contract is narrowed by both of its members.
+  const candidate = client as Partial<EarnCompositionProvider>;
+  return (
+    Array.isArray(candidate.compositionClusters) &&
+    typeof candidate.readStrategyComposition === "function"
+  );
 }

@@ -1,0 +1,67 @@
+import { EARN_PROVIDER_CLIENTS } from "@sdp/earn";
+import { supportsComposition } from "@sdp/earn/capabilities";
+import type { EarnCompositionProvider } from "@sdp/earn/types";
+import { currentClusterScope } from "@sdp/rpc/scope";
+import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { getDb } from "@/db/client";
+import {
+  createEarnCompositionsRepository,
+  type EarnCompositionsRepository,
+} from "@/db/repositories/earn-compositions.repository";
+import { isEarnEnabled } from "@/lib/feature-flags";
+import { getLogger } from "@/runtime/logger";
+import { logVendorCallFailure } from "@/runtime/vendor-calls";
+import type { Env } from "@/types/env";
+import { defineCron } from "./define-cron";
+
+/** At most six concurrent HTTP reads; only admitted vaults, never the full provider registry. */
+export async function refreshProviderCompositions(
+  repo: EarnCompositionsRepository,
+  client: EarnCompositionProvider,
+  environment: SdpEnvironment
+): Promise<void> {
+  const claims = await repo.claim(client.provider, environment, client.compositionClusters);
+  const pending = claims.values();
+  await Promise.all(
+    Array.from({ length: Math.min(6, claims.length) }, async () => {
+      for (const claim of pending) {
+        const startedAt = Date.now();
+        try {
+          const composition = await client.readStrategyComposition(claim.provider_reference);
+          await repo.save(client.provider, claim, {
+            ...composition,
+            fetchedAt: new Date().toISOString(),
+          });
+        } catch (error) {
+          logVendorCallFailure(client.provider, "readStrategyComposition", error, startedAt);
+          getLogger().error(
+            {
+              provider: client.provider,
+              providerReference: claim.provider_reference,
+              environment,
+              error,
+            },
+            "Earn vault composition refresh failed; retaining previous snapshot"
+          );
+        }
+      }
+    })
+  );
+}
+
+async function refreshEarnCompositions(env: Env): Promise<void> {
+  const repo = createEarnCompositionsRepository(getDb(env));
+  const { environment } = currentClusterScope();
+  for (const client of Object.values(EARN_PROVIDER_CLIENTS)) {
+    if (supportsComposition(client)) await refreshProviderCompositions(repo, client, environment);
+  }
+}
+
+export const earnCompositionsRefreshCron = defineCron({
+  name: "refresh-earn-compositions",
+  schedule: "*/5 * * * *",
+  scope: "cluster",
+  effect: "observes",
+  enabled: isEarnEnabled,
+  run: refreshEarnCompositions,
+});

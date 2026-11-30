@@ -1,3 +1,4 @@
+import { earnCachedVaultCompositionSchema } from "@sdp/types/earn-composition";
 import { z } from "zod";
 import { errorResponseSchema, isoDateTimeSchema, successResponseSchema } from "./base";
 import {
@@ -82,6 +83,11 @@ const earnStrategySchema = z
       description: "For `delayed` liquidity: the provider's stated redemption delay.",
       example: 2,
     }),
+    composition: earnCachedVaultCompositionSchema
+      .optional()
+      .describe(
+        "Cached actual lending reserve composition. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote."
+      ),
     riskMetadata: z
       .object({
         curator: z.string().optional().openapi({ example: "allez" }),
