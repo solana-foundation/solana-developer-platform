@@ -9,12 +9,13 @@ const apyFilter = z
   .string()
   .max(128)
   .regex(/^\d+(\.\d+)?$/);
-const optionalBoolean = z
-  .enum(["true", "false"])
-  .transform((value) => value === "true")
-  .optional();
+const booleanFlag = z.enum(["true", "false"]).transform((value) => value === "true");
+const optionalBoolean = booleanFlag.optional();
 
-/** Discovery filters narrow the validated strategy catalogue. */
+/**
+ * Discovery filters narrow the reviewed deposit shelf. `includeCatalogueOnly`
+ * widens the listing to every indexed strategy; it never widens deposit admission.
+ */
 export const earnDiscoveryQuerySchema = listEarnStrategiesQuerySchema
   .extend({
     id: z.string().min(1).max(128).optional(),
@@ -22,6 +23,11 @@ export const earnDiscoveryQuerySchema = listEarnStrategiesQuerySchema
     depositMint: z.string().min(1).max(64).optional(),
     minApy: apyFilter.optional(),
     maxApy: apyFilter.optional(),
+    includeCatalogueOnly: booleanFlag
+      .describe(
+        "true also lists indexed strategies that take no new deposits, marked depositUnavailableReason catalogue_only, such as the strategy of a holding found with discover=true."
+      )
+      .optional(),
   })
   .strict()
   .refine(

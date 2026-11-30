@@ -10,10 +10,12 @@ import type { SolanaCluster } from "@sdp/types/well-known-tokens";
  */
 
 /**
- * Indexed for catalogue completeness, intentionally absent from every public
- * strategy read. Keep the terms here at the API policy boundary rather than in
- * a provider client or the sync, so the DB continues to reflect what providers
- * report and pagination can exclude the rows before applying its window.
+ * Indexed for catalogue completeness, absent from every default strategy read
+ * (discovery lists them, as `catalogue_only`, only when a caller passes
+ * `includeCatalogueOnly=true`). Keep the terms here at the API policy boundary
+ * rather than in a provider client or the sync, so the DB continues to reflect
+ * what providers report and pagination can exclude the rows before applying its
+ * window.
  *
  * Note this is a different question from `fundable`, and the two must
  * stay separate: this hides rows SDP has decided not to SHOW, while `fundable`
