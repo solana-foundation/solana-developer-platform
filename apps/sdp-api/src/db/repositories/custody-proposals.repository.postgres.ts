@@ -1,6 +1,5 @@
 import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
 import {
-  CUSTODY_PROPOSAL_ACTIVE_PHASES,
   CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES,
   createCustodyProposalState,
   custodyProposalStateSchema,
@@ -11,6 +10,7 @@ import { currentDatabaseIdentity } from "@/db/identity";
 import { moneyPrincipalSchema } from "@/lib/money-principal";
 import { assertTenantClaim, type TenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import {
+  ACTIVE_PHASES_SQL,
   custodyProposalStateColumnsSchema,
   persistCustodyProposalTransition,
   proposalStateFromColumns,
@@ -69,7 +69,6 @@ function mapProposal(value: Record<string, unknown>): CustodyProposalRow {
   };
 }
 
-const ACTIVE_PHASES_SQL = CUSTODY_PROPOSAL_ACTIVE_PHASES.map((phase) => `'${phase}'`).join(", ");
 const INITIAL_STATE = createCustodyProposalState();
 const UNALERTED_STATES_SQL = CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES.map(
   (state) => `'${state}'`

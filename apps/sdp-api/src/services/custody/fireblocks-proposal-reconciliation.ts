@@ -47,36 +47,39 @@ export async function readFireblocksSigningProposal(
   return result;
 }
 
-/** Persist the cancellation attempt before I/O; stale results cannot settle a newer attempt. */
+/**
+ * Resolve the canceller before claiming, so only provider POST failures record ambiguous.
+ * The claim persists the attempt before I/O; stale results cannot settle a newer attempt.
+ */
 export async function cancelFireblocksSigningProposal(
   env: Env,
   repo: FireblocksProposalsRepository,
-  id: string
+  row: FireblocksSigningProposalRow
 ): Promise<{ attempted: boolean; acknowledged: boolean }> {
-  const claimed = await repo.claimCancellation(id);
+  const canceller = await createOrgTransferProposalCanceller(
+    env,
+    row.organization_id,
+    row.project_id,
+    row.custody_wallet_id,
+    row.binding
+  );
+  const claimed = await repo.claimCancellation(row.id);
   if (!claimed) return { attempted: false, acknowledged: false };
   const providerId = claimed.state.providerTransactionId;
   if (providerId === null) throw conflict("Fireblocks proposal has no provider transaction");
   let acknowledged: boolean;
   try {
-    const canceller = await createOrgTransferProposalCanceller(
-      env,
-      claimed.organization_id,
-      claimed.project_id,
-      claimed.custody_wallet_id,
-      claimed.binding
-    );
     acknowledged = await canceller.cancel(providerId);
   } catch (error) {
-    await repo.recordCancellation(id, claimed.state.cancelAttempt, "cancel_ambiguous");
+    await repo.recordCancellation(row.id, claimed.state.cancelAttempt, "cancel_ambiguous");
     getLogger().warn(
-      { proposalId: id, ...describeError(error) },
+      { proposalId: row.id, ...describeError(error) },
       "fireblocks_proposal_cancellation_unknown"
     );
     return { attempted: true, acknowledged: false };
   }
   await repo.recordCancellation(
-    id,
+    row.id,
     claimed.state.cancelAttempt,
     acknowledged ? "cancel_accepted" : "cancel_declined"
   );
@@ -108,7 +111,10 @@ export async function pollFireblocksSigningProposal(
   // A dashboard viewer's status-read lease only dedups the provider read; cancellation
   // keeps its own claim, so an open page cannot starve a stopped request's cancellation.
   const readRan = await repo.claimPoll(row.id);
-  if (readRan) await readFireblocksSigningProposal(env, repo, row);
-  await cancelFireblocksSigningProposal(env, repo, row.id);
+  try {
+    if (readRan) await readFireblocksSigningProposal(env, repo, row);
+  } finally {
+    await cancelFireblocksSigningProposal(env, repo, row);
+  }
   return { row: await repo.require(row.id), polled: readRan };
 }
