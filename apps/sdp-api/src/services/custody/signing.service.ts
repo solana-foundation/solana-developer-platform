@@ -8,6 +8,7 @@
 import {
   normalizeAnchorageWalletId,
   normalizeCoinbaseCdpWalletId,
+  normalizeFireblocksWalletId,
   normalizeIbmHavenWalletId,
   normalizeParaWalletId,
   normalizePrivyWalletId,
@@ -81,10 +82,6 @@ import {
 import type { Env } from "@/types/env";
 
 const base58 = getBase58Codec();
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Types
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Store interface for signing configuration records.
@@ -222,10 +219,6 @@ type ProviderConfigJson =
   | IbmHavenProviderConfig
   | AnchorageProviderConfig
   | UtilaProviderConfig;
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Service Implementation
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Domain service for signing operations.
@@ -421,10 +414,6 @@ export class SigningService {
     };
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // Organization Signing Initialization
-  // ═══════════════════════════════════════════════════════════════════════════
-
   /**
    * Initialize signing for an organization with the local provider.
    *
@@ -525,7 +514,7 @@ export class SigningService {
     });
 
     const publicKey = await adapter.getPublicKey();
-    const walletId = `fb_${options.vaultAccountId}`;
+    const walletId = normalizeFireblocksWalletId(options.vaultAccountId);
 
     return this.persistInitializedProvider({
       orgId,
@@ -1163,10 +1152,6 @@ export class SigningService {
     }
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // Provider Resolution
-  // ═══════════════════════════════════════════════════════════════════════════
-
   private async getAdapterForConfig(
     orgId: string,
     config: SigningConfigRecord
@@ -1346,10 +1331,6 @@ export class SigningService {
     return this.configStore.listActive(orgId, projectId);
   }
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Factory Function
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Create a SigningService instance from environment bindings.

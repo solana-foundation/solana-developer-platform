@@ -148,7 +148,6 @@ export interface Env extends ManagedRpcEnv {
   SOLANA_MOCK?: string;
   RUN_INTEGRATION_TESTS?: string;
 
-  // Signing provider (custody backend via @solana/keychain)
   SIGNING_PROVIDER?:
   | "local"
   | "fireblocks"
@@ -161,14 +160,11 @@ export interface Env extends ManagedRpcEnv {
   | "anchorage"
   | "utila";
 
-  // Fireblocks configuration (@solana/keychain-fireblocks)
   FIREBLOCKS_API_KEY?: string;
   FIREBLOCKS_API_SECRET?: string;
 
-  // Privy configuration (@solana/keychain-privy)
   PRIVY_APP_ID?: string;
   PRIVY_APP_SECRET?: string;
-  PRIVY_WALLET_ID?: string;
 
   // Coinbase CDP Server Wallet configuration (Solana)
   COINBASE_CDP_API_KEY_ID?: string;
@@ -201,7 +197,6 @@ export interface Env extends ManagedRpcEnv {
   UTILA_SERVICE_ACCOUNT_EMAIL?: string;
   UTILA_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
   UTILA_VAULT_ID?: string;
-  UTILA_WALLET_ID?: string;
   UTILA_POLL_INTERVAL_MS?: string;
   UTILA_MAX_POLL_ATTEMPTS?: string;
   UTILA_DESIGNATED_SIGNERS?: string;

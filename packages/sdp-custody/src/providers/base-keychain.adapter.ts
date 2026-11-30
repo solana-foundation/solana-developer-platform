@@ -1,9 +1,7 @@
-/** Shared base for custody adapters that expose @solana/kit transaction signers. */
-
 import type { Address, TransactionSigner } from "@solana/kit";
-import type { FullSigningPort } from "#/signing";
+import type { SigningPort } from "#/signing";
 
-export abstract class BaseKeychainAdapter implements FullSigningPort {
+export abstract class BaseKeychainAdapter implements SigningPort {
   abstract readonly providerId: string;
 
   abstract getTransactionSigner(

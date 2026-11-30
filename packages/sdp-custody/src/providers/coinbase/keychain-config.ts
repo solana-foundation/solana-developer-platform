@@ -1,7 +1,3 @@
-// ═══════════════════════════════════════════════════════════════════════════
-// Coinbase CDP Configuration
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface KeychainCoinbaseConfig {
   /** Coinbase CDP API key identifier */
   apiKeyId: string;
@@ -14,12 +10,4 @@ export interface KeychainCoinbaseConfig {
 
   /** Optional delay in ms between concurrent signing requests (default: 0) */
   requestDelayMs?: number;
-
-  /**
-   * Default wallet identifier. Used when the caller doesn't specify which wallet
-   * to use (single-wallet mode / legacy env fallback).
-   *
-   * For Coinbase CDP, SDP stores wallet IDs as `cdp_<address>` in the database.
-   */
-  defaultWalletId?: string;
 }

@@ -169,18 +169,6 @@ export function isStagedProviderRefusalReason(
 export const CUSTODY_PROVIDER_DISPLAY_STATUSES = ["available", "active"] as const;
 export type CustodyProviderDisplayStatus = (typeof CUSTODY_PROVIDER_DISPLAY_STATUSES)[number];
 
-export const FULL_SIGNING_CUSTODY_PROVIDERS = [
-  "fireblocks",
-  "privy",
-  "coinbase_cdp",
-  "para",
-  "turnkey",
-  "dfns",
-  "ibm_haven",
-  "utila",
-] as const;
-export type FullSigningCustodyProvider = (typeof FULL_SIGNING_CUSTODY_PROVIDERS)[number];
-
 export interface CustodyProviderCapabilities {
   supportsSigning: boolean;
   supportsAdditionalWalletCreation: boolean;

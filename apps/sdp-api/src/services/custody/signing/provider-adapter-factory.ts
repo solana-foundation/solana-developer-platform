@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { denormalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import { KeychainCoinbaseAdapter } from "@sdp/custody/providers/coinbase/keychain.adapter";
 import { createDfnsApiClient, createIbmHavenApiClient } from "@sdp/custody/providers/dfns/client";
 import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapter";
@@ -11,16 +12,10 @@ import { KeychainPrivyAdapter } from "@sdp/custody/providers/privy/keychain.adap
 import { KeychainTurnkeyAdapter } from "@sdp/custody/providers/turnkey/keychain.adapter";
 import { buildKeychainUtilaConfig } from "@sdp/custody/providers/utila/config";
 import { KeychainUtilaAdapter } from "@sdp/custody/providers/utila/keychain.adapter";
-import {
-  type FullSigningPort,
-  isFullSigningPort,
-  SigningError,
-  type SigningPort,
-} from "@sdp/custody/signing";
+import { SigningError, type SigningPort } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
 import {
-  type Address,
   isMessageModifyingSigner,
   isMessagePartialSigner,
   isTransactionModifyingSigner,
@@ -64,7 +59,7 @@ export interface PrivyCredentialAdapterInput {
 class LifecycleOnlyAdapter implements SigningPort {
   constructor(public readonly providerId: string) {}
 
-  async getPublicKey(_walletId?: string): Promise<Address> {
+  async getTransactionSigner(): Promise<TransactionSigner> {
     throw new SigningError(
       `Provider does not support transaction signing: ${this.providerId}`,
       "INVALID_REQUEST"
@@ -246,12 +241,9 @@ function instrumentCustodyPort(
     custody_mode: custodyMode,
   };
   const instrumented = instrumentVendorPort(provider, port, undefined, context);
-  if (!isFullSigningPort(instrumented)) {
-    return instrumented;
-  }
-  const getTransactionSigner: FullSigningPort["getTransactionSigner"] = async (...args) =>
+  const getTransactionSigner: SigningPort["getTransactionSigner"] = async (...args) =>
     instrumentSigner(provider, context, await instrumented.getTransactionSigner(...args));
-  const withSigners: FullSigningPort = Object.create(instrumented);
+  const withSigners: SigningPort = Object.create(instrumented);
   Object.defineProperty(withSigners, "getTransactionSigner", { value: getTransactionSigner });
   return withSigners;
 }
@@ -404,7 +396,7 @@ export function createFireblocksAdapterFromCredential(
     new KeychainFireblocksAdapter({
       apiKey: input.apiKey,
       apiSecretPem: input.apiSecretPem,
-      vaultAccountId: input.walletId.startsWith("fb_") ? input.walletId.slice(3) : input.walletId,
+      vaultAccountId: denormalizeFireblocksWalletId(input.walletId),
       // BYOK transactions use sign-only program calls; SDP owns broadcast.
       useProgramCall: true,
       createExternalTxId: () => {
