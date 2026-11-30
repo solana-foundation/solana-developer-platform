@@ -1,46 +1,38 @@
+import type {
+  CustodySigningFailureReason,
+  CustodySigningPhase,
+} from "@sdp/types/custody-proposals";
 import type { SignatureBytes } from "@solana/kit";
 import type { z } from "zod";
 import type { ProviderResponse } from "#/provider";
 
 /**
- * A provider's verdict on a signing request. Every verdict keeps the provider's own status word
- * beside SDP's. A call that produced no verdict throws a {@link ProviderCallError} instead.
+ * A provider's verdict on a sign-only request, in the phases of `CUSTODY_SIGNING_PHASES`. Every
+ * verdict keeps the provider's own status word beside SDP's. A call that produced no verdict
+ * throws a {@link ProviderCallError} instead.
  */
-export interface Signed {
-  status: "signed";
+interface Verdict<Phase extends CustodySigningPhase> {
+  phase: Phase;
+  providerStatus: string;
+}
+
+export interface Signed extends Verdict<"signed"> {
   signature: SignatureBytes;
-  providerStatus: string;
 }
 
-export interface Pending {
-  status: "pending";
-  providerStatus: string;
+export type Pending = Verdict<"pending">;
+
+export type Cancelled = Verdict<"cancelled">;
+
+export interface Failed extends Verdict<"failed"> {
+  reason: CustodySigningFailureReason;
 }
 
-export interface Refused {
-  status: "refused";
-  reason: "policy" | "approver" | "cancelled";
-  providerStatus: string;
-}
-
-export interface Failed {
-  status: "failed";
-  providerStatus: string;
-}
-
-/** Direct Signing: one request, answered with a signature or a refusal. */
-export type SignResult = Signed | Refused | Failed;
+/** Direct Signing: one request, answered with a signature or a failure. */
+export type SignResult = Signed | Failed;
 
 /** A Custody Proposal the provider holds, under the provider's own id for it. */
-export type Proposal = (Signed | Pending | Refused | Failed) & { providerId: string };
-
-/** A proposal read: the proposal, or the provider's answer that it holds none under that reference. */
-export type ProposalReading = Proposal | { status: "not_found" };
-
-/** `accepted` means the provider took the cancellation request, not that the proposal is cancelled. */
-export interface CancelResult {
-  status: "accepted" | "declined";
-}
+export type Proposal = (Signed | Pending | Cancelled | Failed) & { providerId: string };
 
 /**
  * Why a provider call ended without a verdict, and whether the provider may have acted on the

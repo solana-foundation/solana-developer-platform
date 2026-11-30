@@ -1,12 +1,7 @@
 import type { CustodyProvider } from "@sdp/types/custody";
+import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
 import { type Address, getAbortablePromise } from "@solana/kit";
-import {
-  type CancelResult,
-  type Proposal,
-  type ProposalReading,
-  ProviderCallError,
-  type SignResult,
-} from "#/outcome";
+import { type Proposal, ProviderCallError, type SignResult } from "#/outcome";
 import type {
   CreateProposalRequest,
   CustodyProviderDefinition,
@@ -39,8 +34,8 @@ const STARTS_AT_PROVIDER = {
 } as const satisfies Record<CustodyOperation, boolean>;
 
 interface Verdict {
-  status: (SignResult | Proposal | CancelResult)["status"];
-  providerStatus: string | null;
+  phase: CustodySigningPhase;
+  providerStatus: string;
 }
 
 /** One provider call, reported once when it ends. `verdict` is null for a call that returns none. */
@@ -67,23 +62,23 @@ export interface CustodyClient {
     | {
         create(request: CreateProposalRequest, signal?: AbortSignal): Promise<Proposal>;
         /** `signed` names the wallet and transaction the proposal was created for. */
-        read(ref: ProposalRef, signed: SignRequest, signal?: AbortSignal): Promise<ProposalReading>;
-        cancel(providerId: string, signal?: AbortSignal): Promise<CancelResult>;
+        read(ref: ProposalRef, signed: SignRequest, signal?: AbortSignal): Promise<Proposal | null>;
+        cancel(providerId: string, signal?: AbortSignal): Promise<boolean>;
       }
     | undefined;
 }
 
 function verdictOf(result: SignResult | Proposal): Verdict {
-  return { status: result.status, providerStatus: result.providerStatus };
+  return { phase: result.phase, providerStatus: result.providerStatus };
 }
 
 /** Passes a result through unless it carries a signature that is not the wallet's over the transaction. */
-async function withVerifiedSignature<T extends SignResult | ProposalReading>(
+async function withVerifiedSignature<T extends SignResult | Proposal | null>(
   result: T,
   { wallet, transaction }: SignRequest
 ): Promise<T> {
   if (
-    result.status === "signed" &&
+    result?.phase === "signed" &&
     !(await isSignatureOver(wallet.address, result.signature, transaction.messageBytes))
   ) {
     throw new ProviderCallError("invalid_signature", null);
@@ -184,14 +179,14 @@ export function createCustodyClient(
               "proposal.read",
               signal,
               async (send) => withVerifiedSignature(await proposal.read(send, ref), signed),
-              (reading) => (reading.status === "not_found" ? null : verdictOf(reading))
+              (proposal) => (proposal ? verdictOf(proposal) : null)
             ),
           cancel: (providerId, signal) =>
             call(
               "proposal.cancel",
               signal,
               (send) => proposal.cancel(send, providerId),
-              (result) => ({ status: result.status, providerStatus: null })
+              () => null
             ),
         }
       : undefined,

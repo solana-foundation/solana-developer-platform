@@ -27,6 +27,6 @@ export const localProvider = {
         body: { message: encodeLocalBytes(transaction.messageBytes) },
       })
     );
-    return { status: "signed", signature: answer.signature, providerStatus: "signed" };
+    return { phase: "signed", signature: answer.signature, providerStatus: "signed" };
   },
 } as const satisfies CustodyProviderDefinition;

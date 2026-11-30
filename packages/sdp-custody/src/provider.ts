@@ -1,6 +1,6 @@
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { Address, Transaction } from "@solana/kit";
-import type { CancelResult, Proposal, ProposalReading, SignResult } from "#/outcome";
+import type { Proposal, SignResult } from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
 export interface ProviderRequest {
@@ -58,7 +58,9 @@ export interface CustodyProviderDefinition {
   /** Custody Proposal, sign-only. */
   proposal?: {
     create(send: Send, request: CreateProposalRequest): Promise<Proposal>;
-    read(send: Send, ref: ProposalRef): Promise<ProposalReading>;
-    cancel(send: Send, providerId: string): Promise<CancelResult>;
+    /** Null when the provider holds no proposal under that reference. */
+    read(send: Send, ref: ProposalRef): Promise<Proposal | null>;
+    /** Whether the provider took the cancellation request. That is not proof the proposal is cancelled. */
+    cancel(send: Send, providerId: string): Promise<boolean>;
   };
 }
