@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "node --import tsx src/server.ts",
     "start": "node --import tsx src/server.ts",
+    "build": "node scripts/build-node.mjs",
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test \"src/**/*.test.ts\"",
     "lint": "biome check src/"
@@ -22,6 +23,7 @@
   },
   "devDependencies": {
     "@types/node": "26.6.5",
+    "esbuild": "0.28.1",
     "tsx": "4.23.15",
     "typescript": "6.0.3"
   }
