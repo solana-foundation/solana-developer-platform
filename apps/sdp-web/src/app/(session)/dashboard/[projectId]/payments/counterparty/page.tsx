@@ -17,13 +17,13 @@ export default async function CounterpartyPage() {
   }
 
   return withDashboardPageTrace("dashboard.counterparty.page", async ({ apiClient }) => {
-    // Started last and never awaited: nothing after it can fail or wait, so the list reading
-    // the key is always there to see how it ends.
-    const directoryRead = readCounterpartyDirectory(apiClient.request);
+    // Seeded where the read starts and never awaited: the seed handles its own failure.
+    const directorySeed = seedDashboardRead(
+      paymentsQueryKeys.counterpartyDirectory(),
+      readCounterpartyDirectory(apiClient.request)
+    );
     return (
-      <DashboardReadSeeds
-        seeds={[seedDashboardRead(paymentsQueryKeys.counterpartyDirectory(), directoryRead)]}
-      >
+      <DashboardReadSeeds seeds={[directorySeed]}>
         <CounterpartyWorkspace />
       </DashboardReadSeeds>
     );

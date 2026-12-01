@@ -25,6 +25,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
 import { PAYMENTS_TABLE_CELL } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { PaymentsTableHeader } from "@/app/(session)/dashboard/[projectId]/payments/payments-table-header";
+import { ReadLoadFailed, ReadRefreshFailed } from "@/components/dashboard-read-status";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { ReadOnlyEmptyNote } from "@/components/read-only-empty-note";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -32,6 +33,7 @@ import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { copyPendingText } from "@/lib/copy-pending-text";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
+import type { DashboardRead } from "@/lib/dashboard-read";
 import {
   PAYMENT_REQUEST_NEW_HREF,
   PAYMENT_REQUESTS_HREF,
@@ -378,12 +380,22 @@ function usePaymentRequestAmountLabel() {
   };
 }
 
-/** The list could not be read: the panel says so. */
-function PaymentRequestsLoadFailed() {
+/** The list could not be read: the panel says so, with a way to try again. */
+function PaymentRequestsLoadFailed({
+  validating,
+  onRetry,
+}: {
+  validating: boolean;
+  onRetry: () => void;
+}) {
   const t = useTranslations();
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col gap-5">
-      <p className="text-body text-error">{t("DashboardPayments.requests.loadFailed")}</p>
+      <ReadLoadFailed
+        message={t("DashboardPayments.requests.loadFailed")}
+        validating={validating}
+        onRetry={onRetry}
+      />
     </DashboardWorkspaceOverviewPanel>
   );
 }
@@ -400,30 +412,22 @@ export function PaymentRequestsWorkspace({ listState }: { listState: PaymentRequ
     case "loading":
       return <CounterpartyMenuLoading overview="payment-requests" />;
     case "error":
-      return <PaymentRequestsLoadFailed />;
+      return <PaymentRequestsLoadFailed validating={list.validating} onRetry={list.refresh} />;
     case "ready":
-      return (
-        <PaymentRequestsList
-          listPage={list.data}
-          refreshFailed={list.refreshError !== null}
-          listState={listState}
-        />
-      );
+      return <PaymentRequestsList read={list} listState={listState} />;
     default:
       return list satisfies never;
   }
 }
 
 function PaymentRequestsList({
-  listPage,
-  refreshFailed,
+  read,
   listState,
 }: {
-  listPage: PaymentRequestsListPage;
-  refreshFailed: boolean;
+  read: Extract<DashboardRead<PaymentRequestsListPage>, { status: "ready" }>;
   listState: PaymentRequestsListState;
 }) {
-  const { rows: pageRows, total, totalIsExact, hasNextPage } = listPage;
+  const { rows: pageRows, total, totalIsExact, hasNextPage } = read.data;
   const t = useTranslations();
   const locale = useLocale();
   const amountLabel = usePaymentRequestAmountLabel();
@@ -528,11 +532,7 @@ function PaymentRequestsList({
             />
           </ListToolbar>
           {/* A refresh that fails keeps the rows last read, and says they may be behind. */}
-          {refreshFailed ? (
-            <p className="text-meta text-tertiary">
-              {t("DashboardPayments.requests.refreshFailed")}
-            </p>
-          ) : null}
+          {read.refreshError ? <ReadRefreshFailed readAt={read.readAt} /> : null}
           {rows.length === 0 ? (
             <p className="py-12 text-center text-body text-tertiary">
               {t("DashboardPayments.requests.noMatches")}

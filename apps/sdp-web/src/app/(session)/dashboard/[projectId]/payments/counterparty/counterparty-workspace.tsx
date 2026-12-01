@@ -20,22 +20,22 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
-import { useSWRConfig } from "swr";
 import { CounterpartyMenuLoading } from "@/app/(session)/dashboard/[projectId]/payments/counterparty-menu-loading";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { formatDate } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
-import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
+import { ReadLoadFailed, ReadRefreshFailed } from "@/components/dashboard-read-status";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { ReadOnlyEmptyNote } from "@/components/read-only-empty-note";
 import { useCanWrite } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
+import type { DashboardRead } from "@/lib/dashboard-read";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import {
   type AddressFilter,
@@ -95,31 +95,20 @@ function EmptyDirectory() {
 }
 
 /** The directory could not be read: say so rather than offer to add a first contact. */
-function DirectoryLoadFailed() {
+function DirectoryLoadFailed({
+  validating,
+  onRetry,
+}: {
+  validating: boolean;
+  onRetry: () => void;
+}) {
   const t = useTranslations();
-  const { mutate } = useSWRConfig();
-  const [retrying, setRetrying] = useState(false);
-  async function retry() {
-    setRetrying(true);
-    await mutate(paymentsQueryKeys.counterpartyDirectory());
-    setRetrying(false);
-  }
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col">
-      <ListEmptyState
+      <ReadLoadFailed
         message={t("DashboardPayments.counterparty.directoryLoadFailed")}
-        description={t("DashboardPayments.counterparty.directoryLoadFailedDescription")}
-        action={
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            loading={retrying}
-            onClick={() => void retry()}
-          >
-            {t("Shared.SharedComponents.retry")}
-          </Button>
-        }
+        validating={validating}
+        onRetry={onRetry}
       />
     </DashboardWorkspaceOverviewPanel>
   );
@@ -146,11 +135,14 @@ function DirectoryNotices({
   total,
   addresses,
   refreshFailed,
+  readAt,
 }: {
   loaded: number;
   total: number;
   addresses: DirectoryAddresses;
   refreshFailed: boolean;
+  /** When the rows shown were last read. */
+  readAt: number;
 }) {
   const t = useTranslations();
   const directoryCapped = total > loaded;
@@ -174,7 +166,7 @@ function DirectoryNotices({
   if (!directoryCapped && addressesNotice === null && !refreshFailed) return null;
   return (
     <div className="space-y-1 text-meta text-tertiary">
-      {refreshFailed ? <p>{t("DashboardPayments.counterparty.directoryRefreshFailed")}</p> : null}
+      {refreshFailed ? <ReadRefreshFailed readAt={readAt} /> : null}
       {directoryCapped ? (
         <p>{t("DashboardPayments.counterparty.directoryCapped", { count: loaded, total })}</p>
       ) : null}
@@ -415,15 +407,12 @@ export function CounterpartyWorkspace() {
     case "loading":
       return <CounterpartyMenuLoading overview="counterparty-directory" />;
     case "error":
-      return <DirectoryLoadFailed />;
+      return <DirectoryLoadFailed validating={directory.validating} onRetry={directory.refresh} />;
     case "ready":
       return directory.data.counterparties.length === 0 ? (
         <EmptyDirectory />
       ) : (
-        <CounterpartyDirectoryList
-          directory={directory.data}
-          refreshFailed={directory.refreshError !== null}
-        />
+        <CounterpartyDirectoryList read={directory} />
       );
     default:
       return directory satisfies never;
@@ -435,15 +424,13 @@ export function CounterpartyWorkspace() {
  * refresh failed, the list says so above the rows it last read.
  */
 function CounterpartyDirectoryList({
-  directory,
-  refreshFailed,
+  read,
 }: {
-  directory: CounterpartyDirectory;
-  refreshFailed: boolean;
+  read: Extract<DashboardRead<CounterpartyDirectory>, { status: "ready" }>;
 }) {
   const t = useTranslations();
   const contactsChanged = useContactsChanged();
-  const { counterparties: loadedCounterparties, total, addresses } = directory;
+  const { counterparties: loadedCounterparties, total, addresses } = read.data;
   // Contacts whose delete is in flight or done, hidden until the refreshed directory drops them.
   // The rows themselves always come from the read, so a refresh lands in the list.
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
@@ -513,7 +500,7 @@ function CounterpartyDirectoryList({
     toast.success(t("DashboardPayments.counterparty.deleted", { name: target.displayName }), {
       position: "bottom-right",
     });
-    await contactsChanged("on_screen");
+    await contactsChanged({ directory: "on_screen", refresh: read.refresh });
   }
 
   return (
@@ -533,7 +520,8 @@ function CounterpartyDirectoryList({
         loaded={loadedCounterparties.length}
         total={total}
         addresses={addresses}
-        refreshFailed={refreshFailed}
+        refreshFailed={read.refreshError !== null}
+        readAt={read.readAt}
       />
       {rows.length === 0 ? (
         <p className="py-12 text-center text-body text-tertiary">

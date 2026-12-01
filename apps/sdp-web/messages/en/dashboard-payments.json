@@ -694,7 +694,6 @@
       "addressesLoadFailed": "Saved addresses could not all be loaded, so a contact may show no address here, address search may miss it, and the address filter is off. Open a contact to see its addresses.",
       "directoryLoadFailed": "Contacts could not be loaded",
       "directoryLoadFailedDescription": "Something went wrong reading your contacts. Try again in a moment.",
-      "directoryRefreshFailed": "Contacts could not be refreshed, so this list may be out of date.",
       "addContact": "Add a contact",
       "detail": {
         "status": "Status",
@@ -1334,7 +1333,6 @@
     },
     "requests": {
       "loadFailed": "Unable to load payment requests",
-      "refreshFailed": "Payment requests could not be refreshed, so this list may be out of date.",
       "staleRetryCheckList": "The earlier attempt may have created this request, and its expiry has passed. Check the list before creating it again.",
       "awaitingPayment": "Awaiting payment",
       "paid": "Paid",

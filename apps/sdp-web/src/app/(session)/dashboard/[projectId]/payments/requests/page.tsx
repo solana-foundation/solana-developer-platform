@@ -30,13 +30,14 @@ export default async function PaymentRequestsPage({
 
   return withDashboardPageTrace("dashboard.payment-requests.page", async ({ apiClient }) => {
     // One page, as the URL names it: listing reconciles each open request on chain, so the list
-    // reads no more than it shows. Started last and never awaited: nothing after it can fail or
-    // wait, so the list reading the key is always there to see how it ends.
-    const listRead = readPaymentRequestsList(apiClient.request, listState);
+    // reads no more than it shows. Seeded where the read starts and never awaited: the seed
+    // handles its own failure.
+    const listSeed = seedDashboardRead(
+      paymentsQueryKeys.paymentRequests(listState),
+      readPaymentRequestsList(apiClient.request, listState)
+    );
     return (
-      <DashboardReadSeeds
-        seeds={[seedDashboardRead(paymentsQueryKeys.paymentRequests(listState), listRead)]}
-      >
+      <DashboardReadSeeds seeds={[listSeed]}>
         <PaymentRequestsWorkspace listState={listState} />
       </DashboardReadSeeds>
     );

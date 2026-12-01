@@ -98,7 +98,7 @@ export function CounterpartyCreateProvider({
         onCreated(created);
         return;
       }
-      await contactsChanged("off_screen");
+      await contactsChanged({ directory: "off_screen" });
       router.push(href("/dashboard/payments/counterparty"));
     },
     [onCreated, router, href, contactsChanged]
