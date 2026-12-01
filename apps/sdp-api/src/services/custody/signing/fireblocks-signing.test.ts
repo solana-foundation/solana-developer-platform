@@ -28,6 +28,7 @@ import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } f
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
+import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
 import { AppError, custodyPolicyRefusalMessage } from "@/lib/errors";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
@@ -136,12 +137,10 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
   it("records the proposal, creates it once under the record's id and returns the wallet's signature once Fireblocks signs", async () => {
     const transaction = await sponsoredTransaction("signed");
     const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
-    const atCreate: { proposals: Awaited<ReturnType<typeof recordedProposals>> | null } = {
-      proposals: null,
-    };
+    const atCreate = deferred<FireblocksSigningProposalRow[]>();
     providerFetch
       .mockImplementationOnce(async () => {
-        atCreate.proposals = await recordedProposals(BYOK_WALLET_ID);
+        atCreate.resolve(await recordedProposals(BYOK_WALLET_ID));
         return fireblocksAnswer("PENDING_AUTHORIZATION", {});
       })
       .mockResolvedValueOnce(fireblocksAnswer("SIGNED", signedMessage(signature)));
@@ -151,7 +150,7 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
 
     await expect(run.signing).resolves.toEqual([{ [WALLET]: signature }]);
     const proposal = await onlyProposal();
-    expect(required(atCreate.proposals).map((row) => [row.id, row.state.providerPhase])).toEqual([
+    expect((await atCreate.promise).map((row) => [row.id, row.state.providerPhase])).toEqual([
       [proposal.id, "submitting"],
     ]);
     expect(proposal.state).toMatchObject({
@@ -371,14 +370,15 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     const signer = await byokSigner();
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
 
-    const signing = signer.signTransactions([transaction]);
-    signing.catch(() => {});
+    const answered = expect(signer.signTransactions([transaction])).rejects.toThrow(
+      "database unavailable"
+    );
     await realIo(() => sentRequests().includes(CANCEL), 5_000);
     // Past the wait's deadline, short of the signing bound, while the cancellation is in flight.
     await vi.advanceTimersByTimeAsync(custodySigningTimeoutMs(testEnv) - 1_000);
     cancelAnswer.resolve(Response.json({ success: true }));
 
-    await expect(signing).rejects.toThrow("database unavailable");
+    await answered;
   });
 
   it("withholds a signature Fireblocks returns after the proposal was cancelled in SDP", async () => {
@@ -397,6 +397,42 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
 
     await expect(run.signing).rejects.toBeInstanceOf(SigningError);
     expect(run.sentWhenSettled).toEqual([CREATE, READ]);
+  });
+
+  it("records a signature as withheld when the caller stops waiting while its status is recorded, and cancels nothing", async () => {
+    const transaction = await sponsoredTransaction("ended while recorded");
+    const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
+    providerFetch.mockResolvedValueOnce(fireblocksAnswer("SIGNED", signedMessage(signature)));
+    const recording = deferred<void>();
+    const release = deferred<void>();
+    const recordStatus = FireblocksProposalsRepository.prototype.observe;
+    vi.spyOn(FireblocksProposalsRepository.prototype, "observe").mockImplementationOnce(
+      async function (this: FireblocksProposalsRepository, ...status) {
+        recording.resolve();
+        await release.promise;
+        return recordStatus.apply(this, status);
+      }
+    );
+    const caller = new AbortController();
+    const stopped = new Error("the caller stopped waiting");
+    const signer = await byokSigner();
+
+    const answered = expect(
+      signer.signTransactions([transaction], { abortSignal: caller.signal })
+    ).rejects.toBe(stopped);
+    await recording.promise;
+    caller.abort(stopped);
+    release.resolve();
+
+    await answered;
+    const proposal = await proposalOnceDecidedBySdp();
+    expect(proposal.state).toMatchObject({
+      providerPhase: "signed",
+      providerStatus: "SIGNED",
+      providerTransactionId: "proposal-1",
+      authorizationState: "refused",
+    });
+    expect(sentRequests()).toEqual([CREATE]);
   });
 
   const FORGED_SIGNATURES: [
@@ -467,7 +503,6 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
 
       const error = await refusalOf("refused");
 
-      expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(AppError);
       expect(error).not.toBeInstanceOf(SigningError);
       expect(error).not.toBeInstanceOf(ProviderCallError);
@@ -618,15 +653,15 @@ async function byokSigner() {
   return signer;
 }
 
-/** What the BYOK signer answers for a transaction Fireblocks does not sign. */
-async function refusalOf(memo: string): Promise<unknown> {
+/** The error the BYOK signer answers for a transaction Fireblocks does not sign. */
+async function refusalOf(memo: string): Promise<Error> {
   const signer = await byokSigner();
-  return signer.signTransactions([await sponsoredTransaction(memo)]).then(
-    () => {
-      throw new Error("The refused transaction was signed");
-    },
-    (error: unknown) => error
-  );
+  const [outcome] = await Promise.allSettled([
+    signer.signTransactions([await sponsoredTransaction(memo)]),
+  ]);
+  if (outcome.status !== "rejected") throw new Error("The refused transaction was signed");
+  if (!(outcome.reason instanceof Error)) throw new Error("The refusal is not an Error");
+  return outcome.reason;
 }
 
 /** A transaction its fee payer has signed, waiting on the custody wallet's signature. */
@@ -742,24 +777,22 @@ function sentRequests(): string[] {
 async function onFakedClock<T>(work: () => Promise<T>) {
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
   const signing = work();
-  const state: { sentWhenSettled: string[] | null } = { sentWhenSettled: null };
+  // What had been sent when `work` settled: empty until then.
+  const settledWith: string[][] = [];
   const settle = () => {
-    state.sentWhenSettled = sentRequests();
+    settledWith.push(sentRequests());
   };
   signing.then(settle, settle);
   let elapsedMs = 0;
-  while (state.sentWhenSettled === null) {
+  while (settledWith.length === 0) {
     const sent = providerFetch.mock.calls.length;
     await vi.advanceTimersByTimeAsync(1_000);
     elapsedMs += 1_000;
-    await realIo(
-      () => state.sentWhenSettled !== null || providerFetch.mock.calls.length > sent,
-      250
-    );
+    await realIo(() => settledWith.length > 0 || providerFetch.mock.calls.length > sent, 250);
     if (sentRequests().includes(CANCEL))
-      await realIo(() => state.sentWhenSettled !== null, Number.POSITIVE_INFINITY);
+      await realIo(() => settledWith.length > 0, Number.POSITIVE_INFINITY);
   }
-  return { signing, sentWhenSettled: state.sentWhenSettled, elapsedMs };
+  return { signing, sentWhenSettled: required(settledWith[0]), elapsedMs };
 }
 
 /** Lets real I/O run without moving the faked clock: until `done` or `budgetMs` of real time. */

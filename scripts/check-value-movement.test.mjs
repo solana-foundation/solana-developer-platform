@@ -382,10 +382,7 @@ for (const { id, names, allowed } of [
   {
     id: "fireblocks-transfer-cancellation",
     names: ["cancelFireblocksTransfer", "cancelFireblocksTransaction"],
-    allowed: [
-      "apps/sdp-api/src/services/custody/signing/admitted-proposer.ts",
-      "apps/sdp-api/src/services/custody/signing/admitted-transaction-proposer.ts",
-    ],
+    allowed: ["apps/sdp-api/src/services/custody/signing/admitted-proposer.ts"],
   },
   {
     id: "custody-proposal-recovery-construction",
@@ -436,7 +433,7 @@ for (const id of [
   test(`${id} cannot escape through a tenant handler`, () => {
     const capability = CAPABILITIES.find((candidate) => candidate.id === id);
     assert.ok(capability);
-    assert.equal(capability.allow.length, id === "fireblocks-transfer-cancellation" ? 2 : 1);
+    assert.equal(capability.allow.length, 1);
     const found = violations(
       {
         "src/lib/cap.ts": "export function cancel(): void {}\n",

@@ -60,7 +60,7 @@ const refused: MoneyAdmissionDecision = { admitted: false, reason: "movement_dis
 const inScope = <T>(work: () => Promise<T>) =>
   runInClusterScope({ projectId: "project_1", environment: "sandbox" }, work);
 
-function wire(ownerSigns = true) {
+function wire(ownerSigns: boolean) {
   const transaction = compileTransaction(
     pipe(
       createTransactionMessage({ version: 0 }),
@@ -83,7 +83,7 @@ function wire(ownerSigns = true) {
   return getBase64EncodedWireTransaction(transaction);
 }
 const decode = (text: string) => getTransactionDecoder().decode(getBase64Encoder().encode(text));
-const unsigned = wire();
+const unsigned = wire(true);
 const request = { binding, unsignedTransaction: unsigned };
 const signRequest = {
   wallet: { walletId: "fb_42", address: owner },
@@ -97,7 +97,7 @@ const pending = {
 const signature = signatureBytes(new Uint8Array(64).fill(7));
 const cancellable = FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES[0];
 
-function fakePort(answer: Proposal | null = pending) {
+function fakePort(answer: Proposal | null) {
   return {
     create: vi.fn<TransactionProposalPort["create"]>(async () => pending),
     read: vi.fn<TransactionProposalPort["read"]>(async () => answer),
@@ -105,7 +105,11 @@ function fakePort(answer: Proposal | null = pending) {
   } satisfies TransactionProposalPort;
 }
 /** Recovery access carries its own credential, so a test sees which access a call used. */
-function create(port: TransactionProposalPort, decision = admitted, current = access) {
+function create(
+  port: TransactionProposalPort,
+  decision: MoneyAdmissionDecision,
+  current: ProposalAccess
+) {
   return admittedTransactionProposer(
     {
       prepare: async () => current,
@@ -120,15 +124,17 @@ function create(port: TransactionProposalPort, decision = admitted, current = ac
 
 describe("Earn sign-only transaction proposer", () => {
   it("prepare binds the live account and sends nothing", async () => {
-    const port = fakePort();
-    expect(await inScope(() => create(port).prepare("attempt_1"))).toEqual(binding);
+    const port = fakePort(pending);
+    expect(await inScope(() => create(port, admitted, access).prepare("attempt_1"))).toEqual(
+      binding
+    );
     expect(port.create).not.toHaveBeenCalled();
   });
 
   it("prepare refuses a changed source wallet", async () => {
     const moved = { ...access, publicKey: syntheticAddress(4) };
     await expect(
-      inScope(() => create(fakePort(), admitted, moved).prepare("attempt_1"))
+      inScope(() => create(fakePort(pending), admitted, moved).prepare("attempt_1"))
     ).rejects.toMatchObject({ statusCode: 409 });
   });
 
@@ -138,7 +144,7 @@ describe("Earn sign-only transaction proposer", () => {
     ["a changed Connection", admitted, { ...access, connectionId: "connection_2" }, unsigned],
     ["an owner who does not sign", admitted, access, wire(false)],
   ] as const)("propose sends nothing on %s", async (_refusal, decision, current, tx) => {
-    const port = fakePort();
+    const port = fakePort(pending);
     await expect(
       inScope(() => create(port, decision, current).propose({ binding, unsignedTransaction: tx }))
     ).rejects.toBeInstanceOf(ProposalNotSentError);
@@ -146,8 +152,8 @@ describe("Earn sign-only transaction proposer", () => {
   });
 
   it("propose creates the proposal for the bound wallet and returns its pending observation", async () => {
-    const port = fakePort();
-    expect(await inScope(() => create(port).propose(request))).toEqual({
+    const port = fakePort(pending);
+    expect(await inScope(() => create(port, admitted, access).propose(request))).toEqual({
       providerTransactionId: "proposal_1",
       status: "PENDING_AUTHORIZATION",
       phase: "pending",
@@ -159,7 +165,7 @@ describe("Earn sign-only transaction proposer", () => {
 
   it("read returns a signed proposal as the prepared transaction with only the owner's signature added", async () => {
     const port = fakePort({ ...pending, phase: "signed", providerStatus: "SIGNED", signature });
-    const observed = required(await inScope(() => create(port, refused).read(request)));
+    const observed = required(await inScope(() => create(port, refused, access).read(request)));
     expect(observed).toMatchObject({
       providerTransactionId: "proposal_1",
       status: "SIGNED",
@@ -174,7 +180,7 @@ describe("Earn sign-only transaction proposer", () => {
   it.each(["read", "cancel"] as const)(
     "%s refuses a recovery account that no longer matches the binding",
     async (method) => {
-      const port = fakePort();
+      const port = fakePort(pending);
       const proposer = create(port, refused, { ...access, vaultAccountId: "43" });
       await expect(inScope(async () => proposer[method](request))).rejects.toMatchObject({
         statusCode: 409,
@@ -189,25 +195,29 @@ describe("Earn sign-only transaction proposer", () => {
     ["a cancellable status", { ...pending, providerStatus: cancellable }, true],
   ] as const)("cancel with %s at the provider returns %s", async (_held, answer, cancelled) => {
     const port = fakePort(answer);
-    expect(await inScope(() => create(port, refused).cancel(request))).toBe(cancelled);
+    expect(await inScope(() => create(port, refused, access).cancel(request))).toBe(cancelled);
     expect(port.cancel.mock.calls).toEqual(cancelled ? [[recoveryAccess, "proposal_1"]] : []);
   });
 
   it.each(["conflict", "invalid_signature"] as const)(
     "a provider %s answer surfaces as a 409 conflict",
     async (kind) => {
-      const port = fakePort();
+      const port = fakePort(pending);
       port.read.mockRejectedValue(new ProviderCallError(kind, null));
-      await expect(inScope(() => create(port).read(request))).rejects.toMatchObject({
+      await expect(
+        inScope(() => create(port, admitted, access).read(request))
+      ).rejects.toMatchObject({
         statusCode: 409,
       });
     }
   );
 
   it("another provider call failure passes through unchanged", async () => {
-    const port = fakePort();
+    const port = fakePort(pending);
     const failure = new ProviderCallError("provider_fault", 503);
     port.create.mockRejectedValue(failure);
-    await expect(inScope(() => create(port).propose(request))).rejects.toBe(failure);
+    await expect(inScope(() => create(port, admitted, access).propose(request))).rejects.toBe(
+      failure
+    );
   });
 });
