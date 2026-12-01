@@ -531,10 +531,10 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
   verifies finalized token credit before completion. Optional `expectedAmount`
   cross-checks the actual credit and never supplies a booked receipt. Missing
   evidence and recovery-required states do not authorize another order.
-Mutable provider identity, destination and amount reports remain retryable and
-emit warnings. Only finalized chain contradictions create durable holds.
-Missing RPC metadata or owner attribution remains unknown; complete metadata
-with no owner credit is a conflict. Health counts holds outside poll/delivery lag.
+  Mutable provider identity, destination and amount reports remain retryable and
+  emit warnings. Only finalized chain contradictions create durable holds.
+  Missing RPC metadata or owner attribution remains unknown; complete metadata
+  with no owner credit is a conflict. Health counts holds outside poll/delivery lag.
 
 - SDK-free `buildSwapLegWithFloor` (`@sdp/earn/swap-floor`) owns the shared
   threshold proof and at most one zero-tolerance retry for Ondo/Hastra. Adapters
