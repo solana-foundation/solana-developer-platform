@@ -3,31 +3,45 @@ import { custodyClusterConfig } from "#/cluster-config";
 import { type Proposal, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
 import type {
   CustodyProviderDefinition,
+  CustodyVault,
   ProposalRef,
   ProposalStatus,
   Send,
+  VaultAddresses,
   WalletRef,
 } from "#/provider";
+import { SigningError } from "#/signing";
 import {
   FIREBLOCKS_SIGN_ONLY_OPERATION,
   FIREBLOCKS_TRANSACTIONS_PATH,
   FIREBLOCKS_TRANSFER_OPERATION,
+  FIREBLOCKS_VAULT_ACCOUNTS_PATH,
   type FireblocksTransaction,
+  fireblocksAddressListSchema,
+  fireblocksApiError,
   fireblocksCancelAnswerSchema,
   fireblocksCancelPath,
+  fireblocksCreatedVaultSchema,
+  fireblocksFirstAddressPath,
+  fireblocksListedAddressSchema,
   fireblocksSignOnlyBody,
   fireblocksTransactionPath,
   fireblocksTransactionSchema,
   fireblocksTransferBody,
+  fireblocksVault,
   fireblocksVaultAddressesAnswerSchema,
   fireblocksVaultAddressesPath,
+  fireblocksVaultAssetPath,
+  fireblocksVaultPath,
+  isFireblocksSuccess,
 } from "./api";
 import { fireblocksProposal, fireblocksTransfer } from "./status";
 
 /**
  * Fireblocks vault accounts. It has no Direct Signing: every signature is a sign-only request
  * that is created, read until Fireblocks decides, and cancelled if SDP gives up on it. A transfer
- * is built, signed and broadcast by Fireblocks. The wallet id is the vault account id.
+ * is built, signed and broadcast by Fireblocks. The wallet id is the vault account id. The vault
+ * handlers answer a failed request with a `FireblocksApiError`, which their callers branch on.
  */
 export const fireblocksProvider = {
   id: "fireblocks",
@@ -105,6 +119,52 @@ export const fireblocksProvider = {
       return fireblocksTransfer(transaction);
     },
     cancel: cancelTransaction,
+  },
+  vaults: {
+    async create(send, { name, customerRefId, idempotencyKey }): Promise<string | null> {
+      const response = await send({
+        method: "POST",
+        path: FIREBLOCKS_VAULT_ACCOUNTS_PATH,
+        idempotencyKey,
+        body: { name, customerRefId },
+      });
+      if (!isFireblocksSuccess(response)) throw fireblocksApiError(response);
+      // A success SDP cannot read may still have created the vault.
+      if (response.body === null) throw new ProviderCallError("unreadable_answer", response.status);
+      const created = fireblocksCreatedVaultSchema.safeParse(response.body);
+      return created.success ? created.data.id : null;
+    },
+    async addAsset(send, { vaultId, assetId, idempotencyKey }): Promise<void> {
+      const response = await send({
+        method: "POST",
+        path: fireblocksVaultAssetPath(vaultId, assetId),
+        idempotencyKey,
+        body: {},
+      });
+      // 409: the vault already holds the asset's wallet.
+      if (!isFireblocksSuccess(response) && response.status !== 409) {
+        throw fireblocksApiError(response);
+      }
+    },
+    async addresses(send, vaultId, assetId): Promise<VaultAddresses> {
+      const response = await send({
+        method: "GET",
+        path: fireblocksFirstAddressPath(vaultId, assetId),
+      });
+      if (!isFireblocksSuccess(response)) throw fireblocksApiError(response);
+      const list = fireblocksAddressListSchema.safeParse(response.body);
+      if (!list.success || list.data.addresses.length === 0) return { listed: false };
+      const first = fireblocksListedAddressSchema.safeParse(list.data.addresses[0]);
+      return { listed: true, first: first.success ? first.data.address : null };
+    },
+    async read(send, vaultId, assetId): Promise<CustodyVault> {
+      const response = await send({ method: "GET", path: fireblocksVaultPath(vaultId) });
+      if (!isFireblocksSuccess(response)) throw fireblocksApiError(response);
+      const vault = fireblocksVault(response.body, assetId);
+      if (vault.id !== vaultId)
+        throw new SigningError("Fireblocks vault identity mismatch", "CONFLICT");
+      return vault;
+    },
   },
 } as const satisfies CustodyProviderDefinition;
 

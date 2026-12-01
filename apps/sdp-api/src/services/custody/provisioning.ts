@@ -169,8 +169,8 @@ export function listFireblocksVaults(
   return listFireblocksVaultsInCustody(createRuntime(), access, options);
 }
 export function getFireblocksVault(
-  access: Parameters<typeof getFireblocksVaultInCustody>[1],
+  access: Parameters<typeof getFireblocksVaultInCustody>[0],
   id: string
 ) {
-  return getFireblocksVaultInCustody(createRuntime(), access, id);
+  return getFireblocksVaultInCustody(access, id);
 }

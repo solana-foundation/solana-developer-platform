@@ -1,6 +1,8 @@
 import { getBase64EncodedWireTransaction, isAddress, type Transaction } from "@solana/kit";
 import { z } from "zod";
-import type { ProposalRef } from "#/provider";
+import type { CustodyVault, ProposalRef, ProviderResponse } from "#/provider";
+import { SigningError } from "#/signing";
+import { FireblocksApiError } from "./http";
 
 /** https://developers.fireblocks.com/reference/createtransaction */
 export const FIREBLOCKS_TRANSACTIONS_PATH = "/v1/transactions";
@@ -135,3 +137,75 @@ export const fireblocksCancelAnswerSchema = z.object({ success: z.boolean() });
 export const fireblocksVaultAddressesAnswerSchema = z.object({
   addresses: z.tuple([z.object({ address: z.string().refine(isAddress) })]),
 });
+
+/** https://developers.fireblocks.com/reference/createvaultaccount */
+export const FIREBLOCKS_VAULT_ACCOUNTS_PATH = "/v1/vault/accounts";
+
+/**
+ * https://developers.fireblocks.com/reference/getvaultaccount. The vault paths below carry their
+ * ids unencoded, exactly as the token signs them.
+ */
+export function fireblocksVaultPath(vaultAccountId: string): string {
+  return `${FIREBLOCKS_VAULT_ACCOUNTS_PATH}/${vaultAccountId}`;
+}
+
+/** https://developers.fireblocks.com/reference/createvaultaccountasset */
+export function fireblocksVaultAssetPath(vaultAccountId: string, assetId: string): string {
+  return `${fireblocksVaultPath(vaultAccountId)}/${assetId}`;
+}
+
+/** The first page of one address, read while a new asset wallet is still being given one. */
+export function fireblocksFirstAddressPath(vaultAccountId: string, assetId: string): string {
+  return `${fireblocksVaultAssetPath(vaultAccountId, assetId)}/addresses_paginated?limit=1`;
+}
+
+export const fireblocksCreatedVaultSchema = z.object({ id: z.string().min(1) });
+
+export const fireblocksAddressListSchema = z.object({ addresses: z.array(z.unknown()) });
+
+export const fireblocksListedAddressSchema = z.object({ address: z.string().refine(isAddress) });
+
+export const fireblocksVaultSchema = z.object({
+  id: z.string().regex(/^\d{1,100}$/),
+  name: z.string(),
+  assets: z.array(z.object({ id: z.string() })),
+});
+
+/** One vault account as SDP shows it. Throws a {@link SigningError} when the answer is not one. */
+export function fireblocksVault(value: unknown, assetId: string): CustodyVault {
+  const parsed = fireblocksVaultSchema.safeParse(value);
+  if (!parsed.success)
+    throw new SigningError("Invalid Fireblocks vault response", "PROVIDER_NOT_CONFIGURED");
+  const item = parsed.data;
+  return {
+    id: item.id,
+    name: item.name.trim().slice(0, 256) || `Vault ${item.id}`,
+    hasSolanaWallet: item.assets.some((asset) => asset.id === assetId),
+  };
+}
+
+const fireblocksErrorCodeSchema = z.object({
+  code: z.union([
+    z.number(),
+    z
+      .string()
+      .regex(/^-?\d{1,10}$/)
+      .transform(Number),
+  ]),
+});
+
+export function isFireblocksSuccess(response: ProviderResponse): boolean {
+  return response.status >= 200 && response.status < 300;
+}
+
+/**
+ * The error callers of the vault handlers branch on, for an answer that is not a success. It
+ * keeps Fireblocks' numeric error code, never its text.
+ */
+export function fireblocksApiError(response: ProviderResponse): FireblocksApiError {
+  const error = fireblocksErrorCodeSchema.safeParse(response.body);
+  return new FireblocksApiError(
+    response.status,
+    error.success && Number.isSafeInteger(error.data.code) ? error.data.code : undefined
+  );
+}
