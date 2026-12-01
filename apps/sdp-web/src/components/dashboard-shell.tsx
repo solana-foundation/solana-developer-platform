@@ -146,6 +146,7 @@ function SidebarGroup({
               <div className="relative flex items-center">
                 <Link
                   href={projectHref(item.href)}
+                  prefetch={item.fullPrefetch ? true : "auto"}
                   onClick={() => {
                     // The chevron still toggles. This only ever opens, so a
                     // second click on the section you are already in does not
@@ -206,6 +207,7 @@ function SidebarGroup({
                         ) : (
                           <Link
                             href={projectHref(child.href)}
+                            prefetch={child.fullPrefetch ? true : "auto"}
                             onClick={onNavigate}
                             className={cn(
                               childNavItemBase,

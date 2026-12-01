@@ -24,12 +24,21 @@ export type SubNavItem = {
   /** Artwork drawn in place of an icon (a pinned wallet's logo). */
   leading?: ReactNode;
   disabled?: boolean;
+  /** As `NavItem.fullPrefetch`. */
+  fullPrefetch?: boolean;
 };
 
 export type NavItem = {
   label: string;
   href: string;
   icon: LucideIcon;
+  /**
+   * The sidebar loads this page in full ahead of the click, so opening it shows no route
+   * skeleton. Only for a page whose data the browser reads (`useDashboardRead`): the router
+   * keeps a prefetched page for minutes, and such a page re-reads what it was seeded with,
+   * where one that renders server data as props would show it that old.
+   */
+  fullPrefetch?: boolean;
   external?: boolean;
   children?: SubNavItem[];
   /** Marks the children as a collapsible disclosure group (chevron + persisted open state). */
@@ -104,10 +113,12 @@ export function getPaymentsActions(
     {
       label: t("Shared.dashboardShell.transactions"),
       href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.transactions,
+      fullPrefetch: true,
     },
     {
       label: t("Shared.dashboardShell.contacts"),
       href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.counterparty,
+      fullPrefetch: true,
     },
     {
       label: t("Shared.dashboardShell.pay"),
@@ -120,6 +131,7 @@ export function getPaymentsActions(
     {
       label: t("Shared.dashboardShell.requests"),
       href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.requests,
+      fullPrefetch: true,
     },
     {
       label: t("Shared.dashboardShell.newDesign.recurring"),
@@ -201,6 +213,7 @@ export function getNavSections(
                 label: t("Shared.dashboardShell.wallets"),
                 href: DASHBOARD_SIDE_NAV_HREFS.wallets,
                 icon: WalletIcon,
+                fullPrefetch: true,
                 ...(options.walletFavorites && options.walletFavorites.length > 0
                   ? { children: options.walletFavorites, subnavKey: "wallets" as const }
                   : {}),

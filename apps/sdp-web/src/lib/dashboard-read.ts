@@ -30,10 +30,10 @@ export type DashboardRead<Data> = (
 const REMOUNT_DEDUPE_MS = 2_000;
 
 /**
- * How old a seed may be and still stand as the key's first read. The router keeps a visited
- * page, seeds included, so a page returned to can hand over a seed from its first render; one
- * older than this is shown and then read again. Server and browser clocks can differ by a few
- * seconds, which this allows for.
+ * How old a seed may be and still stand as the key's first read. The router keeps a page the
+ * sidebar prefetched, seeds included, for minutes, so a page can hand over a seed rendered well
+ * before the click; one older than this is shown and then read again. Server and browser
+ * clocks can differ by a few seconds, which this allows for.
  */
 const SEED_FRESH_MS = 10_000;
 
