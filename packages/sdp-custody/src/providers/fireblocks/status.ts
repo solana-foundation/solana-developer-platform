@@ -5,7 +5,7 @@ import {
   isFireblocksTransactionFailed,
 } from "@sdp/types/fireblocks";
 import { getBase16Encoder, signatureBytes } from "@solana/kit";
-import { type Proposal, ProviderCallError } from "#/outcome";
+import { type Failed, type Proposal, ProviderCallError } from "#/outcome";
 import type { FireblocksTransaction } from "./api";
 
 /**
@@ -38,11 +38,16 @@ export function fireblocksProposal(transaction: FireblocksTransaction): Proposal
           phase: "failed",
           providerId,
           providerStatus,
-          reason: isFireblocksPolicyRefusal(transaction) ? "policy" : "provider",
+          reason: failureReason(transaction),
         };
       }
       return { phase: "pending", providerId, providerStatus };
   }
+}
+
+function failureReason(transaction: FireblocksTransaction): Failed["reason"] {
+  if (isFireblocksPolicyRefusal(transaction)) return "policy";
+  return transaction.status === "BLOCKED" ? "blocked" : "provider";
 }
 
 function broadcastConflict(): ProviderCallError {

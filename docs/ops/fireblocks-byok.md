@@ -188,9 +188,9 @@ and exact decimal payment/net amounts match the stored intent. Missing or mismat
 stay processing for reconciliation. The existing chain-finality job checks finalization.
 Terminal provider failures record their reason. A policy block (`BLOCKED` with
 `BLOCKED_BY_POLICY`) records the custody policy refusal instead: the message a refused signature
-gets and `CUSTODY_POLICY_REFUSED`, which a replay of the key answers with 422 (HOO-2478). RAW and PROGRAM_CALL
-signing answer the same block with 422 `CUSTODY_POLICY_REFUSED`; a `BLOCKED` without that
-sub-status keeps the 400 `SIGNING_BLOCKED` operation-policy hint. The transaction details page
+gets and `CUSTODY_POLICY_REFUSED`, which a replay of the key answers with 422 (HOO-2478). Sign-only
+signing answers the same block with 422 `CUSTODY_POLICY_REFUSED`; a `BLOCKED` without that
+sub-status answers 400 `SIGNING_BLOCKED`. The transaction details page
 refreshes every 15 seconds while pending. The bounded local signing timeout described below does not apply
 to these intents.
 Existing failed RAW attempts remain failed and are never retried by this implementation.

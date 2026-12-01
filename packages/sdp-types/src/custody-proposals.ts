@@ -122,8 +122,16 @@ export const CUSTODY_PROPOSAL_OBSERVED_PHASES = [
 export const CUSTODY_SIGNING_PHASES = ["pending", "signed", "failed", "cancelled"] as const;
 export type CustodySigningPhase = (typeof CUSTODY_SIGNING_PHASES)[number];
 
-/** Who ended a sign-only request without a signature: its policy, an approver, or the provider itself. */
-export const CUSTODY_SIGNING_FAILURE_REASONS = ["policy", "approver", "provider"] as const;
+/**
+ * Why a sign-only request ended without a signature: the wallet's policy refused it, the provider
+ * blocked it for another reason of its own setup, an approver ended it, or the provider failed.
+ */
+export const CUSTODY_SIGNING_FAILURE_REASONS = [
+  "policy",
+  "blocked",
+  "approver",
+  "provider",
+] as const;
 export type CustodySigningFailureReason = (typeof CUSTODY_SIGNING_FAILURE_REASONS)[number];
 
 /** System audit outcomes emitted by one successful proposal transition. */

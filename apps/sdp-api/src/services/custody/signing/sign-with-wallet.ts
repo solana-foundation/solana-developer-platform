@@ -10,7 +10,7 @@ import type { SignRequest } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
 import type { CustodyProvider } from "@sdp/types/custody";
 import { getAbortablePromise, type SignatureBytes } from "@solana/kit";
-import { custodyPolicyRefused } from "@/lib/errors";
+import { custodyPolicyRefused, signingBlocked } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 
@@ -318,6 +318,8 @@ function refusalFor(failed: Failed, provider: CustodyProvider): Error {
   switch (failed.reason) {
     case "policy":
       return custodyPolicyRefused(cause, provider);
+    case "blocked":
+      return signingBlocked(cause);
     // API callers do not yet see who ended a request; both answer as an unexpected error.
     case "approver":
     case "provider":
