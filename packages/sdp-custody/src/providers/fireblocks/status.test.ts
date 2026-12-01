@@ -4,22 +4,31 @@ import {
   FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES,
   FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
 } from "@sdp/types/fireblocks";
+import { getBase58Decoder, signature } from "@solana/kit";
 import { assert, describe, expect, it } from "vitest";
-import { type Proposal, ProviderCallError } from "#/outcome";
+import { type Proposal, ProviderCallError, type Transfer } from "#/outcome";
 import { fireblocksTransactionSchema } from "./api";
-import { fireblocksProposal } from "./status";
+import { fireblocksProposal, fireblocksTransfer } from "./status";
 
 const SIGNED_MESSAGE = { signature: { fullSig: "ab".repeat(64) } };
+const TX_SIGNATURE = signature(getBase58Decoder().decode(new Uint8Array(64).fill(7)));
+/** Transfer tx-1 as reported with no sub-status. */
+const TX_1 = { providerId: "tx-1", providerSubStatus: null } as const;
 const cancelled: ReadonlySet<string> = new Set(FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES);
 
-/** SDP's verdict on Fireblocks' answer about transaction tx-1. */
+/** SDP's verdict on Fireblocks' answer about sign-only request tx-1. */
 function verdictOn(answer: Record<string, unknown>): Proposal {
   return fireblocksProposal(fireblocksTransactionSchema.parse({ id: "tx-1", ...answer }));
 }
 
-function failureOn(answer: Record<string, unknown>): ProviderCallError {
+/** SDP's verdict on Fireblocks' answer about transfer tx-1. */
+function transferOn(answer: Record<string, unknown>): Transfer {
+  return fireblocksTransfer(fireblocksTransactionSchema.parse({ id: "tx-1", ...answer }));
+}
+
+function failureOf(read: () => Proposal | Transfer): ProviderCallError {
   try {
-    verdictOn(answer);
+    read();
   } catch (error) {
     assert.instanceOf(error, ProviderCallError);
     return error;
@@ -125,6 +134,141 @@ describe("fireblocksProposal", () => {
       { status: "PENDING_SIGNATURE", txHash: "5VERv8NMvzbJMEkV8xnrLkEaWRtSz" },
     ],
   ])("returns no verdict on %s", (_case, answer) => {
-    expect(failureOn(answer)).toMatchObject({ kind: "conflict", httpStatus: null });
+    expect(failureOf(() => verdictOn(answer))).toMatchObject({
+      kind: "conflict",
+      httpStatus: null,
+    });
+  });
+});
+
+describe("fireblocksTransfer", () => {
+  it("reads COMPLETED under a transaction signature as completed with the settlement reported", () => {
+    expect(
+      transferOn({
+        status: "COMPLETED",
+        txHash: TX_SIGNATURE,
+        destinationAddress: "recipient-address",
+        amountInfo: { amount: "1.5", netAmount: "1.5", requestedAmount: "1.5" },
+        feeCurrency: "SOL_TEST",
+        feeInfo: { networkFee: "0.000005" },
+      })
+    ).toEqual({
+      phase: "completed",
+      providerId: "tx-1",
+      providerStatus: "COMPLETED",
+      providerSubStatus: null,
+      settlement: {
+        signature: TX_SIGNATURE,
+        destinationAddress: "recipient-address",
+        amount: "1.5",
+        netAmount: "1.5",
+        requestedAmount: "1.5",
+        networkFee: { asset: "SOL_TEST", amount: "0.000005" },
+      },
+    });
+  });
+
+  it("reports no settlement detail Fireblocks left out", () => {
+    expect(
+      transferOn({ status: "COMPLETED", txHash: TX_SIGNATURE, feeCurrency: "SOL_TEST" })
+    ).toEqual({
+      phase: "completed",
+      providerId: "tx-1",
+      providerStatus: "COMPLETED",
+      providerSubStatus: null,
+      settlement: {
+        signature: TX_SIGNATURE,
+        destinationAddress: null,
+        amount: null,
+        netAmount: null,
+        requestedAmount: null,
+        networkFee: null,
+      },
+    });
+  });
+
+  it.each<[string, Record<string, unknown>, Transfer]>([
+    [
+      "COMPLETED without a transaction signature as executing",
+      { status: "COMPLETED" },
+      { ...TX_1, phase: "executing", providerStatus: "COMPLETED" },
+    ],
+    [
+      "COMPLETED with an empty transaction hash as executing",
+      { status: "COMPLETED", txHash: "" },
+      { ...TX_1, phase: "executing", providerStatus: "COMPLETED" },
+    ],
+    [
+      "an unrecognised status as executing",
+      { status: "SOME_FUTURE_STATUS" },
+      { ...TX_1, phase: "executing", providerStatus: "SOME_FUTURE_STATUS" },
+    ],
+    [
+      "a cancellation in progress as executing",
+      { status: "CANCELLING" },
+      { ...TX_1, phase: "executing", providerStatus: "CANCELLING" },
+    ],
+    [
+      "BLOCKED by policy as a policy refusal",
+      { status: "BLOCKED", subStatus: "BLOCKED_BY_POLICY" },
+      {
+        phase: "failed",
+        providerId: "tx-1",
+        providerStatus: "BLOCKED",
+        providerSubStatus: "BLOCKED_BY_POLICY",
+        reason: "policy",
+      },
+    ],
+    [
+      "BLOCKED with another sub-status as a block that is not a policy refusal",
+      { status: "BLOCKED", subStatus: "AMOUNT_TOO_SMALL" },
+      {
+        phase: "failed",
+        providerId: "tx-1",
+        providerStatus: "BLOCKED",
+        providerSubStatus: "AMOUNT_TOO_SMALL",
+        reason: "blocked",
+      },
+    ],
+    [
+      "a sub-status that is not a bare code as none",
+      { status: "FAILED", subStatus: "Insufficient funds" },
+      {
+        phase: "failed",
+        providerId: "tx-1",
+        providerStatus: "FAILED",
+        providerSubStatus: null,
+        reason: "provider",
+      },
+    ],
+  ])("reads %s", (_case, answer, verdict) => {
+    expect(transferOn(answer)).toEqual(verdict);
+  });
+
+  it.each(FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES)("keeps %s pending", (status) => {
+    expect(transferOn({ status })).toEqual({ ...TX_1, phase: "pending", providerStatus: status });
+  });
+
+  it.each(FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES)("reads %s as cancelled", (status) => {
+    expect(transferOn({ status })).toEqual({ ...TX_1, phase: "cancelled", providerStatus: status });
+  });
+
+  it.each(
+    FIREBLOCKS_FAILED_TRANSACTION_STATUSES.filter(
+      (status) => !cancelled.has(status) && status !== "BLOCKED"
+    )
+  )("reads %s as the provider's failure", (status) => {
+    expect(transferOn({ status })).toEqual({
+      ...TX_1,
+      phase: "failed",
+      providerStatus: status,
+      reason: "provider",
+    });
+  });
+
+  it("returns no verdict on a transaction hash that is not a signature", () => {
+    expect(
+      failureOf(() => transferOn({ status: "COMPLETED", txHash: "5VERv8NMvzbJMEkV8xnrLkEaWRtSz" }))
+    ).toMatchObject({ kind: "unreadable_answer", httpStatus: null });
   });
 });

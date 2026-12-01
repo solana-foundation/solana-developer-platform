@@ -6,11 +6,7 @@ import { testRuntime } from "#/test/runtime";
 import { readFireblocksAddressBook } from "./address-book";
 import { isFireblocksNativeAsset } from "./native-asset";
 import { provisionFireblocksVaultAccount } from "./provisioning";
-import {
-  type FireblocksTransferAccess,
-  readFireblocksTransfer,
-  resolveFireblocksTransferAsset,
-} from "./transfers";
+import { type FireblocksTransferAccess, resolveFireblocksTransferAsset } from "./transfers";
 import { listFireblocksVaults } from "./vaults";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -81,17 +77,6 @@ describe("Fireblocks provider boundaries", () => {
     await expect(
       resolveFireblocksTransferAsset(catalogue(undefined), access(), "SOL", "mint")
     ).rejects.toThrow("not uniquely supported");
-  });
-  it.each([
-    { source: [] },
-    { amountInfo: { netAmount: "-1" } },
-    { feeInfo: { networkFee: 1 } },
-    { status: "untrusted status" },
-  ])("rejects malformed transfer detail %j", async (patch) => {
-    const rt = testRuntime(async () => Response.json({ id: "tx", status: "COMPLETED", ...patch }));
-    await expect(readFireblocksTransfer(rt, access(), "external-id")).rejects.toThrow(
-      "Invalid Fireblocks transfer response"
-    );
   });
   it("does not cache malformed address-book replies", async () => {
     let malformed = true;
