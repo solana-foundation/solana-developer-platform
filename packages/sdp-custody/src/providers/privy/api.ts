@@ -10,6 +10,7 @@ import {
   type Transaction,
 } from "@solana/kit";
 import { z } from "zod";
+import type { ProviderResponse } from "#/provider";
 
 /** https://docs.privy.io/api-reference/wallets/get */
 export function privyWalletPath(walletId: string): string {
@@ -24,6 +25,52 @@ export function privyRpcPath(walletId: string): string {
 export const privyWalletAnswerSchema = z.object({
   chain_type: z.literal("solana"),
   address: z.string().refine(isAddress),
+});
+
+/** https://docs.privy.io/api-reference/wallets/create */
+export const PRIVY_WALLETS_PATH = "/wallets";
+
+/** A wallet looked up by the external id SDP created it under. */
+export function privyExternalWalletPath(externalId: string): string {
+  return `/wallets/ext_wal_${encodeURIComponent(externalId)}`;
+}
+
+export function privyCreateWalletBody(externalId: string | undefined) {
+  return externalId ? { chain_type: "solana", external_id: externalId } : { chain_type: "solana" };
+}
+
+/** The fields SDP reads from a Privy wallet. Its callers check them, so each may be absent. */
+export const privyWalletRecordSchema = z
+  .object({
+    id: z.string().nullish(),
+    address: z.string().nullish(),
+    archived_at: z.unknown(),
+    chain_type: z.string().nullish(),
+    external_id: z.string().nullish(),
+  })
+  .transform((wallet) => ({
+    walletId: wallet.id ?? undefined,
+    address: wallet.address ?? undefined,
+    externalId: wallet.external_id ?? undefined,
+    chain: wallet.chain_type ?? undefined,
+    archived: wallet.archived_at != null,
+  }));
+
+/** Privy answers a wrong secret or an unknown app ID with this 400 code, never with 401. */
+const PRIVY_INVALID_CREDENTIALS_CODE = "missing_or_invalid_privy_app_id";
+const privyErrorBodySchema = z.object({ code: z.string() });
+
+/** Whether a 400 answer is Privy refusing the credential, rather than refusing the request. */
+export function isPrivyCredentialRefusal(response: ProviderResponse): boolean {
+  const error = privyErrorBodySchema.safeParse(response.body);
+  return error.success && error.data.code === PRIVY_INVALID_CREDENTIALS_CODE;
+}
+
+export const privyWalletListAnswerSchema = z.object({ data: z.array(z.unknown()) });
+
+export const privyWalletPolicyAnswerSchema = z.object({
+  id: z.string(),
+  policy_ids: z.array(z.string().min(1)),
 });
 
 export function privySignTransactionBody(transaction: Transaction): Record<string, unknown> {
