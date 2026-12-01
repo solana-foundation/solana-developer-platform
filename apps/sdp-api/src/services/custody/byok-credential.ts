@@ -50,7 +50,7 @@ const byokCredentialAuthenticationSchema = z.discriminatedUnion("provider", [
 ]);
 export type ByokCredentialAuthentication = z.infer<typeof byokCredentialAuthenticationSchema>;
 
-/** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form keychain consumes. */
+/** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form the Fireblocks sender imports. */
 export function credentialPayload(
   provider: ByokCustodyProvider,
   fields: ByokCredentialSecretFields,

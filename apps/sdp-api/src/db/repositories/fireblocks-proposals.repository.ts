@@ -43,7 +43,7 @@ export class FireblocksProposalsRepository {
     walletId: string;
     accountFingerprint: string;
     sourceAddress: string;
-    operation: "RAW" | "PROGRAM_CALL";
+    operation: "PROGRAM_CALL";
     assetId: string;
     movement: MovementId;
     deadline: string;
@@ -312,8 +312,8 @@ export class FireblocksProposalsRepository {
       const at = new Date().toISOString();
       // A create response lost before its status arrives leaves the proposal in
       // submitting although the provider accepted it. Record the status the
-      // create would have reported, with the identity the unchanged keychain
-      // hook found, so the cancellation below keeps its acknowledgement instead
+      // create would have reported, with the identity the withdrawal found by
+      // external id, so the cancellation below keeps its acknowledgement instead
       // of reconciliation sending the same cancellation again.
       const stopped =
         providerTransactionId !== undefined && current.state.providerTransactionId === null

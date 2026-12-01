@@ -20,7 +20,7 @@ const WITHDRAWAL_PROVIDER_TIMEOUT_MS = 10_000;
  * provider calls above and the write that records their outcome. The wait for a signature ends
  * this much before the call's bound, so the withdrawal finishes inside it.
  */
-export const PROPOSAL_WITHDRAWAL_ALLOWANCE_MS = WITHDRAWAL_PROVIDER_TIMEOUT_MS + 2_000;
+const PROPOSAL_WITHDRAWAL_ALLOWANCE_MS = WITHDRAWAL_PROVIDER_TIMEOUT_MS + 2_000;
 
 /**
  * Where SDP records a Custody Proposal it waits on inside a request. A wallet with none is
