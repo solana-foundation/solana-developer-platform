@@ -1,7 +1,5 @@
 "use client";
 
-import type { Counterparty } from "@sdp/types/counterparties";
-import type { CounterpartyAccountSummary } from "@sdp/types/payments";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -22,8 +20,11 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { toast } from "sonner";
+import { useSWRConfig } from "swr";
+import { CounterpartyMenuLoading } from "@/app/(session)/dashboard/[projectId]/payments/counterparty-menu-loading";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { formatDate } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
@@ -41,7 +42,13 @@ import {
   type EntityType,
   filterDirectory,
 } from "./counterparty-directory-filter";
+import type {
+  CounterpartyDirectory,
+  DirectoryAddresses,
+  DirectoryCounterparty,
+} from "./counterparty-page.data";
 import { DeleteCounterpartyDialog } from "./delete-counterparty-dialog";
+import { useContactsChanged, useCounterpartyDirectory } from "./use-counterparty-directory";
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -59,19 +66,6 @@ function addressFilterLabel(t: Translate, value: AddressFilter): string {
   return value === "with"
     ? t("DashboardPayments.counterparty.hasAddress")
     : t("DashboardPayments.counterparty.noAddress");
-}
-
-interface CounterpartyWorkspaceProps {
-  counterparties: Counterparty[];
-  /** The directory's full size; more than `counterparties.length` when the load was capped. */
-  total: number;
-  /** True when the directory could not be read, so an empty list is not an empty directory. */
-  directoryFailed?: boolean;
-  accounts: CounterpartyAccountSummary[];
-  /** The project's saved account count; more than `accounts.length` when that load was capped. */
-  accountsTotal?: number;
-  /** True when the saved addresses could not all be read, so a missing one may just be unread. */
-  accountsFailed?: boolean;
 }
 
 function EmptyDirectory() {
@@ -103,14 +97,26 @@ function EmptyDirectory() {
 /** The directory could not be read: say so rather than offer to add a first contact. */
 function DirectoryLoadFailed() {
   const t = useTranslations();
-  const router = useRouter();
+  const { mutate } = useSWRConfig();
+  const [retrying, setRetrying] = useState(false);
+  async function retry() {
+    setRetrying(true);
+    await mutate(paymentsQueryKeys.counterpartyDirectory());
+    setRetrying(false);
+  }
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col">
       <ListEmptyState
         message={t("DashboardPayments.counterparty.directoryLoadFailed")}
         description={t("DashboardPayments.counterparty.directoryLoadFailedDescription")}
         action={
-          <Button type="button" variant="outline" size="sm" onClick={() => router.refresh()}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            loading={retrying}
+            onClick={() => void retry()}
+          >
             {t("Shared.SharedComponents.retry")}
           </Button>
         }
@@ -119,35 +125,56 @@ function DirectoryLoadFailed() {
   );
 }
 
-/** What the list could not load: contacts past the directory cap, and unread saved addresses. */
+/** Whether every saved address was read, so a contact showing none has none. */
+function addressesComplete(addresses: DirectoryAddresses): boolean {
+  switch (addresses.status) {
+    case "read":
+      return addresses.total <= addresses.accounts.length;
+    case "failed":
+      return false;
+    default:
+      return addresses satisfies never;
+  }
+}
+
+/**
+ * What the list could not load or refresh: contacts past the directory cap, unread saved
+ * addresses, and a refresh that failed, which keeps the rows last read.
+ */
 function DirectoryNotices({
   loaded,
   total,
-  accountsLoaded,
-  accountsTotal,
-  accountsFailed,
+  addresses,
+  refreshFailed,
 }: {
   loaded: number;
   total: number;
-  accountsLoaded: number;
-  accountsTotal: number;
-  accountsFailed: boolean;
+  addresses: DirectoryAddresses;
+  refreshFailed: boolean;
 }) {
   const t = useTranslations();
   const directoryCapped = total > loaded;
-  const addressesCapped = accountsTotal > accountsLoaded;
-  if (!directoryCapped && !accountsFailed && !addressesCapped) return null;
-  let addressesNotice: string | null = null;
-  if (accountsFailed) {
-    addressesNotice = t("DashboardPayments.counterparty.addressesLoadFailed");
-  } else if (addressesCapped) {
-    addressesNotice = t("DashboardPayments.counterparty.addressesCapped", {
-      count: accountsLoaded,
-      total: accountsTotal,
-    });
+  let addressesNotice: string | null;
+  switch (addresses.status) {
+    case "failed":
+      addressesNotice = t("DashboardPayments.counterparty.addressesLoadFailed");
+      break;
+    case "read":
+      addressesNotice =
+        addresses.total > addresses.accounts.length
+          ? t("DashboardPayments.counterparty.addressesCapped", {
+              count: addresses.accounts.length,
+              total: addresses.total,
+            })
+          : null;
+      break;
+    default:
+      addressesNotice = addresses satisfies never;
   }
+  if (!directoryCapped && addressesNotice === null && !refreshFailed) return null;
   return (
     <div className="space-y-1 text-meta text-tertiary">
+      {refreshFailed ? <p>{t("DashboardPayments.counterparty.directoryRefreshFailed")}</p> : null}
       {directoryCapped ? (
         <p>{t("DashboardPayments.counterparty.directoryCapped", { count: loaded, total })}</p>
       ) : null}
@@ -293,10 +320,10 @@ function CounterpartyRow({
   addressesLoaded,
   onDelete,
 }: {
-  counterparty: Counterparty;
+  counterparty: DirectoryCounterparty;
   addresses: string[];
   addressesLoaded: boolean;
-  onDelete: (counterparty: Counterparty) => void;
+  onDelete: (counterparty: DirectoryCounterparty) => void;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -378,44 +405,69 @@ function CounterpartyRow({
 }
 
 /**
- * The Contact list. The directory API has no search or filters, so the page loads the
- * directory (up to a cap) with every saved Solana address (up to its own cap) once, and
- * searches, filters and pages it here. When either cap cut the load short, the list says so.
+ * The Contact list, read through its one key. The directory API has no search or filters, so
+ * the list reads the directory (up to a cap) with every saved Solana address (up to its own
+ * cap) at once, and searches, filters and pages it here.
  */
-export function CounterpartyWorkspace({
-  counterparties: initialCounterparties,
-  total,
-  directoryFailed = false,
-  accounts,
-  accountsTotal = accounts.length,
-  accountsFailed = false,
-}: CounterpartyWorkspaceProps) {
+export function CounterpartyWorkspace() {
+  const directory = useCounterpartyDirectory();
+  switch (directory.status) {
+    case "loading":
+      return <CounterpartyMenuLoading overview="counterparty-directory" />;
+    case "error":
+      return <DirectoryLoadFailed />;
+    case "ready":
+      return directory.data.counterparties.length === 0 ? (
+        <EmptyDirectory />
+      ) : (
+        <CounterpartyDirectoryList
+          directory={directory.data}
+          refreshFailed={directory.refreshError !== null}
+        />
+      );
+    default:
+      return directory satisfies never;
+  }
+}
+
+/**
+ * The directory's rows, searched, filtered and paged here. When a cap cut the read short, or a
+ * refresh failed, the list says so above the rows it last read.
+ */
+function CounterpartyDirectoryList({
+  directory,
+  refreshFailed,
+}: {
+  directory: CounterpartyDirectory;
+  refreshFailed: boolean;
+}) {
   const t = useTranslations();
-  const router = useRouter();
+  const contactsChanged = useContactsChanged();
+  const { counterparties: loadedCounterparties, total, addresses } = directory;
   // Contacts whose delete is in flight or done, hidden until the refreshed directory drops them.
-  // The rows themselves always come from the props, so a refresh lands in the list.
+  // The rows themselves always come from the read, so a refresh lands in the list.
   const [deletedIds, setDeletedIds] = useState<ReadonlySet<string>>(() => new Set());
   const counterparties = useMemo(
-    () => initialCounterparties.filter((counterparty) => !deletedIds.has(counterparty.id)),
-    [initialCounterparties, deletedIds]
+    () => loadedCounterparties.filter((counterparty) => !deletedIds.has(counterparty.id)),
+    [loadedCounterparties, deletedIds]
   );
   const [query, setQuery] = useState("");
   const [typeFilter, setTypeFilter] = useState<EntityType | undefined>();
   const [addressFilter, setAddressFilter] = useState<AddressFilter | undefined>();
   const [pageSize, setPageSize] = useState(25);
   const [page, setPage] = useState(1);
-  const [pendingDelete, setPendingDelete] = useState<Counterparty | null>(null);
-  const addressesLoaded = !accountsFailed && accountsTotal <= accounts.length;
+  const [pendingDelete, setPendingDelete] = useState<DirectoryCounterparty | null>(null);
+  const addressesLoaded = addressesComplete(addresses);
 
   const addressesByCounterparty = useMemo(() => {
     const byId = new Map<string, string[]>();
-    for (const account of accounts) {
+    for (const account of addresses.accounts) {
       const list = byId.get(account.counterpartyId) ?? [];
       list.push(account.address);
       byId.set(account.counterpartyId, list);
     }
     return byId;
-  }, [accounts]);
+  }, [addresses]);
 
   const filtered = useMemo(
     () =>
@@ -461,11 +513,7 @@ export function CounterpartyWorkspace({
     toast.success(t("DashboardPayments.counterparty.deleted", { name: target.displayName }), {
       position: "bottom-right",
     });
-    router.refresh();
-  }
-
-  if (initialCounterparties.length === 0) {
-    return directoryFailed ? <DirectoryLoadFailed /> : <EmptyDirectory />;
+    await contactsChanged("on_screen");
   }
 
   return (
@@ -482,11 +530,10 @@ export function CounterpartyWorkspace({
         onPageSizeChange={resetPage(setPageSize)}
       />
       <DirectoryNotices
-        loaded={initialCounterparties.length}
+        loaded={loadedCounterparties.length}
         total={total}
-        accountsLoaded={accounts.length}
-        accountsTotal={accountsTotal}
-        accountsFailed={accountsFailed}
+        addresses={addresses}
+        refreshFailed={refreshFailed}
       />
       {rows.length === 0 ? (
         <p className="py-12 text-center text-body text-tertiary">

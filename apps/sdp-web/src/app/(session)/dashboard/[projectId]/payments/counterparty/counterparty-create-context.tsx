@@ -29,6 +29,7 @@ import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
 import { useZodForm, type ZodFormApi } from "@/lib/use-zod-form";
 import { defaultBasics } from "./counterparty-create-defaults";
 import { useAddressScreeningEnabled } from "./use-address-screening";
+import { useContactsChanged } from "./use-counterparty-directory";
 
 /**
  * An address waiting on the person's call: one the screening flagged or could not screen
@@ -71,6 +72,7 @@ export function CounterpartyCreateProvider({
   const href = useProjectHref();
   const t = useTranslations();
   const notice = useOutcomeUnknownNotice(paymentsQueryKeys.isCounterpartyListKey);
+  const contactsChanged = useContactsChanged();
 
   const resolveValidationMessage = useMemo(
     () => (message: string) =>
@@ -89,17 +91,17 @@ export function CounterpartyCreateProvider({
   const screeningEnabled = useAddressScreeningEnabled();
 
   // Where the contact goes once it exists: the caller's hand-off (a dialog inside a flow), or
-  // the directory.
+  // the directory, which reads the contacts afresh.
   const complete = useCallback(
-    (created: Counterparty) => {
+    async (created: Counterparty) => {
       if (onCreated) {
         onCreated(created);
         return;
       }
-      router.refresh();
+      await contactsChanged("off_screen");
       router.push(href("/dashboard/payments/counterparty"));
     },
-    [onCreated, router, href]
+    [onCreated, router, href, contactsChanged]
   );
 
   // Saves the address on the contact just created. A failure keeps the form open on it (the
@@ -186,7 +188,7 @@ export function CounterpartyCreateProvider({
 
       const address = basicsResult.data.walletAddress;
       if (address === undefined) {
-        complete(created);
+        await complete(created);
         return;
       }
       const warning = screeningEnabled ? await screen(address) : null;
@@ -194,7 +196,7 @@ export function CounterpartyCreateProvider({
         setFlaggedAddress({ counterparty: created, address, message: warning, reason: "flagged" });
         return;
       }
-      if (await attachAddress(created, address)) complete(created);
+      if (await attachAddress(created, address)) await complete(created);
     } catch (err) {
       setSubmitError(
         err instanceof Error ? err.message : t("DashboardPayments.counterparty.somethingWentWrong")
@@ -210,7 +212,7 @@ export function CounterpartyCreateProvider({
     try {
       if (await attachAddress(flaggedAddress.counterparty, flaggedAddress.address)) {
         setFlaggedAddress(null);
-        complete(flaggedAddress.counterparty);
+        await complete(flaggedAddress.counterparty);
       }
     } finally {
       setSubmitting(false);
@@ -221,7 +223,7 @@ export function CounterpartyCreateProvider({
     if (!flaggedAddress) return;
     const { counterparty } = flaggedAddress;
     setFlaggedAddress(null);
-    complete(counterparty);
+    void complete(counterparty);
   }, [flaggedAddress, complete]);
 
   const value = useMemo(

@@ -16,6 +16,8 @@ export interface CounterpartyRequirementsParams {
 
 export const paymentsQueryKeys = {
   actionCounterparties: () => "payments-action-counterparties",
+  /** The Contacts list: every contact up to its cap, with their saved addresses. */
+  counterpartyDirectory: () => "payments-counterparty-directory",
   actionWallets: () => "payments-action-wallets",
   walletAddressQr: (address: string) => ["payments-wallet-address-qr", address] as const,
   walletDeposits: (custodyWalletId: string) =>
@@ -32,6 +34,7 @@ export const paymentsQueryKeys = {
   /** The counterparty lists a new counterparty or account appears in. */
   isCounterpartyListKey: (key: Arguments) =>
     key === paymentsQueryKeys.actionCounterparties() ||
+    key === paymentsQueryKeys.counterpartyDirectory() ||
     (Array.isArray(key) &&
       (key[0] === "counterparty-accounts" ||
         key[0] === "counterparty-provider-accounts" ||

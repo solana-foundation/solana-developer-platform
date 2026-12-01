@@ -1,21 +1,21 @@
-import type { Counterparty } from "@sdp/types/counterparties";
+import type { DirectoryCounterparty } from "./counterparty-page.data";
 
 export type AddressFilter = "with" | "without";
-export type EntityType = Counterparty["entityType"];
+export type EntityType = DirectoryCounterparty["entityType"];
 
 /**
  * The directory rows that match the search and filters. The search reads the name, external
  * ID, contact ID and saved addresses; `addressFilter` is left undefined while it is not offered.
  */
 export function filterDirectory(
-  counterparties: Counterparty[],
+  counterparties: DirectoryCounterparty[],
   addressesByCounterparty: ReadonlyMap<string, string[]>,
   {
     query,
     typeFilter,
     addressFilter,
   }: { query: string; typeFilter?: EntityType; addressFilter?: AddressFilter }
-): Counterparty[] {
+): DirectoryCounterparty[] {
   const needle = query.trim().toLowerCase();
   return counterparties.filter((counterparty) => {
     const addresses = addressesByCounterparty.get(counterparty.id) ?? [];

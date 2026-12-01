@@ -1,13 +1,13 @@
-import type {
-  Counterparty,
-  CounterpartyResponse,
-  ListCounterpartiesResponse,
+import {
+  COUNTERPARTY_ENTITY_TYPES,
+  type Counterparty,
+  type CounterpartyResponse,
+  type ListCounterpartiesResponse,
 } from "@sdp/types/counterparties";
 import type { PaginatedResponse } from "@sdp/types/pagination";
-import type {
-  CounterpartyAccountSummary,
-  ListProjectCounterpartyAccountsResponse,
-} from "@sdp/types/payments";
+import type { CounterpartyAccountSummary } from "@sdp/types/payments";
+import { z } from "zod";
+import { dashboardRequest } from "@/lib/dashboard-fetch";
 import type { SdpApiClient } from "@/lib/sdp-api";
 
 const COUNTERPARTY_PAGE_SIZE = 10;
@@ -86,73 +86,163 @@ export async function fetchCounterparty(
 
 /** The most contacts the Contact list loads for local search and filtering. */
 const CONTACT_DIRECTORY_CAP = 500;
+/** The most saved addresses the Contact list loads for its Address column and address search. */
+const CONTACT_ADDRESSES_CAP = CONTACT_DIRECTORY_CAP * 2;
 const DIRECTORY_PAGE_SIZE = 100;
 
+const directoryCounterpartySchema = z.object({
+  id: z.string(),
+  displayName: z.string(),
+  entityType: z.enum(COUNTERPARTY_ENTITY_TYPES),
+  externalId: z.string().nullable(),
+  createdAt: z.string(),
+}) satisfies z.ZodType<
+  Pick<Counterparty, "id" | "displayName" | "entityType" | "externalId" | "createdAt">
+>;
+
+/** A Contact list row: what the list shows and searches of a contact. */
+export type DirectoryCounterparty = z.infer<typeof directoryCounterpartySchema>;
+
+const directoryPageSchema = z.object({
+  data: z.object({ counterparties: z.array(directoryCounterpartySchema), total: z.number() }),
+});
+
+const directoryAddressSchema = z.object({
+  counterpartyId: z.string(),
+  address: z.string(),
+}) satisfies z.ZodType<Pick<CounterpartyAccountSummary, "counterpartyId" | "address">>;
+
+export type DirectoryAddress = z.infer<typeof directoryAddressSchema>;
+
+const directoryAddressesPageSchema = z.object({
+  data: z.object({ accounts: z.array(directoryAddressSchema), total: z.number() }),
+});
+
 /**
- * Every counterparty up to `cap`, read in pages of 100. The list API has no search or type
- * filter, so the Contact list loads the directory once and searches it locally.
- *
- * @param request - Authenticated API request function.
- * @param cap - Most rows to read.
- * @returns The loaded counterparties and the directory's full total.
+ * The project's saved addresses as the Contact list read them. `total` is the project's full
+ * account count, so the list can say when the cap left some unloaded. A `failed` read keeps the
+ * pages read before the failure, and the list says the rest could not be loaded.
  */
-export async function fetchCounterpartyDirectory(
-  request: SdpApiClient["request"],
-  cap = CONTACT_DIRECTORY_CAP
-): Promise<PaginatedResponse<Counterparty>> {
-  const first = await fetchCounterparties(request, { page: 1, pageSize: DIRECTORY_PAGE_SIZE });
-  if (!first.ok) return first;
-  const target = Math.min(first.total, cap);
-  const pages = Math.ceil(target / DIRECTORY_PAGE_SIZE);
+export type DirectoryAddresses =
+  | { status: "read"; accounts: DirectoryAddress[]; total: number }
+  | { status: "failed"; accounts: DirectoryAddress[]; total: number };
+
+/** The Contact list's one read: the directory up to its cap, and the saved addresses. */
+export interface CounterpartyDirectory {
+  counterparties: DirectoryCounterparty[];
+  /** The directory's full size; more than `counterparties.length` when the read was capped. */
+  total: number;
+  addresses: DirectoryAddresses;
+}
+
+/**
+ * Sends one page request of the directory read: to the API from the server, through the
+ * dashboard's proxy from the browser. Both read the same pages and parse them alike.
+ */
+type DirectoryPageRequest = (
+  resource: "counterparties" | "accounts",
+  query: URLSearchParams
+) => Promise<Response>;
+
+function directoryPageQuery(page: number): URLSearchParams {
+  return new URLSearchParams({ page: String(page), pageSize: String(DIRECTORY_PAGE_SIZE) });
+}
+
+async function readDirectoryPage(
+  send: DirectoryPageRequest,
+  page: number
+): Promise<z.infer<typeof directoryPageSchema>["data"]> {
+  const response = await send("counterparties", directoryPageQuery(page));
+  if (!response.ok) {
+    throw new Error(`Contacts read failed (${response.status}): ${await response.text()}`);
+  }
+  return directoryPageSchema.parse(await response.json()).data;
+}
+
+/**
+ * Every counterparty up to the cap, read in pages of 100. The list API has no search or type
+ * filter, so the Contact list loads the directory once and searches it locally.
+ */
+async function readDirectoryCounterparties(
+  send: DirectoryPageRequest
+): Promise<Pick<CounterpartyDirectory, "counterparties" | "total">> {
+  const first = await readDirectoryPage(send, 1);
+  const pages = Math.ceil(Math.min(first.total, CONTACT_DIRECTORY_CAP) / DIRECTORY_PAGE_SIZE);
   const rest = await Promise.all(
-    Array.from({ length: Math.max(0, pages - 1) }, (_, index) =>
-      fetchCounterparties(request, { page: index + 2, pageSize: DIRECTORY_PAGE_SIZE })
-    )
+    Array.from({ length: Math.max(0, pages - 1) }, (_, index) => readDirectoryPage(send, index + 2))
   );
-  const failed = rest.find((result) => !result.ok);
-  if (failed) return failed;
   // The pages are offsets into a list ordered by creation time alone, so a contact created in
   // the same instant as its neighbour can land on two pages; keep the first copy.
   const seen = new Set<string>();
-  const data = [first, ...rest]
-    .flatMap((result) => result.data)
+  const counterparties = [first, ...rest]
+    .flatMap((page) => page.counterparties)
     .filter((counterparty) => {
       if (seen.has(counterparty.id)) return false;
       seen.add(counterparty.id);
       return true;
     });
-  return { ok: true, data: data.slice(0, cap), total: first.total };
+  return { counterparties: counterparties.slice(0, CONTACT_DIRECTORY_CAP), total: first.total };
+}
+
+/** The project's saved Solana addresses across every counterparty, one page at a time. */
+async function readDirectoryAddresses(send: DirectoryPageRequest): Promise<DirectoryAddresses> {
+  const accounts: DirectoryAddress[] = [];
+  let total = 0;
+  for (let page = 1; accounts.length < CONTACT_ADDRESSES_CAP; page += 1) {
+    let response: Response;
+    try {
+      response = await send("accounts", directoryPageQuery(page));
+    } catch {
+      // The request never answered: the addresses read so far stay, and the list says the rest
+      // could not be loaded.
+      return { status: "failed", accounts, total };
+    }
+    if (!response.ok) return { status: "failed", accounts, total };
+    const { data } = directoryAddressesPageSchema.parse(await response.json());
+    total = data.total;
+    accounts.push(...data.accounts);
+    if (data.accounts.length < DIRECTORY_PAGE_SIZE || accounts.length >= total) break;
+  }
+  return {
+    status: "read",
+    accounts: accounts.slice(0, CONTACT_ADDRESSES_CAP),
+    total: Math.max(total, accounts.length),
+  };
+}
+
+async function readDirectory(send: DirectoryPageRequest): Promise<CounterpartyDirectory> {
+  const [directory, addresses] = await Promise.all([
+    readDirectoryCounterparties(send),
+    readDirectoryAddresses(send),
+  ]);
+  return { ...directory, addresses };
 }
 
 /**
- * The project's saved Solana addresses across every counterparty, up to `cap`, for the Contact
- * list's Address column and address search. `total` is the project's full account count, so
- * the list can say when the cap left some contacts' addresses unloaded.
- *
- * @param request - Authenticated API request function.
- * @param cap - Most accounts to read.
- * @returns The accounts and the full total, or what was read when they could not all be read.
+ * The Contact list's read on the server, for the page to seed: it resolves to exactly what
+ * {@link fetchCounterpartyDirectoryFromBrowser} does, and rejects when the directory cannot be
+ * read.
  */
-export async function fetchProjectCounterpartyAccounts(
-  request: SdpApiClient["request"],
-  cap = CONTACT_DIRECTORY_CAP * 2
-): Promise<{ ok: boolean; data: CounterpartyAccountSummary[]; total: number }> {
-  const accounts: CounterpartyAccountSummary[] = [];
-  let total = 0;
-  for (let page = 1; accounts.length < cap; page += 1) {
-    try {
-      const response = await request(
-        `/v1/counterparties/accounts?page=${page}&pageSize=${DIRECTORY_PAGE_SIZE}`
-      );
-      if (!response.ok) return { ok: false, data: accounts, total };
-      const json = (await response.json()) as { data?: ListProjectCounterpartyAccountsResponse };
-      const rows = json.data?.accounts ?? [];
-      total = json.data?.total ?? total;
-      accounts.push(...rows);
-      if (rows.length < DIRECTORY_PAGE_SIZE || accounts.length >= total) break;
-    } catch {
-      return { ok: false, data: accounts, total };
-    }
-  }
-  return { ok: true, data: accounts.slice(0, cap), total: Math.max(total, accounts.length) };
+export function readCounterpartyDirectory(
+  request: SdpApiClient["request"]
+): Promise<CounterpartyDirectory> {
+  return readDirectory((resource, query) =>
+    request(
+      resource === "counterparties"
+        ? `/v1/counterparties?${query.toString()}`
+        : `/v1/counterparties/accounts?${query.toString()}`
+    )
+  );
+}
+
+/** The Contact list's read from the browser, through the dashboard's proxy. */
+export function fetchCounterpartyDirectoryFromBrowser(): Promise<CounterpartyDirectory> {
+  return readDirectory((resource, query) =>
+    dashboardRequest(
+      resource === "counterparties"
+        ? `/api/dashboard/counterparty?${query.toString()}`
+        : `/api/dashboard/counterparty/accounts?${query.toString()}`,
+      { method: "GET", cache: "no-store" }
+    )
+  );
 }
