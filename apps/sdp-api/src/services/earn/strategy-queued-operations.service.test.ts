@@ -278,6 +278,30 @@ describe("shared strategy withdrawal options", () => {
     );
   });
 
+  it("plans a new queue-only provider by capability, with no planner change", async () => {
+    // A provider SDP has never heard of: no instant builder, just the shared queue capability.
+    resolve.mockReturnValue({
+      buildVaultDeposit: vi.fn(),
+      readVaultPositions: vi.fn(),
+      sponsoredPrograms: vi.fn(),
+      getWithdrawalOptions: queued.getWithdrawalOptions,
+      quoteQueuedWithdrawal: queued.quoteQueuedWithdrawal,
+      buildQueuedWithdrawalRequest: vi.fn(),
+      buildQueuedWithdrawalCancel: vi.fn(),
+      readQueuedWithdrawalRequests: vi.fn(),
+      readQueuedWithdrawalRequest: vi.fn(),
+      decodeQueuedWithdrawalLifecycleEvents: vi.fn(),
+    });
+    const prepared = await choices({ position: { ...position, provider: "acme" }, shares: "2" });
+    expect(prepared.options).toEqual([
+      expect.objectContaining({
+        id: "solver_queue:25:120",
+        settlement: "delayed",
+        mechanism: "solver_queue",
+      }),
+    ]);
+  });
+
   it("keeps direct-only exits available without queue capabilities", async () => {
     resolve.mockReturnValue(direct);
     const prepared = await choices({ position, shares: "2" });
