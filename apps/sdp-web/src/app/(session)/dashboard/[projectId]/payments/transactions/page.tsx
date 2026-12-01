@@ -33,6 +33,12 @@ export default async function TransactionsPage({ searchParams }: TransactionsPag
   const apiClient = await trace.step("create_sdp_api_client", () =>
     createSdpApiClient(trace.childContext("dashboard.payments.transactions.api"))
   );
+  const query = transactionsApiQuery(filters);
+  // Started beside the filter inputs and never awaited: the seed handles its own failure.
+  const transactionsSeed = seedDashboardRead(
+    paymentsQueryKeys.transactions({ query }),
+    fetchTransactionsPage(apiClient, query)
+  );
   const [issuedTokensByMint, wallets, counterparties] = await Promise.all([
     trace.step("fetch_issued_tokens", () =>
       fetchIssuedTokensByMintWhenIssuanceEnabled(apiClient.request)
@@ -43,15 +49,9 @@ export default async function TransactionsPage({ searchParams }: TransactionsPag
     ),
   ]);
   trace.log({ ok: true });
-  const query = transactionsApiQuery(filters);
-  // Started last and never awaited: nothing above can fail or wait once it is in flight, so
-  // the list is always there to see how it ends.
-  const transactionsRead = fetchTransactionsPage(apiClient, query);
 
   return (
-    <DashboardReadSeeds
-      seeds={[seedDashboardRead(paymentsQueryKeys.transactions({ query }), transactionsRead)]}
-    >
+    <DashboardReadSeeds seeds={[transactionsSeed]}>
       <TransactionsWorkspace
         initialFilters={filters}
         modules={modules}

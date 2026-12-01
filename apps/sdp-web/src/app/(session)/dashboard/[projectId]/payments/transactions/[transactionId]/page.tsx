@@ -39,6 +39,17 @@ export default async function TransactionDetailRoute({
           fetchIssuedTokensByMintWhenIssuanceEnabled(apiClient.request)
         ),
       ]);
+      // A payment's transfer is the browser's to read; the page seeds it as soon as the row is
+      // known to be a payment, beside the contact's read. The seed handles its own failure.
+      const seeds =
+        detail.status === "found" && detail.transaction.module === "payments"
+          ? [
+              seedDashboardRead(
+                paymentsQueryKeys.paymentTransfer({ transferId: detail.transaction.moduleId }),
+                readPaymentTransfer(apiClient, detail.transaction.moduleId)
+              ),
+            ]
+          : [];
       // The ledger row carries the contact's id; its name comes from the contact itself, so an
       // older or archived contact still names the page. A missing contact keeps the id.
       const counterpartyId = detail.status === "found" ? detail.transaction.counterpartyId : null;
@@ -67,35 +78,18 @@ export default async function TransactionDetailRoute({
               />
             </div>
           );
-        case "found": {
-          const { transaction } = detail;
-          const workspace = (
-            <div className="flex h-full min-h-0 w-full flex-col">
-              <TransactionDetailWorkspace
-                transaction={transaction}
-                issuedTokensByMint={issuedTokensByMint}
-                counterpartyName={counterpartyName}
-              />
-            </div>
-          );
-          if (transaction.module !== "payments") return workspace;
-          // A payment's transfer is the browser's to read. Started last and never awaited:
-          // nothing above can fail or wait once it is in flight, so the record is always there
-          // to see how it ends.
-          const transferRead = readPaymentTransfer(apiClient, transaction.moduleId);
+        case "found":
           return (
-            <DashboardReadSeeds
-              seeds={[
-                seedDashboardRead(
-                  paymentsQueryKeys.paymentTransfer({ transferId: transaction.moduleId }),
-                  transferRead
-                ),
-              ]}
-            >
-              {workspace}
+            <DashboardReadSeeds seeds={seeds}>
+              <div className="flex h-full min-h-0 w-full flex-col">
+                <TransactionDetailWorkspace
+                  transaction={detail.transaction}
+                  issuedTokensByMint={issuedTokensByMint}
+                  counterpartyName={counterpartyName}
+                />
+              </div>
             </DashboardReadSeeds>
           );
-        }
         default:
           return detail satisfies never;
       }

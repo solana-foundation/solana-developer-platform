@@ -117,6 +117,7 @@ export function RampOpenSale({
   // The wizard and this page read the same transfer key; the server parts refresh with it.
   const refresh = async () => {
     await mutate(paymentsQueryKeys.offrampTransferStatus({ transferId: transfer.id }));
+    await mutate(paymentsQueryKeys.paymentTransfer({ transferId: transfer.id }));
     router.refresh();
   };
 

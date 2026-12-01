@@ -8,7 +8,6 @@ import {
 } from "@sdp/types/unified-transactions";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { FilterMenu, FilterMenuOptions, type FilterMenuSection } from "@sdp/ui/filter-menu";
-import { ListEmptyState } from "@sdp/ui/list-empty-state";
 import { ListToolbar, RowsPerPageSelect } from "@sdp/ui/list-toolbar";
 import { SearchInput } from "@sdp/ui/search-input";
 import { XIcon } from "lucide-react";
@@ -17,6 +16,11 @@ import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/p
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { TransactionsResultsSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
+import {
+  ReadLoadFailed,
+  ReadRefreshControl,
+  ReadRefreshFailed,
+} from "@/components/dashboard-read-status";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
@@ -100,7 +104,12 @@ type TransactionsListView =
   | { status: "loading" }
   | { status: "error"; error: Error }
   | { status: "switching"; page: TransactionsPageResult }
-  | { status: "ready"; page: TransactionsPageResult; refreshError: Error | null };
+  | {
+      status: "ready";
+      page: TransactionsPageResult;
+      readAt: number;
+      refreshError: Error | null;
+    };
 
 function transactionsListView(
   read: DashboardRead<TransactionsPageRead>,
@@ -108,11 +117,17 @@ function transactionsListView(
 ): TransactionsListView {
   switch (read.status) {
     case "loading":
+      return { status: "loading" };
     case "error":
-      return read;
+      return { status: "error", error: read.error };
     case "ready":
       if (read.data.query === query) {
-        return { status: "ready", page: read.data.page, refreshError: read.refreshError };
+        return {
+          status: "ready",
+          page: read.data.page,
+          readAt: read.readAt,
+          refreshError: read.refreshError,
+        };
       }
       return read.refreshError
         ? { status: "error", error: read.refreshError }
@@ -124,10 +139,14 @@ function transactionsListView(
 
 function TransactionsListBody({
   view,
+  validating,
+  onRetry,
   issuedTokensByMint,
   counterpartyNames,
 }: {
   view: TransactionsListView;
+  validating: boolean;
+  onRetry: () => void;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   counterpartyNames: ReadonlyMap<string, string>;
 }) {
@@ -137,9 +156,10 @@ function TransactionsListBody({
       return <TransactionsResultsSkeleton />;
     case "error":
       return (
-        <ListEmptyState
+        <ReadLoadFailed
           message={t("DashboardPayments.transactions.loadFailed")}
-          description={view.error.message}
+          validating={validating}
+          onRetry={onRetry}
         />
       );
     case "switching":
@@ -153,12 +173,7 @@ function TransactionsListBody({
     case "ready":
       return (
         <>
-          {/* A refresh that fails keeps the last rows read, and says they may be behind. */}
-          {view.refreshError ? (
-            <p className="text-meta text-tertiary" role="status">
-              {t("DashboardPayments.transactions.refreshFailed")}
-            </p>
-          ) : null}
+          {view.refreshError ? <ReadRefreshFailed readAt={view.readAt} /> : null}
           <TransactionsResults
             result={view.page}
             issuedTokensByMint={issuedTokensByMint}
@@ -415,6 +430,11 @@ export function TransactionsWorkspace({
             />
           }
         >
+          <ReadRefreshControl
+            validating={read.validating}
+            readAt={read.status === "ready" ? read.readAt : null}
+            onRefresh={read.refresh}
+          />
           <RowsPerPageSelect
             value={filters.pageSize ?? DEFAULT_TRANSACTION_PAGE_SIZE}
             sizes={TRANSACTION_PAGE_SIZES}
@@ -444,6 +464,8 @@ export function TransactionsWorkspace({
         ) : null}
         <TransactionsListBody
           view={view}
+          validating={read.validating}
+          onRetry={read.refresh}
           issuedTokensByMint={issuedTokensByMint}
           counterpartyNames={counterpartyNames}
         />

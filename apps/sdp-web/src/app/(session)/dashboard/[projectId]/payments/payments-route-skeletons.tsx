@@ -76,7 +76,8 @@ const LIST_SKELETON_COLUMNS: Record<ListSkeletonVariant, readonly ListSkeletonCo
   ],
 };
 
-function ListToolbarSkeleton() {
+/** `refreshControl` holds the place of a list's refresh button and last-read time. */
+function ListToolbarSkeleton({ refreshControl }: { refreshControl: boolean }) {
   return (
     <div
       className="flex items-center gap-3 sm:flex-wrap sm:justify-between"
@@ -84,6 +85,7 @@ function ListToolbarSkeleton() {
     >
       <SkeletonBlock className="h-control-md w-24 shrink-0 rounded-control" />
       <div className="flex min-w-0 flex-1 items-center gap-3 sm:justify-end">
+        {refreshControl ? <SkeletonBlock className="h-5 w-36 shrink-0" /> : null}
         <SkeletonBlock className="h-control-md w-24 shrink-0 rounded-control" />
         <SkeletonBlock className="h-control-md min-w-0 flex-1 rounded-control sm:w-56 sm:flex-none" />
       </div>
@@ -139,9 +141,11 @@ function ListTableSkeleton({ variant }: { variant: ListSkeletonVariant }) {
 /** A Payments list page: the filter and search row over the list, both in the title's column. */
 function ListPageSkeleton({
   layout,
+  refreshControl = false,
   children,
 }: {
   layout: ListSkeletonVariant;
+  refreshControl?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -150,7 +154,7 @@ function ListPageSkeleton({
       data-loading-layout={layout}
       aria-busy="true"
     >
-      <ListToolbarSkeleton />
+      <ListToolbarSkeleton refreshControl={refreshControl} />
       {children ?? <ListTableSkeleton variant={layout} />}
     </DashboardWorkspaceOverviewPanel>
   );
@@ -519,7 +523,7 @@ export function TransactionsResultsSkeleton() {
 
 export function PaymentsTransactionsPageSkeleton() {
   return (
-    <ListPageSkeleton layout="payments-transactions">
+    <ListPageSkeleton layout="payments-transactions" refreshControl>
       <TransactionsResultsSkeleton />
     </ListPageSkeleton>
   );

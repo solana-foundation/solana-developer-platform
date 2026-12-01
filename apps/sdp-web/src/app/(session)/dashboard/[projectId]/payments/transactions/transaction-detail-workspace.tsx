@@ -8,7 +8,6 @@ import { ExternalLinkIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
-import { useSWRConfig } from "swr";
 import {
   resolveTokenByMint,
   shortenAddress,
@@ -19,7 +18,6 @@ import {
   formatDecimalAmount,
   saleFiatLabel,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
-import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import {
   RecordAmount,
   RecordColumns,
@@ -32,6 +30,7 @@ import {
 import { PaymentTransactionDetailSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
 import { rampPhaseCopy } from "@/app/(session)/dashboard/[projectId]/payments/ramps/ramp-phase";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
+import { ReadLoadFailed, ReadRefreshFailed } from "@/components/dashboard-read-status";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -475,7 +474,7 @@ export function TransactionDetailWorkspace({
       <TransactionRecord
         transaction={transaction}
         transfer={null}
-        refreshError={null}
+        refreshFailedReadAt={null}
         issuedTokensByMint={issuedTokensByMint}
         counterpartyName={counterpartyName}
       />
@@ -500,7 +499,6 @@ function PaymentTransactionRecord({
   counterpartyName: string | null;
 }) {
   const t = useTranslations();
-  const { mutate } = useSWRConfig();
   const read = usePaymentTransfer(transaction.moduleId);
   switch (read.status) {
     case "loading":
@@ -508,12 +506,10 @@ function PaymentTransactionRecord({
     case "error":
       return (
         <DashboardWorkspaceOverviewPanel>
-          <RecordLoadError
-            title={t("DashboardPayments.transactionDetail.loadFailedTitle")}
-            description={read.error.message}
-            onRetry={() =>
-              void mutate(paymentsQueryKeys.paymentTransfer({ transferId: transaction.moduleId }))
-            }
+          <ReadLoadFailed
+            message={t("DashboardPayments.transactionDetail.loadFailedTitle")}
+            validating={read.validating}
+            onRetry={read.refresh}
           />
         </DashboardWorkspaceOverviewPanel>
       );
@@ -522,7 +518,7 @@ function PaymentTransactionRecord({
         <TransactionRecord
           transaction={transaction}
           transfer={read.data}
-          refreshError={read.refreshError}
+          refreshFailedReadAt={read.refreshError ? read.readAt : null}
           issuedTokensByMint={issuedTokensByMint}
           counterpartyName={counterpartyName}
         />
@@ -535,14 +531,14 @@ function PaymentTransactionRecord({
 function TransactionRecord({
   transaction: ledgerTransaction,
   transfer: readTransfer,
-  refreshError,
+  refreshFailedReadAt,
   issuedTokensByMint,
   counterpartyName,
 }: {
   transaction: UnifiedTransaction;
   transfer: PaymentTransferDetail | null;
-  /** Set when the transfer's latest re-read failed; the record shows the last one read. */
-  refreshError: Error | null;
+  /** When the transfer shown was read, set only while its latest re-read has failed. */
+  refreshFailedReadAt: number | null;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   /** The contact's name from the project's contacts, when the row carries only its id. */
   counterpartyName: string | null;
@@ -578,11 +574,11 @@ function TransactionRecord({
             ) : undefined
           }
         />
-        {refreshError ? (
-          <p className="-mt-6 text-meta text-tertiary" role="status">
-            {t("DashboardPayments.transactionDetail.refreshFailed")}
-          </p>
-        ) : null}
+        {refreshFailedReadAt === null ? null : (
+          <div className="-mt-6">
+            <ReadRefreshFailed readAt={refreshFailedReadAt} />
+          </div>
+        )}
         {transfer ? (
           <RampOpenSale transfer={transfer} walletLabel={walletLabelOf(transaction)} />
         ) : null}
