@@ -76,20 +76,54 @@ const LIST_SKELETON_COLUMNS: Record<ListSkeletonVariant, readonly ListSkeletonCo
   ],
 };
 
-/** `refreshControl` holds the place of a list's refresh button and last-read time. */
-function ListToolbarSkeleton({ refreshControl }: { refreshControl: boolean }) {
+type ListToolbarSkeletonBlock = "refresh" | "rows-per-page" | "search";
+
+interface ListToolbarSkeletonSpec {
+  blocks: readonly ListToolbarSkeletonBlock[];
+  className: string | null;
+}
+
+/**
+ * Each list's toolbar controls right of its filter, in order, and the class its `ListToolbar`
+ * takes, so every block sits where its control will.
+ */
+const LIST_TOOLBAR_SKELETONS = {
+  "payments-transactions": { blocks: ["refresh", "rows-per-page", "search"], className: null },
+  "counterparty-directory": { blocks: ["rows-per-page", "search"], className: null },
+  "payment-requests": { blocks: ["search"], className: "[--input-height-lg:1.875rem]" },
+  "recurring-payments": { blocks: ["search"], className: "[--input-height-lg:1.875rem]" },
+} satisfies Record<ListSkeletonVariant, ListToolbarSkeletonSpec>;
+
+function ListToolbarSkeletonBlockView({ block }: { block: ListToolbarSkeletonBlock }) {
+  switch (block) {
+    case "refresh":
+      // The refresh button alone on a phone; with the last-read time beside it from `sm`.
+      return <SkeletonBlock className="h-7 w-6 shrink-0 rounded-control sm:w-38" />;
+    case "rows-per-page":
+      return (
+        <SkeletonBlock className="h-[var(--input-height-lg)] w-[4.625rem] shrink-0 rounded-control" />
+      );
+    case "search":
+      return (
+        <SkeletonBlock className="h-[var(--input-height-lg)] min-w-0 flex-1 rounded-control sm:w-56 sm:flex-none" />
+      );
+    default:
+      return block satisfies never;
+  }
+}
+
+function ListToolbarSkeleton({ variant }: { variant: ListSkeletonVariant }) {
+  const toolbar: ListToolbarSkeletonSpec = LIST_TOOLBAR_SKELETONS[variant];
   return (
     <div
-      className="flex items-center gap-3 sm:flex-wrap sm:justify-between"
+      className={cn("flex items-center gap-3 sm:flex-wrap sm:justify-between", toolbar.className)}
       data-loading-list-toolbar
     >
-      <SkeletonBlock className="h-control-md w-24 shrink-0 rounded-control" />
+      <SkeletonBlock className="h-control-sm w-[5.0625rem] shrink-0 rounded-control" />
       <div className="flex min-w-0 flex-1 items-center gap-3 sm:justify-end">
-        {refreshControl ? (
-          <SkeletonBlock className="h-7 w-6 shrink-0 rounded-control sm:h-5 sm:w-36 sm:rounded-md" />
-        ) : null}
-        <SkeletonBlock className="h-control-md w-24 shrink-0 rounded-control" />
-        <SkeletonBlock className="h-control-md min-w-0 flex-1 rounded-control sm:w-56 sm:flex-none" />
+        {toolbar.blocks.map((block) => (
+          <ListToolbarSkeletonBlockView key={block} block={block} />
+        ))}
       </div>
     </div>
   );
@@ -143,11 +177,9 @@ function ListTableSkeleton({ variant }: { variant: ListSkeletonVariant }) {
 /** A Payments list page: the filter and search row over the list, both in the title's column. */
 function ListPageSkeleton({
   layout,
-  refreshControl = false,
   children,
 }: {
   layout: ListSkeletonVariant;
-  refreshControl?: boolean;
   children?: ReactNode;
 }) {
   return (
@@ -156,7 +188,7 @@ function ListPageSkeleton({
       data-loading-layout={layout}
       aria-busy="true"
     >
-      <ListToolbarSkeleton refreshControl={refreshControl} />
+      <ListToolbarSkeleton variant={layout} />
       {children ?? <ListTableSkeleton variant={layout} />}
     </DashboardWorkspaceOverviewPanel>
   );
@@ -525,7 +557,7 @@ export function TransactionsResultsSkeleton() {
 
 export function PaymentsTransactionsPageSkeleton() {
   return (
-    <ListPageSkeleton layout="payments-transactions" refreshControl>
+    <ListPageSkeleton layout="payments-transactions">
       <TransactionsResultsSkeleton />
     </ListPageSkeleton>
   );
