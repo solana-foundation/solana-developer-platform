@@ -13,7 +13,7 @@ type WritableShelf = { [Cluster in SolanaCluster]: { [Provider in EarnProviderId
 const PLACEHOLDER_REFERENCE = "test-earn-shelf-placeholder";
 
 const testShelf: WritableShelf = { devnet: {}, "mainnet-beta": {} };
-let offeredProviders: readonly string[] = [];
+let offeredProviders: readonly EarnProviderId[] = [];
 
 /**
  * The `@sdp/types/earn-shelf` module for a route test whose fixtures seed
@@ -33,12 +33,21 @@ let offeredProviders: readonly string[] = [];
  */
 export function withTestEarnShelf(original: ShelfModule): ShelfModule {
   offeredProviders = original.EARN_SHELF_PROVIDERS;
+  resetTestEarnShelf();
+  return { ...original, ...original.earnShelfPredicates(testShelf) };
+}
+
+/**
+ * Takes every seeded strategy back off the test shelf. Call it in the test
+ * file's `beforeEach`, beside the database reset, so no test inherits another
+ * test's admissions.
+ */
+export function resetTestEarnShelf(): void {
   for (const cluster of SOLANA_CLUSTERS) {
-    for (const provider of original.EARN_SHELF_PROVIDERS) {
+    for (const provider of offeredProviders) {
       testShelf[cluster][provider] = [PLACEHOLDER_REFERENCE];
     }
   }
-  return { ...original, EARN_SHELF: testShelf, ...original.earnShelfPredicates(testShelf) };
 }
 
 /**
@@ -53,9 +62,8 @@ export function admitToTestEarnShelf(row: {
   readonly provider: string;
   readonly provider_reference: string;
 }): void {
-  if (!offeredProviders.includes(row.provider)) return;
-  // SAFETY: `offeredProviders` holds only registered provider ids.
-  const provider = row.provider as EarnProviderId;
+  const provider = offeredProviders.find((offered) => offered === row.provider);
+  if (provider === undefined) return;
   const references = testShelf[row.host_cluster][provider] ?? [PLACEHOLDER_REFERENCE];
   references.push(row.provider_reference);
   testShelf[row.host_cluster][provider] = references;

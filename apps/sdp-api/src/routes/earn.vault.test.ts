@@ -24,7 +24,7 @@ import {
   writeTestPrivyCredentialSecret,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
-import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
+import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -309,6 +309,7 @@ function deposit(
 }
 
 beforeEach(async () => {
+  resetTestEarnShelf();
   originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
   originalJupiterSwapApiKey = env.JUPITER_SWAP_API_KEY;
   custodyReleaseChannel.outOfChannelMode = null;

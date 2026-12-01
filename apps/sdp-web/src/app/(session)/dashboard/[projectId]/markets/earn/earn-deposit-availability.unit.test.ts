@@ -13,7 +13,7 @@ vi.mock("@sdp/types/earn-shelf", async (original) => {
     ])
   );
   const shelf = { devnet: listed, "mainnet-beta": listed };
-  return { ...actual, EARN_SHELF: shelf, ...actual.earnShelfPredicates(shelf) };
+  return { ...actual, ...actual.earnShelfPredicates(shelf) };
 });
 
 const strategy: EarnStrategy = {

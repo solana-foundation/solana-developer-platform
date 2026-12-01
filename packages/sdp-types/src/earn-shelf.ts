@@ -1,5 +1,5 @@
 import { EARN_PROVIDERS, type EarnProviderId } from "./provider-access";
-import { SOLANA_CLUSTERS, type SolanaCluster } from "./well-known-tokens";
+import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-known-tokens";
 
 /**
  * ── THE EARN SHELF ──────────────────────────────────────────────────────────
@@ -42,7 +42,7 @@ export type EarnShelf = {
   };
 };
 
-export const EARN_SHELF: EarnShelf = {
+export const EARN_SHELF = {
   "mainnet-beta": {
     // The V1 Kamino shelf (BD, 2026-08-25, PRO-1727): short on purpose, each
     // a recognizable curator. AUM is the 2026-08-31 census in
@@ -79,13 +79,11 @@ export const EARN_SHELF: EarnShelf = {
     ],
     jupiter_lend: [
       // The USDT market, the only market the Jupiter Lend client admits.
-      // biome-ignore lint/security/noSecrets: token mint constant, not a secret
-      "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB",
+      WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address,
     ],
     ondo: [
       // USDY, bought and sold through a Jupiter-routed swap.
-      // biome-ignore lint/security/noSecrets: token mint constant, not a secret
-      "A1KLoBrKBde8Ty9qtNQUtq3C2ortoC3u7twggz7sEto6",
+      WELL_KNOWN_TOKENS.USDY.mints["mainnet-beta"].address,
     ],
   },
   devnet: {
@@ -107,7 +105,7 @@ export const EARN_SHELF: EarnShelf = {
       "3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU",
     ],
   },
-};
+} as const satisfies EarnShelf;
 
 /** The fields the shelf reads from a strategy, in the read model's spelling. */
 export interface EarnShelfStrategy {
@@ -123,9 +121,10 @@ export interface EarnShelfEntry {
 }
 
 /**
- * The shelf's questions, answered from `shelf`. Built from data so a test can
- * swap the whole shelf: mock this module with `earnShelfPredicates(testShelf)`
- * spread over the original (see `apps/sdp-api/src/test/helpers/earn-shelf.ts`).
+ * The shelf's questions, answered from `shelf`. Code reads the shelf only
+ * through these, never `EARN_SHELF` directly, so a test can swap the whole
+ * shelf by spreading `earnShelfPredicates(testShelf)` over the original module
+ * (see `apps/sdp-api/src/test/helpers/earn-shelf.ts`).
  * Every lookup guards the open strings it is given, so an unknown cluster or
  * provider reads as "not on the shelf".
  */
@@ -155,7 +154,7 @@ export function earnShelfPredicates(shelf: EarnShelf) {
      * removed vault of an offered provider stays discoverable.
      */
     isEarnProviderOnShelf(provider: string): boolean {
-      return (providers as readonly string[]).includes(provider);
+      return providers.some((listedProvider) => listedProvider === provider);
     },
     /** Every strategy on one cluster's shelf; discovery's list filter. */
     earnShelfEntries(cluster: SolanaCluster): readonly EarnShelfEntry[] {

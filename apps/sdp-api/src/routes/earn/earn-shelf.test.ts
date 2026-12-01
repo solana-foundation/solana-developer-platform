@@ -1,5 +1,4 @@
 import {
-  EARN_SHELF,
   EARN_SHELF_PROVIDERS,
   type EarnShelf,
   earnShelfEntries,
@@ -45,8 +44,16 @@ function indexableReferences(
     }
     case "kamino":
       return undefined;
-    default:
+    case "upshift":
+    case "perena":
+    case "wisdomtree":
+    case "plume":
+      // No deployment table names their strategies yet, so none may be listed.
       return [];
+    default: {
+      const unhandled: never = provider;
+      throw new Error(`No shelf rule for provider ${String(unhandled)}`);
+    }
   }
 }
 
@@ -77,9 +84,7 @@ describe("the shipped Earn shelf", () => {
 
   it("offers exactly the providers that have entries", () => {
     expect(EARN_SHELF_PROVIDERS).toEqual(
-      EARN_PROVIDERS.filter((provider) =>
-        SOLANA_CLUSTERS.some((cluster) => (EARN_SHELF[cluster][provider]?.length ?? 0) > 0)
-      )
+      EARN_PROVIDERS.filter((provider) => SHELF_ROWS.some((row) => row.provider === provider))
     );
   });
 });

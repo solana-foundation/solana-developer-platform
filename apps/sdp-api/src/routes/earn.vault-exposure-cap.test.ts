@@ -15,7 +15,7 @@ import { app } from "@/index";
 import { resetVaultExposureCacheForTesting } from "@/services/earn/vault-exposure";
 import type { WalletDepositBuildInput } from "@/services/earn/vault-wallet.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
+import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
@@ -265,6 +265,7 @@ async function expectRedactedCapRefusal(res: Response, vaultAddress: string) {
 }
 
 beforeEach(async () => {
+  resetTestEarnShelf();
   originalCapsEnforced = env.EARN_VOLUME_CAPS_ENFORCED;
   env.EARN_VOLUME_CAPS_ENFORCED = "true";
   exposureReadFailure.current = null;

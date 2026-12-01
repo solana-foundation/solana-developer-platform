@@ -133,7 +133,7 @@ vi.mock("@sdp/types/earn-shelf", async (original) => {
     actual.EARN_SHELF_PROVIDERS.map((provider) => [provider, fixtureReferences])
   );
   const shelf = { devnet: listed, "mainnet-beta": listed };
-  return { ...actual, EARN_SHELF: shelf, ...actual.earnShelfPredicates(shelf) };
+  return { ...actual, ...actual.earnShelfPredicates(shelf) };
 });
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({

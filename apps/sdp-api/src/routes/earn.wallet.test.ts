@@ -14,7 +14,7 @@ import * as executionRegistry from "@/services/earn/execution-registry";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
-import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
+import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -258,6 +258,7 @@ function builtRow(overrides: Partial<EarnWalletTransactionRow> = {}): EarnWallet
 }
 
 beforeEach(async () => {
+  resetTestEarnShelf();
   onShelf.value = true;
   rateLimitStoreDown.value = false;
   spies = spyOnCollaborators();

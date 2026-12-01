@@ -11,7 +11,7 @@ import {
   seedEarnApiKey,
   seedEarnAuthzTenant,
 } from "@/test/helpers/earn";
-import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
+import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount } from "@/test/mocks/kv";
@@ -83,6 +83,7 @@ let tenant: EarnAuthzTenant;
 let key: EarnTestApiKey;
 
 beforeEach(async () => {
+  resetTestEarnShelf();
   await seedTestDatabase(env);
   await clearKVStores(env);
   tenant = await seedEarnAuthzTenant(env, "earn_core_surface", { environment: "sandbox" });
