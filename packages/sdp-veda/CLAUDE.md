@@ -93,7 +93,7 @@ Veda's solver owns fulfilment; SDP observes that landed account/event truth and
 never treats the SDK preview in `expectedRequest` as settlement. Both
 capabilities are reported independently. The API prefers the instant exit and
 prepares the queue only when the instant exit is closed or refuses the
-withdrawal, labelled `delayed` (ADR 0003, amended 2026-12-01).
+withdrawal, labelled `delayed` (ADR 0013).
 
 Durable single-request and open-request reads use `finalized` commitment.
 Reconciliation preserves their nonce, quote, and timing as landed terms, so a

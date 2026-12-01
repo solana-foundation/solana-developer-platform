@@ -1,7 +1,7 @@
 ---
 module: earn
 title: Withdraw funds
-description: Prepare a withdrawal from a position, see whether it pays out instantly or through a queue, and track the payout.
+description: Withdraw from any position the same way, see whether the payout is instant or delayed, and track it.
 ---
 
 Send `POST /v1/earn/withdraw` with a position from
@@ -31,28 +31,29 @@ SDP converts a `token` amount to whole share units, rounding down. An amount
 above the position's live value, worth less than one share unit, or outside
 the supported range or precision returns `400 BAD_REQUEST`.
 
-## Instant or queued
+## Instant or delayed
 
-You don't choose how a withdrawal leaves. SDP takes the vault's instant exit
-whenever the vault offers one. It falls back to the vault's delayed exit, such
-as a solver queue, only when the instant exit is closed or refuses the
-withdrawal. Every vault works this way.
+You don't pick how a withdrawal leaves, and every vault works the same way.
+SDP takes the vault's instant exit when it's open. It uses a delayed exit, such
+as a withdrawal queue, only when the instant one is closed or refuses the
+withdrawal. Your request and every step after it stay the same.
 
-`terms.options` holds the route SDP prepared. Its `settlement` says when the
-payout arrives:
+`terms.options` holds the one route SDP prepared. Its `settlement` says when
+the payout arrives:
 
 | `settlement` | Payout |
 | --- | --- |
-| `instant` | Arrives when the transaction lands. |
-| `delayed` | Arrives when the provider settles the request, which can take days. |
+| `instant` | In the withdrawal's own transaction. |
+| `delayed` | Later, when the provider settles the request. This can take days. |
 
-`terms.description` names the route. `terms.estimate` is the quoted payout,
-including any queue discount. Show both to the owner before they sign.
+Before the owner signs, show them `terms.description`, which names the route,
+and `terms.estimate`, the quoted payout after any queue discount.
 
-If the instant exit would return less than its slippage floor, preparation
-returns `400 BAD_REQUEST` with `details.reason` `slippage_exceeded`. If SDP
-can't read the instant exit, it returns `503 PROVIDER_UNAVAILABLE`. SDP doesn't
-queue a withdrawal for either. Prepare it again.
+If the instant exit would pay less than its slippage floor, preparation
+returns `400 BAD_REQUEST` with `details.reason` `slippage_exceeded`. Prepare it
+again, with a wider `slippageBps` if the owner agrees. If SDP can't read the
+vault's exits, it returns `503 PROVIDER_UNAVAILABLE`, so retry shortly. Neither
+sends the withdrawal to a delayed exit.
 
 ## Recover or release held assets
 
@@ -75,6 +76,8 @@ cancels it. Cancelling needs the Earn **Manage** permission (`earn.manage`).
 Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
+- An instant withdrawal pays out in its own transaction. Once that confirms,
+  SDP verifies the payout and marks the operation `completed`.
 - A delayed withdrawal shows `submitted` until its request confirms, then
   `settling` until the provider pays out. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no

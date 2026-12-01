@@ -105,6 +105,10 @@ Public docs and AI artifacts should mirror the supported public surface only.
   one: delete its line. Offer a provider: give it entries once its catalogue indexes them. Exits never
   read it. The file header has the rules; `apps/sdp-api/src/routes/earn/earn-shelf.test.ts` pins each
   entry to its provider's deployment table.
+- **Earn withdrawals take one flow** (`docs/decisions/0013-earn-withdrawal-routing.md`). SDP prepares
+  the first exit that works, instant before delayed, and moves on only when a route refuses, never on
+  an outage; callers never pick a route. A provider's instant or delayed exit joins by capability
+  ("Add a withdrawal exit" in the provider guide), never by a provider-name branch.
 - **Prod never rolls back on its own after a promotion.** A rollout that fails before its canary is
   restored; three failed canary runs leave the new revision serving. Either way prod is held
   (`sdp_prod_hold`), as after a manual dispatch, until a dispatch with `clear_hold` passes its canary,

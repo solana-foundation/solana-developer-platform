@@ -5,7 +5,7 @@ Execution adapter for Hastra PRIME on Solana. The catalogue half lives in
 instructions, positions, and both exit paths. The API exposes the
 operator-completed par redemption by default. When the deployment opts in to
 the Jupiter DEX builder, the API prepares that instant exit ahead of par
-redemption (ADR 0003, amended 2026-12-01).
+redemption (ADR 0013).
 
 ## Layout
 

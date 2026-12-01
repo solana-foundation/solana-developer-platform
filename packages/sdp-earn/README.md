@@ -51,7 +51,7 @@ signing, and `sign_in_provider` supplies instructions such as "Sign in
 Fireblocks". Wallet approval policies remain part of signing; Earn adds no
 approval endpoint or separate approval status.
 
-SDP picks a withdrawal's exit, instant first (ADR 0003, amended 2026-12-01).
+SDP picks a withdrawal's exit, instant first (ADR 0013).
 A recovery or release choice advertises `nextAction: select_option` and
 `terms.options`. Refresh requires the current `actionId` and `version`, plus an
 advertised `optionId` for selection. It returns a new review before submission.

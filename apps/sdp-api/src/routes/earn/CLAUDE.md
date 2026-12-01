@@ -138,13 +138,15 @@ Swap-funded deposits return one atomic swap-and-deposit transaction. Retry an
 oversized composition once with a compact route; refuse if both legs still
 cannot fit. Never return a standalone funding swap or a deposit continuation.
 
-Every vault withdraws through one flow (ADR 0003, amended 2026-12-01).
+Every vault withdraws through one flow (ADR 0013); a provider's exit joins
+through "Add a withdrawal exit" in `packages/sdp-earn/src/providers/AGENTS.md`.
 `planStrategyWithdrawal` lists exit routes instant before delayed and quotes
 each only when it is reached. Preparation builds the first that quotes.
 `classifyWithdrawalRouteFailure` (`vault-refusals.ts`) decides every quote, read
 and build failure, and its table test lists each case: a refusal (a provider
 refusal code, a program's own rejection in simulation, a swap with no route, a
-transaction too big to send) moves to the next exit; an outage answers a
+transaction too big to send) moves to the next exit; an outage, SDP's own
+rejected swap key included, answers a
 retryable 503; a caller fault, `slippage_exceeded` or an unexplained failure
 answers as it is. `nextAction: select_option` appears only
 for a consent choice (expired-escrow recovery, Hastra release), beside SDP's

@@ -222,27 +222,48 @@ Pin program IDs and mints by cluster in `@sdp/types`. Plan-target checks and
 deployment remains unavailable; never substitute another cluster's addresses.
 Dependencies stay exact-pinned with the lockfile committed.
 
-### How exits join the withdrawal flow
+### Add a withdrawal exit
 
-Every vault withdraws through one flow (ADR 0003, amended 2026-12-01): SDP
-prepares the instant exit whenever the vault offers it, and a delayed exit only
-when the instant one is closed or refused. A provider joins by capability,
-never by name, so a new async provider needs no planner change:
+Every vault withdraws through one flow
+([ADR 0013](../../../../docs/decisions/0013-earn-withdrawal-routing.md)): SDP
+prepares the first exit that works, instant before delayed, and the caller
+never picks. An exit joins by capability, never by provider name, so adding an
+instant or delayed one needs no planner, route or public-docs change.
 
-- An instant or provider-order exit implements `EarnVaultWithdrawProvider`,
-  with `EarnVaultWithdrawQuoteProvider` for its floor. A solver-style queue
-  implements `EarnVaultQueuedWithdrawProvider`; an operator redemption,
-  `EarnVaultParRedemptionProvider`.
-- Report a closed route as quote `blockingIssues`, or throw a refusal code
-  (`WITHDRAW_REFUSED`, `REDEMPTION_REFUSED`, `INVALID_QUEUE_PARAMETERS`). SDP
-  then tries the next exit.
-- Throw `SLIPPAGE_EXCEEDED` for a price miss, `INVALID_AMOUNT` for an unusable
-  amount, and `VAULT_UNREADABLE`, `REQUEST_UNREADABLE` or `SWAP_UNAVAILABLE`
-  for state you couldn't read. These answer the caller (400, or a retryable
-  503) instead of falling back.
-- `classifyWithdrawalRouteFailure` in
-  `apps/sdp-api/src/services/earn/vault-refusals.ts` is the one place that
-  decides; extend its table test with any new failure shape.
+| Exit | Pays out | Implement | Route id | Today |
+| --- | --- | --- | --- | --- |
+| Instant | In the withdrawal's own transaction | `EarnVaultWithdrawProvider`; add `EarnVaultWithdrawQuoteProvider` to set a floor | `direct` | Kamino, Jupiter Lend, Ondo, Veda's teller |
+| Provider order | When the provider settles the order | The same, plus `vaultWithdrawalSettlement: "provider_order"` and `EarnProviderSettlementProvider` | `direct` | Plume, WisdomTree (pre-launch) |
+| Par redemption | When the operator redeems | `EarnVaultParRedemptionProvider` | `operator_redemption` | Hastra |
+| Solver queue | When a solver fills the escrowed request | `EarnVaultQueuedWithdrawProvider` | `solver_queue:<bps>:<secs>` | Veda |
+
+SDP tries them top to bottom and prepares the first that quotes and builds. It
+labels every route but an instant one `settlement: "delayed"` itself, so the
+adapter reports nothing extra. For each exit:
+
+1. Say when it's closed: quote `blockingIssues`, the queue's
+   `getWithdrawalOptions`, or a refusal code (`WITHDRAW_REFUSED`,
+   `REDEMPTION_REFUSED`, `INVALID_QUEUE_PARAMETERS`). A program that rejects
+   the built transaction in simulation counts the same. SDP then tries the
+   next exit.
+2. Throw `SLIPPAGE_EXCEEDED` for a price miss and `INVALID_AMOUNT` for an
+   unusable amount (both 400), and `VAULT_UNREADABLE`, `REQUEST_UNREADABLE` or
+   `SWAP_UNAVAILABLE` for state you couldn't read (503). None of these falls
+   back: an outage never moves anyone onto a slower exit.
+3. Copy the queue-only stand-in provider test in
+   `apps/sdp-api/src/services/earn/strategy-queued-operations.service.test.ts`
+   for your mix of exits. A new failure shape extends the table test of
+   `classifyWithdrawalRouteFailure`
+   (`apps/sdp-api/src/services/earn/vault-refusals.ts`), the one place that
+   decides.
+4. Observe a delayed payout, never assume it (see "Signing and async
+   execution").
+
+A route that returns held assets instead of paying out (Veda's expired escrow,
+a pending Hastra redemption) is a consent route, not an exit: it stays an
+explicit `select_option`, and needs its own planner support (`WITHDRAWAL_ROUTES`
+in `apps/sdp-api/src/services/earn/strategy-queued-operations.service.ts`) and
+its own docs section.
 
 ## Signing and async execution
 

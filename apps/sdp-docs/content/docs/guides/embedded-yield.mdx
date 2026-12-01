@@ -40,9 +40,10 @@ API keys in the project share the allowance.
    it's `completed`, show the customer's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-Withdrawals follow the same steps with a `positionId`. SDP picks the instant
-exit whenever the vault offers one, and the vault's queue otherwise. Check
-`terms.options` to tell the customer when the payout arrives. Before you handle
+Withdrawals follow the same steps with a `positionId`. SDP takes the vault's
+instant exit when it's open, and a delayed one, such as a queue, only when it's
+closed or refuses. Check `terms.options` to tell the customer when the payout
+arrives. Before you handle
 retries, refresh or cancellation, read
 [integration details](/docs/earn/integration-details). To
 scope reads to each customer, see

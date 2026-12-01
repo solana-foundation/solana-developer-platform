@@ -118,7 +118,7 @@ exposes no separate approval endpoint or status. The worker observes signing
 and proceeds without another submit call.
 
 SDP picks a withdrawal's exit route: the instant exit whenever the vault offers
-it, a delayed one only when it doesn't (ADR 0003, amended 2026-12-01). A
+it, a delayed one only when it doesn't (ADR 0013). A
 recovery or release choice advertises `nextAction: select_option` and
 `terms.options`. Refresh takes the current `actionId`, `version` and selected
 `optionId`, then returns a new transaction review. Later refreshes retain the
