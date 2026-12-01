@@ -13,6 +13,7 @@ import {
   walletListResponseSchema,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-list-schema";
 import { WalletsOverviewSkeleton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
+import { DashboardTabRouteSkeleton } from "@/components/dashboard-tab-route-skeleton";
 import { getTranslations } from "@/i18n/server";
 import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import { createTimedTrace } from "@/lib/request-tracing";
@@ -133,7 +134,7 @@ export default async function WalletsPage() {
 
     return (
       <DashboardReadSeeds seeds={[seedDashboardRead(custodyQueryKeys.wallets(), walletsRead)]}>
-        <Suspense fallback={<WalletsOverviewSkeleton />}>
+        <Suspense fallback={<DashboardTabRouteSkeleton overview={<WalletsOverviewSkeleton />} />}>
           <WalletsWorkspace
             apiBaseUrl={apiBaseUrl}
             connectedProviders={connectedProviders}

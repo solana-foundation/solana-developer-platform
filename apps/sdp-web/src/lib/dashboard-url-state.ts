@@ -13,10 +13,6 @@ function getSearchSnapshot(): string {
   return window.location.search;
 }
 
-function getServerSearchSnapshot(): string {
-  return "";
-}
-
 function subscribe(onStoreChange: () => void) {
   if (typeof window === "undefined") {
     return () => {};
@@ -122,8 +118,7 @@ export function refreshKeepingDashboardUrl(router: {
 /**
  * Reads the active dashboard tab straight from the current URL, bypassing the
  * reactive snapshot behind `useDashboardTab`. Use where the snapshot can lag
- * the real URL: App Router `<Link>` navigation fires no popstate/custom event,
- * and hydration renders always start from the null server snapshot.
+ * the real URL: App Router `<Link>` navigation fires no popstate/custom event.
  *
  * @returns The live `?tab=` value, or null when absent (or on the server).
  */
@@ -139,14 +134,19 @@ export function readDashboardTabFromUrl(): string | null {
  * unrelated search-param churn (filters, pagination, other params) never
  * re-renders the subscriber.
  *
+ * The server render and hydration read the request's own query from the router, so a page
+ * opened on `?tab=…` is rendered on that tab from its first paint instead of on the default
+ * tab until the browser takes over.
+ *
  * @param name - The search param to read.
- * @returns The param's current value, or null when absent (always null on the server).
+ * @returns The param's current value, or null when absent.
  */
 export function useDashboardSearchParam(name: string): string | null {
+  const requested = useSearchParams().get(name);
   return useSyncExternalStore(
     subscribe,
     () => new URLSearchParams(getSearchSnapshot()).get(name),
-    () => null
+    () => requested
   );
 }
 
@@ -193,7 +193,8 @@ export function selectActiveDashboardTab<T extends { id: string }>(
 }
 
 export function useDashboardUrlState() {
-  const search = useSyncExternalStore(subscribe, getSearchSnapshot, getServerSearchSnapshot);
+  const requested = useSearchParams().toString();
+  const search = useSyncExternalStore(subscribe, getSearchSnapshot, () => requested);
 
   const searchParams = useMemo(() => new URLSearchParams(search), [search]);
 

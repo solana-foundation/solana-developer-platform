@@ -1,5 +1,6 @@
+import { DashboardTabRouteSkeleton } from "@/components/dashboard-tab-route-skeleton";
 import { PaymentsPageSkeleton } from "./payments-page-skeleton";
 
 export default function PaymentsLoading() {
-  return <PaymentsPageSkeleton />;
+  return <DashboardTabRouteSkeleton overview={<PaymentsPageSkeleton />} />;
 }
