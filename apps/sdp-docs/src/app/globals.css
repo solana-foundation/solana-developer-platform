@@ -1918,13 +1918,14 @@ body {
   transform: rotate(90deg);
 }
 
-/* On a phone each level gives up less of the width, so a field eight folds deep keeps room for
-   its line; the fields line up with the chevron. */
+/* Until 1180px a phone or the sidebar narrows the column, so each level gives up less of the
+   width and a field eight folds deep keeps room for its line; the fields line up with the
+   chevron. */
 .launch-api-fold-body {
   padding: 0 8px;
 }
 
-@media (min-width: 768px) {
+@media (min-width: 1180px) {
   .launch-api-fold-body {
     padding: 0 14px;
   }
@@ -1938,7 +1939,7 @@ body {
    of the window while a long status scrolls under it. Tabs that do not fit wrap to a second row
    instead of running off a narrow column; the rule under them and the active tab's mark are inset
    shadows. Below 768px a status picked with the list half off the top scrolls it to 68px, clear of
-   the fixed menu button, and tighter tabs fit eight statuses on a row from 360px. */
+   the fixed menu button. Until 1180px tighter tabs fit eight statuses on a row from 360px. */
 .launch-api-responses {
   margin: 4px 0 20px;
   scroll-margin-top: 68px;
@@ -2005,7 +2006,9 @@ body {
     top: 0;
     z-index: 2;
   }
+}
 
+@media (min-width: 1180px) {
   .launch-api-responses-tab {
     padding-inline: 8px;
   }
