@@ -277,6 +277,8 @@
     "leaveFailed": "Could not leave the organization: {error}"
   },
   "SharedComponents": {
+    "refresh": "Refresh",
+    "refreshFailedLastUpdated": "Refresh failed. Last updated {time}.",
     "copied": "Copied",
     "copy": "Copy",
     "apiDebugLogs": "API Debug Logs",
