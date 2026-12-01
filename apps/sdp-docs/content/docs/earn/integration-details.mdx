@@ -170,7 +170,7 @@ Each preparation checks up to three recorded requests, oldest first, and offers
 the first escrow that can still be recovered. It skips closed requests and
 requests that are no longer expired. If all three are stale and more remain,
 the recovery option is left out and the withdrawal prepares without it.
-Preparation returns `503 SERVICE_UNAVAILABLE` only when no route is left.
+That deferral returns `503 SERVICE_UNAVAILABLE` only when no other route is left.
 
 Recover one request at a time, then prepare another withdrawal for the next.
 Recovery doesn't reopen the original operation, and its `/cancel` stays

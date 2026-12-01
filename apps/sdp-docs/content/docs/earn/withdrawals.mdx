@@ -61,7 +61,8 @@ queue a withdrawal for either. Prepare it again.
 or
 [release a pending Hastra redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption).
 Both give back held assets instead of paying out. SDP never picks one for you,
-even when it's the only option.
+even when it's the only option. If the position holds other shares too, SDP's
+exit for them is offered beside it.
 
 To choose, call `POST /v1/operations/{operationId}/refresh` with an `id` from
 `terms.options` as `optionId`, plus the current `actionId` and `version`. SDP

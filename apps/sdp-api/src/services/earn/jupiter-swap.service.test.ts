@@ -20,6 +20,7 @@ import {
 } from "./jupiter-swap.service";
 import { createJupiterSwapPort } from "./jupiter-swap-port";
 import { createVaultDeadline } from "./vault-deadline";
+import { VaultRouteRefusedError } from "./vault-refusals";
 
 /**
  * The Jupiter swap leg: request shape, credential fail-close, wire → plan
@@ -578,7 +579,7 @@ describe("fetchJupiterSwapLeg", () => {
     );
 
     const attempt = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
-    await expect(attempt).rejects.toBeInstanceOf(AppError);
+    await expect(attempt).rejects.toBeInstanceOf(VaultRouteRefusedError);
     await expect(
       fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
     ).rejects.toThrowError(/No route found for this pair/);
@@ -589,7 +590,7 @@ describe("fetchJupiterSwapLeg", () => {
 
     await expect(
       fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
-    ).rejects.toBeInstanceOf(SdpEarnError);
+    ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE", statusCode: 503 });
   });
 
   it("refuses malformed amounts rather than scaling garbage", async () => {

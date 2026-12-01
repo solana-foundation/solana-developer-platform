@@ -575,6 +575,12 @@ describe("Earn operation review", () => {
     });
     view.rerender(<EarnOperationReview operation={instant} />);
     expect(screen.queryByText("delayedExitNote")).toBeNull();
+    view.rerender(
+      <EarnOperationReview
+        operation={operation({ ...delayed, nextAction: { type: "select_option" } })}
+      />
+    );
+    expect(screen.queryByText("delayedExitNote")).toBeNull();
   });
 
   it("prepares the selected withdrawal route before allowing its reviewed transaction to submit", async () => {

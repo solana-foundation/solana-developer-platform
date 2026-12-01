@@ -38,8 +38,8 @@ for [a configured deposit limit](/docs/earn/deposits#prepare) and
 2. Prepare with `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. You get an
    operation back. A withdrawal takes the instant exit whenever the vault offers
    one. Its `terms.options` says whether the payout is `instant` or `delayed`.
-3. If its `nextAction.type` is `select_option`, choose a recovery or release
-   with `/refresh`.
+3. If its `nextAction.type` is `select_option`, choose with `/refresh`: a
+   recovery or release, or SDP's exit beside it.
 4. Sign `nextAction.transaction` with the owner's wallet, then `/submit` it.
 5. Poll the operation until it is final, then read the position for the new
    balance.
@@ -150,7 +150,7 @@ and every call after that returns its new state:
 | --- | --- |
 | `id` | Every `/v1/operations/{operationId}` call takes it. |
 | `status` | Where it is, in the table below. |
-| `nextAction` | What to do next: sign, wait, or choose a recovery. See [next actions](/docs/earn/integration-details#next-actions). |
+| `nextAction` | What to do next: sign, wait, or choose between a recovery and SDP's exit. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
 | `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and a withdrawal's route in `options`, with its `settlement`. |
 | `canCancel` | Whether `/cancel` works right now. |

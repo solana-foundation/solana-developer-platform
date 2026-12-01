@@ -41,7 +41,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { app } from "@/index";
-import { AppError, badRequest, providerUnavailable } from "@/lib/errors";
+import { AppError, badRequest } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
 import * as meteredQuota from "@/middleware/metered-quota";
 import * as admission from "@/routes/earn/handlers/admission";
@@ -89,6 +89,8 @@ interface FlowSwitches {
   withdrawalChoices: boolean;
   directWithdrawalAvailable: boolean;
   recoveryBeside: boolean;
+  /** The Kamino stand-in also offers a solver queue, so the real planner sees two exits. */
+  queueRoutes: boolean;
 }
 const mocks: FlowSwitches &
   Record<
@@ -118,6 +120,7 @@ const mocks: FlowSwitches &
   withdrawalChoices: false,
   directWithdrawalAvailable: true,
   recoveryBeside: false,
+  queueRoutes: false,
   sign: vi.fn(),
   proposer: vi.fn(),
   broadcast: vi.fn(),
@@ -137,7 +140,45 @@ function resolveFlowClient(...args: Parameters<typeof actualResolveClient>) {
     sponsoredPrograms: () => [],
     quoteVaultWithdrawal: mocks.quoteWithdrawal,
   };
-  return client;
+  if (!mocks.queueRoutes) return client;
+  return {
+    ...client,
+    getWithdrawalOptions: async () => ({
+      instant: true,
+      queued: true,
+      providerOrder: false,
+      withdrawAuthority: null,
+      queueState: null,
+      parRedemption: null,
+      queueAsset: {
+        assetMint: TOKEN,
+        allowWithdrawals: true,
+        secondsToMaturity: 600,
+        minimumSecondsToDeadline: 259200,
+        maximumSecondsToDeadline: 7776000,
+        minimumDiscountBps: 5,
+        maximumDiscountBps: 100,
+        minimumShares: "1",
+        shareDecimals: 6,
+      },
+    }),
+    quoteQueuedWithdrawal: async () => ({
+      assetMint: TOKEN,
+      shares: "10",
+      shareDecimals: 6,
+      assets: "9.95",
+      assetDecimals: 6,
+      discountBps: 5,
+      maturityTimestamp: "2000000000",
+      deadlineTimestamp: "2000259200",
+      blockingIssues: [],
+    }),
+    buildQueuedWithdrawalRequest: vi.fn(),
+    buildQueuedWithdrawalCancel: vi.fn(),
+    readQueuedWithdrawalRequests: vi.fn(),
+    readQueuedWithdrawalRequest: vi.fn(),
+    decodeQueuedWithdrawalLifecycleEvents: vi.fn(),
+  };
 }
 
 /** A plan over fixed choices, narrowed to a reviewed option as the real plan is. */
@@ -371,6 +412,7 @@ beforeEach(async () => {
   mocks.withdrawalChoices = false;
   mocks.directWithdrawalAvailable = true;
   mocks.recoveryBeside = false;
+  mocks.queueRoutes = false;
   mocks.recoveryRequest = null;
   mocks.queuedBuild.mockImplementation(async () => ({
     id: "earn_queued_transaction_flow",
@@ -1847,7 +1889,7 @@ describe("Earn core operation HTTP flow", () => {
 
     it("takes the queue when the provider refuses the instant exit", async () => {
       mocks.withdrawBuild.mockRejectedValueOnce(
-        new VaultRouteRefusedError("Vault withdrawal simulation failed: insufficient funds")
+        new VaultRouteRefusedError("Vault teller is paused")
       );
       const response = await prepareExit("instant_refused");
       expect(response.status, await response.clone().text()).toBe(202);
@@ -1866,7 +1908,7 @@ describe("Earn core operation HTTP flow", () => {
 
     it("answers with the instant refusal when the queue refuses too", async () => {
       mocks.withdrawBuild.mockRejectedValueOnce(
-        new VaultRouteRefusedError("Vault withdrawal simulation failed: insufficient funds")
+        new VaultRouteRefusedError("Vault teller is paused")
       );
       mocks.queuedBuild.mockRejectedValueOnce(
         new VaultRouteRefusedError("Shares are still locked")
@@ -1874,7 +1916,7 @@ describe("Earn core operation HTTP flow", () => {
       const response = await prepareExit("every_exit_refused");
       expect(response.status, await response.clone().text()).toBe(400);
       expect(await response.json()).toMatchObject({
-        error: { message: "Vault withdrawal simulation failed: insufficient funds" },
+        error: { message: "Vault teller is paused" },
       });
     });
 
@@ -1887,7 +1929,7 @@ describe("Earn core operation HTTP flow", () => {
         RECOVERY_BESIDE,
       ]);
       mocks.withdrawBuild.mockRejectedValueOnce(
-        new VaultRouteRefusedError("Vault withdrawal simulation failed: insufficient funds")
+        new VaultRouteRefusedError("Vault teller is paused")
       );
       const chosen = await request(
         `operations/${operation.id}/refresh`,
@@ -1903,32 +1945,77 @@ describe("Earn core operation HTTP flow", () => {
       expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
     });
 
-    it.each([
-      [
-        "a caller fault",
-        badRequest("A custody strategy operation cannot override its fee payer"),
-        400,
-      ],
-      ["an unreadable instant exit", providerUnavailable("Vault state is unreadable"), 503],
-    ] as const)("answers %s instead of queueing", async (tag, refusal, status) => {
-      mocks.withdrawBuild.mockRejectedValueOnce(refusal);
-      const response = await prepareExit(`stops_${tag.replaceAll(" ", "_")}`);
-      expect(response.status, await response.clone().text()).toBe(status);
+    it("answers a caller fault instead of queueing", async () => {
+      mocks.withdrawBuild.mockRejectedValueOnce(
+        badRequest("A custody strategy operation cannot override its fee payer")
+      );
+      const response = await prepareExit("stops_caller_fault");
+      expect(response.status, await response.clone().text()).toBe(400);
       expect(mocks.queuedBuild).not.toHaveBeenCalled();
     });
 
-    it("keeps a slippage miss on the instant exit instead of queueing", async () => {
-      mocks.withdrawBuild.mockRejectedValueOnce(
-        badRequest("Vault withdrawal simulation failed: the vault would return less", {
-          reason: "slippage_exceeded",
-        })
-      );
-      const response = await prepareExit("instant_slippage");
-      expect(response.status, await response.clone().text()).toBe(400);
-      expect(await response.json()).toMatchObject({
-        error: { details: { reason: "slippage_exceeded" } },
-      });
+    it("plans real routes: instant first, the queue once instant closes, each kept on refresh", async () => {
+      mocks.withdrawalEnabled = true;
+      mocks.queueRoutes = true;
+      const walletId = await seedOperationCustodyWallet("real_routes");
+      // One holding per wallet and vault, so each case holds its own vault.
+      const prepare = async (tag: string, vault: string) => {
+        const positionId = generateEarnPositionId();
+        await getDb(env).execute(
+          `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+           kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+           VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+          [positionId, tenant.org.id, tenant.project.id, walletId, vault, SHARE, TOKEN]
+        );
+        const operation = await readOperation(
+          await request(
+            "earn/withdraw",
+            "POST",
+            { positionId, amount: { kind: "shares", value: "10" } },
+            `prepare-${tag}`
+          )
+        );
+        const kept = await request(
+          `operations/${operation.id}/refresh`,
+          "POST",
+          { actionId: operation.actionId, version: operation.version },
+          `refresh-${tag}`
+        );
+        expect(kept.status, await kept.clone().text()).toBe(202);
+        return { operation, kept: await readOperation(kept) };
+      };
+
+      const instant = await prepare("real_instant", VAULT);
+      expect(instant.operation.terms.options).toEqual([
+        expect.objectContaining({
+          id: "direct",
+          label: "Instant withdrawal",
+          settlement: "instant",
+        }),
+      ]);
+      expect(instant.kept.terms.options.map((option) => option.id)).toEqual(["direct"]);
       expect(mocks.queuedBuild).not.toHaveBeenCalled();
+
+      mocks.quoteWithdrawal.mockResolvedValue({
+        assetsOut: "9.9",
+        assetDecimals: 6,
+        blockingIssues: [{ code: "ASSET_DISABLED", message: "Withdrawals are disabled" }],
+      });
+      const queue = await prepare("real_queue", "8bEbJBrmS4x9WLLnB7dfpwy1EkMkxxkAhdDZs1rtPnLP");
+      expect(queue.operation.terms.options).toEqual([
+        expect.objectContaining({
+          id: "solver_queue:5:259200",
+          label: "Queued withdrawal (5 bps discount, 3-day window)",
+          settlement: "delayed",
+        }),
+      ]);
+      expect(queue.kept.terms.options.map((option) => option.id)).toEqual([
+        "solver_queue:5:259200",
+      ]);
+      expect(mocks.queuedBuild).toHaveBeenCalledTimes(2);
+      expect(mocks.queuedBuild.mock.calls[1]?.[1]).toMatchObject({
+        terms: { mechanism: "solver_queue", shares: "10", discountBps: 5, deadlineSeconds: 259200 },
+      });
     });
   });
 

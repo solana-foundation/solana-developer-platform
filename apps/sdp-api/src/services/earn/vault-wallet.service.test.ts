@@ -29,6 +29,7 @@ import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 import { submitPreparedStrategyTransaction } from "./strategy-transactions.service";
 import * as exposure from "./vault-exposure";
+import { VaultRouteRefusedError } from "./vault-refusals";
 import type {
   WalletBuiltTransaction,
   WalletDepositBuildInput,
@@ -513,6 +514,29 @@ describe("buildWalletDepositTransaction", () => {
       code: "BAD_REQUEST",
       message: "Veda deposits require minSharesOut",
     });
+  });
+
+  it("reports a program's own refusal as a route refusal, and other failures as the caller's", async () => {
+    simulateVaultPlan.mockResolvedValueOnce({
+      ok: false,
+      error: "instruction at index 2 was rejected",
+      fault: "caller",
+      programRefusal: true,
+      logs: [],
+    });
+    await expect(buildWalletDepositTransaction(env, depositInput())).rejects.toBeInstanceOf(
+      VaultRouteRefusedError
+    );
+    simulateVaultPlan.mockResolvedValueOnce({
+      ok: false,
+      error: "the fee payer cannot pay the network fee",
+      fault: "caller",
+      programRefusal: false,
+      logs: [],
+    });
+    const refused = buildWalletDepositTransaction(env, depositInput());
+    await expect(refused).rejects.toMatchObject({ code: "BAD_REQUEST" });
+    await expect(refused).rejects.not.toBeInstanceOf(VaultRouteRefusedError);
   });
 
   it("refuses a failed simulation before persisting anything", async () => {

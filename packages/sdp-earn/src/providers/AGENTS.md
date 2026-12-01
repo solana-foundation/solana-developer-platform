@@ -219,6 +219,28 @@ Pin program IDs and mints by cluster in `@sdp/types`. Plan-target checks and
 deployment remains unavailable; never substitute another cluster's addresses.
 Dependencies stay exact-pinned with the lockfile committed.
 
+### How exits join the withdrawal flow
+
+Every vault withdraws through one flow (ADR 0003, amended 2026-12-01): SDP
+prepares the instant exit whenever the vault offers it, and a delayed exit only
+when the instant one is closed or refused. A provider joins by capability,
+never by name, so a new async provider needs no planner change:
+
+- An instant or provider-order exit implements `EarnVaultWithdrawProvider`,
+  with `EarnVaultWithdrawQuoteProvider` for its floor. A solver-style queue
+  implements `EarnVaultQueuedWithdrawProvider`; an operator redemption,
+  `EarnVaultParRedemptionProvider`.
+- Report a closed route as quote `blockingIssues`, or throw a refusal code
+  (`WITHDRAW_REFUSED`, `REDEMPTION_REFUSED`, `INVALID_QUEUE_PARAMETERS`). SDP
+  then tries the next exit.
+- Throw `SLIPPAGE_EXCEEDED` for a price miss, `INVALID_AMOUNT` for an unusable
+  amount, and `VAULT_UNREADABLE`, `REQUEST_UNREADABLE` or `SWAP_UNAVAILABLE`
+  for state you couldn't read. These answer the caller (400, or a retryable
+  503) instead of falling back.
+- `classifyWithdrawalRouteFailure` in
+  `apps/sdp-api/src/services/earn/vault-refusals.ts` is the one place that
+  decides; extend its table test with any new failure shape.
+
 ## Signing and async execution
 
 Use the shared operation lifecycle described in the

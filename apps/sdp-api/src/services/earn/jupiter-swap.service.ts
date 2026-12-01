@@ -1,8 +1,4 @@
-import {
-  badRequest as earnBadRequest,
-  providerNotConfigured,
-  providerUnavailable,
-} from "@sdp/earn/errors";
+import { providerNotConfigured, providerUnavailable } from "@sdp/earn/errors";
 import type { EarnVaultInstruction, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
@@ -14,6 +10,7 @@ import { badRequest } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import type { VaultDeadline } from "./vault-deadline";
+import { VaultRouteRefusedError } from "./vault-refusals";
 
 /**
  * Jupiter-routed swap legs for swap-funded deposits and provider DEX exits.
@@ -778,14 +775,15 @@ export async function fetchJupiterSwapLeg(
     const detail = await readJupiterError(response);
     if (response.status >= 400 && response.status < 500 && response.status !== 429) {
       // Jupiter's 4xx names a request problem: no route for the pair, an
-      // untradable (e.g. devnet) mint, or an amount below route minimums.
-      throw badRequest(`Jupiter could not route this swap: ${detail}`);
+      // untradable (e.g. devnet) mint, or an amount below route minimums. The
+      // swap can't carry this amount, so a withdrawal can try its next exit.
+      throw new VaultRouteRefusedError(`Jupiter could not route this swap: ${detail}`);
     }
     getLogger().error(
       { status: response.status, detail },
       "jupiter swap: build request failed upstream"
     );
-    throw earnBadRequest(`Jupiter swap routing is unavailable (upstream ${response.status})`, {
+    throw providerUnavailable(`Jupiter swap routing is unavailable (upstream ${response.status})`, {
       status: response.status,
     });
   }
@@ -794,10 +792,10 @@ export async function fetchJupiterSwapLeg(
   try {
     body = (await response.json()) as JupiterBuildResponse;
   } catch {
-    throw earnBadRequest("Jupiter swap routing returned an unreadable response");
+    throw providerUnavailable("Jupiter swap routing returned an unreadable response");
   }
   if (!body || !isTokenAtoms(body.otherAmountThreshold) || !isTokenAtoms(body.outAmount)) {
-    throw earnBadRequest("Jupiter swap routing returned malformed amounts");
+    throw providerUnavailable("Jupiter swap routing returned malformed amounts");
   }
   if (
     body.inputMint !== request.inputMint ||
@@ -898,13 +896,13 @@ export async function fetchJupiterSwapQuote(
   if (!response.ok) {
     const detail = await readJupiterError(response);
     if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-      throw badRequest(`Jupiter could not quote this swap: ${detail}`);
+      throw new VaultRouteRefusedError(`Jupiter could not quote this swap: ${detail}`);
     }
     getLogger().error(
       { status: response.status, detail },
       "jupiter swap: quote request failed upstream"
     );
-    throw earnBadRequest(`Jupiter swap quoting is unavailable (upstream ${response.status})`, {
+    throw providerUnavailable(`Jupiter swap quoting is unavailable (upstream ${response.status})`, {
       status: response.status,
     });
   }
@@ -920,10 +918,10 @@ export async function fetchJupiterSwapQuote(
   try {
     body = (await response.json()) as typeof body;
   } catch {
-    throw earnBadRequest("Jupiter swap quoting returned an unreadable response");
+    throw providerUnavailable("Jupiter swap quoting returned an unreadable response");
   }
   if (!body || !isTokenAtoms(body.outAmount) || BigInt(body.outAmount) === 0n) {
-    throw earnBadRequest("Jupiter swap quoting returned malformed amounts");
+    throw providerUnavailable("Jupiter swap quoting returned malformed amounts");
   }
   if (
     body.router !== "metis" ||

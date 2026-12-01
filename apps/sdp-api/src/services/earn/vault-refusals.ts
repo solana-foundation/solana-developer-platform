@@ -91,21 +91,65 @@ export function vaultProviderErrorCode(error: unknown): VaultProviderErrorCode |
   return vaultProviderFailure(error)?.code ?? null;
 }
 
+/** An error and the causes it wraps, outermost first, each visited once. */
+function causeChain(error: unknown): Error[] {
+  const chain: Error[] = [];
+  for (let cause = error; cause instanceof Error && !chain.includes(cause); cause = cause.cause)
+    chain.push(cause);
+  return chain;
+}
+
 /**
  * Whether the provider or its RPC could not be read in time, or its swap answer
  * could not be used, which `rethrowVaultProviderFailure` answers with a
- * retryable 503. A swap port reporting its own outage (`PROVIDER_UNAVAILABLE`)
- * and a read that ran out of its vault deadline count too: neither proves the
- * route is closed.
+ * retryable 503. A swap port reporting its own outage (`PROVIDER_UNAVAILABLE`),
+ * a read that ran out of its vault deadline, an already-answered 503, and any
+ * error wrapping a transient RPC failure count too: none proves the route is
+ * closed.
  */
 export function isVaultProviderUnavailable(error: unknown): boolean {
   return (
     vaultProviderFailure(error)?.answer === "unavailable" ||
     error instanceof RpcUnavailableError ||
     isRpcUpstreamUnavailable(error) ||
-    (error instanceof SdpEarnError && error.code === "PROVIDER_UNAVAILABLE") ||
-    error instanceof VaultDeadlineTimeoutError
+    ((error instanceof SdpEarnError || error instanceof AppError) &&
+      error.code === "PROVIDER_UNAVAILABLE") ||
+    error instanceof VaultDeadlineTimeoutError ||
+    causeChain(error).some(isTransientRpcError)
   );
+}
+
+/** What a failed withdrawal route means for the routes after it. */
+export type WithdrawalRouteFailure =
+  | { outcome: "next"; refusal: VaultRouteRefusedError }
+  | { outcome: "retry" }
+  | { outcome: "stop" };
+
+/**
+ * Sort a failed withdrawal route into what SDP does next. The planner's quotes and the
+ * build step read only this, so every provider steers the one withdrawal flow the same
+ * way, through the shared code vocabulary:
+ *
+ * - `next`: the route can't serve this withdrawal now: a provider refusal code, a
+ *   program's rejection in simulation, a swap with no route, or a transaction too big to
+ *   send. SDP tries the next exit.
+ * - `retry`: SDP got no usable answer, so the route may still be open. The withdrawal
+ *   answers a retryable 503 instead of taking a slower or discounted exit.
+ * - `stop`: the request itself can't proceed (a caller fault, a slippage miss, a stale
+ *   reference) or the failure is unexplained. It answers as it is.
+ *
+ * Answer `retry` and `stop` with `rethrowVaultProviderFailure`.
+ *
+ * @param cause - What a route quote, read or build threw.
+ * @return The outcome, with the refusal to report when every route refuses.
+ */
+export function classifyWithdrawalRouteFailure(cause: unknown): WithdrawalRouteFailure {
+  if (cause instanceof VaultRouteRefusedError) return { outcome: "next", refusal: cause };
+  const failure = vaultProviderFailure(cause);
+  if (failure?.answer === "refused")
+    return { outcome: "next", refusal: new VaultRouteRefusedError(failure.message) };
+  if (isVaultProviderUnavailable(cause)) return { outcome: "retry" };
+  return { outcome: "stop" };
 }
 
 /**
@@ -128,15 +172,9 @@ export function rethrowVaultProviderFailure(error: unknown): never {
     throw conflict(failure.message);
   }
   if (isVaultProviderUnavailable(error)) {
-    const causes = new Set<Error>();
-    let cause = error;
-    let transient = false;
-    while (cause instanceof Error && !causes.has(cause)) {
-      causes.add(cause);
-      transient ||= isTransientRpcError(cause);
-      cause = cause.cause;
-    }
-    const root = [...causes].at(-1);
+    const causes = causeChain(error);
+    const transient = causes.some(isTransientRpcError);
+    const root = causes.at(-1);
     // Log diagnostic categories without raw upstream text, URLs, or credentials.
     getLogger().warn(
       {

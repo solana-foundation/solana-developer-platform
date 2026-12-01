@@ -7,8 +7,13 @@ import {
   SdpRpcError,
 } from "@sdp/rpc/errors";
 import { describe, expect, it } from "vitest";
+import { badRequest, providerUnavailable } from "@/lib/errors";
 import { VaultDeadlineTimeoutError } from "./vault-deadline";
-import { rethrowVaultProviderFailure, VaultRouteRefusedError } from "./vault-refusals";
+import {
+  classifyWithdrawalRouteFailure,
+  rethrowVaultProviderFailure,
+  VaultRouteRefusedError,
+} from "./vault-refusals";
 
 class TestProviderError extends Error {
   constructor(
@@ -43,6 +48,55 @@ const STATUS_BY_CODE = {
   PROGRAM_MISMATCH: "rethrown",
   MINT_MISMATCH: "rethrown",
 } as const satisfies Record<VaultProviderErrorCode, 400 | 409 | 503 | "rethrown">;
+
+describe("classifyWithdrawalRouteFailure", () => {
+  const rateLimited = Object.assign(
+    new Error("The Solana RPC answered HTTP 429 while reading rent.", {
+      cause: new RpcHttpStatusError(429, "Too Many Requests"),
+    }),
+    { code: "PROGRAM_MISMATCH" }
+  );
+  it.each([
+    ["a route refusal", new VaultRouteRefusedError("Withdrawals are paused"), "next"],
+    ["a provider refusal code", new TestProviderError("WITHDRAW_REFUSED", "paused"), "next"],
+    ["a redemption refusal code", new TestProviderError("REDEMPTION_REFUSED", "closed"), "next"],
+    [
+      "queue terms the contract rejects",
+      new TestProviderError("INVALID_QUEUE_PARAMETERS", "x"),
+      "next",
+    ],
+    ["an unreadable vault", new TestProviderError("VAULT_UNREADABLE", "down"), "retry"],
+    ["an unusable swap", new TestProviderError("SWAP_UNAVAILABLE", "garbage"), "retry"],
+    ["a swap port's outage", new SdpEarnError("PROVIDER_UNAVAILABLE", "Jupiter down"), "retry"],
+    ["an answered 503", providerUnavailable("Earn provider is temporarily unavailable"), "retry"],
+    [
+      "an expired deadline",
+      new VaultDeadlineTimeoutError("Quoting timed out after 20000ms"),
+      "retry",
+    ],
+    ["a code wrapping an RPC 429", rateLimited, "retry"],
+    ["a caller's amount", new TestProviderError("INVALID_AMOUNT", "too fine"), "stop"],
+    ["a slippage miss", new TestProviderError("SLIPPAGE_EXCEEDED", "price moved"), "stop"],
+    ["a closed request", new TestProviderError("WITHDRAWAL_REQUEST_NOT_FOUND", "gone"), "stop"],
+    [
+      "a caller fault",
+      badRequest("A custody strategy operation cannot override its fee payer"),
+      "stop",
+    ],
+    ["an unexplained failure", new Error("unexpected provider failure"), "stop"],
+  ] as const)("sorts %s into %s", (_label, cause, outcome) => {
+    expect(classifyWithdrawalRouteFailure(cause).outcome).toBe(outcome);
+  });
+
+  it("reports a raw refusal code as a route refusal", () => {
+    const failure = classifyWithdrawalRouteFailure(
+      new TestProviderError("WITHDRAW_REFUSED", "Vault teller is paused")
+    );
+    if (failure.outcome !== "next") throw new Error("Expected a route refusal");
+    expect(failure.refusal).toBeInstanceOf(VaultRouteRefusedError);
+    expect(failure.refusal.message).toBe("Vault teller is paused");
+  });
+});
 
 describe("rethrowVaultProviderFailure", () => {
   it.each(Object.entries(STATUS_BY_CODE))("answers %s with %s", (code, status) => {

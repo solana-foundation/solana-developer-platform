@@ -47,7 +47,7 @@ import {
   type WalletQueuedWithdrawalBuiltTransaction,
 } from "./vault-queued-withdraw.service";
 import {
-  isVaultProviderUnavailable,
+  classifyWithdrawalRouteFailure,
   rethrowVaultProviderFailure,
   type VaultRouteRefusedError,
   vaultProviderErrorCode,
@@ -282,9 +282,8 @@ export interface StrategyWithdrawalPlan {
   /** Exit routes, every instant one before any delayed one. */
   readonly exits: readonly StrategyWithdrawalExit[];
   /**
-   * Answer a withdrawal no route survived. A deferred recovery or an unreadable vault is
-   * a retryable 503, since a retry can still find a route, then the first route refusal,
-   * then the no-route 400.
+   * Answer a withdrawal no route survived: a deferred recovery's retryable 503, then the
+   * first route refusal, then the no-route 400.
    *
    * @param refusals - Route refusals from builds, in the order their routes were tried.
    * @throws Always.
@@ -462,17 +461,27 @@ export async function planStrategyWithdrawal(
       ? prepareCurrentRedemptionReleaseChoice(env, input, parClient)
       : [],
   ]);
+  const consent = [...escrowRecoveries.choices, ...currentRedemptionReleases];
+  // The queue-capable routes all start from this read. An outage answers 503 even beside a
+  // recovery, so a retry can offer the exit too; an unexplained failure stops the
+  // withdrawal unless a recovery or release can still be offered on its own.
+  if (queueRead.status === "rejected") {
+    const { outcome } = classifyWithdrawalRouteFailure(queueRead.reason);
+    if (outcome === "retry" || (outcome === "stop" && consent.length === 0))
+      rethrowVaultProviderFailure(queueRead.reason);
+  }
   // Each route quotes through its own client and deadline when reached, never the plan's.
-  // A route SDP can't read may still be open, so it answers 503 for a retry instead of
-  // handing over to a slower or discounted one. Any other failed read closes only its route.
+  // Only a refusal closes a route; every other failure answers as the classifier says.
   const exit = (
     quote: () => Promise<PreparedStrategyWithdrawalChoice | null>
   ): StrategyWithdrawalExit => ({
     async quote() {
-      const [read] = await Promise.allSettled([quote()]);
-      if (read.status === "fulfilled") return read.value;
-      if (isVaultProviderUnavailable(read.reason)) rethrowVaultProviderFailure(read.reason);
-      return null;
+      try {
+        return await quote();
+      } catch (cause) {
+        if (classifyWithdrawalRouteFailure(cause).outcome === "next") return null;
+        rethrowVaultProviderFailure(cause);
+      }
     },
   });
   const instant: StrategyWithdrawalExit[] = [];
@@ -530,13 +539,10 @@ export async function planStrategyWithdrawal(
       )
     );
   return {
-    consent: [...escrowRecoveries.choices, ...currentRedemptionReleases],
+    consent,
     exits: [...instant, ...delayed],
     refuse(refusals) {
       if (escrowRecoveries.deferred !== null) throw escrowRecoveries.deferred;
-      // An unreadable vault hides its routes rather than closing them: a retry can find one.
-      if (queueRead.status === "rejected" && isVaultProviderUnavailable(queueRead.reason))
-        rethrowVaultProviderFailure(queueRead.reason);
       const [refused] = refusals;
       if (refused !== undefined) throw refused;
       throw badRequest("No supported withdrawal route is currently available");
@@ -557,8 +563,17 @@ export async function listStrategyWithdrawalChoices(
 ): Promise<PreparedStrategyWithdrawalChoices> {
   const choices = [...plan.consent];
   for (const exit of plan.exits) {
-    // Sequential on purpose: a later route is quoted only when an earlier one is closed.
-    const choice = await exit.quote();
+    let choice: PreparedStrategyWithdrawalChoice | null;
+    try {
+      // Sequential on purpose: a later route is quoted only when an earlier one is closed.
+      choice = await exit.quote();
+    } catch (cause) {
+      // A broken exit never hides the recovery or release beside it. An outage still
+      // answers 503, so a retry can offer the exit as well.
+      if (plan.consent.length === 0 || classifyWithdrawalRouteFailure(cause).outcome === "retry")
+        throw cause;
+      break;
+    }
     if (choice === null) continue;
     choices.push(choice);
     break;

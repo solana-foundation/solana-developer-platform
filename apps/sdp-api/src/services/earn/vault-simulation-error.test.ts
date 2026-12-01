@@ -91,6 +91,58 @@ describe("describeVaultSimulationError", () => {
     expect(fault).toBe("caller");
   });
 
+  describe("route refusals", () => {
+    const VAULT = "8bEbJBrmS4x9WLLnB7dfpwy1EkMkxxkAhdDZs1rtPnLP";
+    const TOKEN = "TokenkegQfeZyiNwAJbNbGKPFXCWuBvf9Ss623VQ5DA";
+
+    it("marks the vault program's own refusal, a token shortfall inside it included", () => {
+      const custom = describeVaultSimulationError(
+        { InstructionError: [2, { Custom: 6001 }] },
+        walletPays,
+        [`Program ${VAULT} invoke [1]`, `Program ${VAULT} failed: custom program error: 0x1771`]
+      );
+      expect(custom.programRefusal).toBe(true);
+      const shortfall = describeVaultSimulationError(
+        { InstructionError: [2, { Custom: 1 }] },
+        walletPays,
+        [
+          `Program ${VAULT} invoke [1]`,
+          `Program ${TOKEN} invoke [2]`,
+          "Program log: Error: insufficient funds",
+          `Program ${TOKEN} failed: custom program error: 0x1`,
+          `Program ${VAULT} failed: custom program error: 0x1`,
+        ]
+      );
+      expect(shortfall.programRefusal).toBe(true);
+    });
+
+    it("leaves account, compute and log-less failures to the caller", () => {
+      const standalone = describeVaultSimulationError(
+        { InstructionError: [1, { Custom: 1 }] },
+        walletPays,
+        [
+          `Program ${TOKEN} invoke [1]`,
+          "Program log: Error: insufficient funds",
+          `Program ${TOKEN} failed: custom program error: 0x1`,
+        ]
+      );
+      expect(standalone.programRefusal).toBeUndefined();
+      const compute = describeVaultSimulationError(
+        { InstructionError: [2, "ComputationalBudgetExceeded"] },
+        walletPays,
+        [
+          `Program ${VAULT} invoke [1]`,
+          `Program ${VAULT} failed: exceeded CUs meter at BPF instruction`,
+        ]
+      );
+      expect(compute.programRefusal).toBeUndefined();
+      expect(
+        describeVaultSimulationError({ InstructionError: [2, { Custom: 6001 }] }, walletPays)
+          .programRefusal
+      ).toBeUndefined();
+    });
+  });
+
   describe("custom program codes", () => {
     it("names Anchor 101 as an instruction the deployed program does not have", () => {
       // The smoky Kamino deposit of 2026-09-18: klend-sdk emitted

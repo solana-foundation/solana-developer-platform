@@ -691,10 +691,14 @@ export async function buildWalletWithdrawalTransaction(
       unsigned = await simulateAndCompile();
     } catch (compactError) {
       if (!(compactError instanceof VaultTransactionTooLargeError)) throw compactError;
-      throw badRequest(
-        fee.kind === "caller-provided"
-          ? "This vault withdrawal cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner can always exit."
-          : "This vault withdrawal cannot fit in one Solana transaction, even with a compact request binding."
+      // The caller's fee payer is theirs to drop. Without one, this route can't carry the
+      // withdrawal at all, so a withdrawal can try its next exit.
+      if (fee.kind === "caller-provided")
+        throw badRequest(
+          "This vault withdrawal cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner can always exit."
+        );
+      throw new VaultRouteRefusedError(
+        "This vault withdrawal cannot fit in one Solana transaction, even with a compact request binding."
       );
     }
   }

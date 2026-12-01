@@ -47,7 +47,10 @@ import {
 } from "@/services/earn/strategy-queued-operations.service";
 import { strategySharesForTokenAmount } from "@/services/earn/strategy-terms";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
-import { VaultRouteRefusedError } from "@/services/earn/vault-refusals";
+import {
+  classifyWithdrawalRouteFailure,
+  type VaultRouteRefusedError,
+} from "@/services/earn/vault-refusals";
 import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vault-sponsorship";
 import {
   buildWalletDepositTransaction,
@@ -493,9 +496,9 @@ async function prepareWithdrawalAction(
 
 /**
  * SDP's pick: the first exit route that quotes and builds, instant before delayed, so the
- * owner leaves instantly whenever the vault allows it. Only a route the provider or chain
- * refused (`VaultRouteRefusedError`) hands over to the next one. A caller fault, a
- * slippage miss or an unreadable route answers as it is: a retry can still leave instantly.
+ * owner leaves instantly whenever the vault allows it. `classifyWithdrawalRouteFailure`
+ * decides each failure: only a refused route hands over to the next one, and every other
+ * failure answers as it is, so a retry can still leave instantly.
  */
 async function preparePreferredExit(
   plan: StrategyWithdrawalPlan,
@@ -509,8 +512,9 @@ async function preparePreferredExit(
     try {
       return await prepareRoute(selected);
     } catch (cause) {
-      if (!(cause instanceof VaultRouteRefusedError)) throw cause;
-      refusals.push(cause);
+      const failure = classifyWithdrawalRouteFailure(cause);
+      if (failure.outcome !== "next") throw cause;
+      refusals.push(failure.refusal);
     }
   }
   return plan.refuse(refusals);

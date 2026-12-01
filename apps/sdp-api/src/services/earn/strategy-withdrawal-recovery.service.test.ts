@@ -434,6 +434,34 @@ describe("expired strategy escrow recovery", () => {
     expect(mocks.advanceRequest).not.toHaveBeenCalled();
   });
 
+  it("keeps the recovery on offer when SDP's exit fails for an unexplained reason", async () => {
+    configureShareWithdrawal(true);
+    mocks.quoteWithdrawal.mockRejectedValueOnce(new Error("unexpected provider failure"));
+    const quoteFailed = await inScope(() =>
+      listChoices({ position, shares: "10", recovery: { actor } })
+    );
+    expect(quoteFailed.options.map((option) => option.mechanism)).toEqual([
+      "recover_expired_escrow",
+    ]);
+    mocks.withdrawalOptions.mockRejectedValueOnce(new Error("unexpected options failure"));
+    const readFailed = await inScope(() =>
+      listChoices({ position, shares: "10", recovery: { actor } })
+    );
+    expect(readFailed.options.map((option) => option.mechanism)).toEqual([
+      "recover_expired_escrow",
+    ]);
+  });
+
+  it("answers 503 beside a recovery when the vault can't be read, so a retry offers the exit", async () => {
+    configureShareWithdrawal(true);
+    mocks.withdrawalOptions.mockRejectedValueOnce(
+      Object.assign(new Error("Vault state is unreadable"), { code: "VAULT_UNREADABLE" })
+    );
+    await expect(
+      inScope(() => listChoices({ position, shares: "10", recovery: { actor } }))
+    ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
+  });
+
   it.each([false, true])(
     "keeps deferred recovery retryable when no other route survives, with shares: %s",
     async (hasShares) => {

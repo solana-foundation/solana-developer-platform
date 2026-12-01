@@ -140,11 +140,13 @@ cannot fit. Never return a standalone funding swap or a deposit continuation.
 
 Every vault withdraws through one flow (ADR 0003, amended 2026-12-01).
 `planStrategyWithdrawal` lists exit routes instant before delayed and quotes
-each only when it is reached. Preparation builds the first that quotes, and
-moves on only on a `VaultRouteRefusedError` (`vault-refusals.ts`): a provider
-refusal code or a program's rejection in simulation. A caller fault,
-`slippage_exceeded` (`SLIPPAGE_EXCEEDED` from a provider) or an unreadable route
-(503) answers as it is. `nextAction: select_option` appears only
+each only when it is reached. Preparation builds the first that quotes.
+`classifyWithdrawalRouteFailure` (`vault-refusals.ts`) decides every quote, read
+and build failure, and its table test lists each case: a refusal (a provider
+refusal code, a program's own rejection in simulation, a swap with no route, a
+transaction too big to send) moves to the next exit; an outage answers a
+retryable 503; a caller fault, `slippage_exceeded` or an unexplained failure
+answers as it is. `nextAction: select_option` appears only
 for a consent choice (expired-escrow recovery, Hastra release), beside SDP's
 exit. Choosing that exit runs the same instant-first fallback; a route kept by
 a later refresh never falls back. Each route quotes through its own client and
@@ -329,10 +331,12 @@ validation and simulation. Never persist
 that evidence or accept it from a caller; every later preparation or refresh
 reads fresh provider state.
 Offer one recovery choice per review.
-A route whose quote can't be read (an outage, an unusable swap quote
-`SWAP_UNAVAILABLE`, a swap port's own `PROVIDER_UNAVAILABLE`, or an expired
-`VaultDeadline`) answers `503` at once, never the next route or the no-route
-`400`: a retry can still take it. Other failed reads close only their own route. Reads of a recorded
+A route whose quote or read can't get an answer (an outage, an unusable swap
+quote `SWAP_UNAVAILABLE`, a swap port's own `PROVIDER_UNAVAILABLE`, an expired
+`VaultDeadline`, or any error wrapping a transient RPC failure) answers `503`
+at once, never the next route or the no-route `400`: a retry can still take it.
+Only a refusal closes a route. An exit failure never hides a recovery or
+release on offer; only an outage fails that listing. Reads of a recorded
 obligation (expired escrow, pending release) fail closed through
 `rethrowVaultProviderFailure`.
 Returning shares is `settlementOutcome: recovered`, not delivered asset payout.

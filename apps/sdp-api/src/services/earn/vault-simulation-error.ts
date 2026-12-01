@@ -40,6 +40,8 @@
  */
 
 import { safeStringify } from "@sdp/solana/token-2022.utils";
+import { SPL_TOKEN_PROGRAMS } from "@sdp/types/well-known-tokens";
+import { z } from "zod";
 import { ANCHOR_FRAMEWORK_ERRORS } from "./anchor-framework-errors";
 
 /** The cluster's own variant name for a blockhash it does not know. */
@@ -81,8 +83,8 @@ export interface VaultSimulationVerdict {
    */
   sponsorCause?: "balance" | "prefund";
   /**
-   * Set when a program rejected one of the transaction's instructions, rather than an
-   * account that couldn't pay or a program that doesn't exist: the route itself refused.
+   * Set when the failing top-level instruction's own program rejected it with a custom
+   * error: the route itself refused, not an account that couldn't pay or a compute limit.
    */
   programRefusal?: true;
 }
@@ -146,6 +148,29 @@ const ASSOCIATED_TOKEN_PROGRAM =
   "ATokenGPvbdGVxr1b2hvZbsiqW5xWH25efTNsLJA8knL";
 
 const SYSTEM_PROGRAM = "11111111111111111111111111111111";
+
+/**
+ * Programs a vault plan calls only to move, create or fund accounts. When one of
+ * them is the failing top-level instruction, the failure is about an account.
+ */
+const ACCOUNT_PROGRAMS: ReadonlySet<string> = new Set([
+  SYSTEM_PROGRAM,
+  ASSOCIATED_TOKEN_PROGRAM,
+  ...Object.values(SPL_TOKEN_PROGRAMS),
+]);
+
+/**
+ * Whether the failing top-level instruction is the route's own program, such as a
+ * vault: execution stops at the failure, so that is the last instruction the logs
+ * enter. A token transfer that fails inside it is still the route unable to pay.
+ */
+function failsInRouteProgram(logs: readonly string[]): boolean {
+  const failing = logs.flatMap((line) => TOP_LEVEL_INVOKE_LOG.exec(line)?.slice(1, 2) ?? []).at(-1);
+  return failing !== undefined && !ACCOUNT_PROGRAMS.has(failing);
+}
+
+/** A program's own error code, as the chain reports an instruction it rejected. */
+const customProgramError = z.object({ Custom: z.union([z.number(), z.bigint(), z.string()]) });
 
 interface RentShortfall {
   lamports: bigint;
@@ -295,12 +320,16 @@ function describeInstructionFailureFromLogs(
     };
   }
   if (logs.some((line) => line.includes(INSUFFICIENT_TOKENS_LOG))) {
-    return {
+    const verdict: VaultSimulationVerdictBody = {
       message:
         "a token account does not hold enough tokens for this transaction. " +
         `Check the wallet's token balance and retry.`,
       fault: "caller",
     };
+    // Inside the route's own program the short account is the vault's: this route
+    // can't pay the withdrawal now, which is not the wallet's to fix.
+    if (failsInRouteProgram(logs)) verdict.programRefusal = true;
+    return verdict;
   }
   return undefined;
 }
@@ -508,11 +537,13 @@ function describeVerdictBody(
       const refined = describeInstructionFailureFromLogs(logs, fee);
       if (refined) return refined;
       const [index, detail] = instruction;
-      return {
+      const verdict: VaultSimulationVerdictBody = {
         message: `instruction at index ${String(index)} was rejected: ${describeInstructionErrorDetail(detail, logs)}`,
         fault: "caller",
-        programRefusal: true,
       };
+      if (customProgramError.safeParse(detail).success && failsInRouteProgram(logs))
+        verdict.programRefusal = true;
+      return verdict;
     }
 
     const rent = record.InsufficientFundsForRent;
