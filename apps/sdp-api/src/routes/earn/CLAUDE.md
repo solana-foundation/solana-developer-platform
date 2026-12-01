@@ -84,6 +84,10 @@ is not tied to a country: each entry is a provider id (every route it fronts)
 or `provider:providerReference` (one route), and it admits that route whatever
 the organization declared, except a sanctioned or undeclared jurisdiction.
 Removing the entry in Clerk retires it.
+Every grant and revocation is recorded in the internal Earn route override
+register (Notion, under SDP Security & Operations, "Runbook: Earn jurisdiction
+gate and route overrides"), which also holds the operator procedure. Organization
+names stay out of this repository.
 
 ```json
 { "sdp": { "earnJurisdictionOverrides": [
