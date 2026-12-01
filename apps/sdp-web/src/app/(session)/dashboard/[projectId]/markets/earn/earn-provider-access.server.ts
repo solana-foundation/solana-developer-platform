@@ -1,6 +1,6 @@
 import { fetchProviderAvailability } from "@/lib/provider-availability";
 import { createOrgSdpApiClient, requestOnboardingStatus } from "@/lib/sdp-api";
-import type { EarnProviderAccess } from "./earn-surfacing";
+import type { EarnProviderAccess } from "./earn-deposit-availability";
 
 /**
  * Resolve the signed-in organization's real Earn provider configuration.

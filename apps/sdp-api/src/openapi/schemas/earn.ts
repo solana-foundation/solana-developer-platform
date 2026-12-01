@@ -5,6 +5,7 @@ import { errorResponseSchema, isoDateTimeSchema, successResponseSchema } from ".
 import {
   EARN_DEVNET_USDC_MINT,
   EARN_EXAMPLE_IDS,
+  EARN_EXAMPLE_VAULT,
   EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_STRATEGY_EXAMPLE,
 } from "./earn-examples";
@@ -52,9 +53,9 @@ const earnStrategySchema = z
       description:
         "The strategy's onchain address at the provider, such as a vault. It " +
         "identifies the instrument. Never send funds to it.",
-      example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
+      example: EARN_EXAMPLE_VAULT.providerReference,
     }),
-    name: z.string().openapi({ example: "Allez USDC" }),
+    name: z.string().openapi({ example: EARN_EXAMPLE_VAULT.label }),
     sourceKind: z.enum(["defi", "rwa"]).openapi({
       description: "Where the yield comes from: onchain DeFi or real-world assets.",
     }),
@@ -68,7 +69,7 @@ const earnStrategySchema = z
     }),
     shareMint: z.string().optional().openapi({
       description: "The share token a deposit mints, when the strategy has one.",
-      example: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+      example: EARN_EXAMPLE_VAULT.shareMint,
     }),
     apyType: z.enum(["variable", "fixed"]),
     currentApy: z
@@ -164,11 +165,11 @@ export const earnWalletPositionSchema = z
     provider: z.string().openapi({ example: "kamino" }),
     providerReference: z.string().openapi({
       description: "The strategy's onchain address.",
-      example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
+      example: EARN_EXAMPLE_VAULT.providerReference,
     }),
-    label: z.string().openapi({ example: "Allez USDC" }),
+    label: z.string().openapi({ example: EARN_EXAMPLE_VAULT.label }),
     tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
-    shareMint: z.string().openapi({ example: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2" }),
+    shareMint: z.string().openapi({ example: EARN_EXAMPLE_VAULT.shareMint }),
     createdAt: isoDateTimeSchema,
     closedAt: isoDateTimeSchema.nullable(),
     shares: earnLiveDecimalAmountSchema.optional().openapi({
@@ -236,9 +237,9 @@ const earnWalletTokenTotalSchema = z.object({
 const earnWalletStrategyTotalSchema = z.object({
   provider: z.string().openapi({ example: "kamino" }),
   providerReference: z.string().openapi({
-    example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
+    example: EARN_EXAMPLE_VAULT.providerReference,
   }),
-  label: z.string().openapi({ example: "Allez USDC" }),
+  label: z.string().openapi({ example: EARN_EXAMPLE_VAULT.label }),
   ownerAddresses: z
     .array(earnOwnerAddressSchema)
     .optional()

@@ -4,8 +4,8 @@ import type {
   EarnVaultProvider,
   ProviderStrategySnapshot,
 } from "@sdp/earn/types";
+import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import { ondoDeployment } from "@sdp/types/ondo-programs";
-import { isEarnProviderSurfaced } from "@sdp/types/provider-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as vendorCalls from "@/runtime/vendor-calls";
 import { deferred } from "@/test/helpers/deferred";
@@ -207,7 +207,7 @@ describe("runEarnCatalogueSyncIfDue", () => {
   });
 
   it("keeps cataloguing hidden Ondo in production and the sandbox mainnet mirror", async () => {
-    expect(isEarnProviderSurfaced("ondo")).toBe(false);
+    expect(isEarnProviderOnShelf("ondo")).toBe(false);
     const deployment = ondoDeployment("mainnet-beta");
     if (deployment === null) throw new Error("Expected the registered Ondo deployment");
     const snapshot: ProviderStrategySnapshot = {

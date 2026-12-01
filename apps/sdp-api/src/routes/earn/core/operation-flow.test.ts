@@ -1,11 +1,10 @@
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import * as earnShelf from "@sdp/types/earn-shelf";
 import type { MovementId } from "@sdp/types/movements";
 import type { Operation } from "@sdp/types/operations";
 import { operationResponseSchema } from "@sdp/types/operations";
-import * as providerPolicy from "@sdp/types/provider-access";
-import { isEarnProviderSurfaced } from "@sdp/types/provider-access";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   CLUSTER_BY_SDP_ENVIRONMENT,
@@ -240,7 +239,7 @@ function spyOnFlowBoundaries() {
   );
   vi.spyOn(admission, "assertVaultDepositAdmissible").mockResolvedValue("kamino");
   vi.spyOn(admission, "assertRecordedStrategyDepositAdmitted").mockResolvedValue(undefined);
-  vi.spyOn(catalogue, "isEarnStrategyInExecutionShelf").mockReturnValue(true);
+  vi.spyOn(catalogue, "isStrategyRowOnShelf").mockReturnValue(true);
   vi.spyOn(intentExecution, "readConfirmedBlockHeight").mockResolvedValue(50n);
 }
 const TOKEN = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -490,9 +489,9 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
 describe("Earn core operation HTTP flow", () => {
   it("hides Ondo and refuses deposits while a disabled, delisted holding can still withdraw", async () => {
     await seedOperationScope("production");
-    expect(isEarnProviderSurfaced("ondo")).toBe(false);
+    expect(earnShelf.isEarnProviderOnShelf("ondo")).toBe(false);
     // Exercise the real shared policy; only provider transaction I/O stays stubbed.
-    vi.mocked(catalogue.isEarnStrategyInExecutionShelf).mockRestore();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
     vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
     vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
     const usdy = wellKnownMint("USDY", "mainnet-beta");
@@ -605,6 +604,29 @@ describe("Earn core operation HTTP flow", () => {
     ]);
   });
 
+  it("refuses to submit a deposit whose strategy left the shelf, before any attempt", async () => {
+    const operation = await prepare();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockReturnValue(false);
+    const refused = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "off-shelf-submit"
+    );
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "catalogue_only" } },
+    });
+    expect(
+      await getDb(env).queryOne<{ attempts: number }>(
+        "SELECT count(*)::int AS attempts FROM operation_attempts WHERE operation_id=?",
+        [operation.id]
+      )
+    ).toEqual({ attempts: 0 });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
   it("refuses a queued deposit after its provider is hidden without broadcasting exposed bytes", async () => {
     const operation = await prepare();
     const accepted = await request(
@@ -616,8 +638,10 @@ describe("Earn core operation HTTP flow", () => {
     expect(accepted.status, await accepted.clone().text()).toBe(202);
     expect((await readOperation(accepted)).status).toBe("queued");
     expect(mocks.broadcast).not.toHaveBeenCalled();
-    vi.mocked(catalogue.isEarnStrategyInExecutionShelf).mockRestore();
-    vi.spyOn(providerPolicy, "isEarnProviderSurfaced").mockReturnValue(false);
+    // The fixture vault stays on the shelf, so the provider gate alone refuses
+    // in the real shared admission the worker re-checks before signing.
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    vi.spyOn(earnShelf, "isEarnProviderOnShelf").mockReturnValue(false);
     await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
       runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
     );

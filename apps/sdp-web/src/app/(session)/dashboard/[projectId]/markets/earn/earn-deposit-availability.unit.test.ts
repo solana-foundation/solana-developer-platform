@@ -1,9 +1,10 @@
 import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
-import { earnVaultDepositAvailability } from "./earn-surfacing";
+import { earnVaultDepositAvailability } from "./earn-deposit-availability";
 
-const strategy: EarnStrategy = {
+const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   ...earnStrategyParticipation("kamino"),
   id: "earn_strategy_live",
   provider: "kamino",
@@ -21,6 +22,7 @@ const strategy: EarnStrategy = {
   feeSponsored: false,
   createdAt: "2026-08-18T00:00:00.000Z",
   updatedAt: "2026-08-18T00:00:00.000Z",
+  capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
 };
 
 describe("earnVaultDepositAvailability", () => {
@@ -46,6 +48,22 @@ describe("earnVaultDepositAvailability", () => {
       )
     ).toBe("environment_unavailable");
     expect(earnVaultDepositAvailability(strategy, "sandbox", null)).toBe("access_unavailable");
+    // Discovery's own answer: the row takes no deposits.
+    expect(
+      earnVaultDepositAvailability(
+        {
+          ...strategy,
+          capabilities: {
+            deposit: false,
+            withdraw: true,
+            admission: "evaluated_on_prepare",
+            depositUnavailableReason: "catalogue_only",
+          },
+        },
+        "sandbox",
+        { kamino: { entitled: true, configured: true, enabled: true } }
+      )
+    ).toBe("strategy_unavailable");
     expect(
       earnVaultDepositAvailability({ ...strategy, fundable: false }, "sandbox", {
         kamino: { entitled: true, configured: true, enabled: true },
@@ -88,7 +106,7 @@ describe("earnVaultDepositAvailability", () => {
     );
   });
 
-  it("keeps hidden Ondo deposits unavailable even for an enabled organization", () => {
+  it("keeps an off-shelf Ondo row unavailable even for an enabled organization", () => {
     const ondo = {
       ...strategy,
       ...earnStrategyParticipation("ondo"),
@@ -97,6 +115,13 @@ describe("earnVaultDepositAvailability", () => {
       hostCluster: "mainnet-beta" as const,
       depositSlippage: { quoteRequired: true as const, defaultToleranceBps: 50 },
       withdrawalSlippage: { quoteRequired: true as const, defaultToleranceBps: 50 },
+      // Ondo is off the Earn shelf, so discovery marks its row `catalogue_only`.
+      capabilities: {
+        deposit: false,
+        withdraw: true,
+        admission: "evaluated_on_prepare" as const,
+        depositUnavailableReason: "catalogue_only" as const,
+      },
     };
     const access = {
       ondo: { entitled: true, configured: true, enabled: true },

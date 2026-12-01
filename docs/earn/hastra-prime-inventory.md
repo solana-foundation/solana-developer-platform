@@ -3,7 +3,7 @@
 Hastra is the Solana wrapper/operator layer; Figure supplies the underlying YLDS
 and the Democratized Prime home equity lending behind it. SDP fronts exactly one
 strategy: PRIME funded with mainnet USDC through wYLDS. The provider is
-registered but remains deliberately unsurfaced until its production release
+registered but stays off the Earn shelf until its production release
 review and live end-to-end checks are complete. SDP's default USDC exit is
 Hastra's at-par operator redemption. The market-liquidity exit through Jupiter
 is retained as an explicit deployment opt-in, not a fallback SDP selects for the

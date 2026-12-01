@@ -74,6 +74,11 @@
       "import": "./src/earn-participation.ts",
       "default": "./src/earn-participation.ts"
     },
+    "./earn-shelf": {
+      "types": "./src/earn-shelf.ts",
+      "import": "./src/earn-shelf.ts",
+      "default": "./src/earn-shelf.ts"
+    },
     "./earn-wire": {
       "types": "./src/earn-wire.ts",
       "import": "./src/earn-wire.ts",

@@ -739,9 +739,9 @@ One yield product that you can deposit into. Discovery returns a page of these:
 {
   "id": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
   "provider": "kamino",
-  "name": "Allez USDC",
+  "name": "Steakhouse USDC",
   "depositMints": ["4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"],
-  "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+  "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
   "liquidityTerm": "instant",
   "fundable": true,
   "requiresKyc": null,
@@ -779,9 +779,9 @@ One wallet's holding in one strategy. The positions endpoints return these:
   "id": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
   "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
   "source": { "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
-  "label": "Allez USDC",
+  "label": "Steakhouse USDC",
   "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-  "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+  "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
   "shares": "25.42",
   "withdrawableShares": "25.42",
   "tokenValue": "25.81",
@@ -819,8 +819,8 @@ and every call after that returns its new state:
   },
   "terms": {
     "inputAmount": { "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "value": "100" },
-    "estimate": { "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2", "value": "98.41" },
-    "minimum": { "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2", "value": "97.92" },
+    "estimate": { "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs", "value": "98.41" },
+    "minimum": { "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs", "value": "97.92" },
     "fees": null,
     "options": []
   },
@@ -36414,11 +36414,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         Open provider id (e.g. `kamino`, `veda`).
 
-      - **`providerReference`** · `string` · required · example `7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx`
+      - **`providerReference`** · `string` · required · example `7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J`
 
         The strategy's onchain address at the provider, such as a vault. It identifies the instrument. Never send funds to it.
 
-      - **`name`** · `string` · required · example `Allez USDC`
+      - **`name`** · `string` · required · example `Steakhouse USDC`
 
       - **`sourceKind`** · `string` · required · one of `defi`, `rwa`
 
@@ -36432,7 +36432,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         Mints the strategy accepts directly. The first is the deposit token.
 
-      - **`shareMint`** · `string` · example `hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2`
+      - **`shareMint`** · `string` · example `F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs`
 
         The share token a deposit mints, when the strategy has one.
 
@@ -36792,15 +36792,15 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`provider`** · `string` · required · example `kamino`
 
-      - **`providerReference`** · `string` · required · example `7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx`
+      - **`providerReference`** · `string` · required · example `7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J`
 
         The strategy's onchain address.
 
-      - **`label`** · `string` · required · example `Allez USDC`
+      - **`label`** · `string` · required · example `Steakhouse USDC`
 
       - **`tokenMint`** · `string` · required · example `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`
 
-      - **`shareMint`** · `string` · required · example `hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2`
+      - **`shareMint`** · `string` · required · example `F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs`
 
       - **`createdAt`** · `string | null` · required · format `date-time`
 
@@ -36892,9 +36892,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`provider`** · `string` · required · example `kamino`
 
-        - **`providerReference`** · `string` · required · example `7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx`
+        - **`providerReference`** · `string` · required · example `7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J`
 
-        - **`label`** · `string` · required · example `Allez USDC`
+        - **`label`** · `string` · required · example `Steakhouse USDC`
 
         - **`ownerAddresses`** · `string[]` · each example `9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM`
 
@@ -36910,15 +36910,15 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`provider`** · `string` · required · example `kamino`
 
-          - **`providerReference`** · `string` · required · example `7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx`
+          - **`providerReference`** · `string` · required · example `7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J`
 
             The strategy's onchain address.
 
-          - **`label`** · `string` · required · example `Allez USDC`
+          - **`label`** · `string` · required · example `Steakhouse USDC`
 
           - **`tokenMint`** · `string` · required · example `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`
 
-          - **`shareMint`** · `string` · required · example `hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2`
+          - **`shareMint`** · `string` · required · example `F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs`
 
           - **`createdAt`** · `string | null` · required · format `date-time`
 
@@ -37096,10 +37096,10 @@ r = requests.get("https://api.solana.com/v1/earn/positions",
       {
         "id": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
         "provider": "kamino",
-        "providerReference": "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
-        "label": "Allez USDC",
+        "providerReference": "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
+        "label": "Steakhouse USDC",
         "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-        "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+        "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
         "createdAt": "2026-11-20T15:00:41.000Z",
         "closedAt": null,
         "feeSponsored": false,
@@ -37122,8 +37122,8 @@ r = requests.get("https://api.solana.com/v1/earn/positions",
       "totalsByStrategy": [
         {
           "provider": "kamino",
-          "providerReference": "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
-          "label": "Allez USDC",
+          "providerReference": "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
+          "label": "Steakhouse USDC",
           "walletCount": 1,
           "positionCount": 1,
           "totalsByToken": [
@@ -37214,15 +37214,15 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`provider`** · `string` · required · example `kamino`
 
-    - **`providerReference`** · `string` · required · example `7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx`
+    - **`providerReference`** · `string` · required · example `7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J`
 
       The strategy's onchain address.
 
-    - **`label`** · `string` · required · example `Allez USDC`
+    - **`label`** · `string` · required · example `Steakhouse USDC`
 
     - **`tokenMint`** · `string` · required · example `4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU`
 
-    - **`shareMint`** · `string` · required · example `hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2`
+    - **`shareMint`** · `string` · required · example `F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs`
 
     - **`createdAt`** · `string | null` · required · format `date-time`
 
@@ -37390,10 +37390,10 @@ r = requests.get("https://api.solana.com/v1/earn/positions/position_example",
   "data": {
     "id": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
     "provider": "kamino",
-    "providerReference": "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
-    "label": "Allez USDC",
+    "providerReference": "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
+    "label": "Steakhouse USDC",
     "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-    "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+    "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
     "createdAt": "2026-11-20T15:00:41.000Z",
     "closedAt": null,
     "feeSponsored": false,
@@ -37950,11 +37950,11 @@ r = requests.post("https://api.solana.com/v1/earn/deposit",
         "description": "Deposit into the strategy",
         "expiresAt": null,
         "estimate": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "98.41"
         },
         "minimum": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "97.92"
         },
         "fees": null,
@@ -38016,11 +38016,11 @@ r = requests.post("https://api.solana.com/v1/earn/deposit",
         "description": "Deposit into the strategy",
         "expiresAt": null,
         "estimate": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "98.41"
         },
         "minimum": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "97.92"
         },
         "fees": null,
@@ -38558,7 +38558,7 @@ r = requests.post("https://api.solana.com/v1/earn/withdraw",
       },
       "terms": {
         "inputAmount": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
         "description": "Choose a withdrawal route before reviewing its transaction",
@@ -38638,7 +38638,7 @@ r = requests.post("https://api.solana.com/v1/earn/withdraw",
       },
       "terms": {
         "inputAmount": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
         "description": "Choose a withdrawal route before reviewing its transaction",
@@ -39128,7 +39128,7 @@ r = requests.get("https://api.solana.com/v1/operations",
         },
         "terms": {
           "inputAmount": {
-            "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+            "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
             "value": "25.42"
           },
           "description": "Choose a withdrawal route before reviewing its transaction",
@@ -39206,11 +39206,11 @@ r = requests.get("https://api.solana.com/v1/operations",
           "description": "Deposit into the strategy",
           "expiresAt": null,
           "estimate": {
-            "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+            "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
             "value": "98.41"
           },
           "minimum": {
-            "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+            "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
             "value": "97.92"
           },
           "fees": null,
@@ -39671,11 +39671,11 @@ r = requests.get("https://api.solana.com/v1/operations/operation_example",
         "description": "Deposit into the strategy",
         "expiresAt": null,
         "estimate": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "98.41"
         },
         "minimum": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "97.92"
         },
         "fees": null,
@@ -40209,11 +40209,11 @@ r = requests.post("https://api.solana.com/v1/operations/operation_example/submit
         "description": "Deposit into the strategy",
         "expiresAt": null,
         "estimate": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "98.41"
         },
         "minimum": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "97.92"
         },
         "fees": null,
@@ -40718,7 +40718,7 @@ r = requests.post("https://api.solana.com/v1/operations/operation_example/refres
       },
       "terms": {
         "inputAmount": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
         "description": "Direct withdrawal",
@@ -41229,7 +41229,7 @@ r = requests.post("https://api.solana.com/v1/operations/operation_example/cancel
       "nextAction": null,
       "terms": {
         "inputAmount": {
-          "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
         "description": "Choose a withdrawal route before reviewing its transaction",

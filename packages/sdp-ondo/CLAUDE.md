@@ -6,7 +6,7 @@ never submits, never touches a database, and holds no credential. The API
 coordinates submission and signing: external owners sign with their wallet;
 Treasury uses the organization's configured custody provider.
 
-Ondo is currently hidden through `EARN_PROVIDER_DESCRIPTORS.ondo.surfaced`.
+Ondo is currently off the Earn shelf (`EARN_SHELF`, `packages/sdp-types/src/earn-shelf.ts`).
 Discovery and new deposits are disabled; catalogue ingestion, live holdings and
 existing-position withdrawals keep this registered adapter. Do not remove the
 adapter or its Jupiter credential to pause new exposure.

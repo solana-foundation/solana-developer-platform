@@ -93,7 +93,7 @@ Use decimal strings and exact decimal helpers, never `Number` for money.
 ## Catalogue and availability
 
 Strategy visibility, executability and wallet funding are separate decisions.
-Discovery returns the API's reviewed shelf; the dashboard never asks for
+Discovery returns the Earn shelf (`@sdp/types/earn-shelf`); the dashboard never asks for
 catalogue-only rows. Every surface lists the project's own shelf. Treasury alone
 adds another cluster: a sandbox project shows the mainnet shelf as a preview
 (`cluster=mainnet-beta`), and neither shelf gets a client-side filter. Show
@@ -103,7 +103,8 @@ carry their reason; the Embedded Yield picker lists every strategy as a plain
 option and says why the selected one can't be funded under it, code still
 shown. Earn has no organization gate (ADR 0002), so a provider's access entry
 refuses a deposit only when the deployment lacks its credentials or doesn't run
-it; `entitled` is never read. The API owns provider surfacing and filtering. Display APY basis and
+it; `entitled` is never read. The API owns filtering; the dashboard's deposit check
+(`earn-deposit-availability.ts`) follows discovery's `capabilities` and never carries a copy of the shelf. Display APY basis and
 observation time; do not imply stale or unavailable APY is a current quote.
 Provider-unconfigured reads degrade to a quiet notice. Inspect error codes,
 not only HTTP status, when describing unavailable execution.
@@ -117,7 +118,7 @@ These fields do not establish a wallet's approval or replace live admission;
 never use them to block existing-position withdrawals.
 
 Hiding a provider removes discovery and new deposits, not its tracked holdings
-or exits. Do not apply provider surfacing or new-deposit entitlement to those
+or exits. Do not apply the Earn shelf or new-deposit entitlement to those
 withdrawals. Discovery currently has no polling or focus refresh; an open list
 needs Refresh/reload after a visibility change. Server admission still refuses
 disabled deposits even while a loaded list is stale.

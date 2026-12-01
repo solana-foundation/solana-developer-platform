@@ -40,6 +40,18 @@ export const EARN_STRATEGY_EXAMPLE = {
   updatedAt: "2026-11-06T17:52:10.042Z",
 } satisfies EarnStrategy;
 
+/**
+ * The example position's vault: Steakhouse USDC on devnet, the sandbox shelf's
+ * Kamino pick. `shareMint` is that vault's receipt token, read on chain. A vault
+ * receipt is not a well-known token, so it stays out of `WELL_KNOWN_TOKENS`,
+ * whose entries become payment and DvP token options.
+ */
+export const EARN_EXAMPLE_VAULT = {
+  providerReference: "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
+  label: "Steakhouse USDC",
+  shareMint: "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
+} as const;
+
 /** Devnet USDC, the deposit token of the example strategy and positions. */
 export const EARN_DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
 
@@ -51,10 +63,10 @@ export const EARN_DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address
 export const EARN_POSITION_EXAMPLE = {
   id: IDS.position,
   provider: "kamino",
-  providerReference: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
-  label: "Allez USDC",
+  providerReference: EARN_EXAMPLE_VAULT.providerReference,
+  label: EARN_EXAMPLE_VAULT.label,
   tokenMint: EARN_DEVNET_USDC_MINT,
-  shareMint: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+  shareMint: EARN_EXAMPLE_VAULT.shareMint,
   createdAt: "2026-11-20T15:00:41.000Z",
   closedAt: null,
   feeSponsored: false,

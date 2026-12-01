@@ -7,6 +7,7 @@ import type {
   EarnVaultPosition,
   EarnVaultWithdrawal,
 } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Modal } from "@sdp/ui/modal";
@@ -16,9 +17,9 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import { EarnCoreOperations } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
-import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-surfacing";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -144,9 +145,9 @@ function treasurySummaryLoading(input: {
  * both are missing is the catalogue itself unavailable.
  */
 function mergeStrategyCatalogues(
-  mainnet: readonly EarnStrategy[] | undefined,
-  devnet: readonly EarnStrategy[] | undefined
-): EarnStrategy[] | undefined {
+  mainnet: readonly EarnCoreStrategy[] | undefined,
+  devnet: readonly EarnCoreStrategy[] | undefined
+): EarnCoreStrategy[] | undefined {
   if (!mainnet) return devnet ? [...devnet] : undefined;
   if (!devnet) return [...mainnet];
 
@@ -177,11 +178,11 @@ function combinedCatalogueStrategies({
   strategiesError,
 }: {
   sandboxCatalogue: boolean;
-  baseCatalogueStrategies: readonly EarnStrategy[] | undefined;
+  baseCatalogueStrategies: readonly EarnCoreStrategy[] | undefined;
   baseCatalogueError: unknown;
-  strategies: readonly EarnStrategy[] | undefined;
+  strategies: readonly EarnCoreStrategy[] | undefined;
   strategiesError: unknown;
-}): readonly EarnStrategy[] | undefined {
+}): readonly EarnCoreStrategy[] | undefined {
   if (!sandboxCatalogue) return baseCatalogueStrategies;
   return mergeStrategyCatalogues(
     baseCatalogueError ? undefined : baseCatalogueStrategies,

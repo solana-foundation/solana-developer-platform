@@ -2,6 +2,7 @@
 
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { cleanup, render, screen, within } from "@testing-library/react";
@@ -15,7 +16,9 @@ import {
   buildEarnServerIntegration,
 } from "./earn-integration-snippets";
 
-const liveStrategy: EarnStrategy = {
+type GuideStrategy = EarnStrategy & Pick<EarnCoreStrategy, "capabilities">;
+
+const liveStrategy: GuideStrategy = {
   ...earnStrategyParticipation("kamino"),
   id: "earn_strategy_live",
   provider: "kamino",
@@ -35,9 +38,10 @@ const liveStrategy: EarnStrategy = {
   feeSponsored: false,
   createdAt: "2026-08-18T00:00:00.000Z",
   updatedAt: "2026-08-18T00:00:00.000Z",
+  capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
 };
 
-const mainnetStrategy: EarnStrategy = {
+const mainnetStrategy: GuideStrategy = {
   ...liveStrategy,
   id: "earn_strategy_mainnet",
   providerReference: "KvaultMainnet111111111111111111111111111111",
@@ -47,7 +51,7 @@ const mainnetStrategy: EarnStrategy = {
   fundable: false,
 };
 
-const secondLiveStrategy: EarnStrategy = {
+const secondLiveStrategy: GuideStrategy = {
   ...liveStrategy,
   id: "earn_strategy_growth",
   providerReference: "KvaultGrowth111111111111111111111111111111",
@@ -56,7 +60,7 @@ const secondLiveStrategy: EarnStrategy = {
 };
 
 /** Jupiter deposits are production-only; its sandbox mirror is browse-only. */
-const productionOnlyStrategy: EarnStrategy = {
+const productionOnlyStrategy: GuideStrategy = {
   ...liveStrategy,
   ...earnStrategyParticipation("jupiter_lend"),
   id: "earn_strategy_jupiter",
@@ -70,7 +74,7 @@ const productionOnlyStrategy: EarnStrategy = {
 };
 
 /** Veda PRIME supports production; its devnet Test Vault remains fundable. */
-const vedaPrimeStrategy: EarnStrategy = {
+const vedaPrimeStrategy: GuideStrategy = {
   ...liveStrategy,
   ...earnStrategyParticipation("veda"),
   id: "earn_strategy_veda",

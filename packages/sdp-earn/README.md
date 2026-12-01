@@ -250,7 +250,7 @@ threat model EARN-010).
 ## Invariants (do not break)
 
 1. **Money out beats money off.** Money-in gates on environment, strategy,
-   surfacing, and provider capability/configuration. Exit and
+   the Earn shelf, and provider capability/configuration. Exit and
    existing-position reads omit the money-in gates; history reads take no
    provider gate. Disabling a provider must never trap funds or hide history.
 2. **Fail closed on drift.** Provider ids from the DB are open strings; all

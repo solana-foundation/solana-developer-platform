@@ -1,4 +1,5 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import {
   EARN_PROVIDER_DESCRIPTORS,
   EARN_PROVIDERS,
@@ -274,11 +275,11 @@ describe("resolveVaultDirectClient", () => {
     expect(EARN_PROVIDER_WITHDRAWAL_SETTLEMENT.plume).toBe("provider_order");
   });
 
-  it("requires a settlement observer before surfacing a deployed provider-order integration", async () => {
+  it("requires a settlement observer before a deployed provider-order integration goes on the shelf", async () => {
     const { supportsProviderSettlement } = await import("@sdp/earn/capabilities");
     for (const provider of EARN_PROVIDERS) {
       const descriptor: EarnProviderDescriptor = EARN_PROVIDER_DESCRIPTORS[provider];
-      if (!descriptor.surfaced || descriptor.deployedClusters.length === 0) continue;
+      if (!isEarnProviderOnShelf(provider) || descriptor.deployedClusters.length === 0) continue;
       if (
         descriptor.depositSettlement !== "provider_order" &&
         descriptor.withdrawalSettlement !== "provider_order"

@@ -129,7 +129,7 @@ function spyOnCollaborators() {
     sponsor: vi.spyOn(strategyTransactions, "sponsorPreparedStrategyTransaction"),
     proposer: vi.spyOn(signers, "createOrgTransactionProposerForCustodyWallet"),
     strategy: vi.mocked(vi.spyOn(strategies, "getStrategyById"), { partial: true }),
-    shelf: vi.spyOn(catalogue, "isEarnStrategyInExecutionShelf"),
+    shelf: vi.spyOn(catalogue, "isStrategyRowOnShelf"),
     depositAdmission: vi.spyOn(depositAdmission, "assertRecordedStrategyDepositAdmitted"),
     moneyAdmission: vi.spyOn(moneyAdmission, "assertMoneyStartAdmitted"),
     withdrawal: vi.mocked(vi.spyOn(requests, "getById"), { partial: true }),

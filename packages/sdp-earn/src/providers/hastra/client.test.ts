@@ -12,7 +12,6 @@ import {
   EARN_PROVIDER_DEPOSIT_SETTLEMENT,
   EARN_PROVIDER_DEPOSIT_SLIPPAGE_FLOOR,
   EARN_PROVIDER_DEPOSIT_STYLE,
-  EARN_PROVIDER_SURFACING,
   EARN_PROVIDER_WITHDRAW_SLIPPAGE_FLOOR,
   EARN_PROVIDER_WITHDRAWAL_SETTLEMENT,
   earnDepositSlippagePolicy,
@@ -71,7 +70,6 @@ describe("Hastra deployment registry", () => {
 
 describe("Hastra provider policy", () => {
   it("registers a dormant mainnet-only vault-direct provider", () => {
-    assert.equal(EARN_PROVIDER_SURFACING.hastra, false);
     assert.equal(EARN_PROVIDER_DEPOSIT_STYLE.hastra, "vault_direct");
     assert.deepEqual(EARN_PROVIDER_DEPLOYED_CLUSTERS.hastra, ["mainnet-beta"]);
   });

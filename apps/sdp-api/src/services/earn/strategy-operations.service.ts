@@ -34,7 +34,6 @@ import { assertMoneyStartAdmitted, MoneyMovementRefusedError } from "@/lib/money
 import { markIdempotencyCommitted } from "@/middleware/idempotency";
 import type { AppContext } from "@/routes/earn/context";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
-import { isEarnStrategyInExecutionShelf } from "@/routes/earn/strategy-catalogue";
 import {
   ProposalAdmissionRefusedError,
   ProposalNotSentError,
@@ -379,8 +378,6 @@ async function admitDeposit(env: Env, scope: OperationScope, operation: Operatio
   );
   if (strategy === null || strategy.environment !== scope.environment)
     throw notFound("Earn strategy");
-  if (!isEarnStrategyInExecutionShelf(strategy))
-    throw badRequest("This strategy is available for discovery only");
   await assertRecordedStrategyDepositAdmitted(env, scope, strategy);
 }
 

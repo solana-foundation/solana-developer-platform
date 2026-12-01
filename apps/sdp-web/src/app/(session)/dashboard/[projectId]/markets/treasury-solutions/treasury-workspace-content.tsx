@@ -7,7 +7,6 @@ import {
   isEarnVaultHoldingEmpty,
 } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { isVaultDirectDepositEnabled } from "@sdp/types/provider-access";
 import { SOLANA_CLUSTER_LABELS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -28,6 +27,10 @@ import {
   isPositiveDecimal,
   sortByOptionalDecimal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
+import {
+  type EarnProviderAccess,
+  earnVaultDepositAvailability,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   type EarnDepositAvailabilityLabels,
   earnDepositAvailabilityLabel,
@@ -51,11 +54,6 @@ import {
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
-import {
-  type EarnProviderAccess,
-  earnVaultDepositAvailability,
-  SURFACED_VAULT_DIRECT_EARN_PROVIDERS,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-surfacing";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -117,7 +115,34 @@ type NumericSortDirection = "ascending" | "descending";
 type NumericSortState = NumericSortDirection | "none";
 type StrategySortField = "apy" | "tvl";
 
-type EarnStrategy = BaseEarnStrategy & Partial<Pick<EarnCoreStrategy, "rate" | "capabilities">>;
+type EarnStrategy = BaseEarnStrategy &
+  Pick<EarnCoreStrategy, "capabilities"> &
+  Partial<Pick<EarnCoreStrategy, "rate">>;
+
+/** Whether the project's own shelf can take a deposit, as far as the page knows. */
+type TreasuryShelfDeposits = "loading" | "failed" | "open" | "closed";
+
+/**
+ * The project's own shelf, judged by the check each row's Deposit button uses.
+ * Sandbox's mirrored mainnet rows answer `cluster_unavailable`, so only the
+ * project's own shelf can open deposits.
+ */
+function treasuryShelfDeposits(shelf: {
+  environment: SdpEnvironment;
+  failed: boolean;
+  loading: boolean;
+  providerAccess: EarnProviderAccess | null;
+  strategies: readonly EarnStrategy[] | undefined;
+}): TreasuryShelfDeposits {
+  if (shelf.failed) return "failed";
+  if (shelf.loading || shelf.strategies === undefined) return "loading";
+  const open = shelf.strategies.some(
+    (strategy) =>
+      earnVaultDepositAvailability(strategy, shelf.environment, shelf.providerAccess) ===
+      "available"
+  );
+  return open ? "open" : "closed";
+}
 
 const TREASURY_AVAILABILITY_LABELS = {
   available: "DashboardMarkets.treasury.depositAvailable",
@@ -228,12 +253,23 @@ function strategyPositionValue(
 }
 
 function treasuryStrategiesDisclosureKey(
-  depositsEnabled: boolean,
+  shelfDeposits: TreasuryShelfDeposits,
   providerAccess: EarnProviderAccess | null
 ) {
   if (providerAccess === null) return "DashboardMarkets.treasury.accessDisclosure" as const;
-  if (depositsEnabled) return "DashboardMarkets.treasury.rateDisclosure" as const;
-  return "DashboardMarkets.treasury.depositsClosedDisclosure" as const;
+  switch (shelfDeposits) {
+    case "closed":
+      return "DashboardMarkets.treasury.depositsClosedDisclosure" as const;
+    // A loading or failed shelf says nothing about deposits; the body shows it.
+    case "loading":
+    case "failed":
+    case "open":
+      return "DashboardMarkets.treasury.rateDisclosure" as const;
+    default: {
+      const unhandled: never = shelfDeposits;
+      throw new Error(`Unhandled shelf deposit state: ${String(unhandled)}`);
+    }
+  }
 }
 
 /** Where a position's balance read stands, for tests and tooling reading the row. */
@@ -716,7 +752,7 @@ function TreasuryPositionActions({
   const t = useTranslations();
   const canWrite = useCanWrite();
   // The exit routes (PRO-1702). Deliberately NOT gated on availability,
-  // surfacing, or environment: money out beats money off (ADR 0002), so the
+  // the Earn shelf, or environment: money out beats money off (ADR 0002), so the
   // verbs stay live wherever a position exists. A provider whose exit SDP
   // cannot build yet answers 501 with a clear error inside the modal rather
   // than a silently dead button. Unhydrated shares may still exist, so only a
@@ -1299,9 +1335,14 @@ function TreasuryStrategies({
   unrecordedShareMints,
 }: TreasuryStrategiesProps) {
   const t = useTranslations();
-  const depositsEnabled = SURFACED_VAULT_DIRECT_EARN_PROVIDERS.some((provider) =>
-    isVaultDirectDepositEnabled(environment, provider)
-  );
+  // The project's own shelf: devnet's lane in sandbox, the base shelf in production.
+  const shelfDeposits = treasuryShelfDeposits({
+    environment,
+    failed: environment === "sandbox" ? devnetFailed : failed,
+    loading: environment === "sandbox" ? devnetLoading : isLoading,
+    providerAccess,
+    strategies,
+  });
   const hasRows = !isLoading && !failed && strategies !== undefined && strategies.length > 0;
 
   return (
@@ -1313,7 +1354,7 @@ function TreasuryStrategies({
           shelfLoading={hasRows && (mainnetLoading || devnetLoading)}
         />
       }
-      hint={t(treasuryStrategiesDisclosureKey(depositsEnabled, providerAccess))}
+      hint={t(treasuryStrategiesDisclosureKey(shelfDeposits, providerAccess))}
       title={t("DashboardMarkets.treasury.strategiesTitle")}
     >
       {/* A failed or empty shelf sits in the middle of the four rows it replaces. */}

@@ -99,6 +99,12 @@ Public docs and AI artifacts should mirror the supported public surface only.
 - Consume Solana Earn packages only through exact registry-backed versions or the exact-version pnpm
   catalog. Do not commit cross-repository workspace, link, file, Git, or URL dependencies; see
   `docs/architecture/solana-earn-consumption.md`.
+- **Earn's shelf is one list.** `EARN_SHELF` in `packages/sdp-types/src/earn-shelf.ts` names every
+  strategy, per cluster and provider, that discovery lists and new deposits may open into; the API reads
+  nothing else, and the dashboard follows discovery's answer. Surface one: add its `providerReference` with a one-line reason. Hide
+  one: delete its line. Offer a provider: give it entries once its catalogue indexes them. Exits never
+  read it. The file header has the rules; `apps/sdp-api/src/routes/earn/earn-shelf.test.ts` pins each
+  entry to its provider's deployment table.
 - **Prod never rolls back on its own after a promotion.** A rollout that fails before its canary is
   restored; three failed canary runs leave the new revision serving. Either way prod is held
   (`sdp_prod_hold`), as after a manual dispatch, until a dispatch with `clear_hold` passes its canary,

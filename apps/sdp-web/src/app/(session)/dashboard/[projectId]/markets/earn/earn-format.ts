@@ -11,7 +11,7 @@ import { compareUnsignedDecimals } from "./earn-decimal";
 import {
   type EarnVaultDepositAvailability,
   earnVaultDepositOnlyEnvironment,
-} from "./earn-surfacing";
+} from "./earn-deposit-availability";
 
 /**
  * Pure display formatters shared by every Earn surface.

@@ -187,11 +187,18 @@ It identifies each control and the withdrawal/recovery behavior to preserve.
 Earn has no per-organization provider gate (ADR 0002, 2026-11-30 addendum).
 Stale `providerOverrides.earn` values are ignored.
 
+### 5b. What Earn offers
+
+`EARN_SHELF` in `packages/sdp-types/src/earn-shelf.ts` is the one list of what
+discovery shows and new deposits may open into, per cluster and provider; the
+dashboard follows discovery's answer. Its header has the rules, and
+[src/providers/AGENTS.md](src/providers/AGENTS.md) has the procedure.
+
 ### Troubleshooting
 
 | Symptom                                                                                                         | Cause                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | --------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Sandbox Kamino rows name devnet vaults you do not recognise                                                     | correct — they are the real devnet shelf (Allez, Steakhouse, RockawayX, Gauntlet Frontier and friends), read on-chain from `devkRng…`, not the mainnet names                                                                                                                                                                                                                                                                                                          |
+| Sandbox Kamino rows name devnet vaults you do not recognise                                                     | correct: the devnet vaults are read on-chain from `devkRng…`, not the mainnet names. The sandbox shelf lists only Steakhouse USDC (`EARN_SHELF.devnet`); discovery with `includeCatalogueOnly=true` adds the rest (Allez, RockawayX, Gauntlet Frontier and friends) as `catalogue_only`                                                                                                                                                                               |
 | Sandbox shows mainnet strategies, badged "Mainnet only"                                                         | The production mirror is browse-only (`fundable: false`); a sandbox deposit must use its own cluster.                                                                                                                                                                                                                                                                                                                                                                 |
 | Program creation and allocation HTTP routes are removed                                                         | Those writers are retired. Prepare strategy actions through the core Earn routes (§4b).                                                                                                                                                                                                                                                                                                                                                                               |
 | Every request 500s                                                                                              | Redis missing/wrong port (rate limiter)                                                                                                                                                                                                                                                                                                                                                                                                                               |
@@ -200,7 +207,7 @@ Stale `providerOverrides.earn` values are ignored.
 | Dashboard "provider not configured" (503)                                                                       | the named provider has no credentials in this environment                                                                                                                                                                                                                                                                                                                                                                                                             |
 | API waits then dies on boot                                                                                     | `DATABASE_URL` not preserved → Doppler's Cloud SQL URL won                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Web typecheck fails in `.next/dev/types`                                                                        | stale generated cache: `rm -rf apps/sdp-web/.next/dev/types`                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Discovery returns `strategies: []` unexpectedly                                                                 | Check the credential's project environment and the requested `cluster`; local calls must use a sandbox project. A provider with a `CURATED_VAULTS` entry lists only those addresses; `includeCatalogueOnly=true` shows the rest.                                                                                                                                                                                                                                      |
+| Discovery returns `strategies: []` unexpectedly                                                                 | Check the credential's project environment and the requested `cluster`; local calls must use a sandbox project. Discovery lists only the cluster's `EARN_SHELF` entries; `includeCatalogueOnly=true` shows the rest.                                                                                                                                                                                                                                                  |
 | Catalogue empty right after boot                                                                                | the sync runs on cron service start and then once per hourly slot; verify the release channel, provider credentials, and scheduler registration, then wait for a live pass                                                                                                                                                                                                                                                                                            |
 | A discovered strategy cannot accept a deposit                                                                   | Check `capabilities.deposit` and its unavailable reason. Preparation also checks cluster, provider availability and active status.                                                                                                                                                                                                                                                                                                                                    |
 | Kamino APY is blank in sandbox                                                                                  | correct: the metrics endpoint is mainnet's and 404s for devnet pubkeys, so `listStrategyMetrics` returns `[]` outside production and the row renders "—" rather than a fabricated rate                                                                                                                                                                                                                                                                                |
@@ -208,18 +215,18 @@ Stale `providerOverrides.earn` values are ignored.
 | Local API boots on 8787 despite `PORT=…`                                                                        | the dev wrapper reads **`SDP_API_PORT`**, not `PORT` (apps/sdp-api/scripts/lib/dev-env.mjs)                                                                                                                                                                                                                                                                                                                                                                           |
 | Need devnet USDC to fund a program                                                                              | Circle's faucet: <https://faucet.circle.com/> — USDC + Solana Devnet (§4b)                                                                                                                                                                                                                                                                                                                                                                                            |
 | No Veda rows in the PRODUCTION catalogue                                                                        | the production sync needs a mainnet RPC: with no `SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL`, production `listStrategies` throws `PROVIDER_NOT_CONFIGURED` and the sync skips that lane without touching other providers' rows. With one, the catalogue carries the two PRIME vault rows from `VEDA_DEPLOYMENTS` (`@sdp/types/veda-programs`). Sandbox carries the devnet Test Vault row                                                                              |
-| A Veda deposit answers 403 "is not currently offered"                                                           | stale build — `EARN_PROVIDER_SURFACING.veda` flipped `true` on 2026-08-31 (Kamino, Veda and Jupiter Lend are offered; Ondo is hidden). The gate still exists and still answers this for upshift/perena, and no org override lifts it (see the provider maintenance guide)                                                                                                                                                                                             |
-| No Ondo rows in discovery                                                                                       | Ondo is hidden through its shared `surfaced` flag. Sync still stores its mainnet row and sandbox mirror; held positions and exits remain available. See the Ondo section below                                                                                                                                                                                                                                                                                        |
+| A Veda deposit answers 403 "is not currently offered"                                                           | the provider has no `EARN_SHELF` entries (§5b), as for Ondo, upshift and perena; no org override lifts it. Veda has been offered since 2026-08-31, so for Veda it means a stale build                                                                                                                                                                                                                                                                                 |
+| No Ondo rows in discovery                                                                                       | Ondo is off the Earn shelf (`EARN_SHELF`). Sync still stores its mainnet row and sandbox mirror; held positions and exits remain available. See the Ondo section below                                                                                                                                                                                                                                                                                                |
 | The Ondo pass fails with `Ondo assets API listed no usdy entry` or `Ondo USDY apy is not a non-negative number` | `ondo.finance/api/v1/assets` changed shape (the `usdy` entry or its numeric `apy` percent). Check the live body; the row keeps its last figures until fixed                                                                                                                                                                                                                                                                                                           |
 | No Ondo row in the sandbox MIRROR either, on a deployment with no mainnet RPC                                   | the production pass needs a mainnet RPC: the catalogue sync hands every on-chain read the preferred endpoint of the requested cluster's managed pool (`ctx.catalogueRpcUrl`, read by `resolveCatalogueRpcUrl`), with no process-default fallback. With no `SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL` the pass is a steady-state skip and the mirror converges to empty. A devnet-only beta mirrors only the keyless Kamino and Jupiter Lend; a local stack sets one. |
 | Deposit fails: "cannot pay the network fee" (raw `InvalidAccountForFee` or `AccountNotFound`)                   | the fee payer holds no SOL. SDP sponsors only custody-wallet movements, only where `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` is set and the cluster has a Kora (ADR 0002, exit safety), and never a swap-funded deposit. Unsponsored, the caller's `feePayer` pays when named, else the source wallet. solana-core 4.5 (devnet) reports an unfunded payer as `InvalidAccountForFee`                                                                                        |
 
 ## Ondo — a TOKEN-HOLDING strategy, no vault program at all
 
-Registered 2026-09-02 (PRO-1803), initially surfaced 2026-09-14 (PRO-1832),
-and hidden 2026-11-27 to pause new exposure. Catalogue reads, retained holdings
-and reverse-swap exits continue while `surfaced` is false. USDY is a plain SPL
-token whose price accrues Treasury yield, so the strategy is HOLDING it: deposit =
+Registered 2026-09-02 (PRO-1803), first offered 2026-09-14 (PRO-1832), and
+taken off the Earn shelf 2026-11-27 to pause new exposure. Catalogue reads,
+retained holdings and reverse-swap exits continue while it is off. USDY is a plain
+SPL token whose price accrues Treasury yield, so the strategy is HOLDING it: deposit =
 Jupiter-routed USDC→USDY swap, position = the owner's USDY balance, exit = the
 reverse swap. Mainnet-only — Ondo has NO devnet deployment (verified on-chain;
 even their staging environment runs on mainnet with different mints), so the
@@ -272,7 +279,7 @@ the API's exhaustive map in `apps/sdp-api/src/services/earn/vault-refusals.ts`
 decides each code's HTTP answer, so a new code is classified before it ships.
 
 Money OUT is a separate capability, `EarnVaultWithdrawProvider` /
-`supportsVaultWithdraw`. Every surfaced executing provider implements a direct
+`supportsVaultWithdraw`. Every executing provider on the shelf implements a direct
 exit; WisdomTree's pre-launch client implements its provider-order redemption.
 Veda's QUEUED exit
 (`boring_onchain_queue`) is a separate `EarnVaultQueuedWithdrawProvider`
@@ -348,11 +355,11 @@ page it links is fetchable as raw markdown):
   deposit set). Review a change to that number
   against `pnpm --filter @sdp/api earn:inventory:kamino`, which regenerates
   docs/earn/kamino-catalogue-inventory.md including the largest near-misses.
-  Sync admission determines the indexed catalogue. Legacy strategy reads and
-  core deposit admission additionally apply the reviewed execution allowlists
-  (`routes/earn/handlers/curation.ts` in apps/sdp-api). Core discovery lists
-  that shelf; only `includeCatalogueOnly=true` adds indexed rows outside it,
-  marked `catalogue_only`, and a broader listing never widens execution admission.
+  Sync admission determines the indexed catalogue. Discovery and deposit
+  admission then apply the Earn shelf (`EARN_SHELF`,
+  `packages/sdp-types/src/earn-shelf.ts`); only `includeCatalogueOnly=true` adds
+  indexed rows outside it, marked `catalogue_only`, and a broader listing never
+  widens deposit admission.
 
   Permissionless also means **the vault NAME is attacker-controlled** — free
   text chosen by whoever called `createVaultIxs`. SDP may quote it (it is the
@@ -580,7 +587,7 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
 - **Persistence and visibility are separate.** A provider's distillation indexes
   sources within its declared support. The catalogue sync deprecates unlisted
   active strategies and retains their stable exit metadata; operator pauses
-  remain sticky. Discovery lists the reviewed execution shelf and shows
+  remain sticky. Discovery lists the Earn shelf (`EARN_SHELF`) and shows
   catalogue-only rows only on explicit request. Deposit admission still
   enforces that shelf. Keep product curation out of provider clients.
 - Missing required provider configuration ⇒ throw `PROVIDER_NOT_CONFIGURED`
@@ -658,9 +665,11 @@ deposit build follows.
 
 ## Provider integration and offering changes
 
-The sole procedure is [src/providers/AGENTS.md](src/providers/AGENTS.md).
-Keep registration, hide/restore steps and update timing there. Package contracts
-above describe implementation invariants, not a second operational checklist.
+What SDP offers is the Earn shelf (`EARN_SHELF`, `packages/sdp-types/src/earn-shelf.ts`);
+nothing in this package reads it. The sole procedure is
+[src/providers/AGENTS.md](src/providers/AGENTS.md). Keep registration, hide/restore
+steps and update timing there. Package contracts above describe implementation
+invariants, not a second operational checklist.
 
 ## Cross-package coupling
 

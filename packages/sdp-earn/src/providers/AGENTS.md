@@ -16,13 +16,12 @@ not product-specific HTTP routes.
 - Add a new protocol or issuer integration: follow [Register a provider](#register-a-provider).
 - Add or change a vault in an existing integration: change that provider's
   catalogue source or approved deployment registry, not the core routes.
+- Show, hide or add one strategy: edit its line in the Earn shelf (`EARN_SHELF`
+  in `packages/sdp-types/src/earn-shelf.ts`), the one list that decides
+  discovery and new-deposit admission together. Rows off it appear only through
+  `includeCatalogueOnly=true`, as `catalogue_only`.
 - Hide an entire provider and refuse new deposits: follow
   [Hide and restore an offering](#hide-and-restore-an-offering).
-- Limit individual strategies' deposit eligibility: use the execution shelf
-  in `apps/sdp-api/src/routes/earn/handlers/curation.ts`. `HIDDEN_VAULTS`,
-  `CURATED_VAULTS` and `HIDDEN_STRATEGY_TERMS` affect deposit admission; core
-  discovery intentionally retains those rows as `catalogue_only`. They are
-  not equivalent to provider-wide hiding.
 - A stored strategy's `paused` or operator-owned `deprecated` status stops new
   deposits and preserves exits. No strategy-status mutation endpoint exists;
   do not invent one or treat a credential removal as a pause.
@@ -85,9 +84,10 @@ separate policies.
 
 ## Register a provider
 
-Start the provider's `surfaced` at `false`. Collect the provider evidence
-below, then complete the registrations. Enable the offering only after
-[Verification before surfacing](#verification-before-surfacing).
+Keep the provider off the Earn shelf while you collect the provider evidence
+below and complete the registrations. Add its strategies only after
+[Verification before adding to the shelf](#verification-before-adding-to-the-shelf),
+in their own PR.
 
 ### Required provider evidence
 
@@ -114,8 +114,9 @@ catalogue read for a verified signing, delivery and exit integration.
 
 1. Add the ID to `EARN_PROVIDERS` and its entry to `EARN_PROVIDER_DESCRIPTORS`
    in `packages/sdp-types/src/provider-access.ts`. The descriptor states every
-   policy: surfacing, deposit style, settlement, slippage floors, deployed
+   execution policy: deposit style, settlement, slippage floors, deployed
    clusters and participation defaults. The per-policy tables are derived from it.
+   Whether SDP offers the provider is the shelf, not a descriptor field.
    Earn has no organization entitlement to configure.
 2. Add an SDK-free catalogue client under
    `packages/sdp-earn/src/providers/<id>/client.ts`, its entry in
@@ -135,7 +136,7 @@ catalogue read for a verified signing, delivery and exit integration.
    `apps/sdp-web/src/app/(session)/dashboard/[projectId]/markets/earn/earn-format.ts`
    and complete all exhaustive provider/cluster registries the compiler flags.
 6. Update API descriptions, current consumers and authored docs together. Follow
-   the owning generators and checks below before a separate surfacing decision.
+   the owning generators and checks below before a separate shelf change.
    Unsupported allocation programs and portfolio-wallet contracts are outside
    this API. Do not create provider-specific routes or a second operation worker.
 
@@ -188,8 +189,8 @@ A pending or recovery-required response must not invent delivery.
 A conflicting identity or finalized amount creates a durable settlement hold;
 automatic provider reads stop until the evidence is investigated. Unknown
 statuses and inaccessible orders remain pending with structured diagnostics.
-Registry tests refuse to launch a surfaced, deployed provider-order integration without this
-observation capability. Keep an unfinished integration hidden and undeployed.
+Registry tests refuse to put a deployed provider-order integration on the shelf without this
+observation capability. Keep an unfinished integration off the shelf and undeployed.
 
 A provider using the shared swap port can use `buildSwapLegWithFloor` from
 `@sdp/earn/swap-floor` to prove its caller-approved output floor. The adapter
@@ -257,10 +258,11 @@ State before/after request counts when changing these paths.
 
 ## Hide and restore an offering
 
-1. Change only `EARN_PROVIDER_DESCRIPTORS[provider].surfaced` in
-   `packages/sdp-types/src/provider-access.ts`: `false` hides the entire
-   provider from discovery and refuses new deposits; `true` offers it again.
-   This is compiled policy, not an environment variable or database toggle.
+1. Change only the provider's entries in `EARN_SHELF`
+   (`packages/sdp-types/src/earn-shelf.ts`): removing all of them hides the
+   entire provider from discovery and refuses new deposits; listing them again
+   offers it. Deleting one line hides one strategy. This is compiled policy, not
+   an environment variable or database toggle.
 2. Deploy the API and cron/operation-worker revisions using normal release
    controls. Fresh API reads and preparation use the new API policy; queued
    deposits recheck it on their next advance in the updated worker. Verify the
@@ -280,12 +282,12 @@ land; retain and reconcile the original attempt. Missing RPC history, a timeout
 or a pending cancellation is not proof of nonexecution. Never replace an
 uncertain signing proposal or order just because the offering is now hidden.
 
-Restoring `surfaced: true` does not unpause strategies. Check active status, execution-shelf selection, real cluster support,
+Putting a provider back on the shelf does not unpause strategies. Check active status, real cluster support,
 configuration, live eligibility, exposure limits and the existing launch gates.
 Operator pauses remain sticky across syncs. Only sync-owned delist tombstones
 can reactivate automatically when their provider lists them again.
 
-Tracked withdrawals and recovery never inherit surfacing, issuer deposit
+Tracked withdrawals and recovery never inherit the shelf, issuer deposit
 eligibility or exposure-cap gates. They retain normal
 source authorization and provider execution/liquidity requirements. Hiding also
 limits discovery of untracked external holdings; do not confuse that catalogue
@@ -322,7 +324,7 @@ proxy uses `no-store`, but the strategy hook does not poll or refetch on focus:
 an open list needs Refresh/reload. A stale list never authorizes a deposit;
 preparation and worker admission enforce current server policy.
 
-## Verification before surfacing
+## Verification before adding to the shelf
 
 - Catalogue tests cover declared support, real clusters, complete pagination,
   unknown values and sanitized failures without network access.
@@ -343,8 +345,8 @@ preparation and worker admission enforce current server policy.
   withdrawal and actual settlement. State which live flows and signed-in browser
   steps were verified; local tests do not establish those outcomes.
 
-Do not surface an integration that passes catalogue tests but lacks a complete,
-reviewed execution and exit path for its advertised capabilities.
+Do not add an integration to the shelf that passes catalogue tests but lacks a
+complete, reviewed execution and exit path for its advertised capabilities.
 
 ## Focused checks
 
@@ -369,4 +371,4 @@ The Ondo operation-flow regression proves hidden discovery, refusal before
 building/signing, and a tracked deprecated position's withdrawal despite
 the provider being hidden. The catalogue test proves hidden providers keep
 ingesting. Extend these behaviors for changed capabilities; do not replace them
-with a test that only asserts the value of `surfaced`.
+with a test that only asserts the shelf's contents.

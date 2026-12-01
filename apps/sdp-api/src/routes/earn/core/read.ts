@@ -44,7 +44,7 @@ import {
   summarizeEarnPositions,
 } from "@/routes/earn/position-summary";
 import {
-  isEarnStrategyInExecutionShelf,
+  isStrategyRowOnShelf,
   mapToEarnStrategy,
   readEarnStrategyPage,
 } from "@/routes/earn/strategy-catalogue";
@@ -70,12 +70,12 @@ import {
   earnPositionsQuerySchema,
 } from "./read-schemas";
 
-/** Why a catalogue row takes no new deposits: retained for discovery, or no adapter can build one. */
+/** Why a catalogue row takes no new deposits: it is off the shelf, or no adapter can build one. */
 function depositUnavailableReason(
-  row: Parameters<typeof isEarnStrategyInExecutionShelf>[0],
+  onShelf: boolean,
   capability: Pick<EarnCoreStrategy["capabilities"], "deposit">
 ): EarnCoreStrategy["capabilities"]["depositUnavailableReason"] {
-  if (!isEarnStrategyInExecutionShelf(row)) return "catalogue_only";
+  if (!onShelf) return "catalogue_only";
   if (!capability.deposit) return "adapter_unavailable";
   return undefined;
 }
@@ -90,8 +90,9 @@ function discoverySourceOf(
 }
 
 /**
- * The reviewed deposit shelf, without provider I/O. Catalogue-only rows appear
- * only on request, so curation decides what is listed as well as what is fundable.
+ * The Earn shelf (`@sdp/types/earn-shelf`), without provider I/O. Catalogue-only
+ * rows appear only on request, so the shelf decides what is listed as well as
+ * what takes deposits.
  */
 export async function readEarnDiscovery(
   c: AppContext,
@@ -121,6 +122,7 @@ export async function readEarnDiscovery(
         };
         capabilities.set(row.provider, capability);
       }
+      const onShelf = isStrategyRowOnShelf(row);
       return {
         ...mapToEarnStrategy(row, environment, c.env),
         composition: compositions.get(row.id),
@@ -133,8 +135,8 @@ export async function readEarnDiscovery(
         },
         capabilities: {
           ...capability,
-          deposit: capability.deposit && isEarnStrategyInExecutionShelf(row),
-          depositUnavailableReason: depositUnavailableReason(row, capability),
+          deposit: capability.deposit && onShelf,
+          depositUnavailableReason: depositUnavailableReason(onShelf, capability),
         },
       };
     }),

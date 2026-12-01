@@ -1365,3 +1365,27 @@ it from an API key with 400, and the public OpenAPI document omits it.
 
 This narrows the PRO-1742 addendum's `?cluster=` opt-in to dashboard sessions.
 The mirror lane and what it stores are unchanged.
+
+## Addendum (2026-12-01): one Earn shelf
+
+`EARN_SHELF` (`packages/sdp-types/src/earn-shelf.ts`) is now the only list of
+what Earn offers: per cluster and provider, every strategy discovery lists and
+new deposits may open into. Discovery, deposit admission (prepare, submit and
+the operation worker), holding discovery and project provider availability read
+it; the dashboard follows discovery's answer.
+
+- It replaces four levers: the descriptors' `surfaced` flag
+  (`EARN_PROVIDER_SURFACING`), and `CURATED_VAULTS`, `HIDDEN_VAULTS` and
+  `HIDDEN_STRATEGY_TERMS` in `apps/sdp-api/src/routes/earn/handlers/curation.ts`
+  (deleted). A provider is offered exactly when it has entries.
+- It fails closed. A provider with no entries on a cluster lists nothing there,
+  where a provider with no `CURATED_VAULTS` key used to list every indexed row.
+  On mainnet the shelf names every row the old levers listed; devnet was
+  trimmed (below).
+- Exits never read it (the 2026-08-14 exit-safety rule is unchanged).
+- `includeCatalogueOnly=true` still lists indexed rows of shelf providers that
+  are off the shelf, as `catalogue_only`, for holdings in a removed vault.
+- The devnet Kamino shelf is trimmed to Steakhouse USDC, the one devnet vault
+  that mirrors a production pick.
+- Exposure caps moved unchanged to
+  `apps/sdp-api/src/services/earn/vault-exposure-caps.ts` (ADR 0004).

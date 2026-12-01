@@ -1,12 +1,11 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import {
   type EarnProviderId,
   earnDepositStyle,
-  isEarnProviderSurfaced,
   isVaultDirectDepositEnabled,
   type ProviderAvailabilityEntry,
-  SURFACED_EARN_PROVIDERS,
 } from "@sdp/types/provider-access";
 
 export type EarnProviderAccess = Readonly<
@@ -37,17 +36,13 @@ export type EarnVaultDepositAvailability =
  * from this file directly, never through that client module.
  */
 
-/** Offered providers whose deposits are signed from an SDP custody wallet. */
-export const SURFACED_VAULT_DIRECT_EARN_PROVIDERS: readonly EarnProviderId[] =
-  SURFACED_EARN_PROVIDERS.filter((provider) => earnDepositStyle(provider) === "vault_direct");
-
 /**
  * Static client-visible gates for opening a vault position. Provider
  * configuration remains API-authoritative because it is request-scoped and
  * must not be guessed in the browser.
  */
 export function earnVaultDepositAvailability(
-  strategy: EarnStrategy,
+  strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities">,
   environment: SdpEnvironment,
   providerAccess: EarnProviderAccess | null
 ): EarnVaultDepositAvailability {
@@ -64,7 +59,9 @@ export function earnVaultDepositAvailability(
   if (
     strategy.status !== "active" ||
     earnDepositStyle(strategy.provider) !== "vault_direct" ||
-    !isEarnProviderSurfaced(strategy.provider)
+    // Discovery's own answer, which covers the Earn shelf, so the browser
+    // never carries a copy of it.
+    !strategy.capabilities.deposit
   ) {
     return "strategy_unavailable";
   }
@@ -75,9 +72,9 @@ export function earnVaultDepositAvailability(
     return "access_unavailable";
   }
 
-  // SAFETY: `strategy.provider` is an open read-model string. Surfacing above
-  // proves it is a registered provider before this cast; an unknown value
-  // already failed closed as `strategy_unavailable`.
+  // SAFETY: `strategy.provider` is an open read-model string.
+  // `isVaultDirectDepositEnabled` above fails an unknown provider closed, so a
+  // value that reaches this cast is a registered provider.
   const entry = providerAccess[strategy.provider as EarnProviderId];
   if (entry === undefined) {
     return "access_unavailable";

@@ -3,12 +3,13 @@ import { successResponseSchema, withOpenApi } from "./base";
 import {
   EARN_DEVNET_USDC_MINT,
   EARN_EXAMPLE_IDS,
+  EARN_EXAMPLE_VAULT,
   EARN_OWNER_ADDRESS_EXAMPLE,
 } from "./earn-examples";
 
 /** Devnet USDC and the example position's share mint, as in the positions examples. */
 const USDC = EARN_DEVNET_USDC_MINT;
-const SHARES = "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2";
+const SHARES = EARN_EXAMPLE_VAULT.shareMint;
 const OWNER = { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE };
 
 /** An unsigned v0 transaction whose fee payer and signer is the example owner. */

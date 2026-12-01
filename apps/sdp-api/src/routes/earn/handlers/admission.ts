@@ -12,12 +12,28 @@ import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import { badRequest, forbidden } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
+import { isStrategyRowOnShelf } from "@/routes/earn/strategy-catalogue";
 import { assertVaultExposureWithinCap } from "@/services/earn/vault-exposure";
 import {
   assertProjectProviderAdmitted,
   assertProviderAvailable,
 } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
+
+/**
+ * New deposits open only into strategies on the Earn shelf
+ * (`@sdp/types/earn-shelf`). Both admission entry points below run this first,
+ * so preparation, submission and the operation worker refuse the same way, and
+ * a strategy taken off the shelf after preparation refuses at submit too.
+ */
+function assertStrategyOnShelf(strategy: EarnStrategyRow): void {
+  if (!isStrategyRowOnShelf(strategy)) {
+    throw badRequest("This strategy is available for discovery only", {
+      reason: "catalogue_only",
+      strategyId: strategy.id,
+    });
+  }
+}
 
 /** Shared admission for catalogue status, cluster and provider deposit capability. */
 export function assertStrategyDepositable(
@@ -56,6 +72,7 @@ export async function assertRecordedStrategyDepositAdmitted(
   strategy: EarnStrategyRow
 ): Promise<void> {
   const { environment } = currentClusterScope();
+  assertStrategyOnShelf(strategy);
   assertVaultDirectDepositStyle(strategy.provider);
   if (!isEarnProviderId(strategy.provider))
     throw providerNotConfigured("Strategy provider is unavailable");
@@ -99,7 +116,7 @@ export function assertVaultDirectDepositStyle(provider: string): void {
 
 /**
  * Shared money-in admission for strategy preparation and execution adapters.
- * Runs in order: deposit-style shape, provider registration, environment capability,
+ * Runs in order: the Earn shelf, deposit-style shape, provider registration, environment capability,
  * the project provider rule, catalogue admission,
  * and LAST, when the caller passes the deposit `amount`, the SDP-wide vault
  * exposure cap (ADR 0004 layer 1, `services/earn/vault-exposure.ts`). Keep it shared: a second copy
@@ -129,6 +146,7 @@ export async function assertVaultDepositAdmissible(
 ): Promise<EarnProviderId> {
   const { environment } = currentClusterScope();
 
+  assertStrategyOnShelf(strategy);
   assertVaultDirectDepositStyle(strategy.provider);
   if (!isEarnProviderId(strategy.provider)) {
     throw providerNotConfigured(
