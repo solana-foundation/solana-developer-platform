@@ -41,7 +41,7 @@ export function fireblocksSignOnlyBody(request: {
   vaultAccountId: string;
   assetId: string;
   transaction: Transaction;
-}): Record<string, unknown> {
+}) {
   return {
     operation: FIREBLOCKS_SIGN_ONLY_OPERATION,
     externalTxId: request.externalId,

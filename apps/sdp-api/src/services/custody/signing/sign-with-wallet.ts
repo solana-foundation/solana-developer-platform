@@ -112,20 +112,20 @@ async function signedByProposal(
   );
   const waitSignal = AbortSignal.any([signal, wait.signal]);
   // What the provider last named the proposal, so a failed wait knows what to withdraw.
-  const known: { providerId: string | undefined } = { providerId: undefined };
+  let providerId: string | undefined;
   let result: WaitResult;
   try {
-    result = await waitForVerdict(proposals, request, externalId, tracking, waitSignal, known);
+    result = await waitForVerdict(proposals, request, externalId, tracking, waitSignal, (id) => {
+      providerId = id;
+    });
   } catch (error) {
     // Decided before the withdrawal runs: the wait's deadline passing during it changes nothing.
     const failure: unknown = waitSignal.aborted ? waitSignal.reason : error;
     clearTimeout(timer);
     await withdraw(proposals, request, externalId, tracking, {
-      providerId: known.providerId,
+      providerId,
       createRefused:
-        known.providerId === undefined &&
-        error instanceof ProviderCallError &&
-        !error.mayHaveExecuted,
+        providerId === undefined && error instanceof ProviderCallError && !error.mayHaveExecuted,
     });
     throw failure;
   } finally {
@@ -152,14 +152,14 @@ async function waitForVerdict(
   externalId: string,
   tracking: ProposalTracking | null,
   signal: AbortSignal,
-  known: { providerId: string | undefined }
+  onProviderId: (providerId: string) => void
 ): Promise<WaitResult> {
   // The create is sent once. Whether it was accepted is settled by the withdrawal, never a resend.
   let proposal = await proposals.create({ ...request, externalId }, signal);
   let recordedStatus: string | undefined;
   let authorized = true;
   for (;;) {
-    known.providerId = proposal.providerId;
+    onProviderId(proposal.providerId);
     if (proposal.providerStatus !== recordedStatus) {
       // Recorded before a signature is returned: this is where a stopped request is noticed.
       if (tracking) authorized = await tracking.observe(externalId, proposal);
