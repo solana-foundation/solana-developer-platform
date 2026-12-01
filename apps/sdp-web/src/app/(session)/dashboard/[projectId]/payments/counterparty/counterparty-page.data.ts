@@ -189,16 +189,17 @@ async function readDirectoryAddresses(send: DirectoryPageRequest): Promise<Direc
   const accounts: DirectoryAddress[] = [];
   let total = 0;
   for (let page = 1; accounts.length < CONTACT_ADDRESSES_CAP; page += 1) {
-    let response: Response;
+    let body: unknown;
     try {
-      response = await send("accounts", directoryPageQuery(page));
+      const response = await send("accounts", directoryPageQuery(page));
+      if (!response.ok) return { status: "failed", accounts, total };
+      body = await response.json();
     } catch {
-      // The request never answered: the addresses read so far stay, and the list says the rest
-      // could not be loaded.
+      // The request or its body never arrived: the addresses read so far stay, and the list says
+      // the rest could not be loaded. A body that arrives but breaks the schema still throws below.
       return { status: "failed", accounts, total };
     }
-    if (!response.ok) return { status: "failed", accounts, total };
-    const { data } = directoryAddressesPageSchema.parse(await response.json());
+    const { data } = directoryAddressesPageSchema.parse(body);
     total = data.total;
     accounts.push(...data.accounts);
     if (data.accounts.length < DIRECTORY_PAGE_SIZE || accounts.length >= total) break;
