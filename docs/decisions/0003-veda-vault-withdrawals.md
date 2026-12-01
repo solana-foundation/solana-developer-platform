@@ -9,8 +9,24 @@ The context below is retained as the decision record. The implementation now
 includes the separate queued-withdraw capability, live options and previews,
 custody and wallet request/cancel flows, durable request/action/build
 tables, and a closing-event reconciler that distinguishes fulfillment from
-cancellation and records the provider-paid asset amount. Treasury and Embedded
-Yield expose both exit routes without choosing between them.
+cancellation and records the provider-paid asset amount.
+
+**Amended 2026-12-01: SDP picks the exit route.** Every vault withdraws through
+one flow, in the API, so Treasury, Embedded Yield and API callers all get it.
+SDP prepares the instant exit whenever the vault offers it, and a delayed exit
+(the solver queue, an operator redemption or a provider order) only when the
+instant exit is closed, refuses the withdrawal or can't be read. A slippage
+miss on the instant exit is answered as a 400, never routed to the queue. This
+supersedes §2 ("Never auto-select a route"): a holder asked to choose between
+paying now and joining a discounted queue should not have to. The trade-off is
+Hastra's optional Jupiter exit, which trades at market rather than par: turning
+on `EARN_HASTRA_DEX_EXIT_ENABLED` now also makes it Hastra's default exit.
+Recovering expired escrow and releasing a pending Hastra redemption still need
+an explicit `select_option`, because they return held assets instead of paying
+out. `planStrategyWithdrawal` in
+`apps/sdp-api/src/services/earn/strategy-queued-operations.service.ts` quotes
+each route only when it reaches it, so a withdrawal that leaves instantly never
+quotes the queue.
 
 Sections from **Context** through **Open questions** preserve the facts and
 sequencing as they stood on 2026-08-19. Present-tense statements there about

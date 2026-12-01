@@ -17,7 +17,7 @@ import type {
   PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
 import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
-import { badRequest, internalError, notFound } from "@/lib/errors";
+import { AppError, badRequest, internalError, notFound } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
@@ -35,11 +35,13 @@ import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
 import {
+  listStrategyWithdrawalChoices,
   type PreparedStrategyWithdrawalChoice,
+  planStrategyWithdrawal,
   prepareCurrentRedemptionRelease,
   prepareQueuedStrategyRecovery,
   prepareQueuedStrategyWithdrawal,
-  prepareStrategyWithdrawalChoices,
+  type StrategyWithdrawalPlan,
   selectStrategyWithdrawalChoice,
 } from "@/services/earn/strategy-queued-operations.service";
 import { strategySharesForTokenAmount } from "@/services/earn/strategy-terms";
@@ -431,7 +433,7 @@ async function prepareWithdrawalAction(
   const position = requireWithdrawalPosition(resolved.position);
   const amounts = await withdrawalAmounts(c, resolved, position);
   const { shares, intermediate } = amounts;
-  const choices = await prepareStrategyWithdrawalChoices(c.env, {
+  const planning = {
     position: withdrawalAdapterPosition(position, source),
     shares,
     intermediateAmount: intermediate?.value,
@@ -440,30 +442,76 @@ async function prepareWithdrawalAction(
       intent.amount.kind === "all" && !amounts.discovered
         ? { actor: preparationContext(resolved.actor) }
         : undefined,
-  });
-  const terms = emptyTerms();
-  terms.inputAmount =
+  };
+  const inputAmount =
     intermediate ?? (shares === undefined ? null : { mint: position.share_mint, value: shares });
-  terms.options = choices.options;
-  if (
-    selectedOptionId === undefined &&
-    (choices.choices.length > 1 || choices.choices[0]?.kind === "recovery")
-  ) {
-    terms.description = "Choose a withdrawal route before reviewing its transaction";
-    return {
-      nextAction: { type: "select_option" },
-      terms,
-      buildRef: { kind: "earn.withdrawal_options", id: `choices_${crypto.randomUUID()}` },
-    };
+  const prepareRoute = (selected: PreparedStrategyWithdrawalChoice) => {
+    const terms = emptyTerms();
+    terms.inputAmount = inputAmount;
+    terms.description = selected.option.label;
+    terms.estimate = selected.option.amount ?? null;
+    terms.minimum = selected.option.minimum ?? null;
+    // The selected route alone is now signable. Switching routes requires a new
+    // prepared action, never a replacement of bytes under an existing signature.
+    terms.options = [selected.option];
+    return buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
+  };
+  const plan = await planStrategyWithdrawal(c.env, { ...planning, optionId: selectedOptionId });
+  // A refresh keeps its reviewed route and a selection names one: the plan holds that route alone.
+  if (selectedOptionId !== undefined) {
+    const choices = await listStrategyWithdrawalChoices(plan);
+    return prepareRoute(selectStrategyWithdrawalChoice(choices, selectedOptionId));
   }
-  const selected = selectStrategyWithdrawalChoice(choices, selectedOptionId);
-  terms.description = selected.option.label;
-  terms.estimate = selected.option.amount ?? null;
-  terms.minimum = selected.option.minimum ?? null;
-  // The selected route alone is now signable. Switching routes requires a new
-  // prepared action, never a replacement of bytes under an existing signature.
-  terms.options = [selected.option];
-  return buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
+  if (plan.consent.length === 0) return preparePreferredExit(plan, prepareRoute);
+  // Recovery and release change what the owner gets back, so the caller chooses.
+  const choices = await listStrategyWithdrawalChoices(plan);
+  const terms = emptyTerms();
+  terms.inputAmount = inputAmount;
+  terms.options = choices.options;
+  terms.description = "Choose an option before reviewing its transaction";
+  return {
+    nextAction: { type: "select_option" },
+    terms,
+    buildRef: { kind: "earn.withdrawal_options", id: `choices_${crypto.randomUUID()}` },
+  };
+}
+
+/**
+ * Whether the provider or the chain refused a route for this withdrawal (a 400), or the
+ * route couldn't be read (a 503). A slippage miss isn't one: the price moved, and a retry
+ * can still leave instantly.
+ */
+function isRefusedExitRoute(cause: unknown): cause is AppError {
+  return (
+    cause instanceof AppError &&
+    (cause.statusCode === 400 || cause.statusCode === 503) &&
+    cause.details?.reason !== "slippage_exceeded"
+  );
+}
+
+/**
+ * SDP's pick: the first exit route that quotes and builds, instant before delayed, so the
+ * owner leaves instantly whenever the vault allows it. A route the provider or chain
+ * refuses hands over to the next one; any other failure is about the request, not the
+ * route, and stops here.
+ */
+async function preparePreferredExit(
+  plan: StrategyWithdrawalPlan,
+  prepareRoute: (selected: PreparedStrategyWithdrawalChoice) => Promise<PreparedOperationAction>
+): Promise<PreparedOperationAction> {
+  const refusals: AppError[] = [];
+  for (const exit of plan.exits) {
+    // Sequential on purpose: a delayed route is quoted only after the instant one fails.
+    const selected = await exit.quote();
+    if (selected === null) continue;
+    try {
+      return await prepareRoute(selected);
+    } catch (cause) {
+      if (!isRefusedExitRoute(cause)) throw cause;
+      refusals.push(cause);
+    }
+  }
+  return plan.refuse(refusals);
 }
 
 async function buildRecoveryAction(

@@ -52,9 +52,8 @@ period for its default USDC standard redemption window; it is absent when that
 window is unavailable. It establishes eligibility,
 not guaranteed settlement. Actual withdrawal completion depends on liquidity
 and cross-chain delivery of USDC to Solana; automatic settlement needs no
-separate claim transaction. SDP's core API and dashboard currently use the
-standard withdrawal route; Plume's instant redemption mode is not exposed
-as a selectable SDP withdrawal option.
+separate claim transaction. SDP's core API and dashboard use Plume's standard
+redemption. Plume's instant redemption mode isn't available through SDP.
 
 SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
 estimate does not apply to this route; there is no published fixed end-to-end
@@ -72,7 +71,7 @@ Every operation says what to do next in `nextAction`:
 | `nextAction.type` | What to do |
 | --- | --- |
 | `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
-| `select_option` | Choose an `id` from `terms.options` and call `/refresh` with it as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
+| `select_option` | Withdrawals only, when you can recover or release held assets. Choose an `id` from `terms.options` and call `/refresh` with it as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
 | `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP requests the custody provider's signature. |
 | `sign_in_provider` | SDP custody wallets only. Sign at the custody provider by following `instructions`, or `handoffUrl` when present, then keep polling. Don't call `/submit` again. |
@@ -121,11 +120,12 @@ treat the hold as proof of nonexecution.
 
 ## Refresh and cancel
 
-For an owner address, both work only while an operation waits for a route
-choice (`select_option`), before SDP gives you a transaction to sign:
+For an owner address, both work only while a withdrawal waits for you to
+choose a recovery or release (`select_option`), before SDP gives you a
+transaction to sign:
 
-- **Refresh** picks a withdrawal route and prepares its transaction. It doesn't
-  sign, send or cancel anything. The chosen route stays fixed.
+- **Refresh** prepares the option you choose. It doesn't sign, send or cancel
+  anything.
 - **Cancel** stops the operation while `canCancel` is `true`, and needs the
   `earn.manage` grant. Check `canCancel` instead of inferring it from `status`
   or time.
@@ -155,7 +155,8 @@ in the provider's escrow. To get them back, send `POST /v1/earn/withdraw` for
 the same tracked `positionId` with `amount: { "kind": "all" }`. When the
 provider proves the recorded request still holds those expired shares,
 `terms.options` offers **Recover expired escrowed shares** through
-`select_option`.
+`select_option`. If the position still holds other shares, the same choice
+offers SDP's exit for them too.
 
 Select it with `/refresh`, review the new transaction, then sign and submit as
 usual. Recovery returns the shares to the same owner. It doesn't pay out the
@@ -166,7 +167,7 @@ amount. The original withdrawal then reads `cancelled`, with no payout.
 Each preparation checks up to three recorded requests, oldest first, and offers
 the first escrow that can still be recovered. It skips closed requests and
 requests that are no longer expired. If all three are stale and more remain,
-the recovery option is left out and the other withdrawal routes still work.
+the recovery option is left out and the withdrawal prepares without it.
 Preparation returns `503 SERVICE_UNAVAILABLE` only when no route is left.
 
 Recover one request at a time, then prepare another withdrawal for the next.

@@ -51,10 +51,11 @@ signing, and `sign_in_provider` supplies instructions such as "Sign in
 Fireblocks". Wallet approval policies remain part of signing; Earn adds no
 approval endpoint or separate approval status.
 
-Withdrawal choices advertise `nextAction: select_option` and `terms.options`.
-Refresh requires the current `actionId` and `version`, plus an advertised
-`optionId` for selection. It returns a new review before submission. Later
-refreshes retain the selected route rather than choosing another.
+SDP picks a withdrawal's exit, instant first (ADR 0003, amended 2026-12-01).
+A recovery or release choice advertises `nextAction: select_option` and
+`terms.options`. Refresh requires the current `actionId` and `version`, plus an
+advertised `optionId` for selection. It returns a new review before submission.
+Later refreshes retain the prepared route rather than choosing another.
 Refresh is preparation-only and unavailable after any submit acceptance.
 
 Funding swaps and deposits share one atomic transaction. The deposit uses the

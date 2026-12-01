@@ -41,7 +41,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { app } from "@/index";
-import { AppError } from "@/lib/errors";
+import { AppError, badRequest } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
 import * as meteredQuota from "@/middleware/metered-quota";
 import * as admission from "@/routes/earn/handlers/admission";
@@ -52,8 +52,10 @@ import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
 import * as strategyMint from "@/services/earn/strategy-mint";
 import type {
+  PreparedStrategyWithdrawalChoice,
   prepareCurrentRedemptionRelease,
   prepareQueuedStrategyRecovery,
+  StrategyWithdrawalPlan,
 } from "@/services/earn/strategy-queued-operations.service";
 import * as queuedOperations from "@/services/earn/strategy-queued-operations.service";
 import * as vaultExecution from "@/services/earn/vault-execution.service";
@@ -84,11 +86,13 @@ interface FlowSwitches {
   withdrawalEnabled: boolean;
   withdrawalChoices: boolean;
   directWithdrawalAvailable: boolean;
+  recoveryBeside: boolean;
 }
 const mocks: FlowSwitches &
   Record<
     | "build"
     | "withdrawBuild"
+    | "queuedBuild"
     | "quoteWithdrawal"
     | "readPositions"
     | "choiceReads"
@@ -101,6 +105,7 @@ const mocks: FlowSwitches &
   > = {
   build: vi.fn(),
   withdrawBuild: vi.fn(),
+  queuedBuild: vi.fn(),
   quoteWithdrawal: vi.fn(),
   readPositions: vi.fn(),
   choiceReads: vi.fn(),
@@ -110,13 +115,14 @@ const mocks: FlowSwitches &
   withdrawalEnabled: false,
   withdrawalChoices: false,
   directWithdrawalAvailable: true,
+  recoveryBeside: false,
   sign: vi.fn(),
   proposer: vi.fn(),
   broadcast: vi.fn(),
 };
 // Captured before any spy replaces them, so a fake can fall back to the real behavior.
 const actualResolveClient = executionRegistry.resolveEarnExecutionClient;
-const actualPrepareChoices = queuedOperations.prepareStrategyWithdrawalChoices;
+const actualPlanWithdrawal = queuedOperations.planStrategyWithdrawal;
 
 /** The configured strategy's client, or a Kamino stand-in while a test enables withdrawals. */
 function resolveFlowClient(...args: Parameters<typeof actualResolveClient>) {
@@ -132,9 +138,32 @@ function resolveFlowClient(...args: Parameters<typeof actualResolveClient>) {
   return client;
 }
 
-/** Withdrawal routes a test configures; anything else reads the real provider routes. */
-function prepareFlowChoices(...args: Parameters<typeof actualPrepareChoices>) {
+/** A plan over fixed choices, narrowed to a reviewed option as the real plan is. */
+function fixedWithdrawalPlan(
+  choices: readonly PreparedStrategyWithdrawalChoice[],
+  optionId: string | undefined
+): StrategyWithdrawalPlan {
+  const planned =
+    optionId === undefined ? choices : choices.filter((choice) => choice.id === optionId);
+  return {
+    consent: planned.filter((choice) => choice.kind === "recovery"),
+    exits: planned
+      .filter((choice) => choice.kind !== "recovery")
+      .map((choice) => ({ quote: async () => choice })),
+    refuse(refusals) {
+      const [refused] = refusals;
+      if (refused !== undefined) throw refused;
+      throw badRequest("No supported withdrawal route is currently available");
+    },
+  };
+}
+
+const RECOVERY_BESIDE = "recover_expired_escrow:request_beside";
+
+/** Withdrawal routes a test configures; anything else plans the real provider routes. */
+function planFlowWithdrawal(...args: Parameters<typeof actualPlanWithdrawal>) {
   mocks.choiceReads(...args);
+  const [, input] = args;
   if (mocks.recoveryRequest !== null) {
     const request = mocks.recoveryRequest;
     if (request.mechanism === "operator_redemption") {
@@ -163,7 +192,7 @@ function prepareFlowChoices(...args: Parameters<typeof actualPrepareChoices>) {
           minimum: null,
         },
       };
-      return Promise.resolve({ choices: [choice], options: [choice.option] });
+      return Promise.resolve(fixedWithdrawalPlan([choice], input.optionId));
     }
     const id = `recover_expired_escrow:${request.id}`;
     const choice = {
@@ -180,36 +209,45 @@ function prepareFlowChoices(...args: Parameters<typeof actualPrepareChoices>) {
         minimum: { mint: request.share_mint, value: request.shares },
       },
     };
-    return Promise.resolve({ choices: [choice], options: [choice.option] });
+    return Promise.resolve(fixedWithdrawalPlan([choice], input.optionId));
   }
-  if (!mocks.withdrawalChoices) return actualPrepareChoices(...args);
-  const choices = [
-    ...(mocks.directWithdrawalAvailable
-      ? [
-          {
-            id: "direct",
-            kind: "direct" as const,
-            option: {
-              id: "direct",
-              label: "Direct withdrawal",
-              settlement: "instant" as const,
-              estimatedSeconds: null,
-            },
-          },
-        ]
-      : []),
-    {
-      id: "queued",
-      kind: "queued" as const,
+  if (!mocks.withdrawalChoices) return actualPlanWithdrawal(...args);
+  const choices: PreparedStrategyWithdrawalChoice[] = [];
+  if (mocks.directWithdrawalAvailable)
+    choices.push({
+      id: "direct",
+      kind: "direct",
       option: {
-        id: "queued",
-        label: "Delayed withdrawal",
-        settlement: "delayed" as const,
+        id: "direct",
+        label: "Instant withdrawal",
+        settlement: "instant",
         estimatedSeconds: null,
       },
+    });
+  choices.push({
+    id: "queued",
+    kind: "queued",
+    terms: { mechanism: "solver_queue", shares: "10", discountBps: 5, deadlineSeconds: 259200 },
+    option: {
+      id: "queued",
+      label: "Queued withdrawal (5 bps discount)",
+      settlement: "delayed",
+      estimatedSeconds: null,
     },
-  ];
-  return Promise.resolve({ choices, options: choices.map((choice) => choice.option) });
+  });
+  if (mocks.recoveryBeside)
+    choices.push({
+      id: RECOVERY_BESIDE,
+      kind: "recovery",
+      option: {
+        id: RECOVERY_BESIDE,
+        label: "Recover expired escrowed shares",
+        settlement: "instant",
+        estimatedSeconds: null,
+        mechanism: "recover_expired_escrow",
+      },
+    });
+  return Promise.resolve(fixedWithdrawalPlan(choices, input.optionId));
 }
 
 /**
@@ -229,10 +267,10 @@ function spyOnFlowBoundaries() {
   vi.spyOn(queuedOperations, "prepareCurrentRedemptionRelease").mockImplementation(
     mocks.releaseBuild
   );
-  vi.mocked(vi.spyOn(queuedOperations, "prepareStrategyWithdrawalChoices"), {
-    partial: true,
-    deep: true,
-  }).mockImplementation(prepareFlowChoices);
+  vi.spyOn(queuedOperations, "planStrategyWithdrawal").mockImplementation(planFlowWithdrawal);
+  vi.spyOn(queuedOperations, "prepareQueuedStrategyWithdrawal").mockImplementation(
+    mocks.queuedBuild
+  );
   vi.spyOn(signers, "createOrgSignerForCustodyWallet").mockImplementation(mocks.sign);
   vi.spyOn(signers, "createOrgTransactionProposerForCustodyWallet").mockImplementation(
     mocks.proposer
@@ -330,7 +368,14 @@ beforeEach(async () => {
   mocks.withdrawalEnabled = false;
   mocks.withdrawalChoices = false;
   mocks.directWithdrawalAvailable = true;
+  mocks.recoveryBeside = false;
   mocks.recoveryRequest = null;
+  mocks.queuedBuild.mockImplementation(async () => ({
+    id: "earn_queued_transaction_flow",
+    unsignedTransaction: unsigned,
+    lastValidBlockHeight: "100",
+    build: { quoted_assets: "9.95", token_mint: TOKEN },
+  }));
   mocks.readPositions.mockResolvedValue([]);
   mocks.quoteWithdrawal.mockResolvedValue({
     assetsOut: "9.9",
@@ -812,7 +857,7 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
-  it("meters deposit refreshes while withdrawal selection remains available", async () => {
+  it("meters deposit refreshes while withdrawal refreshes stay available", async () => {
     const walletId = await seedOperationCustodyWallet("refresh_quota");
     const deposit = await readOperation(
       await request(
@@ -856,15 +901,16 @@ describe("Earn core operation HTTP flow", () => {
           "prepare-exit-during-quota"
         )
       );
-      expect(withdrawal.nextAction?.type).toBe("select_option");
-      const selected = await request(
+      expect(withdrawal.nextAction).toEqual({ type: "submit" });
+      expect(withdrawal.terms.options.map((option) => option.id)).toEqual(["direct"]);
+      const refreshed = await request(
         `operations/${withdrawal.id}/refresh`,
         "POST",
-        { actionId: withdrawal.actionId, version: withdrawal.version, optionId: "direct" },
-        "select-exit-during-quota"
+        { actionId: withdrawal.actionId, version: withdrawal.version },
+        "refresh-exit-during-quota"
       );
-      expect(selected.status, await selected.clone().text()).toBe(202);
-      expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
+      expect(refreshed.status, await refreshed.clone().text()).toBe(202);
+      expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
       expect(quota).toHaveBeenCalledTimes(1);
     } finally {
       quota.mockRestore();
@@ -1562,9 +1608,10 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
-  it("selects and refreshes a withdrawal route without submitting or changing its authority", async () => {
+  it("offers the instant exit beside a recovery, then selects and refreshes it without submitting", async () => {
     mocks.withdrawalEnabled = true;
     mocks.withdrawalChoices = true;
+    mocks.recoveryBeside = true;
     const walletId = await seedOperationCustodyWallet("withdrawal_choices");
     const positionId = generateEarnPositionId();
     await getDb(env).execute(
@@ -1582,7 +1629,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(initial.status, await initial.clone().text()).toBe(202);
     const operation = await readOperation(initial);
     expect(operation.nextAction).toEqual({ type: "select_option" });
-    expect(operation.terms.options.map((option) => option.id)).toEqual(["direct", "queued"]);
+    expect(operation.terms.options.map((option) => option.id)).toEqual(["direct", RECOVERY_BESIDE]);
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
     const reviewed = { actionId: operation.actionId, version: operation.version };
     const refreshPath = `operations/${operation.id}/refresh`;
@@ -1719,6 +1766,87 @@ describe("Earn core operation HTTP flow", () => {
         [operation.id]
       )
     ).toEqual({ attempts: 1 });
+  });
+
+  describe("one withdrawal flow for every vault", () => {
+    async function prepareExit(tag: string) {
+      mocks.withdrawalEnabled = true;
+      mocks.withdrawalChoices = true;
+      const walletId = await seedOperationCustodyWallet(tag);
+      const positionId = generateEarnPositionId();
+      await getDb(env).execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+         kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+        [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+      );
+      return request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount: { kind: "shares", value: "10" } },
+        `prepare-${tag}`
+      );
+    }
+
+    it("prepares the instant exit without a choice while the queue is open", async () => {
+      const response = await prepareExit("instant_preferred");
+      expect(response.status, await response.clone().text()).toBe(202);
+      expect(await readOperation(response)).toMatchObject({
+        status: "prepared",
+        nextAction: { type: "submit" },
+        terms: {
+          description: "Instant withdrawal",
+          options: [{ id: "direct", settlement: "instant" }],
+        },
+      });
+      expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
+      expect(mocks.queuedBuild).not.toHaveBeenCalled();
+    });
+
+    it("takes the queue when the provider refuses the instant exit", async () => {
+      mocks.withdrawBuild.mockRejectedValueOnce(
+        badRequest("Vault withdrawal simulation failed: insufficient funds")
+      );
+      const response = await prepareExit("instant_refused");
+      expect(response.status, await response.clone().text()).toBe(202);
+      expect(await readOperation(response)).toMatchObject({
+        status: "prepared",
+        nextAction: { type: "submit" },
+        terms: {
+          description: "Queued withdrawal (5 bps discount)",
+          estimate: { mint: TOKEN, value: "9.95" },
+          options: [{ id: "queued", settlement: "delayed" }],
+        },
+      });
+      expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
+      expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
+    });
+
+    it("answers with the instant refusal when the queue refuses too", async () => {
+      mocks.withdrawBuild.mockRejectedValueOnce(
+        badRequest("Vault withdrawal simulation failed: insufficient funds")
+      );
+      mocks.queuedBuild.mockRejectedValueOnce(badRequest("Shares are still locked"));
+      const response = await prepareExit("every_exit_refused");
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { message: "Vault withdrawal simulation failed: insufficient funds" },
+      });
+    });
+
+    it("keeps a slippage miss on the instant exit instead of queueing", async () => {
+      mocks.withdrawBuild.mockRejectedValueOnce(
+        badRequest("Vault withdrawal simulation failed: the vault would return less", {
+          reason: "slippage_exceeded",
+        })
+      );
+      const response = await prepareExit("instant_slippage");
+      expect(response.status, await response.clone().text()).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { details: { reason: "slippage_exceeded" } },
+      });
+      expect(mocks.queuedBuild).not.toHaveBeenCalled();
+    });
   });
 
   it("leaves failed signing outcomes terminal while fresh accepted work advances", async () => {

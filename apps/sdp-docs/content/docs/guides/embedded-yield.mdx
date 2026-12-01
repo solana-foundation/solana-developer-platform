@@ -36,8 +36,10 @@ in discovery; see [deposit availability](/docs/earn/strategies#pick-one-that-acc
    it's `completed`, show the customer's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-Withdrawals follow the same steps with a `positionId`, plus a route choice when
-the operation returns `select_option`. Before you handle retries, refresh or
-cancellation, read [integration details](/docs/earn/integration-details). To
+Withdrawals follow the same steps with a `positionId`. SDP picks the instant
+exit whenever the vault offers one, and the vault's queue otherwise. Check
+`terms.options` to tell the customer when the payout arrives. Before you handle
+retries, refresh or cancellation, read
+[integration details](/docs/earn/integration-details). To
 scope reads to each customer, see
 [one integration, many customers](/docs/earn/concepts#one-integration-many-customers).

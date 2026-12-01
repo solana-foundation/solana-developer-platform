@@ -50,9 +50,11 @@ no settled amount; current available wYLDS comes from the live position read.
 Timestamp-only updates must not trigger another balance read.
 
 Render `nextAction` explicitly: `submit`, `sign_transaction`, `select_option`,
-`sign_in_provider`, `wait` or `refresh`. Selecting a withdrawal option
-prepares its terms through version-bound refresh, followed by separate review
-and submission. Only the API can decide whether a
+`sign_in_provider`, `wait` or `refresh`. The API picks a withdrawal's exit,
+instant first, and a prepared withdrawal whose one route is `delayed` shows
+`delayedExitNote`. `select_option` appears only for a recovery or release.
+Selecting one prepares its terms through version-bound refresh, followed by
+separate review and submission. Only the API can decide whether a
 message is safe to replace. A pending or uncertain provider outcome remains
 `wait`. Refresh prepares new terms only before submission acceptance, for separate
 review and submission. Definitively failed submissions stay terminal; a new

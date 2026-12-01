@@ -682,6 +682,9 @@ export function EarnOperationReview({
       {operation.terms.description ? (
         <p className="text-body text-secondary">{operation.terms.description}</p>
       ) : null}
+      {isDelayedExitReview(operation) ? (
+        <p className="text-caption text-secondary">{t("DashboardEarn.core.delayedExitNote")}</p>
+      ) : null}
       <EarnOperationTerms operation={operation} shareMint={shareMint} />
       {operation.status === "prepared" && operation.nextAction?.type === "select_option" ? (
         <div className="space-y-2">
@@ -778,6 +781,20 @@ function EarnOperationActions({
         </Button>
       ) : null}
     </div>
+  );
+}
+
+/**
+ * A withdrawal under review whose one route settles later. The API takes the instant exit
+ * whenever the vault offers it, so this is the vault's queue or the provider's own order.
+ */
+function isDelayedExitReview(operation: Operation): boolean {
+  const [route] = operation.terms.options;
+  return (
+    operation.kind === "earn.withdraw" &&
+    operation.status === "prepared" &&
+    operation.terms.options.length === 1 &&
+    route?.settlement === "delayed"
   );
 }
 

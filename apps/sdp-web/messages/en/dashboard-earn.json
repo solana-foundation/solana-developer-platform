@@ -1101,6 +1101,7 @@
       "openProvider": "Open {provider}",
       "walletSignature": "This action needs the owner’s wallet signature. Continue in the application that controls that wallet.",
       "settlementNote": "The provider is still processing this request. Funds have not been confirmed as delivered.",
+      "delayedExitNote": "This withdrawal pays out later: the funds arrive when the provider settles it, which can take days.",
       "refreshFailed": "Status could not be refreshed. Showing the last known state.",
       "cancel": "Cancel",
       "refreshTerms": "Refresh terms",

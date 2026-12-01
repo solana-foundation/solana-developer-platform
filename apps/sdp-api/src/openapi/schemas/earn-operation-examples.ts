@@ -1,4 +1,5 @@
 import { type Operation, operationResponseSchema } from "@sdp/types/operations";
+import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
   EARN_DEVNET_USDC_MINT,
@@ -88,7 +89,7 @@ const DEPOSIT_COMPLETED: Operation = {
 
 const DIRECT_EXIT = {
   id: "direct",
-  label: "Direct withdrawal",
+  label: "Instant withdrawal",
   settlement: "instant",
   estimatedSeconds: null,
   mechanism: "direct",
@@ -96,17 +97,8 @@ const DIRECT_EXIT = {
   minimum: { mint: USDC, value: "25.68" },
 } as const;
 
-const QUEUED_EXIT = {
-  id: "solver_queue:5:259200",
-  label: "Solver queue (5 bps discount, 259200s window)",
-  settlement: "delayed",
-  estimatedSeconds: null,
-  mechanism: "solver_queue",
-  amount: { mint: USDC, value: "25.80" },
-  minimum: null,
-} as const;
-
-const WITHDRAWAL_CHOICE: Operation = {
+/** SDP picked the example vault's instant exit: no route choice, just a transaction to sign. */
+const WITHDRAWAL_PREPARED: Operation = {
   id: "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
   kind: "earn.withdraw",
   status: "prepared",
@@ -114,30 +106,6 @@ const WITHDRAWAL_CHOICE: Operation = {
   intent: { kind: "earn.withdraw", positionId: EARN_EXAMPLE_IDS.position, amount: { kind: "all" } },
   actionId: "opa_4e6a8c2b-9d1f-4a3e-b5c7-0e2a4c6e8a13",
   version: 1,
-  nextAction: { type: "select_option" },
-  terms: {
-    inputAmount: { mint: SHARES, value: "25.42" },
-    description: "Choose a withdrawal route before reviewing its transaction",
-    expiresAt: null,
-    estimate: null,
-    minimum: null,
-    fees: null,
-    options: [DIRECT_EXIT, QUEUED_EXIT],
-  },
-  buildRef: { kind: "earn.withdrawal_options", id: "choices_2b4d6f8a-1c3e-4a5b-9d7f-8e0a2c4e6a35" },
-  resourceRef: null,
-  canCancel: true,
-  cancelRequestedAt: null,
-  error: null,
-  result: null,
-  createdAt: "2026-11-21T09:30:00.000Z",
-  updatedAt: "2026-11-21T09:30:00.000Z",
-};
-
-const WITHDRAWAL_ROUTE_CHOSEN: Operation = {
-  ...WITHDRAWAL_CHOICE,
-  actionId: "opa_8a0c2e4b-6d8f-4b1a-a3c5-7e9b1d3f5a77",
-  version: 2,
   nextAction: {
     type: "sign_transaction",
     transaction: UNSIGNED_TRANSACTION,
@@ -145,38 +113,168 @@ const WITHDRAWAL_ROUTE_CHOSEN: Operation = {
     expiresAt: null,
   },
   terms: {
-    ...WITHDRAWAL_CHOICE.terms,
+    inputAmount: { mint: SHARES, value: "25.42" },
     description: DIRECT_EXIT.label,
+    expiresAt: null,
     estimate: DIRECT_EXIT.amount,
     minimum: DIRECT_EXIT.minimum,
+    fees: null,
     options: [DIRECT_EXIT],
   },
   buildRef: {
     kind: "earn.strategy_transaction",
     id: "earn_wallet_transaction_3c5e7a9b-2d4f-4c6a-8e0b-5a7c9e1b3d62",
   },
+  resourceRef: null,
   canCancel: false,
-  updatedAt: "2026-11-21T09:30:12.000Z",
+  cancelRequestedAt: null,
+  error: null,
+  result: null,
+  createdAt: "2026-11-21T09:30:00.000Z",
+  updatedAt: "2026-11-21T09:30:00.000Z",
 };
 
-const WITHDRAWAL_CANCELLED: Operation = {
-  ...WITHDRAWAL_CHOICE,
+/**
+ * A production USDC PRIME holding. Veda's PRIME vaults have no instant exit, so SDP sends
+ * every withdrawal from them through the vault's solver queue.
+ */
+const [PRIME] = VEDA_MAINNET_VAULTS;
+if (PRIME === undefined) throw new Error("The queued examples need a pinned Veda mainnet vault");
+const PRIME_POSITION = "earn_position_6c2e4a8b-0d1f-4e3a-b5c7-9e1a3c5e7b20";
+const PRIME_REQUEST = "earn_vault_withdrawal_request_1f3b5d7e-9a2c-4e6b-8d0f-2a4c6e8b0d13";
+
+const QUEUED_EXIT = {
+  id: "solver_queue:5:259200",
+  label: "Queued withdrawal (5 bps discount)",
+  settlement: "delayed",
+  estimatedSeconds: null,
+  mechanism: "solver_queue",
+  amount: { mint: PRIME.assetMint, value: "25.80" },
+  minimum: null,
+} as const;
+
+/** The queue accepted the request and holds the shares; the provider hasn't paid out yet. */
+const QUEUED_WITHDRAWAL_SETTLING: Operation = {
+  id: "op_d4f6a8c0-2e4b-4c6d-8f0a-1b3d5f7a9c42",
+  kind: "earn.withdraw",
+  status: "settling",
+  environment: "production",
+  intent: { kind: "earn.withdraw", positionId: PRIME_POSITION, amount: { kind: "all" } },
+  actionId: "opa_6b8d0f2a-4c6e-4a8b-9d1f-3e5a7c9e1b64",
+  version: 1,
+  nextAction: { type: "wait", reason: "Waiting for provider settlement" },
+  terms: {
+    inputAmount: { mint: PRIME.shareMint, value: "25.42" },
+    description: QUEUED_EXIT.label,
+    expiresAt: null,
+    estimate: QUEUED_EXIT.amount,
+    minimum: null,
+    fees: null,
+    options: [QUEUED_EXIT],
+  },
+  buildRef: {
+    kind: "earn.queued_transaction",
+    id: "earn_wallet_withdrawal_request_transaction_8c0e2a4b-6d8f-4a1c-b3e5-7f9a1c3e5b86",
+  },
+  resourceRef: { kind: "earn.withdrawal_request", id: PRIME_REQUEST },
+  canCancel: false,
+  cancelRequestedAt: null,
+  error: null,
+  result: {
+    positionId: PRIME_POSITION,
+    signature:
+      "3GxVfaUBBduShtCHr1kBH8NVnuKtkD1crasy565YpmUDWHohFjXjmE7GgqukKKuWZxfDSFyMqhTWA4dSL5ytmX4t",
+    source: OWNER,
+    settledAmount: null,
+    settlementOutcome: null,
+  },
+  createdAt: "2026-11-21T10:00:00.000Z",
+  updatedAt: "2026-11-21T10:00:35.000Z",
+};
+
+const RECOVERY_OPTION = {
+  id: `recover_expired_escrow:${PRIME_REQUEST}`,
+  label: "Recover expired escrowed shares",
+  settlement: "instant",
+  estimatedSeconds: null,
+  mechanism: "recover_expired_escrow",
+  amount: { mint: PRIME.shareMint, value: "25.42" },
+  minimum: { mint: PRIME.shareMint, value: "25.42" },
+} as const;
+
+/** The queued request expired unfilled. Returning its shares is the owner's call, never SDP's. */
+const RECOVERY_CHOICE: Operation = {
+  id: "op_e5a7c9e1-3b5d-4f7a-9c1e-2d4f6a8c0e53",
+  kind: "earn.withdraw",
+  status: "prepared",
+  environment: "production",
+  intent: { kind: "earn.withdraw", positionId: PRIME_POSITION, amount: { kind: "all" } },
+  actionId: "opa_2c4e6a8b-0d2f-4b6d-8a0c-4e6a8c0e2b75",
+  version: 1,
+  nextAction: { type: "select_option" },
+  terms: {
+    inputAmount: null,
+    description: "Choose an option before reviewing its transaction",
+    expiresAt: null,
+    estimate: null,
+    minimum: null,
+    fees: null,
+    options: [RECOVERY_OPTION],
+  },
+  buildRef: { kind: "earn.withdrawal_options", id: "choices_2b4d6f8a-1c3e-4a5b-9d7f-8e0a2c4e6a35" },
+  resourceRef: null,
+  canCancel: true,
+  cancelRequestedAt: null,
+  error: null,
+  result: null,
+  createdAt: "2026-11-25T09:30:00.000Z",
+  updatedAt: "2026-11-25T09:30:00.000Z",
+};
+
+const RECOVERY_SELECTED: Operation = {
+  ...RECOVERY_CHOICE,
+  actionId: "opa_8a0c2e4b-6d8f-4b1a-a3c5-7e9b1d3f5a77",
+  version: 2,
+  nextAction: {
+    type: "sign_transaction",
+    transaction: UNSIGNED_TRANSACTION,
+    lastValidBlockHeight: "318402260",
+    expiresAt: null,
+  },
+  terms: {
+    ...RECOVERY_CHOICE.terms,
+    inputAmount: RECOVERY_OPTION.amount,
+    description: RECOVERY_OPTION.label,
+    estimate: RECOVERY_OPTION.amount,
+    minimum: RECOVERY_OPTION.minimum,
+    options: [RECOVERY_OPTION],
+  },
+  buildRef: {
+    kind: "earn.queued_transaction",
+    id: "earn_wallet_withdrawal_request_transaction_5b7d9f1a-3c5e-4d7f-9b1d-3f5a7c9e1d27",
+  },
+  canCancel: false,
+  updatedAt: "2026-11-25T09:30:12.000Z",
+};
+
+const RECOVERY_CANCELLED: Operation = {
+  ...RECOVERY_CHOICE,
   status: "cancelled",
   nextAction: null,
   canCancel: false,
-  cancelRequestedAt: "2026-11-21T09:31:05.000Z",
-  updatedAt: "2026-11-21T09:31:05.000Z",
+  cancelRequestedAt: "2026-11-25T09:31:05.000Z",
+  updatedAt: "2026-11-25T09:31:05.000Z",
 };
 
 /** One realistic response per operation route, each checked against the public schema. */
 export const EARN_OPERATION_EXAMPLES = {
   deposit: DEPOSIT_PREPARED,
-  withdraw: WITHDRAWAL_CHOICE,
+  withdraw: WITHDRAWAL_PREPARED,
   submit: DEPOSIT_QUEUED,
-  refresh: WITHDRAWAL_ROUTE_CHOSEN,
-  cancel: WITHDRAWAL_CANCELLED,
+  refresh: RECOVERY_SELECTED,
+  cancel: RECOVERY_CANCELLED,
   get: DEPOSIT_COMPLETED,
-  list: { operations: [WITHDRAWAL_CHOICE, DEPOSIT_COMPLETED], nextCursor: null },
+  list: { operations: [QUEUED_WITHDRAWAL_SETTLING, DEPOSIT_COMPLETED], nextCursor: null },
 } as const;
 
 /** The shared operation envelope, carrying one route's example. */

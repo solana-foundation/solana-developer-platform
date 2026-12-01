@@ -536,6 +536,47 @@ describe("Earn operation review", () => {
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
+  it("says a withdrawal routed to a delayed exit pays out later, and stays quiet for an instant one", () => {
+    const delayed = operation({
+      kind: "earn.withdraw",
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      terms: {
+        expiresAt: null,
+        estimate: { mint: "usdc", value: "9.95" },
+        minimum: null,
+        fees: null,
+        description: "Queued withdrawal (5 bps discount)",
+        options: [
+          {
+            id: "solver_queue:5:259200",
+            label: "Queued withdrawal (5 bps discount)",
+            settlement: "delayed",
+            estimatedSeconds: null,
+          },
+        ],
+      },
+    });
+    const view = render(<EarnOperationReview operation={delayed} />);
+    expect(screen.getByText("delayedExitNote")).toBeDefined();
+    const instant = operation({
+      ...delayed,
+      terms: {
+        ...delayed.terms,
+        description: "Instant withdrawal",
+        options: [
+          {
+            id: "direct",
+            label: "Instant withdrawal",
+            settlement: "instant",
+            estimatedSeconds: null,
+          },
+        ],
+      },
+    });
+    view.rerender(<EarnOperationReview operation={instant} />);
+    expect(screen.queryByText("delayedExitNote")).toBeNull();
+  });
+
   it("prepares the selected withdrawal route before allowing its reviewed transaction to submit", async () => {
     let finishPreparation: ((value: Operation) => void) | undefined;
     mocks.refresh.mockReturnValue(
@@ -855,7 +896,7 @@ describe("Earn operation review", () => {
             options: [
               {
                 id: "direct",
-                label: "Direct withdrawal",
+                label: "Instant withdrawal",
                 settlement: "instant",
                 estimatedSeconds: null,
               },

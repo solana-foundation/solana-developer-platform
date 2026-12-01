@@ -160,11 +160,14 @@ export async function prepareEarnWithdrawal(input: {
   return (await post("/v1/earn/withdraw", intent, idempotencyKey)).operation;
 }
 
-// The same endpoint prepares direct, queued and provider-operated withdrawals.
-// If nextAction.type is select_option, show terms.options and call
-// refreshEarnOperation with the selected optionId to prepare its transaction.
-// Review the returned terms, then sign/submit the current action as in the deposit flow.
-// A submitted queue request escrows shares; it is not a completed payout.`;
+// SDP picks the route for every vault: the instant exit when it's open, the vault's
+// queue or provider order only when it isn't. terms.options[0].settlement says which
+// ("instant" or "delayed"), so tell the owner before they sign.
+// Sign/submit the current action as in the deposit flow, then poll until completed.
+// A delayed exit stays settling until the provider pays out. Its queued request
+// escrows shares; it is not a completed payout.
+// select_option appears only to recover or release held assets: show terms.options and
+// call refreshEarnOperation with the chosen optionId to prepare its transaction.`;
 
   const asyncWithdraw = `/** Discard an unsubmitted preparation only when SDP advertises canCancel. */
 export async function cancelEarnOperation(
@@ -175,7 +178,7 @@ export async function cancelEarnOperation(
   return (await post(\`/v1/operations/\${encodeURIComponent(operation.id)}/cancel\`, {}, idempotencyKey)).operation;
 }
 
-/** Prepare a selected route or refreshed terms before any accepted submission. */
+/** Prepare a chosen recovery, or refreshed terms, before any accepted submission. */
 export async function refreshEarnOperation(input: {
   operationId: string;
   actionId: string;

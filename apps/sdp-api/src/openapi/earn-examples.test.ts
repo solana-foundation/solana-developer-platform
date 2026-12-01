@@ -123,7 +123,7 @@ describe("Earn core contract examples", () => {
 
   it.each([
     ["post", "/v1/earn/deposit", "202", operationResponseSchema, "sign_transaction"],
-    ["post", "/v1/earn/withdraw", "202", operationResponseSchema, "select_option"],
+    ["post", "/v1/earn/withdraw", "202", operationResponseSchema, "sign_transaction"],
     ["post", "/v1/operations/{operationId}/submit", "202", operationResponseSchema, "wait"],
     [
       "post",

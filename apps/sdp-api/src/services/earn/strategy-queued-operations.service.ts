@@ -6,9 +6,13 @@ import {
   supportsVaultWithdrawQuote,
 } from "@sdp/earn/capabilities";
 import type {
+  EarnRuntimeContext,
   EarnVaultParRedemptionProvider,
   EarnVaultQueuedWithdrawalRequestLookup,
+  EarnVaultQueuedWithdrawalTerms,
+  EarnVaultQueuedWithdrawProvider,
   EarnVaultTransactionPlan,
+  EarnVaultWithdrawProvider,
 } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { compareDecimalAmounts } from "@sdp/solana/amount";
@@ -20,7 +24,7 @@ import {
   type EarnVaultWithdrawalRequestRow,
   type EarnWalletWithdrawalRequestTransactionRow,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
-import { badRequest, conflict, notFound } from "@/lib/errors";
+import { type AppError, badRequest, conflict, notFound } from "@/lib/errors";
 import type { Env } from "@/types/env";
 import { isEarnDirectWithdrawalConfigured, resolveEarnExecutionClient } from "./execution-registry";
 import { earnRuntime } from "./runtime";
@@ -184,15 +188,6 @@ async function prepareCurrentRedemptionReleaseChoice(
   ];
 }
 
-/** No route survived: an unreadable provider is an outage (503), not a missing route. */
-function refuseWithoutRoute(reads: readonly PromiseSettledResult<unknown>[]): never {
-  const outage = reads
-    .flatMap((read): unknown[] => (read.status === "rejected" ? [read.reason] : []))
-    .find(isVaultProviderUnavailable);
-  if (outage !== undefined) rethrowVaultProviderFailure(outage);
-  throw badRequest("No supported withdrawal route is currently available");
-}
-
 /** The par redemption a withdrawal asks for, when it meets the provider's minimum. */
 function parRedemptionTerms(
   input: { shares?: string; intermediateAmount?: string },
@@ -211,183 +206,308 @@ function parRedemptionTerms(
   return null;
 }
 
-/**
- * Read independent provider routes once, then quote each eligible route once.
- * No route is selected here. A delayed request never promises a payout time.
- */
-export async function prepareStrategyWithdrawalChoices(
-  env: Env,
-  input: {
-    position: QueuedWithdrawalPosition;
-    shares?: string;
-    intermediateAmount?: string;
-    slippageBps?: number;
-    recovery?: { actor: QueuedWithdrawalActor };
+type WithdrawalOption = OperationTerms["options"][number];
+
+/** Every withdrawal option id starts with the route it prepares, then any `:`-separated terms. */
+const WITHDRAWAL_ROUTES = [
+  "direct",
+  "operator_redemption",
+  "recover_expired_escrow",
+  "release_current_redemption",
+  "solver_queue",
+] as const;
+type WithdrawalRoute = (typeof WITHDRAWAL_ROUTES)[number];
+
+/** The route a reviewed option id names. */
+function withdrawalRouteOf(optionId: string): WithdrawalRoute {
+  const [prefix] = optionId.split(":", 1);
+  const route = WITHDRAWAL_ROUTES.find((candidate) => candidate === prefix);
+  if (route === undefined) throw badRequest("Choose one of the reviewed withdrawal options");
+  return route;
+}
+
+/** What a withdrawal takes out, and whose recorded obligations it may recover. */
+export interface StrategyWithdrawalInput {
+  position: QueuedWithdrawalPosition;
+  shares?: string;
+  intermediateAmount?: string;
+  slippageBps?: number;
+  recovery?: { actor: QueuedWithdrawalActor };
+  /** The reviewed option a refresh keeps or a selection names. The plan then holds that route alone. */
+  optionId?: string;
+}
+
+/** One exit route, read and quoted only when SDP reaches it. */
+export interface StrategyWithdrawalExit {
+  /** The route's reviewed choice, or `null` when it's closed to this withdrawal or its read failed. */
+  quote(): Promise<PreparedStrategyWithdrawalChoice | null>;
+}
+
+/** What a withdrawal can become, in the order SDP tries it. */
+export interface StrategyWithdrawalPlan {
+  /** Recovery and release choices. They change what the owner gets back, so SDP never picks one. */
+  readonly consent: readonly PreparedStrategyWithdrawalChoice[];
+  /** Exit routes, every instant one before any delayed one. */
+  readonly exits: readonly StrategyWithdrawalExit[];
+  /**
+   * Answer a withdrawal no route survived. A deferred recovery or a read outage is a
+   * retryable 503, since a retry can still find a route, then a build's own refusal, then
+   * the no-route 400.
+   *
+   * @param refusals - Build refusals, in the order their routes were tried.
+   * @throws Always.
+   */
+  refuse(refusals: readonly AppError[]): never;
+}
+
+/** The provider's own exit: an instant redemption, or an order the provider pays out later. */
+async function quoteDirectExit(
+  client: EarnVaultWithdrawProvider,
+  runtime: EarnRuntimeContext,
+  input: StrategyWithdrawalInput,
+  shares: string
+): Promise<PreparedStrategyWithdrawalChoice | null> {
+  const quote = supportsVaultWithdrawQuote(client)
+    ? await client.quoteVaultWithdrawal(runtime, {
+        providerReference: input.position.vaultAddress,
+        shares,
+      })
+    : null;
+  if (quote !== null && quote.blockingIssues.length > 0) return null;
+  const providerOrder = supportsVaultProviderOrderWithdraw(client);
+  const option: WithdrawalOption = {
+    id: "direct",
+    label: providerOrder ? "Provider redemption order" : "Instant withdrawal",
+    settlement: providerOrder ? "delayed" : "instant",
+    estimatedSeconds: null,
+    mechanism: providerOrder ? "provider_order" : "direct",
+  };
+  if (quote !== null) {
+    const policy = earnWithdrawSlippageFloor(input.position.provider);
+    option.amount = { mint: input.position.tokenMint, value: quote.assetsOut };
+    option.minimum =
+      policy === null
+        ? null
+        : {
+            mint: input.position.tokenMint,
+            value: strategyOutputFloor(
+              quote.assetsOut,
+              quote.assetDecimals,
+              input.slippageBps ?? policy.defaultToleranceBps
+            ),
+          };
   }
-): Promise<PreparedStrategyWithdrawalChoices> {
+  return { id: "direct", kind: "direct", option };
+}
+
+/** The solver queue at the vault's lowest discount and shortest deadline. */
+async function quoteSolverQueueExit(
+  client: EarnVaultQueuedWithdrawProvider,
+  runtime: EarnRuntimeContext,
+  input: StrategyWithdrawalInput,
+  shares: string,
+  queueAsset: EarnVaultQueuedWithdrawalTerms
+): Promise<PreparedStrategyWithdrawalChoice | null> {
+  const terms: AsyncWithdrawalTermsInput = {
+    mechanism: "solver_queue",
+    shares,
+    discountBps: queueAsset.minimumDiscountBps,
+    deadlineSeconds: queueAsset.minimumSecondsToDeadline,
+  };
+  const quote = await client.quoteQueuedWithdrawal(runtime, {
+    providerReference: input.position.vaultAddress,
+    shares,
+    discountBps: terms.discountBps,
+    deadlineSeconds: terms.deadlineSeconds,
+  });
+  if (quote.assetMint !== input.position.tokenMint || quote.blockingIssues.length > 0) return null;
+  const id = `solver_queue:${terms.discountBps}:${terms.deadlineSeconds}`;
+  return {
+    id,
+    kind: "queued",
+    terms,
+    option: {
+      id,
+      label: `Queued withdrawal (${terms.discountBps} bps discount)`,
+      settlement: "delayed",
+      estimatedSeconds: null,
+      mechanism: "solver_queue",
+      amount: { mint: quote.assetMint, value: quote.assets },
+      minimum: null,
+    },
+  };
+}
+
+/** The operator's redemption at par, read for its live minimums first. */
+async function quoteParRedemptionExit(
+  client: EarnVaultParRedemptionProvider,
+  runtime: EarnRuntimeContext,
+  input: StrategyWithdrawalInput
+): Promise<PreparedStrategyWithdrawalChoice | null> {
+  const reference = { providerReference: input.position.vaultAddress };
+  const par = await client.getParRedemptionOptions(runtime, reference);
+  if (par.assetMint !== input.position.tokenMint) return null;
+  const terms = parRedemptionTerms(input, par);
+  if (terms === null) return null;
+  const quote = await client.quoteParRedemption(
+    runtime,
+    terms.intermediateAmount === undefined
+      ? { ...reference, shares: terms.shares }
+      : { ...reference, intermediateAmount: terms.intermediateAmount }
+  );
+  if (
+    quote.assetMint !== input.position.tokenMint ||
+    quote.intermediateMint !== par.intermediateMint ||
+    quote.blockingIssues.length > 0
+  )
+    return null;
+  const id = "operator_redemption";
+  return {
+    id,
+    kind: "queued",
+    terms,
+    option: {
+      id,
+      label: "Operator redemption at par",
+      settlement: "delayed",
+      estimatedSeconds: null,
+      mechanism: "operator_redemption",
+      amount: { mint: quote.assetMint, value: quote.assets },
+      minimum: null,
+    },
+  };
+}
+
+/**
+ * Plan a withdrawal's routes without building any. The reads every route depends on run
+ * now. Each exit quotes only when SDP reaches it, so a withdrawal that leaves instantly
+ * never quotes the queue. A delayed route never promises a payout time.
+ *
+ * @param env - The API environment.
+ * @param input - What to withdraw, and the reviewed option a refresh keeps, if any.
+ * @return The consent choices, the exit routes in the order SDP tries them, and the refusal.
+ * @throws A 400 for a strategy without a withdrawal adapter or an unknown option, and any
+ *   recorded obligation SDP can't read, which fails closed.
+ */
+export async function planStrategyWithdrawal(
+  env: Env,
+  input: StrategyWithdrawalInput
+): Promise<StrategyWithdrawalPlan> {
   requireWithdrawalQuantity(input);
   const client = resolveEarnExecutionClient(env, input.position.provider, createVaultDeadline());
   if (client === null) throw badRequest("This strategy has no supported withdrawal adapter");
   const runtime = earnRuntime(env);
-  const reference = { providerReference: input.position.vaultAddress };
   const queueClient = supportsVaultQueuedWithdraw(client) ? client : null;
   const parClient = supportsVaultParRedemption(client) ? client : null;
-  const [queueRead, parRead] = await Promise.allSettled([
-    input.shares === undefined
+  const named = input.optionId === undefined ? null : withdrawalRouteOf(input.optionId);
+  const wants = (route: WithdrawalRoute) => named === null || named === route;
+  const { shares } = input;
+  // Veda answers whether its instant exit is open in the same read as its queue terms.
+  const [queueRead] = await Promise.allSettled([
+    shares === undefined || queueClient === null || !(wants("direct") || wants("solver_queue"))
       ? null
-      : (queueClient?.getWithdrawalOptions(runtime, reference) ?? null),
-    input.shares === undefined && input.intermediateAmount === undefined
-      ? null
-      : (parClient?.getParRedemptionOptions(runtime, reference) ?? null),
+      : queueClient.getWithdrawalOptions(runtime, {
+          providerReference: input.position.vaultAddress,
+        }),
   ]);
   const queue = queueRead.status === "fulfilled" ? queueRead.value : null;
-  const par = parRead.status === "fulfilled" ? parRead.value : null;
   const [escrowRecoveries, currentRedemptionReleases] = await Promise.all([
-    prepareRecoveryChoices(env, input, queueClient),
-    prepareCurrentRedemptionReleaseChoice(env, input, parClient),
+    wants("recover_expired_escrow")
+      ? prepareRecoveryChoices(env, input, queueClient)
+      : { choices: [], deferred: null },
+    wants("release_current_redemption")
+      ? prepareCurrentRedemptionReleaseChoice(env, input, parClient)
+      : [],
   ]);
-  const choices = [...escrowRecoveries.choices, ...currentRedemptionReleases];
-  const quotes: Array<Promise<void>> = [];
+  const reads: PromiseSettledResult<unknown>[] = [queueRead];
+  // Route reads degrade independently: a failed read closes only its own route.
+  const exit = (
+    quote: () => Promise<PreparedStrategyWithdrawalChoice | null>
+  ): StrategyWithdrawalExit => ({
+    async quote() {
+      const [read] = await Promise.allSettled([quote()]);
+      reads.push(read);
+      return read.status === "fulfilled" ? read.value : null;
+    },
+  });
+  const instant: StrategyWithdrawalExit[] = [];
+  const delayed: StrategyWithdrawalExit[] = [];
   if (
-    input.shares !== undefined &&
+    shares !== undefined &&
+    wants("direct") &&
     isEarnDirectWithdrawalConfigured(env, input.position.provider) &&
     supportsVaultWithdraw(client) &&
     (queueClient === null || queue?.instant || supportsVaultProviderOrderWithdraw(client))
   ) {
-    const shares = input.shares;
-    quotes.push(
-      (async () => {
-        const quote = supportsVaultWithdrawQuote(client)
-          ? await client.quoteVaultWithdrawal(runtime, { ...reference, shares })
-          : null;
-        if (quote !== null && quote.blockingIssues.length > 0) return;
-        const policy = earnWithdrawSlippageFloor(input.position.provider);
-        choices.push({
-          id: "direct",
-          kind: "direct",
-          option: {
-            id: "direct",
-            label: supportsVaultProviderOrderWithdraw(client)
-              ? "Provider redemption order"
-              : "Direct withdrawal",
-            settlement: supportsVaultProviderOrderWithdraw(client) ? "delayed" : "instant",
-            estimatedSeconds: null,
-            mechanism: supportsVaultProviderOrderWithdraw(client) ? "provider_order" : "direct",
-            ...(quote === null
-              ? {}
-              : {
-                  amount: { mint: input.position.tokenMint, value: quote.assetsOut },
-                  minimum:
-                    policy === null
-                      ? null
-                      : {
-                          mint: input.position.tokenMint,
-                          value: strategyOutputFloor(
-                            quote.assetsOut,
-                            quote.assetDecimals,
-                            input.slippageBps ?? policy.defaultToleranceBps
-                          ),
-                        },
-                }),
-          },
-        });
-      })()
-    );
+    const direct = exit(() => quoteDirectExit(client, runtime, input, shares));
+    if (supportsVaultProviderOrderWithdraw(client)) delayed.push(direct);
+    else instant.push(direct);
   }
+  if (
+    parClient !== null &&
+    wants("operator_redemption") &&
+    (shares !== undefined || input.intermediateAmount !== undefined)
+  )
+    delayed.push(exit(() => quoteParRedemptionExit(parClient, runtime, input)));
   const queueAsset = queue?.queueAsset;
   if (
-    input.shares !== undefined &&
+    shares !== undefined &&
+    wants("solver_queue") &&
     queueClient !== null &&
     queue?.queued &&
     queueAsset?.allowWithdrawals &&
-    compareDecimalAmounts(input.shares, queueAsset.minimumShares) >= 0
-  ) {
-    const terms: AsyncWithdrawalTermsInput = {
-      mechanism: "solver_queue",
-      shares: input.shares,
-      discountBps: queueAsset.minimumDiscountBps,
-      deadlineSeconds: queueAsset.minimumSecondsToDeadline,
-    };
-    quotes.push(
-      (async () => {
-        const quote = await queueClient.quoteQueuedWithdrawal(runtime, {
-          ...reference,
-          shares: terms.shares,
-          discountBps: terms.discountBps,
-          deadlineSeconds: terms.deadlineSeconds,
-        });
-        if (quote.assetMint !== input.position.tokenMint || quote.blockingIssues.length > 0) return;
-        const id = `solver_queue:${terms.discountBps}:${terms.deadlineSeconds}`;
-        choices.push({
-          id,
-          kind: "queued",
-          terms,
-          option: {
-            id,
-            label: `Solver queue (${terms.discountBps} bps discount, ${terms.deadlineSeconds}s window)`,
-            settlement: "delayed",
-            estimatedSeconds: null,
-            mechanism: "solver_queue",
-            amount: { mint: quote.assetMint, value: quote.assets },
-            minimum: null,
-          },
-        });
-      })()
-    );
+    compareDecimalAmounts(shares, queueAsset.minimumShares) >= 0
+  )
+    delayed.push(exit(() => quoteSolverQueueExit(queueClient, runtime, input, shares, queueAsset)));
+  return {
+    consent: [...escrowRecoveries.choices, ...currentRedemptionReleases],
+    exits: [...instant, ...delayed],
+    refuse(refusals) {
+      if (escrowRecoveries.deferred !== null) throw escrowRecoveries.deferred;
+      // An unreadable provider is an outage, not a missing route: a retry can still find one.
+      const outage = reads
+        .flatMap((read): unknown[] => (read.status === "rejected" ? [read.reason] : []))
+        .find(isVaultProviderUnavailable);
+      if (outage !== undefined) rethrowVaultProviderFailure(outage);
+      const unavailable = refusals.find((refusal) => refusal.statusCode === 503);
+      if (unavailable !== undefined) throw unavailable;
+      const [refused] = refusals;
+      if (refused !== undefined) throw refused;
+      throw badRequest("No supported withdrawal route is currently available");
+    },
+  };
+}
+
+/**
+ * What the caller reviews: every consent choice, plus the first exit route that quotes. A
+ * plan narrowed to a reviewed option lists that option alone.
+ *
+ * @param plan - The withdrawal's plan.
+ * @return The choices and their options, sorted by id.
+ * @throws The plan's refusal when nothing survives.
+ */
+export async function listStrategyWithdrawalChoices(
+  plan: StrategyWithdrawalPlan
+): Promise<PreparedStrategyWithdrawalChoices> {
+  const choices = [...plan.consent];
+  for (const exit of plan.exits) {
+    // Sequential on purpose: a later route is quoted only when an earlier one is closed.
+    const choice = await exit.quote();
+    if (choice === null) continue;
+    choices.push(choice);
+    break;
   }
-  if (parClient !== null && par !== null && par.assetMint === input.position.tokenMint) {
-    const terms = parRedemptionTerms(input, par);
-    if (terms !== null)
-      quotes.push(
-        (async () => {
-          const quote = await parClient.quoteParRedemption(
-            runtime,
-            terms.intermediateAmount === undefined
-              ? { ...reference, shares: terms.shares }
-              : { ...reference, intermediateAmount: terms.intermediateAmount }
-          );
-          if (
-            quote.assetMint !== input.position.tokenMint ||
-            quote.intermediateMint !== par.intermediateMint ||
-            quote.blockingIssues.length > 0
-          )
-            return;
-          const id = "operator_redemption";
-          choices.push({
-            id,
-            kind: "queued",
-            terms,
-            option: {
-              id,
-              label: "Operator redemption at par",
-              settlement: "delayed",
-              estimatedSeconds: null,
-              mechanism: "operator_redemption",
-              amount: { mint: quote.assetMint, value: quote.assets },
-              minimum: null,
-            },
-          });
-        })()
-      );
-  }
-  const quoteReads = await Promise.allSettled(quotes);
+  if (choices.length === 0) plan.refuse([]);
   choices.sort((left, right) => left.id.localeCompare(right.id));
-  if (choices.length === 0) {
-    if (escrowRecoveries.deferred !== null) throw escrowRecoveries.deferred;
-    refuseWithoutRoute([queueRead, parRead, ...quoteReads]);
-  }
   return { choices, options: choices.map((choice) => choice.option) };
 }
 
-/** Multiple economic routes require an explicit selection and a new review. */
+/** The reviewed option a refresh keeps or a selection names, as freshly quoted. */
 export function selectStrategyWithdrawalChoice(
   prepared: PreparedStrategyWithdrawalChoices,
-  optionId?: string
+  optionId: string
 ): PreparedStrategyWithdrawalChoice {
-  const selected =
-    optionId === undefined && prepared.choices.length === 1
-      ? prepared.choices[0]
-      : prepared.choices.find((choice) => choice.id === optionId);
+  const selected = prepared.choices.find((choice) => choice.id === optionId);
   if (selected === undefined) throw badRequest("Choose one of the reviewed withdrawal options");
   return selected;
 }

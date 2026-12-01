@@ -369,8 +369,8 @@ returns.
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | Lists a wallet's deposits and withdrawals. |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Reads one operation's status and next action. |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Sends the signed transaction. |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Prepares the withdrawal route you choose, before you sign. |
-| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels a withdrawal that is still waiting for a route choice. |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Prepares the recovery or release you choose, before you sign. |
+| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels a withdrawal that is still waiting for that choice. |
 
 ## Guides
 
@@ -709,11 +709,11 @@ Read. Each endpoint links to its full reference.
 | [`GET /v1/earn/positions`](/docs/reference/api/earn/list-earn-core-positions) | `ownerAddress`, plus optional `discover` and `includeSummary` | A page of [positions](#position) |
 | [`GET /v1/earn/positions/{positionId}`](/docs/reference/api/earn/get-earn-position) | A position `id` | One [position](#position) |
 | [`POST /v1/earn/deposit`](/docs/reference/api/earn/prepare-earn-deposit) | `strategyId`, `source.ownerAddress`, `amount` | An [operation](#operation) to sign |
-| [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, an `amount` with a `kind` | An [operation](#operation) to sign, or a route to choose |
+| [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, an `amount` with a `kind` | An [operation](#operation) to sign |
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`, plus optional `status`, `kind` and `operationIds` | A page of [operations](#operation) |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Nothing | One [operation](#operation) |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | `actionId`, `version`, `signedTransaction` | The [operation](#operation), now `queued` |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version`, `optionId` | The [operation](#operation), with the chosen route to sign |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version`, `optionId` | The [operation](#operation), with the chosen recovery or release to sign |
 | [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | An empty body, `{}` | The [operation](#operation), now `cancelled` |
 
 Every response puts its payload in `data`, next to a `meta` object with the
@@ -727,8 +727,8 @@ reasons are in
 1. Find a strategy with `GET /v1/earn/discovery`.
 2. Prepare with `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. You get an
    operation back.
-3. If its `nextAction.type` is `select_option`, choose a route with
-   `/refresh`.
+3. For a withdrawal, SDP picks the instant exit whenever the vault offers
+   one. `terms.options` says whether the payout is `instant` or `delayed`.
 4. Sign `nextAction.transaction` with the owner's wallet, then `/submit` it.
 5. Poll the operation until it is final, then read the position for the new
    balance.
@@ -839,9 +839,9 @@ and every call after that returns its new state:
 | --- | --- |
 | `id` | Every `/v1/operations/{operationId}` call takes it. |
 | `status` | Where it is, in the table below. |
-| `nextAction` | What to do next: sign, choose a route, or wait. See [next actions](/docs/earn/integration-details#next-actions). |
+| `nextAction` | What to do next: sign, wait, or choose a recovery. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
-| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and route `options` for a withdrawal. |
+| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and a withdrawal's route in `options`, with its `settlement`. |
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
@@ -849,7 +849,7 @@ and every call after that returns its new state:
 
 | `status` | Meaning |
 | --- | --- |
-| `prepared` | Built and waiting for a signature or a route choice. |
+| `prepared` | Built and waiting for a signature, or for a choice to recover or release held assets. |
 | `queued` | Submitted. SDP is about to broadcast it. |
 | `awaiting_signature` | Waiting on a signature step. Keep polling. |
 | `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
@@ -1190,7 +1190,7 @@ and withdrawals, newest first, each with its current `nextAction`. Always pass
 `ownerAddress` operation when you don't filter it. Narrow it with:
 
 - `status=active` for everything not yet final, including preparations still
-  waiting for a signature or a route choice.
+  waiting for a signature or a choice.
 - `kind=earn.deposit` or `kind=earn.withdraw` for one type.
 - `operationIds=op_a,op_b` for up to 100 known operations in one read. Use
   `limit=100` for the full set, or follow `nextCursor`.
@@ -1207,7 +1207,7 @@ starting on the first page. See
 ### Withdraw funds
 Source: https://platform.solana.com/docs/earn/withdrawals
 
-> Prepare a withdrawal from a position, choose its exit route when offered, and track the payout.
+> Prepare a withdrawal from a position, see whether it pays out instantly or through a queue, and track the payout.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
@@ -1238,30 +1238,49 @@ SDP converts a `token` amount to whole share units, rounding down. An amount
 above the position's live value, worth less than one share unit, or outside
 the supported range or precision returns `400 BAD_REQUEST`.
 
-## Choose an exit route
+## Instant or queued
 
-An instant exit burns the shares and pays out in one transaction. A queued exit
-files a withdrawal request instead. The shares sit in the provider's escrow
-until the provider pays out, which can take days.
+You don't choose how a withdrawal leaves. SDP takes the vault's instant exit
+whenever the vault offers one. It falls back to the vault's delayed exit, such
+as a solver queue, only when the instant exit is closed or refuses the
+withdrawal. Every vault works this way.
 
-When a withdrawal needs a route choice, `nextAction.type` is `select_option` and
-`terms.options` lists each route with its `id`, `label` and `settlement`
-(`instant` or `delayed`), plus its `amount` when known. `estimatedSeconds` can
-be `null`. To choose one, call `POST /v1/operations/{operationId}/refresh` with
-the route's `id` as `optionId` and the current `actionId` and `version`. SDP
-prepares that route's transaction for you to review. You can't change the route
-after that.
+`terms.options` holds the route SDP prepared. Its `settlement` says when the
+payout arrives:
 
-While the withdrawal waits for your choice, `canCancel` is `true` and
-`POST /v1/operations/{operationId}/cancel` cancels it. Cancelling needs the
-Earn **Manage** permission (`earn.manage`).
+| `settlement` | Payout |
+| --- | --- |
+| `instant` | Arrives when the transaction lands. |
+| `delayed` | Arrives when the provider settles the request, which can take days. |
+
+`terms.description` names the route. `terms.estimate` is the quoted payout,
+including any queue discount. Show both to the owner before they sign.
+
+If the instant exit would return less than its slippage floor, preparation
+returns `400 BAD_REQUEST` with `details.reason` `slippage_exceeded`. SDP doesn't
+queue a withdrawal because the price moved. Prepare it again.
+
+## Recover or release held assets
+
+`nextAction.type` is `select_option` only when the withdrawal can also
+[recover expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
+or
+[release a pending Hastra redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption).
+Both give back held assets instead of paying out. SDP never picks one for you,
+even when it's the only option.
+
+To choose, call `POST /v1/operations/{operationId}/refresh` with an `id` from
+`terms.options` as `optionId`, plus the current `actionId` and `version`. SDP
+prepares that transaction for you to review. While the withdrawal waits for
+your choice, `canCancel` is `true` and `POST /v1/operations/{operationId}/cancel`
+cancels it. Cancelling needs the Earn **Manage** permission (`earn.manage`).
 
 ## Sign, submit and track
 
 Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
-- A queued withdrawal shows `submitted` until its request confirms, then
+- A delayed withdrawal shows `submitted` until its request confirms, then
   `settling` until the provider pays out. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
   separate claim step. If the request is cancelled unfilled, the operation ends
@@ -1275,15 +1294,10 @@ You can't refresh or cancel a withdrawal once it's submitted, even while it's
 queued. If it ends `failed`, you can prepare a new one with a new
 `Idempotency-Key`, unless `error.code` is `REDEMPTION_SUPERSEDED`. That code
 ends tracking without proving the withdrawal never ran, so never retry it
-automatically. An unknown outcome isn't a failure, so keep tracking it. If
-shares get stuck in an expired queue request,
-[recover them](/docs/earn/integration-details#recover-expired-withdrawal-escrow).
+automatically. An unknown outcome isn't a failure, so keep tracking it.
 
-A pending Hastra redemption can offer
-[Release current pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
-instead. Recovery always needs an explicit route choice, even when it's the
-only option. A Hastra release applies to whichever request is current when it
-executes. It reports no settled amount and doesn't pay USDC or return PRIME.
+A Hastra release applies to whichever request is current when it executes. It
+reports no settled amount and doesn't pay USDC or return PRIME.
 
 ---
 
@@ -1327,9 +1341,11 @@ in discovery; see [deposit availability](/docs/earn/strategies#pick-one-that-acc
    it's `completed`, show the customer's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-Withdrawals follow the same steps with a `positionId`, plus a route choice when
-the operation returns `select_option`. Before you handle retries, refresh or
-cancellation, read [integration details](/docs/earn/integration-details). To
+Withdrawals follow the same steps with a `positionId`. SDP picks the instant
+exit whenever the vault offers one, and the vault's queue otherwise. Check
+`terms.options` to tell the customer when the payout arrives. Before you handle
+retries, refresh or cancellation, read
+[integration details](/docs/earn/integration-details). To
 scope reads to each customer, see
 [one integration, many customers](/docs/earn/concepts#one-integration-many-customers).
 
@@ -1390,9 +1406,8 @@ period for its default USDC standard redemption window; it is absent when that
 window is unavailable. It establishes eligibility,
 not guaranteed settlement. Actual withdrawal completion depends on liquidity
 and cross-chain delivery of USDC to Solana; automatic settlement needs no
-separate claim transaction. SDP's core API and dashboard currently use the
-standard withdrawal route; Plume's instant redemption mode is not exposed
-as a selectable SDP withdrawal option.
+separate claim transaction. SDP's core API and dashboard use Plume's standard
+redemption. Plume's instant redemption mode isn't available through SDP.
 
 SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
 estimate does not apply to this route; there is no published fixed end-to-end
@@ -1410,7 +1425,7 @@ Every operation says what to do next in `nextAction`:
 | `nextAction.type` | What to do |
 | --- | --- |
 | `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
-| `select_option` | Choose an `id` from `terms.options` and call `/refresh` with it as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
+| `select_option` | Withdrawals only, when you can recover or release held assets. Choose an `id` from `terms.options` and call `/refresh` with it as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
 | `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP requests the custody provider's signature. |
 | `sign_in_provider` | SDP custody wallets only. Sign at the custody provider by following `instructions`, or `handoffUrl` when present, then keep polling. Don't call `/submit` again. |
@@ -1459,11 +1474,12 @@ treat the hold as proof of nonexecution.
 
 ## Refresh and cancel
 
-For an owner address, both work only while an operation waits for a route
-choice (`select_option`), before SDP gives you a transaction to sign:
+For an owner address, both work only while a withdrawal waits for you to
+choose a recovery or release (`select_option`), before SDP gives you a
+transaction to sign:
 
-- **Refresh** picks a withdrawal route and prepares its transaction. It doesn't
-  sign, send or cancel anything. The chosen route stays fixed.
+- **Refresh** prepares the option you choose. It doesn't sign, send or cancel
+  anything.
 - **Cancel** stops the operation while `canCancel` is `true`, and needs the
   `earn.manage` grant. Check `canCancel` instead of inferring it from `status`
   or time.
@@ -1493,7 +1509,8 @@ in the provider's escrow. To get them back, send `POST /v1/earn/withdraw` for
 the same tracked `positionId` with `amount: { "kind": "all" }`. When the
 provider proves the recorded request still holds those expired shares,
 `terms.options` offers **Recover expired escrowed shares** through
-`select_option`.
+`select_option`. If the position still holds other shares, the same choice
+offers SDP's exit for them too.
 
 Select it with `/refresh`, review the new transaction, then sign and submit as
 usual. Recovery returns the shares to the same owner. It doesn't pay out the
@@ -1504,7 +1521,7 @@ amount. The original withdrawal then reads `cancelled`, with no payout.
 Each preparation checks up to three recorded requests, oldest first, and offers
 the first escrow that can still be recovered. It skips closed requests and
 requests that are no longer expired. If all three are stale and more remain,
-the recovery option is left out and the other withdrawal routes still work.
+the recovery option is left out and the withdrawal prepares without it.
 Preparation returns `503 SERVICE_UNAVAILABLE` only when no route is left.
 
 Recover one request at a time, then prepare another withdrawal for the next.
@@ -37641,7 +37658,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 
 `POST /v1/earn/withdraw`
 
-The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. When the withdrawal needs a route choice, nextAction is select_option. Call POST /v1/operations/\{operationId\}/refresh with an offered option's id as optionId to prepare that route's transaction, then review it and submit its new actionId and version. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP picks the exit route the same way for every vault: the instant exit whenever the vault offers it, and the vault's delayed exit (a solver queue, an operator redemption or a provider order) only when the instant exit is closed, refuses this withdrawal or can't be read. A slippage refusal on the instant exit returns 400 with details.reason slippage_exceeded instead: the price moved, so prepare again. terms.options holds the route SDP prepared, and its settlement says when the payout arrives: instant when the transaction lands, delayed when the provider settles, which can take days. nextAction is select_option only when the withdrawal can also recover or release held assets. Call POST /v1/operations/\{operationId\}/refresh with the chosen option's id as optionId to prepare its transaction, then review it and submit its new actionId and version. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -38117,22 +38134,31 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
       "actionId": "opa_4e6a8c2b-9d1f-4a3e-b5c7-0e2a4c6e8a13",
       "version": 1,
       "nextAction": {
-        "type": "select_option"
+        "type": "sign_transaction",
+        "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQACBX6MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyAcUXmthoicMvwQoemkkh8VYuH2cWunAQDIuT/GkDUJ0KYgMMHq4BIvb2PBZ0fI2yv1bG0iLGqFi+JMFe0tIQCTtELLORIVfxOpM9ATQoLQMrX/7NAaLb8bd5BgjfAC6nCWPLASE2WfQBsHH1iKEwbap6S3HQJ5LgWwCcHCsv79/MSQ6SjNLjhzuzQ/yV2jMXnKYPTb9GwsNukSmdVdTmuQEEBAABAgMQ8iPGiVLh8rYA4fUFAAAAAAA=",
+        "lastValidBlockHeight": "312401250",
+        "expiresAt": null
       },
       "terms": {
         "inputAmount": {
           "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
-        "description": "Choose a withdrawal route before reviewing its transaction",
+        "description": "Instant withdrawal",
         "expiresAt": null,
-        "estimate": null,
-        "minimum": null,
+        "estimate": {
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "value": "25.81"
+        },
+        "minimum": {
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "value": "25.68"
+        },
         "fees": null,
         "options": [
           {
             "id": "direct",
-            "label": "Direct withdrawal",
+            "label": "Instant withdrawal",
             "settlement": "instant",
             "estimatedSeconds": null,
             "mechanism": "direct",
@@ -38144,27 +38170,15 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
               "value": "25.68"
             }
-          },
-          {
-            "id": "solver_queue:5:259200",
-            "label": "Solver queue (5 bps discount, 259200s window)",
-            "settlement": "delayed",
-            "estimatedSeconds": null,
-            "mechanism": "solver_queue",
-            "amount": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.80"
-            },
-            "minimum": null
           }
         ]
       },
       "buildRef": {
-        "kind": "earn.withdrawal_options",
-        "id": "choices_2b4d6f8a-1c3e-4a5b-9d7f-8e0a2c4e6a35"
+        "kind": "earn.strategy_transaction",
+        "id": "earn_wallet_transaction_3c5e7a9b-2d4f-4c6a-8e0b-5a7c9e1b3d62"
       },
       "resourceRef": null,
-      "canCancel": true,
+      "canCancel": false,
       "cancelRequestedAt": null,
       "error": null,
       "result": null,
@@ -38197,22 +38211,31 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
       "actionId": "opa_4e6a8c2b-9d1f-4a3e-b5c7-0e2a4c6e8a13",
       "version": 1,
       "nextAction": {
-        "type": "select_option"
+        "type": "sign_transaction",
+        "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQACBX6MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyAcUXmthoicMvwQoemkkh8VYuH2cWunAQDIuT/GkDUJ0KYgMMHq4BIvb2PBZ0fI2yv1bG0iLGqFi+JMFe0tIQCTtELLORIVfxOpM9ATQoLQMrX/7NAaLb8bd5BgjfAC6nCWPLASE2WfQBsHH1iKEwbap6S3HQJ5LgWwCcHCsv79/MSQ6SjNLjhzuzQ/yV2jMXnKYPTb9GwsNukSmdVdTmuQEEBAABAgMQ8iPGiVLh8rYA4fUFAAAAAAA=",
+        "lastValidBlockHeight": "312401250",
+        "expiresAt": null
       },
       "terms": {
         "inputAmount": {
           "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
-        "description": "Choose a withdrawal route before reviewing its transaction",
+        "description": "Instant withdrawal",
         "expiresAt": null,
-        "estimate": null,
-        "minimum": null,
+        "estimate": {
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "value": "25.81"
+        },
+        "minimum": {
+          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+          "value": "25.68"
+        },
         "fees": null,
         "options": [
           {
             "id": "direct",
-            "label": "Direct withdrawal",
+            "label": "Instant withdrawal",
             "settlement": "instant",
             "estimatedSeconds": null,
             "mechanism": "direct",
@@ -38224,27 +38247,15 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
               "value": "25.68"
             }
-          },
-          {
-            "id": "solver_queue:5:259200",
-            "label": "Solver queue (5 bps discount, 259200s window)",
-            "settlement": "delayed",
-            "estimatedSeconds": null,
-            "mechanism": "solver_queue",
-            "amount": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.80"
-            },
-            "minimum": null
           }
         ]
       },
       "buildRef": {
-        "kind": "earn.withdrawal_options",
-        "id": "choices_2b4d6f8a-1c3e-4a5b-9d7f-8e0a2c4e6a35"
+        "kind": "earn.strategy_transaction",
+        "id": "earn_wallet_transaction_3c5e7a9b-2d4f-4c6a-8e0b-5a7c9e1b3d62"
       },
       "resourceRef": null,
-      "canCancel": true,
+      "canCancel": false,
       "cancelRequestedAt": null,
       "error": null,
       "result": null,
@@ -38679,56 +38690,45 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
   "data": {
     "operations": [
       {
-        "id": "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
+        "id": "op_d4f6a8c0-2e4b-4c6d-8f0a-1b3d5f7a9c42",
         "kind": "earn.withdraw",
-        "status": "prepared",
-        "environment": "sandbox",
+        "status": "settling",
+        "environment": "production",
         "intent": {
           "kind": "earn.withdraw",
-          "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+          "positionId": "earn_position_6c2e4a8b-0d1f-4e3a-b5c7-9e1a3c5e7b20",
           "amount": {
             "kind": "all"
           }
         },
-        "actionId": "opa_4e6a8c2b-9d1f-4a3e-b5c7-0e2a4c6e8a13",
+        "actionId": "opa_6b8d0f2a-4c6e-4a8b-9d1f-3e5a7c9e1b64",
         "version": 1,
         "nextAction": {
-          "type": "select_option"
+          "type": "wait",
+          "reason": "Waiting for provider settlement"
         },
         "terms": {
           "inputAmount": {
-            "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
+            "mint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
             "value": "25.42"
           },
-          "description": "Choose a withdrawal route before reviewing its transaction",
+          "description": "Queued withdrawal (5 bps discount)",
           "expiresAt": null,
-          "estimate": null,
+          "estimate": {
+            "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
+            "value": "25.80"
+          },
           "minimum": null,
           "fees": null,
           "options": [
             {
-              "id": "direct",
-              "label": "Direct withdrawal",
-              "settlement": "instant",
-              "estimatedSeconds": null,
-              "mechanism": "direct",
-              "amount": {
-                "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-                "value": "25.81"
-              },
-              "minimum": {
-                "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-                "value": "25.68"
-              }
-            },
-            {
               "id": "solver_queue:5:259200",
-              "label": "Solver queue (5 bps discount, 259200s window)",
+              "label": "Queued withdrawal (5 bps discount)",
               "settlement": "delayed",
               "estimatedSeconds": null,
               "mechanism": "solver_queue",
               "amount": {
-                "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
+                "mint": "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v",
                 "value": "25.80"
               },
               "minimum": null
@@ -38736,16 +38736,27 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
           ]
         },
         "buildRef": {
-          "kind": "earn.withdrawal_options",
-          "id": "choices_2b4d6f8a-1c3e-4a5b-9d7f-8e0a2c4e6a35"
+          "kind": "earn.queued_transaction",
+          "id": "earn_wallet_withdrawal_request_transaction_8c0e2a4b-6d8f-4a1c-b3e5-7f9a1c3e5b86"
         },
-        "resourceRef": null,
-        "canCancel": true,
+        "resourceRef": {
+          "kind": "earn.withdrawal_request",
+          "id": "earn_vault_withdrawal_request_1f3b5d7e-9a2c-4e6b-8d0f-2a4c6e8b0d13"
+        },
+        "canCancel": false,
         "cancelRequestedAt": null,
         "error": null,
-        "result": null,
-        "createdAt": "2026-11-21T09:30:00.000Z",
-        "updatedAt": "2026-11-21T09:30:00.000Z"
+        "result": {
+          "positionId": "earn_position_6c2e4a8b-0d1f-4e3a-b5c7-9e1a3c5e7b20",
+          "signature": "3GxVfaUBBduShtCHr1kBH8NVnuKtkD1crasy565YpmUDWHohFjXjmE7GgqukKKuWZxfDSFyMqhTWA4dSL5ytmX4t",
+          "source": {
+            "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM"
+          },
+          "settledAmount": null,
+          "settlementOutcome": null
+        },
+        "createdAt": "2026-11-21T10:00:00.000Z",
+        "updatedAt": "2026-11-21T10:00:35.000Z"
       },
       {
         "id": "op_5f2a9c1e-8d4b-4f6a-9b3e-2c7d1a0e6f84",
@@ -38847,7 +38858,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
 `GET /v1/operations/{operationId}`
 
-Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A Hastra current-redemption release reports settledAmount null, so read the position for the live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
+Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means you choose a recovery or release with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A Hastra current-redemption release reports settledAmount null, so read the position for the live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -39817,7 +39828,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/refresh-operation
 
 `POST /v1/operations/{operationId}/refresh`
 
-It never signs, broadcasts or cancels anything. Pass the current actionId and version, plus an optionId from terms.options when nextAction is select_option. For an SDP custody wallet, the chosen route stays fixed on later refreshes. Review the returned action and sign it before you submit. After any accepted submit, refresh returns 409 CONFLICT with details.reason operation_already_submitted, even after a definitive failure. Track that operation, and start a new deposit or withdrawal only after a known failure. Once the owner has a transaction to sign, refresh returns 409 with details.reason wallet_transaction_outcome_unknown, because SDP can't invalidate a transaction the owner already holds. A timeout, an expired blockhash or missing RPC history never permits a replacement. For 24 hours, replaying the original Idempotency-Key returns the original response without rebuilding, and GET returns the current state. Requires earn.execute and a fresh admission check on the source.
+It never signs, broadcasts or cancels anything. Pass the current actionId and version, plus an optionId from terms.options when nextAction is select_option. For an SDP custody wallet, later refreshes keep the route SDP prepared and fail if it's no longer available; prepare a new withdrawal to let SDP pick again. Review the returned action and sign it before you submit. After any accepted submit, refresh returns 409 CONFLICT with details.reason operation_already_submitted, even after a definitive failure. Track that operation, and start a new deposit or withdrawal only after a known failure. Once the owner has a transaction to sign, refresh returns 409 with details.reason wallet_transaction_outcome_unknown, because SDP can't invalidate a transaction the owner already holds. A timeout, an expired blockhash or missing RPC history never permits a replacement. For 24 hours, replaying the original Idempotency-Key returns the original response without rebuilding, and GET returns the current state. Requires earn.execute and a fresh admission check on the source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -40243,13 +40254,13 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
 {
   "data": {
     "operation": {
-      "id": "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
+      "id": "op_e5a7c9e1-3b5d-4f7a-9c1e-2d4f6a8c0e53",
       "kind": "earn.withdraw",
       "status": "prepared",
-      "environment": "sandbox",
+      "environment": "production",
       "intent": {
         "kind": "earn.withdraw",
-        "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+        "positionId": "earn_position_6c2e4a8b-0d1f-4e3a-b5c7-9e1a3c5e7b20",
         "amount": {
           "kind": "all"
         }
@@ -40259,54 +40270,54 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
       "nextAction": {
         "type": "sign_transaction",
         "transaction": "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAACAAQACBX6MCIdgv94d3c8ywX8gm4JC7lKq8TH6zYjQ6ixtCwbyAcUXmthoicMvwQoemkkh8VYuH2cWunAQDIuT/GkDUJ0KYgMMHq4BIvb2PBZ0fI2yv1bG0iLGqFi+JMFe0tIQCTtELLORIVfxOpM9ATQoLQMrX/7NAaLb8bd5BgjfAC6nCWPLASE2WfQBsHH1iKEwbap6S3HQJ5LgWwCcHCsv79/MSQ6SjNLjhzuzQ/yV2jMXnKYPTb9GwsNukSmdVdTmuQEEBAABAgMQ8iPGiVLh8rYA4fUFAAAAAAA=",
-        "lastValidBlockHeight": "312401250",
+        "lastValidBlockHeight": "318402260",
         "expiresAt": null
       },
       "terms": {
         "inputAmount": {
-          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
+          "mint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
           "value": "25.42"
         },
-        "description": "Direct withdrawal",
+        "description": "Recover expired escrowed shares",
         "expiresAt": null,
         "estimate": {
-          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "25.81"
+          "mint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
+          "value": "25.42"
         },
         "minimum": {
-          "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-          "value": "25.68"
+          "mint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
+          "value": "25.42"
         },
         "fees": null,
         "options": [
           {
-            "id": "direct",
-            "label": "Direct withdrawal",
+            "id": "recover_expired_escrow:earn_vault_withdrawal_request_1f3b5d7e-9a2c-4e6b-8d0f-2a4c6e8b0d13",
+            "label": "Recover expired escrowed shares",
             "settlement": "instant",
             "estimatedSeconds": null,
-            "mechanism": "direct",
+            "mechanism": "recover_expired_escrow",
             "amount": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.81"
+              "mint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
+              "value": "25.42"
             },
             "minimum": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.68"
+              "mint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
+              "value": "25.42"
             }
           }
         ]
       },
       "buildRef": {
-        "kind": "earn.strategy_transaction",
-        "id": "earn_wallet_transaction_3c5e7a9b-2d4f-4c6a-8e0b-5a7c9e1b3d62"
+        "kind": "earn.queued_transaction",
+        "id": "earn_wallet_withdrawal_request_transaction_5b7d9f1a-3c5e-4d7f-9b1d-3f5a7c9e1d27"
       },
       "resourceRef": null,
       "canCancel": false,
       "cancelRequestedAt": null,
       "error": null,
       "result": null,
-      "createdAt": "2026-11-21T09:30:00.000Z",
-      "updatedAt": "2026-11-21T09:30:12.000Z"
+      "createdAt": "2026-11-25T09:30:00.000Z",
+      "updatedAt": "2026-11-25T09:30:12.000Z"
     }
   },
   "meta": {
@@ -40755,57 +40766,42 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
 {
   "data": {
     "operation": {
-      "id": "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
+      "id": "op_e5a7c9e1-3b5d-4f7a-9c1e-2d4f6a8c0e53",
       "kind": "earn.withdraw",
       "status": "cancelled",
-      "environment": "sandbox",
+      "environment": "production",
       "intent": {
         "kind": "earn.withdraw",
-        "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
+        "positionId": "earn_position_6c2e4a8b-0d1f-4e3a-b5c7-9e1a3c5e7b20",
         "amount": {
           "kind": "all"
         }
       },
-      "actionId": "opa_4e6a8c2b-9d1f-4a3e-b5c7-0e2a4c6e8a13",
+      "actionId": "opa_2c4e6a8b-0d2f-4b6d-8a0c-4e6a8c0e2b75",
       "version": 1,
       "nextAction": null,
       "terms": {
-        "inputAmount": {
-          "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
-          "value": "25.42"
-        },
-        "description": "Choose a withdrawal route before reviewing its transaction",
+        "inputAmount": null,
+        "description": "Choose an option before reviewing its transaction",
         "expiresAt": null,
         "estimate": null,
         "minimum": null,
         "fees": null,
         "options": [
           {
-            "id": "direct",
-            "label": "Direct withdrawal",
+            "id": "recover_expired_escrow:earn_vault_withdrawal_request_1f3b5d7e-9a2c-4e6b-8d0f-2a4c6e8b0d13",
+            "label": "Recover expired escrowed shares",
             "settlement": "instant",
             "estimatedSeconds": null,
-            "mechanism": "direct",
+            "mechanism": "recover_expired_escrow",
             "amount": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.81"
+              "mint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
+              "value": "25.42"
             },
             "minimum": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.68"
+              "mint": "78gitz5xcQUuV7CfYDBMSKpYVqazDWyRZ2KhQjqFZMjh",
+              "value": "25.42"
             }
-          },
-          {
-            "id": "solver_queue:5:259200",
-            "label": "Solver queue (5 bps discount, 259200s window)",
-            "settlement": "delayed",
-            "estimatedSeconds": null,
-            "mechanism": "solver_queue",
-            "amount": {
-              "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-              "value": "25.80"
-            },
-            "minimum": null
           }
         ]
       },
@@ -40815,11 +40811,11 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
       },
       "resourceRef": null,
       "canCancel": false,
-      "cancelRequestedAt": "2026-11-21T09:31:05.000Z",
+      "cancelRequestedAt": "2026-11-25T09:31:05.000Z",
       "error": null,
       "result": null,
-      "createdAt": "2026-11-21T09:30:00.000Z",
-      "updatedAt": "2026-11-21T09:31:05.000Z"
+      "createdAt": "2026-11-25T09:30:00.000Z",
+      "updatedAt": "2026-11-25T09:31:05.000Z"
     }
   },
   "meta": {

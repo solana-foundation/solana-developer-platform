@@ -117,10 +117,12 @@ as "Sign in Fireblocks". Provider approval policies are part of signing; Earn
 exposes no separate approval endpoint or status. The worker observes signing
 and proceeds without another submit call.
 
-Withdrawal route choice advertises `nextAction: select_option` and
+SDP picks a withdrawal's exit route: the instant exit whenever the vault offers
+it, a delayed one only when it doesn't (ADR 0003, amended 2026-12-01). A
+recovery or release choice advertises `nextAction: select_option` and
 `terms.options`. Refresh takes the current `actionId`, `version` and selected
 `optionId`, then returns a new transaction review. Later refreshes retain the
-selected route and fail if it is unavailable. Submit accepts no route option.
+prepared route and fail if it is unavailable. Submit accepts no route option.
 Refresh only prepares unsigned bytes and terms before the first submit
 acceptance. It never signs, broadcasts or revokes an earlier transaction.
 After acceptance, refresh and cancel return `409 CONFLICT`; only track the

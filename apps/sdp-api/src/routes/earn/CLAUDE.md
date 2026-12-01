@@ -132,11 +132,16 @@ Swap-funded deposits return one atomic swap-and-deposit transaction. Retry an
 oversized composition once with a compact route; refuse if both legs still
 cannot fit. Never return a standalone funding swap or a deposit continuation.
 
-`nextAction: select_option` advertises withdrawal choices in `terms.options`.
-`POST /v1/operations/{operationId}/refresh` requires the current `actionId` and
-`version`, plus `optionId` only for that selection. It prepares a new review
-without authorizing execution. Later refreshes retain the selected route and
-fail if it is unavailable.
+Every vault withdraws through one flow (ADR 0003, amended 2026-12-01).
+`planStrategyWithdrawal` lists exit routes instant before delayed and quotes
+each only when it is reached. Preparation builds the first that quotes, and
+moves on only when the provider or chain refuses it (400) or it can't be read
+(503), never on `slippage_exceeded`. `nextAction: select_option` appears only
+for a consent choice (expired-escrow recovery, Hastra release), beside SDP's
+exit. `POST /v1/operations/{operationId}/refresh` requires the current
+`actionId` and `version`, plus `optionId` only for that selection. It prepares
+a new review without authorizing execution. Later refreshes retain the prepared
+route and fail if it is unavailable.
 Refresh is preparation-only: reject it after any accepted submit in the
 operation's history. Pre-submit replacement still requires proof it is safe;
 an exposed owner transaction with unknown outcome cannot be refreshed.

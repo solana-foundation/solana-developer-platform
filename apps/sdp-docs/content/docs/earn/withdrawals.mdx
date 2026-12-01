@@ -1,7 +1,7 @@
 ---
 module: earn
 title: Withdraw funds
-description: Prepare a withdrawal from a position, choose its exit route when offered, and track the payout.
+description: Prepare a withdrawal from a position, see whether it pays out instantly or through a queue, and track the payout.
 ---
 
 Send `POST /v1/earn/withdraw` with a position from
@@ -31,30 +31,49 @@ SDP converts a `token` amount to whole share units, rounding down. An amount
 above the position's live value, worth less than one share unit, or outside
 the supported range or precision returns `400 BAD_REQUEST`.
 
-## Choose an exit route
+## Instant or queued
 
-An instant exit burns the shares and pays out in one transaction. A queued exit
-files a withdrawal request instead. The shares sit in the provider's escrow
-until the provider pays out, which can take days.
+You don't choose how a withdrawal leaves. SDP takes the vault's instant exit
+whenever the vault offers one. It falls back to the vault's delayed exit, such
+as a solver queue, only when the instant exit is closed or refuses the
+withdrawal. Every vault works this way.
 
-When a withdrawal needs a route choice, `nextAction.type` is `select_option` and
-`terms.options` lists each route with its `id`, `label` and `settlement`
-(`instant` or `delayed`), plus its `amount` when known. `estimatedSeconds` can
-be `null`. To choose one, call `POST /v1/operations/{operationId}/refresh` with
-the route's `id` as `optionId` and the current `actionId` and `version`. SDP
-prepares that route's transaction for you to review. You can't change the route
-after that.
+`terms.options` holds the route SDP prepared. Its `settlement` says when the
+payout arrives:
 
-While the withdrawal waits for your choice, `canCancel` is `true` and
-`POST /v1/operations/{operationId}/cancel` cancels it. Cancelling needs the
-Earn **Manage** permission (`earn.manage`).
+| `settlement` | Payout |
+| --- | --- |
+| `instant` | Arrives when the transaction lands. |
+| `delayed` | Arrives when the provider settles the request, which can take days. |
+
+`terms.description` names the route. `terms.estimate` is the quoted payout,
+including any queue discount. Show both to the owner before they sign.
+
+If the instant exit would return less than its slippage floor, preparation
+returns `400 BAD_REQUEST` with `details.reason` `slippage_exceeded`. SDP doesn't
+queue a withdrawal because the price moved. Prepare it again.
+
+## Recover or release held assets
+
+`nextAction.type` is `select_option` only when the withdrawal can also
+[recover expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
+or
+[release a pending Hastra redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption).
+Both give back held assets instead of paying out. SDP never picks one for you,
+even when it's the only option.
+
+To choose, call `POST /v1/operations/{operationId}/refresh` with an `id` from
+`terms.options` as `optionId`, plus the current `actionId` and `version`. SDP
+prepares that transaction for you to review. While the withdrawal waits for
+your choice, `canCancel` is `true` and `POST /v1/operations/{operationId}/cancel`
+cancels it. Cancelling needs the Earn **Manage** permission (`earn.manage`).
 
 ## Sign, submit and track
 
 Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
-- A queued withdrawal shows `submitted` until its request confirms, then
+- A delayed withdrawal shows `submitted` until its request confirms, then
   `settling` until the provider pays out. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
   separate claim step. If the request is cancelled unfilled, the operation ends
@@ -68,12 +87,7 @@ You can't refresh or cancel a withdrawal once it's submitted, even while it's
 queued. If it ends `failed`, you can prepare a new one with a new
 `Idempotency-Key`, unless `error.code` is `REDEMPTION_SUPERSEDED`. That code
 ends tracking without proving the withdrawal never ran, so never retry it
-automatically. An unknown outcome isn't a failure, so keep tracking it. If
-shares get stuck in an expired queue request,
-[recover them](/docs/earn/integration-details#recover-expired-withdrawal-escrow).
+automatically. An unknown outcome isn't a failure, so keep tracking it.
 
-A pending Hastra redemption can offer
-[Release current pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
-instead. Recovery always needs an explicit route choice, even when it's the
-only option. A Hastra release applies to whichever request is current when it
-executes. It reports no settled amount and doesn't pay USDC or return PRIME.
+A Hastra release applies to whichever request is current when it executes. It
+reports no settled amount and doesn't pay USDC or return PRIME.

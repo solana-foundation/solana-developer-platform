@@ -287,8 +287,9 @@ capability because landing its holder-signed request only escrows shares. Its
 request, optional solver fulfillment, and post-deadline cancellation live in a
 dedicated durable request model rather than pretending the request transaction
 paid assets. SDP observes provider lifecycle events to distinguish fulfillment
-from cancellation after the request PDA closes; it never acts as Veda's solver
-or silently substitutes the queue for an instant exit. See
+from cancellation after the request PDA closes; it never acts as Veda's solver.
+The API prepares the queue only when the instant exit is closed or refuses the
+withdrawal, and labels it `delayed` (ADR 0003, amended 2026-12-01). See
 `docs/decisions/0003-veda-vault-withdrawals.md` §4.
 
 The split is not taxonomy either way: "can build a deposit" must not silently

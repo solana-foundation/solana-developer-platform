@@ -1,15 +1,21 @@
+import type { EarnVaultWithdrawQuote } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import { type AppError, badRequest, providerUnavailable } from "@/lib/errors";
 import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import {
+  listStrategyWithdrawalChoices,
+  planStrategyWithdrawal,
   prepareQueuedStrategyWithdrawal,
-  prepareStrategyWithdrawalChoices,
+  type StrategyWithdrawalInput,
+  type StrategyWithdrawalPlan,
   selectStrategyWithdrawalChoice,
 } from "./strategy-queued-operations.service";
+import { StrategyWithdrawalRecoveryDeferredError } from "./strategy-withdrawal-recovery.service";
 
 const { resolve, buildQueued, readRecoveries } = vi.hoisted(() => ({
   resolve: vi.fn(),
@@ -44,11 +50,13 @@ const direct = {
   readVaultPositions: vi.fn(),
   sponsoredPrograms: vi.fn(),
   buildVaultWithdrawal: vi.fn(),
-  quoteVaultWithdrawal: vi.fn(async () => ({
-    assetsOut: "10",
-    assetDecimals: 6,
-    blockingIssues: [],
-  })),
+  quoteVaultWithdrawal: vi.fn(
+    async (): Promise<EarnVaultWithdrawQuote> => ({
+      assetsOut: "10",
+      assetDecimals: 6,
+      blockingIssues: [],
+    })
+  ),
 };
 const queued = {
   ...direct,
@@ -115,9 +123,13 @@ const par = {
   readParRedemptionRequest: vi.fn(),
   decodeParRedemptionLifecycleEvents: vi.fn(),
 };
-function choices(input: Parameters<typeof prepareStrategyWithdrawalChoices>[1]) {
-  return runInClusterScope({ projectId: "project", environment: "sandbox" }, () =>
-    prepareStrategyWithdrawalChoices(env, input)
+function inScope<T>(run: () => Promise<T>) {
+  return runInClusterScope({ projectId: "project", environment: "sandbox" }, run);
+}
+/** What the caller would review for this withdrawal. */
+function choices(input: StrategyWithdrawalInput) {
+  return inScope(async () =>
+    listStrategyWithdrawalChoices(await planStrategyWithdrawal(env, input))
   );
 }
 
@@ -127,10 +139,37 @@ beforeEach(() => {
 });
 
 describe("shared strategy withdrawal options", () => {
-  it("quotes independently available direct and queue exits without silently choosing", async () => {
+  it("prefers an open instant exit and never quotes the queue", async () => {
+    const plan = await inScope(() => planStrategyWithdrawal(env, { position, shares: "2" }));
+    expect(plan.consent).toEqual([]);
+    expect(plan.exits).toHaveLength(2);
+    const [instant] = plan.exits;
+    if (instant === undefined) throw new Error("Expected the instant exit first");
+    expect((await instant.quote())?.option).toMatchObject({
+      id: "direct",
+      settlement: "instant",
+      amount: { mint: "token", value: "10" },
+    });
+    expect(queued.getWithdrawalOptions).toHaveBeenCalledTimes(1);
+    expect(direct.quoteVaultWithdrawal).toHaveBeenCalledTimes(1);
+    expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
     const prepared = await choices({ position, shares: "2" });
-    expect(prepared.options.map((option) => option.id)).toEqual(["direct", "solver_queue:25:120"]);
-    expect(() => selectStrategyWithdrawalChoice(prepared)).toThrow("Choose one");
+    expect(prepared.options.map((option) => option.id)).toEqual(["direct"]);
+    expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
+    expect(buildQueued).not.toHaveBeenCalled();
+  });
+
+  it("takes the solver queue when the vault closes its instant exit", async () => {
+    const original = queued.getWithdrawalOptions.getMockImplementation();
+    if (!original) throw new Error("Missing provider option fixture");
+    queued.getWithdrawalOptions.mockImplementationOnce(async () => ({
+      ...(await original()),
+      instant: false,
+    }));
+    const prepared = await choices({ position, shares: "2" });
+    expect(prepared.options.map((option) => option.id)).toEqual(["solver_queue:25:120"]);
     const selected = selectStrategyWithdrawalChoice(prepared, "solver_queue:25:120");
     expect(selected.terms).toEqual({
       mechanism: "solver_queue",
@@ -144,11 +183,41 @@ describe("shared strategy withdrawal options", () => {
       amount: { mint: "token", value: "9.975" },
       minimum: null,
     });
-    expect(resolve).toHaveBeenCalledTimes(1);
-    expect(queued.getWithdrawalOptions).toHaveBeenCalledTimes(1);
+    expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
     expect(queued.quoteQueuedWithdrawal).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes the solver queue when the provider blocks the instant quote", async () => {
+    direct.quoteVaultWithdrawal.mockResolvedValueOnce({
+      assetsOut: "10",
+      assetDecimals: 6,
+      blockingIssues: [{ code: "INSUFFICIENT_LIQUIDITY", message: "Not enough idle assets" }],
+    });
+    const prepared = await choices({ position, shares: "2" });
+    expect(prepared.options.map((option) => option.id)).toEqual(["solver_queue:25:120"]);
     expect(direct.quoteVaultWithdrawal).toHaveBeenCalledTimes(1);
-    expect(buildQueued).not.toHaveBeenCalled();
+    expect(queued.quoteQueuedWithdrawal).toHaveBeenCalledTimes(1);
+  });
+
+  it("quotes only the reviewed route a refresh keeps", async () => {
+    const queue = await choices({
+      position,
+      shares: "2",
+      optionId: "solver_queue:25:120",
+      recovery: { actor: { organizationId: "organization", projectId: "project" } },
+    });
+    expect(queue.options.map((option) => option.id)).toEqual(["solver_queue:25:120"]);
+    expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
+    expect(readRecoveries).not.toHaveBeenCalled();
+
+    vi.clearAllMocks();
+    const instant = await choices({ position, shares: "2", optionId: "direct" });
+    expect(instant.options.map((option) => option.id)).toEqual(["direct"]);
+    expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
+
+    await expect(choices({ position, shares: "2", optionId: "unknown" })).rejects.toThrow(
+      "Choose one of the reviewed withdrawal options"
+    );
   });
 
   it("keeps direct-only exits available without queue capabilities", async () => {
@@ -195,7 +264,7 @@ describe("shared strategy withdrawal options", () => {
     resolve.mockReturnValue(par);
     const prepared = await choices({ position, intermediateAmount: "2000" });
     expect(prepared.options.map((option) => option.id)).toEqual(["operator_redemption"]);
-    expect(selectStrategyWithdrawalChoice(prepared).terms).toEqual({
+    expect(selectStrategyWithdrawalChoice(prepared, "operator_redemption").terms).toEqual({
       mechanism: "operator_redemption",
       intermediateAmount: "2000",
     });
@@ -246,6 +315,50 @@ describe("shared strategy withdrawal options", () => {
     );
     await expect(choices({ position, shares: "2" })).rejects.toMatchObject({
       code: "PROVIDER_UNAVAILABLE",
+    });
+  });
+
+  describe("answering a withdrawal no exit built for", () => {
+    /** The plan's answer to these build refusals, as a rejected promise. */
+    function answer(plan: StrategyWithdrawalPlan, refusals: readonly AppError[]) {
+      return Promise.resolve().then(() => plan.refuse(refusals));
+    }
+
+    it("prefers a retryable refusal, then the instant exit's own refusal", async () => {
+      const plan = await inScope(() => planStrategyWithdrawal(env, { position, shares: "2" }));
+      await expect(
+        answer(plan, [badRequest("Instant exit refused"), providerUnavailable("Queue unreadable")])
+      ).rejects.toMatchObject({ statusCode: 503, message: "Queue unreadable" });
+      await expect(
+        answer(plan, [badRequest("Instant exit refused"), badRequest("Queue refused")])
+      ).rejects.toMatchObject({ statusCode: 400, message: "Instant exit refused" });
+      await expect(answer(plan, [])).rejects.toThrow("No supported withdrawal route");
+    });
+
+    it("lets a provider read outage outrank a build refusal", async () => {
+      queued.getWithdrawalOptions.mockRejectedValueOnce(
+        Object.assign(new Error("Vault state is unreadable"), { code: "VAULT_UNREADABLE" })
+      );
+      const plan = await inScope(() => planStrategyWithdrawal(env, { position, shares: "2" }));
+      expect(plan.exits).toEqual([]);
+      await expect(answer(plan, [badRequest("Instant exit refused")])).rejects.toMatchObject({
+        code: "PROVIDER_UNAVAILABLE",
+      });
+    });
+
+    it("answers a deferred recovery before anything else", async () => {
+      readRecoveries.mockRejectedValueOnce(new StrategyWithdrawalRecoveryDeferredError());
+      const plan = await inScope(() =>
+        planStrategyWithdrawal(env, {
+          position,
+          shares: "2",
+          recovery: { actor: { organizationId: "organization", projectId: "project" } },
+        })
+      );
+      expect(plan.consent).toEqual([]);
+      await expect(
+        answer(plan, [providerUnavailable("Queue unreadable"), badRequest("Instant exit refused")])
+      ).rejects.toBeInstanceOf(StrategyWithdrawalRecoveryDeferredError);
     });
   });
 
@@ -302,11 +415,13 @@ describe("current Hastra redemption release choices", () => {
     overrides: Partial<typeof hastraPosition> = {},
     actorOverrides: Partial<ReturnType<typeof actor>> = {}
   ) =>
-    runInClusterScope({ projectId: tenant.project.id, environment: "sandbox" }, () =>
-      prepareStrategyWithdrawalChoices(env, {
-        position: { ...hastraPosition, ...overrides },
-        recovery: { actor: { ...actor(), ...actorOverrides } },
-      })
+    runInClusterScope({ projectId: tenant.project.id, environment: "sandbox" }, async () =>
+      listStrategyWithdrawalChoices(
+        await planStrategyWithdrawal(env, {
+          position: { ...hastraPosition, ...overrides },
+          recovery: { actor: { ...actor(), ...actorOverrides } },
+        })
+      )
     );
   async function seedPendingRequest(id = "pending_redemption") {
     await getDb(env).execute(
