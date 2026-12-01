@@ -1,3 +1,4 @@
+import type { EarnVaultComposition } from "@sdp/types/earn-composition";
 import { describe, expect, it } from "vitest";
 import {
   formatAllocationWeight,
@@ -7,16 +8,16 @@ import {
   kaminoDisclosureRows,
   kaminoMarketLabel,
 } from "./kamino-allocations-format";
-import type { KaminoVaultAllocations } from "./kamino-allocations-schema";
 
-function payload(actualPcts: string[], unallocatedPct?: string): KaminoVaultAllocations {
+function payload(actualPcts: string[], unallocatedPct: string): EarnVaultComposition {
   return {
+    asOf: "2026-11-30T17:53:52.895Z",
     allocations: actualPcts.map((actualPct, index) => ({
       reserve: `reserve-${index}`,
       marketName: `Market ${index}`,
       actualPct,
     })),
-    ...(unallocatedPct === undefined ? {} : { unallocated: { pct: unallocatedPct } }),
+    unallocated: { pct: unallocatedPct },
   };
 }
 
@@ -48,12 +49,14 @@ describe("formatAllocationWeight", () => {
 
 describe("kaminoAllocationsByWeight", () => {
   it("orders reserves heaviest first", () => {
-    const rows = kaminoAllocationsByWeight(payload(["10", "60", "30"]).allocations);
+    const rows = kaminoAllocationsByWeight(payload(["10", "60", "30"], "0").allocations);
     expect(rows.map((row) => row.marketName)).toEqual(["Market 1", "Market 2", "Market 0"]);
   });
 
   it("sorts unreadable weights last, preserving provider order among them", () => {
-    const rows = kaminoAllocationsByWeight(payload(["n/a", "60", "also-n/a", "10"]).allocations);
+    const rows = kaminoAllocationsByWeight(
+      payload(["n/a", "60", "also-n/a", "10"], "0").allocations
+    );
     expect(rows.map((row) => row.marketName)).toEqual([
       "Market 1",
       "Market 3",
@@ -63,7 +66,7 @@ describe("kaminoAllocationsByWeight", () => {
   });
 
   it("keeps equal weights in provider order", () => {
-    const rows = kaminoAllocationsByWeight(payload(["50", "50", "50"]).allocations);
+    const rows = kaminoAllocationsByWeight(payload(["50", "50", "50"], "0").allocations);
     expect(rows.map((row) => row.marketName)).toEqual(["Market 0", "Market 1", "Market 2"]);
   });
 });
@@ -78,7 +81,7 @@ describe("kaminoDisclosureRows", () => {
   });
 
   it("leaves out a market holding exactly nothing", () => {
-    const rows = kaminoDisclosureRows(payload(["0", "99.5", "0.00", "0.5"]));
+    const rows = kaminoDisclosureRows(payload(["0", "99.5", "0.00", "0.5"], "0"));
     expect(rows.map((row) => (row.kind === "market" ? row.marketName : row.kind))).toEqual([
       "Market 1",
       "Market 3",
@@ -95,7 +98,7 @@ describe("kaminoDisclosureRows", () => {
   });
 
   it("keeps an unreadable weight rather than guessing it is nothing", () => {
-    expect(kaminoDisclosureRows(payload(["n/a"]))).toHaveLength(1);
+    expect(kaminoDisclosureRows(payload(["n/a"], "0"))).toHaveLength(1);
   });
 });
 
@@ -112,14 +115,13 @@ describe("kaminoMarketLabel", () => {
 
 describe("hasKaminoAllocationContent", () => {
   it("is true with a market holding capital or an unallocated share", () => {
-    expect(hasKaminoAllocationContent(payload(["50"]))).toBe(true);
-    expect(hasKaminoAllocationContent({ allocations: [], unallocated: { pct: "100" } })).toBe(true);
+    expect(hasKaminoAllocationContent(payload(["50"], "0"))).toBe(true);
+    expect(hasKaminoAllocationContent(payload([], "100"))).toBe(true);
   });
 
   it("is false when there is nothing to list, so the cell stays a placeholder", () => {
-    expect(hasKaminoAllocationContent({ allocations: [] })).toBe(false);
     expect(hasKaminoAllocationContent(payload(["0", "0"], "0"))).toBe(false);
-    expect(hasKaminoAllocationContent({ allocations: [], unallocated: {} })).toBe(false);
+    expect(hasKaminoAllocationContent(payload([], "0"))).toBe(false);
   });
 });
 

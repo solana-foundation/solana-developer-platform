@@ -53,7 +53,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
         ) candidates
         ON CONFLICT (provider, provider_reference, host_cluster) DO UPDATE
           SET last_attempt_slot = EXCLUDED.last_attempt_slot
-          WHERE cache.status = 'active' AND cache.last_attempt_slot < EXCLUDED.last_attempt_slot
+          WHERE cache.last_attempt_slot < EXCLUDED.last_attempt_slot
         RETURNING provider_reference, host_cluster, last_attempt_slot`,
         [
           EARN_COMPOSITION_REFRESH_MINUTES * 60,
@@ -75,7 +75,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
       await db
         .prepare(`UPDATE earn_vault_compositions SET snapshot = ?::jsonb
         WHERE provider = ? AND provider_reference = ? AND host_cluster = ?
-          AND status = 'active' AND last_attempt_slot = ?
+          AND last_attempt_slot = ?
           AND (snapshot IS NULL OR (snapshot->>'asOf')::timestamptz <= ?::timestamptz)`)
         .bind(
           JSON.stringify(parsed),
@@ -100,7 +100,7 @@ export function createEarnCompositionsRepository(db: DatabaseClient) {
         SELECT requested.id, cache.snapshot
         FROM jsonb_to_recordset(?::jsonb) AS requested(id text, provider text, provider_reference text, host_cluster text)
         JOIN earn_vault_compositions cache USING (provider, provider_reference, host_cluster)
-        WHERE cache.status = 'active' AND cache.snapshot IS NOT NULL`,
+        WHERE cache.snapshot IS NOT NULL`,
         [
           JSON.stringify(
             strategies.map(({ id, provider, provider_reference, host_cluster }) => ({

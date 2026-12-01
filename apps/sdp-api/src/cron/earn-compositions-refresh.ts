@@ -3,6 +3,7 @@ import { supportsComposition } from "@sdp/earn/capabilities";
 import type { EarnCompositionProvider } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
 import { getDb } from "@/db/client";
 import {
   createEarnCompositionsRepository,
@@ -59,7 +60,9 @@ async function refreshEarnCompositions(env: Env): Promise<void> {
 
 export const earnCompositionsRefreshCron = defineCron({
   name: "refresh-earn-compositions",
-  schedule: "*/5 * * * *",
+  // One cron step per refresh interval, so a claim's five-minute slot is
+  // exactly one run: the schedule cannot drift from the constant it matches.
+  schedule: `*/${EARN_COMPOSITION_REFRESH_MINUTES} * * * *`,
   scope: "cluster",
   effect: "observes",
   enabled: isEarnEnabled,

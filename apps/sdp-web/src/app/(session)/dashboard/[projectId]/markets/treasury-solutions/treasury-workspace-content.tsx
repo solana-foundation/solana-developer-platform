@@ -88,7 +88,6 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import type { KaminoVaultAllocationsRead } from "./kamino-allocations";
 import { StrategyAllocations } from "./kamino-vault-composition";
 import {
   isOpenVaultPosition,
@@ -117,7 +116,7 @@ type StrategySortField = "apy" | "tvl";
 
 type EarnStrategy = BaseEarnStrategy &
   Pick<EarnCoreStrategy, "capabilities"> &
-  Partial<Pick<EarnCoreStrategy, "rate">>;
+  Partial<Pick<EarnCoreStrategy, "rate" | "composition">>;
 
 /** Whether the project's own shelf can take a deposit, as far as the page knows. */
 type TreasuryShelfDeposits = "loading" | "failed" | "open" | "closed";
@@ -1037,7 +1036,6 @@ function StrategyRate({ strategy }: { strategy: EarnStrategy }) {
 
 function StrategyTable({
   environment,
-  kaminoAllocations,
   onDeposit,
   positions,
   providerAccess,
@@ -1045,7 +1043,6 @@ function StrategyTable({
   unrecordedShareMints,
 }: {
   environment: SdpEnvironment;
-  kaminoAllocations: KaminoVaultAllocationsRead;
   onDeposit: (strategy: EarnStrategy) => void;
   positions: readonly EarnVaultPosition[] | undefined;
   providerAccess: EarnProviderAccess | null;
@@ -1131,10 +1128,7 @@ function StrategyTable({
                             ? [SOLANA_CLUSTER_LABELS.devnet]
                             : []),
                         ])}
-                        <StrategyAllocations
-                          allocationsRead={kaminoAllocations}
-                          strategy={strategy}
-                        />
+                        <StrategyAllocations strategy={strategy} />
                       </>
                     }
                     name={strategy.name}
@@ -1217,8 +1211,6 @@ interface TreasuryStrategiesProps {
   environment: SdpEnvironment;
   failed: boolean;
   isLoading: boolean;
-  /** The Information detail's one table-wide read, owned by the container. */
-  kaminoAllocations: KaminoVaultAllocationsRead;
   mainnetFailed: boolean;
   mainnetLoading: boolean;
   onDeposit: (strategy: EarnStrategy) => void;
@@ -1235,7 +1227,6 @@ function StrategiesBody({
   environment,
   failed,
   isLoading,
-  kaminoAllocations,
   mainnetFailed,
   onDeposit,
   positions,
@@ -1267,7 +1258,6 @@ function StrategiesBody({
       {devnetFailed ? <CatalogueShelfError shelf="devnet" /> : null}
       <StrategyTable
         environment={environment}
-        kaminoAllocations={kaminoAllocations}
         onDeposit={onDeposit}
         positions={positions}
         providerAccess={providerAccess}
@@ -1324,7 +1314,6 @@ function TreasuryStrategies({
   environment,
   failed,
   isLoading,
-  kaminoAllocations,
   mainnetFailed,
   mainnetLoading,
   onDeposit,
@@ -1364,7 +1353,6 @@ function TreasuryStrategies({
           environment={environment}
           failed={failed}
           isLoading={isLoading}
-          kaminoAllocations={kaminoAllocations}
           mainnetFailed={mainnetFailed}
           onDeposit={onDeposit}
           positions={positions}
@@ -1386,7 +1374,6 @@ interface TreasuryWorkspaceContentProps {
   devnetCatalogueFailed: boolean;
   devnetCatalogueLoading: boolean;
   environment: SdpEnvironment;
-  kaminoAllocations: KaminoVaultAllocationsRead;
   mainnetCatalogueFailed: boolean;
   mainnetCatalogueLoading: boolean;
   onDeposit: (strategy: EarnStrategy) => void;
@@ -1422,7 +1409,6 @@ export function TreasuryWorkspaceContent({
   devnetCatalogueFailed,
   devnetCatalogueLoading,
   environment,
-  kaminoAllocations,
   mainnetCatalogueFailed,
   mainnetCatalogueLoading,
   onDeposit,
@@ -1473,7 +1459,6 @@ export function TreasuryWorkspaceContent({
         environment={environment}
         failed={catalogueFailed}
         isLoading={catalogueLoading}
-        kaminoAllocations={kaminoAllocations}
         mainnetFailed={mainnetCatalogueFailed}
         mainnetLoading={mainnetCatalogueLoading}
         onDeposit={onDeposit}

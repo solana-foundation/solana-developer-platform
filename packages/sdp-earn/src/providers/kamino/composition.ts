@@ -2,6 +2,7 @@ import { type EarnVaultComposition, earnVaultCompositionSchema } from "@sdp/type
 import { z } from "zod";
 import { providerUnavailable } from "#/errors";
 import { providerFetchJson } from "#/fetch";
+import { KAMINO_API_URL, KAMINO_REQUEST_TIMEOUT_MS } from "./api";
 
 const vaultAddressSchema = z.string().regex(/^[1-9A-HJ-NP-Za-km-z]{32,44}$/);
 
@@ -12,10 +13,10 @@ export async function readKaminoComposition(
   const vault = vaultAddressSchema.parse(providerReference);
   const payload = await providerFetchJson(
     "kamino",
-    `https://api.kamino.finance/kvaults/vaults/${vault}/allocations`,
+    `${KAMINO_API_URL}/kvaults/vaults/${vault}/allocations`,
     {
       method: "GET",
-      timeoutMs: 10_000,
+      timeoutMs: KAMINO_REQUEST_TIMEOUT_MS,
     }
   );
   const parsed = earnVaultCompositionSchema.safeParse(payload);
