@@ -17,22 +17,26 @@ See [all deposit parameters](/docs/reference/api/earn/prepare-earn-deposit).
 | `strategyId` | From [discovery](/docs/earn/strategies). |
 | `source.ownerAddress` | The wallet that signs and owns the position. |
 | `amount` | The `mint` you fund with, and `value` as a decimal string in whole tokens. `"10"` is 10 USDC, not base units. |
-| `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Defaults to the strategy's `depositSlippage.defaultToleranceBps`, else 50. |
-| `feePayer` | Optional address that pays network fees instead of the owner. It must also sign. |
+| `slippageBps` | Optional, at the top level. `50` is 0.5%, at most `500`. Sets the share floor, `terms.minimum`, below the quote. Defaults to the strategy's `depositSlippage.defaultToleranceBps`. A strategy whose `depositSlippage` is `null` takes no floor. |
+| `feePayer` | Optional address that pays network fees and rent instead of the owner. It must also sign. |
 
-If you fund with a token other than the strategy's deposit token, SDP puts the
-swap and the deposit in one transaction, so a deposit can't half-execute. If
-they don't fit in one transaction, preparation fails before anything is
-signed. Fund with the deposit token instead.
+On mainnet you can fund with USDC, USDG, PYUSD or USDT when the strategy takes
+another token. Set `amount.mint` to the token you fund with. SDP puts the swap
+and the deposit in one transaction, so a deposit can't half-execute. If they
+don't fit in one transaction, preparation fails before anything is signed.
+`slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%). Devnet has
+no swap routes, so fund a devnet deposit with the deposit token.
 
 ## Review
 
 Preparation returns `202` with an [operation](/docs/earn/api-overview#operation),
 after SDP quotes and simulates the transaction. Show your customer:
 
-- `terms.estimate`: the quoted shares.
-- `terms.minimum`: the least the transaction accepts.
-- `terms.fees`: the known fees. `null` means unknown, not free.
+- `terms.estimate`: the quoted shares, or `null` without a quote.
+- `terms.minimum`: the fewest shares the transaction accepts, or `null` when
+  the strategy takes no floor.
+- `terms.fees`: `null` today. Earn doesn't itemize fees, and `null` doesn't
+  mean free.
 
 ## Sign and submit
 
@@ -52,8 +56,8 @@ land. You can then prepare a new deposit.
 
 Poll `GET /v1/operations/{operationId}` until `status` is `completed`, `failed`
 or `cancelled`. Any other status is still in progress. You can't refresh or
-cancel a submitted deposit, so keep tracking it. Prepare a new deposit, with a
-new `Idempotency-Key`, only after this one ends `failed`. After a timeout or an
+cancel a deposit, so track a submitted one to the end. Prepare a new deposit,
+with a new `Idempotency-Key`, only once it ends `failed`. After a timeout or an
 unknown outcome,
 [retry the same request](/docs/earn/integration-details#retries-and-idempotency)
 instead.

@@ -12,17 +12,44 @@ export const emptyOperationBodySchema = z.strictObject({});
 /** External history requires an explicit owner; omitted owner filters list custody operations. */
 export const operationsListQuerySchema = z
   .object({
-    cursor: z.string().max(2048).optional(),
-    limit: z.coerce.number().int().min(1).max(100).optional(),
-    kind: z.enum(OPERATION_KINDS).optional(),
+    cursor: z
+      .string()
+      .max(2048)
+      .describe("The previous page's nextCursor, to read the next page.")
+      .optional(),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(100)
+      .describe("Operations per page. Defaults to 50.")
+      .optional(),
+    kind: z.enum(OPERATION_KINDS).describe("Only deposits or only withdrawals.").optional(),
     status: operationStatusFilterSchema
       .describe(
         "One exact status, or active for every operation not yet final, preparations included."
       )
       .optional(),
-    ownerAddress: z.string().min(32).max(44).optional(),
-    walletId: z.string().min(1).max(256).optional(),
-    positionId: z.string().min(1).max(1024).optional(),
+    ownerAddress: z
+      .string()
+      .min(32)
+      .max(44)
+      .describe(
+        "One wallet address's operations. Without it, the list holds only SDP custody wallet operations."
+      )
+      .optional(),
+    walletId: z
+      .string()
+      .min(1)
+      .max(256)
+      .describe("One SDP custody wallet's operations. Can't be combined with ownerAddress.")
+      .optional(),
+    positionId: z
+      .string()
+      .min(1)
+      .max(1024)
+      .describe("Only this position's deposits and withdrawals.")
+      .optional(),
     operationIds: z
       .string()
       .min(1)

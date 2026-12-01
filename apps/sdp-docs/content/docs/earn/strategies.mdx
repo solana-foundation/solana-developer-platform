@@ -11,10 +11,12 @@ cluster. The examples use `api` and `headers` from the
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
+type Strategy = { id: string; fundable: boolean; capabilities: { deposit: boolean } };
+
 const response = await fetch(`${api}/v1/earn/discovery?depositMint=${mint}&pageSize=100`, {
   headers,
 });
-const { strategies } = (await response.json()).data;
+const { strategies }: { strategies: Strategy[] } = (await response.json()).data;
 const open = strategies.filter((strategy) => strategy.capabilities.deposit && strategy.fundable);
 ```
 </Tab>
@@ -43,12 +45,13 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
 
 - `fundable` says whether the strategy runs on your environment's cluster.
   Discovery lists only your cluster's strategies, so it's always `true` there.
-- When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
+- When `capabilities.deposit` is `false`, `capabilities.depositUnavailableReason` says why:
   `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
   deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).
 
-A listed strategy can still refuse a deposit. SDP checks provider limits,
-issuer rules and liquidity live when you prepare it.
+A listed strategy can still refuse a deposit. SDP checks the strategy's status,
+the provider's availability and limits, and SDP's own exposure caps live when
+you prepare it.
 
 ## Catalogue and availability
 
@@ -93,9 +96,12 @@ for the live admission checks.
   `"0.062"` is 6.2%. A `null` rate is unknown, so don't show it as 0%.
   `rate.observedAt` is when the rate was observed, or `null` if that's unknown.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
-  omit `slippageBps`. If it's `null`, the default is 50 (0.5%).
-- `liquidityTerm` is `instant` or `delayed`. For a delayed strategy,
-  `redemptionDelayDays` estimates how long a withdrawal takes to settle.
+  omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
+  share floor and its deposits return `terms.minimum: null`.
+- `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
+  locked. For a delayed strategy, `redemptionDelayDays` is the provider's
+  stated redemption delay in days, such as a lock after each deposit. It's
+  absent when the provider states none.
 
 The [strategy object](/docs/earn/api-overview#strategy) shows a full example. A
 rate isn't a promise of returns after costs. See
