@@ -17,7 +17,7 @@ import type {
   PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
 import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
-import { badRequest, internalError, notFound } from "@/lib/errors";
+import { badRequest, internalError, notFound, partnerDepositLimitExceeded } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
@@ -595,10 +595,13 @@ export async function prepareEarnOperation(c: AppContext) {
   if (requestKey === undefined)
     throw internalError("Earn preparation requires an idempotency claim");
   const service = createOperationsService(c.env);
-  const prior = await service.replayPreparation(resolved.actor, {
-    intent: resolved.intent,
-    requestKey,
-  });
+  const request = { intent: resolved.intent, requestKey };
+  let prior = await service.replayPreparation(resolved.actor, request);
+  if (prior === null && (await service.partnerDepositWouldBlock(resolved.actor, resolved.intent))) {
+    // The sum can see a same-key commit that the first replay lookup missed.
+    prior = await service.replayPreparation(resolved.actor, request);
+    if (prior === null) throw partnerDepositLimitExceeded();
+  }
   if (prior !== null) {
     markIdempotencyCommitted(c);
     // The stored row has no result and can trail its movement: answer with the

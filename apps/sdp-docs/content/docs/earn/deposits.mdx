@@ -30,8 +30,19 @@ no swap routes, so fund a devnet deposit with the deposit token.
 On a production project, SDP checks the jurisdiction your organization
 declared when it requested mainnet access, at prepare and again at submit. A
 deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
-`region_unavailable`; see [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
+`region_unavailable`. See [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
 `details.jurisdictionReason` values.
+
+If SDP configures a rolling deposit limit for your project and funding mint,
+all API keys in the project share the allowance. Each successful preparation
+counts in `amount.mint` units, including swap-funded and unsigned deposits.
+Replaying a preparation with the same `Idempotency-Key` adds no volume.
+
+A deposit that would exceed an enforced limit returns
+`409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
+Retry with the same `Idempotency-Key` and body once capacity is available.
+A usage lookup failure returns `503` when SDP enforces the limit. Preparation
+continues if the limit runs in shadow mode. Withdrawals bypass the limit.
 
 ## Review
 

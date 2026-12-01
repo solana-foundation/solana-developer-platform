@@ -61,6 +61,11 @@ transaction with an unknown outcome also keeps it false. Route permissions
 remain separate.
 Provider cleanup for permission loss or expiry does not reopen this capability.
 
+`createOrReplay` locks the configured project's deposit allowance by scope
+and input mint. Under the lock, it returns an idempotent replay or runs the
+service's admission hook before inserting a new operation. Use insert
+statement time to start the rolling window after any lock wait.
+
 Deposit acceptance commits verified owner-signed bytes, `audit_intent_id`
 and `execution_requested_at` together (0236). No audit admission means no queued
 deposit. Exits retain their durable execution request if auditing is unavailable.

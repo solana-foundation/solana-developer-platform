@@ -26,6 +26,10 @@ eligibility rules stays your responsibility. A strategy your organization's
 jurisdiction doesn't admit shows `depositUnavailableReason: region_unavailable`
 in discovery; see [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits).
 
+If SDP configures a [deposit limit](/docs/earn/deposits#prepare) for your
+project, confirm the funding mints and rolling window during onboarding. All
+API keys in the project share the allowance.
+
 ## The flow
 
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept

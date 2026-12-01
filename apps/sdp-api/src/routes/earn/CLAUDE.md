@@ -119,6 +119,12 @@ route read. Past the key's 24 hours a same-key preparation is answered from its
 operation row: return `projectEarnOperation`'s view, as `GET` does, because
 the row alone carries no result and can trail its movement.
 
+The operations service checks the configured project deposit limit after
+replay and before building an owner-address deposit. Its admission hook
+rechecks under the project and mint lock before insertion. Withdrawals bypass
+both checks. The activation gate is documented in
+[ADR 0004](../../../../../docs/decisions/0004-earn-volume-caps.md).
+
 Preparation records immutable intent and a versioned action, and returns `202`.
 It quotes, derives protection floors and simulates without signing, opening a
 custody proposal or broadcasting. Token quantities carry a mint and decimal

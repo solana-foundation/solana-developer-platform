@@ -50,6 +50,7 @@ import { AuditService } from "@/services/audit.service";
 import { admittedSigner } from "@/services/custody/signing/admitted-signer";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
+import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
 import * as strategyMint from "@/services/earn/strategy-mint";
 import type {
   prepareCurrentRedemptionRelease,
@@ -1412,7 +1413,46 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
-  it("withdraws an owner-address position using its signature without an SDP wallet", async () => {
+  it("replays a prepared deposit at the limit and refuses new deposits before building", async () => {
+    vi.spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit").mockReturnValue({
+      mode: "enforce",
+      windowSeconds: 3600,
+      hardLimit: "10",
+    });
+    const operation = await prepare();
+    const body = {
+      strategyId,
+      source: { ownerAddress: owner },
+      amount: { mint: TOKEN, value: "10" },
+    };
+    const refused = await request("earn/deposit", "POST", body, "prepare-at-limit");
+    expect(refused.status, await refused.clone().text()).toBe(409);
+    expect(await refused.json()).toMatchObject({ error: { code: "PARTNER_DEPOSIT_LIMIT" } });
+
+    await getDb(env).execute("DELETE FROM idempotency_keys WHERE idempotency_key = ?", [
+      "prepare-one",
+    ]);
+    const replay = await request("earn/deposit", "POST", body, "prepare-one");
+    expect(replay.status, await replay.clone().text()).toBe(200);
+    expect(await readOperation(replay)).toEqual(operation);
+    expect(mocks.build).toHaveBeenCalledOnce();
+
+    await getDb(env).execute("UPDATE operations SET created_at = ? WHERE id = ?", [
+      new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+      operation.id,
+    ]);
+    const retried = await request("earn/deposit", "POST", body, "prepare-at-limit");
+    expect(retried.status, await retried.clone().text()).toBe(202);
+    expect(mocks.build).toHaveBeenCalledTimes(2);
+  });
+
+  it("withdraws an owner-address position while the partner deposit limit is full", async () => {
+    const resolveLimit = vi.spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit");
+    resolveLimit.mockReturnValue({ mode: "enforce", windowSeconds: 3600, hardLimit: "10" });
+    await prepare();
+    expect(resolveLimit).toHaveBeenCalledWith(tenant.project.id, TOKEN);
+    resolveLimit.mockClear();
+
     mocks.withdrawalEnabled = true;
     const positionId = generateEarnPositionId();
     await getDb(env).execute(
@@ -1459,6 +1499,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.broadcast).toHaveBeenCalledOnce();
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(resolveLimit).not.toHaveBeenCalled();
     expect(
       await getDb(env).queryOne("SELECT count(*)::int AS wallets FROM custody_wallets")
     ).toEqual({ wallets: 0 });

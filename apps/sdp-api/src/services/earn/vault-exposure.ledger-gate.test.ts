@@ -9,11 +9,13 @@ import {
   createPostgresEarnMovementsRepository,
 } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
+import { EARN_VOLUME_CAP_EVALUATED_EVENT } from "@/runtime/money-path-events";
 import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 
 const logEvent = vi.hoisted(() => vi.fn());
+
 vi.mock("@/runtime/money-path-events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/runtime/money-path-events")>()),
   logEvent,
@@ -34,11 +36,9 @@ vi.mock("@/services/earn/vault-exposure-caps", async (importOriginal) => {
   };
 });
 
-const {
-  EARN_VOLUME_CAP_EVALUATED_EVENT,
-  ledgerVaultExposureGate,
-  resetVaultExposureCacheForTesting,
-} = await import("./vault-exposure");
+const { ledgerVaultExposureGate, resetVaultExposureCacheForTesting } = await import(
+  "./vault-exposure"
+);
 
 const ORG = "org_earn_gate";
 const ORG_OTHER = "org_earn_gate_other";

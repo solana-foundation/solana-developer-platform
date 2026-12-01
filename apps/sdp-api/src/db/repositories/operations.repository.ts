@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDecimalString } from "@sdp/solana/amount";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
   isTerminalOperationStatus,
@@ -211,6 +212,48 @@ const scopeValues = (scope: OperationScope) => [
   scope.projectId,
   scope.environment,
 ];
+
+/** Inputs for reading a project's projected rolling deposit volume. */
+export interface PartnerDepositVolumeInput extends OperationScope {
+  mint: string;
+  amount: string;
+  windowSeconds: number;
+}
+
+const projectedVolume = z.object({ projected: z.string().refine(isDecimalString) });
+
+// A separate lock statement lets the next read see the preceding writer's commit.
+async function lockPartnerDepositAdmission(
+  tx: DatabaseExecutor,
+  scope: OperationScope,
+  mint: string
+): Promise<void> {
+  await tx.queryOne(
+    "SELECT pg_advisory_xact_lock(hashtext('sdp:earn-partner-deposit'), hashtext(?::text))",
+    [JSON.stringify([...scopeValues(scope), mint])]
+  );
+}
+
+// Every retained caller-signable preparation in the project counts until it ages out.
+async function readProjectedPartnerDepositVolume(
+  db: DatabaseExecutor,
+  input: PartnerDepositVolumeInput
+): Promise<string> {
+  const row = await db.queryOne(
+    `SELECT (COALESCE(SUM((intent #>> '{amount,value}')::numeric), 0) + ?::numeric)::text
+       AS projected
+     FROM operations
+     WHERE ${scopeSql} AND kind = 'earn.deposit'
+       AND principal ->> 'kind' = 'api_key'
+       AND source ->> 'ownerAddress' IS NOT NULL AND intent #>> '{amount,mint}' = ?
+       AND created_at > to_char(
+         timezone('UTC', statement_timestamp() - make_interval(secs => ?::double precision)),
+         'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+       )`,
+    [input.amount, ...scopeValues(input), input.mint, input.windowSeconds]
+  );
+  return projectedVolume.parse(row).projected;
+}
 
 function parseRecord(value: unknown): OperationRecord {
   const row = rowSchema.parse(value);
@@ -449,8 +492,43 @@ export function createOperationsRepository(db: DatabaseClient) {
         (current.operation.cancelRequestedAt !== null && current.actionPurpose === "execute"),
     };
   }
+  async function findByRequest(
+    executor: DatabaseExecutor,
+    scope: OperationScope,
+    kind: Operation["kind"],
+    requestKey: string
+  ): Promise<OperationRecord | null> {
+    const row = await executor.queryOne(
+      `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${scopeSql} AND kind = ? AND request_key = ?`,
+      [...scopeValues(scope), kind, requestKey]
+    );
+    return row === null ? null : parseRecord(row);
+  }
+
   return {
     get: (scope: OperationScope, id: string) => read(db, scope, id, false),
+
+    /** Read usage on the same connection as admission when a transaction is provided. */
+    async readProjectedPartnerDepositVolume(
+      input: PartnerDepositVolumeInput,
+      transaction?: { executor: DatabaseExecutor; recoverReadFailure: boolean }
+    ): Promise<string> {
+      const executor = transaction?.executor ?? db;
+      if (transaction?.recoverReadFailure !== true) {
+        return readProjectedPartnerDepositVolume(executor, input);
+      }
+
+      // Roll back a failed read without aborting the insert or releasing the admission lock.
+      await executor.execute("SAVEPOINT partner_deposit_volume_read");
+      try {
+        return await readProjectedPartnerDepositVolume(executor, input);
+      } catch (error) {
+        await executor.execute("ROLLBACK TO SAVEPOINT partner_deposit_volume_read");
+        throw error;
+      } finally {
+        await executor.execute("RELEASE SAVEPOINT partner_deposit_volume_read");
+      }
+    },
 
     /** The exact current action's attempt, without claiming or starting execution. */
     async getCurrentAttempt(scope: OperationScope, id: string): Promise<OperationAttempt | null> {
@@ -458,16 +536,13 @@ export function createOperationsRepository(db: DatabaseClient) {
       return currentAttempt(db, scope, row.operation);
     },
 
-    async findByRequest(scope: OperationScope, kind: Operation["kind"], requestKey: string) {
-      const row = await db.queryOne(
-        `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${scopeSql} AND kind = ? AND request_key = ?`,
-        [...scopeValues(scope), kind, requestKey]
-      );
-      return row === null ? null : parseRecord(row);
-    },
+    findByRequest: (scope: OperationScope, kind: Operation["kind"], requestKey: string) =>
+      findByRequest(db, scope, kind, requestKey),
 
+    /** Recheck a configured deposit under lock after replay and before inserting. */
     async createOrReplay(
-      input: CreateOperationInput
+      input: CreateOperationInput,
+      admit?: (tx: DatabaseExecutor) => Promise<void>
     ): Promise<{ record: OperationRecord; replayed: boolean }> {
       const intent = operationIntentSchema.parse(input.intent);
       const source = operationSourceSchema.parse(input.source);
@@ -477,11 +552,32 @@ export function createOperationsRepository(db: DatabaseClient) {
       const nextAction = operationNextActionSchema.parse(input.prepared.nextAction);
       const terms = operationTermsSchema.parse(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
+      function replay(record: OperationRecord) {
+        if (
+          record.fingerprint !== input.fingerprint ||
+          !sameJson(record.principal, principal) ||
+          !sameJson(record.source, source)
+        )
+          throw conflict("Idempotency key already used with different operation input");
+        return { record, replayed: true };
+      }
+
       return db.transaction(async (tx) => {
+        if (admit !== undefined) {
+          if (intent.kind === "earn.deposit") {
+            await lockPartnerDepositAdmission(tx, input, intent.amount.mint);
+          }
+          const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
+          if (prior !== null) return replay(prior);
+          await admit(tx);
+        }
+        // Use the insert statement's clock so lock wait time never consumes the window.
+        const insertedAt = `to_char(timezone('UTC', statement_timestamp()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, build_ref)
-           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb)
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, build_ref, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb,
+             ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
             `op_${randomUUID()}`,
@@ -500,19 +596,9 @@ export function createOperationsRepository(db: DatabaseClient) {
           ]
         );
         if (row !== null) return { record: parseRecord(row), replayed: false };
-        const prior = await tx.queryOne(
-          `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${scopeSql} AND kind = ? AND request_key = ?`,
-          [...scopeValues(input), intent.kind, input.requestKey]
-        );
+        const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
         if (prior === null) throw internalError("Operation request disappeared during replay");
-        const record = parseRecord(prior);
-        if (
-          record.fingerprint !== input.fingerprint ||
-          !sameJson(record.principal, principal) ||
-          !sameJson(record.source, source)
-        )
-          throw conflict("Idempotency key already used with different operation input");
-        return { record, replayed: true };
+        return replay(prior);
       });
     },
 
