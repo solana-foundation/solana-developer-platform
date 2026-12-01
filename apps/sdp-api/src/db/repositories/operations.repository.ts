@@ -35,6 +35,12 @@ import {
 import { conflict, internalError, notFound } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
+import {
+  assertPartnerDepositAdmission,
+  evaluatePartnerDepositAdmission,
+  lockPartnerDepositAdmission,
+  partnerDepositAdmission,
+} from "@/services/earn/partner-deposit-admission";
 
 const RECENT_OPERATION_EXECUTION_SQL = `error IS NULL
   AND (next_action ->> 'type') IS DISTINCT FROM 'sign_in_provider'
@@ -477,11 +483,19 @@ export function createOperationsRepository(db: DatabaseClient) {
       const nextAction = operationNextActionSchema.parse(input.prepared.nextAction);
       const terms = operationTermsSchema.parse(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
+      const admission = partnerDepositAdmission(input, principal, intent);
       return db.transaction(async (tx) => {
+        if (admission !== null) await lockPartnerDepositAdmission(tx, admission);
+        // A configured request can wait for the lock. Start its window at insertion.
+        const insertedAt =
+          admission === null
+            ? "sdp_iso_now()"
+            : `to_char(timezone('UTC', statement_timestamp()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, build_ref)
-           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb)
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, build_ref, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb,
+             ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
             `op_${randomUUID()}`,
@@ -499,7 +513,20 @@ export function createOperationsRepository(db: DatabaseClient) {
             sqlJson(buildRef),
           ]
         );
-        if (row !== null) return { record: parseRecord(row), replayed: false };
+        if (row !== null) {
+          const record = parseRecord(row);
+          if (admission !== null) {
+            const stage = "durable_admission";
+            const decision = await evaluatePartnerDepositAdmission(
+              tx,
+              admission,
+              stage,
+              record.operation.id
+            );
+            assertPartnerDepositAdmission(admission, stage, decision);
+          }
+          return { record, replayed: false };
+        }
         const prior = await tx.queryOne(
           `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${scopeSql} AND kind = ? AND request_key = ?`,
           [...scopeValues(input), intent.kind, input.requestKey]

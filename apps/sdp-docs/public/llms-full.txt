@@ -340,7 +340,7 @@ SDP never holds the funds.
 
 - **Prepare**
 
-  `POST /v1/earn/deposit` returns an unsigned transaction.
+  [Prepare a deposit](/docs/earn/deposits#prepare) to get an unsigned transaction.
 
 - **Sign and submit**
 
@@ -454,6 +454,7 @@ const prepared = await fetch(`${api}/v1/earn/deposit`, {
   headers: { ...headers, "Idempotency-Key": prepareKey },
   body: JSON.stringify(deposit),
 });
+if (!prepared.ok) throw new Error(await prepared.text());
 const { operation } = (await prepared.json()).data;
 ```
 
@@ -467,7 +468,9 @@ curl -sS https://api-devnet.solana.com/v1/earn/deposit \
   --data-binary @deposit.json
 ```
 
-SDP returns `202` with an operation that holds the unsigned transaction:
+A successful preparation returns `202` with an operation that holds the
+unsigned transaction. See [deposit limits](/docs/earn/deposits#prepare) for
+refusals when SDP configures a limit on your API key.
 
 ```json title="202 response (trimmed)"
 {
@@ -718,9 +721,9 @@ Read. Each endpoint links to its full reference.
 
 Every response puts its payload in `data`, next to a `meta` object with the
 `requestId`. Errors return `{ "error": { "code", "message" } }` with a matching
-HTTP status, plus `details` when there's more to say. The Earn-specific `409`
-reasons are in
-[integration details](/docs/earn/integration-details#refresh-and-cancel).
+HTTP status, plus `details` when there's more to say. See the `409` reasons
+for [a configured deposit limit](/docs/earn/deposits#prepare) and
+[refresh or cancellation](/docs/earn/integration-details#refresh-and-cancel).
 
 ## How the calls fit together
 
@@ -1015,6 +1018,16 @@ don't fit in one transaction, preparation fails before anything is signed.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%). Devnet has
 no swap routes, so fund a devnet deposit with the deposit token.
 
+If SDP configures a rolling deposit limit for your API key and funding mint,
+each successful preparation counts in `amount.mint` units, including swap-funded
+and unsigned deposits. Replaying a preparation with the same `Idempotency-Key`
+adds no volume.
+
+A deposit that would exceed an enforced limit returns
+`409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
+Retry with the same `Idempotency-Key` and body once capacity is available.
+A usage lookup failure returns `503`. Withdrawals bypass the deposit limit.
+
 ## Review
 
 Preparation returns `202` with an [operation](/docs/earn/api-overview#operation),
@@ -1292,6 +1305,9 @@ to see the flow, then follow the [quickstart](/docs/earn/quickstart).
   other), shows the terms and asks the wallet to sign.
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
   tracks it until it settles.
+
+If SDP configures a [deposit limit](/docs/earn/deposits#prepare) for your
+integration key, confirm the funding mints and rolling window during onboarding.
 
 ## The flow
 
@@ -37525,6 +37541,8 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-deposit
 `POST /v1/earn/deposit`
 
 Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/\{operationId\}/submit. Preparing never signs or broadcasts anything. On mainnet, funding with another supported stablecoin (USDC, USDG, PYUSD or USDT) puts the swap and the deposit in one transaction; devnet has no swap routes. If they don't fit in one transaction, preparation refuses the deposit before signing and never splits it. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body.
+
+When SDP configures a deposit limit for an API key and input mint, it counts each committed owner-address preparation once in the rolling window, even if it is never signed. Idempotent replay does not add volume. A deposit that would exceed an enforced limit returns 409 PARTNER_DEPOSIT_LIMIT before SDP returns a transaction to sign. If SDP cannot read the configured limit's usage, preparation returns 503.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

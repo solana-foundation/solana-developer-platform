@@ -4,7 +4,7 @@ import {
   type OperationStatus,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
 import { runWithSystemDatabaseIdentity, runWithTenantDatabaseIdentity } from "@/db/identity";
 import {
@@ -12,6 +12,8 @@ import {
   OPERATION_WAKE_CHANNEL,
 } from "@/db/operation-notifications";
 import { currentMoneyPrincipal, runAsMoneyPrincipal } from "@/lib/money-principal";
+import * as moneyPathEvents from "@/runtime/money-path-events";
+import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
 import { startOperationWorker } from "@/services/jobs/operation-worker";
 import * as operationRecovery from "@/services/jobs/reconcile-operations";
 import { OperationsService } from "@/services/operations.service";
@@ -165,6 +167,136 @@ describe("durable operations repository", () => {
         input({ principal: { kind: "member", userId: "different-user" } })
       )
     ).rejects.toThrow("different operation input");
+  });
+
+  describe("partner deposit amount limit", () => {
+    const apiKeyId = "key_partner";
+
+    function deposit(requestKey: string, value: string, mint = "mint"): CreateOperationInput {
+      return input({
+        principal: { kind: "api_key", apiKeyId },
+        requestKey,
+        intent: {
+          kind: "earn.deposit",
+          strategyId: "strategy_1",
+          source: { ownerAddress: "owner" },
+          amount: { mint, value },
+        },
+      });
+    }
+
+    beforeEach(() => {
+      vi.spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit").mockReturnValue({
+        mode: "enforce",
+        windowSeconds: 3600,
+        hardLimit: "1",
+      });
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+    });
+
+    it("admits one of two overlapping deposits and replays its key at the limit", async () => {
+      const inputs = [deposit("first", "0.6"), deposit("second", "0.6")];
+      const ready = deferred<void>();
+      let entered = 0;
+      const outcomes = await runWithTenantDatabaseIdentity(scope, () =>
+        Promise.allSettled(
+          inputs.map((candidate) =>
+            getDb(env).transaction(async (tx) => {
+              entered += 1;
+              if (entered === inputs.length) ready.resolve();
+              await ready.promise;
+              return createOperationsRepository(asTransactionalClient(tx)).createOrReplay(
+                candidate
+              );
+            })
+          )
+        )
+      );
+
+      const admitted = outcomes.filter((outcome) => outcome.status === "fulfilled");
+      expect(admitted).toHaveLength(1);
+      const result = admitted[0]?.value;
+      if (result === undefined) throw new Error("Expected a durable deposit");
+      expect(outcomes.find((outcome) => outcome.status === "rejected")).toMatchObject({
+        reason: { code: "PARTNER_DEPOSIT_LIMIT", statusCode: 409 },
+      });
+      expect(
+        await getDb(env).queryMany("SELECT request_key FROM operations WHERE organization_id = ?", [
+          ORG,
+        ])
+      ).toEqual([{ request_key: result.record.requestKey }]);
+
+      await expect(repository().createOrReplay(deposit("fill", "0.4"))).resolves.toMatchObject({
+        replayed: false,
+      });
+      await expect(
+        repository().createOrReplay(deposit(result.record.requestKey, "0.6"))
+      ).resolves.toMatchObject({
+        record: { operation: { id: result.record.operation.id } },
+        replayed: true,
+      });
+      await expect(repository().createOrReplay(deposit("over", "0.000001"))).rejects.toMatchObject({
+        code: "PARTNER_DEPOSIT_LIMIT",
+      });
+    });
+
+    it("retains cancelled preparations until they age out and scopes amounts to the key and input mint", async () => {
+      const { record } = await repository().createOrReplay(deposit("first", "1"));
+      await getDb(env).execute(
+        "UPDATE operations SET status = 'cancelled', next_action = NULL WHERE id = ?",
+        [record.operation.id]
+      );
+      await expect(repository().createOrReplay(deposit("retry", "1"))).rejects.toMatchObject({
+        code: "PARTNER_DEPOSIT_LIMIT",
+      });
+      await expect(
+        repository().createOrReplay(deposit("other-mint", "1", "other-mint"))
+      ).resolves.toMatchObject({
+        replayed: false,
+      });
+      await expect(
+        repository().createOrReplay({
+          ...deposit("other-key", "1"),
+          principal: { kind: "api_key", apiKeyId: "other-key" },
+        })
+      ).resolves.toMatchObject({ replayed: false });
+
+      await getDb(env).execute("UPDATE operations SET created_at = ? WHERE id = ?", [
+        new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
+        record.operation.id,
+      ]);
+      await expect(repository().createOrReplay(deposit("retry", "1"))).resolves.toMatchObject({
+        replayed: false,
+      });
+    });
+
+    it("records and reports over-limit preparations in shadow mode", async () => {
+      const logEvent = vi.spyOn(moneyPathEvents, "logEvent").mockImplementation(() => {});
+      vi.mocked(partnerDepositLimits.resolveEarnPartnerDepositLimit).mockReturnValue({
+        mode: "shadow",
+        windowSeconds: 3600,
+        hardLimit: "1",
+        softLimit: "0.5",
+      });
+      await expect(repository().createOrReplay(deposit("over-limit", "2"))).resolves.toMatchObject({
+        replayed: false,
+      });
+      expect(logEvent).toHaveBeenCalledWith(
+        "warn",
+        expect.objectContaining({
+          event: "sdp_api_earn_partner_deposit_limit_evaluated",
+          stage: "durable_admission",
+          mode: "shadow",
+          projected_amount: "2",
+          soft_limit_reached: true,
+          would_block: true,
+          blocked: false,
+        })
+      );
+    });
   });
 
   it("exact scope and forced tenant isolation protect status and signed attempts", async () => {

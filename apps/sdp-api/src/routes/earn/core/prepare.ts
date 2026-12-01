@@ -19,6 +19,7 @@ import type {
 import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, internalError, notFound } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
+import { currentMoneyPrincipal } from "@/lib/money-principal";
 import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
 import { getIdempotencyRecordKey, markIdempotencyCommitted } from "@/middleware/idempotency";
@@ -31,6 +32,11 @@ import {
   type CustodyRuntimeWalletProjection,
 } from "@/services/custody/signing/custody-runtime-target";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
+import {
+  assertPartnerDepositAdmission,
+  evaluatePartnerDepositAdmission,
+  partnerDepositAdmission,
+} from "@/services/earn/partner-deposit-admission";
 import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
@@ -595,10 +601,22 @@ export async function prepareEarnOperation(c: AppContext) {
   if (requestKey === undefined)
     throw internalError("Earn preparation requires an idempotency claim");
   const service = createOperationsService(c.env);
-  const prior = await service.replayPreparation(resolved.actor, {
-    intent: resolved.intent,
-    requestKey,
-  });
+  const request = { intent: resolved.intent, requestKey };
+  let prior = await service.replayPreparation(resolved.actor, request);
+  if (prior === null) {
+    const admission = partnerDepositAdmission(
+      resolved.actor,
+      currentMoneyPrincipal(),
+      resolved.intent
+    );
+    if (admission !== null) {
+      const stage = "preparation";
+      const decision = await evaluatePartnerDepositAdmission(getDb(c.env), admission, stage, null);
+      // The sum can see a same-key commit that the first replay lookup missed.
+      if (decision.blocked) prior = await service.replayPreparation(resolved.actor, request);
+      if (prior === null) assertPartnerDepositAdmission(admission, stage, decision);
+    }
+  }
   if (prior !== null) {
     markIdempotencyCommitted(c);
     // The stored row has no result and can trail its movement: answer with the
