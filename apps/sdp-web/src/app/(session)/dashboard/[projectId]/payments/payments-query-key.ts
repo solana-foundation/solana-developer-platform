@@ -1,6 +1,6 @@
 import type { RampFiatCurrency } from "@sdp/types/generated/ramp";
 import type { CryptoRailId } from "@sdp/types/payment-rails";
-import type { RampDirection } from "@sdp/types/payments";
+import type { PaymentRequestStatus, RampDirection } from "@sdp/types/payments";
 import type { RampProviderId } from "@sdp/types/provider-access";
 import type { Arguments } from "swr";
 
@@ -29,6 +29,16 @@ export const paymentsQueryKeys = {
   offrampTransferStatus: ({ transferId }: { transferId: string }) =>
     ["offramp-transfer-status", transferId] as const,
   paymentRequestWatch: (requestId: string) => ["payment-request-watch", requestId] as const,
+  /** One page of the Requests list, as the API reads it: its search is matched on the page. */
+  paymentRequests: ({
+    page,
+    pageSize,
+    status,
+  }: {
+    page: number;
+    pageSize: number;
+    status: PaymentRequestStatus | null;
+  }) => ["payment-requests", page, pageSize, status] as const,
   requirementsStatusPoll: ({ subjectKey }: { subjectKey: string }) =>
     ["counterparty-requirements-status-poll", subjectKey] as const,
   /** The counterparty lists a new counterparty or account appears in. */

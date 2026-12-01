@@ -1,16 +1,22 @@
 import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { withDashboardPageTrace } from "@/lib/dashboard-page-trace";
-import { requestProjectHref } from "@/lib/sdp-api";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
+import { seedDashboardRead } from "@/lib/seed-dashboard-read";
 import {
-  loadPaymentRequestsList,
   parsePaymentRequestsListParams,
-  paymentRequestsListHref,
+  readPaymentRequestsList,
 } from "./payment-requests-page.data";
 import { PaymentRequestsWorkspace } from "./payment-requests-workspace";
 
 export const dynamic = "force-dynamic";
 
+/**
+ * The Requests list. The browser owns the read of the page the URL names; the server only
+ * seeds it, unawaited. Paging, the status filter and the search navigate, so each new query
+ * renders the page again and seeds its own read.
+ */
 export default async function PaymentRequestsPage({
   searchParams,
 }: {
@@ -20,40 +26,19 @@ export default async function PaymentRequestsPage({
   if (!orgId) {
     redirect("/dashboard");
   }
-  const params = await searchParams;
-  const listState = parsePaymentRequestsListParams(params);
+  const listState = parsePaymentRequestsListParams(await searchParams);
 
-  return withDashboardPageTrace("dashboard.payment-requests.page", async ({ trace, apiClient }) => {
+  return withDashboardPageTrace("dashboard.payment-requests.page", async ({ apiClient }) => {
     // One page, as the URL names it: listing reconciles each open request on chain, so the list
-    // reads no more than it shows (see loadPaymentRequestsList).
-    const result = await trace.step("fetch_payment_requests", () =>
-      loadPaymentRequestsList(apiClient.request, listState)
-    );
-
-    trace.log({
-      ok: result.ok,
-      count: result.data.length,
-      total: result.total,
-    });
-
-    // Under Awaiting payment the total is the API's upper bound (see loadPaymentRequestsList),
-    // so a page past it is past the end all the more.
-    const lastPage = Math.max(1, Math.ceil(result.total / listState.pageSize));
-    if (result.ok && listState.page > lastPage) {
-      // A page past the end (an old link, or requests gone since) lands on the last one.
-      redirect(await requestProjectHref(paymentRequestsListHref({ ...listState, page: lastPage })));
-    }
-
+    // reads no more than it shows. Started last and never awaited: nothing after it can fail or
+    // wait, so the list reading the key is always there to see how it ends.
+    const listRead = readPaymentRequestsList(apiClient.request, listState);
     return (
-      <PaymentRequestsWorkspace
-        initialPaymentRequests={result.data}
-        total={result.total}
-        totalIsExact={result.totalIsExact}
-        hasNextPage={result.hasNextPage}
-        listState={listState}
-        initialError={result.error}
-        initialLocalErrorCode={result.localErrorCode}
-      />
+      <DashboardReadSeeds
+        seeds={[seedDashboardRead(paymentsQueryKeys.paymentRequests(listState), listRead)]}
+      >
+        <PaymentRequestsWorkspace listState={listState} />
+      </DashboardReadSeeds>
     );
   });
 }

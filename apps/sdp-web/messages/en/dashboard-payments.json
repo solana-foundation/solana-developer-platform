@@ -1334,6 +1334,7 @@
     },
     "requests": {
       "loadFailed": "Unable to load payment requests",
+      "refreshFailed": "Payment requests could not be refreshed, so this list may be out of date.",
       "staleRetryCheckList": "The earlier attempt may have created this request, and its expiry has passed. Check the list before creating it again.",
       "awaitingPayment": "Awaiting payment",
       "paid": "Paid",

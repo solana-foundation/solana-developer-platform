@@ -182,7 +182,10 @@ const TOKEN_SYMBOL_BY_MINT: ReadonlyMap<string, string> = new Map(
  * @param needle - The search, already trimmed.
  * @returns `true` when any of those fields contains the needle.
  */
-export function paymentRequestMatchesSearch(request: PaymentRequest, needle: string): boolean {
+export function paymentRequestMatchesSearch(
+  request: Pick<PaymentRequest, "amount" | "token" | "destinationAddress" | "reference">,
+  needle: string
+): boolean {
   return [
     request.amount,
     TOKEN_SYMBOL_BY_MINT.get(request.token) ?? request.token,
@@ -212,42 +215,65 @@ export function paymentRequestsListHref(state: PaymentRequestsListState): string
   return `${PAYMENT_REQUESTS_HREF}${search ? `?${search}` : ""}`;
 }
 
-export type PaymentRequestsListResult = PaymentRequestsResult & {
+const paymentRequestListRowSchema = z.object({
+  id: z.string(),
+  status: z.enum(PAYMENT_REQUEST_STATUSES),
+  amount: z.string(),
+  token: z.string(),
+  destinationAddress: z.string(),
+  reference: z.string(),
+  createdAt: z.string(),
+}) satisfies z.ZodType<
+  Pick<
+    PaymentRequest,
+    "id" | "status" | "amount" | "token" | "destinationAddress" | "reference" | "createdAt"
+  >
+>;
+
+/** A Requests list row: what the list shows and searches of a request. */
+export type PaymentRequestListRow = z.infer<typeof paymentRequestListRowSchema>;
+
+const paymentRequestsListResponseSchema = z.object({
+  data: z.object({ paymentRequests: z.array(paymentRequestListRowSchema), total: z.number() }),
+});
+
+/** One page of the Requests list as its URL names it. */
+export interface PaymentRequestsListPage {
+  rows: PaymentRequestListRow[];
+  /** How many requests the API counts for the status filter, across every page. */
+  total: number;
   /**
    * Whether `total` is exactly how many requests the status filter matches. Under Awaiting
-   * payment it is the API's count by stored status, an upper bound the list does not show (see
-   * {@link loadPaymentRequestsList}).
+   * payment it is the API's count by stored status, an upper bound the list does not show.
    */
   totalIsExact: boolean;
   /** Whether the API has a page after this one. */
   hasNextPage: boolean;
-};
+}
+
+/** Sends the list read: to the API from the server, through the dashboard's proxy from the browser. */
+type PaymentRequestsListRequest = (query: URLSearchParams) => Promise<Response>;
 
 /**
- * One page of the Requests list as its URL names it, read straight from the API's page: its
- * page, its size and its status filter. Under Awaiting payment, the rows the API returns as paid
- * are left out (see below).
- *
- * @param request - Authenticated SDP API fetcher.
- * @param state - The list's page, size and status. Its search is not sent, since the API has
- *   none: the list matches it against the page's rows (see PaymentRequestsWorkspace).
- * @returns The page's rows, how many requests the API counts in all, whether that count is exact
- *   and whether a page follows; on any failure `{ ok: false, data: [], total: 0, error, … }`.
- *   Never throws.
+ * One page of the Requests list, read straight from the API's page: its page, its size and its
+ * status filter. The search is not sent, since the API has none: the list matches it against
+ * the page's rows (see PaymentRequestsWorkspace). Under Awaiting payment, the rows the API
+ * returns as paid are left out (see below). A failed read rejects.
  */
-export async function loadPaymentRequestsList(
-  request: SdpApiClient["request"],
-  state: PaymentRequestsListState
-): Promise<PaymentRequestsListResult> {
-  const { page, pageSize, status } = state;
-  const result = await fetchPaymentRequests(request, {
-    page,
-    pageSize,
-    ...(status ? { status } : {}),
-  });
-  const hasNextPage = result.ok && page * pageSize < result.total;
-  if (!result.ok || status !== "awaiting_payment") {
-    return { ...result, totalIsExact: true, hasNextPage };
+async function readPaymentRequestsPage(
+  send: PaymentRequestsListRequest,
+  { page, pageSize, status }: Pick<PaymentRequestsListState, "page" | "pageSize" | "status">
+): Promise<PaymentRequestsListPage> {
+  const query = new URLSearchParams({ page: String(page), pageSize: String(pageSize) });
+  if (status !== null) query.set("status", status);
+  const response = await send(query);
+  if (!response.ok) {
+    throw new Error(`Payment requests read failed (${response.status}): ${await response.text()}`);
+  }
+  const { data } = paymentRequestsListResponseSchema.parse(await response.json());
+  const hasNextPage = page * pageSize < data.total;
+  if (status !== "awaiting_payment") {
+    return { rows: data.paymentRequests, total: data.total, totalIsExact: true, hasNextPage };
   }
   // The API filters by the stored status, and listing then reconciles each open request on chain:
   // one paid since it was last read comes back paid (and is saved so). Awaiting payment leaves
@@ -258,11 +284,40 @@ export async function loadPaymentRequestsList(
   // again and Paid stops missing a request paid since its last read until something reads it
   // again. Known limitation of the API, not of this list.
   return {
-    ...result,
-    data: result.data.filter((row) => row.status === "awaiting_payment"),
+    rows: data.paymentRequests.filter((row) => row.status === "awaiting_payment"),
+    total: data.total,
     totalIsExact: false,
     hasNextPage,
   };
+}
+
+/**
+ * The Requests list's read on the server, for the page to seed: it resolves to exactly what
+ * {@link fetchPaymentRequestsListFromBrowser} does for the same page, and rejects when the
+ * list cannot be read.
+ */
+export function readPaymentRequestsList(
+  request: SdpApiClient["request"],
+  state: Pick<PaymentRequestsListState, "page" | "pageSize" | "status">
+): Promise<PaymentRequestsListPage> {
+  return readPaymentRequestsPage(
+    (query) => request(`/v1/payments/requests?${query.toString()}`),
+    state
+  );
+}
+
+/** The Requests list's read from the browser, through the dashboard's proxy. */
+export function fetchPaymentRequestsListFromBrowser(
+  state: Pick<PaymentRequestsListState, "page" | "pageSize" | "status">
+): Promise<PaymentRequestsListPage> {
+  return readPaymentRequestsPage(
+    (query) =>
+      dashboardRequest(`/api/dashboard/payments/requests?${query.toString()}`, {
+        method: "GET",
+        cache: "no-store",
+      }),
+    state
+  );
 }
 
 export type PaymentRequestDetailResult =

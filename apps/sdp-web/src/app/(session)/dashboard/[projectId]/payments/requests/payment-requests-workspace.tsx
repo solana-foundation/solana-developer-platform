@@ -1,6 +1,6 @@
 "use client";
 
-import type { PaymentRequest, PaymentRequestLink, PaymentRequestStatus } from "@sdp/types/payments";
+import type { PaymentRequestLink, PaymentRequestStatus } from "@sdp/types/payments";
 import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
@@ -17,6 +17,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { type KeyboardEvent, useEffect, useMemo, useRef, useState, useTransition } from "react";
 import { toast } from "sonner";
+import { CounterpartyMenuLoading } from "@/app/(session)/dashboard/[projectId]/payments/counterparty-menu-loading";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import {
   formatDateTime,
@@ -41,10 +42,12 @@ import { REQUEST_STATUS_TONE, REQUEST_STATUS_TRANSLATION_KEYS } from "./payment-
 import {
   deriveTokenOptions,
   PAYMENT_REQUESTS_LIST_DEFAULT_PAGE_SIZE,
+  type PaymentRequestListRow,
+  type PaymentRequestsListPage,
   type PaymentRequestsListState,
-  type PaymentRequestsLocalErrorCode,
   paymentRequestMatchesSearch,
 } from "./payment-requests-page.data";
+import { usePaymentRequestsList } from "./use-payment-requests-list";
 
 function StatusBadge({
   status,
@@ -61,19 +64,6 @@ function StatusBadge({
   );
 }
 
-interface PaymentRequestsWorkspaceProps {
-  initialPaymentRequests: PaymentRequest[];
-  initialError?: string;
-  initialLocalErrorCode?: PaymentRequestsLocalErrorCode;
-  /** How many requests the API counts for the status filter, across every page. */
-  total: number;
-  /** Whether `total` is exact; when it is not, the pager shows the page without a count. */
-  totalIsExact: boolean;
-  /** Whether the API has a page after this one. */
-  hasNextPage: boolean;
-  listState: PaymentRequestsListState;
-}
-
 const REQUEST_STATUSES = Object.keys(REQUEST_STATUS_TRANSLATION_KEYS) as PaymentRequestStatus[];
 
 /** The list's rows: status, amount, where to, when, and a copy of the link. */
@@ -84,12 +74,12 @@ function PaymentRequestsTable({
   onSelect,
   onCopyLink,
 }: {
-  rows: readonly PaymentRequest[];
+  rows: readonly PaymentRequestListRow[];
   locale: string;
-  amountLabel: (request: PaymentRequest) => string;
-  onSelect: (request: PaymentRequest) => void;
+  amountLabel: (request: PaymentRequestListRow) => string;
+  onSelect: (request: PaymentRequestListRow) => void;
   /** Null for a read-only member: the link read needs a role that manages payment requests. */
-  onCopyLink: ((request: PaymentRequest) => void) | null;
+  onCopyLink: ((request: PaymentRequestListRow) => void) | null;
 }) {
   const t = useTranslations();
   const timeZone = useTimeZone();
@@ -343,20 +333,27 @@ function PaymentRequestsPagination({
     );
   }
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
-  if (pageCount === 1) return null;
+  // A saved link can name a page past the end, once requests are gone; that page keeps the
+  // pager, its back arrow landing on the last page.
+  if (page === 1 && pageCount === 1) return null;
   const rangeStart = total === 0 ? 0 : (page - 1) * pageSize + 1;
   const rangeEnd = Math.min(page * pageSize, total);
   return (
     <ArrowPagination
       page={page}
       pageCount={pageCount}
-      onPageChange={onPageChange}
+      onPageChange={(next) => onPageChange(Math.min(next, pageCount))}
       disabled={pending}
-      summary={t("DashboardPayments.requests.range", {
-        from: rangeStart,
-        to: rangeEnd,
-        total,
-      })}
+      // Past the end there are no rows to count: the pager names the page of how many.
+      summary={
+        page > pageCount
+          ? undefined
+          : t("DashboardPayments.requests.range", {
+              from: rangeStart,
+              to: rangeEnd,
+              total,
+            })
+      }
     />
   );
 }
@@ -375,26 +372,58 @@ function usePaymentRequestAmountLabel() {
       ),
     [sdpEnvironment]
   );
-  return (request: PaymentRequest) => {
+  return (request: PaymentRequestListRow) => {
     const symbol = tokenSymbolByMint.get(request.token);
     return `${formatDecimalAmount(request.amount, locale)} ${symbol ? symbol : shortenAddress(request.token)}`;
   };
 }
 
+/** The list could not be read: the panel says so. */
+function PaymentRequestsLoadFailed() {
+  const t = useTranslations();
+  return (
+    <DashboardWorkspaceOverviewPanel className="flex flex-col gap-5">
+      <p className="text-body text-error">{t("DashboardPayments.requests.loadFailed")}</p>
+    </DashboardWorkspaceOverviewPanel>
+  );
+}
+
 /**
  * The Requests list. The page, its size, the status filter and the search live in the URL. The
- * page, its size and the status load on the server (see loadPaymentRequestsList); the search is
- * matched here against that page's rows, and stays in the URL as the user pages on.
+ * page, its size and the status are read through the list's key (see readPaymentRequestsPage);
+ * the search is matched here against that page's rows, and stays in the URL as the user pages
+ * on.
  */
-export function PaymentRequestsWorkspace({
-  initialPaymentRequests,
-  initialError,
-  initialLocalErrorCode,
-  total,
-  totalIsExact,
-  hasNextPage,
+export function PaymentRequestsWorkspace({ listState }: { listState: PaymentRequestsListState }) {
+  const list = usePaymentRequestsList(listState);
+  switch (list.status) {
+    case "loading":
+      return <CounterpartyMenuLoading overview="payment-requests" />;
+    case "error":
+      return <PaymentRequestsLoadFailed />;
+    case "ready":
+      return (
+        <PaymentRequestsList
+          listPage={list.data}
+          refreshFailed={list.refreshError !== null}
+          listState={listState}
+        />
+      );
+    default:
+      return list satisfies never;
+  }
+}
+
+function PaymentRequestsList({
+  listPage,
+  refreshFailed,
   listState,
-}: PaymentRequestsWorkspaceProps) {
+}: {
+  listPage: PaymentRequestsListPage;
+  refreshFailed: boolean;
+  listState: PaymentRequestsListState;
+}) {
+  const { rows: pageRows, total, totalIsExact, hasNextPage } = listPage;
   const t = useTranslations();
   const locale = useLocale();
   const amountLabel = usePaymentRequestAmountLabel();
@@ -420,9 +449,9 @@ export function PaymentRequestsWorkspace({
   const rows = useMemo(
     () =>
       search === null
-        ? initialPaymentRequests
-        : initialPaymentRequests.filter((request) => paymentRequestMatchesSearch(request, search)),
-    [initialPaymentRequests, search]
+        ? pageRows
+        : pageRows.filter((request) => paymentRequestMatchesSearch(request, search)),
+    [pageRows, search]
   );
 
   const applyListParams = (updates: ListParamsUpdate) => {
@@ -432,7 +461,7 @@ export function PaymentRequestsWorkspace({
   };
   const listIsEmpty = total === 0 && listState.status === null && listState.search === null;
 
-  const copyLink = (row: PaymentRequest) => {
+  const copyLink = (row: PaymentRequestListRow) => {
     // Reads never carry the pay link (APE-849); the link read returns it only to a
     // member whose role may manage payment requests.
     let refusal: string | null = null;
@@ -461,11 +490,7 @@ export function PaymentRequestsWorkspace({
 
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col gap-5">
-      {initialError || initialLocalErrorCode ? (
-        <p className="text-body text-error">
-          {initialError ?? t("DashboardPayments.requests.loadFailed")}
-        </p>
-      ) : listIsEmpty ? (
+      {listIsEmpty ? (
         <ListEmptyState
           hidesPageAction={canWrite}
           message={t("DashboardPayments.requests.emptyTitle")}
@@ -502,6 +527,12 @@ export function PaymentRequestsWorkspace({
               onCommit={(search) => applyListParams({ search })}
             />
           </ListToolbar>
+          {/* A refresh that fails keeps the rows last read, and says they may be behind. */}
+          {refreshFailed ? (
+            <p className="text-meta text-tertiary">
+              {t("DashboardPayments.requests.refreshFailed")}
+            </p>
+          ) : null}
           {rows.length === 0 ? (
             <p className="py-12 text-center text-body text-tertiary">
               {t("DashboardPayments.requests.noMatches")}
