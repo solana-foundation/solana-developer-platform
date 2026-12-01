@@ -164,7 +164,7 @@ proposer re-reads the wallet row and Connection, checks connection, account, vau
 and network against the stored intent, and makes the same live money-admission decision a signature
 makes. A local refusal marks the intent failed without a POST. Credentials never leave the waist,
 and previously decrypted credentials are never carried from preparation into submission. Only the
-proposer may call `createFireblocksTransfer` (`pnpm check:value-movement`). This adds no Fireblocks
+proposer may call `createFireblocksTransfersFromCredential` (`pnpm check:value-movement`). This adds no Fireblocks
 or Solana RPC requests.
 The request returns `processing` while approval is pending. Dashboard transfer
 reads reconcile with GET by external ID. The recovery worker can also POST a

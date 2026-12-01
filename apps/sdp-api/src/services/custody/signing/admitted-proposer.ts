@@ -25,6 +25,7 @@ import {
   MoneyMovementRefusedError,
 } from "@/lib/money-admission";
 import { createFireblocksTransfersFromCredential } from "./provider-adapter-factory";
+import type { CustodyTransfers } from "./wallet-signer";
 
 /**
  * What a provider-built transfer is bound to when SDP records it: the exact Connection, provider
@@ -277,7 +278,8 @@ export function admittedTransferProposer(
       return { state: destinationState(entries, asset.id, destination.address), assetId: asset.id };
     },
     async propose(request) {
-      let access: ProposalAccess;
+      let transfers: CustodyTransfers;
+      let wallet: WalletRef;
       try {
         // Both reads are by primary key and independent, so they run together. The credential is
         // read fresh: nothing captured at prepare time is ever submitted.
@@ -290,13 +292,15 @@ export function admittedTransferProposer(
           subjectId: context.custodyWalletId,
         });
         assertBoundTo(live, request.intent, request.sourceAddress);
-        access = live;
+        // Built here, so a credential or wallet that cannot be used refuses before anything is sent.
+        transfers = await transfersOf(live, admitted);
+        wallet = proposalWallet(live);
       } catch (error) {
         throw new ProposalNotSentError(error);
       }
-      return (await transfersOf(access)).create({
+      return transfers.create({
         externalId: request.externalId,
-        wallet: walletOf(access),
+        wallet,
         assetId: request.intent.assetId,
         destinationAddress: request.destination,
         amount: request.amount,
@@ -307,15 +311,22 @@ export function admittedTransferProposer(
   };
 }
 
-function transfersOf(access: ProposalAccess) {
+/** The proposer decides admission from live rows immediately before it creates a transfer. */
+const admitted = async (): Promise<void> => {};
+
+/** Recovery reads and cancels: a handle built for it can never create. */
+export async function neverCreates(): Promise<void> {
+  throw new Error("This custody handle cannot create at the provider");
+}
+
+function transfersOf(access: ProposalAccess, admit: () => Promise<void>) {
   return createFireblocksTransfersFromCredential(
     { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
-    // The proposer decides admission from live rows immediately before it creates a transfer.
-    async () => {}
+    admit
   );
 }
 
-function walletOf(access: ProposalAccess): WalletRef {
+export function proposalWallet(access: ProposalAccess): WalletRef {
   return {
     walletId: normalizeFireblocksWalletId(access.vaultAccountId),
     address: address(access.publicKey),
@@ -342,9 +353,9 @@ async function readRecorded(
   externalId: string
 ): Promise<Transfer | null> {
   return answered(
-    (await transfersOf(access)).read(
+    (await transfersOf(access, neverCreates)).read(
       { by: "external_id", id: externalId },
-      { wallet: walletOf(access), assetId: recorded.assetId }
+      { wallet: proposalWallet(access), assetId: recorded.assetId }
     )
   );
 }
@@ -380,7 +391,7 @@ export function proposalRecovery(
       // still verified against the recorded intent before the only mutation this can make.
       const transfer = await readRecorded(access, binding, externalId);
       if (transfer === null || transfer.phase !== "pending") return false;
-      return (await transfersOf(access)).cancel(transfer.providerId);
+      return (await transfersOf(access, neverCreates)).cancel(transfer.providerId);
     },
   };
 }
@@ -415,7 +426,7 @@ export function proposalCanceller(
     },
     prepare: loadAccess,
     async cancel(transactionId, access) {
-      return (await transfersOf(access)).cancel(transactionId);
+      return (await transfersOf(access, neverCreates)).cancel(transactionId);
     },
   };
 }

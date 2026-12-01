@@ -191,6 +191,16 @@ function throwApiError(cause: unknown, signal: AbortSignal): never {
   throw cause;
 }
 
+/** A read that found no verdict yet: the request is still waiting, or the read carries none. */
+function isUndecidedRead(record: ProviderCallRecord & { outcome: "succeeded" }): boolean {
+  if (record.operation !== "proposal.read" && record.operation !== "transfer.read") return false;
+  return (
+    record.verdict === null ||
+    record.verdict.phase === "pending" ||
+    record.verdict.phase === "executing"
+  );
+}
+
 function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {
   const startedAt = Date.now() - record.durationMs;
   if (record.outcome === "failed") {
@@ -200,8 +210,8 @@ function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails)
       `Custody provider verdict: failed (${record.verdict.providerStatus})`
     );
     logVendorCallFailure(record.provider, record.operation, refusal, startedAt, details);
-  } else if (record.operation !== "proposal.read" || record.verdict?.phase !== "pending") {
-    // A proposal is read every second while it waits; only a read that decides it is logged.
+  } else if (!isUndecidedRead(record)) {
+    // A proposal or transfer is read many times while it waits; only a read that decides it is logged.
     logVendorCallSuccess(record.provider, record.operation, startedAt, details);
   }
 }

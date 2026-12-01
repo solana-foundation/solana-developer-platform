@@ -10,6 +10,7 @@ import type {
 } from "#/provider";
 import {
   FIREBLOCKS_SIGN_ONLY_OPERATION,
+  FIREBLOCKS_SIGNING_OPERATIONS,
   FIREBLOCKS_TRANSACTIONS_PATH,
   FIREBLOCKS_TRANSFER_OPERATION,
   type FireblocksTransaction,
@@ -25,9 +26,9 @@ import {
 import { fireblocksProposal, fireblocksTransfer } from "./status";
 
 /**
- * Fireblocks vault accounts. Custody Proposals only: every signature is a sign-only request that
- * is created, read until Fireblocks decides, and cancelled if SDP gives up on it. The wallet id
- * is the vault account id.
+ * Fireblocks vault accounts. It has no Direct Signing: every signature is a sign-only request
+ * that is created, read until Fireblocks decides, and cancelled if SDP gives up on it. A transfer
+ * is built, signed and broadcast by Fireblocks. The wallet id is the vault account id.
  */
 export const fireblocksProvider = {
   id: "fireblocks",
@@ -62,11 +63,12 @@ export const fireblocksProvider = {
       );
     },
     async read(send, ref, wallet): Promise<Proposal | null> {
-      const transaction = await signOnlyRequest(send, ref, wallet);
+      const transaction = await signingRequest(send, ref, wallet, [FIREBLOCKS_SIGN_ONLY_OPERATION]);
       return transaction && fireblocksProposal(transaction);
     },
     async status(send, ref, wallet): Promise<ProposalStatus | null> {
-      const transaction = await signOnlyRequest(send, ref, wallet);
+      // A request recorded before sign-only program calls can still be followed to its end.
+      const transaction = await signingRequest(send, ref, wallet, FIREBLOCKS_SIGNING_OPERATIONS);
       return transaction && { providerId: transaction.id, providerStatus: transaction.status };
     },
     cancel: cancelTransaction,
@@ -90,6 +92,7 @@ export const fireblocksProvider = {
               amount,
               note,
             }),
+            idempotencyKey: externalId,
           })
         )
       );
@@ -98,7 +101,7 @@ export const fireblocksProvider = {
       const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
       if (response.status === 404) return null;
       const transaction = parseAnswer(fireblocksTransactionSchema, response);
-      if (!isRequestOf(transaction, ref, FIREBLOCKS_TRANSFER_OPERATION, assetId, wallet)) {
+      if (!isRequestOf(transaction, ref, [FIREBLOCKS_TRANSFER_OPERATION], assetId, wallet)) {
         throw new ProviderCallError("conflict", response.status);
       }
       return fireblocksTransfer(transaction);
@@ -107,17 +110,18 @@ export const fireblocksProvider = {
   },
 } as const satisfies CustodyProviderDefinition;
 
-/** The sign-only request SDP created for this wallet, or null when Fireblocks holds none. */
-async function signOnlyRequest(
+/** The signing request SDP created for this wallet, or null when Fireblocks holds none. */
+async function signingRequest(
   send: Send,
   ref: ProposalRef,
-  wallet: WalletRef
+  wallet: WalletRef,
+  operations: readonly string[]
 ): Promise<FireblocksTransaction | null> {
   const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
   if (response.status === 404) return null;
   const transaction = parseAnswer(fireblocksTransactionSchema, response);
   const assetId = custodyClusterConfig().fireblocks.nativeAsset;
-  if (!isRequestOf(transaction, ref, FIREBLOCKS_SIGN_ONLY_OPERATION, assetId, wallet)) {
+  if (!isRequestOf(transaction, ref, operations, assetId, wallet)) {
     throw new ProviderCallError("conflict", response.status);
   }
   return transaction;
@@ -135,13 +139,14 @@ async function cancelTransaction(send: Send, providerId: string): Promise<boolea
 function isRequestOf(
   transaction: FireblocksTransaction,
   ref: ProposalRef,
-  operation: string,
+  operations: readonly string[],
   assetId: string,
   wallet: WalletRef
 ): boolean {
   return (
     (ref.by === "provider_id" ? transaction.id : transaction.externalTxId) === ref.id &&
-    transaction.operation === operation &&
+    transaction.operation !== undefined &&
+    operations.includes(transaction.operation) &&
     transaction.assetId === assetId &&
     transaction.source?.type === "VAULT_ACCOUNT" &&
     transaction.source.id === wallet.walletId

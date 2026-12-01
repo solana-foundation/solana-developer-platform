@@ -1,5 +1,10 @@
-import { ProviderCallError, type Transfer, type TransferSettlement } from "@sdp/custody/outcome";
-import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
+import { CUSTODY_CLUSTER_CONFIG } from "@sdp/custody/cluster-config";
+import {
+  isProviderRefusal,
+  type ProviderRefusal,
+  type Transfer,
+  type TransferSettlement,
+} from "@sdp/custody/outcome";
 import { compareDecimalAmounts, parseDecimalAmount } from "@sdp/solana/amount";
 import {
   type CustodyProposalEvent,
@@ -72,6 +77,13 @@ function providerFailure(transfer: Transfer): string {
   return `Fireblocks ${transfer.providerStatus}${subStatus}.${next}`;
 }
 
+/** Whether a fee was charged in SOL, under either cluster's name for it. */
+function isSolFeeAsset(asset: string): boolean {
+  return Object.values(CUSTODY_CLUSTER_CONFIG).some(
+    (cluster) => cluster.fireblocks.nativeAsset === asset
+  );
+}
+
 interface FailureRecord {
   error: string;
   providerData: { executionFailure?: { code: "CUSTODY_POLICY_REFUSED" } };
@@ -93,30 +105,18 @@ function failureRecord(transfer: Transfer): FailureRecord {
 }
 
 /**
- * What a payment records when the provider refused to create its transfer, or null when the
- * create may have been accepted: no answer, a provider fault, a conflict or an answer SDP could
- * not read all leave the payment for recovery, which finds the transfer by the payment's id.
+ * What a payment records when the provider refused to create its transfer. Every other failed
+ * create may have been accepted and leaves the payment for recovery, which finds the transfer
+ * by the payment's id.
  */
-function createRefusal(error: ProviderCallError): string | null {
-  switch (error.kind) {
-    case "credential":
-      return "Fireblocks refused this API user. Check the API user's permissions for this vault and transfer.";
-    case "rate_limited":
-      return "Fireblocks is limiting requests for this workspace. Try the payment again shortly.";
-    case "rejected":
-      return "Fireblocks rejected this transfer request. Check the destination and the workspace's transfer policy.";
-    case "no_answer":
-    case "provider_fault":
-    case "unreadable_answer":
-    case "invalid_signature":
-    case "conflict":
-      return null;
-    default: {
-      const unhandled: never = error.kind;
-      throw new Error(`Unhandled provider call failure: ${String(unhandled)}`);
-    }
-  }
-}
+const CREATE_REFUSAL_MESSAGES = {
+  credential:
+    "Fireblocks refused this API user. Check the API user's permissions for this vault and transfer.",
+  rate_limited:
+    "Fireblocks is limiting requests for this workspace. Try the payment again shortly.",
+  rejected:
+    "Fireblocks rejected this transfer request. Check the destination and the workspace's transfer policy.",
+} as const satisfies Record<ProviderRefusal, string>;
 
 /**
  * Records a provider verdict on the payment. `detail` is false for the answer to a create, which
@@ -140,7 +140,7 @@ async function persistResult(
     assertSettlement(row, settlement);
   }
   let fee: number | undefined;
-  if (settlement?.networkFee && isFireblocksNativeAsset(settlement.networkFee.asset)) {
+  if (settlement?.networkFee && isSolFeeAsset(settlement.networkFee.asset)) {
     try {
       const lamports = parseDecimalAmount(settlement.networkFee.amount, 9);
       if (lamports <= BigInt(Number.MAX_SAFE_INTEGER)) fee = Number(lamports);
@@ -271,8 +271,8 @@ export async function submitProposedTransfer(
     }
     // Anything but a refusal may follow acceptance: keep the claim and recover by the payment's
     // id. Uncertainty is never permission to resend.
-    const refused = error instanceof ProviderCallError ? createRefusal(error) : null;
-    if (refused !== null) {
+    if (isProviderRefusal(error)) {
+      const refused = CREATE_REFUSAL_MESSAGES[error.kind];
       return (
         await recordSubmissionRefusal(
           ledger,
@@ -295,7 +295,7 @@ export async function submitProposedTransfer(
   }
 }
 
-/** Validates provider binding and exact settlement before the shared transition. */
+/** Validates exact settlement before the shared transition; the read already refused any other transaction. */
 export async function applyProposalObservation(
   ledger: ProposalLedger,
   row: PaymentTransferRow,
@@ -558,6 +558,7 @@ async function observeManualCancellation(
 function assertSettlement(row: PaymentTransferRow, settlement: TransferSettlement): void {
   const { amount, netAmount, requestedAmount } = settlement;
   if (
+    settlement.destinationAddress === null ||
     settlement.destinationAddress !== row.destination_address ||
     !row.amount ||
     !amount ||

@@ -86,6 +86,13 @@ export const PROVIDER_CALL_FAILURES = {
 
 export type ProviderCallFailure = keyof typeof PROVIDER_CALL_FAILURES;
 
+/** The failures that prove the provider refused the request: nothing was started. */
+export type ProviderRefusal = {
+  [Kind in ProviderCallFailure]: (typeof PROVIDER_CALL_FAILURES)[Kind]["mayHaveExecuted"] extends false
+    ? Kind
+    : never;
+}[ProviderCallFailure];
+
 /** Carries the failure kind and the HTTP status only, never provider wording or a response body. */
 export class ProviderCallError extends Error {
   readonly mayHaveExecuted: boolean;
@@ -104,6 +111,18 @@ export class ProviderCallError extends Error {
     this.name = "ProviderCallError";
     this.mayHaveExecuted = PROVIDER_CALL_FAILURES[kind].mayHaveExecuted;
   }
+
+  /** The failure kind and HTTP status as one word, for logs that record an error's code. */
+  get code(): string {
+    return this.httpStatus === null ? this.kind : `${this.kind}_${this.httpStatus}`;
+  }
+}
+
+/** Whether a call failed because the provider refused the request, so nothing was started. */
+export function isProviderRefusal(
+  error: unknown
+): error is ProviderCallError & { kind: ProviderRefusal } {
+  return error instanceof ProviderCallError && !error.mayHaveExecuted;
 }
 
 function failureForStatus(status: number): ProviderCallFailure {

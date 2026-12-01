@@ -1,7 +1,7 @@
-import type { ProposalStatus, WalletRef } from "@sdp/custody/provider";
-import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
-import { address } from "@solana/kit";
-import type { ProposalAccess } from "./admitted-proposer";
+import { ProviderCallError } from "@sdp/custody/outcome";
+import type { ProposalStatus } from "@sdp/custody/provider";
+import { conflict } from "@/lib/errors";
+import { neverCreates, type ProposalAccess, proposalWallet } from "./admitted-proposer";
 import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
 
 /**
@@ -29,17 +29,22 @@ export function signingProposalObserver(
   const proposalsOf = (access: ProposalAccess) =>
     createFireblocksProposalsFromCredential(
       { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
-      // Nothing is created here, so admission is never asked.
-      async () => {}
+      neverCreates
     );
   return {
     async status(externalId) {
       const access = await loadAccess();
-      const wallet: WalletRef = {
-        walletId: normalizeFireblocksWalletId(access.vaultAccountId),
-        address: address(access.publicKey),
-      };
-      return (await proposalsOf(access)).status({ by: "external_id", id: externalId }, wallet);
+      try {
+        return await (await proposalsOf(access)).status(
+          { by: "external_id", id: externalId },
+          proposalWallet(access)
+        );
+      } catch (error) {
+        // An answer about another request than the one recorded for this wallet.
+        if (error instanceof ProviderCallError && error.kind === "conflict")
+          throw conflict("Fireblocks proposal identity changed");
+        throw error;
+      }
     },
     prepare: loadAccess,
     async cancel(providerId, access) {
