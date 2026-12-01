@@ -19,6 +19,7 @@ import type {
   CreateTransferRequest,
   ProposalRef,
   ProviderResponse,
+  Send,
   SignRequest,
   TransferExpectation,
 } from "#/provider";
@@ -357,4 +358,47 @@ describe("fireblocksProvider", () => {
     await expect(reading).rejects.toBeInstanceOf(ProviderCallError);
     await expect(reading).rejects.toMatchObject({ kind: "unreadable_answer" });
   });
+
+  it("reads a vault by its id, with whether it holds the asset's wallet", async () => {
+    const { sent, send } = vaultAnswering({
+      status: 200,
+      body: { id: "7", name: "Treasury", assets: [{ id: "SOL_TEST" }] },
+    });
+
+    await expect(fireblocksProvider.vaults.read(send, "7", "SOL_TEST")).resolves.toEqual({
+      id: "7",
+      name: "Treasury",
+      hasSolanaWallet: true,
+    });
+    expect(sent).toEqual([{ method: "GET", path: "/v1/vault/accounts/7" }]);
+  });
+
+  it("leaves a vault create answered with an unreadable success without a verdict", async () => {
+    const { send } = vaultAnswering({ status: 200, body: null });
+
+    const creating = fireblocksProvider.vaults.create(send, {
+      name: "sdp-project",
+      customerRefId: "org",
+    });
+
+    await expect(creating).rejects.toBeInstanceOf(ProviderCallError);
+    await expect(creating).rejects.toMatchObject({ kind: "unreadable_answer", httpStatus: 200 });
+  });
+
+  it("refuses a vault answer about another vault as a conflict", async () => {
+    const { send } = vaultAnswering({
+      status: 200,
+      body: { id: "8", name: "Treasury", assets: [{ id: "SOL_TEST" }] },
+    });
+
+    await expect(fireblocksProvider.vaults.read(send, "7", "SOL_TEST")).rejects.toMatchObject({
+      code: "CONFLICT",
+    });
+  });
 });
+
+function vaultAnswering(response: ProviderResponse) {
+  const { sent, sender } = recordingSender(async () => response);
+  const send: Send = (request) => sender(request, new AbortController().signal);
+  return { sent, send };
+}
