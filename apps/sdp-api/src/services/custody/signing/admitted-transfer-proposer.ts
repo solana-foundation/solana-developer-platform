@@ -20,9 +20,9 @@ import { address } from "@solana/kit";
 import { z } from "zod";
 import { AppError, badRequest, conflict, serviceUnavailable } from "@/lib/errors";
 import { type MoneyAdmissionDecision, MoneyMovementRefusedError } from "@/lib/money-admission";
+import type { CustodyTransfers } from "./admitted-signer";
 import { createFireblocksTransfersFromCredential } from "./provider-adapter-factory";
 import { assertWalletMovementAdmitted } from "./signer-admission";
-import type { CustodyTransfers } from "./wallet-signer";
 
 /**
  * What a provider-built transfer is bound to when SDP records it: the exact Connection, provider

@@ -11,8 +11,8 @@ import {
 } from "@solana/kit";
 import { conflict, custodyPolicyRefused } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
+import type { WalletSignerFactory } from "./admitted-signer";
 import { boundSigningTime } from "./signing-timeout";
-import type { WalletSignerFactory } from "./wallet-signer";
 
 /** A provider's signer taken from its keychain adapter, for providers not yet on the custody client. */
 export function keychainSigner(

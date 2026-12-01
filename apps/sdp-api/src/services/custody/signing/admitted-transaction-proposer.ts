@@ -17,15 +17,15 @@ import {
 } from "@solana/kit";
 import { badRequest, conflict } from "@/lib/errors";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
+import type { CustodyProposals } from "./admitted-signer";
 import {
   type ProposalAccess,
   ProposalNotSentError,
   refuseMismatchedAnswer,
   rethrowProposalAdmissionError,
-} from "./admitted-proposer";
+} from "./admitted-transfer-proposer";
 import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
 import { assertWalletMovementAdmitted } from "./signer-admission";
-import type { CustodyProposals } from "./wallet-signer";
 
 /** Normalized progress for a sign-only transaction proposal; chain settlement is elsewhere. */
 export interface TransactionProposalObservation {

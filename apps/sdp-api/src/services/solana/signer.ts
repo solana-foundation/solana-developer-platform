@@ -1,14 +1,14 @@
 import type { WaistMovement } from "@sdp/types/movements";
 import type { SdpModule } from "@sdp/types/release-channels";
 import type { TransactionSigner } from "@solana/kit";
+import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
   CustodyProposalCanceller,
   CustodyProposalReader,
   CustodyProposalRecovery,
   CustodyTransferProposer,
   TransferProposalIntent,
-} from "@/services/custody/signing/admitted-proposer";
-import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import { createSigningService } from "@/services/custody/signing.service";
 import type { Env } from "@/types/env";

@@ -102,7 +102,7 @@ export const CAPABILITIES = [
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
-    allow: [`${API}/services/custody/signing/admitted-proposer.ts`],
+    allow: [`${API}/services/custody/signing/admitted-transfer-proposer.ts`],
   },
   {
     id: "custody-proposal-recovery",
@@ -117,15 +117,21 @@ export const CAPABILITIES = [
     id: "custody-proposal-recovery-construction",
     why: "Builds cancellation authority from retained access; only the custody runtime waist may.",
     symbols: [
-      { file: `${API}/services/custody/signing/admitted-proposer.ts`, name: "proposalRecovery" },
-      { file: `${API}/services/custody/signing/admitted-proposer.ts`, name: "proposalCanceller" },
+      {
+        file: `${API}/services/custody/signing/admitted-transfer-proposer.ts`,
+        name: "proposalRecovery",
+      },
+      {
+        file: `${API}/services/custody/signing/admitted-transfer-proposer.ts`,
+        name: "proposalCanceller",
+      },
       {
         file: `${API}/services/custody/signing/signing-proposal-observer.ts`,
         name: "signingProposalObserver",
       },
     ],
     owners: [
-      `${API}/services/custody/signing/admitted-proposer.ts`,
+      `${API}/services/custody/signing/admitted-transfer-proposer.ts`,
       `${API}/services/custody/signing/signing-proposal-observer.ts`,
     ],
     allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
@@ -164,17 +170,17 @@ export const CAPABILITIES = [
     why: "Binds a provider definition to a sender; only the custody signer, which admits every signature, may.",
     symbols: [{ file: "packages/sdp-custody/src/client.ts", name: "createCustodyClient" }],
     owners: [CUSTODY_PACKAGE],
-    allow: [`${API}/services/custody/signing/wallet-signer.ts`],
+    allow: [`${API}/services/custody/signing/admitted-signer.ts`],
   },
   {
-    id: "wallet-signer",
+    id: "admitted-signer",
     why: "Builds a custody signer from a resolved sender; only the signer factory, whose signers the custody signer waist admits, may.",
     symbols: [
-      { file: `${API}/services/custody/signing/wallet-signer.ts`, name: "walletSigner" },
-      { file: `${API}/services/custody/signing/wallet-signer.ts`, name: "custodyProposals" },
-      { file: `${API}/services/custody/signing/wallet-signer.ts`, name: "custodyTransfers" },
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "walletSigner" },
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "custodyProposals" },
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "custodyTransfers" },
     ],
-    owners: [`${API}/services/custody/signing/wallet-signer.ts`],
+    owners: [`${API}/services/custody/signing/admitted-signer.ts`],
     allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
@@ -184,7 +190,7 @@ export const CAPABILITIES = [
       { file: `${API}/services/custody/signing/sign-with-wallet.ts`, name: "signWithWallet" },
     ],
     owners: [`${API}/services/custody/signing/sign-with-wallet.ts`],
-    allow: [`${API}/services/custody/signing/wallet-signer.ts`],
+    allow: [`${API}/services/custody/signing/admitted-signer.ts`],
   },
   {
     id: "custody-provider-sender",

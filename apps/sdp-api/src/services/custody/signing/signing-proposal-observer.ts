@@ -4,7 +4,7 @@ import {
   type ProposalAccess,
   proposalWallet,
   refuseMismatchedAnswer,
-} from "./admitted-proposer";
+} from "./admitted-transfer-proposer";
 import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
 
 /**

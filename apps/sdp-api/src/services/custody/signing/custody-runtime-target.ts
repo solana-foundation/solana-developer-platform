@@ -51,6 +51,7 @@ import {
   provisionFireblocksVaultAccount,
   provisionPrivyWallet,
 } from "@/services/custody/provisioning";
+import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
 import {
   createFireblocksSignerFromCredential,
   createPrivySignerFromCredential,
@@ -61,7 +62,6 @@ import {
   assertWalletMovementAdmitted,
   type SignerCredentialBinding,
 } from "@/services/custody/signing/signer-admission";
-import type { WalletSignerFactory } from "@/services/custody/signing/wallet-signer";
 import { assertCustodyProviderCanCreateWallet } from "@/services/custody-provider-lifecycle.service";
 import {
   assertCustodyProviderEntitled,
@@ -73,6 +73,11 @@ import {
 } from "@/services/provider-availability.service";
 import type { CustodyWalletIdempotency } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
+import {
+  admittedTransactionProposer,
+  type CustodyTransactionProposer,
+  fireblocksProposals,
+} from "./admitted-transaction-proposer";
 import {
   admittedTransferProposer,
   type CustodyProposalCanceller,
@@ -86,12 +91,7 @@ import {
   proposalRecovery,
   rethrowProposalAdmissionError,
   type TransferProposalIntent,
-} from "./admitted-proposer";
-import {
-  admittedTransactionProposer,
-  type CustodyTransactionProposer,
-  fireblocksProposals,
-} from "./admitted-transaction-proposer";
+} from "./admitted-transfer-proposer";
 import { privyWalletExternalId } from "./provider-wallet-lifecycle";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
