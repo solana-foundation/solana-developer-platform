@@ -82,16 +82,14 @@ export async function createOrgTransferDestinationCheckForCustodyWallet<
   projectId: string,
   custodyWalletId: string,
   movement: WaistMovement<Module>
-): Promise<Pick<CustodyTransferProposer, "address" | "checkDestination"> | null> {
+): Promise<Pick<CustodyTransferProposer, "checkDestination"> | null> {
   const proposer = await createSigningService(env).getTransferProposerForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
     movement
   );
-  return proposer
-    ? { address: proposer.address, checkDestination: proposer.checkDestination }
-    : null;
+  return proposer ? { checkDestination: proposer.checkDestination } : null;
 }
 
 /** Read-only recovery for a recorded proposal, bound to its intent. It never creates a transfer. */

@@ -912,10 +912,7 @@ export class CustodyRuntimeTargets {
   ): Promise<CustodyProposalRecovery> {
     const identity = currentDatabaseIdentity();
     if (identity?.kind !== "system" || identity.component !== "cron:reconcile-custody-proposals") {
-      throw new AppError(
-        "INTERNAL_ERROR",
-        "Custody proposal recovery requires the recovery worker"
-      );
+      throw internalError("Custody proposal recovery requires the recovery worker");
     }
     return proposalRecovery(
       async () =>
