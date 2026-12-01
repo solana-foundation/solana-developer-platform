@@ -1,4 +1,5 @@
 import {
+  MOONPAY_RAMP_SETTLEMENT_STATUSES,
   PAYMENT_TRANSFER_STATUSES,
   PAYMENT_TRANSFER_TYPES,
   RAMP_DELIVERY_MISMATCH_REASONS,
@@ -10,7 +11,7 @@ import type { PaymentTransferDetail } from "./transaction-detail.data";
 
 const moonpaySettlementSchema = z.object({
   provider: z.literal("moonpay"),
-  status: z.enum(["completed", "failed"]),
+  status: z.enum(MOONPAY_RAMP_SETTLEMENT_STATUSES),
   transactionId: z.string(),
   baseCurrencyCode: z.string(),
   baseCurrencyAmount: z.number(),

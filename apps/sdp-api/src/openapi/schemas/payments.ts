@@ -1,6 +1,7 @@
 import { COUNTERPARTY_ENTITY_TYPES } from "@sdp/types/counterparties";
 import { OFFRAMP_CRYPTO_RAILS, ONRAMP_CRYPTO_RAILS } from "@sdp/types/payment-rails";
 import {
+  MOONPAY_RAMP_SETTLEMENT_STATUSES,
   PAYMENT_REQUEST_STATUSES,
   type PaymentRampQuote,
   paymentSubscriptionCollectionAttemptMetadataSchema,
@@ -305,7 +306,7 @@ const rampDeliveryMismatchSchema = z
 const moonpayRampSettlementSchema = z
   .object({
     provider: z.literal("moonpay"),
-    status: z.enum(["completed", "failed"]),
+    status: z.enum(MOONPAY_RAMP_SETTLEMENT_STATUSES),
     transactionId: z.string().openapi({ description: "MoonPay transaction id." }),
     baseCurrencyCode: z.string().openapi({ description: "Fiat currency paid." }),
     baseCurrencyAmount: z.number().openapi({ description: "Fiat amount paid." }),

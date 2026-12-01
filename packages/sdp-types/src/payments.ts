@@ -472,10 +472,15 @@ export const PAYMENT_TRANSFER_STATUS_TONE = {
   expired: "neutral",
 } as const satisfies Record<PaymentTransferStatus, PaymentTransferStatusTone>;
 
+/** The terminal MoonPay statuses a settlement is captured at. */
+export const MOONPAY_RAMP_SETTLEMENT_STATUSES = ["completed", "failed"] as const;
+
+export type MoonpayRampSettlementStatus = (typeof MOONPAY_RAMP_SETTLEMENT_STATUSES)[number];
+
 /** MoonPay transaction economics, captured verbatim from a terminal webhook. */
 export interface MoonpayRampSettlement {
   provider: "moonpay";
-  status: "completed" | "failed";
+  status: MoonpayRampSettlementStatus;
   /** MoonPay's own transaction id — the key for their transaction receipt page. */
   transactionId: string;
   baseCurrencyCode: string;
