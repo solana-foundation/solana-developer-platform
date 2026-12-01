@@ -13,13 +13,7 @@ import {
   updateCounterpartyAccountRequestSchema,
   updateCounterpartyRequestSchema,
 } from "@/openapi/schemas/counterparties";
-import {
-  DOCS_GROUP,
-  errorResponses,
-  jsonContent,
-  projectScopeHeaders,
-  projectScopeWithDeclaredIdempotencyHeaders,
-} from "./helpers";
+import { DOCS_GROUP, declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
   counterpartyAccountResponse,
   counterpartyFieldOptionsResponse,
@@ -38,7 +32,7 @@ export const COUNTERPARTY_GROUPS = {
 
 // Matches each route's `idempotent({ key: "accepted", serverErrors: "store" })`
 // step (ADR 0009); spec.test.ts checks.
-const keyAcceptedHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const keyAcceptedHeaders = declaredIdempotencyHeaders({
   key: "accepted",
   serverErrors: "store",
 });
@@ -54,9 +48,6 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     description:
       "Returns the enum option sets and country list needed to build a counterparty form.",
     security: [{ apiKeyAuth: [] }],
-    request: {
-      headers: projectScopeHeaders,
-    },
     responses: {
       200: {
         description: "Counterparty field options",
@@ -76,7 +67,6 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     description: "Lists counterparties for the authenticated organization.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: listCounterpartiesQuerySchema,
     },
     responses: {
@@ -124,7 +114,6 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     description: "Gets counterparty details by id.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         counterpartyId: counterpartyIdParamSchema,
       }),
@@ -178,7 +167,6 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
       "Evaluates whether a counterparty is ready to create a quote with the selected ramp provider and returns any fields or provider-hosted actions still required.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         counterpartyId: counterpartyIdParamSchema,
       }),
@@ -228,7 +216,6 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
       "Lists payment accounts for a counterparty. Crypto-wallet accounts can be used by payment flows that send funds to a counterparty wallet.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         counterpartyId: counterpartyIdParamSchema,
       }),
@@ -254,7 +241,6 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
       "Lists provider-owned fiat payout accounts for a counterparty. Provider details are fetched just in time and account numbers are returned only as last-four digits.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         counterpartyId: counterpartyIdParamSchema,
       }),
@@ -308,7 +294,6 @@ export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
     description: "Gets a counterparty payment account by id.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: counterpartyAccountPathParamsSchema,
     },
     responses: {

@@ -6,7 +6,7 @@ import {
   updateApiKeyRequestSchema,
 } from "@/openapi/schemas/api-keys";
 import { apiKeyIdParamSchema, errorResponseSchema } from "@/openapi/schemas/base";
-import { errorResponses, jsonContent, projectScopeHeaders } from "./helpers";
+import { errorResponses, jsonContent } from "./helpers";
 import {
   actionSuccessResponse,
   apiKeyCreateResponse,
@@ -31,9 +31,6 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     operationId: "listApiKeys",
     description: "Lists API keys for the authenticated organization.",
     security: [{ clerkBearerAuth: [] }],
-    request: {
-      headers: projectScopeHeaders,
-    },
     responses: {
       200: {
         description: "API keys",
@@ -52,7 +49,6 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     description: "Creates a new API key. The full key is returned once.",
     security: [{ clerkBearerAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       body: {
         required: true,
         content: jsonContent(createApiKeyRequestSchema),
@@ -76,7 +72,6 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     description: "Gets API key details by id.",
     security: [{ clerkBearerAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         keyId: apiKeyIdParamSchema,
       }),
@@ -99,7 +94,6 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     description: "Updates API key attributes. Use null to clear optional fields.",
     security: [{ clerkBearerAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         keyId: apiKeyIdParamSchema,
       }),
@@ -126,7 +120,6 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
     description: "Rotates an API key and returns the new key plus the old key grace period.",
     security: [{ clerkBearerAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         keyId: apiKeyIdParamSchema,
       }),
@@ -154,7 +147,6 @@ export function registerApiKeyPaths(registry: OpenAPIRegistry) {
       "Deactivates (soft deletes) an API key and invalidates it immediately. Recurring payments the key activated keep collecting: a schedule outlives the key that set it up. If the key may be compromised, set `cancelRecurringPayments` to cancel them as well.",
     security: [{ clerkBearerAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         keyId: apiKeyIdParamSchema,
       }),

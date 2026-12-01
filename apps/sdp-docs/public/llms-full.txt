@@ -1925,10 +1925,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string`
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
@@ -2233,10 +2229,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string`
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
@@ -2431,12 +2423,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 - **`includeBalances`** · `boolean`
 
 - **`view`** · `string` · always `summary`
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -2664,12 +2650,6 @@ Source: https://platform.solana.com/docs/reference/api/wallets/list-wallet-confi
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallets.read` action.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Wallet signing configurations
@@ -2833,12 +2813,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 - **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `anchorage`, `utila` · example `privy`
 
   Wallet signing provider.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -3032,12 +3006,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
   Provider wallet ID — the `walletId` field returned by GET /v1/wallets.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Wallet public key
@@ -3154,10 +3122,6 @@ Authorize transaction signing in the custody provider's policy and complete any 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallets.execute` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -3379,12 +3343,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 - **`includeBalance`** · `string` · one of `true`, `false` · example `false`
 
   Whether to resolve the current SOL balance. Defaults to true; false returns metadata without balance RPC or pricing calls.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -3625,10 +3583,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
   Provider wallet ID — the `walletId` field returned by GET /v1/wallets.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -4580,15 +4534,9 @@ Source: https://platform.solana.com/docs/reference/api/projects/list-project-int
 
 `GET /v1/integrations`
 
-A provider is listed only when the project can use it, decided by the same rule that admits its use, so an integration listed here is never refused for availability at its entry point. The project comes from the `x-project-id` header, or from the API key's own project.
+A provider is listed only when the project can use it, decided by the same rule that admits its use, so an integration listed here is never refused for availability at its entry point. The project is the one the API key belongs to.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -5001,12 +4949,6 @@ Source: https://platform.solana.com/docs/reference/api/issuance/list-token-templ
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuance.read` action.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Template list
@@ -5199,12 +5141,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Template identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Template details
@@ -5394,12 +5330,6 @@ Source: https://platform.solana.com/docs/reference/api/issuance/create-token
 `POST /v1/issuance/tokens`
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuance.manage` action.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -6097,12 +6027,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Sort direction.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Token list
@@ -6488,12 +6412,6 @@ Deliberately unaffected by list filters, so a client can offer the full set of o
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuance.read` action.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Token filter facets
@@ -6667,12 +6585,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`includePauseAuthority`** · `string` · one of `true`, `false` · example `true`
 
   Opt in to a read-only lookup of the live Token-2022 pausable authority for wallet selection.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -7083,12 +6995,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -7655,12 +7561,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Token identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Token supply refreshed
@@ -8093,12 +7993,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Number of items per page.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Issuance transaction list
@@ -8383,12 +8277,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Number of items per page.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Token transactions
@@ -8639,12 +8527,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Number of items per page.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Asset audit history
@@ -8820,10 +8702,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
   Token identifier.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
@@ -9307,12 +9185,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Token identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Prepared deploy transaction
@@ -9531,12 +9403,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -9998,12 +9864,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Token identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Prepared metadata-URI follow-up transaction (or no-op)
@@ -10207,12 +10067,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -10583,10 +10437,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
   Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
@@ -10915,12 +10765,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -11286,10 +11130,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
   Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
@@ -11613,12 +11453,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -11998,10 +11832,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
   Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
@@ -12337,12 +12167,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -12715,10 +12539,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
   Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
@@ -13050,10 +12870,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
   Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
@@ -13334,10 +13150,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
   Token identifier.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
@@ -13620,10 +13432,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
   Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
@@ -13862,10 +13670,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
   Token identifier.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
@@ -14107,12 +13911,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Number of items per page.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Frozen accounts
@@ -14302,12 +14100,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -14664,10 +14456,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · pattern `^[\x20-\x7e]{1,255}$` · example `idempotency_example_12345`
 
   Idempotency key for safely retrying mutating requests. 1-255 printable ASCII characters; echoed back on the response.
@@ -15001,12 +14789,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Filter to entries with this exact label (values come from the labels endpoint).
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Allowlist entries
@@ -15193,12 +14975,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -15421,12 +15197,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Token identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Distinct allowlist labels
@@ -15576,12 +15346,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Optional exact SDP Wallet ID controlling the live list authority. Omission requires exactly one matching in-scope wallet record; multiple matches return 409. Database-only lists do not require a signer.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`204`** Allowlist entry removed
@@ -15692,12 +15456,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -15820,12 +15578,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenId`** · `string` · required · min length 1 · example `tok_example`
 
   Token identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -16073,12 +15825,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 - **`minimumSlot`** · `string` · pattern `^(0|[1-9]\d*)$`
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Wallet balances
@@ -16313,12 +16059,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 - **`cursor`** · `string`
 
 - **`limit`** · `integer` · min 1 · max 100 · default `50`
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -16655,10 +16395,6 @@ Requires an Idempotency-Key: a retry with the same key and request returns the o
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.execute` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -17287,12 +17023,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
   Items per page.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Transfer list
@@ -17783,12 +17513,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
   Transfer identifier (SDP record ID, not the on-chain signature).
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Transfer details
@@ -18256,12 +17980,6 @@ Source: https://platform.solana.com/docs/reference/api/payments/estimate-payment
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfer_batches.read` action.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Request body
 
 `application/json` · required
@@ -18565,10 +18283,6 @@ Requires an Idempotency-Key: a retry with the same key and request returns the o
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfer_batches.execute` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -19304,10 +19018,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · required
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
@@ -19974,12 +19684,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
   Number of batches per page.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Transfer batch list
@@ -20200,12 +19904,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 - **`batchId`** · `string` · required · min length 1 · example `xbatch_example`
 
   Transfer batch identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -20822,10 +20520,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · required
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
@@ -21242,12 +20936,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 - **`pageSize`** · `integer` · min 1 · max 100 · default `20`
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Recurring payment list
@@ -21541,10 +21229,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
   SDP recurring payment record ID.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -21969,12 +21653,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   SDP recurring payment record ID.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Recurring payment
@@ -22293,10 +21971,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
   SDP recurring payment record ID.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -22661,10 +22335,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · required
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
@@ -23014,10 +22684,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
   SDP recurring payment record ID.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -23805,10 +23471,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string` · required
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
@@ -24163,12 +23825,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 - **`pageSize`** · `integer` · min 1 · max 100 · default `20`
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Collection attempt list
@@ -24440,10 +24096,6 @@ Requires `payment_requests.manage`. `walletId` is the provider wallet ID (`walle
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `payment_requests.manage` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -24770,12 +24422,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   Payment request status. `awaiting_payment` is open; `paid` was settled by an on-chain payment; `canceled` and `expired` closed without one.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Payment request list
@@ -25034,12 +24680,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   SDP payment request ID.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Payment request
@@ -25287,12 +24927,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
   SDP payment request ID.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Payment request link token
@@ -25438,10 +25072,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
   SDP payment request ID.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -25714,10 +25344,6 @@ This stores SDP backend state and Solana subscriptions program identifiers; it d
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.manage` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -26056,12 +25682,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 - **`pageSize`** · `integer` · min 1 · max 100 · default `20`
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Subscription plan list
@@ -26294,12 +25914,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 - **`planId`** · `string` · required · min length 1 · example `psp_example`
 
   SDP subscription plan record ID.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -26618,12 +26232,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   SDP subscription plan record ID.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Subscription plan
@@ -26847,10 +26455,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
   SDP subscription plan record ID.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -27139,10 +26743,6 @@ The customer must still sign the Solana subscription authorization transaction. 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurring.manage` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -27434,12 +27034,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 - **`pageSize`** · `integer` · min 1 · max 100 · default `20`
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Subscription list
@@ -27672,12 +27266,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 - **`subscriptionId`** · `string` · required · min length 1 · example `psub_example`
 
   SDP subscription record ID.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -27988,12 +27576,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   SDP subscription record ID.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Request body
 
 `application/json`
@@ -28264,12 +27846,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 - **`subscriptionId`** · `string` · required · min length 1 · example `psub_example`
 
   SDP subscription record ID.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -28545,12 +28121,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 - **`subscriptionId`** · `string` · required · min length 1 · example `psub_example`
 
   SDP subscription record ID.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -28966,12 +28536,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
   SDP subscription record ID.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Subscription
@@ -29203,12 +28767,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 - **`page`** · `integer` · greater than 0 · default `1`
 
 - **`pageSize`** · `integer` · min 1 · max 100 · default `20`
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -29494,12 +29052,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `onramp
 
   Optional ramp provider filter.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** On-ramp currency support
@@ -29772,12 +29324,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `offram
 - **`provider`** · `string` · one of `moonpay`, `stripe` · example `moonpay`
 
   Optional ramp provider filter.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -30296,12 +29842,6 @@ After the action check (`403`) and body validation (`400`), the checks run in or
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `ramp_transfers.manage` action.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Request body
 
 `application/json` · required
@@ -30439,10 +29979,6 @@ Source: https://platform.solana.com/docs/reference/api/compliance/screen-complia
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `compliance.execute` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -30720,12 +30256,6 @@ Source: https://platform.solana.com/docs/reference/api/counterparties/get-counte
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `counterparties.read` action.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Counterparty field options
@@ -30882,12 +30412,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 - **`includeArchived`** · `boolean` · example `false`
 
   Include archived counterparties in results.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -31087,10 +30611,6 @@ If externalId is provided, it must be unique within the organization.
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `counterparties.manage` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -31330,12 +30850,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Counterparty identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Counterparty
@@ -31523,10 +31037,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
   Counterparty identifier.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -31774,10 +31284,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string`
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
@@ -31929,12 +31435,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 - **`destinationCustodyWalletId`** · `string` · min length 1 · example `cwlt_example`
 
   Custody wallet ID (the `id` returned by the wallets API). Required when direction is onramp.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -32297,12 +31797,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Filter accounts by account kind.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Counterparty account list
@@ -32523,10 +32017,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
   Counterparty identifier.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -32818,12 +32308,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Filter by ISO 3166-1 alpha-2 destination country.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Counterparty provider-account list
@@ -33083,12 +32567,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
   Counterparty account identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Counterparty account
@@ -33292,10 +32770,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
   Counterparty account identifier.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string`
 
@@ -33572,10 +33046,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ## Headers
 
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 - **`Idempotency-Key`** · `string`
 
   Use a unique 1–255 printable ASCII key per operation. Reuse it with the same request on retries. An in-flight attempt returns `409`; a changed request returns `422`. [Retry and recovery rules](/docs/developing-with-sdp/idempotency).
@@ -33712,12 +33182,6 @@ Source: https://platform.solana.com/docs/reference/api/asset-profiles/get-asset-
 `GET /v1/issuance/asset-profiles/field-options`
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuance.read` action.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -33886,12 +33350,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`tokenIds`** · `string` · example `tok_abc123,tok_def456`
 
   Restrict results to these token ids as a comma-separated list (max 100). Lets a client hydrate exactly the tokens on the page it is rendering.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -34201,12 +33659,6 @@ Source: https://platform.solana.com/docs/reference/api/asset-profiles/create-tok
 Requires the Asset Profiles feature to be enabled.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuance.manage` action.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -35131,12 +34583,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Token identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Asset profile
@@ -35432,12 +34878,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`profileId`** · `string` · required · min length 1 · example `asset_profile_example`
 
   Asset profile identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -35736,12 +35176,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 - **`profileId`** · `string` · required · min length 1 · example `asset_profile_example`
 
   Asset profile identifier.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Request body
 
@@ -36246,12 +35680,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 
   Asset profile identifier.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`204`** Asset profile archived
@@ -36429,12 +35857,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 - **`includeCatalogueOnly`** · `string` · one of `true`, `false`
 
   true also lists indexed strategies that take no new deposits, marked capabilities.depositUnavailableReason catalogue_only, such as the strategy of a holding found with discover=true.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -36847,12 +36269,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 - **`discover`** · `string` · one of `true`, `false`
 
   With walletId or ownerAddress, true also lists the wallet's holdings in integrated strategies that SDP doesn't track.
-
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 ## Responses
 
@@ -37274,12 +36690,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Up to 100 comma-separated earn.movement ids, each an operation's resourceRef.id. Balances are read at or after the slot where they confirmed, and balanceReadContext reports it. Another position's movement returns 404.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** One visible position with available live values
@@ -37529,10 +36939,6 @@ Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -38149,10 +37555,6 @@ The position sets the strategy and the owner. amount.kind is all, shares, token 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -38834,12 +38236,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
   Read up to 100 known operations together. All source visibility and other filters still apply.
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** One operation page
@@ -39368,12 +38764,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`operationId`** · `string` · required · min length 1 · max length 256
 
-## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
-
 ## Responses
 
 - **`200`** Current operation
@@ -39829,10 +39219,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 - **`operationId`** · `string` · required · min length 1 · max length 256
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -40349,10 +39735,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 - **`operationId`** · `string` · required · min length 1 · max length 256
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 
@@ -40880,10 +40262,6 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 - **`operationId`** · `string` · required · min length 1 · max length 256
 
 ## Headers
-
-- **`x-project-id`** · `string` · min length 1 · example `prj_example`
-
-  Required for dashboard sessions. API keys use their assigned project.
 
 - **`Idempotency-Key`** · `string` · required
 

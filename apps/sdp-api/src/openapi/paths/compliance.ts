@@ -1,12 +1,12 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import { errorResponseSchema } from "@/openapi/schemas/base";
 import { addressScreeningRequestSchema } from "@/openapi/schemas/compliance";
-import { errorResponses, jsonContent, projectScopeWithDeclaredIdempotencyHeaders } from "./helpers";
+import { declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import { addressScreeningResponse } from "./responses";
 
 // Matches each route's `idempotent({ key: "accepted", serverErrors: "store" })`
 // step (ADR 0009); spec.test.ts checks.
-const keyAcceptedHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const keyAcceptedHeaders = declaredIdempotencyHeaders({
   key: "accepted",
   serverErrors: "store",
 });

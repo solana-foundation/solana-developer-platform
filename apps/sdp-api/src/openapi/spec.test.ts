@@ -163,14 +163,20 @@ function errorEnvelopeCodes(doc: OpenAPIObject): { status: string; codes: string
 }
 
 describe("OpenAPI spec", () => {
-  it("requires no project header to leave an organization", () => {
-    const doc = createOpenApiDocument();
-    for (const [path, method] of [["/v1/members/me", "delete"]] as const) {
-      const operation = doc.paths?.[path]?.[method];
-      expect(operation).toBeDefined();
-      expect(operation?.parameters).not.toEqual(
-        expect.arrayContaining([expect.objectContaining({ in: "header", name: "x-project-id" })])
-      );
+  it("keeps the dashboard's project header out of every documented operation", () => {
+    for (const doc of [createOpenApiDocument(), createPublicOpenApiDocument(EXPERIMENTAL)]) {
+      const headers = Object.values(doc.paths)
+        .flatMap((pathItem: PathItemObject) =>
+          OPERATION_METHODS.map((method) => pathItem[method]?.parameters)
+        )
+        .filter((parameters) => parameters !== undefined)
+        .flat()
+        .flatMap((parameter) =>
+          "in" in parameter && parameter.in === "header" ? [parameter.name] : []
+        );
+      // Idempotency-Key proves the header parameters were read at all.
+      expect(headers).toContain("Idempotency-Key");
+      expect(headers).not.toContain("x-project-id");
     }
   });
 

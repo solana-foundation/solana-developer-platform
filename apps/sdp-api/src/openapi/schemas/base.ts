@@ -28,15 +28,6 @@ export const idempotencyKeyHeaderSchema = z.string().regex(IDEMPOTENCY_KEY_PATTE
   example: "idempotency_example_12345",
 });
 
-export const projectScopeHeaderSchema = z
-  .string()
-  .min(1)
-  .openapi({
-    param: { name: "x-project-id", in: "header" },
-    description: "Required for dashboard sessions. API keys use their assigned project.",
-    example: "prj_example",
-  });
-
 const requestIdSchema = z.string().min(1).openapi({
   description: "Request identifier for tracing.",
   example: "req_example",
