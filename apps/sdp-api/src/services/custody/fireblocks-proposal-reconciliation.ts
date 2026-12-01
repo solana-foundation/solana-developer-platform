@@ -1,4 +1,7 @@
-import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
+import {
+  canRequestCustodyProposalCancellation,
+  isTerminalCustodyProposalPhase,
+} from "@sdp/types/custody-proposals";
 import type { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
 import { conflict } from "@/lib/errors";
@@ -58,12 +61,18 @@ export async function cancelFireblocksSigningProposal(
   repo: FireblocksProposalsRepository,
   row: FireblocksSigningProposalRow
 ): Promise<{ attempted: boolean; acknowledged: boolean }> {
+  // The caller's row predates this tick's writes: expire, the provider read and concurrent
+  // viewers may have moved it, so re-check the cancellation guard on a fresh read. Access is
+  // resolved only when a claim could actually proceed, never once per tick.
+  const current = await repo.require(row.id);
+  if (!canRequestCustodyProposalCancellation(current.state, new Date().toISOString()))
+    return { attempted: false, acknowledged: false };
   const canceller = await createOrgTransferProposalCanceller(
     env,
-    row.organization_id,
-    row.project_id,
-    row.custody_wallet_id,
-    row.binding
+    current.organization_id,
+    current.project_id,
+    current.custody_wallet_id,
+    current.binding
   );
   // A credential, binding or KMS failure never sent the POST: it throws here, before the claim
   // consumes an attempt, so the next reconciliation tick can retry immediately.

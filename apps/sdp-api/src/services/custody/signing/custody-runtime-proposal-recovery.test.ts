@@ -393,7 +393,8 @@ describe("retained proposal recovery waist", () => {
       id: "provider-transaction",
       status: "PENDING_SIGNATURE",
     });
-    await expect(controller.cancel("xfr_original")).resolves.toBe(true);
+    const access = await controller.prepare();
+    await expect(controller.cancel("xfr_original", access)).resolves.toBe(true);
     const base = "https://sandbox-api.fireblocks.io";
     expect(fetch.mock.calls.map(([url, init]) => [String(url), required(init).method])).toEqual([
       [`${base}/v1/transactions/external_tx_id/xfr_original`, "GET"],
@@ -412,9 +413,7 @@ describe("retained proposal recovery waist", () => {
     );
     const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const fetch = vi.spyOn(globalThis, "fetch");
-    await expect(controller.cancel("xfr_original")).rejects.toThrow(
-      "Custody Connection is unavailable"
-    );
+    await expect(controller.prepare()).rejects.toThrow("Custody Connection is unavailable");
     expect(secretRead).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });
@@ -433,7 +432,7 @@ describe("retained proposal recovery waist", () => {
     );
     const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
     const fetch = vi.spyOn(globalThis, "fetch");
-    await expect(controller.cancel("xfr_original")).rejects.toThrow("Custody wallet");
+    await expect(controller.prepare()).rejects.toThrow("Custody wallet");
     expect(secretRead).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });

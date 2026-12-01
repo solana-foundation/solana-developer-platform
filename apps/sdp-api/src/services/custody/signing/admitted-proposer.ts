@@ -72,18 +72,6 @@ export class ProposalNotSentError extends Error {
 }
 
 /**
- * Thrown when account-bound access could not be resolved before the cancellation POST: nothing
- * reached the provider, so the outcome is certain, never ambiguous. Wraps the credential,
- * binding or KMS error.
- */
-export class CancellationNotSentError extends Error {
-  constructor(cause: unknown) {
-    super("Custody cancellation was not sent", { cause });
-    this.name = "CancellationNotSentError";
-  }
-}
-
-/**
  * The custody waist's other half (ADR 0007, PRO-2435 D2). A wallet whose provider builds, signs
  * and broadcasts its own transfers (Fireblocks BYOK today) is resolved here instead of as a
  * `TransactionSigner`, through the same prelude: exact wallet row, runtime availability, wallet
@@ -175,8 +163,17 @@ export function rethrowProposalAdmissionError(error: unknown): never {
  */
 export interface CustodyProposalRecovery extends CustodyProposalReader {
   admit(): Promise<void>;
-  /** True acknowledges a cancellation request; it never proves that execution stopped. */
-  cancel(externalId: string): Promise<boolean>;
+  /**
+   * Resolves account-bound access before the caller claims the attempt: a setup failure proves
+   * nothing was sent, so it surfaces while nothing is claimed instead of consuming one.
+   */
+  prepare(): Promise<ProposalAccess>;
+  /**
+   * Sends the cancellation with the access resolved via {@link prepare} once the attempt is
+   * claimed. It never resolves access itself, so a claimed attempt's only uncertainty is the
+   * provider call; true acknowledges the request, it never proves that execution stopped.
+   */
+  cancel(externalId: string, access: ProposalAccess): Promise<boolean>;
 }
 
 export const proposalRuntime: CustodyProvisioningRuntime = {
@@ -341,11 +338,10 @@ export function proposalRecovery(
   return {
     ...proposalReader(loadAccess, runtime),
     admit,
-    async cancel(externalId) {
-      // Admission and the durable cancellation claim can outlive the worker's observation.
-      // Reload account-bound access and detail immediately before the POST: credential
-      // rotation or provider progress must not reuse that earlier read across this boundary.
-      const access = await loadAccess();
+    prepare: loadAccess,
+    async cancel(externalId, access) {
+      // The caller prepared this access before its durable claim; the provider's own detail is
+      // still verified against the recorded intent before the only mutation this can make.
       const transaction = await readFireblocksTransfer(runtime, access, externalId);
       if (transaction === null) return false;
       if (
@@ -371,11 +367,11 @@ export interface CustodyProposalCanceller {
    */
   prepare(): Promise<ProposalAccess>;
   /**
-   * Sends the cancellation. Reuse the access resolved via {@link prepare} once the attempt is
-   * claimed, so only the POST can fail after a claim; without it, access is resolved here and
-   * a failure is tagged {@link CancellationNotSentError}.
+   * Sends the cancellation with the access resolved via {@link prepare} once the attempt is
+   * claimed. It never resolves access itself, so a claimed attempt's only uncertainty is the
+   * provider POST: a setup failure can never surface after the claim.
    */
-  cancel(transactionId: string, access?: ProposalAccess): Promise<boolean>;
+  cancel(transactionId: string, access: ProposalAccess): Promise<boolean>;
 }
 
 /**
@@ -392,15 +388,7 @@ export function proposalCanceller(
     },
     prepare: loadAccess,
     async cancel(transactionId, access) {
-      if (access) return cancelFireblocksTransaction(runtime, access, transactionId);
-      let resolved: ProposalAccess;
-      try {
-        resolved = await loadAccess();
-      } catch (error) {
-        // Setup sent nothing, so its failures are certain; only the POST below is ambiguous.
-        throw new CancellationNotSentError(error);
-      }
-      return cancelFireblocksTransaction(runtime, resolved, transactionId);
+      return cancelFireblocksTransaction(runtime, access, transactionId);
     },
   };
 }
