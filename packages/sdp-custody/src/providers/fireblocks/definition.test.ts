@@ -151,16 +151,44 @@ describe("fireblocksProvider", () => {
     expect(sent).toEqual([{ method: "POST", path: "/v1/transactions/tx-1/cancel" }]);
   });
 
-  it("reads the vault's first Solana address as the wallet's", async () => {
-    const [first, second] = await Promise.all([generateKeyPairSigner(), generateKeyPairSigner()]);
-    const { sent, client } = fireblocksAnswering({
+  it("returns no verdict on a created proposal whose transaction id is malformed", async () => {
+    const { proposal } = fireblocksAnswering({
       status: 200,
-      body: { addresses: [{ address: first.address }, { address: second.address }] },
+      body: { id: "tx 1", status: "SUBMITTED" },
     });
 
-    await expect(client.getWallet("fb_vault-7")).resolves.toEqual({ address: first.address });
+    const creating = proposal.create({ ...SIGNED, externalId: "sdp-proposal-1" });
+
+    await expect(creating).rejects.toBeInstanceOf(ProviderCallError);
+    await expect(creating).rejects.toMatchObject({ kind: "unreadable_answer" });
+  });
+
+  it("reads the vault's Solana address as the wallet's", async () => {
+    const { address } = await generateKeyPairSigner();
+    const { sent, client } = fireblocksAnswering({
+      status: 200,
+      body: { addresses: [{ address }] },
+    });
+
+    await expect(client.getWallet("fb_vault-7")).resolves.toEqual({ address });
     expect(sent).toEqual([
       { method: "GET", path: "/v1/vault/accounts/vault-7/SOL_TEST/addresses_paginated" },
     ]);
+  });
+
+  it.each([
+    ["no address", 0],
+    ["two addresses", 2],
+  ])("refuses a vault answer naming %s as unreadable", async (_case, count) => {
+    const vault = await Promise.all(Array.from({ length: count }, () => generateKeyPairSigner()));
+    const { client } = fireblocksAnswering({
+      status: 200,
+      body: { addresses: vault.map(({ address }) => ({ address })) },
+    });
+
+    const reading = client.getWallet("fb_vault-7");
+
+    await expect(reading).rejects.toBeInstanceOf(ProviderCallError);
+    await expect(reading).rejects.toMatchObject({ kind: "unreadable_answer" });
   });
 });

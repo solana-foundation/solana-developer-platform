@@ -11,7 +11,20 @@ const CREDENTIAL = {
   apiSecretPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
   vaultAccountId: "vault-7",
 };
-const { address: VAULT_ADDRESS } = await generateKeyPairSigner();
+const [{ address: VAULT_ADDRESS }, { address: OTHER_ADDRESS }] = await Promise.all([
+  generateKeyPairSigner(),
+  generateKeyPairSigner(),
+]);
+
+describe("checkFireblocksCredential outside a cluster scope", () => {
+  it("rejects instead of reporting a retryable result", async () => {
+    stubProviderFetch();
+
+    await expect(checkFireblocksCredential(CREDENTIAL)).rejects.toMatchObject({
+      code: "CLUSTER_SCOPE_MISSING",
+    });
+  });
+});
 
 describe("checkFireblocksCredential", () => {
   aroundEach((runTest) => inClusterScope("devnet", runTest));
@@ -45,7 +58,10 @@ describe("checkFireblocksCredential", () => {
     ["a rejected request", () => Response.json({ code: 1 }, { status: 400 })],
     ["a rate limit", () => Response.json({}, { status: 429 })],
     ["a provider failure", () => Response.json({}, { status: 503 })],
-    ["an answer without an address", () => Response.json({ addresses: [] })],
+    [
+      "an answer naming two addresses",
+      () => Response.json({ addresses: [{ address: VAULT_ADDRESS }, { address: OTHER_ADDRESS }] }),
+    ],
   ])("keeps %s retryable", async (_case, answer) => {
     stubProviderFetch().mockResolvedValueOnce(answer());
 

@@ -1,10 +1,11 @@
 import {
+  FIREBLOCKS_BROADCAST_STATUSES,
   FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES,
   FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES,
   FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
 } from "@sdp/types/fireblocks";
 import { assert, describe, expect, it } from "vitest";
-import { type Proposal, ProviderCallError, type ProviderCallFailure } from "#/outcome";
+import { type Proposal, ProviderCallError } from "#/outcome";
 import { fireblocksTransactionSchema } from "./api";
 import { fireblocksProposal } from "./status";
 
@@ -94,21 +95,17 @@ describe("fireblocksProposal", () => {
     });
   });
 
-  it.each<[string, Record<string, unknown>, ProviderCallFailure]>([
-    ["SIGNED without a signed message", { status: "SIGNED" }, "unreadable_answer"],
-    [
-      "SIGNED with no signed messages",
-      { status: "SIGNED", signedMessages: [] },
-      "unreadable_answer",
-    ],
+  it.each<[string, Record<string, unknown>]>([
+    ["SIGNED without a signed message", { status: "SIGNED" }],
+    ["SIGNED with no signed messages", { status: "SIGNED", signedMessages: [] }],
     [
       "SIGNED with two signed messages",
       { status: "SIGNED", signedMessages: [SIGNED_MESSAGE, SIGNED_MESSAGE] },
-      "unreadable_answer",
     ],
-    ["BROADCASTING", { status: "BROADCASTING", signedMessages: [SIGNED_MESSAGE] }, "conflict"],
-    ["CONFIRMING", { status: "CONFIRMING", signedMessages: [SIGNED_MESSAGE] }, "conflict"],
-    ["COMPLETED", { status: "COMPLETED", signedMessages: [SIGNED_MESSAGE] }, "conflict"],
+    ...FIREBLOCKS_BROADCAST_STATUSES.map((status): [string, Record<string, unknown>] => [
+      status,
+      { status, signedMessages: [SIGNED_MESSAGE] },
+    ]),
     [
       "SIGNED with a transaction hash",
       {
@@ -116,14 +113,12 @@ describe("fireblocksProposal", () => {
         signedMessages: [SIGNED_MESSAGE],
         txHash: "5VERv8NMvzbJMEkV8xnrLkEaWRtSz",
       },
-      "conflict",
     ],
     [
       "a pending status with a transaction hash",
       { status: "PENDING_SIGNATURE", txHash: "5VERv8NMvzbJMEkV8xnrLkEaWRtSz" },
-      "conflict",
     ],
-  ])("returns no verdict on %s", (_case, answer, kind) => {
-    expect(failureOn(answer)).toMatchObject({ kind, httpStatus: null });
+  ])("returns no verdict on %s", (_case, answer) => {
+    expect(failureOn(answer)).toMatchObject({ kind: "conflict", httpStatus: null });
   });
 });

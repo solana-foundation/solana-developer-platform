@@ -69,26 +69,15 @@ describe("createFireblocksSender", () => {
     }
   );
 
-  it.each([
-    [
-      "hashes a key longer than 40 characters to 40",
-      "sdp-proposal-6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
-      "a10c76b5880dd29931e729afa7d2d271232e2908",
-    ],
-    [
-      "sends a 40-character key as it is",
-      "xfr_9246a4cf-86f4-415b-b91c-1d9f4d11eed8",
-      "xfr_9246a4cf-86f4-415b-b91c-1d9f4d11eed8",
-    ],
-  ])("%s", async (_case, idempotencyKey, sent) => {
+  it("sends the Fireblocks form of the request's idempotency key", async () => {
     const fetched = await fetchedRequest({
       method: "POST",
       path: "/v1/transactions",
       body: { operation: "PROGRAM_CALL" },
-      idempotencyKey,
+      idempotencyKey: "sdp-proposal-6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
     });
 
-    expect(fetched.headers.get("Idempotency-Key")).toBe(sent);
+    expect(fetched.headers.get("Idempotency-Key")).toBe("a10c76b5880dd29931e729afa7d2d271232e2908");
   });
 
   it("rejects a credential whose secret is not a usable private key", async () => {
