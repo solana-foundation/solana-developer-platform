@@ -1,10 +1,7 @@
-import { createCustodyClient } from "@sdp/custody/client";
 import { type Proposal, ProviderCallError } from "@sdp/custody/outcome";
 import type { SignRequest } from "@sdp/custody/provider";
 import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
-import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
-import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
 import { isFireblocksTransactionCancellable } from "@sdp/types/fireblocks";
 import type { WaistMovement } from "@sdp/types/movements";
@@ -25,8 +22,7 @@ import {
   ProposalNotSentError,
   rethrowProposalAdmissionError,
 } from "./admitted-proposer";
-import { createCustodySender } from "./custody-sender";
-import { logProviderCall } from "./wallet-signer";
+import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
 
 /** Normalized progress for a sign-only transaction proposal; chain settlement is elsewhere. */
 export interface TransactionProposalObservation {
@@ -47,24 +43,12 @@ export interface TransactionProposalPort {
   cancel(access: ProposalAccess, providerTransactionId: string): Promise<boolean>;
 }
 
-async function fireblocksProposals(access: ProposalAccess) {
-  const sender = await createCustodySender({
-    provider: "fireblocks",
-    apiKey: access.apiKey,
-    apiSecretPem: access.apiSecretPem,
-  });
-  const client = createCustodyClient(CUSTODY_PROVIDER_DEFINITIONS.fireblocks, sender, {
+function fireblocksProposals(access: ProposalAccess) {
+  return createFireblocksProposalsFromCredential(
+    { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
     // The proposer decides admission from live rows immediately before it calls this port.
-    admit: async () => {},
-    onCall: (record) =>
-      logProviderCall(record, {
-        boundary: "adapter_operation",
-        cluster: currentClusterScope().cluster,
-        custody_mode: "byok",
-      }),
-  });
-  if (!client.proposal) throw new Error("Fireblocks offers no custody proposals");
-  return client.proposal;
+    async () => {}
+  );
 }
 
 const fireblocksPort: TransactionProposalPort = {

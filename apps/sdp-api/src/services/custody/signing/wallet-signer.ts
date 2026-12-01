@@ -52,6 +52,42 @@ interface WalletSignerSetup extends WalletSignerInput {
   tracking: ProposalTracking | null;
 }
 
+function boundClient(
+  provider: DefinedCustodyProvider,
+  custodyMode: CustodyMode,
+  sender: Sender,
+  admit: () => Promise<void>
+): CustodyClient {
+  const details: VendorCallDetails = {
+    boundary: "adapter_operation",
+    cluster: currentClusterScope().cluster,
+    custody_mode: custodyMode,
+  };
+  return createCustodyClient(CUSTODY_PROVIDER_DEFINITIONS[provider], sender, {
+    admit,
+    onCall: (record) => logProviderCall(record, details),
+  });
+}
+
+export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;
+
+/**
+ * A provider's Custody Proposal handlers, for a flow that keeps a proposal across requests
+ * instead of waiting for its signature inside one. `admit` runs before every create.
+ */
+export function custodyProposals(setup: {
+  provider: DefinedCustodyProvider;
+  custodyMode: CustodyMode;
+  sender: Sender;
+  admit: () => Promise<void>;
+}): CustodyProposals {
+  const { proposal } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
+  if (!proposal) {
+    throw new SigningError("Custody provider offers no proposals", "PROVIDER_NOT_CONFIGURED");
+  }
+  return proposal;
+}
+
 /**
  * The Kit signer for one wallet, a thin layer over {@link signWithWallet}. It signs transactions
  * only, under the wallet row's address, and holds one bound for a whole batch. Each provider call
@@ -68,16 +104,7 @@ export function walletSigner({
   admit,
   timeoutMs,
 }: WalletSignerSetup): TransactionPartialSigner {
-  const details: VendorCallDetails = {
-    boundary: "adapter_operation",
-    cluster: currentClusterScope().cluster,
-    custody_mode: custodyMode,
-  };
-  const client: CustodyClient = createCustodyClient(
-    CUSTODY_PROVIDER_DEFINITIONS[provider],
-    sender,
-    { admit, onCall: (record) => logProviderCall(record, details) }
-  );
+  const client = boundClient(provider, custodyMode, sender, admit);
   // Direct Signing requests overlap, spaced apart. Proposals run one after another, so a wallet
   // never has two requests waiting on its approvers from one call.
   const overlapping = client.sign !== undefined;
@@ -152,7 +179,7 @@ function throwApiError(cause: unknown, signal: AbortSignal): never {
   throw cause;
 }
 
-export function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {
+function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {
   const startedAt = Date.now() - record.durationMs;
   if (record.outcome === "failed") {
     logVendorCallFailure(record.provider, record.operation, record.cause, startedAt, details);

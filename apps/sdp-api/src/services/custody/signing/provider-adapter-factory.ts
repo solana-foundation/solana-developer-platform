@@ -34,6 +34,8 @@ import { keychainSigner } from "./keychain-signer";
 import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config";
 import type { ProposalTracking } from "./sign-with-wallet";
 import {
+  type CustodyProposals,
+  custodyProposals,
   type DefinedCustodyProvider,
   hasCustodyDefinition,
   type WalletSignerFactory,
@@ -437,4 +439,20 @@ export async function createFireblocksSignerFromCredential(
     input.requestDelayMs ?? 0,
     input.tracking
   );
+}
+
+/**
+ * The Custody Proposal handlers of a BYOK Fireblocks Connection's credential, for the admitted
+ * proposer that keeps a proposal across requests. `admit` runs before every create.
+ */
+export async function createFireblocksProposalsFromCredential(
+  credential: { apiKey: string; apiSecretPem: string },
+  admit: () => Promise<void>
+): Promise<CustodyProposals> {
+  return custodyProposals({
+    provider: "fireblocks",
+    custodyMode: "byok",
+    sender: await createCustodySender({ provider: "fireblocks", ...credential }),
+    admit,
+  });
 }

@@ -1,4 +1,5 @@
 import type { Address } from "@solana/kit";
+import { custodyClusterConfig } from "#/cluster-config";
 import { ProviderCallError } from "#/outcome";
 import type { Sender } from "#/provider";
 import { fireblocksProvider } from "./definition";
@@ -10,6 +11,8 @@ const CREDENTIAL_CHECK_TIMEOUT_MS = 10_000;
 export async function checkFireblocksCredential(
   credential: FireblocksCredential & { vaultAccountId: string }
 ): Promise<{ status: "success"; address: Address } | { status: "failed" | "retry_unknown" }> {
+  // Read outside the catch below: a call made without a cluster is a bug, never a credential verdict.
+  custodyClusterConfig();
   let sender: Sender;
   try {
     sender = await createFireblocksSender(credential);

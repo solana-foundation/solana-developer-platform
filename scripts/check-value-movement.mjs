@@ -79,14 +79,14 @@ const KEYCHAIN_SDKS = [
 export const CAPABILITIES = [
   {
     id: "earn-transaction-proposal",
-    why: "Creates one sign-only Earn transaction proposal; the implemented admission waist owns account and authority checks.",
+    why: "Creates sign-only Earn transaction proposals; the implemented admission waist owns account and authority checks.",
     symbols: [
       {
-        file: "packages/sdp-custody/src/providers/fireblocks/transfers.ts",
-        name: "createFireblocksProgramCall",
+        file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
+        name: "createFireblocksProposalsFromCredential",
       },
     ],
-    owners: [CUSTODY_PACKAGE],
+    owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
     allow: [`${API}/services/custody/signing/admitted-transaction-proposer.ts`],
   },
   {
@@ -115,10 +115,7 @@ export const CAPABILITIES = [
       },
     ],
     owners: [CUSTODY_PACKAGE],
-    allow: [
-      `${API}/services/custody/signing/admitted-proposer.ts`,
-      `${API}/services/custody/signing/admitted-transaction-proposer.ts`,
-    ],
+    allow: [`${API}/services/custody/signing/admitted-proposer.ts`],
   },
   {
     id: "custody-proposal-recovery",
@@ -178,7 +175,10 @@ export const CAPABILITIES = [
   {
     id: "wallet-signer",
     why: "Builds a custody signer from a resolved sender; only the signer factory, whose signers the custody signer waist admits, may.",
-    symbols: [{ file: `${API}/services/custody/signing/wallet-signer.ts`, name: "walletSigner" }],
+    symbols: [
+      { file: `${API}/services/custody/signing/wallet-signer.ts`, name: "walletSigner" },
+      { file: `${API}/services/custody/signing/wallet-signer.ts`, name: "custodyProposals" },
+    ],
     owners: [`${API}/services/custody/signing/wallet-signer.ts`],
     allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
