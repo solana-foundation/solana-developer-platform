@@ -96,6 +96,14 @@ export interface CustodyTransferProposer {
   }>;
 }
 
+/**
+ * How a custody wallet makes a transfer: SDP builds the transaction and the wallet's signer signs
+ * it, or the wallet's provider builds, signs and sends the transfer itself.
+ */
+export type CustodyTransferHandle =
+  | { kind: "signer" }
+  | { kind: "transfer_proposer"; proposer: CustodyTransferProposer };
+
 /** Whether the provider's address book already allows a destination for an asset. */
 export type DestinationState = "approved" | "pending" | "not_whitelisted";
 

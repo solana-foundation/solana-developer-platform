@@ -34,12 +34,12 @@ import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import * as custodyProvisioning from "@/services/custody/provisioning";
 import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
-import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
+import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
   CustodyProposalCanceller,
   CustodyProposalReader,
   CustodyProposalRecovery,
-  CustodyTransferProposer,
+  CustodyTransferHandle,
   TransferProposalIntent,
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
@@ -1178,14 +1178,14 @@ export class SigningService {
     );
   }
 
-  /** The proposing half of the custody waist; `null` for a wallet that signs (PRO-2435 D2). */
-  async getTransactionProposerForWalletRecord(
+  /** How this wallet signs a transaction SDP built: its signer, or a sign-only proposer. */
+  async getTransactionHandleForWalletRecord(
     orgId: string,
     projectId: string,
     custodyWalletId: string,
     movement: WaistMovement<"earn">
-  ): Promise<CustodyTransactionProposer | null> {
-    return this.runtimeTargets.getTransactionProposerForWalletRecord(
+  ): Promise<CustodyTransactionHandle> {
+    return this.runtimeTargets.getTransactionHandleForWalletRecord(
       orgId,
       projectId,
       custodyWalletId,
@@ -1193,14 +1193,14 @@ export class SigningService {
     );
   }
 
-  /** The proposing half of the custody waist; `null` for a wallet that signs (PRO-2435 D2). */
-  async getTransferProposerForWalletRecord(
+  /** How this wallet makes a transfer: its signer, or a transfer proposer (PRO-2435 D2). */
+  async getTransferHandleForWalletRecord(
     orgId: string,
     projectId: string,
     custodyWalletId: string,
     movement: MovementId
-  ): Promise<CustodyTransferProposer | null> {
-    return this.runtimeTargets.getTransferProposerForWalletRecord(
+  ): Promise<CustodyTransferHandle> {
+    return this.runtimeTargets.getTransferHandleForWalletRecord(
       orgId,
       projectId,
       custodyWalletId,
@@ -1314,8 +1314,8 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
     "getPublicKey",
     "admitRuntimeExecution",
     "getTransactionSignerForWalletRecord",
-    "getTransferProposerForWalletRecord",
-    "getTransactionProposerForWalletRecord",
+    "getTransferHandleForWalletRecord",
+    "getTransactionHandleForWalletRecord",
     "getTransferProposalReaderForWalletRecord",
     // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
     "getTransferProposalRecoveryForWalletRecord",

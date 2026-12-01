@@ -69,6 +69,14 @@ export interface CustodyTransactionProposer {
   admit(binding: OperationProposalBinding): Promise<void>;
 }
 
+/**
+ * How a custody wallet signs a transaction SDP built: its signer answers within the call, or its
+ * provider takes a sign-only proposal that is followed until its approvers decide.
+ */
+export type CustodyTransactionHandle =
+  | { kind: "signer" }
+  | { kind: "transaction_proposer"; proposer: CustodyTransactionProposer };
+
 /** Earn's existing named movements are the only initial consumers of this capability. */
 export interface AdmittedTransactionContext {
   organizationId: string;
