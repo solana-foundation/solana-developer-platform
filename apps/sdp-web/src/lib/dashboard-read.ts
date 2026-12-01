@@ -23,7 +23,7 @@ export type DashboardRead<Data> =
 export function useDashboardRead<Data>(
   key: Key,
   fetcher: () => Promise<Data>,
-  config: SWRConfiguration<Data, Error> = {}
+  config: SWRConfiguration<Data, Error>
 ): DashboardRead<Data> {
   const { data, error } = useSWR<Data, Error>(key, fetcher, {
     keepPreviousData: false,

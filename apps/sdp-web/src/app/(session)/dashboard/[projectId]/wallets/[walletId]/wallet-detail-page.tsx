@@ -18,14 +18,6 @@ import { resolveWalletConnectionRow } from "./wallet-connection-row";
 import type { IssuedTokensByMint, WalletPageView } from "./wallet-detail.shared";
 import { WalletDetailView } from "./wallet-detail-view";
 
-interface WalletBalancesResponse {
-  walletBalances: {
-    walletId: string;
-    address: string;
-    balances: CustodyWalletTokenBalance[];
-  };
-}
-
 interface OwnedTokenRoute {
   id: string;
   mintAddress: string | null;
@@ -65,8 +57,15 @@ async function readWalletBalances(
     const body = await response.text();
     throw new Error(`SDP API request failed (${response.status}): ${body}`);
   }
-  const json = (await response.json()) as { data: WalletBalancesResponse };
-  return json.data.walletBalances.balances;
+  // SAFETY: sdp-api's envelope for this route; the balances array is checked before it is returned.
+  const json = (await response.json()) as {
+    data?: { walletBalances?: { balances?: CustodyWalletTokenBalance[] } };
+  };
+  const balances = json.data?.walletBalances?.balances;
+  if (!Array.isArray(balances)) {
+    throw new Error("Wallet balance response did not include balances.");
+  }
+  return balances;
 }
 
 /** Tokens this organization issued, by mint; empty when the lookup fails. */
@@ -144,15 +143,14 @@ export async function WalletDetailPage({ params }: { params: Promise<{ walletId:
   const resolvedWalletId = decodeURIComponent(walletId);
   const apiClient = await createSdpApiClient();
   const walletPromise = getWalletDetail(apiClient.request, resolvedWalletId);
-  const balancesRead = readWalletBalances(apiClient.request, resolvedWalletId);
-  // Only a rendered page consumes the seed: a wallet that is not found leaves it unobserved,
-  // and an unobserved rejection is a process-level error. The page's readers still see it.
-  balancesRead.catch(() => undefined);
   // Issuance off means the API refuses `/v1/issuance/tokens`; nothing on the page needs them then.
   const issuedTokensPromise = issuanceEnabled
     ? getIssuedTokens(apiClient.request)
     : Promise.resolve<IssuedTokensByMint>({});
   const [wallet, memberRole] = await Promise.all([walletPromise, requestMemberRole()]);
+  // Started once the wallet is known to exist, and never awaited here: a wallet that is not
+  // found would otherwise leave a rejected read with nothing observing it.
+  const balancesRead = readWalletBalances(apiClient.request, wallet.walletId);
 
   const canManageCustody = resolveDashboardAccess(memberRole).capabilities.canManageCustody;
   const connection = await resolveWalletConnectionRow({
