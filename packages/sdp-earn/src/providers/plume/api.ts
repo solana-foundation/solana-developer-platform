@@ -67,6 +67,16 @@ export async function plumeRequest<T>(
   schema: z.ZodType<T>,
   body?: Record<string, string | number>
 ): Promise<T> {
+  const result = await plumeRawRequest(path, z.object({ data: schema }), body);
+  return result.data;
+}
+
+/** The liquidity schedule is a bare array, unlike Plume's enveloped endpoints. */
+export async function plumeRawRequest<T>(
+  path: string,
+  schema: z.ZodType<T>,
+  body?: Record<string, string | number>
+): Promise<T> {
   const result = await providerFetch("plume", `${PLUME_API_BASE_URL}${path}`, {
     method: body === undefined ? "GET" : "POST",
     body,
@@ -81,7 +91,7 @@ export async function plumeRequest<T>(
       { provider: "plume", providerStatus: status }
     );
   }
-  const parsed = z.object({ data: schema }).safeParse(result.parsed);
+  const parsed = schema.safeParse(result.parsed);
   if (!parsed.success) throw internalError("Plume returned an invalid response");
-  return parsed.data.data;
+  return parsed.data;
 }

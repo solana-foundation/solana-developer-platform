@@ -17,6 +17,7 @@ export type EarnVaultDepositAvailability =
   | "cluster_unavailable"
   | "strategy_unavailable"
   | "environment_unavailable"
+  | "region_unavailable"
   | "access_unavailable"
   | "provider_not_configured"
   | "provider_disabled";
@@ -55,6 +56,13 @@ export function earnVaultDepositAvailability(
   // consumer renders `strategy.hostCluster`, the server derived the verdict.
   if (!strategy.fundable) {
     return "cluster_unavailable";
+  }
+  // The API's answer from the organization's declared jurisdiction and the
+  // provider's terms (discovery `depositUnavailableReason`); the browser never
+  // re-derives it. Ahead of the collapse below, which
+  // `capabilities.deposit: false` would otherwise answer.
+  if (strategy.capabilities.depositUnavailableReason === "region_unavailable") {
+    return "region_unavailable";
   }
   if (
     strategy.status !== "active" ||

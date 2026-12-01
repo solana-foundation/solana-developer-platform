@@ -33,21 +33,24 @@ describe("OpenAPI response delivery", () => {
   it("lists production as its server when no public origin is configured", async () => {
     const response = await openapi.request("/", {}, stableEnv);
     const { servers } = await response.json();
-    expect(servers).toContainEqual({ url: "https://api.solana.com", description: "Production" });
+    expect(servers).toContainEqual({
+      url: "https://sdp-api.solana.com",
+      description: "Production",
+    });
   });
 
   it("lists this deployment as its server, never production", async () => {
     const devnetEnv = {
       SDP_RELEASE_CHANNEL: "beta",
-      PUBLIC_API_ORIGIN: "https://api-devnet.solana.com/",
+      PUBLIC_API_ORIGIN: "https://sdp-api-devnet.solana.com/",
     } as Env;
     const response = await openapi.request("/", {}, devnetEnv);
     const { servers } = await response.json();
     expect(servers).toContainEqual({
-      url: "https://api-devnet.solana.com",
+      url: "https://sdp-api-devnet.solana.com",
       description: "This deployment",
     });
-    expect(JSON.stringify(servers)).not.toContain("https://api.solana.com");
+    expect(JSON.stringify(servers)).not.toContain("https://sdp-api.solana.com");
   });
 
   it("returns 304 for a matching document validator", async () => {

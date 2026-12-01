@@ -21,7 +21,7 @@ const fakeFetch: typeof fetch = async (url, init) => {
 
 console.log("DRY RUN: fake responses and a fake signature.");
 const result = await deposit({
-  apiUrl: "https://api-devnet.solana.com",
+  apiUrl: "https://sdp-api-devnet.solana.com",
   apiKey: "dry-run",
   deposit: {
     strategyId: "earn_strategy_demo",

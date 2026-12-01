@@ -16,12 +16,7 @@ import {
   cancelFireblocksProposalParams,
   listFireblocksProposalsSchema,
 } from "@/routes/internal-custody/fireblocks/proposals/schemas";
-import {
-  errorResponses,
-  jsonContent,
-  projectScopeHeaders,
-  projectScopeWithDeclaredIdempotencyHeaders,
-} from "./helpers";
+import { declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
   custodyConfigsResponse,
   custodyDeleteWalletResponse,
@@ -34,13 +29,13 @@ import {
 
 // Matches each route's `idempotent({ key: "accepted", serverErrors: "store" })`
 // step (ADR 0009); spec.test.ts checks.
-const keyAcceptedHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const keyAcceptedHeaders = declaredIdempotencyHeaders({
   key: "accepted",
   serverErrors: "store",
 });
 // Wallet create also mounts `replayFromRecord`: `recovery: "record"`, and its
 // authorize step reruns a 5xx on a provider that dedupes on the request id.
-const walletCreateKeyHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const walletCreateKeyHeaders = declaredIdempotencyHeaders({
   key: "accepted",
   serverErrors: "store",
   recovery: "record",
@@ -96,7 +91,7 @@ export function registerCustodyAdministrationPaths(registry: OpenAPIRegistry) {
     description:
       "Dashboard administrators only. Lists signing requests or native transfers for an exact project wallet, 20 per page. Pending status reads are throttled to 15 seconds per proposal; unavailable provider reads preserve the last known state. Independent background reconciliation is scheduled every 30 seconds for transfers and signing requests, without resuming timed-out signing. Sign-only requests retain their original signing deadline; reconciliation requests cancellation after that deadline and withholds late signatures. Native-transfer approvals have no age-based expiry. canCancel comes from the recorded proposal stage. No Solana RPC is used.",
     security: [{ clerkBearerAuth: [] }],
-    request: { headers: projectScopeHeaders, query: listFireblocksProposalsSchema },
+    request: { query: listFireblocksProposalsSchema },
     responses: {
       200: {
         description: "Proposal page",
@@ -123,7 +118,7 @@ export function registerCustodyAdministrationPaths(registry: OpenAPIRegistry) {
     security: [{ clerkBearerAuth: [] }],
     request: {
       params: cancelFireblocksProposalParams,
-      headers: projectScopeWithDeclaredIdempotencyHeaders({
+      headers: declaredIdempotencyHeaders({
         key: "required",
         serverErrors: "store",
       }),
@@ -213,9 +208,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     description:
       "Returns the active Config-owned wallet signing configurations for the requested scope, one per provider.",
     security: [{ apiKeyAuth: [] }],
-    request: {
-      headers: projectScopeHeaders,
-    },
     responses: {
       200: {
         description: "Wallet signing configurations",
@@ -235,7 +227,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
       "Lists active wallets under active Config and Connection owners, oldest first. Provider narrows the list to one custody provider.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: z.object({
         provider: orgCustodyProviderSchema.optional(),
         includeBalances: z.boolean().optional(),
@@ -261,7 +252,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
       "Aggregates tracked balances for active wallets under the same owner-aware inclusion rules as the wallet list, without exposing one aggregate-level owner or runtime-admission value. Returns 503 if any included wallet balance cannot be read, rather than returning an incomplete total.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: z.object({
         provider: orgCustodyProviderSchema.optional(),
       }),
@@ -285,7 +275,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
       "Returns the persisted public key for an exact active walletId. walletId is required (400 without it); an API key with selected wallets gets 404 for a wallet it does not list. Resolution is DB-backed only.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: z.object({
         walletId: walletIdParamSchema,
       }),
@@ -337,7 +326,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
       params: z.object({
         walletId: walletIdParamSchema,
       }),
-      headers: projectScopeHeaders,
       query: z.object({
         includeBalance: z.enum(["true", "false"]).optional().openapi({
           description:

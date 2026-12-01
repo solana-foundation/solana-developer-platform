@@ -8,7 +8,7 @@ import {
 } from "@/openapi/schemas/asset-profiles";
 import { errorResponseSchema, tokenIdParamSchema } from "@/openapi/schemas/base";
 import { createTokenWithAssetProfileRequestSchema } from "@/openapi/schemas/issuance";
-import { errorResponses, jsonContent, projectScopeHeaders } from "./helpers";
+import { errorResponses, jsonContent } from "./helpers";
 import {
   assetProfileFieldOptionsResponse,
   assetProfileResponse,
@@ -26,9 +26,6 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     description:
       "Returns the supported asset categories and the asset types available within each, for building an asset profile form.",
     security: [{ apiKeyAuth: [] }],
-    request: {
-      headers: projectScopeHeaders,
-    },
     responses: {
       200: {
         description: "Asset profile field options",
@@ -47,7 +44,6 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     description: "Lists asset profiles for the authenticated organization and project.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: listAssetProfilesQuerySchema,
     },
     responses: {
@@ -69,7 +65,6 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
       "Creates an issued token and its asset profile atomically in a single transaction: if either write fails, both roll back, so a token is never persisted without a profile. Requires the Asset Profiles feature to be enabled.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       body: {
         required: true,
         content: jsonContent(createTokenWithAssetProfileRequestSchema),
@@ -93,7 +88,6 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     description: "Gets the active asset profile for an issued token, if one exists.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         tokenId: tokenIdParamSchema,
       }),
@@ -116,7 +110,6 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     description: "Gets an asset profile by id.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         profileId: assetProfileIdParamSchema,
       }),
@@ -140,7 +133,6 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
       "Updates an asset profile. At least one field must be provided. The resulting category/type pair must be supported. Public metadata is recomputed when metadata or the asset type changes; set issuanceMetadata.visibility.public to control which fields are exposed (asset.* and chain.decimals only).",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         profileId: assetProfileIdParamSchema,
       }),
@@ -167,7 +159,6 @@ export function registerAssetProfilePaths(registry: OpenAPIRegistry) {
     description: "Archives an asset profile. Archived profiles are hidden from default lists.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: z.object({
         profileId: assetProfileIdParamSchema,
       }),

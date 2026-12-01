@@ -1,6 +1,6 @@
 import type { IdempotencyKeyMode } from "@sdp/types/idempotency";
 import { z } from "zod";
-import { idempotencyKeyHeaderSchema, projectScopeHeaderSchema } from "@/openapi/schemas/base";
+import { idempotencyKeyHeaderSchema } from "@/openapi/schemas/base";
 
 /**
  * The OpenAPI extension naming the group an operation sits in within its tag: the API reference
@@ -14,16 +14,7 @@ export const jsonContent = (schema: z.ZodTypeAny) => ({
   "application/json": { schema },
 });
 
-/**
- * Shared request headers for routes gated by `projectContextMiddleware`.
- * `x-project-id` selects the active project for Clerk (dashboard) callers and
- * is ignored when authenticating with an API key (scope is fixed to the key).
- */
-export const projectScopeHeaders = z.object({
-  "x-project-id": projectScopeHeaderSchema.optional(),
-});
-
-export const projectScopeWithIdempotencyHeaders = projectScopeHeaders.extend({
+export const optionalIdempotencyHeaders = z.object({
   "Idempotency-Key": idempotencyKeyHeaderSchema.optional(),
 });
 
@@ -33,7 +24,7 @@ export const projectScopeWithIdempotencyHeaders = projectScopeHeaders.extend({
  * movers). Marking it optional here would let a generated client omit a header
  * the API 400s on.
  */
-export const projectScopeWithRequiredIdempotencyHeaders = projectScopeHeaders.extend({
+export const requiredIdempotencyHeaders = z.object({
   "Idempotency-Key": idempotencyKeyHeaderSchema,
 });
 
@@ -138,12 +129,11 @@ function describeServerErrorRetry({
  * Request headers for a `stable` route whose chain mounts `idempotent()`
  * (ADR 0009): required when the route moves money, optional otherwise. Routes
  * outside `stable` that keep their own key handling use
- * `projectScopeWithIdempotencyHeaders` or
- * `projectScopeWithRequiredIdempotencyHeaders`.
+ * `optionalIdempotencyHeaders` or `requiredIdempotencyHeaders`.
  */
-export function projectScopeWithDeclaredIdempotencyHeaders(declared: IdempotencyDocumentation) {
+export function declaredIdempotencyHeaders(declared: IdempotencyDocumentation) {
   const description = idempotencyKeyDescription(declared);
-  return projectScopeHeaders.extend({
+  return z.object({
     "Idempotency-Key":
       declared.key === "required"
         ? idempotencyKeyHeaderSchema.openapi({ description })

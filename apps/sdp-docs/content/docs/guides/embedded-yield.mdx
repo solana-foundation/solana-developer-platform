@@ -20,6 +20,12 @@ to see the flow, then follow the [quickstart](/docs/earn/quickstart).
 - **SDP** builds each transaction, checks the signed one, broadcasts it and
   tracks it until it settles.
 
+On production, SDP checks deposits against the jurisdiction your organization
+declared, not each customer's. Screening your own customers for a provider's
+eligibility rules stays your responsibility. A strategy your organization's
+jurisdiction doesn't admit shows `depositUnavailableReason: region_unavailable`
+in discovery; see [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits).
+
 If SDP configures a [deposit limit](/docs/earn/deposits#prepare) for your
 project, confirm the funding mints and rolling window during onboarding. All
 API keys in the project share the allowance.

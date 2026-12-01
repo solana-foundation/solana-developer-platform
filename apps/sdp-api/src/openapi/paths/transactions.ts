@@ -6,7 +6,7 @@ import {
   unifiedTransactionsListResponseSchema,
   unifiedTransactionsQuerySchema,
 } from "@/routes/transactions/schemas";
-import { DOCS_GROUP, errorResponses, jsonContent, projectScopeHeaders } from "./helpers";
+import { DOCS_GROUP, errorResponses, jsonContent } from "./helpers";
 import { PAYMENT_GROUPS } from "./payments";
 
 const responseSchema = z.object({ data: unifiedTransactionsListResponseSchema });
@@ -37,7 +37,7 @@ export function registerTransactionsPaths(registry: OpenAPIRegistry) {
       description: transactionListDescription(false),
     },
     security: [{ apiKeyAuth: [] }],
-    request: { headers: projectScopeHeaders, query: unifiedTransactionsQuerySchema },
+    request: { query: unifiedTransactionsQuerySchema },
     responses: {
       200: { description: "Unified transactions", content: jsonContent(responseSchema) },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 429, 500, 503]),

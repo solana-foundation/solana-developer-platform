@@ -56,6 +56,46 @@ the API reference assembles field examples into a state the API can't return,
 such as `closedAt` before `createdAt`. `openapi/earn-examples.test.ts` checks
 each curated example against its schema and the business rules.
 
+## Jurisdiction gate
+
+Production money-in refuses a route its provider's terms do not admit for the
+organization's declared jurisdiction (`organizations.jurisdiction_country_code`).
+Rules live in `handlers/jurisdictions.ts` (one per provider, exhaustive; `null`
+means unreviewed and refuses; `PROVIDER_RUNS_ELIGIBILITY` means the provider's
+own KYC/KYB decides, as WisdomTree's does, and SDP refuses only sanctioned
+countries). `services/earn/jurisdiction-gate.ts` reads the
+country and overrides fresh at both admissions (`assertVaultDepositAdmissible`
+and the worker's `assertRecordedStrategyDepositAdmitted`); discovery reports
+the same verdict as `region_unavailable`. Exits never read it (ADR 0002).
+Rules record only what published terms say; a region bar blocks its whole
+country; qualified-investor-only countries are admitted (organizations count as
+qualified for now); ambiguous names follow the US government's treatment.
+
+Precedence, in `decideEarnJurisdiction` order: a sanctioned country
+(`SANCTIONED_JURISDICTIONS`) refuses; a `PROVIDER_RUNS_ELIGIBILITY` provider
+admits; an undeclared country refuses; an organization override naming the
+provider or route admits; an unreviewed (`null`) provider refuses; the
+provider's and route's `prohibited` lists refuse; otherwise admit. The
+participation descriptor's `geographicallyRestricted` only describes terms
+and never enters this order.
+
+Operators enable routes per organization in Clerk private metadata. An override
+is not tied to a country: each entry is a provider id (every route it fronts)
+or `provider:providerReference` (one route), and it admits that route whatever
+the organization declared, except a sanctioned or undeclared jurisdiction.
+Removing the entry in Clerk retires it.
+Every grant and revocation is recorded in the internal Earn route override
+register (Notion, under SDP Security & Operations, "Runbook: Earn jurisdiction
+gate and route overrides"), which also holds the operator procedure. Organization
+names stay out of this repository.
+
+```json
+{ "sdp": { "earnJurisdictionOverrides": [
+  "ondo",
+  "kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E"
+] } }
+```
+
 ## Preparation and authority
 
 `core/prepare.ts` resolves source ownership and the position's authoritative

@@ -89,7 +89,7 @@ const earnStrategySchema = z
     composition: earnCachedVaultCompositionSchema
       .optional()
       .describe(
-        "Cached actual lending reserve composition. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote."
+        "Cached actual vault holdings. Available for mainnet Kamino and approved Plume vaults after a successful refresh. Plume also includes a cumulative vault-wide liquiditySchedule and withdrawalMinimumHours for its default standard redemption window; neither guarantees an individual payout or cross-chain delivery time. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote."
       ),
     riskMetadata: z
       .object({

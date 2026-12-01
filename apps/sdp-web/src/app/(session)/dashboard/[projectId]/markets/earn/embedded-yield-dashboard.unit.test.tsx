@@ -163,7 +163,7 @@ describe("EmbeddedYieldDashboard", () => {
     expect(summaryCount("live positions")).toBe("4");
     expect(summaryCount("asset earning")).toBe("1");
     const strategyRow = screen.getByRole("row", {
-      name: "View customer wallets for USDC Core Yield",
+      name: "Show details for USDC Core Yield",
     });
     expect(within(strategyRow).getByText("USDC Core Yield")).toBeTruthy();
     expect(within(strategyRow).getByText("$1,250.42")).toBeTruthy();
@@ -218,12 +218,21 @@ describe("EmbeddedYieldDashboard", () => {
     renderDashboard();
 
     const strategyRow = screen.getByRole("row", {
-      name: "View customer wallets for USDC Core Yield",
+      name: "Show details for USDC Core Yield",
     });
     expect(within(strategyRow).getByText("Kamino · USDC · T+3 days")).toBeTruthy();
     expect(screen.queryByText("Pending")).toBeNull();
 
     fireEvent.click(strategyRow);
+    const modal = screen.getByRole("dialog", { name: "Details for USDC Core Yield" });
+    fireEvent.click(within(modal).getByRole("tab", { name: "Liquidity" }));
+    expect(within(modal).getByText("T+3 days")).toBeTruthy();
+    expect(screen.queryByRole("region", { name: "USDC Core Yield" })).toBeNull();
+    fireEvent.keyDown(document, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    fireEvent.click(
+      within(strategyRow).getByRole("button", { name: "View customer wallets for USDC Core Yield" })
+    );
     const details = screen.getByRole("region", { name: "USDC Core Yield" });
     // The wallets under the row do not restate the strategy's own terms.
     expect(within(details).queryByText(/T\+3 days/)).toBeNull();
@@ -258,7 +267,7 @@ describe("EmbeddedYieldDashboard", () => {
     };
 
     renderDashboard();
-    fireEvent.click(screen.getByRole("row", { name: "View customer wallets for Veda USDC" }));
+    fireEvent.click(screen.getByRole("button", { name: "View customer wallets for Veda USDC" }));
 
     const details = screen.getByRole("region", { name: "Veda USDC" });
     expect(within(details).getByText("5.9")).toBeTruthy();
@@ -293,7 +302,7 @@ describe("EmbeddedYieldDashboard", () => {
     };
 
     renderDashboard();
-    fireEvent.click(screen.getByRole("row", { name: "View customer wallets for Veda USDC" }));
+    fireEvent.click(screen.getByRole("button", { name: "View customer wallets for Veda USDC" }));
 
     const details = screen.getByRole("region", { name: "Veda USDC" });
     expect(within(details).getByText("0")).toBeTruthy();
@@ -331,7 +340,7 @@ describe("EmbeddedYieldDashboard", () => {
     };
 
     renderDashboard();
-    fireEvent.click(screen.getByRole("row", { name: "View customer wallets for Veda USDC" }));
+    fireEvent.click(screen.getByRole("button", { name: "View customer wallets for Veda USDC" }));
 
     const details = screen.getByRole("region", { name: "Veda USDC" });
     expect(within(details).queryByText(/Locked shares unlock/)).toBeNull();
@@ -555,7 +564,9 @@ describe("EmbeddedYieldDashboard", () => {
     };
     renderDashboard();
     expect(mocks.summaryOptions).toHaveBeenLastCalledWith({ detailsVisible: false });
-    fireEvent.click(screen.getByRole("row", { name: "View customer wallets for USDC Core Yield" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "View customer wallets for USDC Core Yield" })
+    );
     expect(mocks.summaryOptions).toHaveBeenLastCalledWith({ detailsVisible: true });
 
     const details = screen.getByRole("region", { name: "USDC Core Yield" });
@@ -626,7 +637,9 @@ describe("EmbeddedYieldDashboard", () => {
     ]);
 
     renderDashboard();
-    fireEvent.click(screen.getByRole("row", { name: "View customer wallets for USDC Core Yield" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "View customer wallets for USDC Core Yield" })
+    );
 
     const explorerLink = await screen.findByRole("link", {
       name: "Open wallet in Solana Explorer",

@@ -10,7 +10,7 @@ import type { EarnCachedVaultComposition } from "./earn-composition";
 
 /** A strategy with explicit rate provenance and adapter capabilities. */
 export interface EarnCoreStrategy extends EarnStrategy {
-  /** Cached public reserve composition; only discovery populates it, absent before a successful observation. */
+  /** Cached public holdings and optional redemption details; only discovery populates it, absent before a successful observation. */
   composition?: EarnCachedVaultComposition;
   rate: {
     /** Decimal fraction, for example 0.062 means 6.2 percent APY. */
@@ -26,7 +26,11 @@ export interface EarnCoreStrategy extends EarnStrategy {
     deposit: boolean;
     withdraw: boolean;
     admission: "evaluated_on_prepare";
-    depositUnavailableReason?: "catalogue_only" | "adapter_unavailable";
+    /**
+     * Why `deposit` is false: `region_unavailable` means the organization's
+     * declared jurisdiction is outside what the strategy's provider terms admit.
+     */
+    depositUnavailableReason?: "catalogue_only" | "adapter_unavailable" | "region_unavailable";
   };
 }
 

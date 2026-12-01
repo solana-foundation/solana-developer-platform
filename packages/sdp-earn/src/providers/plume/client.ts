@@ -8,9 +8,15 @@ import type {
   ProviderStrategySnapshot,
 } from "#/types";
 import { plumeRequest, plumeVaultInfoSchema } from "./api";
+import { readPlumeComposition } from "./composition";
 
 export class PlumeEarnClient extends StubEarnClient {
   readonly provider = "plume" as const;
+  readonly compositionClusters = ["mainnet-beta"] as const;
+
+  readStrategyComposition(providerReference: string) {
+    return readPlumeComposition(providerReference);
+  }
   readonly declaredSupport: EarnDeclaredStrategySupport = {
     sourceKinds: ["rwa"],
     depositTokens: ["USDC"],

@@ -4,7 +4,7 @@ import { DEFAULT_SDP_API_URL, DEFAULT_SDP_DOCS_URL, toDeploymentUrls } from "@sd
 
 const devnet = {
   docsUrl: "https://platform-devnet.solana.com/docs",
-  apiUrl: "https://api-devnet.solana.com",
+  apiUrl: "https://sdp-api-devnet.solana.com",
 };
 
 describe("toDeploymentUrls", () => {
@@ -23,8 +23,8 @@ describe("toDeploymentUrls", () => {
       "https://platform.solana.com/docs/ai/llms.txt",
       "https://platform.solana.com/llms.txt",
       "https://platform.solana.com/SKILL.md",
-      "Base URL: https://api.solana.com.",
-      "https://api.solana.com/openapi.json",
+      "Base URL: https://sdp-api.solana.com.",
+      "https://sdp-api.solana.com/openapi.json",
     ].join("\n");
     assert.equal(
       toDeploymentUrls(text, devnet),
@@ -34,8 +34,8 @@ describe("toDeploymentUrls", () => {
         "https://platform-devnet.solana.com/docs/ai/llms.txt",
         "https://platform-devnet.solana.com/docs/ai/llms.txt",
         "https://platform-devnet.solana.com/SKILL.md",
-        "Base URL: https://api-devnet.solana.com.",
-        "https://api-devnet.solana.com/openapi.json",
+        "Base URL: https://sdp-api-devnet.solana.com.",
+        "https://sdp-api-devnet.solana.com/openapi.json",
       ].join("\n")
     );
   });
@@ -44,49 +44,49 @@ describe("toDeploymentUrls", () => {
     const text = [
       "https://platform.solana.com/dashboard/go-to-mainnet",
       "https://platform.solana.com/docsearch",
-      "https://api.solana.com.example/v1",
-      "https://api.solana.com-mirror/v1",
+      "https://sdp-api.solana.com.example/v1",
+      "https://sdp-api.solana.com-mirror/v1",
     ].join("\n");
     assert.equal(toDeploymentUrls(text, devnet), text);
   });
 
   it("keeps a URL in inline code, where a page names one environment's host", () => {
     const text = [
-      "| `production` | mainnet | `https://api.solana.com` |",
-      "Point it at `https://api.solana.com` instead.",
+      "| `production` | mainnet | `https://sdp-api.solana.com` |",
+      "Point it at `https://sdp-api.solana.com` instead.",
     ].join("\n");
     assert.equal(toDeploymentUrls(text, devnet), text);
   });
 
   it("rewrites fenced code, template literals included", () => {
     const text = [
-      "Call `https://api.solana.com` on mainnet.",
+      "Call `https://sdp-api.solana.com` on mainnet.",
       "```ts",
-      "const url = `https://api.solana.com/v1/wallets`;",
+      "const url = `https://sdp-api.solana.com/v1/wallets`;",
       "```",
       "  ~~~bash",
-      "  curl https://api.solana.com/v1/wallets",
+      "  curl https://sdp-api.solana.com/v1/wallets",
       "  ~~~",
     ].join("\n");
     assert.equal(
       toDeploymentUrls(text, devnet),
       [
-        "Call `https://api.solana.com` on mainnet.",
+        "Call `https://sdp-api.solana.com` on mainnet.",
         "```ts",
-        "const url = `https://api-devnet.solana.com/v1/wallets`;",
+        "const url = `https://sdp-api-devnet.solana.com/v1/wallets`;",
         "```",
         "  ~~~bash",
-        "  curl https://api-devnet.solana.com/v1/wallets",
+        "  curl https://sdp-api-devnet.solana.com/v1/wallets",
         "  ~~~",
       ].join("\n")
     );
   });
 
   it("rewrites every URL in one code block's contents or one link", () => {
-    const code = "fetch(`https://api.solana.com/v1/wallets`)";
+    const code = "fetch(`https://sdp-api.solana.com/v1/wallets`)";
     assert.equal(
       toDeploymentUrls(code, devnet, { raw: true }),
-      "fetch(`https://api-devnet.solana.com/v1/wallets`)"
+      "fetch(`https://sdp-api-devnet.solana.com/v1/wallets`)"
     );
   });
 

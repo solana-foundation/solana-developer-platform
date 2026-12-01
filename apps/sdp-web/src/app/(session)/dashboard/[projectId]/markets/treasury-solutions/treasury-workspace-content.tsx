@@ -54,6 +54,7 @@ import {
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { EarnStrategyDetails } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy-details";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -66,6 +67,7 @@ import {
   earnVaultPositionStatusLabels,
   earnVaultWithdrawalUiState,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-ui-state";
+import { StrategyDetailsRow } from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-details-disclosure";
 import {
   EarnSummarySkeleton,
   EarnTableSkeleton,
@@ -88,7 +90,6 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { StrategyAllocations } from "./kamino-vault-composition";
 import {
   isOpenVaultPosition,
   type TreasuryAllocation,
@@ -148,6 +149,7 @@ const TREASURY_AVAILABILITY_LABELS = {
   cluster_unavailable: "DashboardMarkets.treasury.clusterUnavailable",
   strategy_unavailable: "DashboardMarkets.treasury.depositUnavailable",
   environment_unavailable: "DashboardMarkets.treasury.productionUnavailable",
+  region_unavailable: "DashboardMarkets.treasury.regionUnavailable",
   access_unavailable: "DashboardMarkets.treasury.accessUnavailable",
   provider_not_configured: "DashboardMarkets.treasury.depositUnavailable",
   provider_disabled: "DashboardMarkets.treasury.depositUnavailable",
@@ -1074,6 +1076,7 @@ function StrategyTable({
       field,
     }));
   };
+  const canWrite = useCanWrite();
 
   return (
     <div className={EARN_TABLE_FRAME}>
@@ -1116,24 +1119,34 @@ function StrategyTable({
               position.unrecorded === true ||
               (position.count > 0 && position.value === undefined);
             return (
-              <TableRow key={strategy.id}>
-                <TableCell className={cn(PAYMENTS_TABLE_CELL, TREASURY_STRATEGY_COLUMNS.strategy)}>
-                  <EarnRowIdentity
-                    asset={asset}
-                    detail={
-                      <>
-                        {earnDetailLine([
-                          earnProviderLabel(strategy.provider),
-                          ...(strategy.hostCluster === "devnet"
-                            ? [SOLANA_CLUSTER_LABELS.devnet]
-                            : []),
-                        ])}
-                        <StrategyAllocations strategy={strategy} />
-                      </>
-                    }
-                    name={strategy.name}
-                  />
-                </TableCell>
+              <StrategyDetailsRow
+                key={strategy.id}
+                asset={asset}
+                name={strategy.name}
+                detail={earnDetailLine([
+                  earnProviderLabel(strategy.provider),
+                  ...(strategy.hostCluster === "devnet" ? [SOLANA_CLUSTER_LABELS.devnet] : []),
+                ])}
+                identityClassName={cn(PAYMENTS_TABLE_CELL, TREASURY_STRATEGY_COLUMNS.strategy)}
+                details={<EarnStrategyDetails strategy={strategy} />}
+                // A read-only member's modal footer renders nothing: the same
+                // canWrite gate the actions cell applies.
+                action={
+                  canWrite
+                    ? (close) => (
+                        <StrategyAction
+                          environment={environment}
+                          providerAccess={providerAccess}
+                          strategy={strategy}
+                          onDeposit={(value) => {
+                            close();
+                            onDeposit(value);
+                          }}
+                        />
+                      )
+                    : undefined
+                }
+              >
                 <TableCell
                   className={cn(
                     PAYMENTS_TABLE_CELL,
@@ -1178,7 +1191,7 @@ function StrategyTable({
                     strategy={strategy}
                   />
                 </TableCell>
-              </TableRow>
+              </StrategyDetailsRow>
             );
           })}
         </TableBody>

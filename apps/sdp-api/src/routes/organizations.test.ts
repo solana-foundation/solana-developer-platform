@@ -71,11 +71,15 @@ describe("Organizations routes", () => {
       expect(body.data.name).toBe(TEST_ORG.name);
       expect(body.data.slug).toBe(TEST_ORG.slug);
     });
-    it("answers only the settings fields SDP defines, never a stored retired webhookSecret", async () => {
+    it("answers only the settings fields SDP defines, never a stored retired webhookSecret or operator override", async () => {
       await getDb(env)
         .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
         .bind(
-          JSON.stringify({ defaultEnvironment: "production", webhookSecret: "whsec_synthetic" }),
+          JSON.stringify({
+            defaultEnvironment: "production",
+            webhookSecret: "whsec_synthetic",
+            earnJurisdictionOverrides: ["kamino"],
+          }),
           TEST_ORG.id
         )
         .run();
@@ -253,6 +257,36 @@ describe("Organizations routes", () => {
         env
       );
       expect(res.status).toBe(200);
+    });
+    it("keeps operator Earn jurisdiction overrides through a settings update without returning them", async () => {
+      const overrides = ["kamino"];
+      await getDb(env)
+        .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
+        .bind(JSON.stringify({ earnJurisdictionOverrides: overrides }), TEST_ORG.id)
+        .run();
+      const res = await app.request(
+        `/v1/organizations/${TEST_ORG.id}`,
+        {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${clerkToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ settings: { defaultEnvironment: "production" } }),
+        },
+        env
+      );
+      expect(res.status).toBe(200);
+      const body: { data: { settings: Record<string, unknown> } } = await res.json();
+      expect(body.data.settings).toEqual({ defaultEnvironment: "production" });
+      const stored = await getDb(env)
+        .prepare("SELECT settings FROM organizations WHERE id = ?")
+        .bind(TEST_ORG.id)
+        .first<{ settings: string }>();
+      expect(JSON.parse(stored?.settings ?? "{}")).toMatchObject({
+        defaultEnvironment: "production",
+        earnJurisdictionOverrides: overrides,
+      });
     });
     it("rejects empty update", async () => {
       const res = await app.request(

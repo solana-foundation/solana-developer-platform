@@ -10,7 +10,7 @@ import {
   listMembersQuerySchema,
   updateMemberRoleRequestSchema,
 } from "@/openapi/schemas/organizations";
-import { errorResponses, jsonContent, projectScopeWithDeclaredIdempotencyHeaders } from "./helpers";
+import { declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
   inviteMemberResponse,
   listMembersResponse,
@@ -19,11 +19,11 @@ import {
 } from "./responses";
 
 // Matches each route's `idempotent()` step (ADR 0009); spec.test.ts checks.
-const keyAcceptedStoredHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const keyAcceptedStoredHeaders = declaredIdempotencyHeaders({
   key: "accepted",
   serverErrors: "store",
 });
-const keyAcceptedRerunHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const keyAcceptedRerunHeaders = declaredIdempotencyHeaders({
   key: "accepted",
   serverErrors: "rerun",
 });

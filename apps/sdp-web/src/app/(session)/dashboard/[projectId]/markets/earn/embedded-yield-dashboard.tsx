@@ -1,11 +1,11 @@
 "use client";
 
 import type {
-  EarnStrategy,
   EarnWalletPosition,
   EarnWalletPositionSummary,
   EarnWalletStrategyTotal,
 } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -48,13 +48,15 @@ import {
   earnStrategyReferenceKey,
   sumDecimalStrings,
 } from "./earn-market-presentation";
-import { EarnRowIdentity, EarnSummary } from "./earn-page-blocks";
+import { EarnSummary } from "./earn-page-blocks";
+import { EarnStrategyDetails } from "./earn-strategy-details";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 import {
   EMBEDDED_YIELD_STRATEGY_COLUMNS as COLUMNS,
   EMBEDDED_YIELD_WALLET_GRID,
 } from "./embedded-yield-layout";
+import { StrategyDetailsRow } from "./strategy-details-disclosure";
 
 /** Each count in the summary's stat line, worded for one and for several, as Payments words its census. */
 const SUMMARY_COUNT_WORDS = {
@@ -316,7 +318,7 @@ function StrategyRows({
   strategy,
 }: {
   cluster: SolanaCluster;
-  definition?: EarnStrategy;
+  definition?: EarnCoreStrategy;
   isOpen: boolean;
   onToggle: () => void;
   strategy: EarnWalletStrategyTotal;
@@ -342,25 +344,15 @@ function StrategyRows({
 
   return (
     <Fragment>
-      <TableRow
-        aria-controls={detailsId}
-        aria-expanded={isOpen}
-        aria-label={t("DashboardMarkets.embeddedYield.viewCustomerWallets", {
-          strategy: strategy.label,
-        })}
-        className="cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-strong"
-        onClick={onToggle}
-        onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
-            event.preventDefault();
-            onToggle();
-          }
-        }}
-        tabIndex={0}
+      {/* The shared row handlers; the trigger stays hidden until the strategy's definition loads. */}
+      <StrategyDetailsRow
+        asset={asset}
+        name={strategy.label}
+        detail={detail}
+        identityClassName={cn(PAYMENTS_TABLE_CELL, COLUMNS.strategy)}
+        details={definition ? <EarnStrategyDetails strategy={definition} /> : null}
+        disabled={definition === undefined}
       >
-        <TableCell className={cn(PAYMENTS_TABLE_CELL, COLUMNS.strategy)}>
-          <EarnRowIdentity asset={asset} detail={detail} name={strategy.label} />
-        </TableCell>
         <TableCell className={cn(PAYMENTS_TABLE_CELL, COLUMNS.wallets, "tabular-nums")}>
           {strategy.walletCount}
         </TableCell>
@@ -388,16 +380,27 @@ function StrategyRows({
               ))}
         </TableCell>
         <TableCell className={cn(PAYMENTS_TABLE_CELL, COLUMNS.toggle)}>
-          <ChevronRightIcon
-            aria-hidden="true"
-            className={cn(
-              "ml-auto size-4 text-tertiary transition-transform duration-200 ease-out motion-reduce:transition-none",
-              isOpen && "rotate-90"
-            )}
-          />
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-controls={detailsId}
+            aria-expanded={isOpen}
+            aria-label={t("DashboardMarkets.embeddedYield.viewCustomerWallets", {
+              strategy: strategy.label,
+            })}
+            className="ml-auto flex size-8 items-center justify-center rounded-control hover:bg-surface-tile focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
+          >
+            <ChevronRightIcon
+              aria-hidden="true"
+              className={cn(
+                "size-4 text-tertiary transition-transform duration-200 ease-out motion-reduce:transition-none",
+                isOpen && "rotate-90"
+              )}
+            />
+          </button>
         </TableCell>
-      </TableRow>
-      <tr id={detailsId}>
+      </StrategyDetailsRow>
+      <tr id={detailsId} aria-hidden={!isOpen}>
         <td className="p-0" colSpan={Object.keys(COLUMNS).length}>
           <AnimatePresence initial={false}>
             {isOpen ? (
@@ -426,7 +429,7 @@ function PortfolioByStrategy({
   notices: ReactNode;
   onStrategyToggle: (strategyId: string) => void;
   selectedStrategyId: string | null;
-  strategies?: EarnStrategy[];
+  strategies?: EarnCoreStrategy[];
   summary: EarnWalletPositionSummary;
 }) {
   const t = useTranslations();

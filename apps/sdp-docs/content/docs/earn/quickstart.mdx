@@ -31,7 +31,7 @@ position, and the amount. `value` is in whole tokens, so `"10"` is 10 USDC:
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
-const api = "https://api-devnet.solana.com";
+const api = "https://sdp-api-devnet.solana.com";
 const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 
 const prepared = await fetch(`${api}/v1/earn/deposit`, {
@@ -45,7 +45,7 @@ const { operation } = (await prepared.json()).data;
 </Tab>
 <Tab value="curl">
 ```bash
-curl -sS https://api-devnet.solana.com/v1/earn/deposit \
+curl -sS https://sdp-api-devnet.solana.com/v1/earn/deposit \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $PREPARE_KEY" \
@@ -122,7 +122,7 @@ await fetch(`${api}/v1/operations/${operation.id}/submit`, {
 </Tab>
 <Tab value="curl">
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $SUBMIT_KEY" \
@@ -149,7 +149,7 @@ while (!["completed", "failed", "cancelled"].includes(current.status)) {
 </Tab>
 <Tab value="curl">
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/operations/$OPERATION_ID" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 </Tab>

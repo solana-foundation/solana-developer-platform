@@ -11,7 +11,10 @@ import { getDb } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
 import { getAuth } from "@/lib/auth";
 import { AppError, badRequest, notFound } from "@/lib/errors";
-import { projectOrganizationSettings } from "@/lib/organization-access";
+import {
+  projectOrganizationSettings,
+  retainedOrganizationSettings,
+} from "@/lib/organization-access";
 import { success } from "@/lib/response";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { AuditService } from "@/services/audit.service";
@@ -34,13 +37,16 @@ export type OrganizationRow = {
   updated_at: string;
 };
 
-function parseOrganizationSettings(raw: string | null): OrganizationSettings | null {
+function parseOrganizationSettings(
+  raw: string | null,
+  project: (settings: OrganizationSettings) => OrganizationSettings = projectOrganizationSettings
+): OrganizationSettings | null {
   if (!raw) {
     return null;
   }
 
   try {
-    return projectOrganizationSettings(parsePostgresJson<OrganizationSettings>(raw));
+    return project(parsePostgresJson<OrganizationSettings>(raw));
   } catch {
     return null;
   }
@@ -149,7 +155,7 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
 
     if (settingsPatch !== undefined) {
       const mergedSettings: OrganizationSettings = {
-        ...(parseOrganizationSettings(existing.settings) ?? {}),
+        ...(parseOrganizationSettings(existing.settings, retainedOrganizationSettings) ?? {}),
         ...settingsPatch,
       };
       updates.push("settings = ?");

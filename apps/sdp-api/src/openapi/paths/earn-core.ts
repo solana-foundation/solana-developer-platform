@@ -25,12 +25,7 @@ import {
 import { prepareEarnDepositSchema, prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
 import { earnErrorResponses } from "./earn-errors";
 import { EARN_GROUPS } from "./earn-groups";
-import {
-  DOCS_GROUP,
-  jsonContent,
-  projectScopeHeaders,
-  projectScopeWithDeclaredIdempotencyHeaders,
-} from "./helpers";
+import { DOCS_GROUP, declaredIdempotencyHeaders, jsonContent } from "./helpers";
 
 /** Shared core contract; publication follows Earn's release channel. */
 export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = false) {
@@ -49,9 +44,8 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     operationId: "discoverEarnStrategies",
     summary: "Discover strategies",
     description:
-      "Lists the strategies SDP offers for deposit, with their rates and capabilities. Hidden providers are excluded even when their catalogue rows remain indexed. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. Preparing a deposit still checks each wallet's admission live.",
+      "Lists the strategies SDP offers for deposit, with their rates and capabilities. Hidden providers are excluded even when their catalogue rows remain indexed. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. On production projects, a strategy the organization's declared jurisdiction doesn't admit (including no declaration, or provider terms SDP hasn't reviewed) has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live.",
     request: {
-      headers: projectScopeHeaders,
       query: publicOnly ? earnDiscoveryQuerySchema : earnDashboardDiscoveryQuerySchema,
     },
     responses: {
@@ -67,7 +61,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     summary: "List positions",
     description:
       "Lists one wallet's positions, or every position the key can see. Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Shares in a pending queued withdrawal leave shares, tokenValue and the totals, so follow them through the withdrawal operation. A held intermediate token stays visible as parIntermediate. A holding drops out once SDP closes it: after a full exit, or when a read finds it empty with nothing pending. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor.",
-    request: { headers: projectScopeHeaders, query: earnPositionsQuerySchema },
+    request: { query: earnPositionsQuerySchema },
     responses: {
       200: {
         description: "One holding page and optional scope summary",
@@ -85,7 +79,6 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
     description:
       "Returns one position, with the same fields and live values as the positions list. Pass any position ID the list returns, including a holding found with discover=true. You don't need a wallet filter. The authenticated project and environment still control what you can see. SDP verifies a discovered holding live without importing it or inventing acquisition history. If SDP already tracks it, the response includes the tracked position ID, pending queued withdrawals included. An unknown or inaccessible position returns 404. A tracked position leaves out live values SDP can't read instead of showing zero. A discovered holding SDP can't verify returns 503. afterMovementIds reads the balance from a point that includes those movements. Each movement must belong to this position, or the read returns 404. With afterMovementIds, balanceReadContext returns the accepted movement IDs and the minimumSlot for reading the funding wallet's balance at the same point. minimumSlotMovementId is the accepted movement that sets this position's highest slot floor. After a full exit, the read still returns the closed position with its closedAt, so the first refresh can remove the empty holding. Reading never prepares, signs or submits a transaction.",
     request: {
-      headers: projectScopeHeaders,
       params: earnPositionParamsSchema,
       query: earnPositionQuerySchema,
     },
@@ -112,10 +105,11 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
       description:
         direction === "deposit"
           ? "Prepares a deposit and returns an operation to review, sign and submit. Send strategyId, source.ownerAddress and the amount. The wallet doesn't need to be registered with SDP. The sign_transaction next action holds the unsigned transaction. Have the owner's wallet sign its exact message, then send signedTransaction with actionId and version to POST /v1/operations/{operationId}/submit. Preparing never signs or broadcasts anything. On mainnet, funding with another supported stablecoin (USDC, USDG, PYUSD or USDT) puts the swap and the deposit in one transaction; devnet has no swap routes. If they don't fit in one transaction, preparation refuses the deposit before signing and never splits it. An SDP custody wallet can send source.walletId instead. Its next action is then submit. SDP requests the signature from the custody provider. After an uncertain response, retry with the original Idempotency-Key and body." +
+            "\n\nOn a production project, a deposit the organization's declared jurisdiction doesn't admit returns 403 FORBIDDEN with details.reason region_unavailable. details.jurisdictionReason says why: jurisdiction_undeclared (the organization declared no jurisdiction), jurisdiction_prohibited (the provider's terms exclude it), jurisdiction_sanctioned, or terms_unreviewed (SDP has not reviewed the provider's terms). Withdrawals never check jurisdiction." +
             "\n\nWhen SDP configures a deposit limit for a project and input mint, the allowance covers all API keys in the project. Each committed owner-address preparation counts once in the rolling window, even if it is never signed. Idempotent replay does not add volume. A deposit that would exceed an enforced limit returns 409 PARTNER_DEPOSIT_LIMIT before SDP returns a transaction to sign. If SDP cannot read usage for an enforced limit, preparation returns 503. With a shadow limit, preparation continues."
           : "Prepares a withdrawal from a position and returns an operation to review, sign and submit. The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. When the withdrawal needs a route choice, nextAction is select_option. Call POST /v1/operations/{operationId}/refresh with an offered option's id as optionId to prepare that route's transaction, then review it and submit its new actionId and version. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.",
       request: {
-        headers: projectScopeWithDeclaredIdempotencyHeaders({
+        headers: declaredIdempotencyHeaders({
           key: "required",
           serverErrors: "rerun",
           committedServerErrors: "store",

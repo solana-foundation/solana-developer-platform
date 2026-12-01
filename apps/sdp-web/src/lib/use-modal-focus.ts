@@ -53,7 +53,7 @@ export function useModalFocus({
       const dialog = contentRef.current?.closest<HTMLElement>('[role="dialog"]');
       if (!dialog?.contains(document.activeElement)) return;
       const focusable = [...dialog.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)].filter(
-        (element) => element.getAttribute("aria-hidden") !== "true"
+        (element) => !element.closest('[hidden], [inert], [aria-hidden="true"]')
       );
       const first = focusable[0];
       const last = focusable.at(-1);

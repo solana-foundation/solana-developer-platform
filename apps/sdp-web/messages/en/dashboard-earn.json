@@ -1,5 +1,44 @@
 {
   "DashboardMarkets": {
+    "strategyDetails": {
+      "show": "Show details for {name}",
+      "title": "Details for {name}",
+      "sections": "Vault details",
+      "backToDeposit": "Back to deposit",
+      "composition": "Composition",
+      "liquidity": "Liquidity",
+      "timing": "Timing",
+      "compositionUnavailable": "Composition details are not available for this offering yet.",
+      "liquidityUnavailable": "Liquidity details are not available for this offering yet.",
+      "liquidityNote": "Availability is checked when you prepare a withdrawal. This is not a guarantee of immediate delivery.",
+      "timingUnavailable": "Detailed deposit and withdrawal timing is not available for this offering yet. Review the current terms when preparing an action."
+    },
+    "plumeDetails": {
+      "compositionExplanation": "How the vault's reported assets are allocated.",
+      "offChainAssets": "Off-chain assets",
+      "liquidAssets": "Liquid assets",
+      "compositionNote": "Includes pending asset transfers. Liquid assets span the vault's chains and are not a quote for instant withdrawal.",
+      "compositionUnavailable": "No holdings breakdown is available yet.",
+      "liquidityExplanation": "Total redemptions Plume commits to fulfilling across the vault by each deadline.",
+      "scheduled": "Scheduled deadline",
+      "businessDayOne": "Within {days} business day",
+      "businessDays": "Within {days} business days",
+      "liquidityUnavailable": "No liquidity schedule is available yet.",
+      "liquidityEmpty": "No redemption tiers are published for this vault yet.",
+      "liquidityNote": "Amounts are cumulative, shared by all investors, and are not added together. Deadlines follow US Eastern business days and holidays; delivery to Solana can take longer.",
+      "deposit": "Deposit / mint",
+      "depositTiming": "Standard cross-chain processing. Shares arrive after the bridge transfer and vault mint complete; no fixed end-to-end estimate is published for this route.",
+      "standardWithdrawal": "Standard withdrawal / redeem",
+      "minimumWait": "Minimum wait: {hours} hours before eligible for fulfillment.",
+      "minimumWaitOne": "Minimum wait: {hours} hour before eligible for fulfillment.",
+      "waitUnavailable": "The current minimum waiting period is unavailable.",
+      "standardTiming": "SDP uses standard withdrawals. Eligibility is not a delivery deadline. Settlement depends on the liquidity schedule and bridge processing. USDC is returned to Solana automatically.",
+      "asOf": "Data read {date}",
+      "freshness": "Refreshes about every {minutes} minutes.",
+      "stale": "Last read {minutes} minutes ago. Refresh is delayed; figures and deadlines may have changed.",
+      "unavailable": "Live vault details are temporarily unavailable.",
+      "source": "Plume liquidity and redemption guide"
+    },
     "landing": {
       "earnHeading": "Earn",
       "settlementHeading": "Settlement",
@@ -112,6 +151,7 @@
       "productionUnavailable": "Sandbox only",
       "sandboxUnavailable": "Production only",
       "clusterUnavailable": "{cluster} only",
+      "regionUnavailable": "Not available in your region",
       "mainnetDepositUnavailable": "Mainnet vaults are view-only in Sandbox.",
       "devnetStrategiesLoading": "Loading Devnet strategies.",
       "devnetStrategiesUnavailable": "Devnet strategies could not be loaded.",
@@ -260,6 +300,7 @@
       "unavailableEnvironmentProductionDescription": "{provider} takes deposits in Production only.",
       "unavailableAccessDescription": "Couldn't check provider access, so deposits are off. Reload to try again.",
       "unavailableNotConfiguredDescription": "{provider} credentials aren't configured here, so deposits are off.",
+      "unavailableRegionDescription": "This strategy's provider terms don't cover your organization's declared jurisdiction, so deposits are off. Contact SDP to request a review.",
       "returnToEarn": "Return to Embedded Yield"
     },
     "dvp": {

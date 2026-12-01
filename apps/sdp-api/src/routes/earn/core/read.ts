@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isEarnProviderId } from "@sdp/earn";
 import {
   supportsVaultDirect,
   supportsVaultParRedemption,
@@ -54,6 +55,10 @@ import {
   isEarnDirectWithdrawalConfigured,
   resolveEarnExecutionClient,
 } from "@/services/earn/execution-registry";
+import {
+  earnJurisdictionVerdict,
+  loadEarnJurisdictionFacts,
+} from "@/services/earn/jurisdiction-gate";
 import { resolveVaultBalanceReadContext } from "@/services/earn/vault-balance-read-context";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import type { Env } from "@/types/env";
@@ -73,10 +78,12 @@ import {
 /** Why a catalogue row takes no new deposits: it is off the shelf, or no adapter can build one. */
 function depositUnavailableReason(
   onShelf: boolean,
-  capability: Pick<EarnCoreStrategy["capabilities"], "deposit">
+  capability: Pick<EarnCoreStrategy["capabilities"], "deposit">,
+  regionAvailable: boolean
 ): EarnCoreStrategy["capabilities"]["depositUnavailableReason"] {
   if (!onShelf) return "catalogue_only";
   if (!capability.deposit) return "adapter_unavailable";
+  if (!regionAvailable) return "region_unavailable";
   return undefined;
 }
 
@@ -102,6 +109,19 @@ export async function readEarnDiscovery(
     includeCatalogueOnly: query.includeCatalogueOnly === true,
   });
   const compositions = await createEarnCompositionsRepository(getDb(c.env)).read(rows);
+  // One organization read per page, production only: the same facts and rule
+  // the deposit gate applies, so discovery never advertises a deposit it refuses.
+  const jurisdiction =
+    environment === "production"
+      ? await loadEarnJurisdictionFacts(getDb(c.env), getAuth(c).organizationId)
+      : null;
+  const regionAvailable = (row: (typeof rows)[number]) =>
+    jurisdiction === null ||
+    !isEarnProviderId(row.provider) ||
+    earnJurisdictionVerdict(jurisdiction, environment, {
+      provider: row.provider,
+      providerReference: row.provider_reference,
+    }).available;
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();
   return {
@@ -123,6 +143,7 @@ export async function readEarnDiscovery(
         capabilities.set(row.provider, capability);
       }
       const onShelf = isStrategyRowOnShelf(row);
+      const inRegion = regionAvailable(row);
       return {
         ...mapToEarnStrategy(row, environment, c.env),
         composition: compositions.get(row.id),
@@ -135,8 +156,8 @@ export async function readEarnDiscovery(
         },
         capabilities: {
           ...capability,
-          deposit: capability.deposit && onShelf,
-          depositUnavailableReason: depositUnavailableReason(onShelf, capability),
+          deposit: capability.deposit && onShelf && inRegion,
+          depositUnavailableReason: depositUnavailableReason(onShelf, capability, inRegion),
         },
       };
     }),

@@ -30,7 +30,7 @@ describe("llms.txt generation", () => {
 
     expect(familySection(docs)).toBe(familySection(api));
     expect(familySection(api)).toBe(
-      "- Health: https://api.solana.com/health\n- Wallets: https://api.solana.com/v1/wallets"
+      "- Health: https://sdp-api.solana.com/health\n- Wallets: https://sdp-api.solana.com/v1/wallets"
     );
     expect(api).not.toContain("Unpublished");
     expect(docs).not.toContain("Unpublished");
@@ -50,7 +50,7 @@ describe("llms.txt generation", () => {
       },
     });
 
-    expect(familySection(api)).toContain("- Earn: https://api.solana.com/v1/earn");
+    expect(familySection(api)).toContain("- Earn: https://sdp-api.solana.com/v1/earn");
     expect(api).toContain("- Use `Authorization: Bearer <api_key>`.");
     expect(api).not.toMatch(/anonymous|keyless/i);
   });

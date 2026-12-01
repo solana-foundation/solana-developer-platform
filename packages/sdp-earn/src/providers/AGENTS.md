@@ -67,6 +67,18 @@ not add IP geofencing, terms acceptance storage or a withdrawal gate. Provider
 terms can be supplemented by product-specific agreements; one URL does not
 claim to enumerate all agreements.
 
+What production deposits enforce by country is one table:
+`EARN_PROVIDER_JURISDICTION_RULES` (and per-route
+`EARN_STRATEGY_JURISDICTION_RULES`) in
+`apps/sdp-api/src/routes/earn/handlers/jurisdictions.ts`, evaluated only by
+`decideEarnJurisdiction`. A terms review updates that table, its
+`sources[].reviewedAt`, and the descriptor's `geographicallyRestricted` and
+`termsUrl` in the same change; the descriptor never decides admission. A new
+provider's entry is required (the record is exhaustive): a reviewed rule,
+`PROVIDER_RUNS_ELIGIBILITY` when its own KYC/KYB decides, or `null`, which
+refuses production deposits until reviewed. Precedence is documented once, in
+`apps/sdp-api/src/routes/earn/CLAUDE.md`, "Jurisdiction gate".
+
 Deploy the API producer before the dashboard consumer: the shared dashboard
 schema requires all four fields and rejects older discovery payloads. Adding
 the metadata makes no provider or RPC calls; defaults apply to existing rows
