@@ -1,4 +1,4 @@
-import type { CustodyWalletSummary } from "@sdp/types/custody";
+import type { WalletListEntry } from "./wallet-list-schema";
 
 export const WALLET_SEARCH_QUERY_PARAM = "query";
 export const WALLET_SEARCH_MAX_LENGTH = 200;
@@ -7,10 +7,10 @@ export function normalizeWalletSearchQuery(query: string): string {
   return query.trim().replace(/\s+/g, " ").slice(0, WALLET_SEARCH_MAX_LENGTH);
 }
 
-export function filterWallets(
-  wallets: CustodyWalletSummary[],
+export function filterWallets<Wallet extends WalletListEntry>(
+  wallets: Wallet[],
   query: string
-): CustodyWalletSummary[] {
+): Wallet[] {
   const tokens = normalizeWalletSearchQuery(query).toLocaleLowerCase().split(" ").filter(Boolean);
   if (tokens.length === 0) return wallets;
 

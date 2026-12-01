@@ -570,7 +570,8 @@ export const INACTIVE_CUSTODY_CONFIG_STATUSES: readonly InactiveCustodyConfigSta
   CUSTODY_CONFIG_STATUSES.filter(
     (status): status is InactiveCustodyConfigStatus => status !== "active"
   );
-export type CustodyWalletStatus = "active" | "inactive";
+export const CUSTODY_WALLET_STATUSES = ["active", "inactive"] as const;
+export type CustodyWalletStatus = (typeof CUSTODY_WALLET_STATUSES)[number];
 
 export interface FireblocksCustodyOptions {
   provider: "fireblocks";

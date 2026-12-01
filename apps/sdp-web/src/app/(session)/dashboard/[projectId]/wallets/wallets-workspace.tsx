@@ -1,6 +1,5 @@
 "use client";
 
-import type { CustodyWalletSummary } from "@sdp/types/custody";
 import { cn } from "@sdp/ui/cn";
 import dynamic from "next/dynamic";
 import { useEffect } from "react";
@@ -30,16 +29,12 @@ interface WalletsWorkspaceProps {
   apiBaseUrl: string | null;
   connectedProviders: KnownCustodyProvider[];
   configsError: string | null;
-  wallets: CustodyWalletSummary[];
-  walletsError: string | null;
 }
 
 export function WalletsWorkspace({
   apiBaseUrl,
   connectedProviders,
   configsError,
-  wallets,
-  walletsError,
 }: WalletsWorkspaceProps) {
   const { dashboardAccess } = useDashboardWorkspace();
   const isPlaygroundTab = useDashboardTab() === "playground";
@@ -73,8 +68,6 @@ export function WalletsWorkspace({
               <div className="contents">
                 <WalletsOverview
                   configsError={configsError}
-                  wallets={wallets}
-                  walletsError={walletsError}
                   canManageCustody={dashboardAccess.capabilities.canManageCustody}
                 />
               </div>
@@ -88,13 +81,6 @@ export function WalletsWorkspace({
                 apiBaseUrl={apiBaseUrl}
                 connectedProviders={connectedProviders}
                 configsError={configsError}
-                wallets={wallets.map((wallet) => ({
-                  walletId: wallet.walletId,
-                  label: wallet.label,
-                  provider: wallet.provider ?? null,
-                  publicKey: wallet.publicKey,
-                }))}
-                walletsError={walletsError}
               />
             ),
           },

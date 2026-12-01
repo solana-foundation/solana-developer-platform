@@ -1,21 +1,28 @@
 import { auth } from "@clerk/nextjs/server";
-import type { CustodyConfigSummary, CustodyWalletSummary } from "@sdp/types/custody";
+import type { CustodyConfigSummary } from "@sdp/types/custody";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
-import type { OnboardingStatusResponse } from "@/app/(session)/dashboard/[projectId]/onboarding-status";
 import { resolvePlaygroundApiBaseUrl } from "@/app/(session)/dashboard/[projectId]/playground-api-data";
+import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import {
   isKnownCustodyProvider,
   type KnownCustodyProvider,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import {
+  type WalletListEntry,
+  walletListResponseSchema,
+} from "@/app/(session)/dashboard/[projectId]/wallets/wallet-list-schema";
 import { WalletsOverviewSkeleton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
 import { getTranslations } from "@/i18n/server";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import { createTimedTrace } from "@/lib/request-tracing";
 import {
-  createRequestScopedSdpApiClients,
+  createSdpApiClient,
+  requestOnboardingStatus,
   requestProjectHref,
   type SdpApiClient,
 } from "@/lib/sdp-api";
+import { seedDashboardRead } from "@/lib/seed-dashboard-read";
 import { WORKSPACE_LOADING_PATH } from "@/lib/workspace-loading";
 import { WalletsWorkspace } from "./wallets-workspace";
 
@@ -57,22 +64,21 @@ async function getCustodyConfigs(
   return json.data;
 }
 
-async function getCustodyWallets(
-  request: SdpApiClient["request"]
-): Promise<CustodyWalletSummary[]> {
-  // Wallet cards refresh balances client-side; avoid blocking the overview render on balance RPCs.
-  const res = await request("/v1/wallets");
-  if (!res.ok) {
-    const body = await res.text();
-    throw new Error(`SDP API request failed (${res.status}): ${body}`);
+/** The first read of the Project's wallets, resolving to what the browser's own read does. */
+async function readWallets(request: SdpApiClient["request"]): Promise<WalletListEntry[]> {
+  // Without balances: the cards read those apart, so the list never waits on balance RPCs.
+  const response = await request("/v1/wallets");
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`SDP API request failed (${response.status}): ${body}`);
   }
-
-  const json = (await res.json()) as {
-    data?: { wallets?: CustodyWalletSummary[] };
-  };
-  return json.data?.wallets ?? [];
+  return walletListResponseSchema.parse(await response.json()).data.wallets;
 }
 
+/**
+ * The Wallets page. The list is the browser's to read: the page only seeds that read, unawaited,
+ * so the cards stream in with the page. The playground's providers are read here.
+ */
 export default async function WalletsPage() {
   const [t, { orgId }] = await Promise.all([getTranslations(), auth()]);
   if (!orgId) {
@@ -82,15 +88,13 @@ export default async function WalletsPage() {
   const trace = createTimedTrace("dashboard.wallets.page");
 
   try {
-    const { organizationClient, projectClient } = await trace.step("create_sdp_api_clients", () =>
-      createRequestScopedSdpApiClients({
-        organizationTraceContext: trace.childContext("dashboard.wallets.org.api"),
-        projectTraceContext: trace.childContext("dashboard.wallets.api"),
-      })
-    );
-    const onboarding = await trace.step("fetch_onboarding_status", () =>
-      organizationClient.fetch<OnboardingStatusResponse>("/v1/onboarding/status")
-    );
+    const [onboarding, projectClient] = await Promise.all([
+      // Shared with the layout's quick start: one onboarding read per request.
+      trace.step("fetch_onboarding_status", requestOnboardingStatus),
+      trace.step("create_sdp_api_client", () =>
+        createSdpApiClient(trace.childContext("dashboard.wallets.api"))
+      ),
+    ]);
 
     if (!onboarding.linked) {
       trace.log({
@@ -103,10 +107,9 @@ export default async function WalletsPage() {
       );
     }
 
-    const [configsResult, walletsResult] = await Promise.all([
-      trace.step("fetch_custody_configs", () => settle(getCustodyConfigs(projectClient.request))),
-      trace.step("fetch_custody_wallets", () => settle(getCustodyWallets(projectClient.request))),
-    ]);
+    const configsResult = await trace.step("fetch_custody_configs", () =>
+      settle(getCustodyConfigs(projectClient.request))
+    );
 
     const connectedProviders = configsResult.ok
       ? activeKnownProviders(configsResult.value.configs)
@@ -115,26 +118,29 @@ export default async function WalletsPage() {
       configsResult,
       t("DashboardCustody.unableToLoadWalletProviders")
     );
-    const walletsError = settledError(walletsResult, t("DashboardCustody.unableToLoadWallets"));
-    const wallets = walletsResult.ok ? walletsResult.value : [];
+
+    const apiBaseUrl = resolvePlaygroundApiBaseUrl();
 
     trace.log({
       ok: true,
       linked: true,
       connectedProviderCount: connectedProviders.length,
-      walletCount: wallets.length,
     });
 
+    // Started last and never awaited: nothing above can fail or wait once it is in flight, so
+    // the page's readers are always there to see how it ends.
+    const walletsRead = readWallets(projectClient.request);
+
     return (
-      <Suspense fallback={<WalletsOverviewSkeleton />}>
-        <WalletsWorkspace
-          apiBaseUrl={resolvePlaygroundApiBaseUrl()}
-          connectedProviders={connectedProviders}
-          configsError={configsError}
-          wallets={wallets}
-          walletsError={walletsError}
-        />
-      </Suspense>
+      <DashboardReadSeeds seeds={[seedDashboardRead(custodyQueryKeys.wallets(), walletsRead)]}>
+        <Suspense fallback={<WalletsOverviewSkeleton />}>
+          <WalletsWorkspace
+            apiBaseUrl={apiBaseUrl}
+            connectedProviders={connectedProviders}
+            configsError={configsError}
+          />
+        </Suspense>
+      </DashboardReadSeeds>
     );
   } catch (error) {
     trace.log({

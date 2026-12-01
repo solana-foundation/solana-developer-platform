@@ -1,6 +1,6 @@
 "use client";
 
-import type { CustodyWalletSummary } from "@sdp/types/custody";
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { ListEmptyState } from "@sdp/ui/list-empty-state";
@@ -10,7 +10,6 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { LayoutGridIcon, RotateCwIcon, Rows3Icon, SearchIcon } from "lucide-react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import {
   formatCustodyProviderName,
@@ -28,7 +27,10 @@ import {
   formatWalletPurposeLabel,
   truncateMiddle,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
-import { WalletsToolbarRowHold } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
+import {
+  WalletCardsSkeleton,
+  WalletsToolbarRowHold,
+} from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
 import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs";
 import { useWalletFavorites } from "@/components/use-wallet-favorites";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -39,8 +41,10 @@ import { useDebounce } from "@/lib/use-debounce";
 import { useFullTurnSpin } from "@/lib/use-full-turn-spin";
 import { syncWalletFavorites, type WalletFavorite } from "@/lib/wallet-favorites";
 import { useWalletFavoriteToggle } from "./use-wallet-favorite-toggle";
+import { useWallets, useWalletsRevalidation } from "./use-wallets";
 import { WalletActionsMenu } from "./wallet-actions-menu";
 import { WalletFavoriteButton } from "./wallet-favorite-button";
+import type { WalletListEntry } from "./wallet-list-schema";
 import { WalletProviderMark } from "./wallet-provider-mark";
 import {
   filterWallets,
@@ -52,8 +56,6 @@ import {
 interface WalletsOverviewProps {
   canManageCustody: boolean;
   configsError: string | null;
-  wallets: CustodyWalletSummary[];
-  walletsError: string | null;
 }
 
 type WalletsView = "grid" | "list";
@@ -66,9 +68,11 @@ const REFRESHED_AT_FORMAT: Intl.DateTimeFormatOptions = { dateStyle: "medium", t
  * the grid runs off the screen, so the field appears above it.
  */
 const WALLET_SEARCH_THRESHOLD = 6;
+/** The list read carries no balances: each card's total comes from the balances read alone. */
+const NO_LISTED_BALANCES: CustodyWalletTokenBalance[] = [];
 
 interface WalletItem {
-  wallet: CustodyWalletSummary;
+  wallet: WalletListEntry;
   provider: KnownCustodyProvider | null;
   name: string;
   /** "Transfers · Fireblocks": the purpose, when it has one, then the provider. */
@@ -77,7 +81,7 @@ interface WalletItem {
 }
 
 function toWalletItem(
-  wallet: CustodyWalletSummary,
+  wallet: WalletListEntry,
   t: ReturnType<typeof useTranslations>,
   projectHref: (dashboardPath: string) => string
 ): WalletItem {
@@ -231,10 +235,7 @@ function WalletCard({
         </div>
       </div>
       <p className="px-4 pt-5 pb-6 text-quote">
-        <WalletCardBalanceValue
-          walletId={wallet.walletId}
-          initialBalances={wallet.balances ?? []}
-        />
+        <WalletCardBalanceValue walletId={wallet.walletId} initialBalances={NO_LISTED_BALANCES} />
       </p>
       <dl className="grid grid-cols-2 gap-x-6 border-t border-border-subtle px-4 pt-3 pb-3">
         <WalletIdentifier
@@ -294,7 +295,7 @@ function WalletsList({
             <TableCell className="text-right">
               <WalletCardBalanceValue
                 walletId={item.wallet.walletId}
-                initialBalances={item.wallet.balances ?? []}
+                initialBalances={NO_LISTED_BALANCES}
               />
             </TableCell>
             <TableCell className="pl-6">
@@ -341,8 +342,8 @@ function WalletsToolbar({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const router = useRouter();
   const { data, error, isValidating, mutate } = useWalletCardBalances();
+  const list = useWalletsRevalidation();
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const refreshedAtFormat = useMemo(
     () => new Intl.DateTimeFormat(locale, REFRESHED_AT_FORMAT),
@@ -361,10 +362,10 @@ function WalletsToolbar({
     wasValidatingRef.current = isValidating;
   }, [data, error, isValidating]);
 
-  const spin = useFullTurnSpin(isValidating);
+  const spin = useFullTurnSpin(isValidating || list.isValidating);
   const refresh = () => {
     spin.start();
-    router.refresh();
+    void list.revalidate();
     void mutate();
   };
 
@@ -449,15 +450,57 @@ function EmptyWallets({
   );
 }
 
-export function WalletsOverview({
+export function WalletsOverview({ canManageCustody, configsError }: WalletsOverviewProps) {
+  const t = useTranslations();
+  const isOverviewTab = useDashboardTab() !== "playground";
+  const listed = useWallets();
+  switch (listed.status) {
+    case "loading":
+      return (
+        <>
+          {isOverviewTab ? <WalletsToolbarRowHold loading /> : null}
+          <WalletCardsSkeleton />
+        </>
+      );
+    case "error":
+      return (
+        <>
+          {/* No toolbar without wallets, but its row stays: the loading view held it. */}
+          {isOverviewTab ? <WalletsToolbarRowHold loading={false} /> : null}
+          <div role="alert" className="space-y-1 text-body">
+            <p className="font-medium text-error">{t("DashboardCustody.unableToLoadWallets")}</p>
+            <p className="text-secondary">{listed.error.message}</p>
+          </div>
+        </>
+      );
+    case "ready":
+      return (
+        <ListedWallets
+          wallets={listed.data}
+          refreshError={listed.refreshError}
+          canManageCustody={canManageCustody}
+          configsError={configsError}
+          isOverviewTab={isOverviewTab}
+        />
+      );
+    default:
+      return listed satisfies never;
+  }
+}
+
+function ListedWallets({
+  wallets,
+  refreshError,
   canManageCustody,
   configsError,
-  wallets,
-  walletsError,
-}: WalletsOverviewProps) {
+  isOverviewTab,
+}: WalletsOverviewProps & {
+  wallets: WalletListEntry[];
+  refreshError: Error | null;
+  isOverviewTab: boolean;
+}) {
   const t = useTranslations();
   const projectHref = useProjectHref();
-  const isOverviewTab = useDashboardTab() !== "playground";
   const { replaceSearchParams, searchParams } = useDashboardUrlState();
   const view: WalletsView = searchParams.get(VIEW_QUERY_PARAM) === "list" ? "list" : "grid";
   const searchable = wallets.length > WALLET_SEARCH_THRESHOLD;
@@ -489,9 +532,9 @@ export function WalletsOverview({
 
   // A pin keeps the name the list shows now, and a wallet that has gone drops out of the sidebar.
   useEffect(() => {
-    if (!storageKey || walletsError) return;
+    if (!storageKey) return;
     syncWalletFavorites(storageKey, items.map(toFavorite));
-  }, [items, storageKey, walletsError]);
+  }, [items, storageKey]);
 
   useEffect(() => {
     const urlSearch = normalizeWalletSearchQuery(searchParams.get(WALLET_SEARCH_QUERY_PARAM) ?? "");
@@ -529,25 +572,17 @@ export function WalletsOverview({
     replaceSearchParams({ [WALLET_SEARCH_QUERY_PARAM]: null });
   };
 
-  // No toolbar without wallets, but its row stays: the loading view held it.
-  const toolbarRowHold = isOverviewTab ? <WalletsToolbarRowHold loading={false} /> : null;
-
-  if (walletsError) {
-    return (
-      <>
-        {toolbarRowHold}
-        <div role="alert" className="space-y-1 text-body">
-          <p className="font-medium text-error">{t("DashboardCustody.unableToLoadWallets")}</p>
-          <p className="text-secondary">{walletsError}</p>
-        </div>
-      </>
-    );
-  }
+  // A refresh that fails keeps the last list read, and says it may be behind.
+  const refreshNotice = refreshError ? (
+    <p className="text-meta text-tertiary">{t("DashboardCustody.walletsRefreshFailed")}</p>
+  ) : null;
 
   if (wallets.length === 0) {
     return (
       <>
-        {toolbarRowHold}
+        {/* No toolbar without wallets, but its row stays: the loading view held it. */}
+        {isOverviewTab ? <WalletsToolbarRowHold loading={false} /> : null}
+        {refreshNotice}
         <EmptyWallets canManageCustody={canManageCustody} configsError={configsError} />
       </>
     );
@@ -581,6 +616,7 @@ export function WalletsOverview({
       ) : null}
 
       {configsError ? <p className="text-body text-secondary">{configsError}</p> : null}
+      {refreshNotice}
 
       {searchable ? (
         <div className="max-w-md">

@@ -6,6 +6,8 @@ import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payment
 const WALLET_CARD_BALANCE_FALLBACK_PREFIX = "wallet-card-balance-fallback:";
 
 export const custodyQueryKeys = {
+  /** The Project's wallets, without balances, as the Wallets page lists them. */
+  wallets: () => "custody-wallets",
   walletActivity: ({ walletId }: { walletId: string }) => ["wallet-activity", walletId] as const,
   /** What one wallet holds, as its page shows it. */
   walletBalances: ({ walletId }: { walletId: string }) => ["wallet-balances", walletId] as const,
@@ -31,6 +33,7 @@ export const custodyQueryKeys = {
     (typeof key === "string" && key.startsWith(WALLET_CARD_BALANCE_FALLBACK_PREFIX)),
   /** The wallet inventories other features read (payments, Earn, issuance pickers). */
   isWalletInventoryKey: (key: Arguments) =>
+    key === custodyQueryKeys.wallets() ||
     key === paymentsQueryKeys.actionWallets() ||
     key === earnQueryKeys.fundingWallets() ||
     issuanceQueryKeys.isWalletInventoryKey(key),
