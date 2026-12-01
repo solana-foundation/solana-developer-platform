@@ -166,9 +166,9 @@ serving revision uses the same configuration.
 
 Every committed API-key preparation for an owner-address deposit counts once
 in the rolling window, including rows created before configuration. The
-operation's later status has no effect on usage. The repository checks
-capacity after idempotent replay and again before inserting under a lock
-scoped to the project, environment and mint.
+operation's later status has no effect on usage. The operations service
+checks capacity after idempotent replay and again before insertion under a
+repository lock scoped to the project, environment and mint.
 Withdrawals, submit and settlement do not consume additional volume. SDP
 continues observing signed transactions and recording on-chain effects.
 
@@ -177,8 +177,9 @@ Both checks emit `sdp_api_earn_volume_cap_evaluated` with
 `preparation` and `durable_admission`. A soft
 threshold matches at or above its limit. A hard threshold matches only above
 its limit. Shadow mode emits the verdict. Enforcement also returns
-`409 PARTNER_DEPOSIT_LIMIT` without usage or limit amounts. A configured
-usage lookup failure returns `503`.
+`409 PARTNER_DEPOSIT_LIMIT` without usage or limit amounts. Both modes log a
+usage lookup failure. Enforcement returns `503`. Shadow mode continues the
+preparation and rolls back a failed transactional read to a savepoint.
 
 ### Original cross-cutting rules
 

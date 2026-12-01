@@ -33,14 +33,9 @@ import {
   acceptCurrentRedemptionReleaseWithin,
   releaseCurrentRedemptionReleaseWithin,
 } from "@/db/repositories/earn-redemption-release.repository";
-import { conflict, internalError, notFound, partnerDepositLimitExceeded } from "@/lib/errors";
+import { conflict, internalError, notFound } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
-import {
-  evaluatePartnerDepositAdmission,
-  type PartnerDepositAdmission,
-  partnerDepositAdmission,
-} from "@/services/earn/partner-deposit-admission";
 
 const RECENT_OPERATION_EXECUTION_SQL = `error IS NULL
   AND (next_action ->> 'type') IS DISTINCT FROM 'sign_in_provider'
@@ -218,23 +213,31 @@ const scopeValues = (scope: OperationScope) => [
   scope.environment,
 ];
 
+/** Inputs for reading a project's projected rolling deposit volume. */
+export interface PartnerDepositVolumeInput extends OperationScope {
+  mint: string;
+  amount: string;
+  windowSeconds: number;
+}
+
 const projectedVolume = z.object({ projected: z.string().refine(isDecimalString) });
 
 // A separate lock statement lets the next read see the preceding writer's commit.
 async function lockPartnerDepositAdmission(
   tx: DatabaseExecutor,
-  admission: PartnerDepositAdmission
-) {
+  scope: OperationScope,
+  mint: string
+): Promise<void> {
   await tx.queryOne(
     "SELECT pg_advisory_xact_lock(hashtext('sdp:earn-partner-deposit'), hashtext(?::text))",
-    [JSON.stringify([...scopeValues(admission), admission.mint])]
+    [JSON.stringify([...scopeValues(scope), mint])]
   );
 }
 
 // Every retained caller-signable preparation in the project counts until it ages out.
 async function readProjectedPartnerDepositVolume(
   db: DatabaseExecutor,
-  admission: PartnerDepositAdmission
+  input: PartnerDepositVolumeInput
 ): Promise<string> {
   const row = await db.queryOne(
     `SELECT (COALESCE(SUM((intent #>> '{amount,value}')::numeric), 0) + ?::numeric)::text
@@ -247,7 +250,7 @@ async function readProjectedPartnerDepositVolume(
          timezone('UTC', statement_timestamp() - make_interval(secs => ?::double precision)),
          'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
        )`,
-    [admission.amount, ...scopeValues(admission), admission.mint, admission.limit.windowSeconds]
+    [input.amount, ...scopeValues(input), input.mint, input.windowSeconds]
   );
   return projectedVolume.parse(row).projected;
 }
@@ -505,19 +508,26 @@ export function createOperationsRepository(db: DatabaseClient) {
   return {
     get: (scope: OperationScope, id: string) => read(db, scope, id, false),
 
-    /** Check capacity before the builder calls providers. The write checks again under lock. */
-    async partnerDepositWouldBlock(
-      scope: OperationScope,
-      principal: MoneyPrincipal | null,
-      intent: OperationIntent
-    ): Promise<boolean> {
-      const admission = partnerDepositAdmission(scope, principal, intent);
-      return (
-        admission !== null &&
-        evaluatePartnerDepositAdmission(admission, "preparation", () =>
-          readProjectedPartnerDepositVolume(db, admission)
-        )
-      );
+    /** Read usage on the same connection as admission when a transaction is provided. */
+    async readProjectedPartnerDepositVolume(
+      input: PartnerDepositVolumeInput,
+      transaction?: { executor: DatabaseExecutor; recoverReadFailure: boolean }
+    ): Promise<string> {
+      const executor = transaction?.executor ?? db;
+      if (transaction?.recoverReadFailure !== true) {
+        return readProjectedPartnerDepositVolume(executor, input);
+      }
+
+      // Roll back a failed read without aborting the insert or releasing the admission lock.
+      await executor.execute("SAVEPOINT partner_deposit_volume_read");
+      try {
+        return await readProjectedPartnerDepositVolume(executor, input);
+      } catch (error) {
+        await executor.execute("ROLLBACK TO SAVEPOINT partner_deposit_volume_read");
+        throw error;
+      } finally {
+        await executor.execute("RELEASE SAVEPOINT partner_deposit_volume_read");
+      }
     },
 
     /** The exact current action's attempt, without claiming or starting execution. */
@@ -529,8 +539,10 @@ export function createOperationsRepository(db: DatabaseClient) {
     findByRequest: (scope: OperationScope, kind: Operation["kind"], requestKey: string) =>
       findByRequest(db, scope, kind, requestKey),
 
+    /** Recheck a configured deposit under lock after replay and before inserting. */
     async createOrReplay(
-      input: CreateOperationInput
+      input: CreateOperationInput,
+      admit?: (tx: DatabaseExecutor) => Promise<void>
     ): Promise<{ record: OperationRecord; replayed: boolean }> {
       const intent = operationIntentSchema.parse(input.intent);
       const source = operationSourceSchema.parse(input.source);
@@ -540,7 +552,6 @@ export function createOperationsRepository(db: DatabaseClient) {
       const nextAction = operationNextActionSchema.parse(input.prepared.nextAction);
       const terms = operationTermsSchema.parse(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
-      const admission = partnerDepositAdmission(input, principal, intent);
       function replay(record: OperationRecord) {
         if (
           record.fingerprint !== input.fingerprint ||
@@ -552,22 +563,16 @@ export function createOperationsRepository(db: DatabaseClient) {
       }
 
       return db.transaction(async (tx) => {
-        if (admission !== null) {
-          await lockPartnerDepositAdmission(tx, admission);
+        if (admit !== undefined) {
+          if (intent.kind === "earn.deposit") {
+            await lockPartnerDepositAdmission(tx, input, intent.amount.mint);
+          }
           const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
           if (prior !== null) return replay(prior);
-          const blocked = await evaluatePartnerDepositAdmission(
-            admission,
-            "durable_admission",
-            () => readProjectedPartnerDepositVolume(tx, admission)
-          );
-          if (blocked) throw partnerDepositLimitExceeded();
+          await admit(tx);
         }
-        // A configured request can wait for the lock. Start its window at insertion.
-        const insertedAt =
-          admission === null
-            ? "sdp_iso_now()"
-            : `to_char(timezone('UTC', statement_timestamp()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+        // Use the insert statement's clock so lock wait time never consumes the window.
+        const insertedAt = `to_char(timezone('UTC', statement_timestamp()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
              intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, build_ref, created_at, updated_at)

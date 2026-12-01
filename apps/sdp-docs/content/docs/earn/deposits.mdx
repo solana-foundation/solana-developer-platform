@@ -35,7 +35,8 @@ Replaying a preparation with the same `Idempotency-Key` adds no volume.
 A deposit that would exceed an enforced limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.
 Retry with the same `Idempotency-Key` and body once capacity is available.
-A usage lookup failure returns `503`. Withdrawals bypass the deposit limit.
+A usage lookup failure returns `503` when SDP enforces the limit. Preparation
+continues if the limit runs in shadow mode. Withdrawals bypass the limit.
 
 ## Review
 

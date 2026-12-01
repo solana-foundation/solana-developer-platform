@@ -79,9 +79,9 @@ route read. Past the key's 24 hours a same-key preparation is answered from its
 operation row: return `projectEarnOperation`'s view, as `GET` does, because
 the row alone carries no result and can trail its movement.
 
-The operations repository checks the configured project deposit limit after
-replay and before building an owner-address deposit. It checks again under
-the project and mint lock before inserting the operation. Withdrawals bypass
+The operations service checks the configured project deposit limit after
+replay and before building an owner-address deposit. Its admission hook
+rechecks under the project and mint lock before insertion. Withdrawals bypass
 both checks. The activation gate is documented in
 [ADR 0004](../../../../../docs/decisions/0004-earn-volume-caps.md).
 

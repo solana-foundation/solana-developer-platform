@@ -1,6 +1,9 @@
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import type { OperationIntent } from "@sdp/types/operations";
-import type { OperationScope } from "@/db/repositories/operations.repository";
+import type {
+  OperationScope,
+  PartnerDepositVolumeInput,
+} from "@/db/repositories/operations.repository";
 import { serviceUnavailable } from "@/lib/errors";
 import type { MoneyPrincipal } from "@/lib/money-principal";
 import {
@@ -47,7 +50,7 @@ export function partnerDepositAdmission(
 export async function evaluatePartnerDepositAdmission(
   admission: PartnerDepositAdmission,
   stage: AdmissionStage,
-  readProjected: () => Promise<string>
+  readProjected: (input: PartnerDepositVolumeInput) => Promise<string>
 ): Promise<boolean> {
   const { organizationId, projectId, environment, mint, limit } = admission;
   const fields = {
@@ -64,9 +67,10 @@ export async function evaluatePartnerDepositAdmission(
   };
   let projected: string;
   try {
-    projected = await readProjected();
+    projected = await readProjected({ ...admission, windowSeconds: limit.windowSeconds });
   } catch (error) {
     logEvent("error", { ...fields, ...describeError(error) });
+    if (!fields.enforced) return false;
     throw serviceUnavailable("Earn deposit allowance is temporarily unavailable");
   }
   const wouldBlock = compareDecimalAmounts(projected, limit.hardLimit) > 0;
