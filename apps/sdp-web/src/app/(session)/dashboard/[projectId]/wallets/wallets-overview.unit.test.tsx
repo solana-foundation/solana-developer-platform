@@ -1,7 +1,16 @@
 // @vitest-environment jsdom
 
 import type { OrganizationRole } from "@sdp/types/roles";
-import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  waitForElementToBeRemoved,
+  within,
+} from "@testing-library/react";
 import { type ReactNode, Suspense } from "react";
 import { Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -121,12 +130,17 @@ async function renderUnread() {
   await mount(null, "admin");
 }
 
-/** Presses Undo on the toast titled `title`. */
+/**
+ * Presses Undo on the toast titled `title`, and waits for the toast to close. Sonner removes a
+ * closed toast on a timer that unmounting does not cancel; one still running when the suite ends
+ * fires after the DOM is gone.
+ */
 async function undoFrom(title: string): Promise<void> {
   const toast = required(
     (await screen.findByText(title)).closest<HTMLElement>("[data-sonner-toast]")
   );
   fireEvent.click(within(toast).getByRole("button", { name: "Undo" }));
+  await waitForElementToBeRemoved(toast);
 }
 
 function walletLinks(): HTMLElement[] {
