@@ -494,6 +494,7 @@ function PaymentRequestsList({
 
   return (
     <DashboardWorkspaceOverviewPanel className="flex flex-col gap-5">
+      {listIsEmpty && read.refreshError ? <ReadRefreshFailed readAt={read.readAt} /> : null}
       {listIsEmpty ? (
         <ListEmptyState
           hidesPageAction={canWrite}

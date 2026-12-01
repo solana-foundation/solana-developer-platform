@@ -409,8 +409,13 @@ export function CounterpartyWorkspace() {
     case "error":
       return <DirectoryLoadFailed validating={directory.validating} onRetry={directory.refresh} />;
     case "ready":
+      // An empty list is still a list that was read: a refresh that failed since says so
+      // here too, or "no contacts" would stand unqualified over a read that may be behind.
       return directory.data.counterparties.length === 0 ? (
-        <EmptyDirectory />
+        <>
+          {directory.refreshError ? <ReadRefreshFailed readAt={directory.readAt} /> : null}
+          <EmptyDirectory />
+        </>
       ) : (
         <CounterpartyDirectoryList read={directory} />
       );
