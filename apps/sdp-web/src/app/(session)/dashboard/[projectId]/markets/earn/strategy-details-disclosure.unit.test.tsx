@@ -80,9 +80,10 @@ describe("strategy details modal", () => {
     const modal = screen.getByRole("dialog", { name: "Details for Plume" });
     expect(within(modal).getAllByRole("tab")).toHaveLength(3);
     expect(within(modal).getByRole("tabpanel", { name: "Composition" })).toBeTruthy();
-    expect(within(modal).queryByText(/Detailed deposit and withdrawal timing/)).toBeNull();
+    expect(within(modal).queryByText("Not published for this vault yet.")).toBeNull();
     await user.click(within(modal).getByRole("tab", { name: "Timing" }));
     expect(within(modal).getByRole("tabpanel", { name: "Timing" })).toBeTruthy();
+    expect(within(modal).getAllByText("Not published for this vault yet.")).toHaveLength(2);
     expect(within(modal).queryByRole("tabpanel", { name: "Composition" })).toBeNull();
     view.rerender(catalogue(["Veda", "Kamino", "Plume"]));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
@@ -108,6 +109,8 @@ describe("strategy details modal", () => {
     const user = userEvent.setup();
     render(catalogue(["Kamino"]));
     const trigger = screen.getByRole("button", { name: "Show details for Kamino" });
+    // No `title`: hovering the icon shows nothing; it opens only on press.
+    expect(trigger.getAttribute("title")).toBeNull();
     trigger.focus();
     await user.keyboard("{Enter}");
     expect(screen.getByRole("dialog")).toBeTruthy();

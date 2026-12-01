@@ -21,12 +21,11 @@ export function StrategyDetailsTrigger({
   disabled?: boolean;
 }) {
   const t = useTranslations();
-  const label = t("DashboardMarkets.strategyDetails.show", { name });
+  // Click or keyboard only: no `title`, so hovering the icon opens nothing.
   return (
     <button
       type="button"
-      aria-label={label}
-      title={label}
+      aria-label={t("DashboardMarkets.strategyDetails.show", { name })}
       aria-haspopup="dialog"
       data-earn-details-id={detailsId}
       onClick={onOpen}

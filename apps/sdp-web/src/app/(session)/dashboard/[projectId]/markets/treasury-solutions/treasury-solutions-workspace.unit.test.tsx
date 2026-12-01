@@ -986,7 +986,7 @@ describe("TreasurySolutionsWorkspace", () => {
         { reserve: "reserve-1", marketName: "SOL/BTC Market", actualPct: "23.94" },
         {
           reserve: "reserve-2",
-          marketName: "A deliberately long lending market name that must truncate",
+          marketName: "A deliberately long lending market name that must wrap",
           actualPct: "76.00",
         },
         // A configured reserve holding nothing says nothing about where the
@@ -1009,41 +1009,30 @@ describe("TreasurySolutionsWorkspace", () => {
       name: "Show details for Kamino JLP Vault",
     });
     await user.click(disclosure);
-    // The disclosure explains lending before the named table of fund shares.
-    expect(await screen.findByText("How this vault earns")).toBeTruthy();
-    const disclosureTable = screen.getByRole("columnheader", { name: "Share" }).closest("table");
-    if (!disclosureTable) throw new Error("Expected the allocations disclosure table");
+    // The shared details layout: how the vault earns, then one weight per
+    // pool, heaviest first, the idle share last, and nothing else (no token,
+    // supplied or APY figures).
+    const composition = await screen.findByRole("tabpanel", { name: "Composition" });
+    expect(within(composition).getByText(/Borrowers pay interest and pledge assets/)).toBeTruthy();
     expect(
-      within(disclosureTable).getByRole("columnheader", { name: "Lending pool" })
-    ).toBeTruthy();
-    // Two columns, heaviest market first, the idle share last: one weight per
-    // row and nothing else (no token, supplied or APY figures).
-    const bodyRows = within(disclosureTable)
-      .getAllByRole("row")
-      .slice(1)
-      .map((row) =>
-        within(row)
-          .getAllByRole("cell")
-          .map((cell) => cell.textContent)
-      );
-    expect(bodyRows).toEqual([
-      ["A deliberately long lending market name that must truncate", "76.0%"],
+      within(composition)
+        .getAllByRole("term")
+        .map((term) => [term.textContent, term.nextElementSibling?.textContent])
+    ).toEqual([
+      ["A deliberately long lending market name that must wrap", "76.0%"],
       ["SOL/BTC Market", "23.9%"],
       ["Held in vault", "0.1%"],
     ]);
-    expect(within(disclosureTable).queryByText("Empty Market")).toBeNull();
-    // A long market name wraps inside its cell and keeps the full string
-    // reachable, so nothing can run past the modal's edge.
-    const longName = within(disclosureTable).getByText(
-      "A deliberately long lending market name that must truncate"
+    expect(within(composition).queryByText("Empty Market")).toBeNull();
+    // A long market name wraps whole inside its row, so nothing can run past
+    // the modal's edge.
+    const longName = within(composition).getByText(
+      "A deliberately long lending market name that must wrap"
     );
     expect(longName.className).toContain("break-words");
-    expect(longName.getAttribute("title")).toBe(
-      "A deliberately long lending market name that must truncate"
-    );
-    // The provider timestamp is a quiet footer, rendered in the viewer's
-    // locale and zone (so the exact time is not pinned here).
-    expect(screen.getByText(/^As of .+2026/)).toBeTruthy();
+    // The provider timestamp is the quiet footer every vault shares, rendered
+    // in the viewer's locale and zone (so the exact time is not pinned here).
+    expect(within(composition).getByText(/^Data read .+2026/)).toBeTruthy();
   });
 
   it("omits the idle row when nothing is unallocated", async () => {
@@ -1074,24 +1063,17 @@ describe("TreasurySolutionsWorkspace", () => {
       name: "Show details for Kamino JLP Vault",
     });
     await user.click(disclosure);
-    const disclosureTable = (await screen.findByRole("columnheader", { name: "Share" })).closest(
-      "table"
-    );
-    if (!disclosureTable) throw new Error("Expected the allocations disclosure table");
-    const bodyRows = within(disclosureTable)
-      .getAllByRole("row")
-      .slice(1)
-      .map((row) =>
-        within(row)
-          .getAllByRole("cell")
-          .map((cell) => cell.textContent)
-      );
-    expect(bodyRows).toEqual([
+    const composition = await screen.findByRole("tabpanel", { name: "Composition" });
+    expect(
+      within(composition)
+        .getAllByRole("term")
+        .map((term) => [term.textContent, term.nextElementSibling?.textContent])
+    ).toEqual([
       ["SOL/BTC Market", "60.0%"],
       ["Dwg1ae…1872", "40.0%"],
     ]);
-    expect(within(disclosureTable).queryByText("Held in vault")).toBeNull();
-    expect(within(disclosureTable).getByText("Dwg1ae…1872").getAttribute("title")).toBe(
+    expect(within(composition).queryByText("Held in vault")).toBeNull();
+    expect(within(composition).getByText("Dwg1ae…1872").getAttribute("title")).toBe(
       "Dwg1aeZFYtsyMEkoyJn2ak8oPqaXMWd1uui6FBkM1872"
     );
   });
@@ -1113,7 +1095,7 @@ describe("TreasurySolutionsWorkspace", () => {
       within(mainnetRow).getByRole("button", { name: "Show details for Kamino JLP Vault" })
     );
     expect(
-      await screen.findByText("Composition details are not available for this offering yet.")
+      await screen.findByText("No holdings breakdown is available for this vault yet.")
     ).toBeTruthy();
   });
 
@@ -1137,7 +1119,7 @@ describe("TreasurySolutionsWorkspace", () => {
       within(strategyCell).getByRole("button", { name: "Show details for Steakhouse USDC" })
     );
     expect(
-      await screen.findByText("Composition details are not available for this offering yet.")
+      await screen.findByText("No holdings breakdown is available for this vault yet.")
     ).toBeTruthy();
   });
 
@@ -1151,14 +1133,12 @@ describe("TreasurySolutionsWorkspace", () => {
     await user.click(delayedRow);
     const details = await screen.findByRole("dialog", { name: "Details for Veda Treasury Fund" });
     expect(
-      within(details).getByText("Composition details are not available for this offering yet.")
+      within(details).getByText("No holdings breakdown is available for this vault yet.")
     ).toBeTruthy();
     await user.click(within(details).getByRole("tab", { name: "Liquidity" }));
     expect(within(details).getByText("T+7 days")).toBeTruthy();
     await user.click(within(details).getByRole("tab", { name: "Timing" }));
-    expect(
-      within(details).getByText(/Detailed deposit and withdrawal timing is not available/)
-    ).toBeTruthy();
+    expect(within(details).getAllByText("Not published for this vault yet.")).toHaveLength(2);
   });
 
   it("keeps positions newest first until sorted, and sorts balances, APYs and TVLs with unavailable values last", async () => {

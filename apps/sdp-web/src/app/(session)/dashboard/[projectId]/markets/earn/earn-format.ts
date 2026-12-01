@@ -71,10 +71,10 @@ export function formatProviderAmount(
   return symbol ? `${amount} ${symbol}` : amount;
 }
 
-/** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, shared by every
- * Earn composition disclosure (Kamino's and Plume's modal tabs). A live weight too
- * small for one decimal would print as "0.0%" and read as nothing, so it is shown as
- * "<0.1%" instead; a weight that IS nothing never reaches here (see `kaminoDisclosureRows`).
+/** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, for the strategy
+ * details' composition tab. A live weight too small for one decimal would print as "0.0%"
+ * and read as nothing, so it is shown as "<0.1%" instead; a weight that IS nothing never
+ * reaches here (see `strategyCompositionRows`).
  */
 export function formatAllocationWeight(pct: string | undefined, locale: string): string {
   if (!earnCompositionPercentageSchema.safeParse(pct).success) return "—";

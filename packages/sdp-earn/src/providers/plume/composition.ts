@@ -6,6 +6,7 @@ import {
   sumDecimalAmounts,
 } from "@sdp/payments/decimal";
 import {
+  EARN_COMPOSITION_OFF_CHAIN_RESERVE,
   type EarnVaultComposition,
   earnLiquidityScheduleSchema,
   earnVaultCompositionSchema,
@@ -156,9 +157,9 @@ export async function readPlumeComposition(
   });
   if (positions.positions.offChainValue)
     holdings.push({
-      reserve: "off-chain",
+      reserve: EARN_COMPOSITION_OFF_CHAIN_RESERVE,
       // Not a name the provider publishes: the dashboard labels this reserve.
-      marketName: "off-chain",
+      marketName: EARN_COMPOSITION_OFF_CHAIN_RESERVE,
       value: decimalStringFromNumber(positions.positions.offChainValue),
     });
   const liquid = sumDecimalAmounts(positions.positions.liquidAssets.map(liquidPositionValue));
