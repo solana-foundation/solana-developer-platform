@@ -7,7 +7,22 @@ export type DashboardReadSeed = readonly [serializedKey: string, read: Promise<u
  * Pairs a server read with its key. Pass the promise unawaited: it streams to the browser, and
  * the component reading the key suspends until it lands. The read must resolve to exactly what
  * the browser's fetcher for the key resolves to.
+ *
+ * A seed only makes the first paint faster, so one that fails counts as no seed: the browser's
+ * own read of the key then runs, and its failure is the one the page shows, in place. Letting
+ * the rejection through would instead replace the whole page with the route's error screen.
  */
 export function seedDashboardRead<Data>(key: Arguments, read: Promise<Data>): DashboardReadSeed {
-  return [unstable_serialize(key), read];
+  const serializedKey = unstable_serialize(key);
+  const seed = read.catch((error) => {
+    console.error(
+      JSON.stringify({
+        event: "sdp_web_seed_read_failed",
+        key: serializedKey,
+        error: error instanceof Error ? error.message : String(error),
+      })
+    );
+    return undefined;
+  });
+  return [serializedKey, seed];
 }
