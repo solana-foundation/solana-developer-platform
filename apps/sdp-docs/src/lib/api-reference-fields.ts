@@ -4,6 +4,7 @@ import {
   REQUIRED_FACT,
   RESPONSES_HEADING,
   SAME_FIELDS_LEAD,
+  VALUE_SEPARATOR,
   VARIANT_LEADS,
 } from "./api-reference-format";
 
@@ -27,11 +28,9 @@ type Attribute = FlowElement["attributes"][number];
 type BlockNode = ListItem["children"][number];
 
 /**
- * Lays out the fields of an operation page's `<ApiOperation>` body in place. Other pages, and the
- * samples in `<ApiPanel>`, are left as they are.
- *
- * @param tree - The page's MDX tree, before `remarkDocsBlocks` walks it.
- * @param where - The page's path, for errors.
+ * Lays out the fields of an operation page's `<ApiOperation>` body in place, before
+ * `remarkDocsBlocks` walks the tree. Other pages, and the samples in `<ApiPanel>`, are left as
+ * they are.
  */
 export function layoutOperationFields(tree: Root, where: string): void {
   const operation = tree.children.find(
@@ -44,18 +43,13 @@ export function layoutOperationFields(tree: Root, where: string): void {
       inResponses = plainTextOf(child.children) === RESPONSES_HEADING;
       return child;
     }
-    if (child.type === "paragraph" && isVariantLead(child)) {
-      markClass(child, "launch-api-variant-lead");
-      return child;
-    }
-    if (child.type !== "list") return child;
-    if (inResponses) return responseTabs(child, where);
-    layoutFieldList(child);
+    if (inResponses && child.type === "list") return responseTabs(child, where);
+    layoutBlock(child, where);
     return child;
   });
 }
 
-function attribute(name: string, value: string | null): Attribute {
+function attribute(name: string, value: string): Attribute {
   return { type: "mdxJsxAttribute", name, value };
 }
 
@@ -144,14 +138,23 @@ function partsOf(item: ListItem): ItemParts | undefined {
   };
 }
 
-function layoutFieldList(list: List): void {
+/** A list of fields or variants, or the line before variants (`One of:`); else nothing. */
+function layoutBlock(node: BlockNode, where: string): void {
+  if (node.type === "list") layoutFieldList(node, where);
+  else if (isVariantLead(node)) markClass(node, "launch-api-variant-lead");
+}
+
+function layoutFieldList(list: List, where: string): void {
   markClass(list, "launch-api-fields");
   // A loose list keeps each first line in its own <p>; a tight one (a lone field with no
   // description) would drop it, and the line's class with it.
   list.spread = true;
   for (const item of list.children) {
     const parts = partsOf(item);
-    if (parts !== undefined) layoutItem(item, parts);
+    if (parts === undefined) {
+      throw new Error(`${where}: a field list item is neither a field nor a variant`);
+    }
+    layoutItem(item, parts, where);
   }
 }
 
@@ -159,12 +162,9 @@ function layoutFieldList(list: List): void {
  * One field or variant. A field keeps its first line and description and folds what nests under
  * them. A variant lists its fields as they are, inside its parent field's fold.
  */
-function layoutItem(item: ListItem, parts: ItemParts): void {
+function layoutItem(item: ListItem, parts: ItemParts, where: string): void {
   const { head, field, description, nested } = parts;
-  for (const node of nested) {
-    if (node.type === "list") layoutFieldList(node);
-    else if (isVariantLead(node)) markClass(node, "launch-api-variant-lead");
-  }
+  for (const node of nested) layoutBlock(node, where);
   if (field === undefined) {
     markClass(item, "launch-api-variant");
     markClass(head, "launch-api-variant-head");
@@ -180,13 +180,11 @@ function layoutItem(item: ListItem, parts: ItemParts): void {
   if (nested.length > 0) item.children.push(fold(nested));
 }
 
-/** What separates two values in a fact: `one of \`a\`, \`b\``. */
-const VALUE_SEPARATOR = ", ";
-
 /**
- * The first line's parts, each in its own span: name, type, required and the other facts. The
- * commas between a fact's values get a span of their own, so the page can let the chips space
- * them while screen readers and copied text keep them.
+ * The first line's parts, each in its own span: name, type, required and the other facts. A space
+ * sits between spans so the line's text reads apart without styles; on the page the head's gap
+ * spaces them. The commas between a fact's values are visually hidden, so the chips space them
+ * while screen readers and copied text keep them.
  */
 function headChildren({ name, type, required, facts }: FieldHead): PhrasingContent[] {
   const parts = [
@@ -199,13 +197,15 @@ function headChildren({ name, type, required, facts }: FieldHead): PhrasingConte
   const values = facts.flatMap((node): PhrasingContent[] =>
     node.type === "text" && node.value === VALUE_SEPARATOR
       ? [
-          textElement("launch-api-value-comma", [{ type: "text", value: "," }]),
+          textElement("visually-hidden", [{ type: "text", value: "," }]),
           { type: "text", value: " " },
         ]
       : [node]
   );
   if (values.length > 0) parts.push(textElement("launch-api-field-facts", values));
-  return parts;
+  return parts.flatMap((part, index): PhrasingContent[] =>
+    index === 0 ? [part] : [{ type: "text", value: " " }, part]
+  );
 }
 
 function countLabel(count: number, noun: string): string {
@@ -292,10 +292,7 @@ function responseTabs(list: List, where: string): FlowElement {
     return { ...entry, nodes: unpositioned(source) };
   });
   const panels = shown.map(({ status, description, nodes }): FlowElement => {
-    for (const node of nodes) {
-      if (node.type === "list") layoutFieldList(node);
-      else if (isVariantLead(node)) markClass(node, "launch-api-variant-lead");
-    }
+    for (const node of nodes) layoutBlock(node, where);
     return {
       type: "mdxJsxFlowElement",
       name: "ApiResponse",

@@ -7,6 +7,9 @@
 /** What separates a field's facts: `**\`id\`** · \`string\` · required · min length 1`. */
 export const FACT_SEPARATOR = " · ";
 
+/** What separates the values in one fact: `one of \`round\`, \`square\``. */
+export const VALUE_SEPARATOR = ", ";
+
 /** The fact that marks a required field. */
 export const REQUIRED_FACT = "required";
 

@@ -1813,16 +1813,6 @@ body {
   line-height: 18px;
 }
 
-/* The commas between values stay for screen readers and copied text; the chips space them. */
-.launch-api-value-comma {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
 .is-api-reference .launch-api-field-description {
   max-width: 68ch;
   margin: 4px 0 0;
@@ -1935,7 +1925,8 @@ body {
 }
 
 /* An operation's statuses (`<ApiResponses>`): a tab per status, which from 768px stays at the top
-   of the window while a long status scrolls under it. */
+   of the window while a long status scrolls under it. The rule under the tabs and the active
+   tab's mark are inset shadows, so nothing overflows the list and it never scrolls vertically. */
 .launch-api-responses {
   margin: 4px 0 20px;
 }
@@ -1944,7 +1935,7 @@ body {
   display: flex;
   gap: 4px;
   overflow-x: auto;
-  border-bottom: 1px solid var(--rule);
+  box-shadow: inset 0 -1px 0 var(--rule);
   background: var(--paper);
   scrollbar-width: none;
 }
@@ -1955,10 +1946,8 @@ body {
 
 .launch-api-responses-tab {
   flex: none;
-  margin-bottom: -1px;
-  padding: 10px 8px 9px;
+  padding: 10px 8px 11px;
   border: 0;
-  border-bottom: 2px solid transparent;
   background: none;
   color: var(--ink-tertiary);
   font-family: var(--font-mono);
@@ -1974,7 +1963,7 @@ body {
 }
 
 .launch-api-responses-tab[data-state="active"] {
-  border-bottom-color: var(--ink);
+  box-shadow: inset 0 -2px 0 var(--ink);
 }
 
 .launch-api-responses-tab:focus-visible {

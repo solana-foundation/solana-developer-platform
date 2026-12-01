@@ -6,8 +6,9 @@ import { Children, isValidElement, type ReactNode, useRef, useState } from "reac
 type ApiResponseProps = { status: string; children: ReactNode };
 
 /**
- * One status's description and fields, a tab of `<ApiResponses>`. A hidden tab stays mounted,
- * so a link into it can open it.
+ * One status's description and fields, a tab of `<ApiResponses>`. A hidden tab stays mounted, so
+ * the server HTML holds every status and the folds a reader opened are still open when they come
+ * back to it.
  */
 export function ApiResponse({ status, children }: ApiResponseProps) {
   return (

@@ -561,21 +561,19 @@ describe("the operation's fields on the page", () => {
   };
   const textOf = (node: Nodes): string =>
     "value" in node ? node.value : "children" in node ? node.children.map(textOf).join("") : "";
-  const laidOut = (path: string) => {
+  const laidOut = (path: string, source = body) => {
     const processor = unified()
       .use(remarkParse)
       .use(remarkMdx)
       .use(remarkDocsBlocks, { surface: publicSurface });
-    const tree = processor.parse(body);
+    const tree = processor.parse(source);
     processor.runSync(tree, { path });
     return tree;
   };
   const page = laidOut(REFERENCE_PATH);
   const panels = named(page, "ApiResponse");
   const foldsOf = (node: Nodes) =>
-    named(node, "ApiFold").map(
-      (fold) => `${attributeOf(fold, "label")?.value}${attributeOf(fold, "open") ? " open" : ""}`
-    );
+    named(node, "ApiFold").map((fold) => attributeOf(fold, "label")?.value);
 
   it("sets each status as a tab, in order", () => {
     assert.equal(named(page, "ApiResponses").length, 1);
@@ -585,7 +583,7 @@ describe("the operation's fields on the page", () => {
     );
   });
 
-  it("folds every field's own fields, each counted and closed until opened", () => {
+  it("folds every field's own fields behind a count of them", () => {
     const [ok, missing] = panels;
     assert.ok(ok && missing);
     // data, then owner, address and parts inside it.
@@ -626,15 +624,29 @@ describe("the operation's fields on the page", () => {
       "launch-api-field-type:string",
       "launch-api-field-required:required",
       "launch-api-field-facts:one of round, square",
+      "visually-hidden:,",
       "launch-api-field-name:page",
       "launch-api-field-facts:greater than 0 · default 1",
     ]) {
       assert.ok(spans.includes(part), part);
     }
+    // Text read without styles keeps the parts apart.
+    const heads = everyNode(page)
+      .filter((node) => classesOf(node).includes("launch-api-field-head"))
+      .map(textOf);
+    assert.ok(heads.includes("kind string required one of round, square"));
+    assert.ok(heads.includes("page integer greater than 0 · default 1"));
     // A loose list keeps a lone field's first line (`*` under details) in its own <p>.
     const lists = everyNode(page).filter((node) => classesOf(node).includes("launch-api-fields"));
     assert.ok(lists.length > 0);
     assert.ok(lists.every((list) => list.type === "list" && list.spread === true));
+  });
+
+  it("fails a page with a field line it cannot read", () => {
+    assert.throws(
+      () => laidOut(REFERENCE_PATH, body.replace("- **`kind`**", "- kind")),
+      /create-widget\.mdx: a field list item is neither a field nor a variant/
+    );
   });
 
   it("keeps search to the Markdown's text, each field once", () => {

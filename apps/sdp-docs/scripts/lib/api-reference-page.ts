@@ -17,6 +17,7 @@ import {
   REQUIRED_FACT,
   RESPONSES_HEADING,
   SAME_FIELDS_LEAD,
+  VALUE_SEPARATOR,
   VARIANT_LEADS,
 } from "@/lib/api-reference-format";
 import { canonicalSite } from "@/lib/site";
@@ -124,9 +125,9 @@ function constraintText(constraint: ApiConstraint): string {
     case "pattern":
       return `pattern ${codeSpan(constraint.value)}`;
     case "includes":
-      return `must include ${constraint.value.map(codeSpan).join(", ")}`;
+      return `must include ${constraint.value.map(codeSpan).join(VALUE_SEPARATOR)}`;
     case "excludes":
-      return `must not include ${constraint.value.map(codeSpan).join(", ")}`;
+      return `must not include ${constraint.value.map(codeSpan).join(VALUE_SEPARATOR)}`;
     default: {
       const unknown: never = constraint;
       throw new Error(`Unknown constraint ${JSON.stringify(unknown)}`);
@@ -152,7 +153,9 @@ function schemaFacts(schema: ApiSchema): string[] {
   facts.push(...schema.constraints.map(constraintText));
   if (schema.enum !== null) {
     const values = schema.enum.map((value) => codeSpan(String(value)));
-    facts.push(values.length === 1 ? `always ${values[0]}` : `one of ${values.join(", ")}`);
+    facts.push(
+      values.length === 1 ? `always ${values[0]}` : `one of ${values.join(VALUE_SEPARATOR)}`
+    );
   }
   const defaultValue = schema.default === undefined ? null : scalarCode(schema.default);
   if (defaultValue !== null) facts.push(`default ${defaultValue}`);
