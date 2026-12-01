@@ -38,6 +38,13 @@ const REMOUNT_DEDUPE_MS = 2_000;
 const SEED_FRESH_MS = 10_000;
 
 /**
+ * Seeds a key has already taken as its first read. A kept or restored page hands over the very
+ * seed it rendered with, so one seen here again was read before whatever emptied the cache
+ * since (a write elsewhere dropping the key): it is shown, and the key is read again.
+ */
+const takenSeeds = new WeakSet<object>();
+
+/**
  * What the browser last read for a key, without reading it or subscribing to it. For a
  * placeholder that should take the shape of what is about to appear, such as a skeleton with as
  * many rows as the list had last time. Undefined when the key has not been read in this session.
@@ -69,10 +76,10 @@ export function useDashboardRead<Data>(
 ): DashboardRead<Data> {
   const { cache, fallback } = useSWRConfig();
   const serializedKey = unstable_serialize(key);
+  // Every seed in the dashboard is the promise `seedDashboardRead` made; nothing else sets one.
+  const seed: object | undefined = fallback[serializedKey];
   const seeded =
-    serializedKey !== "" &&
-    cache.get(serializedKey)?.data === undefined &&
-    fallback[serializedKey] !== undefined;
+    serializedKey !== "" && cache.get(serializedKey)?.data === undefined && seed !== undefined;
   const options: SWRConfiguration<DashboardReadValue<Data>, Error> = {
     keepPreviousData: false,
     dedupingInterval: REMOUNT_DEDUPE_MS,
@@ -88,10 +95,18 @@ export function useDashboardRead<Data>(
   // SWR never stores a seed, so a later mount with nothing cached would take the same seed
   // again, however old. Storing it makes it the key's first read; an empty one is read now.
   useEffect(() => {
-    if (!seeded) return;
-    if (data === undefined) void mutate();
-    else void mutate(data, { revalidate: Date.now() - data.readAt > SEED_FRESH_MS });
-  }, [seeded, data, mutate]);
+    // Another reader of the key in the same commit may already have stored the seed.
+    if (!seeded || cache.get(serializedKey)?.data !== undefined) return;
+    if (data === undefined) {
+      void mutate();
+      return;
+    }
+    const takenBefore = seed !== undefined && takenSeeds.has(seed);
+    if (seed !== undefined) takenSeeds.add(seed);
+    void mutate(data, {
+      revalidate: takenBefore || Date.now() - data.readAt > SEED_FRESH_MS,
+    });
+  }, [seeded, seed, data, mutate, cache, serializedKey]);
 
   const control = {
     validating: isValidating,
