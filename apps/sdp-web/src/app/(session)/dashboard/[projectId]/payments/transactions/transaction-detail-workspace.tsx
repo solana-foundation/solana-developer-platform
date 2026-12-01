@@ -8,6 +8,7 @@ import { ExternalLinkIcon } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import type { ReactNode } from "react";
+import { useSWRConfig } from "swr";
 import {
   resolveTokenByMint,
   shortenAddress,
@@ -18,6 +19,7 @@ import {
   formatDecimalAmount,
   saleFiatLabel,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import {
   RecordAmount,
   RecordColumns,
@@ -27,6 +29,7 @@ import {
   RecordSection,
   RecordStateBand,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
+import { PaymentTransactionDetailSkeleton } from "@/app/(session)/dashboard/[projectId]/payments/payments-route-skeletons";
 import { rampPhaseCopy } from "@/app/(session)/dashboard/[projectId]/payments/ramps/ramp-phase";
 import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
@@ -39,10 +42,10 @@ import { getRampProviderLabel } from "@/lib/ramps";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { RampOpenSale, useLiveRampTransfer } from "./ramp-open-sale";
-import type { PaymentTransferDetail } from "./transaction-detail.data";
+import { type PaymentTransferDetail, withTransferState } from "./transaction-detail.data";
 import { TRANSACTION_MODULE_HREFS, walletHref } from "./transaction-module-hrefs";
 import { isPaymentTransferStatus, useTransactionStatus } from "./transaction-status";
-import { usePendingPaymentRefresh } from "./use-pending-payment-refresh";
+import { usePaymentTransfer } from "./use-payment-transfer";
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -434,7 +437,6 @@ function ProofSection({
 
 interface TransactionDetailWorkspaceProps {
   transaction: UnifiedTransaction | null;
-  transfer: PaymentTransferDetail | null;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   /** Set when the ledger could not be read; the page says so and offers a retry. */
   error?: string;
@@ -445,11 +447,11 @@ interface TransactionDetailWorkspaceProps {
 /**
  * One transaction as the design's record: titled with what moved and between whom, its state
  * and what to do about it, the amount, the parties and wallet, the provider that handled a
- * ramp, and the proof (signature, id, network, times).
+ * ramp, and the proof (signature, id, network, times). A payment reads its transfer in the
+ * browser, seeded by the page.
  */
 export function TransactionDetailWorkspace({
   transaction,
-  transfer,
   issuedTokensByMint,
   counterpartyName = null,
   error,
@@ -468,43 +470,88 @@ export function TransactionDetailWorkspace({
       </DashboardWorkspaceOverviewPanel>
     );
   }
+  if (transaction.module !== "payments") {
+    return (
+      <TransactionRecord
+        transaction={transaction}
+        transfer={null}
+        refreshError={null}
+        issuedTokensByMint={issuedTokensByMint}
+        counterpartyName={counterpartyName}
+      />
+    );
+  }
   return (
-    <TransactionRecord
+    <PaymentTransactionRecord
       transaction={transaction}
-      transfer={transfer}
       issuedTokensByMint={issuedTokensByMint}
       counterpartyName={counterpartyName}
     />
   );
 }
 
-function TransactionRecord({
-  transaction: initialTransaction,
-  transfer: initialTransfer,
+function PaymentTransactionRecord({
+  transaction,
   issuedTokensByMint,
-  counterpartyName = null,
+  counterpartyName,
+}: {
+  transaction: UnifiedTransaction;
+  issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  counterpartyName: string | null;
+}) {
+  const t = useTranslations();
+  const { mutate } = useSWRConfig();
+  const read = usePaymentTransfer(transaction.moduleId);
+  switch (read.status) {
+    case "loading":
+      return <PaymentTransactionDetailSkeleton />;
+    case "error":
+      return (
+        <DashboardWorkspaceOverviewPanel>
+          <RecordLoadError
+            title={t("DashboardPayments.transactionDetail.loadFailedTitle")}
+            description={read.error.message}
+            onRetry={() =>
+              void mutate(paymentsQueryKeys.paymentTransfer({ transferId: transaction.moduleId }))
+            }
+          />
+        </DashboardWorkspaceOverviewPanel>
+      );
+    case "ready":
+      return (
+        <TransactionRecord
+          transaction={transaction}
+          transfer={read.data}
+          refreshError={read.refreshError}
+          issuedTokensByMint={issuedTokensByMint}
+          counterpartyName={counterpartyName}
+        />
+      );
+    default:
+      return read satisfies never;
+  }
+}
+
+function TransactionRecord({
+  transaction: ledgerTransaction,
+  transfer: readTransfer,
+  refreshError,
+  issuedTokensByMint,
+  counterpartyName,
 }: {
   transaction: UnifiedTransaction;
   transfer: PaymentTransferDetail | null;
+  /** Set when the transfer's latest re-read failed; the record shows the last one read. */
+  refreshError: Error | null;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   /** The contact's name from the project's contacts, when the row carries only its id. */
-  counterpartyName?: string | null;
+  counterpartyName: string | null;
 }) {
   const t = useTranslations();
-  const liveTransfer = useLiveRampTransfer(initialTransfer);
-  const transfer = liveTransfer;
-  // A live ramp's state replaces the server's snapshot of it.
-  const transaction: UnifiedTransaction =
-    initialTransaction.module === "payments" &&
-    liveTransfer &&
-    (liveTransfer.type === "onramp" || liveTransfer.type === "offramp")
-      ? {
-          ...initialTransaction,
-          moduleStatus: liveTransfer.status,
-          signature: liveTransfer.signature,
-        }
-      : initialTransaction;
-  usePendingPaymentRefresh(transaction, transfer?.type);
+  // A ramp in motion keeps its own, faster poll; its reads replace the transfer read here.
+  const transfer = useLiveRampTransfer(readTransfer);
+  const transaction =
+    transfer === null ? ledgerTransaction : withTransferState(ledgerTransaction, transfer);
   const summary = useTransactionSummary(
     transaction,
     transfer,
@@ -531,6 +578,11 @@ function TransactionRecord({
             ) : undefined
           }
         />
+        {refreshError ? (
+          <p className="-mt-6 text-meta text-tertiary" role="status">
+            {t("DashboardPayments.transactionDetail.refreshFailed")}
+          </p>
+        ) : null}
         {transfer ? (
           <RampOpenSale transfer={transfer} walletLabel={walletLabelOf(transaction)} />
         ) : null}

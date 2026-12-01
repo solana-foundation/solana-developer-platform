@@ -24,6 +24,8 @@ export const paymentsQueryKeys = {
     ["payments-wallet-deposits", custodyWalletId] as const,
   createTransfer: () => "payments-create-transfer",
   transactions: ({ query }: { query: string }) => ["payments-transactions", query] as const,
+  paymentTransfer: ({ transferId }: { transferId: string }) =>
+    ["payments-transfer", transferId] as const,
   onrampTransferStatus: ({ transferId }: { transferId: string }) =>
     ["onramp-transfer-status", transferId] as const,
   offrampTransferStatus: ({ transferId }: { transferId: string }) =>

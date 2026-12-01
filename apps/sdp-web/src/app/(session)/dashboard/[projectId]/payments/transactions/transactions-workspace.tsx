@@ -13,7 +13,6 @@ import { ListToolbar, RowsPerPageSelect } from "@sdp/ui/list-toolbar";
 import { SearchInput } from "@sdp/ui/search-input";
 import { XIcon } from "lucide-react";
 import { useCallback, useMemo, useState } from "react";
-import useSWR from "swr";
 import { shortenAddress } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
@@ -21,11 +20,13 @@ import { TransactionsResultsSkeleton } from "@/app/(session)/dashboard/[projectI
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
+import { type DashboardRead, useDashboardRead } from "@/lib/dashboard-read";
 import { replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
 import { TransactionContext } from "./transaction-filters-context";
 import {
   fetchTransactionsPageFromDashboard,
+  type TransactionsPageRead,
   type TransactionsPageResult,
   transactionsApiQuery,
 } from "./transactions-page.data";
@@ -90,9 +91,88 @@ function TransactionSearch({
   );
 }
 
+/**
+ * What the list shows for the query in the URL. The read keeps an earlier query's rows while
+ * the next query loads (`switching`); a next query that fails before answering is its own
+ * `error`, never a refresh error over another query's rows.
+ */
+type TransactionsListView =
+  | { status: "loading" }
+  | { status: "error"; error: Error }
+  | { status: "switching"; page: TransactionsPageResult }
+  | { status: "ready"; page: TransactionsPageResult; refreshError: Error | null };
+
+function transactionsListView(
+  read: DashboardRead<TransactionsPageRead>,
+  query: string
+): TransactionsListView {
+  switch (read.status) {
+    case "loading":
+    case "error":
+      return read;
+    case "ready":
+      if (read.data.query === query) {
+        return { status: "ready", page: read.data.page, refreshError: read.refreshError };
+      }
+      return read.refreshError
+        ? { status: "error", error: read.refreshError }
+        : { status: "switching", page: read.data.page };
+    default:
+      return read satisfies never;
+  }
+}
+
+function TransactionsListBody({
+  view,
+  issuedTokensByMint,
+  counterpartyNames,
+}: {
+  view: TransactionsListView;
+  issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
+  counterpartyNames: ReadonlyMap<string, string>;
+}) {
+  const t = useTranslations();
+  switch (view.status) {
+    case "loading":
+      return <TransactionsResultsSkeleton />;
+    case "error":
+      return (
+        <ListEmptyState
+          message={t("DashboardPayments.transactions.loadFailed")}
+          description={view.error.message}
+        />
+      );
+    case "switching":
+      return (
+        <TransactionsResults
+          result={view.page}
+          issuedTokensByMint={issuedTokensByMint}
+          counterpartyNames={counterpartyNames}
+        />
+      );
+    case "ready":
+      return (
+        <>
+          {/* A refresh that fails keeps the last rows read, and says they may be behind. */}
+          {view.refreshError ? (
+            <p className="text-meta text-tertiary" role="status">
+              {t("DashboardPayments.transactions.refreshFailed")}
+            </p>
+          ) : null}
+          <TransactionsResults
+            result={view.page}
+            issuedTokensByMint={issuedTokensByMint}
+            counterpartyNames={counterpartyNames}
+          />
+        </>
+      );
+    default:
+      return view satisfies never;
+  }
+}
+
 export function TransactionsWorkspace({
   initialFilters,
-  initialResult,
   issuedTokensByMint,
   wallets,
   counterparties,
@@ -100,7 +180,6 @@ export function TransactionsWorkspace({
   paymentKinds,
 }: {
   initialFilters: TransactionFilters;
-  initialResult: TransactionsPageResult;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   wallets: readonly TransactionWalletOption[];
   counterparties: readonly TransactionCounterpartyOption[];
@@ -112,7 +191,6 @@ export function TransactionsWorkspace({
   const t = useTranslations();
   const cluster = useSolanaCluster();
   const [filters, setFilters] = useState(initialFilters);
-  const [initialQuery] = useState(() => transactionsApiQuery(initialFilters));
 
   const navigate = useCallback((next: TransactionFilters) => {
     setFilters(next);
@@ -125,16 +203,14 @@ export function TransactionsWorkspace({
   );
 
   const apiQuery = transactionsApiQuery(filters);
-  const { data, error, isValidating } = useSWR<TransactionsPageResult, Error>(
+  // The next page or filter continues the same list: its rows stay until the new ones land.
+  const read = useDashboardRead(
     paymentsQueryKeys.transactions({ query: apiQuery }),
-    ([, query]: readonly [string, string]) => fetchTransactionsPageFromDashboard(query),
-    {
-      fallbackData: apiQuery === initialQuery ? initialResult : undefined,
-      revalidateOnMount: false,
-      keepPreviousData: true,
-      revalidateOnFocus: false,
-    }
+    () => fetchTransactionsPageFromDashboard(apiQuery),
+    { keepPreviousData: true }
   );
+  const view = transactionsListView(read, apiQuery);
+  const pending = view.status === "switching";
 
   const commitSearch = (value: string) => {
     const trimmed = value.trim();
@@ -142,8 +218,8 @@ export function TransactionsWorkspace({
     else if (trimmed.length === 0) update({ search: undefined });
   };
   const contextValue = useMemo(
-    () => ({ filters, pending: isValidating, navigate, update }),
-    [filters, isValidating, navigate, update]
+    () => ({ filters, pending, navigate, update }),
+    [filters, pending, navigate, update]
   );
 
   const counterpartyNames = useMemo(
@@ -329,7 +405,7 @@ export function TransactionsWorkspace({
 
   return (
     <TransactionContext.Provider value={contextValue}>
-      <DashboardWorkspaceOverviewPanel className="flex flex-col gap-5" aria-busy={isValidating}>
+      <DashboardWorkspaceOverviewPanel className="flex flex-col gap-5" aria-busy={pending}>
         <ListToolbar
           filters={
             <FilterMenu
@@ -366,20 +442,11 @@ export function TransactionsWorkspace({
             ))}
           </div>
         ) : null}
-        {error !== undefined ? (
-          <ListEmptyState
-            message={t("DashboardPayments.transactions.loadFailed")}
-            description={error.message}
-          />
-        ) : data === undefined ? (
-          <TransactionsResultsSkeleton />
-        ) : (
-          <TransactionsResults
-            result={data}
-            issuedTokensByMint={issuedTokensByMint}
-            counterpartyNames={counterpartyNames}
-          />
-        )}
+        <TransactionsListBody
+          view={view}
+          issuedTokensByMint={issuedTokensByMint}
+          counterpartyNames={counterpartyNames}
+        />
       </DashboardWorkspaceOverviewPanel>
     </TransactionContext.Provider>
   );

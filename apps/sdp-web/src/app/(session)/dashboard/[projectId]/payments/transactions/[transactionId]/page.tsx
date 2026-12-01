@@ -2,11 +2,17 @@ import { auth } from "@clerk/nextjs/server";
 import { redirect } from "next/navigation";
 import { fetchCounterparty } from "@/app/(session)/dashboard/[projectId]/payments/counterparty/counterparty-page.data";
 import { fetchIssuedTokensByMintWhenIssuanceEnabled } from "@/app/(session)/dashboard/[projectId]/payments/issued-tokens.server";
-import { fetchTransactionDetail } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transaction-detail.data";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
+import {
+  fetchTransactionDetail,
+  readPaymentTransfer,
+} from "@/app/(session)/dashboard/[projectId]/payments/transactions/transaction-detail.data";
 import { TransactionDetailWorkspace } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transaction-detail-workspace";
 import { withDashboardPageTrace } from "@/lib/dashboard-page-trace";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import { PAYMENT_TRANSACTIONS_HREF } from "@/lib/payments-routes";
 import { requestProjectHref } from "@/lib/sdp-api";
+import { seedDashboardRead } from "@/lib/seed-dashboard-read";
 
 export const dynamic = "force-dynamic";
 
@@ -47,21 +53,52 @@ export default async function TransactionDetailRoute({
 
       trace.log({ status: detail.status });
 
-      if (detail.status === "not_found") {
-        redirect(await requestProjectHref(PAYMENT_TRANSACTIONS_HREF));
+      switch (detail.status) {
+        case "not_found":
+          return redirect(await requestProjectHref(PAYMENT_TRANSACTIONS_HREF));
+        case "error":
+          return (
+            <div className="flex h-full min-h-0 w-full flex-col">
+              <TransactionDetailWorkspace
+                transaction={null}
+                issuedTokensByMint={issuedTokensByMint}
+                counterpartyName={counterpartyName}
+                error={detail.error}
+              />
+            </div>
+          );
+        case "found": {
+          const { transaction } = detail;
+          const workspace = (
+            <div className="flex h-full min-h-0 w-full flex-col">
+              <TransactionDetailWorkspace
+                transaction={transaction}
+                issuedTokensByMint={issuedTokensByMint}
+                counterpartyName={counterpartyName}
+              />
+            </div>
+          );
+          if (transaction.module !== "payments") return workspace;
+          // A payment's transfer is the browser's to read. Started last and never awaited:
+          // nothing above can fail or wait once it is in flight, so the record is always there
+          // to see how it ends.
+          const transferRead = readPaymentTransfer(apiClient, transaction.moduleId);
+          return (
+            <DashboardReadSeeds
+              seeds={[
+                seedDashboardRead(
+                  paymentsQueryKeys.paymentTransfer({ transferId: transaction.moduleId }),
+                  transferRead
+                ),
+              ]}
+            >
+              {workspace}
+            </DashboardReadSeeds>
+          );
+        }
+        default:
+          return detail satisfies never;
       }
-
-      return (
-        <div className="flex h-full min-h-0 w-full flex-col">
-          <TransactionDetailWorkspace
-            transaction={detail.status === "found" ? detail.transaction : null}
-            transfer={detail.status === "found" ? detail.transfer : null}
-            issuedTokensByMint={issuedTokensByMint}
-            counterpartyName={counterpartyName}
-            error={detail.status === "error" ? detail.error : undefined}
-          />
-        </div>
-      );
     }
   );
 }
