@@ -4,7 +4,6 @@ import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-
 import { conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
-import { CancellationNotSentError } from "@/services/custody/signing/admitted-proposer";
 import {
   createOrgTransferProposalCanceller,
   createOrgTransferProposalReader,
@@ -49,9 +48,10 @@ export async function readFireblocksSigningProposal(
 }
 
 /**
- * Only provider POST failures record ambiguous; access-setup failures prove nothing was sent,
- * so they propagate instead. The claim persists the attempt before I/O; stale results cannot
- * settle a newer attempt.
+ * Resolve account-bound access before the claim, so a setup failure surfaces while nothing is
+ * claimed: only the provider POST runs after the claim, and only its result is uncertain enough
+ * to record ambiguous. The claim persists the attempt before I/O; stale results cannot settle a
+ * newer attempt.
  */
 export async function cancelFireblocksSigningProposal(
   env: Env,
@@ -65,17 +65,19 @@ export async function cancelFireblocksSigningProposal(
     row.custody_wallet_id,
     row.binding
   );
+  // A credential, binding or KMS failure never sent the POST: it throws here, before the claim
+  // consumes an attempt, so the next reconciliation tick can retry immediately.
+  const access = await canceller.prepare();
   const claimed = await repo.claimCancellation(row.id);
   if (!claimed) return { attempted: false, acknowledged: false };
   const providerId = claimed.state.providerTransactionId;
   if (providerId === null) throw conflict("Fireblocks proposal has no provider transaction");
   let acknowledged: boolean;
   try {
-    acknowledged = await canceller.cancel(providerId);
+    // Only the provider POST can fail here: its result may have been accepted, so it alone
+    // records cancel_ambiguous.
+    acknowledged = await canceller.cancel(providerId, access);
   } catch (error) {
-    // A credential, binding or KMS failure never sent the POST: the outcome is certain,
-    // so only the provider's own failures may record cancel_ambiguous.
-    if (error instanceof CancellationNotSentError) throw error.cause;
     await repo.recordCancellation(row.id, claimed.state.cancelAttempt, "cancel_ambiguous");
     getLogger().warn(
       { proposalId: row.id, ...describeError(error) },

@@ -401,4 +401,30 @@ describe("proposalCanceller", () => {
     await expect(canceller.cancel("fb-1")).rejects.toThrow("connection lost after acceptance");
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["POST"]);
   });
+
+  it("reuses access resolved by prepare, so only the POST runs after the caller's claim", async () => {
+    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) => {
+      if (init?.method === "POST") return Response.json({ success: true });
+      return Response.json(detail);
+    });
+    const loadAccess = vi.fn(async () => access);
+    const canceller = proposalCanceller(loadAccess, { ...proposalRuntime, fetch });
+    expect(await canceller.prepare()).toEqual(access);
+    expect(loadAccess).toHaveBeenCalledTimes(1);
+    await expect(canceller.cancel("fb-1", access)).resolves.toBe(true);
+    expect(loadAccess).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["POST"]);
+  });
+
+  it("surfaces prepare failures untagged: nothing was claimed and nothing was sent", async () => {
+    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>();
+    const canceller = proposalCanceller(
+      async () => {
+        throw new Error("KMS unavailable");
+      },
+      { ...proposalRuntime, fetch }
+    );
+    await expect(canceller.prepare()).rejects.toThrow("KMS unavailable");
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

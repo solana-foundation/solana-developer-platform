@@ -365,7 +365,17 @@ export function proposalRecovery(
 /** Read-and-cancel recovery for a recorded proposal. It can never create or resubmit a transfer. */
 export interface CustodyProposalCanceller {
   read(externalId: string): Promise<FireblocksTransferResult | null>;
-  cancel(transactionId: string): Promise<boolean>;
+  /**
+   * Resolves account-bound access before the caller claims the attempt: a setup failure proves
+   * nothing was sent, so it surfaces while nothing is claimed instead of consuming one.
+   */
+  prepare(): Promise<ProposalAccess>;
+  /**
+   * Sends the cancellation. Reuse the access resolved via {@link prepare} once the attempt is
+   * claimed, so only the POST can fail after a claim; without it, access is resolved here and
+   * a failure is tagged {@link CancellationNotSentError}.
+   */
+  cancel(transactionId: string, access?: ProposalAccess): Promise<boolean>;
 }
 
 /**
@@ -380,15 +390,17 @@ export function proposalCanceller(
     async read(externalId) {
       return readFireblocksTransfer(runtime, await loadAccess(), externalId);
     },
-    async cancel(transactionId) {
-      let access: ProposalAccess;
+    prepare: loadAccess,
+    async cancel(transactionId, access) {
+      if (access) return cancelFireblocksTransaction(runtime, access, transactionId);
+      let resolved: ProposalAccess;
       try {
-        access = await loadAccess();
+        resolved = await loadAccess();
       } catch (error) {
         // Setup sent nothing, so its failures are certain; only the POST below is ambiguous.
         throw new CancellationNotSentError(error);
       }
-      return cancelFireblocksTransaction(runtime, access, transactionId);
+      return cancelFireblocksTransaction(runtime, resolved, transactionId);
     },
   };
 }
