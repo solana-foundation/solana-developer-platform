@@ -829,8 +829,25 @@ jobs:
       - name: Check docs prose
         run: pnpm --filter sdp-docs check:prose
 
+      # The Earn docs link this example as runnable without a key, on the
+      # README's Node floor, which this job pins.
+      - name: Earn quickstart example
+        working-directory: examples/earn-quickstart
+        run: |
+          node dry-run.ts
+          node --test earn.test.ts
+
       - name: Check docs links (experimental)
         run: pnpm --filter sdp-docs check:links
+
+      # The devnet sandbox runs beta: its pages, Earn's included, must never
+      # link to a page only experimental publishes.
+      - name: Check docs links (beta)
+        env:
+          SDP_RELEASE_CHANNEL: beta
+        run: |
+          pnpm --filter sdp-docs generate:api
+          pnpm --filter sdp-docs check:links
 
       # Production runs stable: its pages must never link to a page or API
       # reference family the stable build leaves out.

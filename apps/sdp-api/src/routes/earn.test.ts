@@ -1,5 +1,5 @@
 import type { EarnDiscoveryResponse } from "@sdp/types/earn-core";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -11,9 +11,16 @@ import {
   seedEarnApiKey,
   seedEarnAuthzTenant,
 } from "@/test/helpers/earn";
+import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount } from "@/test/mocks/kv";
+
+// Discovery lists the reviewed shelf, so the indexed fixtures must not depend on today's picks.
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
+  return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
+});
 
 // These product-specific routes are absent, including their former 410 stubs.
 const REMOVED_EARN_ROUTES = [
@@ -76,6 +83,7 @@ let tenant: EarnAuthzTenant;
 let key: EarnTestApiKey;
 
 beforeEach(async () => {
+  resetTestEarnShelf();
   await seedTestDatabase(env);
   await clearKVStores(env);
   tenant = await seedEarnAuthzTenant(env, "earn_core_surface", { environment: "sandbox" });
@@ -106,6 +114,7 @@ async function strategy(overrides: Partial<UpsertEarnStrategyInput> = {}) {
     ...overrides,
   });
   if (!row) throw new Error("Missing strategy fixture");
+  admitToTestEarnShelf(row);
   return row;
 }
 

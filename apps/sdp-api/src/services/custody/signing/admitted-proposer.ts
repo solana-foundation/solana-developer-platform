@@ -163,8 +163,17 @@ export function rethrowProposalAdmissionError(error: unknown): never {
  */
 export interface CustodyProposalRecovery extends CustodyProposalReader {
   admit(): Promise<void>;
-  /** True acknowledges a cancellation request; it never proves that execution stopped. */
-  cancel(externalId: string): Promise<boolean>;
+  /**
+   * Resolves account-bound access before the caller claims the attempt: a setup failure proves
+   * nothing was sent, so it surfaces while nothing is claimed instead of consuming one.
+   */
+  prepare(): Promise<ProposalAccess>;
+  /**
+   * Sends the cancellation with the access resolved via {@link prepare} once the attempt is
+   * claimed. It never resolves access itself, so a claimed attempt's only uncertainty is the
+   * provider call; true acknowledges the request, it never proves that execution stopped.
+   */
+  cancel(externalId: string, access: ProposalAccess): Promise<boolean>;
 }
 
 export const proposalRuntime: CustodyProvisioningRuntime = {
@@ -329,11 +338,10 @@ export function proposalRecovery(
   return {
     ...proposalReader(loadAccess, runtime),
     admit,
-    async cancel(externalId) {
-      // Admission and the durable cancellation claim can outlive the worker's observation.
-      // Reload account-bound access and detail immediately before the POST: credential
-      // rotation or provider progress must not reuse that earlier read across this boundary.
-      const access = await loadAccess();
+    prepare: loadAccess,
+    async cancel(externalId, access) {
+      // The caller prepared this access before its durable claim; the provider's own detail is
+      // still verified against the recorded intent before the only mutation this can make.
       const transaction = await readFireblocksTransfer(runtime, access, externalId);
       if (transaction === null) return false;
       if (
@@ -353,7 +361,17 @@ export function proposalRecovery(
 /** Read-and-cancel recovery for a recorded proposal. It can never create or resubmit a transfer. */
 export interface CustodyProposalCanceller {
   read(externalId: string): Promise<FireblocksTransferResult | null>;
-  cancel(transactionId: string): Promise<boolean>;
+  /**
+   * Resolves account-bound access before the caller claims the attempt: a setup failure proves
+   * nothing was sent, so it surfaces while nothing is claimed instead of consuming one.
+   */
+  prepare(): Promise<ProposalAccess>;
+  /**
+   * Sends the cancellation with the access resolved via {@link prepare} once the attempt is
+   * claimed. It never resolves access itself, so a claimed attempt's only uncertainty is the
+   * provider POST: a setup failure can never surface after the claim.
+   */
+  cancel(transactionId: string, access: ProposalAccess): Promise<boolean>;
 }
 
 /**
@@ -368,8 +386,9 @@ export function proposalCanceller(
     async read(externalId) {
       return readFireblocksTransfer(runtime, await loadAccess(), externalId);
     },
-    async cancel(transactionId) {
-      return cancelFireblocksTransaction(runtime, await loadAccess(), transactionId);
+    prepare: loadAccess,
+    async cancel(transactionId, access) {
+      return cancelFireblocksTransaction(runtime, access, transactionId);
     },
   };
 }

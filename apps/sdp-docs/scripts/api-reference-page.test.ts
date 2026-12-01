@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ApiFamily, ApiOperation, ApiSchema } from "@sdp/api-catalog/reference";
 import { structure } from "fumadocs-core/mdx-plugins/remark-structure";
+import type { List, Nodes, Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
@@ -484,6 +485,249 @@ describe("the operation's panel", () => {
     assert.ok(expanded.startsWith("`POST /v1/widgets/{widgetId}`\n\nThen it shapes it"));
     assert.ok(expanded.includes("## Example request\n\n```bash"));
     assert.ok(expanded.includes("[API key](/docs/developing-with-sdp/authentication) with"));
+  });
+});
+
+describe("the operation's fields on the page", () => {
+  const REFERENCE_PATH = "/repo/apps/sdp-docs/content/docs/reference/api/widgets/create-widget.mdx";
+  const object = (properties: ApiSchema["properties"]) => schema({ type: "object", properties });
+  const [, , notFound, conflict] = CREATE_WIDGET.responses;
+  assert.ok(notFound && conflict);
+  const operation: ApiOperation = {
+    ...CREATE_WIDGET,
+    responses: [
+      {
+        status: "200",
+        description: "The widget",
+        body: {
+          kind: "json",
+          example: { data: { id: "wdg_1" } },
+          schema: object([
+            {
+              name: "data",
+              required: true,
+              schema: object([
+                {
+                  name: "id",
+                  required: true,
+                  schema: schema({
+                    description: "Its ID.\n\n- starts with `wdg_`\n- never reused",
+                  }),
+                },
+                {
+                  name: "owner",
+                  required: true,
+                  schema: object([
+                    {
+                      name: "address",
+                      required: false,
+                      schema: object([{ name: "city", required: true, schema: schema({}) }]),
+                    },
+                  ]),
+                },
+                {
+                  name: "parts",
+                  required: true,
+                  schema: schema({
+                    type: "array",
+                    items: object([{ name: "sku", required: true, schema: schema({}) }]),
+                  }),
+                },
+              ]),
+            },
+          ]),
+        },
+      },
+      notFound,
+      conflict,
+    ],
+  };
+  const body = renderOperation(operation);
+
+  type JsxElement = Extract<Nodes, { type: "mdxJsxFlowElement" | "mdxJsxTextElement" }>;
+  type JsxAttribute = Extract<JsxElement["attributes"][number], { type: "mdxJsxAttribute" }>;
+  const everyNode = (node: Nodes): Nodes[] => [
+    node,
+    ...("children" in node ? node.children.flatMap(everyNode) : []),
+  ];
+  const named = (node: Nodes, name: string) =>
+    everyNode(node).filter(
+      (each): each is JsxElement =>
+        (each.type === "mdxJsxFlowElement" || each.type === "mdxJsxTextElement") &&
+        each.name === name
+    );
+  const attributeOf = (element: JsxElement, name: string) =>
+    element.attributes.find(
+      (attribute): attribute is JsxAttribute =>
+        attribute.type === "mdxJsxAttribute" && attribute.name === name
+    );
+  const classesOf = (node: Nodes) => {
+    const className = node.data?.hProperties?.className;
+    return Array.isArray(className) ? className : [];
+  };
+  const textOf = (node: Nodes): string =>
+    "value" in node ? node.value : "children" in node ? node.children.map(textOf).join("") : "";
+  const laidOut = (path: string, source = body) => {
+    const processor = unified()
+      .use(remarkParse)
+      .use(remarkMdx)
+      .use(remarkDocsBlocks, { surface: publicSurface });
+    const tree = processor.parse(source);
+    processor.runSync(tree, { path });
+    return tree;
+  };
+  const page = laidOut(REFERENCE_PATH);
+  const panels = named(page, "ApiResponse");
+  const foldsOf = (node: Nodes) =>
+    named(node, "ApiFold").map((fold) => attributeOf(fold, "label")?.value);
+
+  it("sets each status as a tab, in order", () => {
+    assert.equal(named(page, "ApiResponses").length, 1);
+    assert.deepEqual(
+      panels.map((panel) => attributeOf(panel, "status")?.value),
+      ["200", "404", "409"]
+    );
+  });
+
+  it("folds every field's own fields behind a count of them", () => {
+    const [ok, missing] = panels;
+    assert.ok(ok && missing);
+    // data, then owner, address and parts inside it.
+    assert.deepEqual(foldsOf(ok), ["3 fields", "1 field", "1 field", "1 field"]);
+    // error, details inside it, then meta.
+    assert.deepEqual(foldsOf(missing), ["3 fields", "1 field", "1 field"]);
+  });
+
+  it("gives a status that points at another one its own copy of those fields", () => {
+    const [, missing, conflicting] = panels;
+    assert.ok(missing && conflicting);
+    assert.ok(!textOf(conflicting).includes("Same fields as"));
+    assert.deepEqual(foldsOf(conflicting), foldsOf(missing));
+    assert.ok(textOf(conflicting).startsWith("Conflict"));
+  });
+
+  it("lists variants inside their field's fold, titled and never folded themselves", () => {
+    const [size] = named(page, "ApiFold").filter(
+      (fold) => attributeOf(fold, "label")?.value === "2 variants"
+    );
+    assert.ok(size);
+    const variants = everyNode(size).filter((node) =>
+      classesOf(node).includes("launch-api-variant")
+    );
+    assert.deepEqual(
+      variants.map((variant) => textOf(variant)),
+      ["string", "integer"]
+    );
+    assert.ok(variants.every((variant) => named(variant, "ApiFold").length === 0));
+  });
+
+  it("sets a field's name, type, required and other facts apart on its first line", () => {
+    const spans = named(page, "span").map(
+      (span) => `${attributeOf(span, "className")?.value}:${textOf(span)}`
+    );
+    for (const part of [
+      "launch-api-field-name:kind",
+      "launch-api-field-type:string",
+      "launch-api-field-required:required",
+      "launch-api-field-facts:one of round, square",
+      "visually-hidden:,",
+      "launch-api-field-name:page",
+      "launch-api-field-facts:greater than 0 · default 1",
+    ]) {
+      assert.ok(spans.includes(part), part);
+    }
+    // Text read without styles keeps the parts apart.
+    const heads = everyNode(page)
+      .filter((node) => classesOf(node).includes("launch-api-field-head"))
+      .map(textOf);
+    assert.ok(heads.includes("kind string required one of round, square"));
+    assert.ok(heads.includes("page integer greater than 0 · default 1"));
+    // A loose list keeps a lone field's first line (`*` under details) in its own <p>.
+    const lists = everyNode(page).filter((node) => classesOf(node).includes("launch-api-fields"));
+    assert.ok(lists.length > 0);
+    assert.ok(lists.every((list) => list.type === "list" && list.spread === true));
+  });
+
+  it("fails a page with a field line it cannot read", () => {
+    assert.throws(
+      () => laidOut(REFERENCE_PATH, body.replace("- **`kind`**", "- kind")),
+      /create-widget\.mdx: a field list holds an item that is not a field/
+    );
+  });
+
+  it("fails a page that lists a status twice", () => {
+    assert.throws(
+      () => laidOut(REFERENCE_PATH, body.replace("- **`409`**", "- **`404`**")),
+      /create-widget\.mdx: Responses lists a status twice/
+    );
+  });
+
+  it("leaves a description's own bullets as prose, neither counted nor folded", () => {
+    const [ok] = panels;
+    assert.ok(ok);
+    const [bullets, ...more] = everyNode(ok).filter(
+      (node): node is List => node.type === "list" && !classesOf(node).includes("launch-api-fields")
+    );
+    assert.ok(bullets && more.length === 0);
+    assert.ok(classesOf(bullets).includes("launch-api-field-description"));
+    assert.deepEqual(bullets.children.map(textOf), ["starts with wdg_", "never reused"]);
+  });
+
+  it("reads a variant titled with code", () => {
+    const coded = renderOperation({
+      ...operation,
+      requestBody: {
+        required: true,
+        description: null,
+        contentType: "application/json",
+        schema: object([
+          {
+            name: "size",
+            required: false,
+            schema: schema({
+              type: null,
+              variantMode: "oneOf",
+              variants: [
+                { title: "`small`", schema: schema({}) },
+                { title: "a `large` one", schema: schema({ type: "integer" }) },
+              ],
+            }),
+          },
+        ]),
+      },
+    });
+    const variants = everyNode(laidOut(REFERENCE_PATH, coded)).filter((node) =>
+      classesOf(node).includes("launch-api-variant")
+    );
+    assert.deepEqual(variants.map(textOf), ["small", "a large one"]);
+  });
+
+  it("keeps search to the Markdown's text, each field once", () => {
+    const onReferencePage = () => (_tree: Root, file: { path: string }) => {
+      file.path = REFERENCE_PATH;
+    };
+    const search = structure(body, [
+      onReferencePage,
+      remarkMdx,
+      [remarkDocsBlocks, { surface: publicSurface }],
+    ]);
+    const markdown = structure(body, [remarkMdx, [remarkDocsBlocks, { surface: publicSurface }]]);
+    // The copy that stands in for "Same fields as `404`." is not indexed again.
+    assert.deepEqual(search, {
+      ...markdown,
+      contents: markdown.contents.filter(({ content }) => !content.startsWith("Same fields as")),
+    });
+    assert.equal(
+      search.contents.filter(({ content }) => content.includes("**`error`**")).length,
+      1
+    );
+  });
+
+  it("leaves the Markdown agents get, and pages without an operation, as they are", () => {
+    const expanded = expandDocsBlocks(`${body}\n`, "widgets/create-widget.mdx");
+    assert.ok(expanded.includes("- **`409`** Conflict\n\n  Same fields as `404`."));
+    const guide = laidOut("/repo/apps/sdp-docs/content/docs/guides/widgets.mdx");
+    assert.equal(named(guide, "ApiFold").length + named(guide, "ApiResponses").length, 0);
   });
 });
 

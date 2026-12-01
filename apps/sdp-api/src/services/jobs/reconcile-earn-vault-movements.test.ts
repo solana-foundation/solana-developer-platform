@@ -2070,7 +2070,7 @@ describe("Earn durable recovery health", () => {
   it("reports empty queues with one database read and no RPC calls", async () => {
     const query = vi.spyOn(getDb(env), "queryMany");
     const before = clusterRpc.requests.length;
-    expect(Object.values(await health())).toEqual(Array(9).fill(0));
+    expect(Object.values(await health()).every((age) => age === 0)).toBe(true);
     expect(query).toHaveBeenCalledTimes(1);
     expect(clusterRpc.requests).toHaveLength(before);
     const statement = query.mock.calls[0];
@@ -2119,6 +2119,37 @@ describe("Earn durable recovery health", () => {
     );
     expect((await health()).provider_delivery).toBe(0);
     expect((await health()).provider_poll).toBeGreaterThan(230);
+  });
+
+  it("counts durable holds independently from polling and delivery lag", async () => {
+    const { movement } = await seedMovement("100", "plume");
+    const db = getDb(env);
+    await db.execute(
+      "UPDATE earn_movements SET status = 'confirmed', confirmed_at = sdp_iso_now(), chain_finalized_at = (now() - interval '2 days')::text, reconciliation_attempted_at = (now() - interval '1 day')::text WHERE id = ?",
+      [movement.id]
+    );
+    const ledger = createPostgresEarnMovementsRepository(db);
+    await ledger.holdProviderOrderMovement({
+      movementId: movement.id,
+      organizationId: ORG,
+      projectId: movement.project_id,
+      environment: "sandbox",
+      hold: {
+        reason: "identity_mismatch",
+        message: "Contradictory finalized credit",
+        observedAt: new Date().toISOString(),
+      },
+    });
+    for (let pass = 0; pass < 2; pass++) {
+      const rows = await readEarnRecoveryHealth(db, "sandbox");
+      expect(rows.find((row) => row.queue === "provider_hold")?.held_count).toBe(1);
+      expect(rows.find((row) => row.queue === "provider_poll")?.overdue_seconds).toBe(0);
+      expect(rows.find((row) => row.queue === "provider_delivery")?.overdue_seconds).toBe(0);
+    }
+    expect(
+      (await readEarnRecoveryHealth(db, "production")).find((row) => row.queue === "provider_hold")
+        ?.held_count
+    ).toBe(0);
   });
 
   it("reports persistent missing valuations but quiets after receipt repair", async () => {

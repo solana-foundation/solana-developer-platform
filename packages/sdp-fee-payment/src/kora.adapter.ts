@@ -155,7 +155,7 @@ export class KoraAdapter implements FeePaymentPort {
           continue;
         }
 
-        throw this.wrapError(error, "Failed to get fee payer address");
+        throw this.wrapError(error, "Failed to get fee payer address", "read");
       }
     }
 
@@ -168,9 +168,9 @@ export class KoraAdapter implements FeePaymentPort {
    * Returns the transaction bytes with the fee payer signature added.
    */
   async signAsFeePayer(transaction: Uint8Array): Promise<Uint8Array> {
-    let signerKey: Address | undefined;
+    // Discovery has no verdict on these bytes. Keep its failure out of the sign catch.
+    const signerKey = await this.getFeePayer();
     try {
-      signerKey = await this.getFeePayer();
       const { signed_transaction } = await this.client.signTransaction(
         this.buildSignRequest(encodeBase64(transaction), signerKey)
       );
@@ -180,11 +180,11 @@ export class KoraAdapter implements FeePaymentPort {
       // A refusal may mean Kora rotated its signer: drop the address this request named, never a
       // newer one another request already stored. Any JSON-RPC refusal drops it; one for another
       // reason (policy, limits) costs the next request one extra `getPayerSigner`.
-      if (signerKey && extractRpcErrorCode(error) !== undefined) {
+      if (extractRpcErrorCode(error) !== undefined) {
         feePayerAddresses.forget(this.endpointUrl, signerKey);
         this.pinnedFeePayer = null;
       }
-      throw this.wrapError(error, "Failed to sign transaction as fee payer");
+      throw this.wrapError(error, "Failed to sign transaction as fee payer", "sign");
     }
   }
 
@@ -207,7 +207,7 @@ export class KoraAdapter implements FeePaymentPort {
 
       return BigInt(fee_in_lamports);
     } catch (error) {
-      throw this.wrapError(error, "Failed to estimate transaction fee");
+      throw this.wrapError(error, "Failed to estimate transaction fee", "read");
     }
   }
 
@@ -219,7 +219,7 @@ export class KoraAdapter implements FeePaymentPort {
       const { tokens } = await this.client.getSupportedTokens();
       return tokens.map((token) => token as Address);
     } catch (error) {
-      throw this.wrapError(error, "Failed to get supported tokens");
+      throw this.wrapError(error, "Failed to get supported tokens", "read");
     }
   }
 
@@ -249,7 +249,7 @@ export class KoraAdapter implements FeePaymentPort {
       };
     } catch (error) {
       if (error instanceof FeePaymentError) throw error;
-      throw this.wrapError(error, "Failed to read Kora sponsorship configuration");
+      throw this.wrapError(error, "Failed to read Kora sponsorship configuration", "read");
     }
   }
 
@@ -278,12 +278,13 @@ export class KoraAdapter implements FeePaymentPort {
     return feeToken;
   }
 
-  private wrapError(error: unknown, message: string): FeePaymentError {
+  private wrapError(error: unknown, message: string, operation: "read" | "sign"): FeePaymentError {
     const rpcCode = extractRpcErrorCode(error);
     if (rpcCode !== undefined) {
+      const code = mapKoraErrorCode(rpcCode);
       return new FeePaymentError(
         `${message}: ${formatErrorMessage(error)}`,
-        mapKoraErrorCode(rpcCode)
+        operation === "read" && code === "PROVIDER_REJECTED" ? "PROVIDER_NOT_AVAILABLE" : code
       );
     }
 
@@ -441,17 +442,15 @@ function isRetryableGetFeePayerError(error: unknown): boolean {
 }
 
 // Kora's stable error codes (crates/lib/src/error.rs `KoraErrorCode`).
-// A structured Kora refusal proves nothing was signed or sent and the same
-// bytes will be refused again, so it maps to PROVIDER_REJECTED and the
-// sponsorship budget releases the reservation immediately. Anything ambiguous
-// stays NETWORK_ERROR so the reservation is held for reconciliation.
+// Only a sign call's structured transaction refusal is PROVIDER_REJECTED.
+// Read refusals and authentication failures cannot reject transaction bytes;
+// they stay recoverable and retain existing accounting protection.
 function mapKoraErrorCode(code: number): import("./port").FeePaymentErrorCode {
   switch (code) {
     case -32000: // InvalidTransaction
     case -32001: // ValidationError (policy: allowlists, token-2022 guards, ...)
     case -32002: // UnsupportedFeeToken
     case -32004: // InvalidRequest
-    case -32032: // Unauthorized
     // SerializationError: Kora could not parse the transaction or its simulated
     // inner instructions. Observed for an inner Token-2022 TransferChecked that
     // carries transfer-hook accounts ("Missing field 'authority'", Veda queued
@@ -472,6 +471,7 @@ function mapKoraErrorCode(code: number): import("./port").FeePaymentErrorCode {
     // ConfigError: this Kora deployment cannot serve the request until its
     // configuration changes. An outage, not a verdict on these bytes, so it
     // stays on the provider-unavailable path operators alert on.
+    case -32032: // Unauthorized: fix credentials, not the transaction.
     case -32091:
       return "PROVIDER_NOT_AVAILABLE";
     // Includes -32090 InternalServerError and -32093 RpcError (Kora's own

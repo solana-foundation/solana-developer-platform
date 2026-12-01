@@ -47,11 +47,17 @@ export function WalletActionsMenu({
 }: WalletActionsMenuProps) {
   const t = useTranslations();
   const { dashboardAccess } = useDashboardWorkspace();
-  const { isBusy, canRunSignerCheck, runSignerCheck, canRequestDevnetSol, requestDevnetSol } =
-    useWalletActions({
-      walletId,
-      supportsSignerCheck,
-    });
+  const {
+    isBusy,
+    canRunSignerCheck,
+    runSignerCheck,
+    offersDevnetSol,
+    canRequestDevnetSol,
+    requestDevnetSol,
+  } = useWalletActions({
+    walletId,
+    supportsSignerCheck,
+  });
   const resolvedWalletLabel = formatWalletLabel(walletLabel, walletAddress);
   const resolvedTriggerLabel = triggerLabel ?? t("DashboardCustody.actions");
 
@@ -109,12 +115,16 @@ export function WalletActionsMenu({
                 ? t("DashboardCustody.proveOwnership")
                 : t("DashboardCustody.proveOwnershipAdminOnly")}
         </DropdownMenuItem>
-        <DropdownMenuSeparator />
-        <DevnetSolMenuItem
-          isBusy={isBusy}
-          canRequest={canRequestDevnetSol}
-          onSelect={requestDevnetSol}
-        />
+        {offersDevnetSol ? (
+          <>
+            <DropdownMenuSeparator />
+            <DevnetSolMenuItem
+              isBusy={isBusy}
+              canRequest={canRequestDevnetSol}
+              onSelect={requestDevnetSol}
+            />
+          </>
+        ) : null}
       </DropdownMenuContent>
     </DropdownMenu>
   );

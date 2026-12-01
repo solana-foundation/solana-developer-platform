@@ -122,7 +122,7 @@ const PROJECT_PROVIDER_AVAILABILITY_EXAMPLE_PROVIDERS = [
   },
   { family: "compliance", provider: "range", available: true },
   { family: "ramps", provider: "moonpay", available: false, reason: "provider_not_entitled" },
-  { family: "earn", provider: "kamino", available: false, reason: "provider_not_entitled" },
+  { family: "earn", provider: "kamino", available: true },
 ] as const satisfies readonly ProjectProviderAvailabilityEntry[];
 
 /** Provider availability; the public document prunes families outside its release channel. */

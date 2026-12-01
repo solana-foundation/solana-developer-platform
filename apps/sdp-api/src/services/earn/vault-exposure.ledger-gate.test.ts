@@ -24,12 +24,12 @@ vi.mock("@/runtime/money-path-events", async (importOriginal) => ({
  * jointly exceed it. Sandbox rows resolve to the devnet table.
  */
 const VAULT = "GateVault11111111111111111111111111111111111";
-vi.mock("@/routes/earn/handlers/curation", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/routes/earn/handlers/curation")>();
+vi.mock("@/services/earn/vault-exposure-caps", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/earn/vault-exposure-caps")>();
   return {
     ...actual,
     VAULT_EXPOSURE_CAPS: {
-      devnet: { [`kamino:${VAULT}`]: { maxShareOfTvlBps: 10_000, maxAbsolute: "100" } },
+      devnet: { kamino: { [VAULT]: { maxShareOfTvlBps: 10_000, maxAbsolute: "100" } } },
     },
   };
 });

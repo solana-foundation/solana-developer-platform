@@ -2,7 +2,6 @@
 
 import { WizardSummaryList } from "@/app/(session)/dashboard/[projectId]/payments/wizard-summary-list";
 import { useTranslations } from "@/i18n/provider";
-import { openExternalRampUrl } from "@/lib/trusted-ramp-destinations";
 import { OfframpFooterActionButton } from "./components/offramp-final-step";
 import { OfframpStepContent } from "./components/offramp-step-content";
 import { ProviderSummaryTrigger } from "./components/provider-summary-trigger";
@@ -16,17 +15,8 @@ import { preStepSummaryDetails } from "./wizard-summary";
 
 type Translate = ReturnType<typeof useTranslations>;
 
-function offrampPrimaryLabel(
-  wizard: OfframpWizard,
-  verificationPending: boolean,
-  verificationUrl: string | undefined,
-  t: Translate
-): string {
+function offrampPrimaryLabel(wizard: OfframpWizard, t: Translate): string {
   switch (true) {
-    case verificationPending:
-      return t("DashboardPayments.verificationPending");
-    case verificationUrl !== undefined:
-      return t("DashboardPayments.completeVerification");
     case wizard.isLastStep:
       return t("DashboardPayments.counterparty.done");
     default:
@@ -34,13 +24,8 @@ function offrampPrimaryLabel(
   }
 }
 
-function offrampPrimaryAction(
-  wizard: OfframpWizard,
-  verificationUrl: string | undefined
-): () => void {
+function offrampPrimaryAction(wizard: OfframpWizard): () => void {
   switch (true) {
-    case verificationUrl !== undefined:
-      return () => openExternalRampUrl(verificationUrl);
     case wizard.isLastStep:
       return wizard.finish;
     default:
@@ -48,11 +33,10 @@ function offrampPrimaryAction(
   }
 }
 
-/** Whether the footer's primary button waits: on a quote, a verification, or the wallets. */
-function offrampPrimaryDisabled(wizard: OfframpWizard, verificationPending: boolean): boolean {
+/** Whether the footer's primary button waits: on a quote, or the wallets. */
+function offrampPrimaryDisabled(wizard: OfframpWizard): boolean {
   return (
     wizard.hostedQuoteLoading ||
-    verificationPending ||
     !wizard.canProceed ||
     (wizard.currentStepId === "WALLET" && wizard.walletsLoading)
   );
@@ -72,15 +56,6 @@ function showOfframpInlineStatus(wizard: OfframpWizard, hosted: boolean): boolea
     return false;
   }
   return hosted || wizard.depositTarget !== null;
-}
-
-/**
- * Where the provider's own onboarding has got to, as the footer reads it: a
- * verification the person still has to open, or a wait on the provider. Only
- * the steps that host onboarding consult it.
- */
-function offrampOnboardingState(_wizard: OfframpWizard) {
-  return { verificationUrl: undefined, verificationPending: false };
 }
 
 export function OfframpRail({
@@ -115,17 +90,16 @@ export function OfframpRail({
     wizard.onTransactionStage && (transferState === null || transferState.cancelable);
   const hosted = wizard.onTransactionStage && wizard.quote?.deliveryMode === "hosted";
   const footerAction = offrampFooterAction(wizard);
-  const { verificationUrl, verificationPending } = offrampOnboardingState(wizard);
   return (
     <RampWizardShell
       steps={[...preSteps, ...wizard.steps]}
       stepIndex={preSteps.length + wizard.stepIndex}
       completionTitle={offrampCompletionTitle(wizard, t)}
-      primaryDisabled={offrampPrimaryDisabled(wizard, verificationPending)}
+      primaryDisabled={offrampPrimaryDisabled(wizard)}
       primaryLoading={wizard.hostedQuoteLoading}
-      primaryLabel={offrampPrimaryLabel(wizard, verificationPending, verificationUrl, t)}
+      primaryLabel={offrampPrimaryLabel(wizard, t)}
       walletsError={wizard.liveWalletsError}
-      onPrimary={offrampPrimaryAction(wizard, verificationUrl)}
+      onPrimary={offrampPrimaryAction(wizard)}
       onSecondary={wizard.handleSecondary}
       counterpartyDialog={null}
       summary={

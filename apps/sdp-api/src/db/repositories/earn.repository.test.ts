@@ -1014,82 +1014,54 @@ describe("EarnRepository (postgres)", () => {
   });
 
   /**
-   * The per-vault curation knobs behind the API's HIDDEN_VAULTS / CURATED_VAULTS
-   * config. Both filter in SQL, so `total` has to move with the rows — a
-   * curated page that still counted the hidden vaults would paginate a reader
-   * into empty windows.
+   * The Earn shelf's list filter (`shelfEntries`). It filters in SQL, so `total`
+   * moves with the rows: a page that still counted off-shelf vaults would
+   * paginate a reader into empty windows.
    */
-  describe("listStrategies per-vault curation", () => {
-    it("drops a denied vault from rows AND total, keyed on provider:reference", async () => {
-      const kept = await seedStrategy({ providerReference: "vault-kept" });
-      await seedStrategy({ providerReference: "vault-denied" });
+  describe("listStrategies shelf entries", () => {
+    it("returns only the listed pairs, in rows AND total", async () => {
+      const listed = await seedStrategy({ provider: "kamino", providerReference: "kv-listed" });
+      await seedStrategy({ provider: "kamino", providerReference: "kv-unlisted" });
+      // A provider with no entries is not "unrestricted": its rows stay off.
+      await seedStrategy({ provider: "upshift", providerReference: "upshift-vault" });
 
       const { rows, total } = await repo.listStrategies({
         environment: "sandbox",
-        // `veda` is this suite's default seed provider — deliberately not the
-        // provider under test, so the curation is proven against the canonical
-        // contract, not one provider's quirks.
-        excludeProviderKeys: ["veda:vault-denied"],
+        shelfEntries: [{ provider: "kamino", providerReference: "kv-listed" }],
         limit: 10,
         offset: 0,
       });
 
       expect(total).toBe(1);
-      expect(rows.map((row) => row.id)).toEqual([kept.id]);
+      expect(rows.map((row) => row.id)).toEqual([listed.id]);
     });
 
-    it("scopes the denylist to its provider, so a shared reference is not collateral", async () => {
-      // Same reference under two providers: only the keyed one may disappear.
+    it("matches provider and reference together, so a shared reference is not collateral", async () => {
       const upshift = await seedStrategy({ provider: "upshift", providerReference: "shared-ref" });
-      const kamino = await seedStrategy({ provider: "kamino", providerReference: "shared-ref" });
+      await seedStrategy({ provider: "kamino", providerReference: "shared-ref" });
 
       const { rows } = await repo.listStrategies({
         environment: "sandbox",
-        excludeProviderKeys: ["upshift:shared-ref"],
+        shelfEntries: [{ provider: "upshift", providerReference: "shared-ref" }],
         limit: 10,
         offset: 0,
       });
 
-      expect(rows.map((row) => row.id)).toEqual([kamino.id]);
-      expect(rows.map((row) => row.id)).not.toContain(upshift.id);
+      expect(rows.map((row) => row.id)).toEqual([upshift.id]);
     });
 
-    it("shows only the allowlisted references for a curated provider", async () => {
-      const picked = await seedStrategy({ provider: "kamino", providerReference: "kv-picked" });
-      await seedStrategy({ provider: "kamino", providerReference: "kv-other" });
-      // An uncurated provider passes through untouched.
-      const uncurated = await seedStrategy({
-        provider: "upshift",
-        providerReference: "upshift-vault",
-      });
-
-      const { rows, total } = await repo.listStrategies({
-        environment: "sandbox",
-        allowedProviderReferences: { kamino: ["kv-picked"] },
-        limit: 10,
-        offset: 0,
-      });
-
-      expect(total).toBe(2);
-      expect(rows.map((row) => row.id).sort()).toEqual([uncurated.id, picked.id].sort());
-    });
-
-    it("reads an EMPTY allowlist literally — that provider shows nothing", async () => {
+    it("reads an EMPTY shelf literally: nothing is listed", async () => {
       await seedStrategy({ provider: "kamino", providerReference: "kv-any" });
-      const uncurated = await seedStrategy({
-        provider: "upshift",
-        providerReference: "upshift-vault",
-      });
 
       const { rows, total } = await repo.listStrategies({
         environment: "sandbox",
-        allowedProviderReferences: { kamino: [] },
+        shelfEntries: [],
         limit: 10,
         offset: 0,
       });
 
-      expect(total).toBe(1);
-      expect(rows.map((row) => row.id)).toEqual([uncurated.id]);
+      expect(total).toBe(0);
+      expect(rows).toEqual([]);
     });
   });
 });

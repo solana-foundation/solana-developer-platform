@@ -1,0 +1,376 @@
+# Earn provider integration and offering controls
+
+This is the single maintenance guide for adding providers, changing their
+strategies, pausing new exposure and restoring an offering. Keep procedures
+and propagation timing here; other guides link here instead of copying steps.
+Paths below are relative to the repository root. `CLAUDE.md` in this directory
+loads this file for Claude; Codex reads `AGENTS.md` directly.
+
+Earn aggregates strategies through one catalogue and one async operation
+lifecycle. A strategy can be a vault, lending market or RWA. Treasury and
+Embedded Yield use the same core API. Provider integrations add capabilities,
+not product-specific HTTP routes.
+
+## Choose the control
+
+- Add a new protocol or issuer integration: follow [Register a provider](#register-a-provider).
+- Add or change a vault in an existing integration: change that provider's
+  catalogue source or approved deployment registry, not the core routes.
+- Show, hide or add one strategy: edit its line in the Earn shelf (`EARN_SHELF`
+  in `packages/sdp-types/src/earn-shelf.ts`), the one list that decides
+  discovery and new-deposit admission together. Rows off it appear only through
+  `includeCatalogueOnly=true`, as `catalogue_only`.
+- Hide an entire provider and refuse new deposits: follow
+  [Hide and restore an offering](#hide-and-restore-an-offering).
+- A stored strategy's `paused` or operator-owned `deprecated` status stops new
+  deposits and preserves exits. No strategy-status mutation endpoint exists;
+  do not invent one or treat a credential removal as a pause.
+- Earn has no per-organization provider entitlement. Stale
+  `providerOverrides.earn` values are ignored. Credentials and real cluster
+  deployment remain execution prerequisites.
+
+See the [core contract](../../../../docs/architecture/earn-core-api-proposal.md)
+before changing execution or recovery. Publication follows Earn's existing
+module tags and release-channel rules. Provider registration does not change those rules.
+
+## Catalogue changes
+
+Curators are data in `risk_metadata.curator`. Unknown IDs render through
+`earnCuratorLabel`; optional display labels live in `EARN_KNOWN_CURATOR_LABELS`
+in `packages/sdp-types/src/earn.ts`. Derive attribution from provider-verified
+fields or authorities, never a permissionless strategy name. The same evidence
+requirement applies to a strategy's RWA classification.
+
+Closed category values live in `packages/sdp-types/src/earn.ts`, including
+source kind, APY type, liquidity term and supported deposit-token symbols.
+Their database fields are open text or JSONB, so extending a code union does
+not itself need a migration. Extend the provider's `declaredSupport` too.
+Deposit mints must resolve through the shared well-known token catalogue.
+Discovery filters derive from the shared enums.
+
+Declare participation defaults with the provider descriptor: `requiresKyc`,
+`requiresKyb`, `geographicallyRestricted` and `termsUrl`. The API projects these
+provider defaults as always-present top-level strategy fields without a resync.
+Stored risk metadata does not override these reviewed requirements.
+
+Use `true` for source-confirmed requirements or restrictions, `false` only
+for confirmed absence on that route, and `null` for unknown or conditional
+cases. Do not infer no KYC from a permissionless transfer or no geographic
+restrictions from a keyless API. Terms links must be verified HTTPS provider
+or product terms, never a homepage standing in for an unknown agreement.
+Open each link signed out: a login-gated app route can load with no terms in
+it. Record source provenance (document, revision date, clause) in a comment
+beside the declaration when adding or changing one.
+
+This is descriptive metadata, not customer approval or authorization. It does
+not add IP geofencing, terms acceptance storage or a withdrawal gate. Provider
+terms can be supplemented by product-specific agreements; one URL does not
+claim to enumerate all agreements.
+
+Deploy the API producer before the dashboard consumer: the shared dashboard
+schema requires all four fields and rejects older discovery payloads. Adding
+the metadata makes no provider or RPC calls; defaults apply to existing rows
+without waiting for a catalogue resync.
+
+`earn_strategies` rows are keyed by provider, provider reference and environment.
+The hourly `apps/sdp-api/src/cron/earn-catalogue-sync.ts` calls registered
+`listStrategies` clients, validates their declared support and admits rows
+through `earn.repository.postgres.ts`. Provider failures are isolated. Do not
+seed rows that bypass this validation.
+
+Sync updates catalogue-owned fields. Operator `paused` and `deprecated` statuses
+survive later syncs. Delisting or pausing stops new deposits, while existing
+positions retain their exit metadata. Never delete a strategy referenced by
+positions or movements. Deposit admission and withdrawal availability are
+separate policies.
+
+## Register a provider
+
+Keep the provider off the Earn shelf while you collect the provider evidence
+below and complete the registrations. Add its strategies only after
+[Verification before adding to the shelf](#verification-before-adding-to-the-shelf),
+in their own PR.
+
+### Required provider evidence
+
+Record authoritative provider docs or pinned source for the route SDP will
+actually offer, including:
+
+- Asset/share mints, decimals, token programs, program authorities and verified
+  deployments for each cluster. An HTTP sandbox is not proof of devnet support.
+- The complete deposit and withdrawal paths, exact amount/floor semantics,
+  fees, rent, liquidity and any intermediate assets the owner can retain.
+- Whether source finality means atomic delivery or only opens an order/escrow;
+  settlement identifiers, authenticated payout evidence and recovery behavior.
+- Signing requirements, third-party signatures, transaction/quote lifetimes,
+  and how delayed approvals, timeouts, restarts and ambiguous results recover.
+- Provider/integrator credentials and any customer onboarding or wallet
+  permissioning. Distinguish partner KYB from the investing customer's rules.
+- Verified HTTPS terms and published KYC/KYB/geographic requirements for the
+  actual product. Unknown or conditional requirements remain `null`, not false.
+
+Missing evidence leaves the provider hidden. Do not substitute a successful
+catalogue read for a verified signing, delivery and exit integration.
+
+### Required registrations
+
+1. Add the ID to `EARN_PROVIDERS` and its entry to `EARN_PROVIDER_DESCRIPTORS`
+   in `packages/sdp-types/src/provider-access.ts`. The descriptor states every
+   execution policy: deposit style, settlement, slippage floors, deployed
+   clusters and participation defaults. The per-policy tables are derived from it.
+   Whether SDP offers the provider is the shelf, not a descriptor field.
+   Earn has no organization entitlement to configure.
+2. Add an SDK-free catalogue client under
+   `packages/sdp-earn/src/providers/<id>/client.ts`, its entry in
+   `EARN_PROVIDER_CLIENTS` and its package subpath export. Declare the supported
+   categories, tokens and real `hostCluster` on every snapshot.
+3. Register availability and any provider credentials in the API's shared
+   provider definitions. A keyless upstream adds no placeholder secret. A new
+   credential must appear in API `env.d.ts`, `scripts/secret-keys.mjs`,
+   `turbo.json` and the managed secret projection for both API and cron
+   services.
+4. Implement the supported [execution capabilities](#execution-capabilities)
+   in `packages/sdp-<id>` when SDP executes. Add the API workspace dependency
+   and both package-manifest and source COPY entries in
+   `apps/sdp-api/Dockerfile`; register the shared execution factory once.
+   Catalogue-only integrations use an explicit `null` execution factory.
+5. Add the dashboard label to `EARN_PROVIDER_LABELS` in
+   `apps/sdp-web/src/app/(session)/dashboard/[projectId]/markets/earn/earn-format.ts`
+   and complete all exhaustive provider/cluster registries the compiler flags.
+6. Update API descriptions, current consumers and authored docs together. Follow
+   the owning generators and checks below before a separate shelf change.
+   Unsupported allocation programs and portfolio-wallet contracts are outside
+   this API. Do not create provider-specific routes or a second operation worker.
+
+Unknown IDs fail closed. Provider HTTP uses `providerFetch` or
+`providerFetchJson`, with sanitized errors. Keep chain SDKs in execution
+packages, so catalogue cron processes do not load them. Parse every caller
+amount with `acceptTokenAmount` (`@sdp/solana/amount`), the one grammar every
+execution package shares, and map its refusal reasons to the package's own
+`INVALID_AMOUNT` errors.
+
+## Execution capabilities
+
+An executing provider adds a client in `packages/sdp-<id>` implementing the
+applicable interfaces in `packages/sdp-earn/src/types.ts`:
+
+- `EarnVaultDirectProvider` builds deposits, reads positions and declares
+  `sponsoredPrograms(cluster)`. All three are required by `supportsVaultDirect`.
+- `EarnVaultWithdrawProvider` separately builds exits. Deposit support never
+  implies withdrawal support.
+- Deposit and withdrawal quote capabilities derive required protection floors.
+  Builders must report exactly the admitted token identities, amount and floor.
+- Queued withdrawal capabilities cover request, observation and cancellation.
+  Share escrow is not payout; verified provider or chain observations establish
+  delivery. Provider cancellation capabilities remain internal; the public
+  operation cannot be cancelled after submit. Delayed settlement remains under
+  the same operation without a separate claim endpoint.
+- Provider-order settlement, preparation, cancellation and onboarding remain
+  distinct capabilities when a strategy needs them. Eligibility is independent
+  of authorization to move funds.
+
+Register one factory in `EARN_EXECUTION_FACTORIES` in
+`apps/sdp-api/src/services/earn/execution-factories.ts`. Its exhaustive provider
+map uses `null` for catalogue-only integrations. Both the API singleton
+registry and operation-scoped registry call this factory; neither needs a
+second provider entry. Constructors perform no I/O and resolve credentials
+only when an operation uses them. Downstream code narrows through capabilities.
+
+Use `EarnVaultOperationRunner` and `EarnProvenRpcResolver` from
+`@sdp/earn/types` for the API-owned deadline and verified endpoint. Keep
+provider-specific deployment validation and error mapping in the adapter.
+Shared execution does not require a separate RWA superclass.
+
+For issuer orders or cross-chain delivery, implement
+`EarnProviderSettlementProvider.readProviderSettlement` with the shared
+`EarnProviderSettlementInput` and `EarnProviderSettlementCandidate` types.
+Return the source-correlated destination transaction, expected token, program
+and required account. This is a candidate: the shared API verifier independently
+checks finalized delivery to the recorded owner before closing the operation.
+A pending or recovery-required response must not invent delivery.
+A conflicting identity or finalized amount creates a durable settlement hold;
+automatic provider reads stop until the evidence is investigated. Unknown
+statuses and inaccessible orders remain pending with structured diagnostics.
+Registry tests refuse to put a deployed provider-order integration on the shelf without this
+observation capability. Keep an unfinished integration off the shelf and undeployed.
+
+A provider using the shared swap port can use `buildSwapLegWithFloor` from
+`@sdp/earn/swap-floor` to prove its caller-approved output floor. The adapter
+validates quoted and built amounts at the correct token scale, chooses mints
+and payer, and maps errors. The helper derives tolerance, checks the built
+threshold and retries once at zero tolerance. It never signs or submits.
+A normal attempt still uses one quote and one build; a floor retry adds one
+build. Keep the core routes and operation worker for every new provider.
+
+Pin program IDs and mints by cluster in `@sdp/types`. Plan-target checks and
+`sponsoredPrograms` must derive from the same deployment registry. A missing
+deployment remains unavailable; never substitute another cluster's addresses.
+Dependencies stay exact-pinned with the lockfile committed.
+
+## Signing and async execution
+
+Use the shared operation lifecycle described in the
+[Earn route guide](../../../../apps/sdp-api/src/routes/earn/CLAUDE.md#execution-and-async-recovery).
+Keep provider-specific signing or broadcast orchestration out of the adapter.
+
+- Builders return reviewable terms and plans, never signatures or submissions.
+  The API supports both external owners and connected custody wallets.
+- Preserve admitted immutable `providerTransaction` messages, existing protocol
+  signatures, payer and blockhash. Do not recompile them to add instructions.
+- Use the shared signer/sponsor boundaries and asynchronous custody proposals.
+  Persisted identities, exact signed bytes, current authority and worker leases
+  remain authoritative across retries and restarts.
+- Delayed signing must respect transaction/quote lifetime. Do not silently
+  refresh an accepted operation or create another proposal after ambiguity.
+- Implement real deposit eligibility independently from metadata when required.
+  The core checks it before preparation and broadcast, including after custody
+  approval; observation and exits do not acquire a deposit gate.
+- Source confirmation, escrow, provider completion and actual payout are
+  separate evidence. Keep unknown amounts unknown and correlate finalized
+  receipts with the original owner, instrument and source action. Delivery must
+  land in a later slot than the finalized source. Invalid finalized receipts
+  enter a durable hold only for contradictions visible in finalized chain data.
+  Complete token metadata with no owner credit is a contradiction; omitted token
+  metadata or balance ownership stays retryable. Mutable provider identity,
+  destination and amount reports remain retryable with diagnostics. Health emits
+  persistent held counts separately from provider poll and delivery lag.
+  Settlement uses one destination transaction read while delivery is missing,
+  then one additional source-status read once a destination is visible (previously
+  one read total). Held rows make no further provider or RPC reads. Quote and
+  build request counts are unchanged.
+
+Sponsorship programs must appear in `infra/kora/kora.toml` and the deployed
+sdp-infra devnet/mainnet allowlists for the relevant cluster. The local
+`vault-sponsorship-allowlist.test.ts` proves declared coverage. Live Kora checks
+are conditional and must be reported as run or skipped. Caller-provided fee
+payers do not use Kora and need their own signature coverage.
+
+## Rates and RPC cost
+
+Catalogue ingestion admits rows; optional `EarnLiveMetricsProvider` updates
+existing figures only. Return complete provider reads rather than letting
+partial pagination falsely delist strategies. Unknown APY or observation time
+stays unknown; an exchange rate alone is not an APY. Cadences are listed under
+[When changes appear](#when-changes-appear).
+
+Follow the [shared RPC budget](../../CLAUDE.md#rpc-budget-hard-rule): reuse
+clients, batch independent accounts, share identical authorized reads and avoid
+fetching an input twice. Quotes and builds read every value-bearing input live.
+State before/after request counts when changing these paths.
+
+## Hide and restore an offering
+
+1. Change only the provider's entries in `EARN_SHELF`
+   (`packages/sdp-types/src/earn-shelf.ts`): removing all of them hides the
+   entire provider from discovery and refuses new deposits; listing them again
+   offers it. Deleting one line hides one strategy. This is compiled policy, not
+   an environment variable or database toggle.
+2. Deploy the API and cron/operation-worker revisions using normal release
+   controls. Fresh API reads and preparation use the new API policy; queued
+   deposits recheck it on their next advance in the updated worker. Verify the
+   intended revisions are serving before calling the change effective.
+3. Verify discovery using the correct project environment and instrument
+   cluster, new-deposit refusal when hidden, and the existing holding's read
+   and withdrawal paths. Refresh/reload an already open dashboard.
+
+Keep the client, execution factory, deployments, credentials, strategy rows,
+positions and provider observers registered. Removing any of those can break
+held-position reads, exits or settlement; it is not a way to pause exposure.
+Catalogue ingestion and supported metrics refresh continue for hidden providers.
+Do not delete held strategies or stop financial reconciliation.
+
+A hide is not an on-chain revocation. Already exposed signed bytes may still
+land; retain and reconcile the original attempt. Missing RPC history, a timeout
+or a pending cancellation is not proof of nonexecution. Never replace an
+uncertain signing proposal or order just because the offering is now hidden.
+
+Putting a provider back on the shelf does not unpause strategies. Check active status, real cluster support,
+configuration, live eligibility, exposure limits and the existing launch gates.
+Operator pauses remain sticky across syncs. Only sync-owned delist tombstones
+can reactivate automatically when their provider lists them again.
+
+Tracked withdrawals and recovery never inherit the shelf, issuer deposit
+eligibility or exposure-cap gates. They retain normal
+source authorization and provider execution/liquidity requirements. Hiding also
+limits discovery of untracked external holdings; do not confuse that catalogue
+coverage policy with the retained tracked-position exit path.
+
+## When changes appear
+
+All deployment times below mean the new revision is actually serving, not just
+that code was merged. These are healthy-path ingestion intervals, not an SLA.
+
+| Change                                            | First effect                                                                                                                              |
+| ------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
+| New provider or newly listed strategy             | First successful catalogue ingestion, normally within about 64 minutes plus processing, followed by applicable offering/admission checks. |
+| Hide or restore already indexed provider          | Fresh API request after API rollout; no catalogue sync required.                                                                          |
+| Queued deposit after a hide                       | Next worker advance under the updated cron revision; backoff can delay that observation.                                                  |
+| Provider participation default                    | Fresh API read after rollout; existing rows need no resync.                                                                               |
+| Strategy-specific metadata from provider snapshot | Next successful catalogue ingestion.                                                                                                      |
+| Live rate/TVL metrics                             | Five-minute refresh for providers implementing live metrics; otherwise the catalogue cadence. Metrics cannot admit new strategies.        |
+
+`earn-catalogue-sync.ts` checks every five minutes and attempts on worker start,
+but `EARN_CATALOGUE_SYNC_SLOT_TTL_SECONDS = 3540` limits ingestion to roughly
+hourly. Startup respects an existing shared Redis slot. Earn's module gate,
+provider credentials, RPC access and reliable complete reads are still required;
+outages can defer ingestion beyond the normal interval. A failed/partial pass
+retains prior rows instead of falsely delisting them.
+
+If changing cadence, review the cron `schedule`, slot TTL and bounded sync
+deadline together in `apps/sdp-api/src/cron/earn-catalogue-sync.ts`. The slot
+must outlive a permitted sync; changing only the schedule does not change the
+effective cadence. Keep the slot/deadline regression tests aligned.
+
+Direct discovery responses permit 30 seconds of private caching. The dashboard
+proxy uses `no-store`, but the strategy hook does not poll or refetch on focus:
+an open list needs Refresh/reload. A stale list never authorizes a deposit;
+preparation and worker admission enforce current server policy.
+
+## Verification before adding to the shelf
+
+- Catalogue tests cover declared support, real clusters, complete pagination,
+  unknown values and sanitized failures without network access.
+- Registry and availability drift tests cover every provider ID, capability,
+  configuration key and deployment entry.
+- Builder tests cover token/share identities, canonical amounts, floors,
+  sponsorship and both owner-paid and partner-paid signatures where supported.
+- Core/worker/repository tests cover authorization, exact-byte replay, revocation,
+  uncertain execution, queued settlement, cancellation and tenant isolation.
+- Provider refusals map to caller-actionable errors; RPC outages and unavailable
+  live state map to sanitized retryable errors; unknown failures stay errors.
+- Run affected package tests, API tests, workspace typecheck, lint, value-movement
+  checks and migration compatibility checks for schema changes.
+- Update OpenAPI descriptions, authored Earn guides, integration examples and
+  current clients together. Regenerate OpenAPI, inventories, playground, API
+  reference, Postman, AI resources and module map with their owning scripts.
+- Prove the relevant provider sandbox deposit, signing, position read,
+  withdrawal and actual settlement. State which live flows and signed-in browser
+  steps were verified; local tests do not establish those outcomes.
+
+Do not add an integration to the shelf that passes catalogue tests but lacks a
+complete, reviewed execution and exit path for its advertised capabilities.
+
+## Focused checks
+
+Run from the repository root. Also run the new provider package's own tests and
+typecheck using its real package name, and the required workspace/CI checks.
+
+```bash
+pnpm --filter @sdp/earn test
+pnpm --filter @sdp/api exec vitest run \
+  src/services/earn-provider-registry.test.ts \
+  src/services/earn/execution-registry.test.ts \
+  src/services/provider-availability.service.test.ts \
+  src/services/provider-availability.project.test.ts \
+  src/routes/earn/strategy-catalogue.test.ts \
+  src/routes/earn/core/operation-flow.test.ts \
+  src/cron/earn-catalogue-sync.node.test.ts
+pnpm check:module-boundaries
+pnpm check:value-movement
+```
+
+The Ondo operation-flow regression proves hidden discovery, refusal before
+building/signing, and a tracked deprecated position's withdrawal despite
+the provider being hidden. The catalogue test proves hidden providers keep
+ingesting. Extend these behaviors for changed capabilities; do not replace them
+with a test that only asserts the shelf's contents.

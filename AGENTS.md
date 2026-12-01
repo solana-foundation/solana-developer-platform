@@ -36,7 +36,7 @@ Do not hand-edit generated artifacts. Regenerate them with the owning script.
 Public docs and AI artifacts should mirror the supported public surface only.
 - Public API families are the ones the deployment's release channel runs (`SDP_RELEASE_CHANNEL`; prod and stage run `stable`, dev `experimental`), so no deployment documents a route it refuses with 403. Every surface derives from the module maturity in `packages/sdp-types/src/release-channels.ts` and the route inventory in `apps/sdp-api/src/routes/route-modules.ts`; never hand-maintain another list or move content to hide a module.
   - Public OpenAPI: `createPublicOpenApiDocument({ releaseChannel })` in `apps/sdp-api/src/openapi/spec.ts` drops other modules' routes, and `openapi/release-channel-values.ts` drops their enum values, examples and `oneOf` branches from shared schemas (classify a new wallet-binding permission there and a new wallet purpose in `WALLET_PURPOSE_OWNERS` in `packages/sdp-types/src/release-channels.ts`, which the dashboard's purpose pickers filter by too; an action's owner comes from the registry in `packages/sdp-types/src/actions.ts`). A custody provider is named where `isCustodyProviderPublished` in `packages/sdp-types/src/release-channels.ts` allows it: the channel offers it in some custody mode, and never `local`, which runs only self-hosted. A field about one custody mode declares `CUSTODY_MODE_GATE`, and a provider's own fields `CUSTODY_PROVIDER_GATE`. The API serves `/openapi.json` and `/llms.txt` for its own channel at runtime.
-  - Docs site, API reference, Postman and `llms*.txt`: the docs build reads `SDP_RELEASE_CHANNEL` (required on Vercel, set per environment like sdp-web; the Dockerfile build arg defaults to `experimental`). The API writes what the channel publishes (modules and ramp providers) to a manifest the docs build reads. Gates follow module declarations: a page about one module takes `module: <module>` frontmatter (or `rampProvider: <provider>`), shared pages never name a module, and lists of modules, providers or operations are generated blocks (see `apps/sdp-docs/CLAUDE.md`, "Release Channels"). Committed generated artifacts are built at `experimental` (an unset channel), so CI drift checks see every module; CI also checks links on `stable`.
+  - Docs site, API reference, Postman and `llms*.txt`: the docs build reads `SDP_RELEASE_CHANNEL` (required on Vercel, set per environment like sdp-web; the Dockerfile build arg defaults to `experimental`). The API writes what the channel publishes (modules and ramp providers) to a manifest the docs build reads. Gates follow module declarations: a page about one module takes `module: <module>` frontmatter (or `rampProvider: <provider>`), shared pages never name a module, and lists of modules, providers or operations are generated blocks (see `apps/sdp-docs/CLAUDE.md`, "Release Channels"). Committed generated artifacts are built at `experimental` (an unset channel), so CI drift checks see every module; CI also checks links on `beta` and `stable`.
   - API playground: the committed catalog holds every channel's operations with their module; the dashboard filters it, and the hand-authored forms, by its own channel.
 - Earn follows the same release-channel publication rules as every module. Its guides live in `apps/sdp-docs/content/docs/earn`, carry `module: earn`, and publish wherever Earn's maturity allows. The public OpenAPI contract includes only the pinned partner operations; WisdomTree onboarding remains internal.
 - Hidden/internal families stay out of public AI resources unless product policy changes: `admin`, `onboarding`, `auth`, `organizations`, `members`, `api-keys`
@@ -54,6 +54,12 @@ Public docs and AI artifacts should mirror the supported public surface only.
 - Full workspace typecheck: `pnpm typecheck`
 
 ## Implementation guidance
+
+- **Earn provider maintenance has one guide:**
+  [packages/sdp-earn/src/providers/AGENTS.md](packages/sdp-earn/src/providers/AGENTS.md).
+  Read it before adding a provider or changing offerings. It owns registration,
+  hide/restore procedures, propagation timing and verification. Link to it;
+  do not copy its checklist into other guides.
 
 - **Every route declares one action.** `requireAction("module.verb")` (`apps/sdp-api/src/middleware/require-action.ts`) from the registry in `packages/sdp-types/src/actions.ts`, or `publicRoute(reason)`; `route-actions.test.ts` fails a route that declares neither. API keys hold explicit grants (no role, no wildcard) and can never hold key, member, organization or project administration or any `configure`.
 - **A route in a grouped API family names its docs group.** Payments, Issuance, Counterparties and Earn (operations included) routes set `[DOCS_GROUP]: <FAMILY>_GROUPS.<group>` beside their `tags` (`apps/sdp-api/src/openapi/paths/helpers.ts`); the API reference shows each group as a folder of its family. `openapi:generate` fails a family that names groups on some routes but not all.
@@ -93,6 +99,12 @@ Public docs and AI artifacts should mirror the supported public surface only.
 - Consume Solana Earn packages only through exact registry-backed versions or the exact-version pnpm
   catalog. Do not commit cross-repository workspace, link, file, Git, or URL dependencies; see
   `docs/architecture/solana-earn-consumption.md`.
+- **Earn's shelf is one list.** `EARN_SHELF` in `packages/sdp-types/src/earn-shelf.ts` names every
+  strategy, per cluster and provider, that discovery lists and new deposits may open into; the API reads
+  nothing else, and the dashboard follows discovery's answer. Surface one: add its `providerReference` with a one-line reason. Hide
+  one: delete its line. Offer a provider: give it entries once its catalogue indexes them. Exits never
+  read it. The file header has the rules; `apps/sdp-api/src/routes/earn/earn-shelf.test.ts` pins each
+  entry to its provider's deployment table.
 - **Prod never rolls back on its own after a promotion.** A rollout that fails before its canary is
   restored; three failed canary runs leave the new revision serving. Either way prod is held
   (`sdp_prod_hold`), as after a manual dispatch, until a dispatch with `clear_hold` passes its canary,

@@ -209,7 +209,7 @@ export function isEarnVaultSponsorshipEnabled(
  * are set from that shadow data, then this flips. Deliberately a plain
  * truthy flag with no cluster narrowing, unlike sponsorship: a cap is a
  * platform posture, not a per-cluster capability, and the caps themselves
- * are already keyed by cluster in `handlers/curation.ts`.
+ * are already keyed by cluster in `services/earn/vault-exposure-caps.ts`.
  *
  * Fail-closed reads of the cap INPUTS do not consult this: an exposure read
  * that throws refuses the deposit in shadow mode too (ADR 0004, "fail closed

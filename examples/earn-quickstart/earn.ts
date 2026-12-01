@@ -61,7 +61,9 @@ export async function deposit({
   }
 
   let operation = await call("/v1/earn/deposit", { body, key: `${idempotencyKey}:prepare` });
-  // A replayed preparation that was already submitted skips straight to polling.
+  // Within 24 hours a retry replays the first response, so it signs and resubmits
+  // under the same keys. Later, SDP returns the operation's current state, and a
+  // submitted one skips straight to polling.
   const next = operation.nextAction;
   if (next?.type === "sign_transaction" && next.transaction !== undefined) {
     const { id, actionId, version } = operation;

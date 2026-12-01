@@ -1,9 +1,11 @@
+import { earnCachedVaultCompositionSchema } from "@sdp/types/earn-composition";
 import type {
   EarnCorePosition,
   EarnCorePositionSummary,
   EarnDiscoveryResponse,
   EarnPositionsResponse,
 } from "@sdp/types/earn-core";
+import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
 import { earnBalanceReadContextSchema } from "@sdp/types/earn-wire";
 import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
@@ -96,6 +98,7 @@ export const earnPositionsResponseSchema: z.ZodType<EarnPositionsResponse> = z.o
 export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.object({
   strategies: z.array(
     z.looseObject({
+      ...earnStrategyParticipationSchema.shape,
       id: z.string(),
       provider: z.string(),
       providerReference: z.string(),
@@ -108,6 +111,7 @@ export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.o
       currentApy: z.string().optional(),
       liquidityTerm: z.enum(["instant", "delayed"]),
       redemptionDelayDays: z.number().optional(),
+      composition: earnCachedVaultCompositionSchema.optional(),
       riskMetadata: z.record(z.string(), z.unknown()).optional(),
       status: z.enum(["active", "paused", "deprecated"]),
       depositSlippage: slippage.nullable(),

@@ -8,6 +8,7 @@ import {
   type CustodySetupRefusalReason,
   isCustodyModeAllowedInEnvironment,
 } from "@sdp/types/custody";
+import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import {
   normalizeOrganizationTier,
   type OrganizationSettings,
@@ -18,7 +19,6 @@ import {
   type ComplianceProviderId,
   EARN_PROVIDERS,
   type EarnProviderId,
-  isEarnProviderSurfaced,
   isRampProviderSurfaced,
   ORGANIZATION_PROVIDER_FAMILIES,
   type OrganizationProviderAvailabilityResponse,
@@ -168,8 +168,8 @@ function keyPairCredentialDefinition(
  * projects into the local and Docker env files; a declared secret nothing reads
  * is a standing question for whoever next provisions this service.
  *
- * Note what this does NOT relax: entitlement. An org still needs the
- * `providerOverrides.earn.<provider>` override for any money-in path.
+ * Earn has no per-organization gate either: once the release channel offers
+ * Earn and a provider is on the Earn shelf, every organization may deposit with it.
  */
 function publicApiDefinition(label: string): ProviderAvailabilityDefinition {
   return { label, isConfigured: () => true };
@@ -432,11 +432,6 @@ export function parseProviderOverridesFromClerkMetadata(
     next.ramps = ramps;
   }
 
-  const earn = parseBooleanOverrides(record.earn, EARN_PROVIDERS);
-  if (earn) {
-    next.earn = earn;
-  }
-
   return hasOwnEntries(next as Record<string, unknown>) ? next : undefined;
 }
 
@@ -682,7 +677,7 @@ export interface CustodySetupRequest extends ProjectProviderScope {
  * Earn has two arms: the plain one opens a NEW position (create, deposit and
  * the availability read), and `program: "existing"` points a program that
  * already exists at a provider (re-target). The existing-program arm skips
- * only surfacing, so un-surfacing can never trap a position (ADR 0002); every
+ * only the Earn shelf, so removing a provider can never trap a position (ADR 0002); every
  * other check still applies because it points money at the provider.
  */
 export type ProjectProviderRequest =
@@ -943,8 +938,8 @@ function providerNotOffered(label: string): AppError {
 }
 
 /**
- * Whether SDP offers an Earn request's provider: a new position needs it
- * surfaced, while an existing program ignores surfacing (ADR 0002 exit safety).
+ * Whether SDP offers an Earn request's provider: a new position needs it on the
+ * Earn shelf, while an existing program ignores the shelf (ADR 0002 exit safety).
  *
  * @param request - The Earn provider being used.
  * @returns Whether the provider is offered for the request.
@@ -952,13 +947,13 @@ function providerNotOffered(label: string): AppError {
 function isEarnRequestOffered(
   request: Extract<ProjectProviderRequest, { family: "earn" }>
 ): boolean {
-  return "program" in request || isEarnProviderSurfaced(request.provider);
+  return "program" in request || isEarnProviderOnShelf(request.provider);
 }
 
 /**
  * The staged-provider rule for ramps, compliance and Earn. A provider is
  * admitted for a project when, in order: the deployment's release channel
- * includes it; SDP offers it (its surfacing, checked nowhere else for an
+ * includes it; SDP offers it (ramp surfacing or the Earn shelf, checked nowhere else for an
  * authenticated caller); the organization is entitled to it;
  * and the deployment holds its credentials for the project's environment. The
  * channel alone decides which providers are offered, the same for Sandbox and
@@ -1023,8 +1018,9 @@ function decideStagedProvider(
  * for a project. The availability read and every entry-point gate decide from
  * this, so they cannot disagree. Custody follows the custody setup rule; ramps
  * are staged per provider; compliance and Earn by their module stage; ramps and
- * Earn must also be surfaced, as their entry points require, except an Earn
- * request for an existing program, which skips surfacing alone. Stages
+ * Earn must also be offered (ramp surfacing, the Earn shelf), as their entry
+ * points require, except an Earn request for an existing program, which skips
+ * the shelf alone. Stages
  * come from the `@sdp/types` manifests, as the custody stages do, so tests
  * override them by mocking that module. Every family that runs on deployment
  * credentials (all but BYOK custody) also needs the deployment to hold them
@@ -1522,17 +1518,19 @@ export async function loadProjectProviderVerdict(
  * The provider gate for ramps and Earn money-in: every path that starts
  * provider work for a project calls this before any provider call, claim or
  * row write. Reads the project from the request's authenticated scope and
- * applies the project provider rule (release channel, surfacing,
- * entitlement and the deployment's credentials for the project's environment) through the same core the availability read
+ * applies the project provider rule (release channel, ramp surfacing or the Earn shelf, the
+ * organization's entitlement for ramps, and the deployment's credentials for
+ * the project's environment) through the same core the availability read
  * uses, logging a refusal. Re-targeting an existing Earn program passes
- * `program: "existing"`, which skips surfacing alone. Webhooks, reconcilers
+ * `program: "existing"`, which skips the shelf alone. Webhooks, reconcilers
  * and Earn exits (ADR 0002) never call it, and neither do reads, except a ramp
  * read that goes on to call the provider (`admitRamp`'s `read` need).
  *
  * @param c - Request context carrying the authenticated project scope.
  * @param request - The ramps or Earn provider being used (Earn: a new position, or `program: "existing"`).
  * @throws 403 `FORBIDDEN` whose `details.reason` is `provider_not_in_release_channel`,
- *   `provider_not_offered` or `provider_not_entitled`; 503 `PROVIDER_NOT_CONFIGURED` when the deployment
+ *   `provider_not_offered` or, for ramps only, `provider_not_entitled` (Earn has
+ *   no organization gate, ADR 0002); 503 `PROVIDER_NOT_CONFIGURED` when the deployment
  *   lacks the provider's credentials for the project's environment; 404 when
  *   the project is not an active project of the organization.
  */
@@ -1549,9 +1547,9 @@ export async function assertProviderAvailable(
 
 /**
  * Exit-safety gate for Earn withdrawals: money OUT must keep working when a
- * provider is commercially disabled for an organization (entitlement off), so
- * funds can never be trapped behind a sales/tier decision. Only the
- * credential/mode check applies here — deposits use the full
+ * provider stops taking deposits (off the Earn shelf, or its strategy paused), so
+ * funds can never be trapped behind a product decision. Only the
+ * credential/mode check applies here; deposits use the full
  * assertProviderAvailable gate.
  */
 export function assertEarnProviderConfigured(

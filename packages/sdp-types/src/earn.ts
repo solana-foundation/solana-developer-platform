@@ -1,4 +1,5 @@
 import type { z } from "zod";
+import type { EarnStrategyParticipation } from "./earn-participation";
 import type { earnBalanceReadContextSchema } from "./earn-wire";
 import type { SolanaCluster, WellKnownTokenSymbol } from "./well-known-tokens";
 import { WELL_KNOWN_TOKENS } from "./well-known-tokens";
@@ -118,7 +119,7 @@ export interface EarnStrategySlippagePolicy {
   defaultToleranceBps: number;
 }
 
-export interface EarnStrategy {
+export interface EarnStrategy extends EarnStrategyParticipation {
   id: string;
   /**
    * Strategy provider ID. Open string on the read model: catalogue rows
@@ -159,10 +160,10 @@ export interface EarnStrategy {
    * that is a designed steady state rather than drift — a non-production
    * environment stores a browse-only MIRROR of the production mainnet shelf
    * beside its own cluster's rows, so the curated catalogue can be reviewed
-   * outside production. List reads default to the environment's own cluster
-   * and serve the mirrored shelf only on an explicit `?cluster=` opt-in;
-   * either way, this field plus `fundable` below are what keep a mirrored row
-   * honest.
+   * outside production. List reads answer the environment's own cluster; only
+   * the dashboard's Treasury preview reads the mirrored shelf (a
+   * session-only `cluster` parameter). Either way, this field plus `fundable`
+   * below are what keep a mirrored row honest.
    *
    * `status: "active"` cannot express that — it is the operator's stop switch,
    * and reusing it here would both lie about why and collide with the
@@ -182,10 +183,8 @@ export interface EarnStrategy {
    *
    * `true` is necessary but NOT sufficient. It answers only the cluster
    * question; a deposit additionally needs the matching execution capability,
-   * an open environment, an active strategy, and organization entitlement.
-   * Those are deliberately not folded in here: this field describes the
-   * INSTRUMENT, and entitlement in particular is a property of the caller, not
-   * of a platform-global catalogue row.
+   * an open environment and an active strategy. Those are deliberately not
+   * folded in here: this field describes the INSTRUMENT, not the request.
    */
   fundable: boolean;
   /**

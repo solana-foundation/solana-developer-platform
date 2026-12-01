@@ -16,6 +16,7 @@ import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-k
 import { clerkHeadersWithoutProject } from "@/test/helpers/clerk";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
+import { extraShelfProvider } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import {
   archiveProject,
@@ -39,11 +40,9 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   );
 });
 
-vi.mock("@sdp/types/provider-access", async (importOriginal) => {
-  const { mockEarnProviderSurfacing } = await import("@/test/helpers/provider-maturity");
-  return mockEarnProviderSurfacing(
-    await importOriginal<typeof import("@sdp/types/provider-access")>()
-  );
+vi.mock("@sdp/types/earn-shelf", async (importOriginal) => {
+  const { withExtraShelfProvider } = await import("@/test/helpers/earn-shelf");
+  return withExtraShelfProvider(await importOriginal<typeof import("@sdp/types/earn-shelf")>());
 });
 
 type CustodyUnavailableModes = Extract<
@@ -89,7 +88,6 @@ const GRANT_API_KEYS = [
 ] as const satisfies Array<TestApiKeyMaterial & { label: string; grants: readonly Action[] }>;
 const FIXTURE_PROVIDER_OVERRIDES: OrganizationProviderOverrides = {
   compliance: { range: true },
-  earn: { veda: true },
 };
 const DEPLOYMENT_CREDENTIALS = {
   PRIVY_APP_ID: "privy_project_provider_availability_app",
@@ -125,9 +123,9 @@ const EARN_AVAILABILITY: ProjectProviderAvailabilityEntry[] = [
   { family: "earn", provider: "veda", available: true },
   { family: "earn", provider: "upshift", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "perena", available: false, reason: "provider_not_offered" },
-  { family: "earn", provider: "kamino", available: false, reason: "provider_not_entitled" },
-  { family: "earn", provider: "jupiter_lend", available: false, reason: "provider_not_entitled" },
-  { family: "earn", provider: "ondo", available: false, reason: "provider_not_entitled" },
+  { family: "earn", provider: "kamino", available: true },
+  { family: "earn", provider: "jupiter_lend", available: true },
+  { family: "earn", provider: "ondo", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "hastra", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "wisdomtree", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "plume", available: false, reason: "provider_not_offered" },
@@ -392,7 +390,7 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
     custodyReleaseChannel.outOfChannelMode = null;
     custodyReleaseChannel.stageOverride = null;
     providerMaturity.moduleMaturityOverride = null;
-    providerMaturity.surfacedEarnProvider = null;
+    extraShelfProvider.value = null;
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
@@ -545,7 +543,6 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
       custody: { privy: false },
       compliance: { range: false },
       ramps: { moonpay: false },
-      earn: { veda: false },
     });
 
     const availability = await readAvailability("sandbox", deploymentEnv({}));
@@ -571,12 +568,6 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
       available: false,
       reason: "provider_not_entitled",
     });
-    expect(availability.providers).toContainEqual({
-      family: "earn",
-      provider: "veda",
-      available: false,
-      reason: "provider_not_entitled",
-    });
   });
 
   it("reports below-stable providers the release channel offers the same in a Production project as in a Sandbox one, Managed custody aside", async () => {
@@ -591,11 +582,8 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
   });
 
   it("reports providers the deployment holds no credentials for as unavailable, except BYOK custody", async () => {
-    providerMaturity.surfacedEarnProvider = "upshift";
-    await setProviderOverrides({
-      ...FIXTURE_PROVIDER_OVERRIDES,
-      earn: { veda: true, upshift: true },
-    });
+    extraShelfProvider.value = "upshift";
+    await setProviderOverrides(FIXTURE_PROVIDER_OVERRIDES);
     const unconfigured = deploymentEnv({
       PRIVY_APP_ID: undefined,
       PRIVY_APP_SECRET: undefined,

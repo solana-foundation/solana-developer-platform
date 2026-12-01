@@ -41,7 +41,7 @@ export function useWalletActions({
 }) {
   const t = useTranslations();
   const { mutate } = useSWRConfig();
-  const { dashboardAccess, sandboxProject } = useDashboardWorkspace();
+  const { dashboardAccess, sandboxProject, sdpEnvironment } = useDashboardWorkspace();
   const [isBusy, startTransition] = useTransition();
   const [lastProof, setLastProof] = useState<WalletOwnershipProof | null>(null);
   const canRunSignerCheck =
@@ -135,12 +135,15 @@ export function useWalletActions({
     });
   };
 
+  // The faucet funds devnet, so only a sandbox project's wallets are offered it.
+  const offersDevnetSol = sdpEnvironment === "sandbox";
   const canRequestDevnetSol = dashboardAccess.capabilities.canUseWalletFaucet;
 
   return {
     isBusy,
     canRunSignerCheck,
     runSignerCheck,
+    offersDevnetSol,
     canRequestDevnetSol,
     requestDevnetSol,
     lastProof,

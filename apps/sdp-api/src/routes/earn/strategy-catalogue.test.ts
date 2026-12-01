@@ -1,3 +1,8 @@
+import {
+  earnStrategyParticipationSchema,
+  UNKNOWN_EARN_STRATEGY_PARTICIPATION,
+} from "@sdp/types/earn-participation";
+import { EARN_PROVIDERS, earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import { mapToEarnStrategy } from "./strategy-catalogue";
@@ -41,5 +46,76 @@ describe("mapToEarnStrategy Hastra withdrawal metadata", () => {
         JUPITER_SWAP_API_KEY: "jup_test_key",
       }).withdrawalSlippage
     ).toEqual({ quoteRequired: true, defaultToleranceBps: 50 });
+  });
+});
+
+describe("strategy participation metadata", () => {
+  it.each(EARN_PROVIDERS)("declares all participation fields for %s", (provider) => {
+    const metadata = earnStrategyParticipationSchema.parse(earnStrategyParticipation(provider));
+    expect(Object.keys(metadata).sort()).toEqual([
+      "geographicallyRestricted",
+      "requiresKyb",
+      "requiresKyc",
+      "termsUrl",
+    ]);
+    expect(metadata.termsUrl).toMatch(/^https:\/\//);
+  });
+
+  it("reports confirmed WisdomTree requirements without claiming wallet approval", () => {
+    expect(earnStrategyParticipation("wisdomtree")).toEqual({
+      requiresKyc: true,
+      requiresKyb: true,
+      geographicallyRestricted: true,
+      termsUrl: "https://www.wisdomtreeconnect.com/terms-of-service",
+    });
+  });
+
+  it("keeps unknown provider requirements unknown", () => {
+    expect(earnStrategyParticipation("unregistered-provider")).toEqual({
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: null,
+      termsUrl: null,
+    });
+  });
+
+  it("does not infer no KYC from permissionless execution or a missing live check", () => {
+    for (const provider of ["veda", "kamino", "jupiter_lend", "ondo", "hastra", "plume"]) {
+      expect(earnStrategyParticipation(provider).requiresKyc).toBeNull();
+      expect(earnStrategyParticipation(provider).requiresKyb).toBeNull();
+    }
+  });
+
+  it.each([null, { requiresKyc: false }, { requiresKyc: "false", unexpected: true }])(
+    "uses provider defaults regardless of unused stored participation metadata %j",
+    (participation) => {
+      const strategy = mapToEarnStrategy(
+        { ...hastraRow, provider: "wisdomtree", risk_metadata: { participation } },
+        "production",
+        {}
+      );
+      expect(strategy).toMatchObject(earnStrategyParticipation("wisdomtree"));
+    }
+  );
+
+  it.each([
+    "javascript:alert(1)",
+    "data:text/html,test",
+    "http://example.com/terms",
+    "https:",
+    "https://",
+  ])("refuses a terms URL without HTTPS and a hostname: %s", (termsUrl) => {
+    expect(
+      earnStrategyParticipationSchema.safeParse({
+        ...UNKNOWN_EARN_STRATEGY_PARTICIPATION,
+        termsUrl,
+      }).success
+    ).toBe(false);
+  });
+
+  it("accepts explicitly unknown values for every participation field", () => {
+    expect(
+      earnStrategyParticipationSchema.safeParse(UNKNOWN_EARN_STRATEGY_PARTICIPATION).success
+    ).toBe(true);
   });
 });

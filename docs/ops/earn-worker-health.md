@@ -23,3 +23,11 @@ provider delivery deadlines get a one-day investigation budget; missing
 finalized valuation gets one hour. Neither changes fulfillment guarantees.
 The companion sdp-infra rules warn on sustained delays, retain recovery and
 integrity pages, and require manual resolution for one-shot integrity loss.
+
+Provider settlement holds have their own `provider_hold` queue and persistent
+`held_count`, emitted every minute even when no new hold is created. Held rows
+are excluded from provider poll and delivery lag. Alert on a positive count,
+not only the original mismatch log. Malformed persisted holds fail loudly;
+they never reopen automatic reconciliation. Mutable issuer reports remain
+retryable; finalized chain contradictions require investigation. Telemetry still
+uses one database round trip and no RPC calls per environment per minute.

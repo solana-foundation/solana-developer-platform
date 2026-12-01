@@ -5,6 +5,4 @@ export const earnQueryKeys = {
   strategies: ({ cluster }: { cluster: string }) => ["dashboard-earn-strategies", cluster] as const,
   vaultPositions: () => "dashboard-earn-vault-positions",
   fundingWallets: () => "dashboard-earn-funding-wallets",
-  kaminoAllocations: ({ vaults }: { vaults: string }) =>
-    ["dashboard-earn-kamino-allocations", vaults] as const,
 };

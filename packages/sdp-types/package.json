@@ -69,6 +69,16 @@
       "import": "./src/earn-core.ts",
       "default": "./src/earn-core.ts"
     },
+    "./earn-participation": {
+      "types": "./src/earn-participation.ts",
+      "import": "./src/earn-participation.ts",
+      "default": "./src/earn-participation.ts"
+    },
+    "./earn-shelf": {
+      "types": "./src/earn-shelf.ts",
+      "import": "./src/earn-shelf.ts",
+      "default": "./src/earn-shelf.ts"
+    },
     "./earn-wire": {
       "types": "./src/earn-wire.ts",
       "import": "./src/earn-wire.ts",
@@ -298,6 +308,11 @@
       "types": "./src/earn-provider-orders.ts",
       "import": "./src/earn-provider-orders.ts",
       "default": "./src/earn-provider-orders.ts"
+    },
+    "./earn-composition": {
+      "types": "./src/earn-composition.ts",
+      "import": "./src/earn-composition.ts",
+      "default": "./src/earn-composition.ts"
     }
   },
   "scripts": {

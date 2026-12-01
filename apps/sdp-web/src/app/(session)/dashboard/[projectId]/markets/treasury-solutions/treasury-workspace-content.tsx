@@ -7,7 +7,6 @@ import {
   isEarnVaultHoldingEmpty,
 } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { isVaultDirectDepositEnabled } from "@sdp/types/provider-access";
 import { SOLANA_CLUSTER_LABELS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -19,7 +18,7 @@ import { StatusText, type StatusTone } from "@sdp/ui/status-text";
 import { TableCell } from "@sdp/ui/table";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
-import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, InfoIcon, RefreshCwIcon } from "lucide-react";
+import { ArrowDownIcon, ArrowUpDownIcon, ArrowUpIcon, RefreshCwIcon } from "lucide-react";
 import Link from "next/link";
 import { type ReactNode, useMemo, useState } from "react";
 import type { EarnFundingWallet } from "@/app/(session)/dashboard/[projectId]/markets/earn/deposit/earn-funding-wallets";
@@ -28,6 +27,10 @@ import {
   isPositiveDecimal,
   sortByOptionalDecimal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
+import {
+  type EarnProviderAccess,
+  earnVaultDepositAvailability,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   type EarnDepositAvailabilityLabels,
   earnDepositAvailabilityLabel,
@@ -51,12 +54,6 @@ import {
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
-import {
-  type EarnProviderAccess,
-  earnDepositsNotOnPlan,
-  earnVaultDepositAvailability,
-  SURFACED_VAULT_DIRECT_EARN_PROVIDERS,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-surfacing";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -91,16 +88,7 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { type KaminoVaultAllocationsRead, kaminoAllocationsVault } from "./kamino-allocations";
-import {
-  formatAllocationWeight,
-  formatKaminoAsOf,
-  hasKaminoAllocationContent,
-  kaminoDeployedWeightPct,
-  kaminoDisclosureRows,
-  kaminoMarketLabel,
-} from "./kamino-allocations-format";
-import type { KaminoVaultAllocations } from "./kamino-allocations-schema";
+import { StrategyAllocations } from "./kamino-vault-composition";
 import {
   isOpenVaultPosition,
   type TreasuryAllocation,
@@ -126,7 +114,34 @@ type NumericSortDirection = "ascending" | "descending";
 type NumericSortState = NumericSortDirection | "none";
 type StrategySortField = "apy" | "tvl";
 
-type EarnStrategy = BaseEarnStrategy & Partial<Pick<EarnCoreStrategy, "rate" | "capabilities">>;
+type EarnStrategy = BaseEarnStrategy &
+  Pick<EarnCoreStrategy, "capabilities"> &
+  Partial<Pick<EarnCoreStrategy, "rate" | "composition">>;
+
+/** Whether the project's own shelf can take a deposit, as far as the page knows. */
+type TreasuryShelfDeposits = "loading" | "failed" | "open" | "closed";
+
+/**
+ * The project's own shelf, judged by the check each row's Deposit button uses.
+ * Sandbox's mirrored mainnet rows answer `cluster_unavailable`, so only the
+ * project's own shelf can open deposits.
+ */
+function treasuryShelfDeposits(shelf: {
+  environment: SdpEnvironment;
+  failed: boolean;
+  loading: boolean;
+  providerAccess: EarnProviderAccess | null;
+  strategies: readonly EarnStrategy[] | undefined;
+}): TreasuryShelfDeposits {
+  if (shelf.failed) return "failed";
+  if (shelf.loading || shelf.strategies === undefined) return "loading";
+  const open = shelf.strategies.some(
+    (strategy) =>
+      earnVaultDepositAvailability(strategy, shelf.environment, shelf.providerAccess) ===
+      "available"
+  );
+  return open ? "open" : "closed";
+}
 
 const TREASURY_AVAILABILITY_LABELS = {
   available: "DashboardMarkets.treasury.depositAvailable",
@@ -134,7 +149,6 @@ const TREASURY_AVAILABILITY_LABELS = {
   strategy_unavailable: "DashboardMarkets.treasury.depositUnavailable",
   environment_unavailable: "DashboardMarkets.treasury.productionUnavailable",
   access_unavailable: "DashboardMarkets.treasury.accessUnavailable",
-  provider_not_entitled: "DashboardMarkets.treasury.notOnPlan",
   provider_not_configured: "DashboardMarkets.treasury.depositUnavailable",
   provider_disabled: "DashboardMarkets.treasury.depositUnavailable",
   production_only: "DashboardMarkets.treasury.sandboxUnavailable",
@@ -238,12 +252,23 @@ function strategyPositionValue(
 }
 
 function treasuryStrategiesDisclosureKey(
-  depositsEnabled: boolean,
+  shelfDeposits: TreasuryShelfDeposits,
   providerAccess: EarnProviderAccess | null
 ) {
   if (providerAccess === null) return "DashboardMarkets.treasury.accessDisclosure" as const;
-  if (depositsEnabled) return "DashboardMarkets.treasury.rateDisclosure" as const;
-  return "DashboardMarkets.treasury.depositsClosedDisclosure" as const;
+  switch (shelfDeposits) {
+    case "closed":
+      return "DashboardMarkets.treasury.depositsClosedDisclosure" as const;
+    // A loading or failed shelf says nothing about deposits; the body shows it.
+    case "loading":
+    case "failed":
+    case "open":
+      return "DashboardMarkets.treasury.rateDisclosure" as const;
+    default: {
+      const unhandled: never = shelfDeposits;
+      throw new Error(`Unhandled shelf deposit state: ${String(unhandled)}`);
+    }
+  }
 }
 
 /** Where a position's balance read stands, for tests and tooling reading the row. */
@@ -726,7 +751,7 @@ function TreasuryPositionActions({
   const t = useTranslations();
   const canWrite = useCanWrite();
   // The exit routes (PRO-1702). Deliberately NOT gated on availability,
-  // surfacing, or environment: money out beats money off (ADR 0002), so the
+  // the Earn shelf, or environment: money out beats money off (ADR 0002), so the
   // verbs stay live wherever a position exists. A provider whose exit SDP
   // cannot build yet answers 501 with a clear error inside the modal rather
   // than a silently dead button. Unhydrated shares may still exist, so only a
@@ -937,134 +962,6 @@ function TreasuryPositions({
   );
 }
 
-function KaminoAllocationsTooltipContent({
-  allocations,
-  locale,
-}: {
-  allocations: KaminoVaultAllocations;
-  locale: string;
-}) {
-  const t = useTranslations();
-  const rows = kaminoDisclosureRows(allocations);
-  const asOfLabel = formatKaminoAsOf(allocations.asOf, locale);
-
-  return (
-    <>
-      {/* Two columns in a FIXED layout inside the tooltip's fixed width: the market column
-      truncates on its child span (never the cell, see CLAUDE.md), the weight column is sized
-      for "100.0%" and never wraps, so no market name or figure can run past the tooltip's
-      edge. The caption names the table for assistive technology; the trigger's own summary is
-      the visible title. */}
-      <table className="w-full table-fixed border-collapse">
-        <caption className="sr-only">{t("DashboardMarkets.treasury.allocationsTitle")}</caption>
-        <colgroup>
-          <col />
-          <col className="w-16" />
-        </colgroup>
-        <thead>
-          <tr className="text-tertiary">
-            <th className="pb-1.5 text-left font-normal" scope="col">
-              {t("DashboardMarkets.treasury.allocationsMarket")}
-            </th>
-            <th className="pb-1.5 text-right font-normal" scope="col">
-              {t("DashboardMarkets.treasury.allocationsAllocation")}
-            </th>
-          </tr>
-        </thead>
-        <tbody className="border-t border-border-subtle">
-          {rows.map((row) =>
-            row.kind === "market" ? (
-              <tr key={row.reserve}>
-                <td className="pt-1.5 pe-4">
-                  <span className="block truncate" title={row.marketName}>
-                    {kaminoMarketLabel(row.marketName)}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap pt-1.5 text-right tabular-nums">
-                  {formatAllocationWeight(row.pct, locale)}
-                </td>
-              </tr>
-            ) : (
-              <tr className="text-tertiary" key="idle">
-                <td className="pt-1.5 pe-4">
-                  <span className="block truncate">
-                    {t("DashboardMarkets.treasury.allocationsIdle")}
-                  </span>
-                </td>
-                <td className="whitespace-nowrap pt-1.5 text-right tabular-nums">
-                  {formatAllocationWeight(row.pct, locale)}
-                </td>
-              </tr>
-            )
-          )}
-        </tbody>
-      </table>
-      {asOfLabel ? (
-        <span className="mt-2 block truncate text-tertiary">
-          {t("DashboardMarkets.treasury.allocationsAsOf", { date: asOfLabel })}
-        </span>
-      ) : null}
-    </>
-  );
-}
-
-/**
- * How a Kamino vault's capital is deployed, as the last part of its row's detail line: the
- * deployed weight, with the vault's own allocations on hover and focus, from the table's one
- * read. Other providers, and devnet vaults Kamino's mainnet-only source cannot describe, add
- * nothing and are never part of that read. A later failed read keeps the last disclosure rather
- * than blanking it.
- */
-function StrategyAllocations({
-  allocationsRead,
-  strategy,
-}: {
-  allocationsRead: KaminoVaultAllocationsRead;
-  strategy: EarnStrategy;
-}) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const vaultAddress = kaminoAllocationsVault(strategy);
-  const allocations =
-    vaultAddress === undefined ? undefined : allocationsRead.allocationsByVault?.[vaultAddress];
-  if (!allocations || !hasKaminoAllocationContent(allocations)) return null;
-
-  const deployedPct = kaminoDeployedWeightPct(allocations.unallocated?.pct);
-  // A missing unallocated share only hides the SUMMARY weight; the per-reserve
-  // rows in the disclosure are still a real read worth disclosing.
-  const summaryLabel =
-    deployedPct !== undefined
-      ? t("DashboardMarkets.treasury.allocationsSummary", {
-          weight: formatAllocationWeight(deployedPct, locale),
-        })
-      : t("DashboardMarkets.treasury.allocationsSummaryUnavailable");
-
-  // A phone's detail line has room for the provider alone.
-  return (
-    <span className="hidden @2xl:inline">
-      {" · "}
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              className="inline-flex items-center gap-1 rounded-sm align-bottom text-tertiary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
-              type="button"
-            >
-              <span className={deployedPct !== undefined ? "tabular-nums" : undefined}>
-                {summaryLabel}
-              </span>
-              <InfoIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent className="w-64 text-xs leading-5">
-            <KaminoAllocationsTooltipContent allocations={allocations} locale={locale} />
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </span>
-  );
-}
-
 /**
  * A strategy row's way in: Deposit where this project can fund it, otherwise the reason it
  * cannot, as words. A Sandbox project browses Mainnet vaults without funding them.
@@ -1139,7 +1036,6 @@ function StrategyRate({ strategy }: { strategy: EarnStrategy }) {
 
 function StrategyTable({
   environment,
-  kaminoAllocations,
   onDeposit,
   positions,
   providerAccess,
@@ -1147,7 +1043,6 @@ function StrategyTable({
   unrecordedShareMints,
 }: {
   environment: SdpEnvironment;
-  kaminoAllocations: KaminoVaultAllocationsRead;
   onDeposit: (strategy: EarnStrategy) => void;
   positions: readonly EarnVaultPosition[] | undefined;
   providerAccess: EarnProviderAccess | null;
@@ -1233,10 +1128,7 @@ function StrategyTable({
                             ? [SOLANA_CLUSTER_LABELS.devnet]
                             : []),
                         ])}
-                        <StrategyAllocations
-                          allocationsRead={kaminoAllocations}
-                          strategy={strategy}
-                        />
+                        <StrategyAllocations strategy={strategy} />
                       </>
                     }
                     name={strategy.name}
@@ -1319,8 +1211,6 @@ interface TreasuryStrategiesProps {
   environment: SdpEnvironment;
   failed: boolean;
   isLoading: boolean;
-  /** The Information detail's one table-wide read, owned by the container. */
-  kaminoAllocations: KaminoVaultAllocationsRead;
   mainnetFailed: boolean;
   mainnetLoading: boolean;
   onDeposit: (strategy: EarnStrategy) => void;
@@ -1337,7 +1227,6 @@ function StrategiesBody({
   environment,
   failed,
   isLoading,
-  kaminoAllocations,
   mainnetFailed,
   onDeposit,
   positions,
@@ -1369,7 +1258,6 @@ function StrategiesBody({
       {devnetFailed ? <CatalogueShelfError shelf="devnet" /> : null}
       <StrategyTable
         environment={environment}
-        kaminoAllocations={kaminoAllocations}
         onDeposit={onDeposit}
         positions={positions}
         providerAccess={providerAccess}
@@ -1426,7 +1314,6 @@ function TreasuryStrategies({
   environment,
   failed,
   isLoading,
-  kaminoAllocations,
   mainnetFailed,
   mainnetLoading,
   onDeposit,
@@ -1437,9 +1324,14 @@ function TreasuryStrategies({
   unrecordedShareMints,
 }: TreasuryStrategiesProps) {
   const t = useTranslations();
-  const depositsEnabled = SURFACED_VAULT_DIRECT_EARN_PROVIDERS.some((provider) =>
-    isVaultDirectDepositEnabled(environment, provider)
-  );
+  // The project's own shelf: devnet's lane in sandbox, the base shelf in production.
+  const shelfDeposits = treasuryShelfDeposits({
+    environment,
+    failed: environment === "sandbox" ? devnetFailed : failed,
+    loading: environment === "sandbox" ? devnetLoading : isLoading,
+    providerAccess,
+    strategies,
+  });
   const hasRows = !isLoading && !failed && strategies !== undefined && strategies.length > 0;
 
   return (
@@ -1451,14 +1343,9 @@ function TreasuryStrategies({
           shelfLoading={hasRows && (mainnetLoading || devnetLoading)}
         />
       }
-      hint={t(treasuryStrategiesDisclosureKey(depositsEnabled, providerAccess))}
+      hint={t(treasuryStrategiesDisclosureKey(shelfDeposits, providerAccess))}
       title={t("DashboardMarkets.treasury.strategiesTitle")}
     >
-      {/* Rendered from the server-read entitlement in every catalogue state, so it is on the
-          page before the rows load and never moves them. */}
-      {earnDepositsNotOnPlan(providerAccess) ? (
-        <Callout variant="neutral">{t("DashboardMarkets.treasury.notOnPlanNotice")}</Callout>
-      ) : null}
       {/* A failed or empty shelf sits in the middle of the four rows it replaces. */}
       <div className={cn(TREASURY_STRATEGIES_BODY, !isLoading && !hasRows && "justify-center")}>
         <StrategiesBody
@@ -1466,7 +1353,6 @@ function TreasuryStrategies({
           environment={environment}
           failed={failed}
           isLoading={isLoading}
-          kaminoAllocations={kaminoAllocations}
           mainnetFailed={mainnetFailed}
           onDeposit={onDeposit}
           positions={positions}
@@ -1488,7 +1374,6 @@ interface TreasuryWorkspaceContentProps {
   devnetCatalogueFailed: boolean;
   devnetCatalogueLoading: boolean;
   environment: SdpEnvironment;
-  kaminoAllocations: KaminoVaultAllocationsRead;
   mainnetCatalogueFailed: boolean;
   mainnetCatalogueLoading: boolean;
   onDeposit: (strategy: EarnStrategy) => void;
@@ -1524,7 +1409,6 @@ export function TreasuryWorkspaceContent({
   devnetCatalogueFailed,
   devnetCatalogueLoading,
   environment,
-  kaminoAllocations,
   mainnetCatalogueFailed,
   mainnetCatalogueLoading,
   onDeposit,
@@ -1575,7 +1459,6 @@ export function TreasuryWorkspaceContent({
         environment={environment}
         failed={catalogueFailed}
         isLoading={catalogueLoading}
-        kaminoAllocations={kaminoAllocations}
         mainnetFailed={mainnetCatalogueFailed}
         mainnetLoading={mainnetCatalogueLoading}
         onDeposit={onDeposit}

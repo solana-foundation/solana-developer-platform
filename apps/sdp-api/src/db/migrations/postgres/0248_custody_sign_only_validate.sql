@@ -1,0 +1,6 @@
+ALTER TABLE custody_proposals VALIDATE CONSTRAINT custody_proposals_kind_check;
+ALTER TABLE custody_proposals VALIDATE CONSTRAINT custody_proposals_provider_phase_check;
+ALTER TABLE custody_proposals VALIDATE CONSTRAINT custody_proposals_phase_kind_check;
+ALTER TABLE custody_proposals VALIDATE CONSTRAINT custody_proposals_check2;
+ALTER TABLE custody_proposals VALIDATE CONSTRAINT custody_proposals_check12;
+ALTER TABLE fireblocks_signing_proposals VALIDATE CONSTRAINT fireblocks_signing_proposals_status_check;

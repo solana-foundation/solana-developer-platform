@@ -1,12 +1,10 @@
+import { decimalScale, isDecimalString, parseDecimalAmount } from "@sdp/solana/amount";
 import {
-  decimalScale,
-  formatDecimalAmount,
-  isDecimalString,
-  parseDecimalAmount,
-} from "@sdp/solana/amount";
+  type EarnVaultComposition,
+  earnCompositionPercentageSchema,
+} from "@sdp/types/earn-composition";
 import { BASE58_ADDRESS_PATTERN } from "@/app/(session)/dashboard/[projectId]/markets/base58-address";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
-import type { KaminoVaultAllocation, KaminoVaultAllocations } from "./kamino-allocations-schema";
 
 /**
  * Display helpers for the Treasury Solutions "Information" column. Pure and
@@ -14,9 +12,11 @@ import type { KaminoVaultAllocation, KaminoVaultAllocations } from "./kamino-all
  * same figures.
  *
  * Like `formatProviderApy`, the weight formatter deliberately takes ONE
- * `Number` on a percent for `Intl` percent output; the deployed-weight
- * complement below never routes through a float at all.
+ * `Number` on a percent for `Intl` percent output.
  */
+
+/** One allocation row of the composition, as discovery returns it. */
+type KaminoVaultAllocation = EarnVaultComposition["allocations"][number];
 
 /**
  * A percent-unit weight ("23.94" = 23.94%) as a locale percent string. A live
@@ -25,7 +25,7 @@ import type { KaminoVaultAllocation, KaminoVaultAllocations } from "./kamino-all
  * here (see `kaminoDisclosureRows`).
  */
 export function formatAllocationWeight(pct: string | undefined, locale: string): string {
-  if (pct === undefined || !isDecimalString(pct)) return "—";
+  if (!earnCompositionPercentageSchema.safeParse(pct).success) return "—";
   const value = Number(pct);
   if (!Number.isFinite(value)) return "—";
   const formatter = new Intl.NumberFormat(locale, {
@@ -54,24 +54,7 @@ export function kaminoMarketLabel(marketName: string): string {
 }
 
 /**
- * How much of the vault's capital is deployed to lending reserves, as a
- * percent-unit decimal string ("99.94"), computed as the complement of the
- * unallocated share without routing money through a JavaScript float. Undefined
- * when the complement cannot be certified (missing, malformed, or a negative /
- * over-100% share), so the summary stays unavailable rather than wrong.
- */
-export function kaminoDeployedWeightPct(unallocatedPct: string | undefined): string | undefined {
-  if (unallocatedPct === undefined || !isDecimalString(unallocatedPct)) return undefined;
-  const scale = decimalScale(unallocatedPct);
-  const hundred = parseDecimalAmount("100", scale);
-  const unallocated = parseDecimalAmount(unallocatedPct, scale);
-  if (unallocated < 0n || unallocated > hundred) return undefined;
-  return formatDecimalAmount(hundred - unallocated, scale);
-}
-
-/**
- * Reserve rows for the disclosure, heaviest first: the summary's top
- * allocation is the row a treasury actually asks about first. Rows whose
+ * Reserve rows for the disclosure, heaviest first. Rows whose
  * weight cannot be read sort last, preserving the provider's order among
  * themselves.
  */
@@ -102,8 +85,8 @@ type KaminoDisclosureRow =
  * the idle share. A weight that is exactly zero says nothing about where the
  * vault's capital is, so it is left out (an unreadable weight stays, as "—").
  */
-export function kaminoDisclosureRows(allocations: KaminoVaultAllocations): KaminoDisclosureRow[] {
-  const rows: KaminoDisclosureRow[] = kaminoAllocationsByWeight(allocations.allocations)
+export function kaminoDisclosureRows(composition: EarnVaultComposition): KaminoDisclosureRow[] {
+  const rows: KaminoDisclosureRow[] = kaminoAllocationsByWeight(composition.allocations)
     .filter((row) => !isZeroWeight(row.actualPct))
     .map((row) => ({
       kind: "market",
@@ -111,22 +94,28 @@ export function kaminoDisclosureRows(allocations: KaminoVaultAllocations): Kamin
       marketName: row.marketName,
       pct: row.actualPct,
     }));
-  const idle = allocations.unallocated?.pct;
-  if (idle !== undefined && !isZeroWeight(idle)) rows.push({ kind: "idle", pct: idle });
+  if (!isZeroWeight(composition.unallocated.pct)) {
+    rows.push({ kind: "idle", pct: composition.unallocated.pct });
+  }
   return rows;
 }
 
-/** Whether the vault read carries anything the disclosure can honestly show. */
-export function hasKaminoAllocationContent(allocations: KaminoVaultAllocations): boolean {
-  return kaminoDisclosureRows(allocations).length > 0;
+/** Whether the composition carries anything the disclosure can honestly show. */
+export function hasKaminoAllocationContent(composition: EarnVaultComposition): boolean {
+  return kaminoDisclosureRows(composition).length > 0;
 }
 
 /** Locale timestamp for the provider's `asOf` marker; undefined when unusable. */
-export function formatKaminoAsOf(asOf: string | undefined, locale: string): string | undefined {
+export function formatKaminoAsOf(
+  asOf: string | undefined,
+  locale: string,
+  timeZone: string
+): string | undefined {
   if (!asOf) return undefined;
   const date = new Date(asOf);
   if (Number.isNaN(date.getTime())) return undefined;
   return new Intl.DateTimeFormat(locale, {
+    timeZone,
     dateStyle: "medium",
     timeStyle: "short",
   }).format(date);

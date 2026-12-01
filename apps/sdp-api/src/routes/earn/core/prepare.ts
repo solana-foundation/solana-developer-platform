@@ -25,7 +25,6 @@ import { getIdempotencyRecordKey, markIdempotencyCommitted } from "@/middleware/
 import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { resolveDepositSwapRequest } from "@/routes/earn/handlers/shared";
-import { isEarnStrategyInExecutionShelf } from "@/routes/earn/strategy-catalogue";
 import { resolveEarnCustodyWallet } from "@/routes/earn/wallet-scope";
 import {
   CustodyRuntimeTargets,
@@ -34,6 +33,7 @@ import {
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
 import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
+import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
 import {
   type PreparedStrategyWithdrawalChoice,
   prepareCurrentRedemptionRelease,
@@ -230,12 +230,6 @@ async function prepareDepositAction(
   }
   const strategy = resolved.strategy;
   if (strategy === null) throw internalError("Deposit strategy was not resolved");
-  if (!isEarnStrategyInExecutionShelf(strategy)) {
-    throw badRequest("This strategy is available for discovery only", {
-      reason: "catalogue_only",
-      strategyId: strategy.id,
-    });
-  }
   const provider = await assertVaultDepositAdmissible(c, strategy, intent.amount.value);
   const tokenMint = strategy.deposit_mints[0];
   if (tokenMint === undefined || strategy.share_mint === null)
@@ -607,7 +601,11 @@ export async function prepareEarnOperation(c: AppContext) {
   });
   if (prior !== null) {
     markIdempotencyCommitted(c);
-    return success(c, { operation: prior });
+    // The stored row has no result and can trail its movement: answer with the
+    // operation `GET /v1/operations/{operationId}` would return.
+    return success(c, {
+      operation: await projectEarnOperation(c.env, resolved.actor, prior),
+    });
   }
   const prepared = await prepareEarnStrategyAction(c, resolved);
   const result = await service.prepare(resolved.actor, {

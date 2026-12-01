@@ -99,7 +99,7 @@ Configure `PUBLIC_API_ORIGIN` directly on each API service before deployment:
 | Dev         | `https://api-dev.solana.com` |
 | Production  | `https://sdp-api.solana.com` |
 
-`https://api.solana.com` serves production only while callers and provider webhooks move to `sdp-api.solana.com`; it is then removed from the prod LB and handed back. Issuance never ran on prod, so no on-chain metadata names it. Beta keeps `api-devnet.solana.com` and `api-beta.solana.com` beside `sdp-api-devnet.solana.com`: devnet tokens minted on them carry their metadata URLs.
+`https://api.solana.com` serves production only while callers and provider webhooks move to `sdp-api.solana.com`; it is then removed from the prod LB and handed back. Issuance never ran on prod, so no on-chain metadata names it. Beta keeps `api-devnet.solana.com` beside `sdp-api-devnet.solana.com`: devnet tokens minted on it carry its metadata URLs.
 
 This value is mandatory for hosted services because token deployment embeds metadata URLs permanently on-chain. Do not rely solely on request-derived proxy headers for those URLs. The image-only workflows preserve this service configuration and do not create or update it.
 

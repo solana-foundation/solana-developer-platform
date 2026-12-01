@@ -5,29 +5,31 @@ description: Every Earn endpoint, what to send it, what it returns, and the stra
 ---
 
 Earn has ten endpoints. Three read strategies and positions, two prepare a
-deposit or withdrawal, and five submit and track the operation that comes
-back. Every call takes your API key as `Authorization: Bearer <key>`, and every
-`POST` an `Idempotency-Key`. Each endpoint links to its full reference, with
-every parameter, field and error.
+deposit or withdrawal, and five submit and track the operation that comes back.
+Every call takes your API key as `Authorization: Bearer <key>`, and every `POST`
+also takes an `Idempotency-Key`. A key with Earn Execute (`earn.execute`) makes
+every call except `/cancel`, which needs Manage (`earn.manage`). Both include
+Read. Each endpoint links to its full reference.
 
 ## Endpoints
 
 | Endpoint | Send | Returns |
 | --- | --- | --- |
 | [`GET /v1/earn/discovery`](/docs/reference/api/earn/discover-earn-strategies) | Optional filters, such as `depositMint` | A page of [strategies](#strategy) |
-| [`GET /v1/earn/positions`](/docs/reference/api/earn/list-earn-core-positions) | `ownerAddress`; optional `discover`, `includeSummary` | A page of [positions](#position) |
+| [`GET /v1/earn/positions`](/docs/reference/api/earn/list-earn-core-positions) | `ownerAddress`, plus optional `discover` and `includeSummary` | A page of [positions](#position) |
 | [`GET /v1/earn/positions/{positionId}`](/docs/reference/api/earn/get-earn-position) | A position `id` | One [position](#position) |
 | [`POST /v1/earn/deposit`](/docs/reference/api/earn/prepare-earn-deposit) | `strategyId`, `source.ownerAddress`, `amount` | An [operation](#operation) to sign |
-| [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, `amount` | An [operation](#operation) to sign, or a route to choose |
-| [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`; optional `status`, `kind`, `operationIds` | A page of [operations](#operation) |
+| [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, an `amount` with a `kind` | An [operation](#operation) to sign, or a route to choose |
+| [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`, plus optional `status`, `kind` and `operationIds` | A page of [operations](#operation) |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Nothing | One [operation](#operation) |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | `actionId`, `version`, `signedTransaction` | The [operation](#operation), now `queued` |
 | [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | `actionId`, `version`, `optionId` | The [operation](#operation), with the chosen route to sign |
 | [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | An empty body, `{}` | The [operation](#operation), now `cancelled` |
 
-Every response wraps its payload in `data`, beside a `meta` object with the
-`requestId`. Errors return `{ "error": { "code", "message", "details" } }` with
-a matching HTTP status; the Earn-specific `409` reasons are in
+Every response puts its payload in `data`, next to a `meta` object with the
+`requestId`. Errors return `{ "error": { "code", "message" } }` with a matching
+HTTP status, plus `details` when there's more to say. The Earn-specific `409`
+reasons are in
 [integration details](/docs/earn/integration-details#refresh-and-cancel).
 
 ## How the calls fit together
@@ -51,12 +53,16 @@ One yield product that you can deposit into. Discovery returns a page of these:
 {
   "id": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
   "provider": "kamino",
-  "name": "Allez USDC",
+  "name": "Steakhouse USDC",
   "depositMints": ["4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"],
-  "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+  "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
   "liquidityTerm": "instant",
   "fundable": true,
-  "rate": { "value": "0.062", "observedAt": "2026-11-20T14:00:00.000Z" },
+  "requiresKyc": null,
+  "requiresKyb": null,
+  "geographicallyRestricted": true,
+  "termsUrl": "https://kamino.com/terms",
+  "rate": { "value": null, "observedAt": null },
   "capabilities": { "deposit": true, "withdraw": true }
 }
 ```
@@ -64,13 +70,19 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | Field | What it tells you |
 | --- | --- |
 | `id` | Pass it as `strategyId` when you deposit. |
-| `depositMints` | The tokens it takes directly. Another token adds a swap. |
+| `depositMints` | The tokens it takes directly. On mainnet, another supported stablecoin adds a swap. |
 | `shareMint` | The receipt token a deposit gives you. |
-| `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown. |
-| `liquidityTerm` | `instant`, or `delayed` when withdrawals queue. |
+| `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown, as on every sandbox strategy. |
+| `liquidityTerm` | `instant`, or `delayed` when exits queue or shares are locked. |
 | `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. |
+| `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
+| `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
+| `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
 
-More on choosing one in [Strategies](/docs/earn/strategies).
+Participation fields are always present. They describe requirements, not a
+customer's approval, an SDP geography check or terms acceptance. A terms link
+is a starting point; additional product agreements may apply. More on choosing
+one in [Strategies](/docs/earn/strategies).
 
 ## Position
 
@@ -81,9 +93,9 @@ One wallet's holding in one strategy. The positions endpoints return these:
   "id": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
   "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
   "source": { "ownerAddress": "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM" },
-  "label": "Allez USDC",
+  "label": "Steakhouse USDC",
   "tokenMint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
-  "shareMint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+  "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
   "shares": "25.42",
   "withdrawableShares": "25.42",
   "tokenValue": "25.81",
@@ -98,7 +110,7 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
 
-A live value SDP couldn't read is left out, never shown as zero. More in
+SDP leaves out a live value it can't read instead of showing zero. See
 [Balances and earnings](/docs/earn/balances).
 
 ## Operation
@@ -121,8 +133,8 @@ and every call after that returns its new state:
   },
   "terms": {
     "inputAmount": { "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "value": "100" },
-    "estimate": { "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2", "value": "98.41" },
-    "minimum": { "mint": "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2", "value": "97.92" },
+    "estimate": { "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs", "value": "98.41" },
+    "minimum": null,
     "fees": null,
     "options": []
   },
@@ -139,22 +151,32 @@ and every call after that returns its new state:
 | `status` | Where it is, in the table below. |
 | `nextAction` | What to do next: sign, choose a route, or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
-| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum`, known `fees`, and route `options` for a withdrawal. |
+| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and route `options` for a withdrawal. |
 | `canCancel` | Whether `/cancel` works right now. |
-| `resourceRef` | After submit, the record SDP tracks. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
-| `result` | Once final: `positionId`, `signature`, `settledAmount` and `settlementOutcome`. |
-| `error` | When it failed: a `code` and a `message`. |
+| `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
+| `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
+| `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
 | `status` | Meaning |
 | --- | --- |
 | `prepared` | Built and waiting for a signature or a route choice. |
-| `queued` | Submitted; SDP is about to broadcast it. |
+| `queued` | Submitted. SDP is about to broadcast it. |
 | `awaiting_signature` | Waiting on a signature step. Keep polling. |
-| `submitted` | Broadcast and waiting to confirm; for a queued withdrawal, its request. |
-| `settling` | Confirmed and waiting for the provider to pay out. |
-| `completed` | Done, and SDP verified delivery. |
-| `failed` | It didn't go through; `error` says why. |
-| `cancelled` | Stopped before anything moved. |
+| `submitted` | Broadcast and waiting to confirm. For a queued withdrawal, its request is confirming. |
+| `settling` | Confirmed. SDP is verifying the outcome or waiting for the provider to pay out. |
+| `completed` | Done, and SDP verified the outcome. |
+| `failed` | Final, without a verified result. `error` says why. |
+| `cancelled` | Ended without a payout: stopped before anything moved, or its queued request was cancelled unfilled. |
 
-Every field is in the reference, for example
+Once an operation is final, read its outcome before you act on it:
+
+| Outcome | What to do |
+| --- | --- |
+| `completed` with `result.settlementOutcome: "delivered"` | SDP verified the deposit or payout. `result.settledAmount` is the verified amount, or `null` if none is proven. |
+| `completed` with `result.settlementOutcome: "recovered"` | A recovery finished. Don't show it as a withdrawal payout. |
+| `failed` | SDP knows the attempt didn't go through. Fix the cause in `error`, then prepare a new deposit or withdrawal with a new `Idempotency-Key`. |
+| `failed` with `error.code: "REDEMPTION_SUPERSEDED"` | Tracking ended without proof either way. Never retry the original withdrawal automatically. |
+| `cancelled` | No payout happened, so you can prepare again. |
+
+The reference lists every field, for example in
 [Get an operation](/docs/reference/api/earn/get-operation).

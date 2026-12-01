@@ -8,6 +8,7 @@ import {
   type ProjectProviderRequest,
 } from "@/services/provider-availability.service";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
+import { extraShelfProvider } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import {
   type SeededDefaultProjects,
@@ -30,11 +31,9 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   );
 });
 
-vi.mock("@sdp/types/provider-access", async (importOriginal) => {
-  const { mockEarnProviderSurfacing } = await import("@/test/helpers/provider-maturity");
-  return mockEarnProviderSurfacing(
-    await importOriginal<typeof import("@sdp/types/provider-access")>()
-  );
+vi.mock("@sdp/types/earn-shelf", async (importOriginal) => {
+  const { withExtraShelfProvider } = await import("@/test/helpers/earn-shelf");
+  return withExtraShelfProvider(await importOriginal<typeof import("@sdp/types/earn-shelf")>());
 });
 
 const ORGANIZATION_ID = "org_project_provider_rule";
@@ -114,7 +113,7 @@ describe("assertProjectProviderAdmitted", () => {
     custodyReleaseChannel.outOfChannelMode = null;
     custodyReleaseChannel.stageOverride = null;
     providerMaturity.moduleMaturityOverride = null;
-    providerMaturity.surfacedEarnProvider = null;
+    extraShelfProvider.value = null;
     await seedTestDatabase(env);
     const db = getDb(env);
     await db.execute(
@@ -199,7 +198,7 @@ describe("assertProjectProviderAdmitted", () => {
     ).resolves.toBeUndefined();
   });
 
-  it("checks a below-stable Earn provider's channel, surfacing, entitlement and credentials in that order in a Production project", async () => {
+  it("checks a below-stable Earn provider's channel, shelf and credentials in that order in a Production project", async () => {
     await expect(
       admit(projects.production, deploymentEnv(STABLE_CHANNEL), UPSHIFT)
     ).rejects.toMatchObject(
@@ -211,11 +210,8 @@ describe("assertProjectProviderAdmitted", () => {
     await expect(admit(projects.production, deploymentEnv({}), UPSHIFT)).rejects.toMatchObject(
       refusal("Upshift is not currently offered.", "provider_not_offered")
     );
-    providerMaturity.surfacedEarnProvider = "upshift";
-    await expect(admit(projects.production, deploymentEnv({}), UPSHIFT)).rejects.toMatchObject(
-      refusal("Upshift requires manual activation for this organization.", "provider_not_entitled")
-    );
-    await setProviderOverrides({ earn: { upshift: true } });
+    // No organization override: Earn has no per-organization gate.
+    extraShelfProvider.value = "upshift";
     await expect(
       admit(
         projects.production,
@@ -235,8 +231,7 @@ describe("assertProjectProviderAdmitted", () => {
   });
 
   it("refuses an otherwise admissible Earn provider on the stable release channel", async () => {
-    providerMaturity.surfacedEarnProvider = "upshift";
-    await setProviderOverrides({ earn: { upshift: true } });
+    extraShelfProvider.value = "upshift";
 
     await expect(
       admit(

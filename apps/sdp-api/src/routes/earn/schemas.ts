@@ -1,5 +1,4 @@
 import { EARN_APY_TYPES, EARN_LIQUIDITY_TERMS, EARN_STRATEGY_SOURCE_KINDS } from "@sdp/types/earn";
-import { SOLANA_CLUSTERS } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
 import { z } from "zod";
 
@@ -13,10 +12,6 @@ export const listEarnStrategiesQuerySchema = z.object({
   sourceKind: z.enum(EARN_STRATEGY_SOURCE_KINDS).optional(),
   apyType: z.enum(EARN_APY_TYPES).optional(),
   liquidityTerm: z.enum(EARN_LIQUIDITY_TERMS).optional(),
-  // Explicit cluster opt-in (PRO-1742). Omitted, the list answers the
-  // environment's own cluster — the shelf the caller can act on. Naming the
-  // foreign cluster browses its mirrored sub-shelf; rows stay fundable: false.
-  cluster: z.enum(SOLANA_CLUSTERS).optional(),
 });
 
 const solanaOwnerAddressSchema = z.preprocess(

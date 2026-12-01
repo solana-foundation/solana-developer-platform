@@ -4,10 +4,16 @@ import type {
   EarnApyType,
   EarnDepositTokenSymbol,
   EarnLiquidityTerm,
+  EarnMovementDirection,
   EarnStrategyRiskMetadata,
   EarnStrategySourceKind,
   EarnVaultPositionIntermediate,
 } from "@sdp/types/earn";
+import type { EarnVaultComposition } from "@sdp/types/earn-composition";
+import type {
+  EarnProviderRedemptionMode,
+  EarnProviderSettlementObservation,
+} from "@sdp/types/earn-provider-orders";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { SdpEarnError } from "./errors";
@@ -46,6 +52,18 @@ export interface EarnRuntimeContext {
    */
   catalogueRpcUrl?: (cluster: SolanaCluster) => string | null;
 }
+
+/** API-owned deadline and retry boundary for one unsigned build or provider read. */
+export type EarnVaultOperationRunner = <T>(
+  label: string,
+  operation: (assertActive: () => void) => Promise<T>
+) => Promise<T>;
+
+/** Resolves an endpoint only after proving it serves the requested cluster. */
+export type EarnProvenRpcResolver = (
+  ctx: EarnRuntimeContext,
+  cluster: SolanaCluster
+) => Promise<string>;
 
 /**
  * Static support a provider declares up front (before any live call): which
@@ -104,28 +122,39 @@ export interface EarnVaultProvider {
   listStrategies(ctx: EarnRuntimeContext): Promise<ProviderStrategySnapshot[]>;
 }
 
-/** Correlates a source transaction with the provider's eventual Solana delivery.
- * This is a candidate receipt; the API independently verifies chain finality,
- * program identity and the recipient's token delta before it can settle money.
+/** Recorded source identity used to look up an asynchronous provider delivery. */
+export interface EarnProviderSettlementInput {
+  providerReference: string;
+  owner: string;
+  sourceSignature: string;
+  direction: EarnMovementDirection;
+}
+
+/** Provider-correlated delivery candidate; chain verification still establishes settlement. */
+export interface EarnProviderSettlementCandidate {
+  sourceSignature: string;
+  owner: string;
+  destinationSignature: string | null;
+  tokenMint: string;
+  /** Exact provider-reported output in token units; any observed delta must equal it. */
+  expectedAmount?: string;
+  programAddress: string;
+  requiredAccount: string;
+  phase: "processing" | "recovery_required";
+  /** Safe diagnostics for an observation that cannot yet propose a receipt. */
+  observation?: EarnProviderSettlementObservation;
+}
+
+/**
+ * Correlates a source transaction with the provider's eventual Solana delivery.
+ * The API verifies chain finality, program identity and the recipient's token
+ * delta before a candidate can settle money.
  */
 export interface EarnProviderSettlementProvider extends EarnVaultProvider {
   readProviderSettlement(
     ctx: EarnRuntimeContext,
-    input: {
-      providerReference: string;
-      owner: string;
-      sourceSignature: string;
-      direction: "deposit" | "withdrawal";
-    }
-  ): Promise<{
-    sourceSignature: string;
-    owner: string;
-    destinationSignature: string | null;
-    tokenMint: string;
-    programAddress: string;
-    requiredAccount: string;
-    phase: "processing" | "recovery_required";
-  }>;
+    input: EarnProviderSettlementInput
+  ): Promise<EarnProviderSettlementCandidate>;
 }
 
 /**
@@ -956,7 +985,7 @@ export interface EarnVaultProviderOrderWithdrawProvider extends EarnVaultWithdra
 }
 
 export interface EarnProviderRedemptionModesProvider extends EarnVaultWithdrawProvider {
-  getProviderRedemptionModes(): readonly ("standard" | "instant")[];
+  getProviderRedemptionModes(): readonly EarnProviderRedemptionMode[];
 }
 
 export interface EarnDepositEligibilityInput {
@@ -1249,4 +1278,10 @@ export interface EarnOnboardingProvider extends EarnVaultProvider {
    * malformed reply after a partial write is recoverable only through these.
    */
   onboardingRecoveryReferences(error: SdpEarnError): EarnOnboardingApplicationResult;
+}
+
+/** Public market data only; never credentials, balances or execution inputs. */
+export interface EarnCompositionProvider extends EarnVaultProvider {
+  compositionClusters: readonly SolanaCluster[];
+  readStrategyComposition(providerReference: string): Promise<EarnVaultComposition>;
 }

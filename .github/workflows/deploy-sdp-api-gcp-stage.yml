@@ -29,6 +29,35 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
 
       - name: Authenticate to GCP
+        id: gcp-auth
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.STAGE_DEPLOY_WIF_PROVIDER }}
+          service_account: ${{ vars.STAGE_DEPLOY_SA }}
+
+      - name: Wait before second auth attempt
+        if: steps.gcp-auth.outcome == 'failure'
+        run: sleep 5
+
+      - name: Authenticate to GCP (second attempt)
+        id: gcp-auth-retry
+        if: steps.gcp-auth.outcome == 'failure'
+        continue-on-error: true
+        timeout-minutes: 2
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.STAGE_DEPLOY_WIF_PROVIDER }}
+          service_account: ${{ vars.STAGE_DEPLOY_SA }}
+
+      - name: Wait before final auth attempt
+        if: steps.gcp-auth-retry.outcome == 'failure'
+        run: sleep 10
+
+      - name: Authenticate to GCP (final attempt)
+        if: steps.gcp-auth-retry.outcome == 'failure'
+        timeout-minutes: 2
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
         with:
           workload_identity_provider: ${{ vars.STAGE_DEPLOY_WIF_PROVIDER }}
@@ -40,13 +69,30 @@ jobs:
       - name: Configure Docker for Artifact Registry
         run: gcloud auth configure-docker "${REGION}-docker.pkg.dev" --quiet
 
-      - name: Build and push image
+      - name: Build image
         run: |
           set -euo pipefail
           IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/sdp-api-public:${GITHUB_SHA}"
           docker build -f apps/sdp-api/Dockerfile --build-arg GIT_SHA="${GITHUB_SHA}" -t "${IMAGE}" .
-          docker push "${IMAGE}"
           echo "IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
+
+      - name: Push image
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          # Each push re-invokes gcloud's credential helper, including token refresh.
+          for attempt in 1 2 3; do
+            if docker push "${IMAGE}"; then
+              exit 0
+            fi
+            if [ "${attempt}" -eq 3 ]; then
+              echo "::error::Image push failed after 3 attempts" >&2
+              exit 1
+            fi
+            delay=$((attempt * 5))
+            echo "Image push attempt ${attempt}/3 failed; retrying in ${delay}s" >&2
+            sleep "${delay}"
+          done
 
       - name: Run database migrations
         run: |

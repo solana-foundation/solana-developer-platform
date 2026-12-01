@@ -7,6 +7,11 @@ import {
   type CustodyProvider,
 } from "./custody";
 import { EARN_EXECUTION_MODELS } from "./earn";
+import {
+  type EarnStrategyParticipation,
+  earnStrategyParticipationSchema,
+  UNKNOWN_EARN_STRATEGY_PARTICIPATION,
+} from "./earn-participation";
 import { HASTRA_DEPLOYMENTS } from "./hastra-programs";
 import { JUPITER_LEND_EARN_PROGRAM_IDS } from "./jupiter-lend-programs";
 import { KAMINO_KVAULT_DEPOSIT_FLOOR_SUPPORT, KAMINO_KVAULT_PROGRAM_IDS } from "./kamino-programs";
@@ -136,19 +141,17 @@ export interface EarnSlippageFloor {
 export type EarnDepositFloorSupport = "enforceable" | "unsupported";
 
 /**
- * Everything SDP declares about one Earn provider.
+ * Everything SDP declares about one Earn provider. Whether SDP OFFERS it, and
+ * which of its strategies, is not here: that is the Earn shelf
+ * (`@sdp/types/earn-shelf`).
  *
  * Every per-provider policy table in this module is a column of
  * `EARN_PROVIDER_DESCRIPTORS`, so registering a provider is one entry and the
  * compiler rejects one with a field missing.
  */
 export interface EarnProviderDescriptor {
-  /**
-   * Offered providers appear in discovery and accept new deposits. Existing
-   * positions and exits remain readable when a provider is hidden, and
-   * catalogue sync and metrics refresh continue independently of surfacing.
-   */
-  readonly surfaced: boolean;
+  /** Informational provider requirements; stored strategy metadata cannot override them. */
+  readonly participation: EarnStrategyParticipation;
   /** How money reaches the provider's vault; see `EARN_DEPOSIT_STYLES`. */
   readonly depositStyle: EarnDepositStyle;
   /**
@@ -226,7 +229,7 @@ function deployedClusters(
  * deployment anywhere, they take deposits nowhere.
  */
 const UNIMPLEMENTED_PROVIDER = {
-  surfaced: false,
+  participation: UNKNOWN_EARN_STRATEGY_PARTICIPATION,
   depositStyle: "vault_direct",
   depositSettlement: "atomic",
   withdrawalSettlement: "atomic",
@@ -238,16 +241,20 @@ const UNIMPLEMENTED_PROVIDER = {
 
 export const EARN_PROVIDER_DESCRIPTORS = {
   veda: {
-    // Surfaced 2026-08-31: the Veda vault-direct integration is live — the
-    // catalogue half reads vaults on chain (@sdp/earn), the execution half builds
-    // deposits and withdrawals (@sdp/veda).
+    // The catalogue half reads vaults on chain (@sdp/earn), the execution half
+    // builds deposits and withdrawals (@sdp/veda). `VEDA_DEPLOYMENTS` names the
+    // vaults that can be indexed; the Earn shelf names the ones offered.
     //
-    // The shelf follows `VEDA_DEPLOYMENTS` (@sdp/types/veda-programs): devnet is
-    // confirmed, so SANDBOX carries the Test Vault; production carries the
-    // separately deployed USDC PRIME and OUSD PRIME vaults.
-    // Surfacing decides whether rows REACH customers,
-    // never whether any exist.
-    surfaced: true,
+    // Participation verified 2026-12-01: the Terms of Service (text dated
+    // 2026-10-26; the page header still says 2026-07-21) §3(a) bar Restricted
+    // Territories and leave eligibility to vault-specific terms. Veda's docs
+    // publish none for the PRIME vaults, and neither runs compliance mode.
+    participation: {
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: true,
+      termsUrl: "https://veda.tech/terms",
+    },
     // Implemented: a non-custodial BoringVault deposit signed from the
     // organization's custody wallet, same shape as Kamino. Not a stub's
     // placeholder — `@sdp/veda` builds the instruction and implements no
@@ -260,10 +267,38 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     withdrawSlippageFloor: { defaultToleranceBps: 10 },
     deployedClusters: deployedClusters(VEDA_DEPLOYMENTS),
   },
-  upshift: UNIMPLEMENTED_PROVIDER,
-  perena: UNIMPLEMENTED_PROVIDER,
+  upshift: {
+    ...UNIMPLEMENTED_PROVIDER,
+    // Participation verified 2026-12-01: the Terms of Use (updated 2026-09-03)
+    // bar U.S. residents and name no KYC requirement.
+    participation: {
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: true,
+      termsUrl: "https://docs.upshift.finance/resources/legal/terms-of-use",
+    },
+  },
+  perena: {
+    ...UNIMPLEMENTED_PROVIDER,
+    // Participation verified 2026-12-01: the Terms of Use (updated 2026-04-29)
+    // §4 bar US Persons and Prohibited Jurisdictions and name no KYC requirement.
+    participation: {
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: true,
+      termsUrl: "https://perena.gitbook.io/perena/legal/terms-of-use",
+    },
+  },
   kamino: {
-    surfaced: true,
+    // Participation verified 2026-12-01: the Terms of Service (updated
+    // 2026-08-07) §2 bar U.S. Persons and sanctioned countries and name no KYC
+    // requirement.
+    participation: {
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: true,
+      termsUrl: "https://kamino.com/terms",
+    },
     depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
@@ -283,7 +318,17 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // Jupiter Earn is a mainnet-only, public on-chain market. Its USDT row is
     // visible in both product catalogues; the sandbox copy is browse-only while
     // production projects may execute against the mainnet program.
-    surfaced: true,
+    //
+    // Participation verified 2026-12-01: the jup.ag Terms of Use (§1
+    // "Prohibited Localities") and Lend's own Service Terms of Use (16 July
+    // 2025, shown only in the app's terms dialog, so not linkable) both
+    // exclude the US, and each reserves KYC checks "if deemed necessary".
+    participation: {
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: true,
+      termsUrl: "https://developers.jup.ag/docs/legal/terms-of-use",
+    },
     depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
@@ -293,14 +338,22 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(JUPITER_LEND_EARN_PROGRAM_IDS),
   },
   ondo: {
-    // Surfaced 2026-09-14 (PRO-1832), registered dormant 2026-09-02 (PRO-1803).
-    // Mainnet-only like Jupiter Lend: the production catalogue carries the USDY
-    // row and production projects may execute against it (the deposit is a
-    // Jupiter-routed USDC→USDY swap, `@sdp/ondo`); the sandbox copy arrives
-    // through the PRO-1742 mirror, browse-only. The `currentApy` source is the
-    // issuer's public assets API (PRO-1833); no figure is derived from token price
-    // or wallet balances.
-    surfaced: true,
+    // Off the Earn shelf while new USDY exposure is paused. Catalogue and metrics
+    // sync keep running; existing positions retain the reverse-swap withdrawal
+    // adapter. The production catalogue carries mainnet USDY and the sandbox
+    // mirror remains stored. Putting it back on the shelf needs no catalogue reset.
+    //
+    // Participation verified 2026-12-01: USDY's Important Notes page names these
+    // Terms of Service (updated 2026-02-02). USDY's Eligibility page
+    // (docs.ondo.finance/general-access-products/usdy/eligibility) bars US,
+    // Canadian and other persons from acquiring USDY. Issuer KYC applies to
+    // onboarding with the issuer, which the market swap SDP routes skips.
+    participation: {
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: true,
+      termsUrl: "https://docs.ondo.finance/legal/terms-of-service",
+    },
     // Non-custodial like Kamino/Veda, though the "vault" is the open market:
     // the deposit is a custody-signed USDC→USDY swap and the position is the
     // USDY balance in the organization's own wallet. There is no address to
@@ -323,9 +376,18 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // Registered WIP. SDP has verified only Hastra's mainnet token/config
     // deployment, so sandbox will eventually receive a browse-only mirror while
     // production execution remains gated on the integration's end-to-end release
-    // review. Flip this last, per the Earn provider playbook; exits stay
-    // registered while it is false.
-    surfaced: false,
+    // review. Add it to the Earn shelf last, per the Earn provider playbook;
+    // exits stay registered while it is off.
+    //
+    // Participation verified 2026-12-01: the Terms of Use (updated 2026-09-23)
+    // cover the USDC -> wYLDS -> PRIME route (§2B), bar US persons (§1) and say
+    // Hastra "may" require eligibility documents.
+    participation: {
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: true,
+      termsUrl: "https://hastra.io/terms",
+    },
     // One owner-signed transaction performs USDC -> wYLDS -> PRIME. Hastra does
     // not expose a deposit address and never takes custody of the signing key.
     depositStyle: "vault_direct",
@@ -350,11 +412,23 @@ export const EARN_PROVIDER_DESCRIPTORS = {
   },
   wisdomtree: {
     // Registered ahead of launch: catalogue, execution client and eligibility
-    // checks are integrated, but the go-live gate (playbook §4: flip LAST, in its
-    // own PR, after an end-to-end deposit works) has not been passed — WisdomTree
-    // is Solana-mainnet-only, so that E2E is blocked on production vault deposits
-    // opening (PRO-1703) and on real WisdomTree Connect credentials.
-    surfaced: false,
+    // checks are integrated, but the go-live gate (playbook §4: add it to the
+    // Earn shelf LAST, in its own PR, after an end-to-end deposit works) has not
+    // been passed. WisdomTree is Solana-mainnet-only, so that E2E is blocked on
+    // production vault deposits opening (PRO-1703) and on real WisdomTree
+    // Connect credentials.
+    //
+    // Participation verified 2026-12-01: the Connect Terms of Service (updated
+    // 2026-03-11; curl gets a Cloudflare 403, a browser loads them) require
+    // onboarding with owner identity (§1) from approved jurisdictions (§4),
+    // and Connect's onboarding guide says WisdomTree runs KYC or KYB on each
+    // customer it onboards. The app's order-terms route shows nothing signed out.
+    participation: {
+      requiresKyc: true,
+      requiresKyb: true,
+      geographicallyRestricted: true,
+      termsUrl: "https://www.wisdomtreeconnect.com/terms-of-service",
+    },
     // WisdomTree's on-receipt deposit wallet LOOKS like a fundable address, but
     // presenting it as one would strand money: attribution runs through the
     // SENDING wallet's KYC registration, so USDC from an unregistered wallet is
@@ -372,8 +446,18 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: [],
   },
   plume: {
-    // Enable only after live cross-chain settlement and recovery validation.
-    surfaced: false,
+    // Add to the Earn shelf only after live cross-chain settlement and recovery
+    // validation.
+    //
+    // Participation verified 2026-12-01: Nest's Terms and Conditions (modified
+    // 2026-03-20) §2 bar US and Singapore residents, and Nest's FAQ
+    // (docs.nest.credit/support/faq) defers KYC to each vault's eligibility.
+    participation: {
+      requiresKyc: null,
+      requiresKyb: null,
+      geographicallyRestricted: true,
+      termsUrl: "https://docs.nest.credit/security-and-compliance/terms-and-conditions",
+    },
     depositStyle: "vault_direct",
     depositSettlement: "provider_order",
     withdrawalSettlement: "provider_order",
@@ -412,8 +496,6 @@ function earnProviderDescriptor(provider: string): EarnProviderDescriptor | unde
     : undefined;
 }
 
-/** Which registered providers SDP offers (`EarnProviderDescriptor.surfaced`). */
-export const EARN_PROVIDER_SURFACING = descriptorColumn("surfaced");
 /** Each provider's deposit shape (`EarnProviderDescriptor.depositStyle`). */
 export const EARN_PROVIDER_DEPOSIT_STYLE = descriptorColumn("depositStyle");
 /** What finality proves for a deposit (`EarnProviderDescriptor.depositSettlement`). */
@@ -428,6 +510,13 @@ export const EARN_PROVIDER_DEPOSIT_FLOOR_SUPPORT = descriptorColumn("depositFloo
 export const EARN_PROVIDER_WITHDRAW_SLIPPAGE_FLOOR = descriptorColumn("withdrawSlippageFloor");
 /** Clusters SDP can execute against (`EarnProviderDescriptor.deployedClusters`). */
 export const EARN_PROVIDER_DEPLOYED_CLUSTERS = descriptorColumn("deployedClusters");
+
+/** Provider-declared requirements, independent of stored metadata and live admission. */
+export function earnStrategyParticipation(provider: string): EarnStrategyParticipation {
+  const defaults =
+    earnProviderDescriptor(provider)?.participation ?? UNKNOWN_EARN_STRATEGY_PARTICIPATION;
+  return earnStrategyParticipationSchema.parse(defaults);
+}
 
 /** Unknown providers fail closed because atomicity is a positive settlement claim. */
 export function earnProviderDepositSettlement(provider: string): EarnMovementSettlement {
@@ -513,11 +602,6 @@ export function earnWithdrawSlippageFloor(provider: string): EarnSlippageFloor |
   return earnProviderDescriptor(provider)?.withdrawSlippageFloor ?? null;
 }
 
-/** The offered providers, in `EARN_PROVIDERS` order. */
-export const SURFACED_EARN_PROVIDERS: readonly EarnProviderId[] = EARN_PROVIDERS.filter(
-  (provider) => EARN_PROVIDER_SURFACING[provider]
-);
-
 /**
  * Whether a provider's non-custodial vault deposit may be opened from a
  * project in `environment`: the environment's cluster
@@ -537,14 +621,6 @@ export function isVaultDirectDepositEnabled(environment: string, provider: strin
   // SAFETY: `Object.hasOwn` just proved `environment` is an `SdpEnvironment`.
   const cluster = CLUSTER_BY_SDP_ENVIRONMENT[environment as SdpEnvironment];
   return descriptor.deployedClusters.includes(cluster);
-}
-
-/**
- * Fail-closed surfacing check for an OPEN string: an unrecognized id reads as
- * "not offered".
- */
-export function isEarnProviderSurfaced(provider: string): boolean {
-  return earnProviderDescriptor(provider)?.surfaced ?? false;
 }
 
 export type RampProviderSurfacing = boolean | "sandbox";
@@ -573,7 +649,6 @@ export interface OrganizationProviderOverrides {
   custody?: Partial<Record<CustodyProvider, boolean>>;
   compliance?: Partial<Record<ComplianceProviderId, boolean>>;
   ramps?: Partial<Record<RampProviderId, boolean>>;
-  earn?: Partial<Record<EarnProviderId, boolean>>;
 }
 
 export interface ProviderAvailabilityEntry {
@@ -688,20 +763,20 @@ export type ProjectProviderAvailability = z.infer<typeof projectProviderAvailabi
  * Whether an organization may use a family's providers when its settings carry
  * no override for them. A family that is on by default is turned off for one
  * organization with a `false` override per provider; a family that is off by
- * default needs a `true` override per provider (for Earn that override is the
- * money-in gate of ADR 0002).
+ * default needs a `true` override per provider. Earn takes no overrides: every
+ * organization may use what the release channel and surfacing offer (ADR 0002).
  */
 export const PROVIDER_FAMILY_DEFAULT_ENTITLEMENT = {
   custody: true,
   compliance: false,
   ramps: true,
-  earn: false,
+  earn: true,
 } as const satisfies Record<OrganizationProviderFamily, boolean>;
 
 function resolveFamilyEntitlements<const Provider extends string>(
   providers: readonly Provider[],
   entitledByDefault: boolean,
-  overrides: Partial<Record<Provider, boolean>> | undefined
+  overrides?: Partial<Record<Provider, boolean>>
 ): Record<Provider, boolean> {
   // SAFETY: the entries are built from `providers`, so the keys are exactly `Provider`.
   return Object.fromEntries(
@@ -711,7 +786,8 @@ function resolveFamilyEntitlements<const Provider extends string>(
 
 /**
  * The providers an organization may use: each family's default
- * (`PROVIDER_FAMILY_DEFAULT_ENTITLEMENT`) with the organization's overrides applied.
+ * (`PROVIDER_FAMILY_DEFAULT_ENTITLEMENT`) with the organization's overrides
+ * applied. Earn has no overrides, so every Earn provider is entitled.
  */
 export function resolveOrganizationProviderEntitlements(
   overrides: OrganizationProviderOverrides | undefined
@@ -725,6 +801,6 @@ export function resolveOrganizationProviderEntitlements(
       overrides?.compliance
     ),
     ramps: resolveFamilyEntitlements(RAMP_PROVIDERS, defaults.ramps, overrides?.ramps),
-    earn: resolveFamilyEntitlements(EARN_PROVIDERS, defaults.earn, overrides?.earn),
+    earn: resolveFamilyEntitlements(EARN_PROVIDERS, defaults.earn),
   };
 }

@@ -1,11 +1,13 @@
 import type { EarnVaultPositionSnapshot } from "@sdp/earn/types";
 import { currentMinimumRpcSlot, observeRpcRead } from "@sdp/rpc/read-context";
-import type { EarnPositionsResponse } from "@sdp/types/earn-core";
+import type { EarnDiscoveryResponse, EarnPositionsResponse } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
+import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
 import {
   claimDiscoveredStrategyPosition,
   createPostgresEarnMovementsRepository,
@@ -13,11 +15,15 @@ import {
   generateEarnPositionId,
 } from "@/db/repositories/earn-movements.repository";
 import { app } from "@/index";
-import { earnPositionsResponseSchema } from "@/openapi/schemas/earn-core";
+import {
+  earnDiscoveryResponseSchema,
+  earnPositionsResponseSchema,
+} from "@/openapi/schemas/earn-core";
 import {
   projectEarnOperation,
   projectEarnOperations,
 } from "@/services/earn/strategy-operations.service";
+import { clerkHeaders } from "@/test/helpers/clerk";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import {
@@ -26,6 +32,7 @@ import {
   seedEarnApiKey,
   seedEarnAuthzTenant,
 } from "@/test/helpers/earn";
+import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
@@ -33,13 +40,24 @@ import {
   encodeDiscoveredEarnPositionLocator,
   parseDiscoveredEarnPositionLocator,
 } from "./discovered-position";
-import { earnDiscoveryQuerySchema, earnPositionsQuerySchema } from "./read-schemas";
+import {
+  earnDashboardDiscoveryQuerySchema,
+  earnDiscoveryQuerySchema,
+  earnPositionsQuerySchema,
+} from "./read-schemas";
 
 const { readVaultPositions } = vi.hoisted(() => ({ readVaultPositions: vi.fn() }));
 vi.mock("@/services/earn/execution-registry", async (original) => ({
   ...(await original<typeof import("@/services/earn/execution-registry")>()),
   resolveVaultDirectClient: () => ({ readVaultPositions }),
 }));
+
+// A writable test shelf, so discovery is tested without today's picks: a seeded
+// row is on the shelf only after `admitToTestEarnShelf`.
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
+  return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
+});
 
 const rpc = installClusterRpcStub();
 
@@ -77,6 +95,7 @@ function projectedOperation(resourceRef: NonNullable<Operation["resourceRef"]>):
 }
 
 beforeEach(async () => {
+  resetTestEarnShelf();
   await seedTestDatabase(env);
   await clearKVStores(env);
   tenant = await seedEarnAuthzTenant(env, "core_reads", { environment: "sandbox" });
@@ -117,6 +136,15 @@ beforeEach(async () => {
 
 async function get(path: string) {
   return app.request(`/v1/earn/${path}`, { headers: { Authorization: `Bearer ${key.raw}` } }, env);
+}
+
+/** A signed-in dashboard session, the only caller that may name a `cluster`. */
+async function getAsDashboard(path: string) {
+  return app.request(
+    `/v1/earn/${path}`,
+    { headers: clerkHeaders(tenant.token, tenant.project.id) },
+    env
+  );
 }
 
 async function seedPosition(input: {
@@ -213,6 +241,7 @@ async function seedStrategy(reference: string, overrides: Partial<UpsertEarnStra
     ...overrides,
   });
   if (!row) throw new Error("missing strategy");
+  admitToTestEarnShelf(row);
   return row;
 }
 
@@ -232,6 +261,41 @@ describe("Earn core read contracts", () => {
     expect(earnDiscoveryQuerySchema.safeParse({ minApy: "0.08", maxApy: "0.01" }).success).toBe(
       false
     );
+    expect(earnDiscoveryQuerySchema.safeParse({ includeCatalogueOnly: "yes" }).success).toBe(false);
+    expect(earnDiscoveryQuerySchema.parse({ includeCatalogueOnly: "false" })).toMatchObject({
+      includeCatalogueOnly: false,
+    });
+    expect(earnDiscoveryQuerySchema.safeParse({ cluster: "mainnet-beta" }).success).toBe(false);
+    expect(earnDashboardDiscoveryQuerySchema.parse({ cluster: "mainnet-beta" })).toMatchObject({
+      cluster: "mainnet-beta",
+    });
+    expect(
+      earnDashboardDiscoveryQuerySchema.safeParse({ minApy: "0.08", maxApy: "0.01" }).success
+    ).toBe(false);
+  });
+
+  it("returns cached mainnet composition with its original timestamps and performs no provider read", async () => {
+    const row = await seedStrategy("kamino-composition", {
+      provider: "kamino",
+      hostCluster: "mainnet-beta",
+    });
+    const cache = createEarnCompositionsRepository(getDb(env));
+    const [claim] = await cache.claim("kamino", "sandbox", ["mainnet-beta"]);
+    if (!claim) throw new Error("Missing composition claim");
+    const composition = {
+      asOf: "2026-01-01T00:00:00.000Z",
+      fetchedAt: "2026-01-01T00:00:01.000Z",
+      allocations: [{ reserve: "reserve-a", marketName: "Main market", actualPct: "90" }],
+      unallocated: { pct: "10" },
+    };
+    await cache.save("kamino", claim, composition);
+    // Only the Treasury page's dashboard session reads the mainnet preview.
+    const response = await getAsDashboard(`discovery?id=${row.id}&cluster=mainnet-beta`);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({
+      data: { strategies: [{ id: row.id, fundable: false, composition }] },
+    });
+    expect(readVaultPositions).not.toHaveBeenCalled();
   });
 
   it("returns stable strategy IDs, narrowed filters and actual rate provenance", async () => {
@@ -254,16 +318,22 @@ describe("Earn core read contracts", () => {
       environment: "sandbox",
     });
     if (!row) throw new Error("missing strategy");
+    admitToTestEarnShelf(row);
     const response = await get(
       `discovery?id=${row.id}&provider=veda&depositMint=${TOKEN}&minApy=0.05`
     );
     expect(response.status).toBe(200);
-    expect(await response.json()).toMatchObject({
+    const payload = earnDiscoveryResponseSchema.parse(await response.json());
+    expect(payload).toMatchObject({
       data: {
         total: 1,
         strategies: [
           {
             id: row.id,
+            requiresKyc: null,
+            requiresKyb: null,
+            geographicallyRestricted: true,
+            termsUrl: "https://veda.tech/terms",
             rate: { value: "0.06", measure: "apy", observedAt: "2026-11-18T09:00:00.000Z" },
             capabilities: { admission: "evaluated_on_prepare" },
           },
@@ -273,36 +343,122 @@ describe("Earn core read contracts", () => {
     expect(readVaultPositions).not.toHaveBeenCalled();
   });
 
-  it("indexes formerly hidden strategies without widening their execution shelf", async () => {
-    const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+  it("lists only shelf vaults unless catalogue-only rows are requested", async () => {
+    const repo = createPostgresEarnRepository(getDb(env));
+    const ids = new Map<string, string>();
+    for (const reference of ["shelf-kamino-vault", "off-shelf-kamino-vault"]) {
+      const row = await repo.upsertStrategy({
+        provider: "kamino",
+        providerReference: reference,
+        name: reference,
+        sourceKind: "defi",
+        underlyingSource: null,
+        depositMints: [TOKEN],
+        shareMint: SHARE,
+        apyType: "variable",
+        currentApy: "0.05",
+        liquidityTerm: "instant",
+        redemptionDelayDays: null,
+        riskMetadata: {},
+        status: "active",
+        hostCluster: "devnet",
+        environment: "sandbox",
+      });
+      if (!row) throw new Error("missing strategy");
+      if (reference === "shelf-kamino-vault") admitToTestEarnShelf(row);
+      ids.set(reference, row.id);
+    }
+    const listed = async (query: string) => {
+      const body: { data: EarnDiscoveryResponse } = await (
+        await get(`discovery?provider=kamino${query}`)
+      ).json();
+      return body.data;
+    };
+
+    const shelf = await listed("");
+    expect(shelf.total).toBe(1);
+    expect(shelf.strategies.map((strategy) => strategy.id)).toEqual([
+      ids.get("shelf-kamino-vault"),
+    ]);
+
+    const catalogue = await listed("&includeCatalogueOnly=true");
+    expect(catalogue.total).toBe(2);
+    const reasons = new Map(
+      catalogue.strategies.map((strategy) => [
+        strategy.providerReference,
+        strategy.capabilities.depositUnavailableReason,
+      ])
+    );
+    expect(reasons.get("off-shelf-kamino-vault")).toBe("catalogue_only");
+    expect(reasons.get("shelf-kamino-vault")).not.toBe("catalogue_only");
+  });
+
+  it("retains provider defaults across metrics refresh despite unused stored participation", async () => {
+    const participation = {
+      requiresKyc: true,
+      requiresKyb: false,
+      geographicallyRestricted: null,
+      termsUrl: "https://example.com/vault-terms",
+    };
+    const row = await seedStrategy("strategy-specific-requirements", {
+      riskMetadata: { participation },
+    });
+    await createPostgresEarnRepository(getDb(env)).updateStrategyMetrics({
       provider: "veda",
-      providerReference: "hidden-morpho-strategy",
-      name: "Morpho strategy",
-      sourceKind: "defi",
-      underlyingSource: null,
-      depositMints: [TOKEN],
-      shareMint: SHARE,
-      apyType: "variable",
-      currentApy: "0.09",
-      liquidityTerm: "instant",
-      redemptionDelayDays: null,
-      riskMetadata: {},
-      status: "active",
-      hostCluster: "devnet",
+      providerReference: row.provider_reference,
       environment: "sandbox",
+      currentApy: "0.07",
+      riskMetadata: { tvlUsd: 100 },
     });
-    if (!row) throw new Error("missing strategy");
-    expect(await (await get(`discovery?id=${row.id}`)).json()).toMatchObject({
-      data: {
-        total: 1,
-        strategies: [
-          {
-            id: row.id,
-            capabilities: { deposit: false, depositUnavailableReason: "catalogue_only" },
-          },
-        ],
-      },
-    });
+    const response = await get(`discovery?id=${row.id}`);
+    expect(response.status).toBe(200);
+    const payload = earnDiscoveryResponseSchema.parse(await response.json());
+    expect(payload.data.strategies).toHaveLength(1);
+    expect(payload.data.strategies[0]).toMatchObject(earnStrategyParticipation("veda"));
+    expect(readVaultPositions).not.toHaveBeenCalled();
+  });
+
+  it("gives an API key its own cluster's shelf and only a dashboard session another", async () => {
+    const repo = createPostgresEarnRepository(getDb(env));
+    const seed = async (reference: string, hostCluster: "devnet" | "mainnet-beta") => {
+      const row = await repo.upsertStrategy({
+        provider: "kamino",
+        providerReference: reference,
+        name: reference,
+        sourceKind: "defi",
+        underlyingSource: null,
+        depositMints: [TOKEN],
+        shareMint: SHARE,
+        apyType: "variable",
+        currentApy: "0.05",
+        liquidityTerm: "instant",
+        redemptionDelayDays: null,
+        riskMetadata: {},
+        status: "active",
+        hostCluster,
+        environment: "sandbox",
+      });
+      if (!row) throw new Error("missing strategy");
+      if (!reference.startsWith("off-shelf")) admitToTestEarnShelf(row);
+      return row.id;
+    };
+    const devnet = await seed("shelf-kamino-vault", "devnet");
+    const mainnet = await seed("shelf-mainnet-vault", "mainnet-beta");
+    await seed("off-shelf-mainnet-vault", "mainnet-beta");
+    const ids = async (response: Response) => {
+      expect(response.status).toBe(200);
+      const body: { data: EarnDiscoveryResponse } = await response.json();
+      return body.data.strategies.map(({ id, fundable }) => ({ id, fundable }));
+    };
+
+    expect(await ids(await get("discovery?provider=kamino"))).toEqual([
+      { id: devnet, fundable: true },
+    ]);
+    expect((await get("discovery?provider=kamino&cluster=mainnet-beta")).status).toBe(400);
+
+    // The Treasury page's mainnet preview: the mainnet shelf, never fundable from sandbox.
+    const preview = await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta");
+    expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
   });
 
   it("keeps owner-address reads exact-project scoped", async () => {

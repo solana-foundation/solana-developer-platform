@@ -85,7 +85,7 @@ test("prepares, signs the exact transaction, submits and polls to completion", a
   assert.equal(poll?.headers.get("Idempotency-Key"), null);
 });
 
-test("a replayed, already submitted preparation polls without signing again", async () => {
+test("a retry answered with an already submitted operation polls without signing again", async () => {
   const api = fakeApi({
     "/v1/earn/deposit": [{ status: "queued", nextAction: null }],
     "/v1/operations/op%2Fone": [{ status: "completed", nextAction: null }],

@@ -11,17 +11,9 @@ import type {
   ProviderStrategyMetrics,
   ProviderStrategySnapshot,
 } from "#/types";
+import { KAMINO_API_URL, KAMINO_REQUEST_TIMEOUT_MS } from "./api";
+import { readKaminoComposition } from "./composition";
 import { listKaminoDevnetVaults } from "./devnet";
-
-/**
- * Kamino's public data API. No credential: unlike every other Earn provider
- * this is an open read-only API, which is why there is no `KAMINO_API_KEY` and
- * why `readKaminoConfig`-style credential resolution does not exist here. The
- * "missing API key ⇒ PROVIDER_NOT_CONFIGURED before any network call"
- * invariant (ADR 0002) is vacuous for a provider with no key — nothing about
- * Kamino can be mis-configured into reaching a wrong account.
- */
-const KAMINO_API_URL = "https://api.kamino.finance";
 
 /**
  * The cluster the REST shelf at `api.kamino.finance` indexes.
@@ -161,21 +153,6 @@ const KAMINO_METRICS_PAGE_SIZE = 100;
  * A partial metrics map would silently delist every vault it failed to read.
  */
 const KAMINO_METRICS_MAX_PAGES = 20;
-
-/**
- * Per-request ceiling. Both of this client's callers are scheduled jobs that
- * await their steps in sequence, so an unbounded read here is not a slow
- * failure — it spends the whole execution and the steps after it never run.
- *
- * Sized against the tightest of them: the reconciliation job's Cloud Run
- * timeout is 120s (`sdp_api_cron_timeout`), and the metrics refresh runs FIRST,
- * before `runEarnCatalogueSyncIfDue`. Measured, the full pass is ~1.4s for four
- * requests, so 10s is roughly seven times the observed worst case and still
- * leaves the rest of the job its budget. `EARN_PROVIDER_METRICS_DEADLINE_MS`
- * (apps/sdp-api/src/cron/earn-metrics-refresh.ts) is the outer bound on the
- * whole per-provider pass, which is what caps the pagination loop.
- */
-const KAMINO_REQUEST_TIMEOUT_MS = 10_000;
 
 // --- Normalization helpers ---
 
@@ -471,6 +448,9 @@ export function distillKaminoVault(
  * have caught the error. The chain would have.
  */
 export class KaminoEarnClient extends StubEarnClient implements EarnLiveMetricsProvider {
+  readonly compositionClusters = ["mainnet-beta"] as const;
+  readStrategyComposition = readKaminoComposition;
+
   readonly provider = "kamino" as const;
   readonly declaredSupport: EarnDeclaredStrategySupport = {
     // `defi` only. Vaults with real-world backing do exist on the shelf, but

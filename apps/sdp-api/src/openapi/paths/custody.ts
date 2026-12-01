@@ -94,7 +94,7 @@ export function registerCustodyAdministrationPaths(registry: OpenAPIRegistry) {
     summary: "List this wallet's Fireblocks proposals",
     operationId: "listFireblocksProposals",
     description:
-      "Dashboard administrators only. Lists signing requests or native transfers for an exact project wallet, 20 per page. Pending status reads are throttled to 15 seconds per proposal; unavailable provider reads preserve the last known state. Independent background reconciliation is scheduled every 30 seconds for transfers and signing requests, without resuming timed-out signing or imposing a pending-approval expiry. No Solana RPC is used.",
+      "Dashboard administrators only. Lists signing requests or native transfers for an exact project wallet, 20 per page. Pending status reads are throttled to 15 seconds per proposal; unavailable provider reads preserve the last known state. Independent background reconciliation is scheduled every 30 seconds for transfers and signing requests, without resuming timed-out signing. Sign-only requests retain their original signing deadline; reconciliation requests cancellation after that deadline and withholds late signatures. Native-transfer approvals have no age-based expiry. canCancel comes from the recorded proposal stage. No Solana RPC is used.",
     security: [{ clerkBearerAuth: [] }],
     request: { headers: projectScopeHeaders, query: listFireblocksProposalsSchema },
     responses: {

@@ -1,26 +1,23 @@
 ---
 module: earn
 title: Quickstart
-description: Deposit into a yield strategy with three calls, prepare, submit and poll.
+description: "Deposit into a yield strategy in three steps: prepare, sign and submit, then track."
 ---
 
-A deposit is three calls: prepare it, submit the signed transaction, then poll
-until it settles. Your app signs with the customer's wallet in between, and SDP
-never holds keys. To see the whole flow offline,
+To see the whole flow offline,
 [run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart).
 
 You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
 with the Earn **Execute** permission (`earn.execute`), which includes Read.
-Every `POST` needs an `Idempotency-Key`. If a response
-gets lost, send the same request again with the same key: SDP returns the first
-response instead of making a second deposit.
+Every `POST` also needs an `Idempotency-Key`. If a response gets lost, resend
+the same request with the same key. SDP answers with the same operation
+instead of making a second deposit.
 
 ## 1. Prepare
 
 Send `POST /v1/earn/deposit` with a strategy from
-[discovery](/docs/earn/strategies), the wallet that signs and owns the position,
-and the amount. `value` is in whole tokens, so `"10"` is 10 USDC, not base
-units:
+[discovery](/docs/earn/strategies), the wallet that will sign and own the
+position, and the amount. `value` is in whole tokens, so `"10"` is 10 USDC:
 
 ```json title="deposit.json"
 {
@@ -56,8 +53,7 @@ curl -sS https://sdp-api-devnet.solana.com/v1/earn/deposit \
 </Tab>
 </Tabs>
 
-SDP returns `202` with an operation. It builds and simulates the transaction,
-but never signs or sends it:
+SDP returns `202` with an operation that holds the unsigned transaction:
 
 ```json title="202 response (trimmed)"
 {
@@ -83,17 +79,21 @@ but never signs or sends it:
 }
 ```
 
-Show your customer `terms`: `estimate` is the quoted share amount, `minimum` is
-the least the transaction accepts, and `null` means unknown, not zero.
+Show your customer the `terms` before they sign. `estimate` is the quoted share
+amount and `minimum` is the fewest shares the transaction accepts. Don't show a
+`null` as zero: a `null` estimate is unknown, and a `null` minimum means the
+strategy takes no floor.
 
 ## 2. Sign and submit
 
-Have the owner's wallet [sign](https://solana.com/docs/core/transactions)
-`nextAction.transaction`, a v0 transaction, without changing it, before the
-network passes `lastValidBlockHeight` (about a minute). Sign only: SDP
-broadcasts what you submit. Then send `POST /v1/operations/{operationId}/submit`
-with the signed transaction, base64-encoded, and the operation's `actionId` and
-`version`, which name the exact transaction you were shown:
+Have the customer's wallet [sign](https://solana.com/docs/core/transactions)
+`nextAction.transaction`, a v0 transaction, without changing it. Sign within
+about 30 seconds, before the network passes `lastValidBlockHeight`. Don't
+broadcast it yourself. SDP does that after you submit.
+
+Send the signed transaction, base64-encoded, to
+`POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
+`version`:
 
 ```json title="submission.json"
 {
@@ -128,8 +128,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" 
 </Tab>
 </Tabs>
 
-`202` means SDP matched the signed bytes to the transaction it prepared. It
-broadcasts them and tracks the outcome.
+A `202` means the signed transaction matches the one SDP prepared. SDP
+broadcasts it and tracks the result.
 
 ## 3. Poll
 
@@ -152,21 +152,22 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID" \
 </Tab>
 </Tabs>
 
-`completed` means SDP verified delivery, and `result.positionId` is the new
-position. `failed` means it didn't go through: read `error`, then prepare a new
-deposit with a new key. `cancelled` means nothing was deposited. Any other
-status is still in progress, so keep polling and don't start another deposit.
+`completed` means SDP verified the deposit. Read the new position's ID from
+`result.positionId`. `failed` means the deposit didn't go through. Read
+`error`, then prepare a new deposit with a new key. `cancelled` means nothing
+was deposited. Any other status is still in progress, so keep polling and
+don't start another deposit.
 
 ## Next steps
 
 - [Read positions and balances](/docs/earn/balances).
 - [Withdraw](/docs/earn/withdrawals) using the `positionId`.
-- [Integration details](/docs/earn/integration-details) cover retries, refresh,
-  cancellation, fees and eligibility.
+- [Integration details](/docs/earn/integration-details) covers retries,
+  refresh, cancellation, fees and eligibility.
 
 <Callout>
 **Using an [SDP custody wallet](/docs/wallet-operations)?** Send
 `source: { "walletId": "<wallet-id>" }` instead of `ownerAddress`, and submit
-without `signedTransaction`: SDP requests the signature from the wallet's
-custody provider.
+without `signedTransaction`. SDP gets the signature from the wallet's custody
+provider.
 </Callout>

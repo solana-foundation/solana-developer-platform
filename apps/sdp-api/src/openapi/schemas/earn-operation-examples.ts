@@ -1,10 +1,15 @@
 import { type Operation, operationResponseSchema } from "@sdp/types/operations";
 import { successResponseSchema, withOpenApi } from "./base";
-import { EARN_EXAMPLE_IDS, EARN_OWNER_ADDRESS_EXAMPLE } from "./earn-examples";
+import {
+  EARN_DEVNET_USDC_MINT,
+  EARN_EXAMPLE_IDS,
+  EARN_EXAMPLE_VAULT,
+  EARN_OWNER_ADDRESS_EXAMPLE,
+} from "./earn-examples";
 
 /** Devnet USDC and the example position's share mint, as in the positions examples. */
-const USDC = "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU";
-const SHARES = "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2";
+const USDC = EARN_DEVNET_USDC_MINT;
+const SHARES = EARN_EXAMPLE_VAULT.shareMint;
 const OWNER = { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE };
 
 /** An unsigned v0 transaction whose fee payer and signer is the example owner. */
@@ -36,7 +41,8 @@ const DEPOSIT_PREPARED: Operation = {
     description: "Deposit into the strategy",
     expiresAt: null,
     estimate: { mint: SHARES, value: "98.41" },
-    minimum: { mint: SHARES, value: "97.92" },
+    // The example vault is devnet Kamino, whose program takes no share floor.
+    minimum: null,
     fees: null,
     options: [],
   },

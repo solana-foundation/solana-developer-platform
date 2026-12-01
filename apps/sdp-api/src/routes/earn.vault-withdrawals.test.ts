@@ -27,7 +27,7 @@ import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
 
 const buildWithdrawal = vi.hoisted(() => vi.fn());
-const surfacingEnabled = vi.hoisted(() => ({ value: true }));
+const onShelf = vi.hoisted(() => ({ value: true }));
 const reconcileEarnVaultMovementReadThrough = vi.hoisted(() =>
   vi.fn(async (_env: unknown, movement: EarnMovementRow) => movement)
 );
@@ -40,9 +40,10 @@ vi.mock("@/services/earn/vault-movement-reconciliation.service", () => ({
   reconcileEarnVaultMovementReadThrough,
 }));
 
-vi.mock("@sdp/types/provider-access", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@sdp/types/provider-access")>()),
-  isEarnProviderSurfaced: () => surfacingEnabled.value,
+vi.mock("@sdp/types/earn-shelf", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@sdp/types/earn-shelf")>()),
+  isEarnProviderOnShelf: () => onShelf.value,
+  isOnEarnShelf: () => onShelf.value,
 }));
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
@@ -236,7 +237,7 @@ function postVaultWithdrawal(
 
 beforeEach(async () => {
   originalEncryptionKey = env.CUSTODY_ENCRYPTION_KEY;
-  surfacingEnabled.value = true;
+  onShelf.value = true;
   custodyReleaseChannel.outOfChannelMode = null;
   await seedTestDatabase(env);
   await clearKVStores(env);
@@ -443,12 +444,12 @@ describe("POST /v1/earn/withdraw request validation", () => {
 });
 
 describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
-  it("withdraws WITHOUT entitlement, surfacing, or a catalogue row", async () => {
+  it("withdraws WITHOUT entitlement, a shelf entry, or a catalogue row", async () => {
     // Everything the deposit route requires is deliberately absent here: the
     // org has no earn provider override, `earn_strategies` holds no row for
-    // this vault (it could be delisted), and surfacing answers NO for every
-    // provider. Money out must not care.
-    surfacingEnabled.value = false;
+    // this vault (it could be delisted), and the Earn shelf answers NO for
+    // every provider. Money out must not care.
+    onShelf.value = false;
     await seedAuth();
     const positionId = await seedPosition();
 

@@ -593,9 +593,24 @@ including `PENDING_ENRICHMENT`.
 Each cancellation validates project and wallet access before the shared required
 `Idempotency-Key` step. Audit intent is written before provider cancellation.
 
-Migration `0229_fireblocks_signing_proposals.sql` stores sign-only proposal metadata before
-creation, with tenant RLS and a project/wallet index. It contains no payload bytes, keys or
-signatures. Older sign-only proposals are not backfilled. The SDK's status hook and manual
+Migrations 0247–0249 consolidate sign-only metadata into `custody_proposals`, alongside
+native transfers. `kind = transfer` requires a payment; `kind = sign_only` forbids one.
+A new sign-only row records its movement, request ID and original signing deadline before
+the provider POST. It contains no payload bytes, keys or signatures. `signed` is terminal
+for sign-only requests and never projects payment state or emits a committed-after-refusal
+alert. Expiry, operator cancellation and request cleanup retain a sticky refusal.
+
+During rollout, a bounded bridge adopts rows from `fireblocks_signing_proposals` through
+the reducer and projects canonical writes back atomically for older serving revisions.
+Adopted rows explicitly record legacy provenance: the old table had no movement, so it
+stays null, and the deadline is creation plus the previous 90-second cap. Recovery only
+reads and cancels; it never restores a caller or signs again. The initiating principal for
+native transfer recovery remains on the payment, unchanged by this cleanup.
+Keep the legacy table and bridge until serving and rollback revisions have drained. Remove
+the bridge first, then drop the legacy table in a later migrations-only PR. PRO-2520's native
+payment bridge remains independent. Neither cleanup is required for Safe Proxy.
+
+Both kinds use the same reducer and versioned write path. The SDK's status hook and manual
 cancellation claim serialize in PostgreSQL: if cancellation wins, a later signature cannot
 be returned to an SDP broadcaster. If signature acceptance wins, cancellation cannot undo
 it. Confirmed terminal statuses never regress to an older pending poll response.
@@ -634,10 +649,13 @@ hold this registration. Dashboard and worker reads share the existing 15-second
 per-row claim. Attempts rotate the queue even when credentials or provider reads
 fail, and a terminal observation cannot regress a terminal row.
 
-This job only reads Fireblocks and persists status. It never signs, broadcasts,
-resubmits, or cancels, and never reconstructs a transaction from a sign-only row.
+This job reads Fireblocks and persists status. It also requests cancellation for a
+sign-only request after its recorded deadline or a previous cleanup/operator refusal.
+The cancellation attempt is durable before the POST; an acknowledgement stays nonterminal,
+and declined or ambiguous results retry after the shared five-minute cooldown. It never
+signs, broadcasts, resubmits, or reconstructs a transaction from a sign-only row.
 An approval after the synchronous request ended does not resume that request.
-There is no maximum pending-approval age or new expiry policy. The existing
+Native transfer approvals still have no maximum pending-approval age. The existing
 recovery rule for a never-acknowledged native submission proven absent by two
 24-hour-separated authenticated 404s is unchanged.
 
@@ -678,10 +696,13 @@ activating these rules. Runbook:
 [Fireblocks reconciliation](https://github.com/solana-foundation/sdp-infra/blob/main/docs/runbooks/fireblocks-reconciliation.md).
 
 Request budget before/after: each visited row retains one wallet/credential
-resolution and one Fireblocks GET; zero Solana RPC and zero provider POSTs. The
-new worker caps the combined batch at 100 GETs, five in flight. It performs one
-candidate query and one post-run aggregate query; per-row lookup, claim and status
-writes are scoped to the recorded organization/project. Native wallet resolution
+resolution and one Fireblocks GET; zero Solana RPC. Before this cleanup the status lane
+made zero provider POSTs. An expired or cancelled sign-only request now adds at most one
+cancel POST and a retained-credential resolution per eligible attempt; ordinary pending
+and terminal reads add none. The worker caps the combined batch at 100 GETs, five in flight.
+A bounded legacy-signing discovery pass precedes the candidate query during rollout;
+it adds only database work. The post-run aggregate and per-row lookup, claim and status
+writes stay scoped to the recorded environment and organization/project. Native wallet resolution
 currently uses two owner queries plus one credential query; encrypted DB credentials
 need no external fetch, while Secret Manager-backed credentials retain their existing
 secret read. The signing queue has a concurrent partial pending index (0230).

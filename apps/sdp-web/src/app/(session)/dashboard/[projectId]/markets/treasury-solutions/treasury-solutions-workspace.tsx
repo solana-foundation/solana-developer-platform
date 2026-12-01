@@ -7,6 +7,8 @@ import type {
   EarnVaultPosition,
   EarnVaultWithdrawal,
 } from "@sdp/types/earn";
+import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Modal } from "@sdp/ui/modal";
@@ -16,16 +18,14 @@ import { useCallback, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import { EarnCoreOperations } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
+import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
-import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-surfacing";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { type EarnOperationsFeed, isEarnOperationTerminal } from "@/lib/earn-core-data";
-import { filterSandboxDevnetStrategies } from "./devnet-mainnet-intersection";
-import { kaminoAllocationsVaults, useKaminoVaultAllocations } from "./kamino-allocations";
 import {
   estimatedTreasuryApy,
   isOpenVaultPosition,
@@ -145,9 +145,9 @@ function treasurySummaryLoading(input: {
  * both are missing is the catalogue itself unavailable.
  */
 function mergeStrategyCatalogues(
-  mainnet: readonly EarnStrategy[] | undefined,
-  devnet: readonly EarnStrategy[] | undefined
-): EarnStrategy[] | undefined {
+  mainnet: readonly EarnCoreStrategy[] | undefined,
+  devnet: readonly EarnCoreStrategy[] | undefined
+): EarnCoreStrategy[] | undefined {
   if (!mainnet) return devnet ? [...devnet] : undefined;
   if (!devnet) return [...mainnet];
 
@@ -163,10 +163,12 @@ function mergeStrategyCatalogues(
 
 /**
  * The strategy list the treasury page renders. Production shows its own
- * shelf; Sandbox shows the mirrored mainnet shelf above the depositable
- * devnet shelf. Each Sandbox shelf drops its rows behind its own failed read,
- * so a stale list never outlives the error that should have replaced it, and
- * neither shelf's failure or slow load takes the other's rows off the screen.
+ * (mainnet) shelf. Sandbox shows the mainnet shelf as a preview above its own
+ * devnet shelf, both exactly as the API curates them. This page is the only
+ * place one project sees two clusters' shelves. Each Sandbox shelf drops its
+ * rows behind its own failed read, so a stale list never outlives the error
+ * that should have replaced it, and neither shelf's failure or slow load takes
+ * the other's rows off the screen.
  */
 function combinedCatalogueStrategies({
   sandboxCatalogue,
@@ -176,28 +178,31 @@ function combinedCatalogueStrategies({
   strategiesError,
 }: {
   sandboxCatalogue: boolean;
-  baseCatalogueStrategies: readonly EarnStrategy[] | undefined;
+  baseCatalogueStrategies: readonly EarnCoreStrategy[] | undefined;
   baseCatalogueError: unknown;
-  strategies: readonly EarnStrategy[] | undefined;
+  strategies: readonly EarnCoreStrategy[] | undefined;
   strategiesError: unknown;
-}): readonly EarnStrategy[] | undefined {
+}): readonly EarnCoreStrategy[] | undefined {
   if (!sandboxCatalogue) return baseCatalogueStrategies;
-  const mainnetShelf = baseCatalogueError ? undefined : baseCatalogueStrategies;
   return mergeStrategyCatalogues(
-    mainnetShelf,
-    // The devnet rows show only where the mainnet shelf actually offers the
-    // recorded counterpart (see `devnet-mainnet-intersection.ts`); the
-    // allocation summary and the share-mint vocabulary keep the unfiltered
-    // shelf, because this is a browse decision and never a money gate.
-    strategiesError ? undefined : filterSandboxDevnetStrategies(strategies, mainnetShelf)
+    baseCatalogueError ? undefined : baseCatalogueStrategies,
+    strategiesError ? undefined : strategies
   );
 }
 
 // The allocation summary reads the environment's actionable shelf, so the
-// shelves a workspace needs depend on the environment. Sandbox automatically
-// combines the devnet shelf with the mirrored mainnet catalogue, preserving
-// the API's `fundable: false` response on mainnet rows. Production's default
-// shelf is already mainnet.
+// shelves a workspace needs depend on the environment. Sandbox also reads the
+// mainnet shelf (`cluster=mainnet-beta`, which the API accepts from a
+// dashboard session only); its rows arrive `fundable: false`. Production's
+// default shelf is already mainnet.
+//
+// Both shelves poll at the composition worker's own cadence: the row carries
+// the vault composition snapshot the worker rewrites every
+// EARN_COMPOSITION_REFRESH_MINUTES, so an open page tracks it without a
+// reload or manual Refresh — the polling the deleted allocations hook used to
+// own, at the cadence the snapshot can actually change.
+const SHELF_REFRESH_MS = EARN_COMPOSITION_REFRESH_MINUTES * 60_000;
+
 function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
   const sandboxCatalogue = sdpEnvironment === "sandbox";
   const catalogueCluster = sandboxCatalogue ? "mainnet-beta" : undefined;
@@ -206,13 +211,13 @@ function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
     error: strategiesError,
     isLoading: strategiesLoading,
     refresh: refreshStrategies,
-  } = useEarnStrategies();
+  } = useEarnStrategies({ refreshIntervalMs: SHELF_REFRESH_MS });
   const {
     strategies: baseCatalogueStrategies,
     error: baseCatalogueError,
     isLoading: baseCatalogueLoading,
     refresh: refreshCatalogue,
-  } = useEarnStrategies({ cluster: catalogueCluster });
+  } = useEarnStrategies({ cluster: catalogueCluster, refreshIntervalMs: SHELF_REFRESH_MS });
   const catalogueStrategies = useMemo(
     () =>
       combinedCatalogueStrategies({
@@ -271,12 +276,6 @@ export function TreasurySolutionsWorkspace({
     strategiesError,
     strategiesLoading,
   } = useTreasuryCatalogueShelves(sdpEnvironment);
-  // The Information column's one read for every Kamino row the table shows.
-  const kaminoAllocationVaults = useMemo(
-    () => kaminoAllocationsVaults(catalogueStrategies ?? []),
-    [catalogueStrategies]
-  );
-  const kaminoAllocations = useKaminoVaultAllocations(kaminoAllocationVaults);
   const [depositStrategy, setDepositStrategy] = useState<EarnStrategy | null>(null);
   // One value, so an exit opened from a holding row never inherits a recovery's All.
   const [vaultExit, setVaultExit] = useState<{
@@ -426,7 +425,6 @@ export function TreasurySolutionsWorkspace({
         devnetCatalogueFailed={Boolean(devnetCatalogueError)}
         devnetCatalogueLoading={devnetCatalogueLoading}
         environment={sdpEnvironment}
-        kaminoAllocations={kaminoAllocations}
         mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
         mainnetCatalogueLoading={mainnetCatalogueLoading}
         onDeposit={setDepositStrategy}

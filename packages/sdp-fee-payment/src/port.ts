@@ -95,13 +95,25 @@ export class FeePaymentError extends Error {
   }
 }
 
+/**
+ * Whether a sign request received a definitive verdict on its exact bytes.
+ * Read and authentication failures must use a recoverable provider error code.
+ *
+ * @param error - The fee-payment boundary's failure.
+ * @returns True only for a structured refusal to sign the transaction.
+ */
+export function isStructuredProviderRejection(error: unknown): error is FeePaymentError {
+  return error instanceof FeePaymentError && error.code === "PROVIDER_REJECTED";
+}
+
 export type FeePaymentErrorCode =
   | "PROVIDER_NOT_AVAILABLE"
   | "INSUFFICIENT_BALANCE"
   | "TRANSACTION_TOO_LARGE"
   /**
-   * The provider answered with a structured refusal of these exact bytes
-   * (policy, allowlist, malformed transaction). It proves nothing was signed
+   * The signing call answered with a structured refusal of these exact bytes
+   * (policy, allowlist, malformed transaction). Read/authentication failures do
+   * not use this code. It proves nothing was signed
    * or sent, and a retry of the same transaction cannot succeed.
    */
   | "PROVIDER_REJECTED"

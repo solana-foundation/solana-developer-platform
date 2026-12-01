@@ -9,6 +9,7 @@ import {
   admittedTransferProposer,
   type ProposalAccess,
   ProposalNotSentError,
+  proposalCanceller,
   proposalReader,
   proposalRecovery,
   proposalRuntime,
@@ -209,7 +210,7 @@ describe("proposalRecovery", () => {
     const admit = vi.fn(async () => {});
     const loadAccess = vi.fn(async () => access);
     const recovery = proposalRecovery(loadAccess, intent, admit, rt);
-    expect(Object.keys(recovery).sort()).toEqual(["admit", "cancel", "read"]);
+    expect(Object.keys(recovery).sort()).toEqual(["admit", "cancel", "prepare", "read"]);
     expect(admit).not.toHaveBeenCalled();
     expect(loadAccess).not.toHaveBeenCalled();
     await recovery.admit();
@@ -228,7 +229,7 @@ describe("proposalRecovery", () => {
     });
     const recovery = proposalRecovery(async () => access, intent, admit, rt);
     await expect(recovery.admit()).rejects.toThrow("principal revoked");
-    await expect(recovery.cancel(request.externalId)).resolves.toBe(true);
+    await expect(recovery.cancel(request.externalId, access)).resolves.toBe(true);
     expect(admit).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls.map(([url, init]) => [String(url), required(init).method])).toEqual([
       [`${FIREBLOCKS_API}/v1/transactions/external_tx_id/${request.externalId}`, "GET"],
@@ -238,17 +239,19 @@ describe("proposalRecovery", () => {
       expect(new Headers(required(init).headers).get("X-API-Key")).toBe(access.apiKey);
   });
 
-  it("reloads account-bound access after the worker read before a cancellation mutation", async () => {
+  it("resolves access only through prepare: a claimed cancellation reuses it without setup I/O", async () => {
     const { fetch, runtime: rt } = recoveryRuntime();
-    const loadAccess = vi
-      .fn(async () => access)
-      .mockResolvedValueOnce(access)
-      .mockRejectedValueOnce(new Error("Fireblocks connection binding changed"));
+    const loadAccess = vi.fn(async () => access);
     const recovery = proposalRecovery(loadAccess, intent, async () => {}, rt);
-    await recovery.read(request.externalId);
-    await expect(recovery.cancel(request.externalId)).rejects.toThrow("binding changed");
-    expect(loadAccess).toHaveBeenCalledTimes(2);
-    expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET"]);
+    const prepared = await recovery.prepare();
+    expect(prepared).toEqual(access);
+    expect(loadAccess).toHaveBeenCalledTimes(1);
+    await expect(recovery.cancel(request.externalId, prepared)).resolves.toBe(true);
+    expect(loadAccess).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.map(([url, init]) => [String(url), required(init).method])).toEqual([
+      [`${FIREBLOCKS_API}/v1/transactions/external_tx_id/${request.externalId}`, "GET"],
+      [`${FIREBLOCKS_API}/v1/transactions/${detail.id}/cancel`, "POST"],
+    ]);
   });
 
   it("rechecks provider progress across the durable claim before cancelling", async () => {
@@ -262,8 +265,8 @@ describe("proposalRecovery", () => {
       fetch,
     });
     expect(required(await recovery.read(request.externalId)).status).toBe("PENDING_SIGNATURE");
-    await expect(recovery.cancel(request.externalId)).resolves.toBe(false);
-    expect(loadAccess).toHaveBeenCalledTimes(2);
+    await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
+    expect(loadAccess).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET", "GET"]);
   });
 
@@ -284,7 +287,7 @@ describe("proposalRecovery", () => {
         async () => {},
         rt
       );
-      await expect(recovery.cancel(request.externalId)).rejects.toThrow(
+      await expect(recovery.cancel(request.externalId, access)).rejects.toThrow(
         "does not match the payment intent"
       );
       expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET"]);
@@ -301,7 +304,7 @@ describe("proposalRecovery", () => {
         async () => {},
         rt
       );
-      await expect(recovery.cancel(request.externalId)).resolves.toBe(false);
+      await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
       expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET"]);
     }
   );
@@ -322,8 +325,8 @@ describe("proposalRecovery", () => {
         fetch,
       }
     );
-    await expect(recovery.cancel(request.externalId)).resolves.toBe(false);
-    await expect(recovery.cancel(request.externalId)).resolves.toBe(true);
+    await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
+    await expect(recovery.cancel(request.externalId, access)).resolves.toBe(true);
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual([
       "GET",
       "POST",
@@ -345,7 +348,7 @@ describe("proposalRecovery", () => {
         fetch,
       }
     );
-    await expect(recovery.cancel(request.externalId)).resolves.toBe(false);
+    await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
@@ -363,9 +366,51 @@ describe("proposalRecovery", () => {
         fetch,
       }
     );
-    await expect(recovery.cancel(request.externalId)).rejects.toThrow(
+    await expect(recovery.cancel(request.externalId, access)).rejects.toThrow(
       "connection lost after acceptance"
     );
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET", "POST"]);
+  });
+});
+
+describe("proposalCanceller", () => {
+  const detail = { id: "fb-1", status: "PENDING_AUTHORIZATION", externalTxId: "xfr_1" };
+
+  it("leaves provider POST failures untagged: they may have been accepted", async () => {
+    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) => {
+      if (init?.method === "POST") throw new Error("connection lost after acceptance");
+      return Response.json(detail);
+    });
+    const canceller = proposalCanceller(async () => access, { ...proposalRuntime, fetch });
+    await expect(canceller.cancel("fb-1", access)).rejects.toThrow(
+      "connection lost after acceptance"
+    );
+    expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["POST"]);
+  });
+
+  it("reuses access resolved by prepare, so only the POST runs after the caller's claim", async () => {
+    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) => {
+      if (init?.method === "POST") return Response.json({ success: true });
+      return Response.json(detail);
+    });
+    const loadAccess = vi.fn(async () => access);
+    const canceller = proposalCanceller(loadAccess, { ...proposalRuntime, fetch });
+    expect(await canceller.prepare()).toEqual(access);
+    expect(loadAccess).toHaveBeenCalledTimes(1);
+    await expect(canceller.cancel("fb-1", access)).resolves.toBe(true);
+    expect(loadAccess).toHaveBeenCalledTimes(1);
+    expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["POST"]);
+  });
+
+  it("surfaces prepare failures untagged: nothing was claimed and nothing was sent", async () => {
+    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>();
+    const canceller = proposalCanceller(
+      async () => {
+        throw new Error("KMS unavailable");
+      },
+      { ...proposalRuntime, fetch }
+    );
+    await expect(canceller.prepare()).rejects.toThrow("KMS unavailable");
+    expect(fetch).not.toHaveBeenCalled();
   });
 });

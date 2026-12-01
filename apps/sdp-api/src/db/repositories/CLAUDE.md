@@ -279,7 +279,10 @@ a provider wait as chain backlog. Match observation eligibility with
 `EARN_OBSERVATION_PREDICATES`; finalized current releases exclude their old
 queued obligations. Keep the missing-valuation predicate aligned with
 `idx_earn_valuation_health` so history growth cannot turn health into a full
-ledger scan. A failed query must not publish healthy zeros.
+ledger scan. A failed query must not publish healthy zeros. Provider settlement
+holds leave the provider poll/delivery queues and appear in `provider_hold` with
+a persistent `held_count`. A malformed present hold throws; it never reads as
+an absent hold or authorizes automatic settlement.
 
 ## Ramps: status pull queue
 
@@ -378,9 +381,17 @@ A removed ramp provider's id moves from `RAMP_PROVIDERS` to
 and reserves ordinary sweep capacity behind priority revocations. Later flags
 survive the claim. Viewer throttling never advances the worker clock.
 
-The pure reducer in `@sdp/types/custody-proposals` owns legal transitions. Only
-`custody-proposal-ledger.ts` commits them with the payment projection, audit and
-intent closure. Its version CAS rejects stale observations. Lifecycle writes
+The pure reducer in `@sdp/types/custody-proposals` owns legal transitions. `custody-proposal-lifecycle.ts` owns the shared versioned write. For transfers,
+`custody-proposal-ledger.ts` commits it with the payment projection, audit and
+intent closure. Sign-only requests use `FireblocksProposalsRepository`, have no
+payment, and end at `signed`; a signature observed after refusal is withheld without
+a money-moved alert. Their deadline, movement and request ID are recorded before the
+provider POST. Operator cancellation retains the existing route-level audit.
+The temporary signing bridge locks legacy before canonical, ingests old-writer facts
+through the reducer and projects new writes atomically. Never recover or broadcast
+signatures from this bridge. Legacy rows have explicit provenance and no invented
+movement; remove the bridge after older revisions drain, then drop its table in a
+migrations-only PR. Its version CAS rejects stale observations. Lifecycle writes
 lock the payment before its proposal; immutable provider IDs and signatures are
 rechecked after that lock because older revisions do not bump proposal versions.
 

@@ -1,4 +1,10 @@
 import type { EarnStrategy } from "@sdp/types/earn";
+import type {
+  EarnCorePosition,
+  EarnDiscoveryResponse,
+  EarnPositionsResponse,
+} from "@sdp/types/earn-core";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 
 /** Stable identities shared by the core contract examples. */
@@ -11,6 +17,7 @@ const IDS = EARN_EXAMPLE_IDS;
 export const EARN_OWNER_ADDRESS_EXAMPLE = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 
 export const EARN_STRATEGY_EXAMPLE = {
+  ...earnStrategyParticipation("kamino"),
   id: IDS.mainnetStrategy,
   provider: "kamino",
   providerReference: "BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2",
@@ -32,3 +39,108 @@ export const EARN_STRATEGY_EXAMPLE = {
   createdAt: "2026-11-04T00:17:15.491Z",
   updatedAt: "2026-11-06T17:52:10.042Z",
 } satisfies EarnStrategy;
+
+/**
+ * The example position's vault: Steakhouse USDC on devnet, the sandbox shelf's
+ * Kamino pick. `shareMint` is that vault's receipt token, read on chain. A vault
+ * receipt is not a well-known token, so it stays out of `WELL_KNOWN_TOKENS`,
+ * whose entries become payment and DvP token options.
+ */
+export const EARN_EXAMPLE_VAULT = {
+  providerReference: "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
+  label: "Steakhouse USDC",
+  shareMint: "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
+} as const;
+
+/** Devnet USDC, the deposit token of the example strategy and positions. */
+export const EARN_DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address;
+
+/**
+ * The open position the example deposit created: 100 USDC bought 98.41 shares,
+ * since worth 100.37 USDC. One state that can really occur, unlike an example
+ * assembled field by field.
+ */
+export const EARN_POSITION_EXAMPLE = {
+  id: IDS.position,
+  provider: "kamino",
+  providerReference: EARN_EXAMPLE_VAULT.providerReference,
+  label: EARN_EXAMPLE_VAULT.label,
+  tokenMint: EARN_DEVNET_USDC_MINT,
+  shareMint: EARN_EXAMPLE_VAULT.shareMint,
+  createdAt: "2026-11-20T15:00:41.000Z",
+  closedAt: null,
+  feeSponsored: false,
+  shares: "98.41",
+  withdrawableShares: "98.41",
+  tokenValue: "100.37",
+  source: { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE },
+  strategyId: IDS.strategy,
+  costBasisKnown: true,
+} satisfies EarnCorePosition;
+
+/** The same position read with the deposit's movement ID as `afterMovementIds`. */
+export const EARN_POSITION_DETAIL_EXAMPLE = {
+  ...EARN_POSITION_EXAMPLE,
+  balanceReadContext: {
+    afterMovementIds: ["earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21"],
+    minimumSlot: 381245113,
+    minimumSlotMovementId: "earn_movement_9a1c3e5b-7d2f-4b8a-a6e0-1c3d5f7b9e21",
+  },
+} satisfies EarnCorePosition;
+
+const EXAMPLE_TOKEN_TOTAL = {
+  tokenMint: EARN_DEVNET_USDC_MINT,
+  walletCount: 1,
+  positionCount: 1,
+  unavailablePositionCount: 0,
+  tokenValue: "100.37",
+};
+
+/** One wallet's only position, read with `includeSummary=true`. */
+export const EARN_POSITIONS_EXAMPLE = {
+  positions: [EARN_POSITION_EXAMPLE],
+  hasMore: false,
+  nextCursor: null,
+  summary: {
+    walletCount: 1,
+    positionCount: 1,
+    unavailablePositionCount: 0,
+    totalsByStrategy: [
+      {
+        provider: EARN_POSITION_EXAMPLE.provider,
+        providerReference: EARN_POSITION_EXAMPLE.providerReference,
+        label: EARN_POSITION_EXAMPLE.label,
+        walletCount: 1,
+        positionCount: 1,
+        totalsByToken: [EXAMPLE_TOKEN_TOTAL],
+      },
+    ],
+    totalsByToken: [EXAMPLE_TOKEN_TOTAL],
+    costBasisCoverage: "complete",
+    unknownCostBasisPositionCount: 0,
+  },
+  coverage: "sdp_tracked_positions",
+} satisfies EarnPositionsResponse;
+
+/** A one-strategy discovery page, with the rate and capabilities discovery adds. */
+export const EARN_DISCOVERY_EXAMPLE = {
+  strategies: [
+    {
+      ...EARN_STRATEGY_EXAMPLE,
+      rate: {
+        value: EARN_STRATEGY_EXAMPLE.currentApy,
+        measure: "apy",
+        basis: "provider_reported",
+        observedAt: EARN_STRATEGY_EXAMPLE.updatedAt,
+        source: {
+          provider: EARN_STRATEGY_EXAMPLE.provider,
+          providerReference: EARN_STRATEGY_EXAMPLE.providerReference,
+        },
+      },
+      capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
+    },
+  ],
+  total: 1,
+  page: 1,
+  pageSize: 20,
+} satisfies EarnDiscoveryResponse;

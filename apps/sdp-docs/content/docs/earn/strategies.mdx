@@ -4,16 +4,19 @@ title: Strategies
 description: Find a strategy that accepts deposits, then read its rate, slippage default and withdrawal terms.
 ---
 
-`GET /v1/earn/discovery` lists the strategies on your environment's cluster,
-with `api` and `headers` as in the [quickstart](/docs/earn/quickstart):
+`GET /v1/earn/discovery` lists the strategies SDP offers on your environment's
+cluster. The examples use `api` and `headers` from the
+[quickstart](/docs/earn/quickstart):
 
 <Tabs items={["TypeScript", "curl"]}>
 <Tab value="TypeScript">
 ```ts
+type Strategy = { id: string; fundable: boolean; capabilities: { deposit: boolean } };
+
 const response = await fetch(`${api}/v1/earn/discovery?depositMint=${mint}&pageSize=100`, {
   headers,
 });
-const { strategies } = (await response.json()).data;
+const { strategies }: { strategies: Strategy[] } = (await response.json()).data;
 const open = strategies.filter((strategy) => strategy.capabilities.deposit && strategy.fundable);
 ```
 </Tab>
@@ -26,35 +29,81 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token
 </Tabs>
 
 Filter by `id`, `provider`, `depositMint`, `sourceKind`, `apyType`,
-`liquidityTerm`, `cluster`, `minApy` or `maxApy`, and page with `page` and
-`pageSize` (at most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
-lists every allowed value.
+`liquidityTerm`, `minApy` or `maxApy`, and page with `page` and `pageSize` (at
+most 100). [Discovery filters](/docs/reference/api/earn/discover-earn-strategies)
+lists every allowed value. Sandbox strategies have no rate, so `minApy` and
+`maxApy` match none of them there.
+
+Add `includeCatalogueOnly=true` to also list strategies SDP recognizes but
+doesn't take deposits for, such as the strategy behind a
+[holding opened outside SDP](/docs/earn/balances#holdings-opened-outside-sdp).
 
 ## Pick one that accepts deposits
 
 Choose a strategy whose `capabilities.deposit` and `fundable` are both `true`,
 and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposits):
 
-- `fundable` is `false` when the strategy's instrument doesn't exist on your
-  environment's cluster, such as a mainnet vault listed for browsing on devnet.
-- When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
-  `catalogue_only` (listed for browsing, not open to deposits) or
-  `adapter_unavailable` (Earn can't build deposits for this provider).
+- `fundable` says whether the strategy runs on your environment's cluster.
+  Discovery lists only your cluster's strategies, so it's always `true` there.
+- When `capabilities.deposit` is `false`, `capabilities.depositUnavailableReason` says why:
+  `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
+  deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).
 
-A listed strategy can still refuse a deposit when you prepare it: provider
-limits, issuer rules and liquidity are checked live.
+A listed strategy can still refuse a deposit. SDP checks the strategy's status,
+the provider's availability and limits, and SDP's own exposure caps live when
+you prepare it.
 
-## Read the terms
+## Catalogue and availability
 
-- `rate.value` is the provider-reported APY as a decimal fraction: `"0.062"` is
-  6.2%. `null` means unknown, not zero. `rate.observedAt` is when the provider
-  observed it, or `null` if that time is unknown.
+Earn keeps indexing registered providers independently of whether it offers
+new deposits. Hidden providers are absent from discovery. Hiding a provider,
+pausing a strategy or disabling new deposits does not remove your tracked
+positions or apply those deposit restrictions to withdrawals.
+
+New strategies normally arrive in the hourly catalogue update, after a
+successful provider read and any required enablement. Visibility changes to
+already indexed rows do not wait for that update. Discovery responses may be
+cached for 30 seconds. Refresh or reload an open dashboard to update its list;
+the server checks deposit admission again when you prepare and execute.
+
+## Check participation requirements
+
+Every strategy includes `requiresKyc`, `requiresKyb`,
+`geographicallyRestricted` and `termsUrl`. These describe the supported
+strategy route and may differ between products from one provider.
+
+| Field | Meaning |
+| --- | --- |
+| `requiresKyc` | Whether individual identity verification is required. |
+| `requiresKyb` | Whether business verification is required. |
+| `geographicallyRestricted` | Whether published geographic restrictions apply. |
+| `termsUrl` | A verified HTTPS terms link, or `null` when unverified. |
+
+For the three flags, `true` means a confirmed requirement or restriction,
+`false` means confirmed not required, and `null` means unknown or conditional.
+Keep unknown values visible instead of treating them as `false`. Participation
+requirements come from provider defaults.
+
+These fields describe requirements, not your customer's approval status.
+`geographicallyRestricted` does not mean SDP performs an IP or jurisdiction
+check. A terms link does not record acceptance, and none of these fields adds
+a withdrawal gate. See [provider eligibility](/docs/earn/integration-details#provider-eligibility)
+for the live admission checks.
+
+## Read rates and withdrawal terms
+
+- `rate.value` is the provider-reported APY as a decimal fraction, so
+  `"0.062"` is 6.2%. A `null` rate is unknown, so don't show it as 0%.
+  `rate.observedAt` is when the rate was observed, or `null` if that's unknown.
 - `depositSlippage.defaultToleranceBps` is the slippage a deposit uses when you
-  omit `slippageBps`; when it is `null`, the default is 50 (0.5%).
-- `liquidityTerm` is `instant` or `delayed`. A delayed strategy's
-  `redemptionDelayDays` estimates how long a withdrawal takes to settle.
+  omit `slippageBps`. When `depositSlippage` is `null`, the strategy takes no
+  share floor and its deposits return `terms.minimum: null`.
+- `liquidityTerm` is `instant`, or `delayed` when exits queue or shares are
+  locked. For a delayed strategy, `redemptionDelayDays` is the provider's
+  stated redemption delay in days, such as a lock after each deposit. It's
+  absent when the provider states none.
 
 The [strategy object](/docs/earn/api-overview#strategy) shows a full example. A
-rate is not a promise of returns after costs; see
+rate isn't a promise of returns after costs. See
 [fees and rates](/docs/earn/integration-details#fees-and-rates). Discovery
-covers the providers Earn integrates, not every strategy on Solana.
+covers only the providers Earn integrates.

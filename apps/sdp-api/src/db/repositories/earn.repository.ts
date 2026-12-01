@@ -145,13 +145,11 @@ export interface ListEarnStrategiesInput {
   minApy?: string;
   maxApy?: string;
   /**
-   * Restrict to one cluster's sub-shelf. Server-resolved, never a raw caller
-   * value: the strategies route defaults it to the environment's own cluster so
-   * a sandbox catalogue keeps answering devnet by default, and threads the
-   * caller's explicit `?cluster=` opt-in through to browse the mirrored mainnet
-   * shelf (PRO-1742). A NULL `host_cluster` row counts as the environment's own
-   * cluster — mapStrategyRow's rule. Callers that want every cluster (the
-   * internal catalogue reads) simply omit it.
+   * Restrict to one cluster's sub-shelf. Server-resolved: discovery passes the
+   * project's own cluster, or the mirrored mainnet shelf when a dashboard
+   * session asks for it (the Treasury preview, PRO-1742). A NULL `host_cluster`
+   * row counts as the environment's own cluster, mapStrategyRow's rule. Callers
+   * that want every cluster (the internal catalogue reads) simply omit it.
    */
   hostCluster?: SolanaCluster;
   sourceKind?: EarnStrategySourceKind;
@@ -159,42 +157,19 @@ export interface ListEarnStrategiesInput {
   liquidityTerm?: EarnLiquidityTerm;
   includeInactive?: boolean;
   /**
-   * Server-owned visibility terms matched case-insensitively against the
-   * provider reference, display name, and underlying source. Filtering belongs
-   * in the query so pagination and totals describe the rows callers can see;
-   * the sync still persists the provider's complete routable catalogue.
+   * Server-owned: the Earn shelf's exact `(provider, providerReference)` pairs
+   * for the listed cluster (`earnShelfEntries`), never a caller's filter. Only
+   * those rows are returned, and an EMPTY list returns nothing, so a provider
+   * without entries can never fall through as "unrestricted". Filtering in the
+   * query keeps pagination and totals to the rows the caller can see.
    */
-  excludeRelatedTerms?: readonly string[];
+  shelfEntries?: readonly { readonly provider: string; readonly providerReference: string }[];
   /**
-   * Server-owned provider allowlist — the offered set
-   * (`SURFACED_EARN_PROVIDERS`), never a caller's filter.
-   *
-   * An EMPTY array means "no provider is offered" and returns nothing. That is
-   * the whole point of accepting the array rather than an optional single id:
-   * the caller passes the offered set as-is, and the degenerate case cannot
-   * quietly invert into "no filter, show everything" at a call site that forgot
-   * to check. Filtering belongs in the query for the same reason
-   * `excludeRelatedTerms` does — so pagination and totals describe the rows the
-   * caller can actually see.
+   * Server-owned provider allowlist for the catalogue-only listing: the shelf's
+   * providers (`EARN_SHELF_PROVIDERS`), never a caller's filter. An EMPTY array
+   * returns nothing rather than inverting into "no filter, show everything".
    */
   providers?: readonly string[];
-  /**
-   * Server-owned per-vault denylist, as `<provider>:<providerReference>` keys.
-   *
-   * Keyed on the provider REFERENCE — a vault address — never on the name.
-   * Kamino's vault registry is permissionless and the name is free text chosen
-   * by whoever created the vault, so a name-keyed rule is one an outsider can
-   * dodge (rename) or trip (impersonate a curated vault's name).
-   */
-  excludeProviderKeys?: readonly string[];
-  /**
-   * Per-provider allowlists: `{ kamino: [ref, ...] }` shows ONLY those
-   * references for that provider and hides the rest of its shelf. A provider
-   * absent from this map is unrestricted; a provider mapped to an EMPTY array
-   * shows nothing, which is the literal reading of an empty allowlist and is
-   * pinned by a repository test.
-   */
-  allowedProviderReferences?: Readonly<Record<string, readonly string[]>>;
   limit: number;
   offset: number;
 }

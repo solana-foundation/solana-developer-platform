@@ -844,7 +844,8 @@ export function createOperationsRepository(db: DatabaseClient) {
     /** Irreversible across process restarts, including before a first signature observation. */
     async restrictToObservation(
       scope: OperationScope,
-      claim: OperationClaim
+      claim: OperationClaim,
+      refusal?: NonNullable<Operation["error"]>
     ): Promise<OperationAttempt> {
       return db.transaction(async (tx) => {
         const row = await requireClaim(tx, scope, claim);
@@ -854,6 +855,14 @@ export function createOperationsRepository(db: DatabaseClient) {
           `UPDATE operation_attempts SET observation_only = TRUE WHERE id = ? AND ${scopeSql} RETURNING *`,
           [attempt.id, ...scopeValues(scope)]
         );
+        if (refusal !== undefined) {
+          const error = operationSchema.shape.error.parse(refusal);
+          await tx.execute(
+            `UPDATE operations SET error=?::jsonb, updated_at=sdp_iso_now()
+            WHERE id=? AND ${scopeSql}`,
+            [JSON.stringify(error), claim.operation.id, ...scopeValues(scope)]
+          );
+        }
         return parseAttempt(updated);
       });
     },

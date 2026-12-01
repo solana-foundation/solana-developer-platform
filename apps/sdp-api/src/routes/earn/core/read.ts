@@ -16,6 +16,7 @@ import type {
 } from "@sdp/types/earn-core";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
+import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
 import {
   createPostgresEarnMovementsRepository,
   type EarnPositionRow,
@@ -43,7 +44,7 @@ import {
   summarizeEarnPositions,
 } from "@/routes/earn/position-summary";
 import {
-  isEarnStrategyInExecutionShelf,
+  isStrategyRowOnShelf,
   mapToEarnStrategy,
   readEarnStrategyPage,
 } from "@/routes/earn/strategy-catalogue";
@@ -63,14 +64,18 @@ import {
   hydrateEarnPositionRows,
   projectEarnCorePosition,
 } from "./position-hydration";
-import { earnDiscoveryQuerySchema, earnPositionsQuerySchema } from "./read-schemas";
+import {
+  earnDashboardDiscoveryQuerySchema,
+  earnDiscoveryQuerySchema,
+  earnPositionsQuerySchema,
+} from "./read-schemas";
 
-/** Why a catalogue row takes no new deposits: retained for discovery, or no adapter can build one. */
+/** Why a catalogue row takes no new deposits: it is off the shelf, or no adapter can build one. */
 function depositUnavailableReason(
-  row: Parameters<typeof isEarnStrategyInExecutionShelf>[0],
+  onShelf: boolean,
   capability: Pick<EarnCoreStrategy["capabilities"], "deposit">
 ): EarnCoreStrategy["capabilities"]["depositUnavailableReason"] {
-  if (!isEarnStrategyInExecutionShelf(row)) return "catalogue_only";
+  if (!onShelf) return "catalogue_only";
   if (!capability.deposit) return "adapter_unavailable";
   return undefined;
 }
@@ -84,14 +89,19 @@ function discoverySourceOf(
   return null;
 }
 
-/** The validated ingested strategy catalogue, without provider I/O. */
+/**
+ * The Earn shelf (`@sdp/types/earn-shelf`), without provider I/O. Catalogue-only
+ * rows appear only on request, so the shelf decides what is listed as well as
+ * what takes deposits.
+ */
 export async function readEarnDiscovery(
   c: AppContext,
-  query: z.output<typeof earnDiscoveryQuerySchema>
+  query: z.output<typeof earnDashboardDiscoveryQuerySchema>
 ): Promise<EarnDiscoveryResponse> {
   const { rows, total, environment } = await readEarnStrategyPage(c, query, {
-    includeCatalogueOnly: true,
+    includeCatalogueOnly: query.includeCatalogueOnly === true,
   });
+  const compositions = await createEarnCompositionsRepository(getDb(c.env)).read(rows);
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();
   return {
@@ -112,8 +122,10 @@ export async function readEarnDiscovery(
         };
         capabilities.set(row.provider, capability);
       }
+      const onShelf = isStrategyRowOnShelf(row);
       return {
         ...mapToEarnStrategy(row, environment, c.env),
+        composition: compositions.get(row.id),
         rate: {
           value: row.current_apy,
           measure: "apy",
@@ -123,8 +135,8 @@ export async function readEarnDiscovery(
         },
         capabilities: {
           ...capability,
-          deposit: capability.deposit && isEarnStrategyInExecutionShelf(row),
-          depositUnavailableReason: depositUnavailableReason(row, capability),
+          deposit: capability.deposit && onShelf,
+          depositUnavailableReason: depositUnavailableReason(onShelf, capability),
         },
       };
     }),
@@ -134,9 +146,14 @@ export async function readEarnDiscovery(
   };
 }
 
-/** GET /v1/earn/discovery. */
+/**
+ * GET /v1/earn/discovery. An API key reads its project's shelf only; a
+ * dashboard session may also name a cluster, for the Treasury preview.
+ */
 export async function listEarnDiscovery(c: AppContext) {
-  return success(c, await readEarnDiscovery(c, parseQuery(c, earnDiscoveryQuerySchema)));
+  const schema =
+    getAuth(c).authType === "clerk" ? earnDashboardDiscoveryQuerySchema : earnDiscoveryQuerySchema;
+  return success(c, await readEarnDiscovery(c, parseQuery(c, schema)));
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {

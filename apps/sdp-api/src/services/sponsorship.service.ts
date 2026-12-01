@@ -1,5 +1,9 @@
 import { createKoraAdapter, resolveKoraEndpoint } from "@sdp/fee-payment";
-import type { FeePaymentPort, SponsorshipProviderConfiguration } from "@sdp/fee-payment/port";
+import {
+  type FeePaymentPort,
+  isStructuredProviderRejection,
+  type SponsorshipProviderConfiguration,
+} from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import type { SdpModule } from "@sdp/types/release-channels";
@@ -10,6 +14,7 @@ import { getAuth } from "@/lib/auth";
 import { AppError, badRequest, internalError } from "@/lib/errors";
 import type { MoneyAdmissionSubject } from "@/lib/money-admission";
 import { isSelfHostedDeployment } from "@/lib/runtime-env";
+import { logEvent } from "@/runtime/money-path-events";
 import { instrumentVendorPort } from "@/runtime/vendor-calls";
 import type { Env } from "@/types/env";
 import { ProjectService } from "./project.service";
@@ -156,6 +161,39 @@ function instrumentedAdapter(env: Env, userId: string): FeePaymentPort {
   );
 }
 
+/** One refusal signal for HTTP and worker signing, before either projects its error. */
+function withRefusalEvents(
+  provider: FeePaymentPort,
+  scope: SponsorshipMovementScope
+): FeePaymentPort {
+  const { environment, cluster } = currentClusterScope();
+  return {
+    providerId: provider.providerId,
+    getFeePayer: () => provider.getFeePayer(),
+    getSponsorshipConfiguration: () => provider.getSponsorshipConfiguration(),
+    async signAsFeePayer(transaction) {
+      try {
+        return await provider.signAsFeePayer(transaction);
+      } catch (error) {
+        if (isStructuredProviderRejection(error)) {
+          logEvent("warn", {
+            event: "sdp_api_sponsorship_refused",
+            environment,
+            cluster,
+            organization_id: scope.organizationId,
+            project_id: scope.projectId,
+            custody_wallet_id: scope.custodyWalletId,
+            movement: scope.movement,
+            provider: provider.providerId,
+            code: error.code,
+          });
+        }
+        throw error;
+      }
+    },
+  };
+}
+
 /**
  * The only sponsor that can sign: binds the scope to its movement, then wraps the adapter in money
  * admission and the budget (managed) or the owned submission lifecycle (self-hosted).
@@ -180,7 +218,7 @@ export function createSponsorshipFeePayment<Module extends SdpModule = never>(
     movement,
     custodyWalletId: subject.custodyWalletId,
   };
-  const provider = instrumentedAdapter(env, buildKoraUserId(admitted));
+  const provider = withRefusalEvents(instrumentedAdapter(env, buildKoraUserId(admitted)), admitted);
   return isSelfHostedDeployment(env)
     ? withOwnedSubmissionLifecycle(provider, { env, scope: admitted })
     : new BudgetedFeePayment(env, admitted, provider);

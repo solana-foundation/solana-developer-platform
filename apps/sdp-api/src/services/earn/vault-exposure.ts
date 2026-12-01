@@ -21,12 +21,12 @@ import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
 import { isEarnVolumeCapsEnforced } from "@/lib/feature-flags";
+import { describeError, logEvent } from "@/runtime/money-path-events";
 import {
   DEFAULT_VAULT_EXPOSURE_CAP,
   VAULT_EXPOSURE_CAPS,
   type VaultExposureCap,
-} from "@/routes/earn/handlers/curation";
-import { describeError, logEvent } from "@/runtime/money-path-events";
+} from "@/services/earn/vault-exposure-caps";
 import type { Env } from "@/types/env";
 
 /**
@@ -35,8 +35,8 @@ import type { Env } from "@/types/env";
  * Bounds how much SDP's customers may COLLECTIVELY hold in one vault, so one
  * vault's exploit, depeg or liquidity crunch costs SDP customers at most a
  * known number, and SDP stays a small enough share of any vault that its
- * customers can always leave (EARN-015). The config is curation-as-code beside
- * `CURATED_VAULTS` (`handlers/curation.ts`).
+ * customers can always leave (EARN-015). The caps live in
+ * `vault-exposure-caps.ts`.
  *
  * The cap is decided TWICE per ledgered deposit, on purpose:
  *
@@ -135,12 +135,16 @@ export function resolveVaultExposureCap(
   provider: string,
   vaultAddress: string
 ): VaultExposureCap | null {
-  const key = `${provider as EarnProviderId}:${vaultAddress}` as const;
-  const entries = VAULT_EXPOSURE_CAPS[cluster];
-  if (entries && key in entries) {
-    return entries[key] ?? null;
+  const byProvider = VAULT_EXPOSURE_CAPS[cluster];
+  if (byProvider === undefined || !Object.hasOwn(byProvider, provider)) {
+    return DEFAULT_VAULT_EXPOSURE_CAP;
   }
-  return DEFAULT_VAULT_EXPOSURE_CAP;
+  // SAFETY: `Object.hasOwn` just proved `provider` is a key of this cluster's caps.
+  const byVault = byProvider[provider as EarnProviderId];
+  if (byVault === undefined || !Object.hasOwn(byVault, vaultAddress)) {
+    return DEFAULT_VAULT_EXPOSURE_CAP;
+  }
+  return byVault[vaultAddress] ?? null;
 }
 
 /**

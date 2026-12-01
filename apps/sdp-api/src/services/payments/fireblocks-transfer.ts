@@ -471,6 +471,9 @@ export async function cancelPendingFireblocksTransfer(
     row.custody_wallet_id,
     { ...intent, sourceAddress: row.source_address }
   );
+  // Setup failures surface before anything is claimed: nothing was sent, so the outcome is
+  // certain and the operator can simply retry the cancellation.
+  const access = await canceller.prepare();
   const { before, current } = await observeManualCancellation(ledger, row, proposal, (externalId) =>
     canceller.read(externalId)
   );
@@ -492,7 +495,7 @@ export async function cancelPendingFireblocksTransfer(
   if (requested === null) return { acknowledged: false, row: await currentRow(ledger.repo, row) };
   let acknowledged = false;
   try {
-    acknowledged = await canceller.cancel(before.id);
+    acknowledged = await canceller.cancel(before.id, access);
   } catch (error) {
     getLogger().warn(
       { transferId: row.id, ...describeError(error) },

@@ -1,11 +1,16 @@
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import * as earnShelf from "@sdp/types/earn-shelf";
 import type { MovementId } from "@sdp/types/movements";
 import type { Operation } from "@sdp/types/operations";
 import { operationResponseSchema } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
-import { CLUSTER_BY_SDP_ENVIRONMENT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import {
+  CLUSTER_BY_SDP_ENVIRONMENT,
+  WELL_KNOWN_TOKENS,
+  wellKnownMint,
+} from "@sdp/types/well-known-tokens";
 import {
   address,
   appendTransactionMessageInstruction,
@@ -234,7 +239,7 @@ function spyOnFlowBoundaries() {
   );
   vi.spyOn(admission, "assertVaultDepositAdmissible").mockResolvedValue("kamino");
   vi.spyOn(admission, "assertRecordedStrategyDepositAdmitted").mockResolvedValue(undefined);
-  vi.spyOn(catalogue, "isEarnStrategyInExecutionShelf").mockReturnValue(true);
+  vi.spyOn(catalogue, "isStrategyRowOnShelf").mockReturnValue(true);
   vi.spyOn(intentExecution, "readConfirmedBlockHeight").mockResolvedValue(50n);
 }
 const TOKEN = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -482,6 +487,180 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
 }
 
 describe("Earn core operation HTTP flow", () => {
+  it("hides Ondo and refuses deposits while a disabled, delisted holding can still withdraw", async () => {
+    await seedOperationScope("production");
+    expect(earnShelf.isEarnProviderOnShelf("ondo")).toBe(false);
+    // Exercise the real shared policy; only provider transaction I/O stays stubbed.
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    vi.mocked(admission.assertVaultDepositAdmissible).mockRestore();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    const usdy = wellKnownMint("USDY", "mainnet-beta");
+    if (usdy === undefined) throw new Error("Expected the mainnet USDY deployment");
+    const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
+      provider: "ondo",
+      providerReference: usdy,
+      name: "Ondo USDY",
+      sourceKind: "rwa",
+      underlyingSource: null,
+      depositMints: [TOKEN],
+      shareMint: usdy,
+      apyType: "variable",
+      currentApy: "0.04",
+      liquidityTerm: "instant",
+      redemptionDelayDays: null,
+      riskMetadata: {},
+      status: "active",
+      hostCluster: "mainnet-beta",
+      environment: "production",
+    });
+    if (strategy === null) throw new Error("Expected the indexed Ondo strategy");
+    await getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
+      JSON.stringify({
+        enableProductionProject: true,
+        providerOverrides: { earn: { ondo: false } },
+      }),
+      tenant.org.id,
+    ]);
+    const discovery = await request("earn/discovery?provider=ondo");
+    expect(discovery.status, await discovery.clone().text()).toBe(200);
+    expect(await discovery.json()).toMatchObject({ data: { strategies: [], total: 0 } });
+    const deposit = await request(
+      "earn/deposit",
+      "POST",
+      {
+        strategyId: strategy.id,
+        source: { ownerAddress: owner },
+        amount: { mint: TOKEN, value: "10" },
+      },
+      "hidden-ondo-deposit"
+    );
+    expect(deposit.status, await deposit.clone().text()).toBe(400);
+    expect(await deposit.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "catalogue_only" } },
+    });
+    expect(mocks.build).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+
+    await getDb(env).execute("UPDATE earn_strategies SET status = 'deprecated' WHERE id = ?", [
+      strategy.id,
+    ]);
+    await getDb(env).execute("UPDATE organizations SET settings = ? WHERE id = ?", [
+      JSON.stringify({
+        enableProductionProject: false,
+        providerOverrides: { earn: { ondo: false } },
+      }),
+      tenant.org.id,
+    ]);
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+       kind, owner_address, strategy_id, strategy_reference, vault_address, share_mint,
+       token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'production', 'ondo', 'vault_direct', ?, ?, ?, ?, ?, ?,
+       'Existing USDY holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, owner, strategy.id, usdy, usdy, usdy, TOKEN]
+    );
+    mocks.withdrawalEnabled = true;
+    const withdrawal = await request(
+      "earn/withdraw",
+      "POST",
+      { positionId, amount: { kind: "shares", value: "10" } },
+      "hidden-ondo-withdrawal"
+    );
+    expect(withdrawal.status, await withdrawal.clone().text()).toBe(202);
+    const operation = await readOperation(withdrawal);
+    expect(operation.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
+    expect(mocks.withdrawBuild).toHaveBeenCalledExactlyOnceWith(
+      env,
+      expect.objectContaining({
+        provider: "ondo",
+        positionId,
+        ownerAddress: owner,
+        vaultAddress: usdy,
+      })
+    );
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "submit-hidden-ondo-withdrawal"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "production" }, () =>
+        reconcileOperations(env)
+      )
+    );
+    expect((await readOperation(await request(`operations/${operation.id}`))).status).toBe(
+      "submitted"
+    );
+    expect(mocks.broadcast).toHaveBeenCalledOnce();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(await getDb(env).queryMany("SELECT provider, direction FROM earn_movements")).toEqual([
+      { provider: "ondo", direction: "withdrawal" },
+    ]);
+  });
+
+  it("refuses to submit a deposit whose strategy left the shelf, before any attempt", async () => {
+    const operation = await prepare();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockReturnValue(false);
+    const refused = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "off-shelf-submit"
+    );
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "catalogue_only" } },
+    });
+    expect(
+      await getDb(env).queryOne<{ attempts: number }>(
+        "SELECT count(*)::int AS attempts FROM operation_attempts WHERE operation_id=?",
+        [operation.id]
+      )
+    ).toEqual({ attempts: 0 });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("refuses a queued deposit after its provider is hidden without broadcasting exposed bytes", async () => {
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "queued-before-hide"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    expect((await readOperation(accepted)).status).toBe("queued");
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    // The fixture vault stays on the shelf, so the provider gate alone refuses
+    // in the real shared admission the worker re-checks before signing.
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    vi.spyOn(earnShelf, "isEarnProviderOnShelf").mockReturnValue(false);
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    );
+    expect(await readOperation(await request(`operations/${operation.id}`))).toMatchObject({
+      status: "awaiting_signature",
+      error: { code: "DEPOSIT_REFUSED" },
+    });
+    expect(
+      await getDb(env).queryOne<{ observation_only: boolean; signed_transaction: string }>(
+        "SELECT observation_only, signed_transaction FROM operation_attempts WHERE operation_id=?",
+        [operation.id]
+      )
+    ).toEqual({ observation_only: true, signed_transaction: signed });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+    expect(mocks.sign).not.toHaveBeenCalled();
+    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(await unfinishedCounts()).toEqual({ movements: 0, positions: 0 });
+  });
+
   it.each(["true", "false"])(
     "blocks production deposit submissions and refreshes after entitlement loss with sandbox access %s",
     async (sandboxAllowed) => {
@@ -1847,6 +2026,44 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.proposer).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
+  });
+
+  it("answers a same-key preparation after HTTP key loss with the operation a read returns", async () => {
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "execute-projected"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    );
+    const submitted = await readOperation(await request(`operations/${operation.id}`));
+    expect(submitted.resourceRef?.kind).toBe("earn.movement");
+    // The movement finalizes before the operation row catches up.
+    const finalizedAt = new Date().toISOString();
+    await getDb(env).execute(
+      "UPDATE earn_movements SET status = 'finalized', confirmed_at = ?, chain_finalized_at = ?, settled_at = ? WHERE id = ?",
+      [finalizedAt, finalizedAt, finalizedAt, submitted.resourceRef?.id]
+    );
+    await getDb(env).execute("DELETE FROM idempotency_keys WHERE idempotency_key = ?", [
+      "prepare-one",
+    ]);
+
+    const replay = await request(
+      "earn/deposit",
+      "POST",
+      { strategyId, source: { ownerAddress: owner }, amount: { mint: TOKEN, value: "10" } },
+      "prepare-one"
+    );
+    expect(replay.status, await replay.clone().text()).toBe(200);
+    const detail = await readOperation(await request(`operations/${operation.id}`));
+    expect(detail.status).toBe("completed");
+    expect(detail.result).not.toBeNull();
+    expect(await readOperation(replay)).toEqual(detail);
+    expect(mocks.build).toHaveBeenCalledTimes(1);
   });
 
   it("does not replace an exposed address transaction after expiry without outcome evidence", async () => {

@@ -1,12 +1,11 @@
 import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
-import {
-  earnDepositsNotOnPlan,
-  earnVaultDepositAvailability,
-  SURFACED_VAULT_DIRECT_EARN_PROVIDERS,
-} from "./earn-surfacing";
+import { earnVaultDepositAvailability } from "./earn-deposit-availability";
 
-const strategy: EarnStrategy = {
+const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
+  ...earnStrategyParticipation("kamino"),
   id: "earn_strategy_live",
   provider: "kamino",
   providerReference: "Kvault11111111111111111111111111111111111",
@@ -23,10 +22,11 @@ const strategy: EarnStrategy = {
   feeSponsored: false,
   createdAt: "2026-08-18T00:00:00.000Z",
   updatedAt: "2026-08-18T00:00:00.000Z",
+  capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
 };
 
 describe("earnVaultDepositAvailability", () => {
-  it("requires the strategy, environment, and organization provider to all allow deposits", () => {
+  it("requires the strategy, environment, and provider to all allow deposits", () => {
     expect(
       earnVaultDepositAvailability(strategy, "sandbox", {
         kamino: { entitled: true, configured: true, enabled: true },
@@ -48,11 +48,22 @@ describe("earnVaultDepositAvailability", () => {
       )
     ).toBe("environment_unavailable");
     expect(earnVaultDepositAvailability(strategy, "sandbox", null)).toBe("access_unavailable");
+    // Discovery's own answer: the row takes no deposits.
     expect(
-      earnVaultDepositAvailability(strategy, "sandbox", {
-        kamino: { entitled: false, configured: true, enabled: false },
-      })
-    ).toBe("provider_not_entitled");
+      earnVaultDepositAvailability(
+        {
+          ...strategy,
+          capabilities: {
+            deposit: false,
+            withdraw: true,
+            admission: "evaluated_on_prepare",
+            depositUnavailableReason: "catalogue_only",
+          },
+        },
+        "sandbox",
+        { kamino: { entitled: true, configured: true, enabled: true } }
+      )
+    ).toBe("strategy_unavailable");
     expect(
       earnVaultDepositAvailability({ ...strategy, fundable: false }, "sandbox", {
         kamino: { entitled: true, configured: true, enabled: true },
@@ -95,33 +106,34 @@ describe("earnVaultDepositAvailability", () => {
     );
   });
 
-  it("offers Ondo USDY on production while its mirrored sandbox row stays browse-only", () => {
+  it("keeps an off-shelf Ondo row unavailable even for an enabled organization", () => {
     const ondo = {
       ...strategy,
+      ...earnStrategyParticipation("ondo"),
       provider: "ondo",
       sourceKind: "rwa" as const,
       hostCluster: "mainnet-beta" as const,
       depositSlippage: { quoteRequired: true as const, defaultToleranceBps: 50 },
       withdrawalSlippage: { quoteRequired: true as const, defaultToleranceBps: 50 },
+      // Ondo is off the Earn shelf, so discovery marks its row `catalogue_only`.
+      capabilities: {
+        deposit: false,
+        withdraw: true,
+        admission: "evaluated_on_prepare" as const,
+        depositUnavailableReason: "catalogue_only" as const,
+      },
     };
     const access = {
       ondo: { entitled: true, configured: true, enabled: true },
     };
 
-    expect(earnVaultDepositAvailability(ondo, "production", access)).toBe("available");
+    expect(earnVaultDepositAvailability(ondo, "production", access)).toBe("strategy_unavailable");
     expect(earnVaultDepositAvailability({ ...ondo, fundable: false }, "sandbox", access)).toBe(
       "cluster_unavailable"
     );
-    // Entitlement is still the org's: the flip offers the row, it grants nothing.
-    expect(
-      earnVaultDepositAvailability(ondo, "production", {
-        ondo: { entitled: false, configured: true, enabled: false },
-      })
-    ).toBe("provider_not_entitled");
   });
 
   it.each([
-    [{ entitled: false, configured: false, enabled: false }, "provider_not_entitled"],
     [{ entitled: true, configured: false, enabled: false }, "provider_not_configured"],
     [{ entitled: true, configured: true, enabled: false }, "provider_disabled"],
     [{ entitled: true, configured: true, enabled: true }, "available"],
@@ -129,35 +141,7 @@ describe("earnVaultDepositAvailability", () => {
     expect(earnVaultDepositAvailability(strategy, "sandbox", { kamino: entry })).toBe(availability);
   });
 
-  it("treats a provider the access read omits as unverified, not as off the plan", () => {
+  it("treats a provider the access read omits as unverified", () => {
     expect(earnVaultDepositAvailability(strategy, "sandbox", {})).toBe("access_unavailable");
-  });
-});
-
-describe("earnDepositsNotOnPlan", () => {
-  const notEntitled = { entitled: false, configured: true, enabled: false };
-  const entitled = { entitled: true, configured: true, enabled: true };
-  const noneEntitled = Object.fromEntries(
-    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, notEntitled])
-  );
-
-  it("is true only when every offered vault provider is read as not entitled", () => {
-    expect(earnDepositsNotOnPlan(noneEntitled)).toBe(true);
-    for (const provider of SURFACED_VAULT_DIRECT_EARN_PROVIDERS) {
-      expect(earnDepositsNotOnPlan({ ...noneEntitled, [provider]: entitled })).toBe(false);
-    }
-  });
-
-  it("stays quiet when access is unread or a provider's entry is missing", () => {
-    expect(earnDepositsNotOnPlan(null)).toBe(false);
-    const [omitted, ...rest] = SURFACED_VAULT_DIRECT_EARN_PROVIDERS;
-    expect(omitted).toBeDefined();
-    expect(
-      earnDepositsNotOnPlan(Object.fromEntries(rest.map((provider) => [provider, notEntitled])))
-    ).toBe(false);
-  });
-
-  it("ignores an entitlement to a provider Earn does not offer deposits with", () => {
-    expect(earnDepositsNotOnPlan({ ...noneEntitled, hastra: entitled })).toBe(true);
   });
 });

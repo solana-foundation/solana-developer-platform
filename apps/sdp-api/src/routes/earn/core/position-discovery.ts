@@ -1,6 +1,6 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnPositionSource } from "@sdp/types/earn-core";
-import { isEarnProviderSurfaced } from "@sdp/types/provider-access";
+import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import type { EarnPositionRow } from "@/db/repositories/earn-movements.repository";
 import { encodeDiscoveredEarnPositionLocator } from "./discovered-position";
@@ -60,7 +60,7 @@ export function buildDiscoveredEarnPositionRows(
     )
   );
   return strategies.flatMap((strategy) => {
-    if (!isEarnProviderSurfaced(strategy.provider)) return [];
+    if (!isEarnProviderOnShelf(strategy.provider)) return [];
     const candidate = discoveredEarnPositionRow(strategy, input);
     if (
       candidate === null ||

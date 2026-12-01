@@ -211,36 +211,6 @@ export function formatDate(value: string | null | undefined, locale: AppLocale):
   });
 }
 
-/**
- * Compact activity timestamp: just the time when the event happened today,
- * otherwise the short date. Keeps the recent-activity preview scannable.
- */
-export function formatActivityTimestamp(
-  value: string | null | undefined,
-  locale: AppLocale
-): string {
-  if (!value) {
-    return "—";
-  }
-
-  const date = parseActivityDate(value);
-  if (Number.isNaN(date.getTime())) {
-    return value;
-  }
-
-  const now = new Date();
-  const isToday =
-    date.getFullYear() === now.getFullYear() &&
-    date.getMonth() === now.getMonth() &&
-    date.getDate() === now.getDate();
-
-  if (isToday) {
-    return date.toLocaleString(locale, { hour: "numeric", minute: "2-digit" });
-  }
-
-  return formatDate(value, locale);
-}
-
 export function asOptionalString(value: string): string | undefined {
   const trimmed = value.trim();
   return trimmed ? trimmed : undefined;

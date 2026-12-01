@@ -115,9 +115,7 @@ export const operationAmountSchema = z.strictObject({ mint: identifier, value: d
 /** The owner's wallet signs; an SDP custody wallet is the optional alternative. */
 export const operationSourceSchema = z.union([
   z.strictObject({
-    ownerAddress: identifier.describe(
-      "The wallet that signs and owns the position. It needs no registration in SDP."
-    ),
+    ownerAddress: identifier.describe("The wallet that signs and owns the position."),
   }),
   z.strictObject({
     walletId: identifier.describe(
@@ -209,7 +207,7 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
   z
     .strictObject({ type: z.literal("submit") })
     .describe(
-      "SDP custody wallets only: call /submit with actionId and version, without signedTransaction, to request the custody provider's signature."
+      "SDP custody wallets only. Call /submit with actionId and version, without signedTransaction, to request the custody provider's signature."
     ),
   z
     .strictObject({ type: z.literal("select_option") })
@@ -219,7 +217,7 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
   z
     .strictObject({ type: z.literal("refresh") })
     .describe(
-      "SDP can safely replace the unsigned transaction: call /refresh with the current actionId and version, then review again. Never use refresh to bypass an unresolved timeout."
+      "SDP can safely replace the unsigned transaction. Call /refresh with the current actionId and version, then review the new transaction. Don't use refresh to get around an unresolved timeout."
     ),
   z
     .strictObject({
@@ -230,12 +228,12 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
       handoffUrl: z.url().nullable(),
     })
     .describe(
-      "SDP custody wallets only: follow the custody provider's signing instructions, then poll this operation. Do not call /submit again."
+      "SDP custody wallets only. Follow the custody provider's signing instructions, then poll this operation. Don't call /submit again."
     ),
   z
     .strictObject({ type: z.literal("wait"), reason: z.string().min(1).max(512) })
     .describe(
-      "Poll this operation. Keep the same attempt; do not rebuild or resubmit different transaction bytes."
+      "Poll this operation. Keep the same attempt, and don't rebuild it or resubmit a different transaction."
     ),
 ]);
 
@@ -255,7 +253,7 @@ export const operationSchema = z.strictObject({
   canCancel: z
     .boolean()
     .describe(
-      "Whether state permits cancelling this preparation before any submission has been accepted. Does not grant permission or revoke exposed wallet transactions."
+      "Whether this preparation can still be cancelled, before any submission is accepted. It doesn't grant permission, and cancelling can't revoke a transaction the wallet already has."
     ),
   cancelRequestedAt: z.string().datetime().nullable(),
   error: z.strictObject({ code: identifier, message: z.string().min(1).max(2000) }).nullable(),
@@ -270,7 +268,7 @@ export const operationSchema = z.strictObject({
         .enum(["delivered", "cancelled", "recovered"])
         .nullable()
         .describe(
-          "Recovered means held assets were released; it does not mean withdrawal proceeds were paid. settledAmount is null when no returned amount is proven."
+          "recovered means held assets were released, not that withdrawal proceeds were paid. settledAmount is null when SDP can't prove a returned amount."
         ),
     })
     .nullable(),
@@ -289,7 +287,7 @@ export const submitOperationSchema = z.strictObject({
     .regex(/^[A-Za-z0-9+/]+={0,2}$/)
     .optional()
     .describe(
-      "Required for an ownerAddress source: the prepared transaction, unchanged, signed by its required signers and base64-encoded. Omit it for an SDP custody wallet, whose custody provider signs."
+      "Required for an ownerAddress source. Send the prepared transaction unchanged, signed by its required signers and base64-encoded. Omit it for an SDP custody wallet, whose custody provider signs."
     ),
 });
 
