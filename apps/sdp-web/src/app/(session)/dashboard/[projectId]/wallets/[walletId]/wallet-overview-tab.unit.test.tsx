@@ -1,16 +1,13 @@
 // @vitest-environment jsdom
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import * as activityData from "@/app/(session)/dashboard/[projectId]/wallets/wallet-activity.data";
 import * as balancesData from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balances.data";
-import {
-  type DashboardReadSeed,
-  DashboardReadSeeds,
-  seedDashboardRead,
-} from "@/lib/dashboard-read-seed";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
+import { type DashboardReadSeed, seedDashboardRead } from "@/lib/seed-dashboard-read";
 import { stubClerkSession } from "@/test/clerk";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import { stubMatchMedia } from "@/test/media-queries";
@@ -24,6 +21,8 @@ import { WalletOverviewTab } from "./wallet-overview-tab";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const UNAVAILABLE = "Tracked balances are unavailable right now. Showing wallet-reported balance.";
+const REFRESH_FAILED =
+  "The balance could not be refreshed. Showing the last balance read, which may be out of date.";
 
 // A Sandbox Project runs on devnet, where the API prices nothing: USDC is valued by its mint.
 const USDC_BALANCE: CustodyWalletTokenBalance = {
@@ -50,18 +49,21 @@ const wallet: WalletPageView = {
   canManageCustody: true,
 };
 
-function renderOverview(seeds: readonly DashboardReadSeed[]) {
-  render(
-    <DashboardReadSeeds seeds={seeds}>
-      <WalletOverviewTab
-        wallet={wallet}
-        issuedTokensPromise={Promise.resolve({})}
-        issuanceEnabled
-        onViewAllActivity={() => {}}
-      />
-    </DashboardReadSeeds>,
-    { wrapper: walletsWorkspace("admin") }
-  );
+/** Mounts the tab, awaiting the promises its parts suspend on. */
+async function renderOverview(seeds: readonly DashboardReadSeed[]) {
+  await act(async () => {
+    render(
+      <DashboardReadSeeds seeds={seeds}>
+        <WalletOverviewTab
+          wallet={wallet}
+          issuedTokensPromise={Promise.resolve({})}
+          issuanceEnabled
+          onViewAllActivity={() => {}}
+        />
+      </DashboardReadSeeds>,
+      { wrapper: walletsWorkspace("admin") }
+    );
+  });
 }
 
 /** The Balance block, under its heading. */
@@ -92,21 +94,21 @@ afterEach(() => {
 
 describe("WalletOverviewTab balance", () => {
   it("shows a dash and says the balance is unavailable when it has never been read", async () => {
-    renderOverview([]);
+    await renderOverview([]);
 
     expect(await within(balanceBlock()).findByText(UNAVAILABLE)).toBeTruthy();
     expect(within(balanceBlock()).getByText("—")).toBeTruthy();
   });
 
   it("keeps the last figure when a refresh fails, and says it may be behind", async () => {
-    renderOverview([
+    await renderOverview([
       seedDashboardRead(
         custodyQueryKeys.walletBalances({ walletId: "wallet_one" }),
         Promise.resolve([USDC_BALANCE])
       ),
     ]);
 
-    expect(await within(balanceBlock()).findByText(UNAVAILABLE)).toBeTruthy();
+    expect(await within(balanceBlock()).findByText(REFRESH_FAILED)).toBeTruthy();
     expect(required(balanceBlock().querySelector("[data-wallet-balance]")).textContent).toBe(
       "$4,000.00"
     );

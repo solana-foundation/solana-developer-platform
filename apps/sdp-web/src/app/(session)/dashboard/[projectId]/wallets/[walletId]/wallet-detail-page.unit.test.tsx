@@ -256,13 +256,15 @@ describe("WalletDetailPage", () => {
     ],
     ["invalid response", async () => Response.json({ data: {} }), { name: "ZodError" }],
   ])(
-    "propagates a connection lookup %s failure instead of rendering the wallet without it",
+    "propagates a connection lookup %s failure instead of rendering the wallet without it, reading no balances",
     async (_failure, connectionResponse, expectedError) => {
       walletOverrides = { custodyConnectionId: "connection_one" };
       vi.mocked(sdpApi.requestMemberRole).mockResolvedValue("admin");
       answering(CONNECTION_PATH, connectionResponse);
 
       await expect(renderPage()).rejects.toMatchObject(expectedError);
+      expect(requestedPaths()).toContain(CONNECTION_PATH);
+      expect(requestedPaths()).not.toContain(BALANCES_PATH);
     }
   );
 
@@ -282,6 +284,24 @@ describe("WalletDetailPage", () => {
   it.each([
     ["an error", () => Response.json({ error: { message: "upstream" } }, { status: 502 })],
     ["no balances", () => Response.json({ data: {} })],
+    [
+      "a balance missing its amount",
+      () =>
+        Response.json({
+          data: {
+            walletBalances: {
+              balances: [
+                {
+                  token: solBalance.token,
+                  mint: solBalance.mint,
+                  uiAmount: solBalance.uiAmount,
+                  decimals: solBalance.decimals,
+                },
+              ],
+            },
+          },
+        }),
+    ],
   ])("fails the seeded balances read when the API answers with %s", async (_answer, answer) => {
     answering(BALANCES_PATH, async () => answer());
 

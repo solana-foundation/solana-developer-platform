@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen } from "@testing-library/react";
-import { Suspense } from "react";
+import { act, cleanup, render, screen } from "@testing-library/react";
+import { type ReactElement, Suspense } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { DashboardSWRCache } from "@/test/swr";
 import { useDashboardRead } from "./dashboard-read";
-import { DashboardReadSeeds, seedDashboardRead } from "./dashboard-read-seed";
+import { DashboardReadSeeds } from "./dashboard-read-seed";
+import { seedDashboardRead } from "./seed-dashboard-read";
 
 const KEY = custodyQueryKeys.walletBalances({ walletId: "wallet_one" });
 
@@ -34,24 +35,26 @@ function Page({
 
 const unanswered = () => new Promise<string>(() => {});
 
+/** Mounts `page`, awaiting the seed its reader suspends on. */
+async function mount(page: ReactElement) {
+  const mounted = await act(async () => render(page, { wrapper: DashboardSWRCache }));
+  return mounted.rerender;
+}
+
 afterEach(() => {
   cleanup();
 });
 
 describe("DashboardReadSeeds", () => {
   it("gives a reader of the seeded key the server's read", async () => {
-    render(<Page seed="read by the server" mounted read={unanswered} />, {
-      wrapper: DashboardSWRCache,
-    });
+    await mount(<Page seed="read by the server" mounted read={unanswered} />);
 
     expect(await screen.findByText("read by the server")).toBeTruthy();
   });
 
   it("keeps what the browser has read over an older seed on a later mount", async () => {
     const read = vi.fn(unanswered).mockResolvedValueOnce("read by the browser");
-    const { rerender } = render(<Page seed="read by the server" mounted read={read} />, {
-      wrapper: DashboardSWRCache,
-    });
+    const rerender = await mount(<Page seed="read by the server" mounted read={read} />);
     expect(await screen.findByText("read by the browser")).toBeTruthy();
 
     rerender(<Page seed="read by the server" mounted={false} read={read} />);
