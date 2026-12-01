@@ -30,6 +30,14 @@ export type DashboardRead<Data> = (
 const REMOUNT_DEDUPE_MS = 2_000;
 
 /**
+ * How old a seed may be and still stand as the key's first read. The router keeps a visited
+ * page, seeds included, so a page returned to can hand over a seed from its first render; one
+ * older than this is shown and then read again. Server and browser clocks can differ by a few
+ * seconds, which this allows for.
+ */
+const SEED_FRESH_MS = 10_000;
+
+/**
  * What the browser last read for a key, without reading it or subscribing to it. For a
  * placeholder that should take the shape of what is about to appear, such as a skeleton with as
  * many rows as the list had last time. Undefined when the key has not been read in this session.
@@ -47,7 +55,8 @@ export function useLastDashboardRead<Data>(key: Key): Data | undefined {
  *
  * A seed is the first read: the mount that takes it does not ask again, and keeps it in the
  * browser's cache so every later mount starts from it and re-reads. A seed that failed on the
- * server arrives empty, and the browser reads the key itself.
+ * server arrives empty, and the browser reads the key itself; so does a mount handed a seed
+ * from a page the router kept, once that seed is no longer fresh.
  *
  * A changed key starts from `loading`, never from the previous key's data: pass
  * `keepPreviousData: true` only where the next key continues the same list (paging). Options
@@ -81,7 +90,7 @@ export function useDashboardRead<Data>(
   useEffect(() => {
     if (!seeded) return;
     if (data === undefined) void mutate();
-    else void mutate(data, { revalidate: false });
+    else void mutate(data, { revalidate: Date.now() - data.readAt > SEED_FRESH_MS });
   }, [seeded, data, mutate]);
 
   const control = {
