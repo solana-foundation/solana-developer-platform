@@ -8,10 +8,14 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
-import { EarnStrategyDetails } from "./earn-strategy-details";
+import {
+  EarnStrategyDetails,
+  hasStrategyDetails,
+  strategyDetailsSections,
+} from "./earn-strategy-details";
 
 type Strategy = EarnStrategy & Pick<EarnCoreStrategy, "composition">;
-type Tab = "Composition" | "Liquidity" | "Timing";
+type Section = "Composition" | "Liquidity" | "Timing";
 
 const now = Date.parse("2026-12-01T18:00:00Z");
 
@@ -89,7 +93,19 @@ const kamino = strategy({
   }),
 });
 
-async function openDetails(value: Strategy, tab: Tab = "Composition") {
+/** A vault with only its catalogue terms, like Jupiter Lend: nothing beyond its row. */
+const termsOnly = strategy({ provider: "jupiter_lend" });
+
+/** A vault whose only report is a liquidity schedule. */
+const scheduleOnly = strategy({
+  provider: "toString",
+  composition: snapshot(1, {
+    liquiditySchedule: [{ date: "2026-12-02", businessDays: 1, liquidityUsd: 2_000_000 }],
+  }),
+});
+
+/** Renders the details and opens `section`: its tab, or the lone section without a tab bar. */
+async function openDetails(value: Strategy, section: Section) {
   vi.spyOn(Date, "now").mockReturnValue(now);
   const user = userEvent.setup();
   const view = render(
@@ -97,8 +113,16 @@ async function openDetails(value: Strategy, tab: Tab = "Composition") {
       <EarnStrategyDetails strategy={value} />
     </EnglishTestI18n>
   );
-  if (tab !== "Composition") await user.click(screen.getByRole("tab", { name: tab }));
-  return { view, panel: screen.getByRole("tabpanel", { name: tab }) };
+  if (screen.queryAllByRole("tab").length === 0) {
+    return { view, panel: screen.getByRole("region", { name: section }) };
+  }
+  const tab = screen.getByRole("tab", { name: section });
+  if (tab.getAttribute("aria-selected") !== "true") await user.click(tab);
+  return { view, panel: screen.getByRole("tabpanel", { name: section }) };
+}
+
+function tabNames(): (string | null)[] {
+  return screen.queryAllByRole("tab").map((tab) => tab.textContent);
 }
 
 /** Each composition row as its [name, weight] pair, in render order. */
@@ -108,21 +132,54 @@ function compositionRows(panel: HTMLElement): string[][] {
     .map((term) => [term.textContent ?? "", term.nextElementSibling?.textContent ?? ""]);
 }
 
-describe("strategy details: one view for every vault", () => {
-  it("renders every strategy with the same three tabs", async () => {
-    for (const value of [plume, kamino, strategy({ provider: "veda" })]) {
-      const { view } = await openDetails(value);
-      expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual([
-        "Composition",
-        "Liquidity",
-        "Timing",
-      ]);
-      view.unmount();
+describe("strategy details: which vaults and sections show", () => {
+  it("offers no details for a vault that reports nothing beyond its row", () => {
+    const empty = strategy({
+      provider: "toString",
+      composition: snapshot(1, {
+        allocations: [{ reserve: "pool", marketName: "Pool", actualPct: "0" }],
+        liquiditySchedule: [],
+      }),
+    });
+    for (const value of [termsOnly, { ...kamino, composition: undefined }, empty]) {
+      expect(strategyDetailsSections(value)).toEqual([]);
+      expect(hasStrategyDetails(value)).toBe(false);
     }
   });
 
+  it("shows only the sections a vault has data for, with the term framing them", async () => {
+    expect(strategyDetailsSections(plume)).toEqual(["composition", "liquidity", "timing"]);
+    expect(strategyDetailsSections(kamino)).toEqual(["composition", "liquidity"]);
+    expect(strategyDetailsSections({ ...plume, composition: undefined })).toEqual([
+      "liquidity",
+      "timing",
+    ]);
+    const { view } = await openDetails(kamino, "Composition");
+    expect(tabNames()).toEqual(["Composition", "Liquidity"]);
+    view.unmount();
+    await openDetails(plume, "Composition");
+    expect(tabNames()).toEqual(["Composition", "Liquidity", "Timing"]);
+  });
+
+  it("drops the tab bar for a lone section", async () => {
+    expect(strategyDetailsSections(scheduleOnly)).toEqual(["liquidity"]);
+    const { panel } = await openDetails(scheduleOnly, "Liquidity");
+    expect(tabNames()).toEqual([]);
+    expect(within(panel).getByText("$2,000,000")).toBeTruthy();
+  });
+
+  it("falls back to the term alone if rendered for a vault with nothing to show", async () => {
+    const delayed = { ...termsOnly, liquidityTerm: "delayed" as const, redemptionDelayDays: 7 };
+    const { panel } = await openDetails(delayed, "Liquidity");
+    expect(tabNames()).toEqual([]);
+    expect(compositionRows(panel)).toEqual([["Redemption", "T+7 days"]]);
+    expect(within(panel).queryByText("Not published for this vault yet.")).toBeNull();
+  });
+});
+
+describe("strategy details: one view for every vault", () => {
   it("lists an RWA fund's holdings, labels its off-chain line and its liquid share", async () => {
-    const { panel } = await openDetails(plume);
+    const { panel } = await openDetails(plume, "Composition");
     expect(compositionRows(panel)).toEqual([
       ["Credit fund", "78.0%"],
       ["Off-chain assets", "20.0%"],
@@ -175,7 +232,7 @@ describe("strategy details: one view for every vault", () => {
   });
 
   it("lists a DeFi vault's pools heaviest first, its idle share last, zero rows dropped", async () => {
-    const { panel } = await openDetails(kamino);
+    const { panel } = await openDetails(kamino, "Composition");
     expect(compositionRows(panel)).toEqual([
       ["Main Market", "76.0%"],
       ["SOL/BTC Market", "23.9%"],
@@ -201,7 +258,7 @@ describe("strategy details: one view for every vault", () => {
         },
       ],
     });
-    const { panel } = await openDetails({ ...kamino, composition });
+    const { panel } = await openDetails({ ...kamino, composition }, "Composition");
     expect(compositionRows(panel)).toEqual([
       ["SOL/BTC Market", "60.0%"],
       ["Dwg1ae…1872", "40.0%"],
@@ -215,18 +272,34 @@ describe("strategy details: one view for every vault", () => {
   });
 
   it("keeps each provider's wording and links on its own vaults", async () => {
-    for (const tab of ["Composition", "Liquidity", "Timing"] as const) {
-      const { view, panel } = await openDetails(kamino, tab);
+    for (const section of ["Composition", "Liquidity"] as const) {
+      const { view, panel } = await openDetails(kamino, section);
       expect(within(panel).queryByText(/Plume/)).toBeNull();
       expect(within(panel).queryByRole("link")).toBeNull();
       view.unmount();
     }
-    const { panel } = await openDetails(plume);
+    const { panel } = await openDetails(plume, "Composition");
     expect(
       within(panel).getByRole("link", { name: "Plume liquidity and redemption guide" })
     ).toBeTruthy();
     expect(within(panel).queryByText("Held in vault")).toBeNull();
     expect(within(panel).queryByText(/Borrowers pay interest/)).toBeNull();
+  });
+
+  it("gives a provider without its own wording the neutral copy", async () => {
+    const unknown = strategy({
+      provider: "toString",
+      composition: snapshot(1, {
+        allocations: [{ reserve: "fund", marketName: "Treasury bills", actualPct: "95" }],
+        unallocated: { pct: "5" },
+      }),
+    });
+    const { panel } = await openDetails(unknown, "Composition");
+    expect(compositionRows(panel)).toEqual([
+      ["Treasury bills", "95.0%"],
+      ["Liquid assets", "5.0%"],
+    ]);
+    expect(within(panel).getByText("How the vault's reported assets are allocated.")).toBeTruthy();
   });
 });
 
@@ -238,7 +311,7 @@ describe("strategy details: snapshot freshness", () => {
       ...plume.composition,
       fetchedAt: new Date(now - 20 * 60_000).toISOString(),
     };
-    const { panel } = await openDetails({ ...plume, composition });
+    const { panel } = await openDetails({ ...plume, composition }, "Composition");
     expect(within(panel).getByText(/Last read 20 minutes ago/)).toBeTruthy();
     expect(within(panel).getByText("78.0%")).toBeTruthy();
     expect(within(panel).queryByText(/Refreshes about every/)).toBeNull();
@@ -249,8 +322,8 @@ describe("strategy details: snapshot freshness", () => {
       ...plume.composition,
       fetchedAt: new Date(now - 20 * 60_000).toISOString(),
     };
-    for (const tab of ["Liquidity", "Timing"] as const) {
-      const { view, panel } = await openDetails({ ...plume, composition }, tab);
+    for (const section of ["Liquidity", "Timing"] as const) {
+      const { view, panel } = await openDetails({ ...plume, composition }, section);
       expect(within(panel).getByRole("status").textContent).toMatch(/Last read 20 minutes ago/);
       view.unmount();
     }
@@ -261,7 +334,7 @@ describe("strategy details: snapshot freshness", () => {
       ...kamino.composition,
       asOf: new Date(now - 60 * 60_000).toISOString(),
     };
-    const { panel } = await openDetails({ ...kamino, composition });
+    const { panel } = await openDetails({ ...kamino, composition }, "Composition");
     expect(await within(panel).findByText("Refreshes about every 5 minutes.")).toBeTruthy();
     expect(within(panel).queryByText(/Last read/)).toBeNull();
   });
@@ -273,54 +346,22 @@ describe("strategy details: snapshot freshness", () => {
       ...kamino.composition,
       fetchedAt: new Date(now - 8 * 60_000).toISOString(),
     };
-    const { panel } = await openDetails({ ...kamino, composition });
+    const { panel } = await openDetails({ ...kamino, composition }, "Composition");
     expect(await within(panel).findByText("Refreshes about every 5 minutes.")).toBeTruthy();
     expect(within(panel).queryByText(/Last read/)).toBeNull();
   });
 });
 
-describe("strategy details: a vault that reports nothing yet", () => {
-  const veda = strategy({ provider: "veda", liquidityTerm: "delayed", redemptionDelayDays: 7 });
-
-  it("states each gap in the same layout instead of inventing figures", async () => {
-    const composition = await openDetails(veda);
-    expect(
-      within(composition.panel).getByText("No holdings breakdown is available for this vault yet.")
-    ).toBeTruthy();
-    // No snapshot and no provider guide: no sources footer.
-    expect(within(composition.panel).queryByText(/Data read/)).toBeNull();
-    composition.view.unmount();
-
-    const liquidity = await openDetails(veda, "Liquidity");
-    expect(compositionRows(liquidity.panel)).toEqual([["Redemption", "T+7 days"]]);
-    expect(
-      within(liquidity.panel).getByText(/Availability is checked when you prepare/)
-    ).toBeTruthy();
-    liquidity.view.unmount();
-
-    const timing = await openDetails(veda, "Timing");
-    expect(
-      within(timing.panel)
-        .getAllByRole("term")
-        .map((term) => term.textContent)
-    ).toEqual(["Deposit", "Withdrawal"]);
-    expect(within(timing.panel).getAllByText("Not published for this vault yet.")).toHaveLength(2);
-  });
-
+describe("strategy details: gaps inside a shown section", () => {
   it("never presents a provider's missing snapshot as zero liquidity", async () => {
     const missing = { ...plume, composition: undefined };
-    const composition = await openDetails(missing);
-    expect(
-      within(composition.panel).getByText("No holdings breakdown is available for this vault yet.")
-    ).toBeTruthy();
-    // The provider's guide still links; no read time is claimed.
-    expect(within(composition.panel).getByRole("link")).toBeTruthy();
-    expect(within(composition.panel).queryByText(/Data read/)).toBeNull();
-    composition.view.unmount();
-
     const liquidity = await openDetails(missing, "Liquidity");
+    expect(tabNames()).toEqual(["Liquidity", "Timing"]);
     expect(compositionRows(liquidity.panel)).toEqual([["Redemption", "T+N"]]);
     expect(within(liquidity.panel).queryByText("$0")).toBeNull();
+    // The provider's guide still links; no read time is claimed.
+    expect(within(liquidity.panel).getByRole("link")).toBeTruthy();
+    expect(within(liquidity.panel).queryByText(/Data read/)).toBeNull();
     liquidity.view.unmount();
 
     const timing = await openDetails(missing, "Timing");
@@ -328,21 +369,5 @@ describe("strategy details: a vault that reports nothing yet", () => {
     // A missing wait is stated as a gap, above the provider's own route note.
     expect(within(timing.panel).getAllByText("Not published for this vault yet.")).toHaveLength(1);
     expect(within(timing.panel).getByText(/SDP uses standard withdrawals/)).toBeTruthy();
-  });
-
-  it("gives a provider without its own wording the neutral copy", async () => {
-    const unknown = strategy({
-      provider: "toString",
-      composition: snapshot(1, {
-        allocations: [{ reserve: "fund", marketName: "Treasury bills", actualPct: "95" }],
-        unallocated: { pct: "5" },
-      }),
-    });
-    const { panel } = await openDetails(unknown);
-    expect(compositionRows(panel)).toEqual([
-      ["Treasury bills", "95.0%"],
-      ["Liquid assets", "5.0%"],
-    ]);
-    expect(within(panel).getByText("How the vault's reported assets are allocated.")).toBeTruthy();
   });
 });

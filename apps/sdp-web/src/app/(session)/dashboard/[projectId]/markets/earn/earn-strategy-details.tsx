@@ -1,5 +1,6 @@
 "use client";
 
+import { Tabs } from "@base-ui/react/tabs";
 import type { EarnStrategy } from "@sdp/types/earn";
 import {
   EARN_COMPOSITION_OFF_CHAIN_RESERVE,
@@ -7,7 +8,6 @@ import {
   type EarnCachedVaultComposition,
 } from "@sdp/types/earn-composition";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { Tab, TabList, TabPanel, Tabs } from "@solana/design-system/tabs";
 import { type ReactNode, useMemo } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -33,7 +33,9 @@ import { type StrategyDetailsCopy, strategyDetailsCopy } from "./strategy-detail
  * composition (only discovery populates it), Treasury's rows keep it optional
  * beside the catalogue fields they join.
  */
-type Strategy = EarnStrategy & Pick<EarnCoreStrategy, "composition">;
+export type StrategyForDetails = EarnStrategy & Pick<EarnCoreStrategy, "composition">;
+
+type Strategy = StrategyForDetails;
 
 type Snapshot = EarnCachedVaultComposition | undefined;
 
@@ -45,36 +47,99 @@ const SECTIONS = ["composition", "liquidity", "timing"] as const;
 
 type DetailsSection = (typeof SECTIONS)[number];
 
+const PANEL_CLASS =
+  "min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 text-meta leading-5 text-secondary outline-none";
+
+const TAB_LIST_CLASS =
+  "relative isolate mx-6 mb-5 flex shrink-0 rounded-control bg-fill-subtle p-0.5";
+
+// One weight in every state, so a label never changes width as it activates.
+const TAB_CLASS =
+  "relative z-10 flex-1 cursor-pointer rounded-control-inner px-3 py-1.5 text-meta font-medium text-secondary outline-none transition-colors duration-150 ease-out hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-strong data-[active]:text-primary motion-reduce:transition-none";
+
+// Every tab is one width, so only `translate` animates as the pill slides.
+const TAB_PILL_CLASS =
+  "absolute inset-y-0.5 left-0 z-0 w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)] rounded-control-inner bg-chip shadow-chip transition-[translate] duration-200 ease-out motion-reduce:transition-none";
+
+// A divided figure row. Hovering fades in a soft tile slightly wider than the text column
+// and brightens the row's text; the tile is a pseudo-element behind the row, so neither the
+// layout nor the dividers move, and only its opacity animates.
+const DETAIL_ROW_CLASS =
+  "relative isolate flex justify-between gap-4 py-2 transition-colors duration-150 ease-out hover:text-primary motion-reduce:transition-none before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-0.5 before:-z-10 before:rounded-control-inner before:bg-fill-subtle before:opacity-0 before:transition-opacity before:duration-150 before:ease-out hover:before:opacity-100 motion-reduce:before:transition-none";
+
+/**
+ * The sections a strategy has something of its own for, in tab order: holdings,
+ * a liquidity schedule, or timing its provider publishes. Empty when it reports
+ * nothing beyond its catalogue row, so callers offer no details at all; once
+ * there is something, the liquidity term joins to frame it.
+ *
+ * @param strategy - The strategy, with the snapshot discovery attached, if any.
+ * @returns The sections to show; empty means no details.
+ */
+export function strategyDetailsSections(strategy: Strategy): DetailsSection[] {
+  const copy = strategyDetailsCopy(strategy.provider);
+  const snapshot = strategy.composition;
+  const reported = {
+    composition: snapshot !== undefined && strategyCompositionRows(snapshot).length > 0,
+    liquidity: (snapshot?.liquiditySchedule?.length ?? 0) > 0,
+    timing:
+      snapshot?.withdrawalMinimumHours !== undefined ||
+      copy.depositTiming !== undefined ||
+      copy.withdrawalTiming !== undefined,
+  } satisfies Record<DetailsSection, boolean>;
+  if (!reported.composition && !reported.liquidity && !reported.timing) return [];
+  return SECTIONS.filter((section) => section === "liquidity" || reported[section]);
+}
+
+/**
+ * Whether a strategy has details worth opening; the one rule every info icon follows.
+ *
+ * @param strategy - The strategy, with the snapshot discovery attached, if any.
+ * @returns False when the strategy reports nothing beyond its catalogue row.
+ */
+export function hasStrategyDetails(strategy: Strategy): boolean {
+  return strategyDetailsSections(strategy).length > 0;
+}
+
 /**
  * The details every strategy shows, DeFi vault or RWA fund alike: one layout,
  * fed by the strategy's own data (its catalogue fields and the composition
  * snapshot discovery attaches) and its provider's wording
- * (`strategyDetailsCopy`). A section the strategy does not report says so;
- * nothing renders a figure the strategy did not carry, and nothing here reads
- * a provider.
+ * (`strategyDetailsCopy`). Only sections with data show, and a lone section
+ * drops the tab bar; nothing renders a figure the strategy did not carry, and
+ * nothing here reads a provider.
  */
 export function EarnStrategyDetails({ strategy }: { strategy: Strategy }) {
   const t = useTranslations();
   const copy = strategyDetailsCopy(strategy.provider);
+  // Callers gate on `hasStrategyDetails`; the liquidity term is the floor if one does not.
+  const [first = "liquidity", ...rest] = strategyDetailsSections(strategy);
+  if (rest.length === 0) {
+    return (
+      <section aria-label={t(`DashboardMarkets.strategyDetails.${first}`)} className={PANEL_CLASS}>
+        <StrategyDetailsPanel section={first} strategy={strategy} copy={copy} />
+      </section>
+    );
+  }
+  const sections = [first, ...rest];
+  // Base UI tabs, not the design-system TabList, which always draws an underline: a pill
+  // slides under the active label instead, with the segmented control's tokens.
   return (
-    <Tabs defaultValue="composition" className="flex min-h-0 flex-1 flex-col">
-      <TabList className="mx-6 mb-5 flex shrink-0 gap-1 rounded-control bg-surface-tile p-1">
-        {SECTIONS.map((section) => (
-          <Tab key={section} value={section} className="flex-1">
+    <Tabs.Root defaultValue={first} className="flex min-h-0 flex-1 flex-col">
+      <Tabs.List className={TAB_LIST_CLASS}>
+        {sections.map((section) => (
+          <Tabs.Tab key={section} value={section} className={TAB_CLASS}>
             {t(`DashboardMarkets.strategyDetails.${section}`)}
-          </Tab>
+          </Tabs.Tab>
         ))}
-      </TabList>
-      {SECTIONS.map((section) => (
-        <TabPanel
-          key={section}
-          value={section}
-          className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 text-meta leading-5 text-secondary outline-none"
-        >
+        <Tabs.Indicator className={TAB_PILL_CLASS} />
+      </Tabs.List>
+      {sections.map((section) => (
+        <Tabs.Panel key={section} value={section} className={PANEL_CLASS}>
           <StrategyDetailsPanel section={section} strategy={strategy} copy={copy} />
-        </TabPanel>
+        </Tabs.Panel>
       ))}
-    </Tabs>
+    </Tabs.Root>
   );
 }
 
@@ -184,7 +249,7 @@ function CompositionSection({ snapshot, copy }: { snapshot: Snapshot; copy: Stra
         {rows.map((row) => (
           <div
             key={row.kind === "holding" ? `holding:${row.reserve}` : "unallocated"}
-            className="flex justify-between gap-4 py-2"
+            className={DETAIL_ROW_CLASS}
           >
             <CompositionRowName row={row} copy={copy} />
             <dd className="shrink-0 tabular-nums">{formatAllocationWeight(row.pct, locale)}</dd>
@@ -263,7 +328,7 @@ function LiquiditySection({
             {t("DashboardMarkets.strategyDetails.termExplanation")}
           </p>
           <dl className="divide-y divide-border-subtle">
-            <div className="flex justify-between gap-4 py-2">
+            <div className={DETAIL_ROW_CLASS}>
               <dt>{t("DashboardMarkets.strategyDetails.redemption")}</dt>
               <dd className="shrink-0 tabular-nums">{term}</dd>
             </div>
@@ -308,7 +373,7 @@ function LiquidityTiers({ tiers }: { tiers: LiquiditySchedule }) {
       {tiers.map((tier) => (
         <div
           key={`${tier.date}-${tier.businessDays}`}
-          className="flex items-center justify-between gap-4 py-2"
+          className={`${DETAIL_ROW_CLASS} items-center`}
         >
           <dt>
             {tierDeadlineLabel(tier.businessDays, t)}

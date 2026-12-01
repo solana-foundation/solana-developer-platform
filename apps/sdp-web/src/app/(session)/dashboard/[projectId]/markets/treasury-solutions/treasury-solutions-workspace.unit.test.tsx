@@ -1078,7 +1078,7 @@ describe("TreasurySolutionsWorkspace", () => {
     );
   });
 
-  it("still opens details before the vault's first composition refresh, without inventing figures", async () => {
+  it("offers no details before the vault's first composition refresh, without inventing figures", async () => {
     const user = userEvent.setup();
     renderWorkspace();
 
@@ -1091,16 +1091,15 @@ describe("TreasurySolutionsWorkspace", () => {
     // the vault yet, so the row never shows a partial figure.
     expect(within(mainnetRow).getByText("Kamino")).toBeTruthy();
     expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
-    await user.click(
-      within(mainnetRow).getByRole("button", { name: "Show details for Kamino JLP Vault" })
-    );
+    // Nothing beyond the row to show yet, so no info icon and no dialog.
     expect(
-      await screen.findByText("No holdings breakdown is available for this vault yet.")
-    ).toBeTruthy();
+      within(mainnetRow).queryByRole("button", { name: "Show details for Kamino JLP Vault" })
+    ).toBeNull();
+    await user.click(within(mainnetRow).getByText("Kamino JLP Vault"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("keeps devnet Kamino rows' details free of a snapshot discovery never had", async () => {
-    const user = userEvent.setup();
+  it("keeps devnet Kamino rows free of details discovery never had", () => {
     renderWorkspace();
 
     // The devnet shelf's instant row shares the mainnet mirror's name: pick
@@ -1115,30 +1114,22 @@ describe("TreasurySolutionsWorkspace", () => {
     const strategyCell = within(instantRow).getAllByRole("cell")[0];
     if (!strategyCell) throw new Error("Expected the strategy cell");
     expect(within(strategyCell).getByText("Kamino · Devnet")).toBeTruthy();
-    await user.click(
-      within(strategyCell).getByRole("button", { name: "Show details for Steakhouse USDC" })
-    );
     expect(
-      await screen.findByText("No holdings breakdown is available for this vault yet.")
-    ).toBeTruthy();
+      within(strategyCell).queryByRole("button", { name: "Show details for Steakhouse USDC" })
+    ).toBeNull();
   });
 
-  it("opens tabs for a non-Kamino strategy with available liquidity and explicit gaps", async () => {
+  it("keeps a vault that reports nothing beyond its row a plain row", async () => {
     const user = userEvent.setup();
     renderWorkspace();
 
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
+    expect(delayedRow.getAttribute("aria-label")).toBeNull();
+    expect(within(delayedRow).queryByRole("button", { name: /Show details/ })).toBeNull();
     await user.click(delayedRow);
-    const details = await screen.findByRole("dialog", { name: "Details for Veda Treasury Fund" });
-    expect(
-      within(details).getByText("No holdings breakdown is available for this vault yet.")
-    ).toBeTruthy();
-    await user.click(within(details).getByRole("tab", { name: "Liquidity" }));
-    expect(within(details).getByText("T+7 days")).toBeTruthy();
-    await user.click(within(details).getByRole("tab", { name: "Timing" }));
-    expect(within(details).getAllByText("Not published for this vault yet.")).toHaveLength(2);
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 
   it("keeps positions newest first until sorted, and sorts balances, APYs and TVLs with unavailable values last", async () => {

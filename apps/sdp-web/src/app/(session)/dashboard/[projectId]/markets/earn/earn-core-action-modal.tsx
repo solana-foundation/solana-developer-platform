@@ -41,7 +41,7 @@ import {
   tokenSymbol,
 } from "./earn-format";
 import { EARN_TRANSACTION_MODAL_FRAME, STRATEGY_DETAILS_MODAL_FRAME } from "./earn-modal";
-import { EarnStrategyDetails } from "./earn-strategy-details";
+import { EarnStrategyDetails, hasStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsContent } from "./strategy-details-modal";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";
@@ -355,6 +355,9 @@ function EarnCoreActionContent({
   const stepRef = useStepFade<HTMLDivElement>(actionStep(prepared));
   const viewRef = useStepFade<HTMLDivElement>(details.isOpen ? "info" : "action");
   const strategyName = props.kind === "deposit" ? props.strategy.name : props.position.label;
+  // Only a deposit names a strategy, and only one that reports details offers them.
+  const detailed =
+    props.kind === "deposit" && hasStrategyDetails(props.strategy) ? props.strategy : undefined;
 
   return (
     <div ref={focusRef} className="flex min-h-0 flex-1 flex-col">
@@ -369,7 +372,7 @@ function EarnCoreActionContent({
           </h2>
           <p className="mt-2 flex items-center text-body text-secondary">
             <span className="min-w-0 break-words">{strategyName}</span>
-            {props.kind === "deposit" ? (
+            {detailed ? (
               <StrategyDetailsTrigger
                 detailsId={details.detailsId}
                 name={strategyName}
@@ -398,7 +401,7 @@ function EarnCoreActionContent({
             )}
           </div>
         </div>
-        {props.kind === "deposit" ? (
+        {detailed ? (
           <div
             id={details.detailsId}
             hidden={!details.isOpen}
@@ -413,7 +416,7 @@ function EarnCoreActionContent({
                 </Button>
               }
             >
-              <EarnStrategyDetails strategy={props.strategy} />
+              <EarnStrategyDetails strategy={detailed} />
             </StrategyDetailsContent>
           </div>
         ) : null}

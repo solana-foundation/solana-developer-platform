@@ -6,6 +6,11 @@ import { InfoIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslations } from "@/i18n/provider";
 import { EarnRowIdentity } from "./earn-page-blocks";
+import {
+  EarnStrategyDetails,
+  hasStrategyDetails,
+  type StrategyForDetails,
+} from "./earn-strategy-details";
 import { StrategyDetailsModal } from "./strategy-details-modal";
 import { isStrategyRowControl, useStrategyDisclosure } from "./use-strategy-disclosure";
 
@@ -37,45 +42,48 @@ export function StrategyDetailsTrigger({
   );
 }
 
-/** All catalogue rows open the same modal without intercepting their action buttons. */
+/**
+ * All catalogue rows open the same modal without intercepting their action buttons. A row
+ * whose strategy reports nothing beyond the row itself, or whose definition is still loading,
+ * stays a plain row: no info icon, no click, no "show details" name.
+ */
 export function StrategyDetailsRow({
   asset,
   name,
   detail,
   identityClassName,
   children,
-  details,
+  strategy,
   action,
-  disabled,
 }: {
   asset?: { mint: string; symbol: string };
   name: string;
   detail: string;
   identityClassName: string;
   children: ReactNode;
-  details: ReactNode;
+  /** Undefined while the strategy's definition loads. */
+  strategy: StrategyForDetails | undefined;
   action?: (close: () => void) => ReactNode;
-  /** A definition still loading hides the disclosure instead of opening empty. */
-  disabled?: boolean;
 }) {
   const { detailsId, isOpen, open, close } = useStrategyDisclosure();
   const t = useTranslations();
+  const detailed = strategy !== undefined && hasStrategyDetails(strategy) ? strategy : undefined;
   return (
     <>
       <TableRow
-        aria-label={t("DashboardMarkets.strategyDetails.show", { name })}
+        aria-label={detailed ? t("DashboardMarkets.strategyDetails.show", { name }) : undefined}
         data-earn-details-id={detailsId}
         className={
-          disabled
-            ? "cursor-default"
-            : "cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-strong"
+          detailed
+            ? "cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-strong"
+            : "cursor-default"
         }
         onClick={
-          disabled
-            ? undefined
-            : (event) => {
+          detailed
+            ? (event) => {
                 if (!isStrategyRowControl(event.target)) open();
               }
+            : undefined
         }
       >
         <TableCell className={identityClassName}>
@@ -85,23 +93,23 @@ export function StrategyDetailsRow({
             detail={
               <span className="inline-flex max-w-full items-center">
                 <span className="truncate">{detail}</span>
-                {disabled ? null : (
+                {detailed ? (
                   <StrategyDetailsTrigger detailsId={detailsId} name={name} onOpen={open} />
-                )}
+                ) : null}
               </span>
             }
           />
         </TableCell>
         {children}
       </TableRow>
-      {isOpen ? (
+      {isOpen && detailed ? (
         <StrategyDetailsModal
           detailsId={detailsId}
           name={name}
           onClose={close}
           action={action?.(close)}
         >
-          {details}
+          <EarnStrategyDetails strategy={detailed} />
         </StrategyDetailsModal>
       ) : null}
     </>

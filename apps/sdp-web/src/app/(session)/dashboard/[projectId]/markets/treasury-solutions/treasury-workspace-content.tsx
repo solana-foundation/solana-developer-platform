@@ -54,7 +54,6 @@ import {
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
-import { EarnStrategyDetails } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy-details";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -973,11 +972,14 @@ function StrategyAction({
   onDeposit,
   providerAccess,
   strategy,
+  hint = true,
 }: {
   environment: SdpEnvironment;
   onDeposit: (strategy: EarnStrategy) => void;
   providerAccess: EarnProviderAccess | null;
   strategy: EarnStrategy;
+  /** The table explains "Mainnet only" with an info hint; the details footer's words suffice. */
+  hint?: boolean;
 }) {
   const t = useTranslations();
   // A read-only member (`viewer`) sees the shelf but no way in, which the API refuses them.
@@ -1003,7 +1005,7 @@ function StrategyAction({
       <span className="min-w-0 whitespace-normal text-right" data-treasury-deposit-unavailable>
         {reason}
       </span>
-      {sandboxMainnet ? (
+      {sandboxMainnet && hint ? (
         <InfoHint
           className="shrink-0"
           text={t("DashboardMarkets.treasury.mainnetDepositUnavailable")}
@@ -1128,7 +1130,7 @@ function StrategyTable({
                   ...(strategy.hostCluster === "devnet" ? [SOLANA_CLUSTER_LABELS.devnet] : []),
                 ])}
                 identityClassName={cn(PAYMENTS_TABLE_CELL, TREASURY_STRATEGY_COLUMNS.strategy)}
-                details={<EarnStrategyDetails strategy={strategy} />}
+                strategy={strategy}
                 // A read-only member's modal footer renders nothing: the same
                 // canWrite gate the actions cell applies.
                 action={
@@ -1142,6 +1144,7 @@ function StrategyTable({
                             close();
                             onDeposit(value);
                           }}
+                          hint={false}
                         />
                       )
                     : undefined

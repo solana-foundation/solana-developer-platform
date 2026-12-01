@@ -35,7 +35,7 @@ import {
   type EarnIntegrationSections,
 } from "./earn-integration-snippets";
 import { formatProviderApy } from "./earn-market-presentation";
-import { EarnStrategyDetails } from "./earn-strategy-details";
+import { EarnStrategyDetails, hasStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsModal } from "./strategy-details-modal";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";
@@ -321,6 +321,7 @@ function StrategySelectionEmptyState({
 function StrategyDetails({ locale, strategy }: { locale: string; strategy: EarnCoreStrategy }) {
   const { detailsId, isOpen, open, close } = useStrategyDisclosure();
   const t = useTranslations();
+  const detailed = hasStrategyDetails(strategy);
   const liquidity = earnStrategyLiquidityLabel(strategy, t);
   const apy = formatProviderApy(strategy.currentApy, locale);
   const facts = [
@@ -333,9 +334,11 @@ function StrategyDetails({ locale, strategy }: { locale: string; strategy: EarnC
     <div className="flex min-w-0 flex-col gap-4">
       <p className="text-meta text-secondary tabular-nums">
         {facts.join(" · ")}
-        <StrategyDetailsTrigger detailsId={detailsId} name={strategy.name} onOpen={open} />
+        {detailed ? (
+          <StrategyDetailsTrigger detailsId={detailsId} name={strategy.name} onOpen={open} />
+        ) : null}
       </p>
-      {isOpen ? (
+      {isOpen && detailed ? (
         <StrategyDetailsModal detailsId={detailsId} name={strategy.name} onClose={close}>
           <EarnStrategyDetails strategy={strategy} />
         </StrategyDetailsModal>

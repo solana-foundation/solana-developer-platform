@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { EarnStrategy, EarnVaultPosition } from "@sdp/types/earn";
+import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import * as fundingWallets from "./deposit/earn-funding-wallets";
 import { EarnCoreActionModal, EarnOperationReview } from "./earn-core-action-modal";
+import type { StrategyForDetails } from "./earn-strategy-details";
 
 const mocks = vi.hoisted(() => ({
   deposit: vi.fn(),
@@ -83,7 +84,8 @@ function operation(overrides: Partial<Operation> = {}): Operation {
     ...overrides,
   };
 }
-const strategy: EarnStrategy = {
+// A vault reporting holdings, so the deposit dialog offers its details.
+const strategy: StrategyForDetails = {
   ...earnStrategyParticipation("provider"),
   id: "strategy",
   name: "Strategy",
@@ -101,6 +103,12 @@ const strategy: EarnStrategy = {
   feeSponsored: false,
   createdAt: "2026-11-18T12:00:00Z",
   updatedAt: "2026-11-18T12:00:00Z",
+  composition: {
+    asOf: "2026-11-18T12:00:00Z",
+    fetchedAt: "2026-11-18T12:00:00Z",
+    allocations: [{ reserve: "pool", marketName: "Main pool", actualPct: "100" }],
+    unallocated: { pct: "0" },
+  },
 };
 
 function intermediatePosition(withdrawableAmount: string): EarnVaultPosition {
