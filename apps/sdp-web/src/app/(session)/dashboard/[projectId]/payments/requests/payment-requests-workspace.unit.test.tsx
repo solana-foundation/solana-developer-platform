@@ -19,6 +19,7 @@ import {
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { stubMatchMedia } from "@/test/media-queries";
 import { testPaymentRequest } from "@/test/payment-requests";
+import { refreshFailedLine } from "@/test/read-status";
 import { refocusAfterThrottle } from "@/test/swr";
 import { walletsWorkspace } from "@/test/wallets";
 import type {
@@ -126,7 +127,7 @@ describe("PaymentRequestsWorkspace read", () => {
 
       refocusAfterThrottle();
 
-      expect(await screen.findByText(/^Refresh failed\. Last updated .+\.$/)).toBeTruthy();
+      expect(await screen.findByText(refreshFailedLine())).toBeTruthy();
       expect(screen.getByText(shown)).toBeTruthy();
       expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([LIST_PATH]);
     }

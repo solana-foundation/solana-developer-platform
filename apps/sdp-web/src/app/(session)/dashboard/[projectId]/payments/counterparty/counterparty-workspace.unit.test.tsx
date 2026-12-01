@@ -17,6 +17,7 @@ import {
 } from "@/test/dashboard-fetch";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { stubMatchMedia } from "@/test/media-queries";
+import { refreshFailedLine } from "@/test/read-status";
 import { CachedRead, refocusAfterThrottle } from "@/test/swr";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 import { filterDirectory } from "./counterparty-directory-filter";
@@ -175,7 +176,7 @@ describe("CounterpartyWorkspace read", () => {
 
     refocusAfterThrottle();
 
-    expect(await screen.findByText(/^Refresh failed\. Last updated .+\.$/)).toBeTruthy();
+    expect(await screen.findByText(refreshFailedLine())).toBeTruthy();
     expect(contactLinks()).toEqual(["Has Wallet", "No Wallet"]);
   });
 
@@ -186,7 +187,7 @@ describe("CounterpartyWorkspace read", () => {
 
     refocusAfterThrottle();
 
-    expect(await screen.findByText(/^Refresh failed\. Last updated .+\.$/)).toBeTruthy();
+    expect(await screen.findByText(refreshFailedLine())).toBeTruthy();
     expect(screen.getByText("You haven't added a contact yet")).toBeTruthy();
   });
 

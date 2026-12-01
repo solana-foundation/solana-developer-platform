@@ -31,10 +31,15 @@ import {
   setDashboardUrl,
 } from "@/test/dashboard-navigation";
 import { SANDBOX_PROJECT } from "@/test/projects";
+import { refreshFailedLine } from "@/test/read-status";
 import { required } from "@/test/required";
-import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
+import {
+  type ListedWallet,
+  listedWallet,
+  syntheticWalletAddress,
+  walletsWorkspace,
+} from "@/test/wallets";
 import { custodyQueryKeys } from "./custody-query-key";
-import type { WalletListEntry } from "./wallet-list-schema";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
@@ -44,30 +49,14 @@ const WALLETS_PATH = `/dashboard/${SANDBOX_PROJECT.id}/wallets`;
 const LIST_PATH = "/api/dashboard/wallets";
 const BALANCES_PATH = "/api/dashboard/wallets?includeBalances=true&view=summary";
 
-/** A listed wallet with every field present, so the same value seeds the list and answers it. */
-type ListedWallet = Required<WalletListEntry>;
-
 function favoritesKey(): string {
   const key = walletFavoritesKey({ userId: "user_test", orgId: "org_test" }, SANDBOX_PROJECT.id);
   if (key === null) throw new Error("The Sandbox Project has no favorites key");
   return key;
 }
 
-function makeWallet(overrides: Partial<ListedWallet>): ListedWallet {
-  return {
-    provider: "fireblocks",
-    isRuntimeExecutionAllowed: true,
-    walletId: "fb_wallet",
-    publicKey: syntheticWalletAddress(1),
-    label: "Settlement Fireblocks",
-    purpose: "transfer",
-    status: "active",
-    ...overrides,
-  };
-}
-
-const SETTLEMENT = makeWallet({});
-const OFF_RAMP = makeWallet({
+const SETTLEMENT = listedWallet({});
+const OFF_RAMP = listedWallet({
   provider: "dfns",
   walletId: "wa-offramp",
   publicKey: syntheticWalletAddress(2),
@@ -255,7 +244,7 @@ describe("search", () => {
   it("filters a long list by the search in the URL", async () => {
     openOverview("?query=vault-7");
     const many = Array.from({ length: 8 }, (_, index) =>
-      makeWallet({
+      listedWallet({
         walletId: `vault-${index}`,
         publicKey: syntheticWalletAddress(10 + index),
         label: `Vault ${index}`,
@@ -291,16 +280,14 @@ describe("empty and failed lists", () => {
     expect(walletLinks()).toHaveLength(0);
   });
 
-  it("keeps the last list when a refresh fails, and says it may be behind", async () => {
+  it("keeps the last list when a refresh fails, and says when it was read", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-30T12:00:00.000Z"));
     serve(WALLETS);
     answerList = () => dashboardErrorResponse(503, "Upstream timed out");
     await mount(WALLETS, "admin");
+    now.mockReturnValue(Date.parse("2026-12-01T12:00:00.000Z"));
     fireEvent.click(within(slot).getByRole("button", { name: "Refresh wallets and balances" }));
-    expect(
-      await screen.findByText(
-        "The wallets could not be refreshed. Showing the last list read, which may be out of date."
-      )
-    ).not.toBeNull();
+    expect(await screen.findByText(refreshFailedLine("Nov 30, 2026"))).not.toBeNull();
     expect(walletLinks()).toHaveLength(2);
   });
 

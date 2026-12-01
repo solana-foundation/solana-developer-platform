@@ -12,6 +12,7 @@ import { stubClerkSession } from "@/test/clerk";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import { stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
+import { refreshFailedLine } from "@/test/read-status";
 import { required } from "@/test/required";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
@@ -21,8 +22,6 @@ import { WalletOverviewTab } from "./wallet-overview-tab";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const UNAVAILABLE = "Tracked balances are unavailable right now. Showing wallet-reported balance.";
-const REFRESH_FAILED =
-  "The balance could not be refreshed. Showing the last balance read, which may be out of date.";
 
 // A Sandbox Project runs on devnet, where the API prices nothing: USDC is valued by its mint.
 const USDC_BALANCE: CustodyWalletTokenBalance = {
@@ -110,16 +109,18 @@ describe("WalletOverviewTab balance", () => {
     expect(within(balanceBlock()).getByText("—")).toBeTruthy();
   });
 
-  it("keeps the last figure when a refresh fails, and says it may be behind", async () => {
+  it("keeps the last figure when a refresh fails, and says when it was read", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-30T12:00:00.000Z"));
     const revisit = await renderOverview([
       seedDashboardRead(
         custodyQueryKeys.walletBalances({ walletId: "wallet_one" }),
         Promise.resolve([USDC_BALANCE])
       ),
     ]);
+    now.mockReturnValue(Date.parse("2026-12-01T12:00:00.000Z"));
     await revisit();
 
-    expect(await within(balanceBlock()).findByText(REFRESH_FAILED)).toBeTruthy();
+    expect(await within(balanceBlock()).findByText(refreshFailedLine("Nov 30, 2026"))).toBeTruthy();
     expect(required(balanceBlock().querySelector("[data-wallet-balance]")).textContent).toBe(
       "$4,000.00"
     );

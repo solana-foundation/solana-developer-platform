@@ -2,6 +2,7 @@ import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import type { OrganizationRole } from "@sdp/types/roles";
 import { type Address, address, getBase58Decoder, type Signature, signature } from "@solana/kit";
 import type { ReactNode } from "react";
+import type { WalletListEntry } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-list-schema";
 import { DashboardWorkspaceProvider } from "@/contexts/dashboard-workspace-context";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { EnglishI18n } from "./i18n";
@@ -23,6 +24,23 @@ function syntheticBytes(length: number, index: number): Uint8Array {
  */
 export function syntheticWalletAddress(index: number): Address {
   return address(getBase58Decoder().decode(syntheticBytes(32, index)));
+}
+
+/** A listed wallet with every field present, so the same value seeds the list and answers it. */
+export type ListedWallet = Required<WalletListEntry>;
+
+/** An active Fireblocks transfer wallet as the Wallets page lists it, with `overrides` applied. */
+export function listedWallet(overrides: Partial<ListedWallet>): ListedWallet {
+  return {
+    provider: "fireblocks",
+    isRuntimeExecutionAllowed: true,
+    walletId: "fb_wallet",
+    publicKey: syntheticWalletAddress(1),
+    label: "Settlement Fireblocks",
+    purpose: "transfer",
+    status: "active",
+    ...overrides,
+  };
 }
 
 /**

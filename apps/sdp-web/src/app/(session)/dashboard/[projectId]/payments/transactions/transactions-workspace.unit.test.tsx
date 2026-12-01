@@ -15,6 +15,7 @@ import {
 } from "@/test/dashboard-fetch";
 import { resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { stubMatchMedia } from "@/test/media-queries";
+import { refreshFailedLine } from "@/test/read-status";
 import { required } from "@/test/required";
 import { LEDGER_DVP_LEG, LEDGER_PAYMENT, renderTransactionsWorkspace } from "@/test/transactions";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
@@ -215,7 +216,7 @@ describe("the list's read", () => {
 
     answer = () => dashboardErrorResponse(503, "Upstream timed out");
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    const notice = await screen.findByText(/^Refresh failed\./);
+    const notice = await screen.findByText(refreshFailedLine());
     expect(notice.textContent).toBe(`Refresh failed. Last updated ${readAt().textContent}.`);
     expect(screen.getByText("Fund leg")).toBeDefined();
     expect(listReads()).toEqual([LIST_PATH, LIST_PATH]);
