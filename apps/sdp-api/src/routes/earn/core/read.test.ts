@@ -240,8 +240,8 @@ async function seedStrategy(reference: string, overrides: Partial<UpsertEarnStra
     environment: "sandbox",
     ...overrides,
   });
-  if (row) admitToTestEarnShelf(row);
   if (!row) throw new Error("missing strategy");
+  admitToTestEarnShelf(row);
   return row;
 }
 
@@ -317,8 +317,8 @@ describe("Earn core read contracts", () => {
       hostCluster: "devnet",
       environment: "sandbox",
     });
-    if (row) admitToTestEarnShelf(row);
     if (!row) throw new Error("missing strategy");
+    admitToTestEarnShelf(row);
     const response = await get(
       `discovery?id=${row.id}&provider=veda&depositMint=${TOKEN}&minApy=0.05`
     );

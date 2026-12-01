@@ -113,8 +113,8 @@ async function strategy(overrides: Partial<UpsertEarnStrategyInput> = {}) {
     environment: "sandbox",
     ...overrides,
   });
-  if (row) admitToTestEarnShelf(row);
   if (!row) throw new Error("Missing strategy fixture");
+  admitToTestEarnShelf(row);
   return row;
 }
 

@@ -184,8 +184,8 @@ async function seedStrategy(
     environment: "sandbox",
     ...overrides,
   });
-  if (strategy) admitToTestEarnShelf(strategy);
   if (!strategy) throw new Error("Failed to seed earn strategy");
+  admitToTestEarnShelf(strategy);
   return strategy;
 }
 

@@ -271,8 +271,8 @@ async function seedStrategy(overrides: Partial<UpsertEarnStrategyInput>): Promis
     environment: "sandbox",
     ...overrides,
   });
-  if (strategy) admitToTestEarnShelf(strategy);
   assert(strategy);
+  admitToTestEarnShelf(strategy);
   return strategy;
 }
 
