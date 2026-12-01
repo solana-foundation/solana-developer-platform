@@ -12,7 +12,7 @@ import { stubClerkSession } from "@/test/clerk";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import { stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
-import { refreshFailedLine } from "@/test/read-status";
+import { pinReadClock, refreshFailedLine } from "@/test/read-status";
 import { required } from "@/test/required";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
@@ -98,6 +98,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
@@ -110,14 +111,14 @@ describe("WalletOverviewTab balance", () => {
   });
 
   it("keeps the last figure when a refresh fails, and says when it was read", async () => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-30T12:00:00.000Z"));
+    const moveClock = pinReadClock("2026-11-30T12:00:00.000Z");
     const revisit = await renderOverview([
       seedDashboardRead(
         custodyQueryKeys.walletBalances({ walletId: "wallet_one" }),
         Promise.resolve([USDC_BALANCE])
       ),
     ]);
-    now.mockReturnValue(Date.parse("2026-12-01T12:00:00.000Z"));
+    moveClock("2026-12-01T12:00:00.000Z");
     await revisit();
 
     expect(await within(balanceBlock()).findByText(refreshFailedLine("Nov 30, 2026"))).toBeTruthy();

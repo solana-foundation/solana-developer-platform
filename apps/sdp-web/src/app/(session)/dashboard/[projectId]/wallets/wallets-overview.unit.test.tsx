@@ -31,7 +31,7 @@ import {
   setDashboardUrl,
 } from "@/test/dashboard-navigation";
 import { SANDBOX_PROJECT } from "@/test/projects";
-import { refreshFailedLine } from "@/test/read-status";
+import { pinReadClock, refreshFailedLine } from "@/test/read-status";
 import { required } from "@/test/required";
 import {
   type ListedWallet,
@@ -162,6 +162,7 @@ afterEach(() => {
   cleanup();
   slot.remove();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
 });
@@ -281,11 +282,11 @@ describe("empty and failed lists", () => {
   });
 
   it("keeps the last list when a refresh fails, and says when it was read", async () => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-30T12:00:00.000Z"));
+    const moveClock = pinReadClock("2026-11-30T12:00:00.000Z");
     serve(WALLETS);
     answerList = () => dashboardErrorResponse(503, "Upstream timed out");
     await mount(WALLETS, "admin");
-    now.mockReturnValue(Date.parse("2026-12-01T12:00:00.000Z"));
+    moveClock("2026-12-01T12:00:00.000Z");
     fireEvent.click(within(slot).getByRole("button", { name: "Refresh wallets and balances" }));
     expect(await screen.findByText(refreshFailedLine("Nov 30, 2026"))).not.toBeNull();
     expect(walletLinks()).toHaveLength(2);

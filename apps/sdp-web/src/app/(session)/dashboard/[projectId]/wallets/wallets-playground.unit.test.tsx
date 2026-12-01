@@ -13,7 +13,7 @@ import {
 } from "@/test/dashboard-fetch";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import { SANDBOX_PROJECT } from "@/test/projects";
-import { refreshFailedLine } from "@/test/read-status";
+import { pinReadClock, refreshFailedLine } from "@/test/read-status";
 import { refocusAfterThrottle } from "@/test/swr";
 import { type ListedWallet, listedWallet, walletsWorkspace } from "@/test/wallets";
 import { custodyQueryKeys } from "./custody-query-key";
@@ -57,18 +57,19 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  vi.unstubAllEnvs();
   vi.restoreAllMocks();
 });
 
 describe("WalletsPlayground wallet list", () => {
   it("says nothing over a current list, and keeps its wallets through a failed refresh", async () => {
-    const now = vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-30T12:00:00.000Z"));
+    const moveClock = pinReadClock("2026-11-30T12:00:00.000Z");
     await mount([SETTLEMENT]);
     expect(exampleResponse()).toContain("fb_wallet");
     expect(screen.queryByText(refreshFailedLine())).toBeNull();
 
     answerList = () => dashboardErrorResponse(503, "Upstream timed out");
-    now.mockReturnValue(Date.parse("2026-12-01T12:00:00.000Z"));
+    moveClock("2026-12-01T12:00:00.000Z");
     refocusAfterThrottle();
 
     expect(await screen.findByText(refreshFailedLine("Nov 30, 2026"))).toBeTruthy();
