@@ -36,12 +36,13 @@ describe("useDashboardRead", () => {
     await waitFor(() => expect(result.current).toMatchObject({ status: "error", error: failure }));
   });
 
-  it("reads again on refresh after a read that never answered, and says a read is in flight", async () => {
+  it("reads again on refresh, once while a read is in flight, and again once it lands", async () => {
     const retry = Promise.withResolvers<string>();
     const read = vi
       .fn<() => Promise<string>>()
       .mockRejectedValueOnce(new Error("unavailable"))
-      .mockReturnValueOnce(retry.promise);
+      .mockReturnValueOnce(retry.promise)
+      .mockResolvedValueOnce("read again");
     const { result } = renderHook(() => useDashboardRead(WALLET_ONE, read, {}), {
       wrapper: DashboardSWRCache,
     });
@@ -50,26 +51,33 @@ describe("useDashboardRead", () => {
     );
 
     act(() => result.current.refresh());
+    expect(result.current).toMatchObject({ status: "error", validating: true });
+    act(() => result.current.refresh());
 
     expect(read).toHaveBeenCalledTimes(2);
-    expect(result.current).toMatchObject({ status: "error", validating: true });
     retry.resolve("held");
     await waitFor(() =>
       expect(result.current).toMatchObject({ status: "ready", data: "held", validating: false })
     );
+    act(() => result.current.refresh());
+    await waitFor(() => expect(result.current).toMatchObject({ data: "read again" }));
+    expect(read).toHaveBeenCalledTimes(3);
   });
 
-  it("dates every read that answers, and keeps the data and its date through a failed refresh", async () => {
+  it("dates every read that answers from when it started, and keeps the data and its date through a failed refresh", async () => {
     const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const first = Promise.withResolvers<string>();
     const failure = new Error("refresh failed");
     const read = vi
       .fn<() => Promise<string>>()
-      .mockResolvedValueOnce("first")
+      .mockReturnValueOnce(first.promise)
       .mockResolvedValueOnce("second")
       .mockRejectedValueOnce(failure);
     const { result } = renderHook(() => useDashboardRead(WALLET_ONE, read, {}), {
       wrapper: DashboardSWRCache,
     });
+    now.mockReturnValue(1_500);
+    first.resolve("first");
     await waitFor(() =>
       expect(result.current).toMatchObject({ status: "ready", data: "first", readAt: 1_000 })
     );
