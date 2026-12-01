@@ -38,11 +38,9 @@ describe("useClientNow", () => {
   it("reads the clock before the first paint of a client-only mount, so nothing flashes", () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
-    const actEnvironment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
-    const previous = actEnvironment.IS_REACT_ACT_ENVIRONMENT;
     // Outside act, `flushSync` returns before passive effects run, so only a
     // layout effect can have put the time on screen by then.
-    actEnvironment.IS_REACT_ACT_ENVIRONMENT = false;
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", false);
     const container = document.createElement("div");
     const root = createRoot(container);
     try {
@@ -50,7 +48,7 @@ describe("useClientNow", () => {
       expect(container.textContent).toBe(String(NOW));
     } finally {
       flushSync(() => root.unmount());
-      actEnvironment.IS_REACT_ACT_ENVIRONMENT = previous;
+      vi.unstubAllGlobals();
     }
   });
 });
