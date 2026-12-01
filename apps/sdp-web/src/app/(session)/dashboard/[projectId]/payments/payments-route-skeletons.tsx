@@ -92,7 +92,7 @@ const LIST_TOOLBAR_SKELETONS = {
   "counterparty-directory": { blocks: ["rows-per-page", "search"], className: null },
   "payment-requests": { blocks: ["search"], className: "[--input-height-lg:1.875rem]" },
   "recurring-payments": { blocks: ["search"], className: "[--input-height-lg:1.875rem]" },
-} satisfies Record<ListSkeletonVariant, ListToolbarSkeletonSpec>;
+} as const satisfies Record<ListSkeletonVariant, ListToolbarSkeletonSpec>;
 
 function ListToolbarSkeletonBlockView({ block }: { block: ListToolbarSkeletonBlock }) {
   switch (block) {
