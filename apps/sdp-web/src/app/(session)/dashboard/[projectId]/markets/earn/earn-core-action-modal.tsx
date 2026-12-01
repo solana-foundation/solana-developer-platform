@@ -343,6 +343,8 @@ function EarnCoreActionContent({
 }) {
   const t = useTranslations();
   const preparation = useEarnPreparation(props);
+  // The review's own requests join the preparation's, so the details trigger also waits on them.
+  const [reviewPending, setReviewPending] = useState(false);
   const { prepared, setPrepared } = preparation;
   const focusRef = useModalFocus({
     focusKey: details.isOpen ? "provider-details" : (prepared?.id ?? "details"),
@@ -372,7 +374,7 @@ function EarnCoreActionContent({
                 detailsId={details.detailsId}
                 name={strategyName}
                 onOpen={details.open}
-                disabled={preparation.busy}
+                disabled={preparation.busy || reviewPending}
               />
             ) : null}
           </p>
@@ -385,6 +387,7 @@ function EarnCoreActionContent({
                   props.onUpdated?.(operation);
                 }}
                 onDone={props.onClose}
+                onPendingChange={setReviewPending}
                 foreground
                 shareMint={
                   props.kind === "deposit" ? props.strategy.shareMint : props.position.shareMint
@@ -634,6 +637,7 @@ export function EarnOperationReview({
   operation: initial,
   onUpdated,
   onDone,
+  onPendingChange,
   shareMint,
   foreground,
 }: {
@@ -641,6 +645,8 @@ export function EarnOperationReview({
   onUpdated?: (operation: Operation) => void;
   /** Closes the dialog hosting this review; activity rows leave it out. */
   onDone?: () => void;
+  /** Reports this review's requests, so the hosting dialog keeps its controls disabled while one runs. */
+  onPendingChange?: (pending: boolean) => void;
   /** The strategy's share mint, so amounts in it read as shares; unknown leaves mints as they are. */
   shareMint?: string;
   /** Set by the dialog the viewer has open: its recent operation joins the shared one-second observation batch. */
@@ -658,7 +664,13 @@ export function EarnOperationReview({
   const expired =
     operation.terms.expiresAt !== null && Date.parse(operation.terms.expiresAt) <= Date.now();
 
-  const { busy, error, act } = useEarnOperationActions(operation, onUpdated, update, refresh);
+  const { busy, error, act } = useEarnOperationActions(
+    operation,
+    onUpdated,
+    update,
+    refresh,
+    onPendingChange
+  );
 
   const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
   const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];
@@ -978,7 +990,8 @@ function useEarnOperationActions(
   operation: Operation,
   onUpdated: ((operation: Operation) => void) | undefined,
   update: (operation: Operation) => Promise<Operation | undefined>,
-  refresh: () => Promise<Operation | undefined>
+  refresh: () => Promise<Operation | undefined>,
+  onPendingChange?: (pending: boolean) => void
 ) {
   const t = useTranslations();
   const [busy, setBusy] = useState(false);
@@ -991,6 +1004,7 @@ function useEarnOperationActions(
     if (busy) return;
     if (action === "cancel" && !operation.canCancel) return;
     setBusy(true);
+    onPendingChange?.(true);
     setError(undefined);
     try {
       const fingerprint = JSON.stringify([
@@ -1011,6 +1025,7 @@ function useEarnOperationActions(
       setError(caught instanceof Error ? caught.message : t("DashboardEarn.core.actionFailed"));
     } finally {
       setBusy(false);
+      onPendingChange?.(false);
     }
   }
 

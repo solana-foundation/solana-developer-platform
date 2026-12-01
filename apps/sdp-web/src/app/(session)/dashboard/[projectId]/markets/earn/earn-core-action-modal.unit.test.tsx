@@ -446,6 +446,25 @@ describe("Earn operation review", () => {
     expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(false);
   });
 
+  it("keeps the details trigger locked while the prepared action's request is in flight", async () => {
+    mocks.deposit.mockResolvedValue(operation());
+    let finish: ((value: Operation) => void) | undefined;
+    mocks.submit.mockReturnValue(
+      new Promise<Operation>((resolve) => {
+        finish = resolve;
+      })
+    );
+    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
+    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(true);
+    await act(async () =>
+      finish?.(operation({ status: "queued", nextAction: { type: "wait", reason: "Queued" } }))
+    );
+    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(false);
+  });
+
   it("locks the withdrawal's unit and All choice while its preparation is in flight", async () => {
     let finish: ((value: Operation) => void) | undefined;
     mocks.withdraw.mockReturnValue(
