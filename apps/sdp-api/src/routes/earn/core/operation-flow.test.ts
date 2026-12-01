@@ -2028,6 +2028,44 @@ describe("Earn core operation HTTP flow", () => {
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
   });
 
+  it("answers a same-key preparation after HTTP key loss with the operation a read returns", async () => {
+    const operation = await prepare();
+    const accepted = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "execute-projected"
+    );
+    expect(accepted.status, await accepted.clone().text()).toBe(202);
+    await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>
+      runInClusterScope({ projectId: null, environment: "sandbox" }, () => reconcileOperations(env))
+    );
+    const submitted = await readOperation(await request(`operations/${operation.id}`));
+    expect(submitted.resourceRef?.kind).toBe("earn.movement");
+    // The movement finalizes before the operation row catches up.
+    const finalizedAt = new Date().toISOString();
+    await getDb(env).execute(
+      "UPDATE earn_movements SET status = 'finalized', confirmed_at = ?, chain_finalized_at = ?, settled_at = ? WHERE id = ?",
+      [finalizedAt, finalizedAt, finalizedAt, submitted.resourceRef?.id]
+    );
+    await getDb(env).execute("DELETE FROM idempotency_keys WHERE idempotency_key = ?", [
+      "prepare-one",
+    ]);
+
+    const replay = await request(
+      "earn/deposit",
+      "POST",
+      { strategyId, source: { ownerAddress: owner }, amount: { mint: TOKEN, value: "10" } },
+      "prepare-one"
+    );
+    expect(replay.status, await replay.clone().text()).toBe(200);
+    const detail = await readOperation(await request(`operations/${operation.id}`));
+    expect(detail.status).toBe("completed");
+    expect(detail.result).not.toBeNull();
+    expect(await readOperation(replay)).toEqual(detail);
+    expect(mocks.build).toHaveBeenCalledTimes(1);
+  });
+
   it("does not replace an exposed address transaction after expiry without outcome evidence", async () => {
     const operation = await prepare();
     await getDb(env).execute(
