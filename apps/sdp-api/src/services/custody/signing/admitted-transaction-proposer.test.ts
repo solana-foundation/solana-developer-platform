@@ -208,6 +208,7 @@ describe("Earn sign-only transaction proposer", () => {
         inScope(() => create(port, admitted, access).read(request))
       ).rejects.toMatchObject({
         statusCode: 409,
+        message: "Provider proposal does not match its recorded transaction",
       });
     }
   );

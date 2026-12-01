@@ -10,7 +10,13 @@ import {
 } from "@/db/identity";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import * as credentialSecretStore from "@/services/credential-secret-store";
-import { createOrgTransferProposalRecovery } from "@/services/solana/signer";
+import {
+  createOrgSigningProposalStatusReader,
+  createOrgTransferDestinationCheckForCustodyWallet,
+  createOrgTransferProposalCanceller,
+  createOrgTransferProposalReader,
+  createOrgTransferProposalRecovery,
+} from "@/services/solana/signer";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { insertTestCustodyWalletRow } from "@/test/helpers/custody";
@@ -18,6 +24,7 @@ import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
+  seedUnreadPrivyWallet,
 } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -446,5 +453,117 @@ describe("retained proposal recovery waist", () => {
     const admission = asKey(() => controller.admit());
     await expect(admission).rejects.toBe(unavailable);
     await expect(admission).rejects.not.toBeInstanceOf(ProposalAdmissionRefusedError);
+  });
+});
+
+describe("retained Fireblocks wallet resolution", () => {
+  const privyWalletId = "cwlt_proposal_recovery_privy";
+  const transferMismatch = "Fireblocks connection does not match the payment intent";
+  const retained: {
+    name: string;
+    mismatch: string;
+    open: (walletId: string) => Promise<void>;
+  }[] = [
+    {
+      name: "the transfer reader",
+      mismatch: transferMismatch,
+      open: async (walletId) => {
+        await createOrgTransferProposalReader(
+          testEnv,
+          organizationId,
+          projectId,
+          walletId,
+          binding
+        );
+      },
+    },
+    {
+      name: "the transfer canceller",
+      mismatch: transferMismatch,
+      open: async (walletId) => {
+        await createOrgTransferProposalCanceller(
+          testEnv,
+          organizationId,
+          projectId,
+          walletId,
+          binding
+        );
+      },
+    },
+    {
+      name: "transfer recovery",
+      mismatch: transferMismatch,
+      open: async (walletId) => {
+        const controller = await createOrgTransferProposalRecovery<"payments">(
+          testEnv,
+          organizationId,
+          projectId,
+          walletId,
+          binding,
+          "payments.transfer"
+        );
+        await controller.read("xfr_original");
+      },
+    },
+    {
+      name: "the signing proposal status read",
+      mismatch: "Fireblocks connection does not match the signing proposal",
+      open: async (walletId) => {
+        await createOrgSigningProposalStatusReader(
+          testEnv,
+          organizationId,
+          projectId,
+          walletId,
+          binding
+        );
+      },
+    },
+  ];
+
+  it.each(retained)(
+    "$name answers 404 for a missing wallet and its own 409 for a wallet outside a Fireblocks Connection",
+    async ({ open, mismatch }) => {
+      await seedUnreadPrivyWallet(getDb(env), {
+        organizationId,
+        projectId,
+        createdBy: userId,
+        custodyWalletId: privyWalletId,
+        walletId: "privy_wallet_proposal_recovery",
+        publicKey: otherWalletAddress,
+      });
+      const secretRead = vi.spyOn(credentialSecretStore, "createCredentialSecretStore");
+      const fetch = vi.spyOn(globalThis, "fetch");
+      await expect(open("cwlt_proposal_recovery_missing")).rejects.toMatchObject({
+        code: "NOT_FOUND",
+        message: "Custody wallet not found",
+      });
+      await expect(open(privyWalletId)).rejects.toMatchObject({
+        code: "CONFLICT",
+        message: mismatch,
+      });
+      expect(secretRead).not.toHaveBeenCalled();
+      expect(fetch).not.toHaveBeenCalled();
+    }
+  );
+
+  it("gives the signing status read and Pay's destination advisory no way to propose or cancel", async () => {
+    const statusRead = await createOrgSigningProposalStatusReader(
+      testEnv,
+      organizationId,
+      projectId,
+      custodyWalletId,
+      binding
+    );
+    const advisory = required(
+      await createOrgTransferDestinationCheckForCustodyWallet<"payments">(
+        testEnv,
+        organizationId,
+        projectId,
+        custodyWalletId,
+        "payments.transfer"
+      )
+    );
+    expect(Object.keys(statusRead)).toEqual(["status"]);
+    expect(Object.keys(advisory)).toEqual(["checkDestination"]);
   });
 });
