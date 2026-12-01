@@ -1,6 +1,10 @@
-import { createCustodyProposalState } from "@sdp/types/custody-proposals";
+import {
+  type CustodyProposalState,
+  createCustodyProposalState,
+} from "@sdp/types/custody-proposals";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
+import type { DatabaseClient } from "@/db/client";
+import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
 import type {
   CustodyProposalCanceller,
@@ -21,12 +25,38 @@ const access: ProposalAccess = {
   accountFingerprint: "account_original",
   assetId: "SOL_TEST",
 };
+const scope = { organizationId: "org_recovery", projectId: "prj_recovery" };
 
-function signingRow(stateOverrides: Partial<ReturnType<typeof createCustodyProposalState>>) {
+/** The spied repository methods replace every read and write; the client itself is never used. */
+const unusedDb: DatabaseClient = {
+  prepare: () => {
+    throw new Error("unexpected database use");
+  },
+  queryOne: () => {
+    throw new Error("unexpected database use");
+  },
+  queryMany: () => {
+    throw new Error("unexpected database use");
+  },
+  execute: () => {
+    throw new Error("unexpected database use");
+  },
+  batch: () => {
+    throw new Error("unexpected database use");
+  },
+  transaction: () => {
+    throw new Error("unexpected database use");
+  },
+};
+
+/** A sign-only proposal row, fully typed so a missing field fails typecheck. */
+function signingRow(
+  stateOverrides: Partial<CustodyProposalState> = {}
+): FireblocksSigningProposalRow {
   return {
     id: "sgn_recovery",
-    organization_id: "org_recovery",
-    project_id: "prj_recovery",
+    organization_id: scope.organizationId,
+    project_id: scope.projectId,
     custody_wallet_id: "cw_recovery",
     kind: "sign_only",
     payment_transfer_id: null,
@@ -52,7 +82,7 @@ function signingRow(stateOverrides: Partial<ReturnType<typeof createCustodyPropo
       providerStatus: "PENDING_AUTHORIZATION",
       ...stateOverrides,
     },
-  } as unknown as FireblocksSigningProposalRow;
+  };
 }
 
 /** A stopped request with no recorded cancellation attempt: a claim may proceed immediately. */
@@ -61,6 +91,21 @@ function cancellableRow() {
     authorizationState: "refused",
     refusal: { at: NOW, reason: "operator_cancelled", message: "The request was stopped" },
   });
+}
+
+/** The real repository, with the methods `cancelFireblocksSigningProposal` calls spied. */
+function cancelRepo(methods: {
+  require: FireblocksProposalsRepository["require"];
+  claimCancellation: FireblocksProposalsRepository["claimCancellation"];
+  recordCancellation?: FireblocksProposalsRepository["recordCancellation"];
+}): FireblocksProposalsRepository {
+  const repo = new FireblocksProposalsRepository(unusedDb, scope);
+  vi.spyOn(repo, "require").mockImplementation(methods.require);
+  vi.spyOn(repo, "claimCancellation").mockImplementation(methods.claimCancellation);
+  vi.spyOn(repo, "recordCancellation").mockImplementation(
+    methods.recordCancellation ?? (async () => undefined)
+  );
+  return repo;
 }
 
 describe("cancelFireblocksSigningProposal", () => {
@@ -78,10 +123,10 @@ describe("cancelFireblocksSigningProposal", () => {
 
   it("re-checks the cancellation guard on a fresh row before resolving access", async () => {
     // The tick's row still looks cancellable, but a concurrent viewer's observation moved it.
-    const repo = {
-      require: vi.fn(async () => signingRow({})),
-      claimCancellation: vi.fn(async () => null),
-    } as unknown as FireblocksProposalsRepository;
+    const repo = cancelRepo({
+      require: async () => signingRow(),
+      claimCancellation: async () => null,
+    });
     expect(await cancelFireblocksSigningProposal(env, repo, cancellableRow())).toEqual({
       attempted: false,
       acknowledged: false,
@@ -92,12 +137,11 @@ describe("cancelFireblocksSigningProposal", () => {
 
   it("builds access from the fresh row once the guard passes, then claims and cancels", async () => {
     const fresh = cancellableRow();
-    const repo = {
-      require: vi.fn(async () => fresh),
-      claimCancellation: vi.fn(async () => fresh),
-      recordCancellation: vi.fn(async () => undefined),
-    } as unknown as FireblocksProposalsRepository;
-    expect(await cancelFireblocksSigningProposal(env, repo, signingRow({}))).toEqual({
+    const repo = cancelRepo({
+      require: async () => fresh,
+      claimCancellation: async () => fresh,
+    });
+    expect(await cancelFireblocksSigningProposal(env, repo, signingRow())).toEqual({
       attempted: true,
       acknowledged: true,
     });
@@ -116,11 +160,10 @@ describe("cancelFireblocksSigningProposal", () => {
 
   it("never claims the attempt when access setup fails", async () => {
     prepare.mockRejectedValueOnce(new Error("KMS unavailable"));
-    const repo = {
-      require: vi.fn(async () => cancellableRow()),
-      claimCancellation: vi.fn(async () => null),
-      recordCancellation: vi.fn(async () => undefined),
-    } as unknown as FireblocksProposalsRepository;
+    const repo = cancelRepo({
+      require: async () => cancellableRow(),
+      claimCancellation: async () => null,
+    });
     await expect(cancelFireblocksSigningProposal(env, repo, cancellableRow())).rejects.toThrow(
       "KMS unavailable"
     );
