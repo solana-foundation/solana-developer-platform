@@ -1,19 +1,19 @@
 import { Buffer } from "node:buffer";
 import { type Address, assertIsAddress } from "@solana/addresses";
-import {
-  createSignatureDictionary,
-  extractSignatureFromWireTransaction,
-  SignerErrorCode,
-  type SolanaSigner,
-  throwSignerError,
-} from "@solana/keychain-core";
 import type {
   Base64EncodedWireTransaction,
+  MessagePartialSigner,
+  SignatureBytes,
   Transaction,
+  TransactionPartialSigner,
   TransactionWithinSizeLimit,
   TransactionWithLifetime,
 } from "@solana/kit";
-import { getBase64EncodedWireTransaction } from "@solana/kit";
+import {
+  getBase64EncodedWireTransaction,
+  getBase64Encoder,
+  getTransactionDecoder,
+} from "@solana/kit";
 import type { SignableMessage, SignatureDictionary } from "@solana/signers";
 import type {
   DfnsApiClient,
@@ -29,7 +29,40 @@ const SIGNATURE_MAX_POLL_ATTEMPTS = 50;
 const SOLANA_BLOCKCHAIN_KIND = "Solana";
 const TERMINAL_SUCCESS_STATUSES = new Set<DfnsSignatureStatus>(["Signed", "Confirmed"]);
 const TERMINAL_FAILURE_STATUSES = new Set<DfnsSignatureStatus>(["Failed", "Rejected"]);
-type SignatureBytes = Parameters<typeof createSignatureDictionary>[0]["signature"];
+
+const SignerErrorCode = {
+  CONFIG_ERROR: "SIGNER_CONFIG_ERROR",
+  HTTP_ERROR: "SIGNER_HTTP_ERROR",
+  REMOTE_API_ERROR: "SIGNER_REMOTE_API_ERROR",
+  SIGNER_NOT_INITIALIZED: "SIGNER_NOT_INITIALIZED",
+  SIGNING_FAILED: "SIGNER_SIGNING_FAILED",
+} as const;
+
+type SignerErrorCode = (typeof SignerErrorCode)[keyof typeof SignerErrorCode];
+
+interface SignerErrorContext {
+  message: string;
+  cause?: unknown;
+  address?: string;
+}
+
+// Same name, codes and context shape as the keychain signers' error, and deliberately not a
+// `SigningError`: API error handling treats Dfns signer failures as unrecognised errors.
+class SignerError extends Error {
+  readonly code: SignerErrorCode;
+  readonly context: SignerErrorContext;
+
+  constructor(code: SignerErrorCode, context: SignerErrorContext) {
+    super(context.message);
+    this.name = "SignerError";
+    this.code = code;
+    this.context = context;
+  }
+}
+
+function throwSignerError(code: SignerErrorCode, context: SignerErrorContext): never {
+  throw new SignerError(code, context);
+}
 
 export interface DfnsSignerConfig {
   /** DFNS API client configured with org credentials */
@@ -42,7 +75,9 @@ export interface DfnsSignerConfig {
   providerLabel?: string;
 }
 
-export class DfnsSigner<TAddress extends string = string> implements SolanaSigner<TAddress> {
+export class DfnsSigner<TAddress extends string = string>
+  implements TransactionPartialSigner<TAddress>, MessagePartialSigner<TAddress>
+{
   readonly address!: Address<TAddress>;
 
   private readonly client: DfnsApiClient;
@@ -462,6 +497,37 @@ function extractSignedTransactionBytes(
   throwSignerError(SignerErrorCode.REMOTE_API_ERROR, {
     message: `${providerLabel} response does not contain a parsable signed transaction payload`,
   });
+}
+
+function createSignatureDictionary({
+  signature,
+  signerAddress,
+}: {
+  signature: SignatureBytes | null | undefined;
+  signerAddress: Address;
+}): SignatureDictionary {
+  assertIsAddress(signerAddress);
+  if (!signature) {
+    throwSignerError(SignerErrorCode.SIGNING_FAILED, {
+      address: signerAddress,
+      message: `No signature found for address ${signerAddress}`,
+    });
+  }
+  return Object.freeze({ [signerAddress]: signature });
+}
+
+function extractSignatureFromWireTransaction({
+  base64WireTransaction,
+  signerAddress,
+}: {
+  base64WireTransaction: Base64EncodedWireTransaction;
+  signerAddress: Address;
+}): SignatureDictionary {
+  assertIsAddress(signerAddress);
+  const { signatures } = getTransactionDecoder().decode(
+    getBase64Encoder().encode(base64WireTransaction)
+  );
+  return createSignatureDictionary({ signature: signatures[signerAddress], signerAddress });
 }
 
 function sleep(ms: number): Promise<void> {
