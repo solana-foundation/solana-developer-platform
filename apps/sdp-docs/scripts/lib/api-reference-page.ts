@@ -12,6 +12,13 @@ import {
 } from "@sdp/api-catalog/reference";
 import { buildSnippets, SNIPPET_LANGUAGES, type SnippetLanguage } from "@sdp/api-catalog/snippets";
 import { stringify as stringifyYaml } from "yaml";
+import {
+  FACT_SEPARATOR,
+  REQUIRED_FACT,
+  RESPONSES_HEADING,
+  SAME_FIELDS_LEAD,
+  VARIANT_LEADS,
+} from "@/lib/api-reference-format";
 import { canonicalSite } from "@/lib/site";
 
 /**
@@ -161,9 +168,9 @@ function schemaFacts(schema: ApiSchema): string[] {
 function variantLead(mode: ApiSchema["variantMode"]): string {
   switch (mode) {
     case "oneOf":
-      return "One of:";
+      return VARIANT_LEADS.oneOf;
     case "anyOf":
-      return "Any of:";
+      return VARIANT_LEADS.anyOf;
     case null:
       throw new Error("Variants with no oneOf or anyOf");
     default: {
@@ -202,7 +209,9 @@ function childLines(schema: ApiSchema, depth: number): string[] {
   if (schema.variants.length > 0) {
     lines.push(indented(variantLead(schema.variantMode), depth), "");
     for (const variant of schema.variants) {
-      const head = [`**${mdxText(variant.title)}**`, ...schemaFacts(variant.schema)].join(" · ");
+      const head = [`**${mdxText(variant.title)}**`, ...schemaFacts(variant.schema)].join(
+        FACT_SEPARATOR
+      );
       lines.push(indented(`- ${head}`, depth), "");
       lines.push(...childLines(variant.schema, depth + 1));
     }
@@ -222,9 +231,9 @@ function fieldLines(
   depth: number
 ): string[] {
   const head = [`**${label}**`, codeSpan(typeLabel(schema))];
-  if (required) head.push("required");
+  if (required) head.push(REQUIRED_FACT);
   head.push(...schemaFacts(schema));
-  const lines = [indented(`- ${head.join(" · ")}`, depth), ""];
+  const lines = [indented(`- ${head.join(FACT_SEPARATOR)}`, depth), ""];
   if (description !== null) lines.push(indented(mdxText(description), depth + 1), "");
   lines.push(...childLines(schema, depth + 1));
   return lines;
@@ -263,8 +272,8 @@ function parameterSections(parameters: ApiParameter[]): string[] {
 
 function requestBodySection(body: ApiRequestBody): string[] {
   const facts = [codeSpan(body.contentType)];
-  if (body.required) facts.push("required");
-  const lines = ["## Request body", "", facts.join(" · "), ""];
+  if (body.required) facts.push(REQUIRED_FACT);
+  const lines = ["## Request body", "", facts.join(FACT_SEPARATOR), ""];
   if (body.description !== null) lines.push(mdxText(body.description), "");
   lines.push(...childLines(body.schema, 0));
   return lines;
@@ -290,7 +299,7 @@ function responseLine(response: ApiResponse): string {
  */
 function responsesSection(responses: ApiResponse[]): string[] {
   const listedBy = new Map<string, string>();
-  const lines = ["## Responses", ""];
+  const lines = [`## ${RESPONSES_HEADING}`, ""];
   for (const response of responses) {
     lines.push(responseLine(response), "");
     if (response.body.kind === "empty") continue;
@@ -301,7 +310,7 @@ function responsesSection(responses: ApiResponse[]): string[] {
       listedBy.set(key, response.status);
       lines.push(...fields);
     } else {
-      lines.push(indented(`Same fields as ${codeSpan(listed)}.`, 1), "");
+      lines.push(indented(`${SAME_FIELDS_LEAD}${codeSpan(listed)}.`, 1), "");
     }
   }
   return lines;

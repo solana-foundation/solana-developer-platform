@@ -1745,80 +1745,270 @@ body {
   line-height: var(--line-height-meta);
 }
 
-.is-api-reference .launch-mdx-unordered-list {
-  gap: 0;
+/* An operation's fields (`layoutOperationFields`, src/lib/api-reference-fields.ts): a row per
+   field, its name, type and facts on one line and its description below. What nests under a field
+   folds behind a pill (`<ApiFold>`) that becomes the header of the box it opens. */
+.is-api-reference .launch-api-fields {
+  display: block;
   margin: 4px 0 20px;
-  padding-left: 0;
+  padding: 0;
   list-style: none;
 }
 
-.is-api-reference .launch-mdx-unordered-list > .launch-mdx-list-item {
+.is-api-reference :is(.launch-api-field, .launch-api-variant) {
+  margin: 0;
   padding: 12px 0;
+}
+
+.is-api-reference
+  :is(.launch-api-field, .launch-api-variant)
+  + :is(.launch-api-field, .launch-api-variant) {
   border-top: 1px solid var(--rule-faint);
+}
+
+.launch-api-field-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 10px;
+  margin: 0;
+  color: var(--ink-tertiary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-body);
+}
+
+.launch-api-field-name {
+  min-width: 0;
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-body);
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+
+.launch-api-field-type {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.launch-api-field-required {
+  color: var(--ink-secondary);
+}
+
+.launch-api-field-facts {
+  min-width: 0;
+}
+
+/* A value in the facts (an allowed value, a default, a pattern): a quiet chip that moves to the
+   next line whole instead of splitting at a hyphen or dot. */
+.launch-api-field-facts code {
+  display: inline-block;
+  max-width: 100%;
+  padding: 0 5px;
+  border: 0;
+  border-radius: var(--corner-control-inner);
+  background: var(--wash-strong);
+  color: var(--ink-secondary);
+  font-size: 12px;
+  line-height: 18px;
+}
+
+/* The commas between values stay for screen readers and copied text; the chips space them. */
+.launch-api-value-comma {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.is-api-reference .launch-api-field-description {
+  max-width: 68ch;
+  margin: 4px 0 0;
+  color: var(--ink-secondary);
   font-size: var(--font-size-body);
   line-height: 1.6;
 }
 
-/* Nested fields hang off their parent on a guide rule. */
-.is-api-reference .launch-mdx-list-item .launch-mdx-unordered-list {
-  margin: 10px 0 0;
-  padding-left: 16px;
+/* `One of:` above a field's variants, each a titled group of its own fields. */
+.is-api-reference .launch-api-variant-lead {
+  margin: 12px 0 0;
+  color: var(--ink-tertiary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+}
+
+.is-api-reference .launch-api-variant {
+  padding-bottom: 4px;
+}
+
+.is-api-reference .launch-api-variant-head {
+  margin: 0;
+  color: var(--ink);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-body);
+}
+
+.is-api-reference .launch-api-variant > .launch-api-fields {
+  margin: 6px 0 0;
+  padding-left: 14px;
   border-left: 1px solid var(--rule);
 }
 
-.is-api-reference
-  .launch-mdx-list-item
-  .launch-mdx-unordered-list
-  > .launch-mdx-list-item:first-child {
-  border-top: 0;
+.is-api-reference .launch-api-variant > .launch-api-fields > .launch-api-field:first-child {
   padding-top: 4px;
 }
 
-.is-api-reference .launch-mdx-list-item > .launch-mdx-paragraph {
-  margin: 4px 0 0;
+.launch-api-fold {
+  margin-top: 10px;
+}
+
+/* A flex box sized to its label, not inline: no line box, so no descender gap under it. */
+.launch-api-fold-toggle {
+  display: flex;
+  width: fit-content;
+  align-items: center;
+  gap: 6px;
+  height: var(--control-height-sm);
+  padding: 0 12px 0 9px;
+  border-radius: 999px;
+  box-shadow: inset 0 0 0 1px var(--rule);
+  color: var(--ink-secondary);
+  font-size: var(--font-size-meta);
+  line-height: var(--line-height-meta);
+  list-style: none;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--motion-duration-fast) var(--motion-ease-out),
+    color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.launch-api-fold-toggle::-webkit-details-marker {
+  display: none;
+}
+
+.launch-api-fold-toggle:hover {
+  background: var(--wash);
+  color: var(--ink);
+}
+
+.launch-api-fold-toggle:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+.launch-api-fold-icon {
+  flex: none;
+  color: var(--ink-tertiary);
+  transition: transform var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.launch-api-fold:not([open]) > .launch-api-fold-toggle .launch-api-fold-hide,
+.launch-api-fold[open] > .launch-api-fold-toggle .launch-api-fold-show {
+  display: none;
+}
+
+.launch-api-fold[open] {
+  border: 1px solid var(--rule);
+  border-radius: var(--corner-card);
+}
+
+.launch-api-fold[open] > .launch-api-fold-toggle {
+  width: auto;
+  padding-left: 8px;
+  border-radius: calc(var(--corner-card) - 1px) calc(var(--corner-card) - 1px) 0 0;
+  box-shadow: inset 0 -1px 0 var(--rule-faint);
+}
+
+.launch-api-fold[open] > .launch-api-fold-toggle > .launch-api-fold-icon {
+  transform: rotate(90deg);
+}
+
+.launch-api-fold-body {
+  padding: 0 14px;
+}
+
+.is-api-reference .launch-api-fold-body > .launch-api-fields:last-child {
+  margin-bottom: 0;
+}
+
+/* An operation's statuses (`<ApiResponses>`): a tab per status, which from 768px stays at the top
+   of the window while a long status scrolls under it. */
+.launch-api-responses {
+  margin: 4px 0 20px;
+}
+
+.launch-api-responses-list {
+  display: flex;
+  gap: 4px;
+  overflow-x: auto;
+  border-bottom: 1px solid var(--rule);
+  background: var(--paper);
+  scrollbar-width: none;
+}
+
+.launch-api-responses-list::-webkit-scrollbar {
+  display: none;
+}
+
+.launch-api-responses-tab {
+  flex: none;
+  margin-bottom: -1px;
+  padding: 10px 8px 9px;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  background: none;
+  color: var(--ink-tertiary);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-body);
+  line-height: var(--line-height-body);
+  cursor: pointer;
+  transition: color var(--motion-duration-fast) var(--motion-ease-out);
+}
+
+.launch-api-responses-tab:hover,
+.launch-api-responses-tab[data-state="active"] {
+  color: var(--ink);
+}
+
+.launch-api-responses-tab[data-state="active"] {
+  border-bottom-color: var(--ink);
+}
+
+.launch-api-responses-tab:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+  border-radius: var(--corner-control-inner);
+}
+
+.launch-api-response {
+  padding-top: 14px;
+}
+
+.launch-api-response[data-state="inactive"] {
+  display: none;
+}
+
+.is-api-reference .launch-api-response-description {
+  margin: 0 0 4px;
+  color: var(--ink-secondary);
   font-size: var(--font-size-body);
   line-height: 1.6;
 }
 
-/* The first line: field name, type and facts. */
-.is-api-reference .launch-mdx-list-item > .launch-mdx-paragraph:first-child {
-  margin-top: 0;
-  color: var(--ink-tertiary);
-  font-size: var(--font-size-meta);
-}
-
-/* Under Responses (the generator's `## Responses`), a status leads with its description, which
-   reads as body text; the fields under it keep the field style above. */
-.is-api-reference
-  #responses
-  + .launch-mdx-unordered-list
-  > .launch-mdx-list-item
-  > .launch-mdx-paragraph:first-child {
-  color: var(--ink-secondary);
-  font-size: var(--font-size-body);
+@media (min-width: 768px) {
+  .launch-api-responses-list {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+  }
 }
 
 /* The dot between two facts, with room on either side (`remarkDocsBlocks` sets it apart). */
 .launch-api-separator {
   margin: 0 0.3em;
-}
-
-/* A fact's chip moves to the next line whole instead of splitting at a hyphen or dot
-   (`2025-01-01T00:00:00.000Z`); only a chip wider than the line wraps inside itself. */
-.is-api-reference .launch-mdx-list-item > .launch-mdx-paragraph:first-child code {
-  display: inline-block;
-  max-width: 100%;
-}
-
-/* The field or status name, set apart from the inline code chips beside it. */
-.is-api-reference .launch-mdx-list-item > .launch-mdx-strong:first-child > code,
-.is-api-reference .launch-mdx-paragraph:first-child > .launch-mdx-strong:first-child > code {
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-body);
 }
 
 /* An operation's page (`<ApiOperation>`): its body, then a panel of its samples and example
@@ -1848,9 +2038,15 @@ body {
     max-width: none;
   }
 
+  /* A big window gives both columns room: the page grows to 1560px and the panel to 640px, about
+     a sample's longest line. */
+  .launch-docs-main-inner:has(.is-api-reference) {
+    width: min(100%, 1560px);
+  }
+
   .launch-api-operation {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) clamp(340px, 42%, 500px);
+    grid-template-columns: minmax(0, 1fr) clamp(340px, 44%, 640px);
     column-gap: 40px;
     align-items: start;
   }
@@ -1862,9 +2058,9 @@ body {
 
 /* On a window this tall the panel stays in view, sized to the window, and never scrolls itself:
    the samples keep their box, the last box (the example responses) takes the height left, and
-   only code scrolls, inside a whole box. 750px leaves that box at least 10 lines beside the
-   tallest samples; a shorter window keeps the panel in the page's flow. */
-@media (min-width: 1280px) and (min-height: 750px) {
+   only code scrolls, inside a whole box. Beside the tallest samples that box shows about 9 lines
+   at 640px and 12 at 760px; a shorter window keeps the panel in the page's flow. */
+@media (min-width: 1280px) and (min-height: 640px) {
   .launch-api-panel {
     position: sticky;
     top: 24px;
@@ -1876,30 +2072,41 @@ body {
   /* A flex column keeps margins apart, so the panel sets the gaps the page's flow collapses
      them to. */
   .launch-api-panel > .launch-mdx-heading-2 {
-    margin: 40px 0 16px;
+    margin: 28px 0 12px;
+  }
+
+  .launch-api-panel > * {
+    flex: none;
   }
 
   .launch-api-panel > div {
     margin: 0;
   }
 
-  .launch-api-panel > div:not(:last-child) .fd-scroll-container {
+  /* The note under the example responses ("Error responses use…") is the panel's last child, so
+     the boxes are found by type. Only the last box gives up height; a hidden tab stays mounted,
+     marked inactive. */
+  .launch-api-panel > div:not(:last-of-type) .fd-scroll-container {
     max-height: min(18rem, 25vh);
   }
 
-  .launch-api-panel > div:last-child,
-  .launch-api-panel > div:last-child > [role="tabpanel"]:not([hidden]),
-  .launch-api-panel > div:last-child figure.shiki {
+  .launch-api-panel > div:last-of-type {
+    flex: 0 1 auto;
+  }
+
+  .launch-api-panel > div:last-of-type,
+  .launch-api-panel > div:last-of-type > [role="tabpanel"][data-state="active"],
+  .launch-api-panel > div:last-of-type figure.shiki {
     display: flex;
     flex-direction: column;
     min-height: 0;
   }
 
-  .launch-api-panel > div:last-child > [role="tablist"] {
+  .launch-api-panel > div:last-of-type > [role="tablist"] {
     flex: none;
   }
 
-  .launch-api-panel > div:last-child .fd-scroll-container {
+  .launch-api-panel > div:last-of-type .fd-scroll-container {
     max-height: none;
   }
 }
@@ -2265,7 +2472,7 @@ a.rounded-lg.border.p-4 > p.truncate {
 /* ── Tab panels: white card on beige background (matches dashboard cards). Scoped to the page,
    so a tab panel in a portaled popover (the Agent setup menu) keeps its own surface. A panel
    holding only a code block (```lang tab="…"```) is not a card: the tab card around it is the
-   one frame. ── */
+   one frame. Nor is an operation's status (`<ApiResponses>`), whose folds are the boxes. ── */
 .sdp-docs-shell [role="tabpanel"] > :first-child {
   margin-top: 0;
 }
@@ -2275,7 +2482,7 @@ a.rounded-lg.border.p-4 > p.truncate {
 }
 
 .sdp-docs-shell
-  :not([role="tablist"]):not([data-code-example])
+  :not([role="tablist"]):not([data-code-example]):not(.launch-api-responses)
   > [role="tabpanel"]:not(:has(> figure.shiki:only-child)) {
   background-color: var(--color-fd-card);
   color: var(--color-fd-card-foreground);
