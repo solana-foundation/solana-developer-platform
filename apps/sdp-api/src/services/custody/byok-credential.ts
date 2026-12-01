@@ -132,9 +132,8 @@ export async function checkByokCredential(
   }
   const result = await checkFireblocksCredential({
     apiKey: credential.apiKey,
-    privateKeyPem: credential.apiSecretPem,
+    apiSecretPem: credential.apiSecretPem,
     vaultAccountId: credential.vaultAccountId,
-    assetId: credential.assetId,
   });
   if (result.status !== "success") return result;
   // Vault numbers repeat across workspaces; bind rotation to the actual address.

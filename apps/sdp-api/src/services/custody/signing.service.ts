@@ -19,7 +19,7 @@ import {
   createIbmHavenApiClient,
   normalizeDfnsWalletId,
 } from "@sdp/custody/providers/dfns/client";
-import { KeychainFireblocksAdapter } from "@sdp/custody/providers/fireblocks/keychain.adapter";
+import { readFireblocksVaultAddress } from "@sdp/custody/providers/fireblocks/credential";
 import { SigningError } from "@sdp/custody/signing";
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
@@ -494,14 +494,10 @@ export class SigningService {
       vaultAccountId: options.vaultAccountId,
     };
 
-    // Create the adapter to get the public key
-    const adapter = new KeychainFireblocksAdapter({
-      apiKey: options.apiKey,
-      apiSecretPem: options.apiSecretPem,
-      vaultAccountId: options.vaultAccountId,
-    });
-
-    const publicKey = await adapter.getPublicKey();
+    const publicKey = await readFireblocksVaultAddress(
+      { apiKey: options.apiKey, apiSecretPem: options.apiSecretPem },
+      options.vaultAccountId
+    );
     const walletId = normalizeFireblocksWalletId(options.vaultAccountId);
 
     return this.persistInitializedProvider({

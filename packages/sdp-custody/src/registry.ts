@@ -1,5 +1,6 @@
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { CustodyProviderDefinition } from "#/provider";
+import { fireblocksProvider } from "#/providers/fireblocks/definition";
 import { localProvider } from "#/providers/local/definition";
 import { privyProvider } from "#/providers/privy/definition";
 
@@ -8,6 +9,7 @@ import { privyProvider } from "#/providers/privy/definition";
  * still signs through its keychain adapter.
  */
 export const CUSTODY_PROVIDER_DEFINITIONS = {
+  fireblocks: fireblocksProvider,
   local: localProvider,
   privy: privyProvider,
 } as const satisfies { [Id in CustodyProvider]?: CustodyProviderDefinition & { id: Id } };

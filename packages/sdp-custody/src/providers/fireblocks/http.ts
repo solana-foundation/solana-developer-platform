@@ -89,10 +89,30 @@ async function createFireblocksJwt(
   uri: string,
   body: string
 ): Promise<string> {
-  const privateKey = await importPKCS8(privateKeyPem, "RS256");
+  return signFireblocksJwt(
+    await importFireblocksKey(privateKeyPem),
+    apiKey,
+    uri,
+    body,
+    runtime.now()
+  );
+}
+
+export function importFireblocksKey(privateKeyPem: string): Promise<CryptoKey> {
+  return importPKCS8(privateKeyPem, "RS256");
+}
+
+/** The token one Fireblocks request carries: it names the path and the hash of the exact body sent. */
+export async function signFireblocksJwt(
+  privateKey: CryptoKey,
+  apiKey: string,
+  uri: string,
+  body: string,
+  nowMs: number
+): Promise<string> {
   const bodyHash = await sha256Hex(body);
   const nonce = crypto.randomUUID();
-  const now = Math.floor(runtime.now() / 1000);
+  const now = Math.floor(nowMs / 1000);
 
   return new SignJWT({ bodyHash, nonce, uri })
     .setProtectedHeader({ alg: "RS256" })

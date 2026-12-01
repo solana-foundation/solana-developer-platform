@@ -1,9 +1,11 @@
 import type { Sender } from "@sdp/custody/provider";
+import { createFireblocksSender } from "@sdp/custody/providers/fireblocks/sender";
 import { createLocalSender } from "@sdp/custody/providers/local/sender";
 import { createPrivySender } from "@sdp/custody/providers/privy/sender";
 
 /** What reaching one provider takes: the provider and the credential its requests carry. */
 export type CustodySenderCredential =
+  | { provider: "fireblocks"; apiKey: string; apiSecretPem: string }
   | { provider: "local"; privateKeyBase58: string }
   | { provider: "privy"; appId: string; appSecret: string };
 
@@ -13,6 +15,8 @@ export type CustodySenderCredential =
  */
 export async function createCustodySender(credential: CustodySenderCredential): Promise<Sender> {
   switch (credential.provider) {
+    case "fireblocks":
+      return createFireblocksSender(credential);
     case "local":
       return createLocalSender(credential.privateKeyBase58);
     case "privy":

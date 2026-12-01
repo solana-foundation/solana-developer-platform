@@ -63,8 +63,11 @@ export interface CustodyProviderDefinition {
   /** Custody Proposal, sign-only. */
   proposal?: {
     create(send: Send, request: CreateProposalRequest): Promise<Proposal>;
-    /** Null when the provider holds no proposal under that reference. */
-    read(send: Send, ref: ProposalRef): Promise<Proposal | null>;
+    /**
+     * Null when the provider holds no proposal under that reference. `wallet` is the wallet the
+     * proposal was created for: an answer about any other request is not a verdict.
+     */
+    read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<Proposal | null>;
     /** Whether the provider took the cancellation request. That is not proof the proposal is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
   };

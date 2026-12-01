@@ -12,7 +12,7 @@ import {
   createIbmHavenApiClient,
   normalizeDfnsWalletId,
 } from "@sdp/custody/providers/dfns/client";
-import { KeychainFireblocksAdapter } from "@sdp/custody/providers/fireblocks/keychain.adapter";
+import { readFireblocksVaultAddress } from "@sdp/custody/providers/fireblocks/credential";
 import { SigningError } from "@sdp/custody/signing";
 import {
   provisionCoinbaseCdpAccount,
@@ -91,15 +91,12 @@ const providerWalletLifecycleRegistry = {
           apiSecretPem,
         })
       );
-      const adapter = new KeychainFireblocksAdapter({
-        apiKey: parsed.apiKey,
-        apiSecretPem,
-        vaultAccountId: provisioned.vaultAccountId,
-      });
-
       return {
         walletId: normalizeFireblocksWalletId(provisioned.vaultAccountId),
-        publicKey: await adapter.getPublicKey(),
+        publicKey: await readFireblocksVaultAddress(
+          { apiKey: parsed.apiKey, apiSecretPem },
+          provisioned.vaultAccountId
+        ),
       };
     },
   },

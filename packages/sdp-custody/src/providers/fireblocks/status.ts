@@ -1,0 +1,53 @@
+import {
+  isFireblocksPolicyRefusal,
+  isFireblocksTransactionCancelled,
+  isFireblocksTransactionFailed,
+} from "@sdp/types/fireblocks";
+import { getBase16Encoder, signatureBytes } from "@solana/kit";
+import { type Proposal, ProviderCallError } from "#/outcome";
+import type { FireblocksTransaction } from "./api";
+
+/**
+ * Fireblocks' verdict on a sign-only request. Its status set is open, so a status this does not
+ * name stays pending: an unrecognised one never ends the request. A request Fireblocks went on
+ * to broadcast is no verdict at all and throws.
+ */
+export function fireblocksProposal(transaction: FireblocksTransaction): Proposal {
+  const { id: providerId, status: providerStatus } = transaction;
+  if (transaction.txHash !== undefined && transaction.txHash !== "") throw broadcastConflict();
+  switch (providerStatus) {
+    case "SIGNED": {
+      const [message, ...others] = transaction.signedMessages ?? [];
+      if (message === undefined || others.length > 0) {
+        throw new ProviderCallError("unreadable_answer", null);
+      }
+      return {
+        phase: "signed",
+        providerId,
+        providerStatus,
+        signature: signatureBytes(getBase16Encoder().encode(message.signature.fullSig)),
+      };
+    }
+    case "BROADCASTING":
+    case "CONFIRMING":
+    case "COMPLETED":
+      throw broadcastConflict();
+    default:
+      if (isFireblocksTransactionCancelled(providerStatus)) {
+        return { phase: "cancelled", providerId, providerStatus };
+      }
+      if (isFireblocksTransactionFailed(providerStatus)) {
+        return {
+          phase: "failed",
+          providerId,
+          providerStatus,
+          reason: isFireblocksPolicyRefusal(transaction) ? "policy" : "provider",
+        };
+      }
+      return { phase: "pending", providerId, providerStatus };
+  }
+}
+
+function broadcastConflict(): ProviderCallError {
+  return new ProviderCallError("conflict", null);
+}
