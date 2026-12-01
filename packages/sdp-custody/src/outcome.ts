@@ -1,8 +1,9 @@
 import type {
+  CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND,
   CustodySigningFailureReason,
   CustodySigningPhase,
 } from "@sdp/types/custody-proposals";
-import type { SignatureBytes } from "@solana/kit";
+import type { Signature, SignatureBytes } from "@solana/kit";
 import type { z } from "zod";
 import type { ProviderResponse } from "#/provider";
 
@@ -33,6 +34,40 @@ export type SignResult = Signed | Failed;
 
 /** A Custody Proposal the provider holds, under the provider's own id for it. */
 export type Proposal = (Signed | Pending | Cancelled | Failed) & { providerId: string };
+
+/** Where a transfer the provider builds and broadcasts itself stands. */
+export type CustodyTransferPhase =
+  (typeof CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND)["transfer"][number];
+
+interface TransferVerdict<Phase extends CustodyTransferPhase> {
+  phase: Phase;
+  providerId: string;
+  providerStatus: string;
+  /** The provider's bare sub-status code, when it gave one. Never its wording. */
+  providerSubStatus: string | null;
+}
+
+/** What the provider reports it settled, for the caller to check against what it asked for. */
+export interface TransferSettlement {
+  signature: Signature;
+  destinationAddress: string | null;
+  amount: string | null;
+  netAmount: string | null;
+  requestedAmount: string | null;
+  networkFee: { asset: string; amount: string } | null;
+}
+
+/**
+ * A provider's verdict on a transfer it builds, signs and broadcasts. `pending` can still be
+ * cancelled; `executing` is past that. `completed` means the provider reports the transfer
+ * settled under a transaction signature.
+ */
+export type Transfer =
+  | TransferVerdict<"pending">
+  | TransferVerdict<"executing">
+  | (TransferVerdict<"completed"> & { settlement: TransferSettlement })
+  | (TransferVerdict<"failed"> & { reason: CustodySigningFailureReason })
+  | TransferVerdict<"cancelled">;
 
 /**
  * Why a provider call ended without a verdict, and whether the provider may have acted on the

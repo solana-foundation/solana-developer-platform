@@ -1,20 +1,22 @@
 import type { Address } from "@solana/kit";
 import { custodyClusterConfig } from "#/cluster-config";
-import { type Proposal, ProviderCallError, parseAnswer } from "#/outcome";
-import type { CustodyProviderDefinition, ProposalRef, WalletRef } from "#/provider";
+import { type Proposal, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
+import type { CustodyProviderDefinition, ProposalRef, Send, WalletRef } from "#/provider";
 import {
   FIREBLOCKS_SIGN_ONLY_OPERATION,
   FIREBLOCKS_TRANSACTIONS_PATH,
+  FIREBLOCKS_TRANSFER_OPERATION,
   type FireblocksTransaction,
   fireblocksCancelAnswerSchema,
   fireblocksCancelPath,
   fireblocksSignOnlyBody,
   fireblocksTransactionPath,
   fireblocksTransactionSchema,
+  fireblocksTransferBody,
   fireblocksVaultAddressesAnswerSchema,
   fireblocksVaultAddressesPath,
 } from "./api";
-import { fireblocksProposal } from "./status";
+import { fireblocksProposal, fireblocksTransfer } from "./status";
 
 /**
  * Fireblocks vault accounts. Custody Proposals only: every signature is a sign-only request that
@@ -57,30 +59,70 @@ export const fireblocksProvider = {
       const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
       if (response.status === 404) return null;
       const transaction = parseAnswer(fireblocksTransactionSchema, response);
-      if (!isSignOnlyRequestOf(transaction, ref, wallet)) {
+      const assetId = custodyClusterConfig().fireblocks.nativeAsset;
+      if (!isRequestOf(transaction, ref, FIREBLOCKS_SIGN_ONLY_OPERATION, assetId, wallet)) {
         throw new ProviderCallError("conflict", response.status);
       }
       return fireblocksProposal(transaction);
     },
-    async cancel(send, providerId): Promise<boolean> {
-      return parseAnswer(
-        fireblocksCancelAnswerSchema,
-        await send({ method: "POST", path: fireblocksCancelPath(providerId) })
-      ).success;
+    cancel: cancelTransaction,
+  },
+  transfer: {
+    async create(
+      send,
+      { wallet, externalId, assetId, destinationAddress, amount, note }
+    ): Promise<Transfer> {
+      return fireblocksTransfer(
+        parseAnswer(
+          fireblocksTransactionSchema,
+          await send({
+            method: "POST",
+            path: FIREBLOCKS_TRANSACTIONS_PATH,
+            body: fireblocksTransferBody({
+              externalId,
+              vaultAccountId: wallet.walletId,
+              assetId,
+              destinationAddress,
+              amount,
+              note,
+            }),
+          })
+        )
+      );
     },
+    async read(send, ref, { wallet, assetId }): Promise<Transfer | null> {
+      const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
+      if (response.status === 404) return null;
+      const transaction = parseAnswer(fireblocksTransactionSchema, response);
+      if (!isRequestOf(transaction, ref, FIREBLOCKS_TRANSFER_OPERATION, assetId, wallet)) {
+        throw new ProviderCallError("conflict", response.status);
+      }
+      return fireblocksTransfer(transaction);
+    },
+    cancel: cancelTransaction,
   },
 } as const satisfies CustodyProviderDefinition;
 
-/** Whether a transaction Fireblocks returned is the sign-only request SDP created for this wallet. */
-function isSignOnlyRequestOf(
+/** One endpoint cancels a sign-only request and a transfer alike. */
+async function cancelTransaction(send: Send, providerId: string): Promise<boolean> {
+  return parseAnswer(
+    fireblocksCancelAnswerSchema,
+    await send({ method: "POST", path: fireblocksCancelPath(providerId) })
+  ).success;
+}
+
+/** Whether a transaction Fireblocks returned is the request SDP created for this wallet. */
+function isRequestOf(
   transaction: FireblocksTransaction,
   ref: ProposalRef,
+  operation: string,
+  assetId: string,
   wallet: WalletRef
 ): boolean {
   return (
     (ref.by === "provider_id" ? transaction.id : transaction.externalTxId) === ref.id &&
-    transaction.operation === FIREBLOCKS_SIGN_ONLY_OPERATION &&
-    transaction.assetId === custodyClusterConfig().fireblocks.nativeAsset &&
+    transaction.operation === operation &&
+    transaction.assetId === assetId &&
     transaction.source?.type === "VAULT_ACCOUNT" &&
     transaction.source.id === wallet.walletId
   );

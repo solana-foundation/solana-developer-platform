@@ -55,6 +55,32 @@ export function fireblocksSignOnlyBody(request: {
   };
 }
 
+export const FIREBLOCKS_TRANSFER_OPERATION = "TRANSFER";
+
+/** A transfer Fireblocks builds, signs and broadcasts to an address given with the request. */
+export function fireblocksTransferBody(request: {
+  externalId: string;
+  vaultAccountId: string;
+  assetId: string;
+  destinationAddress: string;
+  amount: string;
+  note: string;
+}) {
+  return {
+    operation: FIREBLOCKS_TRANSFER_OPERATION,
+    externalTxId: request.externalId,
+    assetId: request.assetId,
+    source: { type: "VAULT_ACCOUNT", id: request.vaultAccountId },
+    destination: {
+      type: "ONE_TIME_ADDRESS",
+      oneTimeAddress: { address: request.destinationAddress },
+    },
+    amount: request.amount,
+    treatAsGrossAmount: false,
+    note: request.note,
+  };
+}
+
 const optionalText = z
   .string()
   .max(256)

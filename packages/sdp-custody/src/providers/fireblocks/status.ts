@@ -1,11 +1,12 @@
 import {
   isFireblocksBroadcastStatus,
   isFireblocksPolicyRefusal,
+  isFireblocksTransactionCancellable,
   isFireblocksTransactionCancelled,
   isFireblocksTransactionFailed,
 } from "@sdp/types/fireblocks";
-import { getBase16Encoder, signatureBytes } from "@solana/kit";
-import { type Failed, type Proposal, ProviderCallError } from "#/outcome";
+import { getBase16Encoder, isSignature, signatureBytes } from "@solana/kit";
+import { type Failed, type Proposal, ProviderCallError, type Transfer } from "#/outcome";
 import type { FireblocksTransaction } from "./api";
 
 /**
@@ -43,6 +44,52 @@ export function fireblocksProposal(transaction: FireblocksTransaction): Proposal
       }
       return { phase: "pending", providerId, providerStatus };
   }
+}
+
+const SUB_STATUS_CODE = /^[A-Z0-9_]{1,100}$/;
+
+/**
+ * Fireblocks' verdict on a transfer it builds and broadcasts. A status this does not name is
+ * past cancelling but not finished. Only `COMPLETED` under a transaction signature is settled:
+ * a hash reported earlier can still be replaced.
+ */
+export function fireblocksTransfer(transaction: FireblocksTransaction): Transfer {
+  const { id: providerId, status: providerStatus, txHash } = transaction;
+  const providerSubStatus =
+    transaction.subStatus !== undefined && SUB_STATUS_CODE.test(transaction.subStatus)
+      ? transaction.subStatus
+      : null;
+  const verdict = { providerId, providerStatus, providerSubStatus };
+  const signature = txHash === undefined || txHash === "" ? null : txHash;
+  if (signature !== null && !isSignature(signature)) {
+    throw new ProviderCallError("unreadable_answer", null);
+  }
+  if (providerStatus === "COMPLETED" && signature !== null) {
+    const { amountInfo, feeCurrency, feeInfo } = transaction;
+    return {
+      ...verdict,
+      phase: "completed",
+      settlement: {
+        signature,
+        destinationAddress: transaction.destinationAddress ?? null,
+        amount: amountInfo?.amount ?? null,
+        netAmount: amountInfo?.netAmount ?? null,
+        requestedAmount: amountInfo?.requestedAmount ?? null,
+        networkFee:
+          feeCurrency !== undefined && feeInfo?.networkFee !== undefined
+            ? { asset: feeCurrency, amount: feeInfo.networkFee }
+            : null,
+      },
+    };
+  }
+  if (isFireblocksTransactionCancelled(providerStatus)) return { ...verdict, phase: "cancelled" };
+  if (isFireblocksTransactionFailed(providerStatus)) {
+    return { ...verdict, phase: "failed", reason: failureReason(transaction) };
+  }
+  return {
+    ...verdict,
+    phase: isFireblocksTransactionCancellable(providerStatus) ? "pending" : "executing",
+  };
 }
 
 function failureReason(transaction: FireblocksTransaction): Failed["reason"] {
