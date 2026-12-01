@@ -56,7 +56,7 @@ land. You can then prepare a new deposit.
 
 Poll `GET /v1/operations/{operationId}` until `status` is `completed`, `failed`
 or `cancelled`. Any other status is still in progress. You can't refresh or
-cancel a deposit, so track a submitted one to the end. Prepare a new deposit,
+cancel an owner-address deposit, so track a submitted one to the end. Prepare a new deposit,
 with a new `Idempotency-Key`, only once it ends `failed`. After a timeout or an
 unknown outcome,
 [retry the same request](/docs/earn/integration-details#retries-and-idempotency)

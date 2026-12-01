@@ -30,9 +30,10 @@ Use a position's `id` as the `positionId` when you
 `ownerAddress`, the list covers every position your key can see in the
 project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
 
-The list leaves out a holding once a full exit closes it. Pages still fill up:
-when `hasMore` is `true`, the page has `limit` holdings. Pass its `nextCursor`
-as `before` to read the next page.
+The list leaves out a holding once SDP closes it: after a full exit, or when a
+read finds it empty with nothing pending. Pages still fill up: when `hasMore` is
+`true`, the page has `limit` holdings. Pass its `nextCursor` as `before` to
+read the next page.
 
 ## Read one position
 

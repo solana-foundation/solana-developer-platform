@@ -107,7 +107,9 @@ export const earnPositionsQuerySchema = z
       .describe("One SDP custody wallet's positions. Can't be combined with ownerAddress.")
       .optional(),
     ownerAddress: earnWalletPositionsQuerySchema.shape.ownerAddress
-      .describe("One wallet address's positions. Can't be combined with walletId.")
+      .describe(
+        "One owner address's positions, never a custody wallet's. Can't be combined with walletId."
+      )
       .optional(),
     sourceType: z
       .enum(["wallet", "address"])

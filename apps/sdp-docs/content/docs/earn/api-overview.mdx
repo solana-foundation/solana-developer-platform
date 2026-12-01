@@ -153,7 +153,7 @@ and every call after that returns its new state:
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
 | `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and route `options` for a withdrawal. |
 | `canCancel` | Whether `/cancel` works right now. |
-| `resourceRef` | Once SDP broadcasts, the record it tracks. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
+| `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 

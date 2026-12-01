@@ -35,7 +35,7 @@ export const operationsListQuerySchema = z
       .min(32)
       .max(44)
       .describe(
-        "One wallet address's operations. Without it, the list holds only SDP custody wallet operations."
+        "One owner address's operations, never a custody wallet's. Without it, the list holds only SDP custody wallet operations."
       )
       .optional(),
     walletId: z

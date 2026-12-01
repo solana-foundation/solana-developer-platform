@@ -843,7 +843,7 @@ and every call after that returns its new state:
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
 | `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and route `options` for a withdrawal. |
 | `canCancel` | Whether `/cancel` works right now. |
-| `resourceRef` | Once SDP broadcasts, the record it tracks. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
+| `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
 | `error` | Why it failed, or a problem SDP is still working through: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
@@ -1044,7 +1044,7 @@ land. You can then prepare a new deposit.
 
 Poll `GET /v1/operations/{operationId}` until `status` is `completed`, `failed`
 or `cancelled`. Any other status is still in progress. You can't refresh or
-cancel a deposit, so track a submitted one to the end. Prepare a new deposit,
+cancel an owner-address deposit, so track a submitted one to the end. Prepare a new deposit,
 with a new `Idempotency-Key`, only once it ends `failed`. After a timeout or an
 unknown outcome,
 [retry the same request](/docs/earn/integration-details#retries-and-idempotency)
@@ -1084,9 +1084,10 @@ Use a position's `id` as the `positionId` when you
 `ownerAddress`, the list covers every position your key can see in the
 project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
 
-The list leaves out a holding once a full exit closes it. Pages still fill up:
-when `hasMore` is `true`, the page has `limit` holdings. Pass its `nextCursor`
-as `before` to read the next page.
+The list leaves out a holding once SDP closes it: after a full exit, or when a
+read finds it empty with nothing pending. Pages still fill up: when `hasMore` is
+`true`, the page has `limit` holdings. Pass its `nextCursor` as `before` to
+read the next page.
 
 ## Read one position
 
@@ -1216,8 +1217,8 @@ optional and goes at the top level. See
 | `intermediate` | `value` of a held intermediate token `mint`. Some strategies redeem in two steps, through a token you hold in between. |
 
 SDP converts a `token` amount to whole share units, rounding down. An amount
-above the position's live value, or worth less than one share unit, returns
-`400 BAD_REQUEST`.
+above the position's live value, worth less than one share unit, or outside
+the supported range or precision returns `400 BAD_REQUEST`.
 
 ## Choose an exit route
 
@@ -36801,7 +36802,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/list-earn-core-posit
 
 `GET /v1/earn/positions`
 
-Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Shares in a pending queued withdrawal leave shares, tokenValue and the totals, so follow them through the withdrawal operation. A held intermediate token stays visible as parIntermediate. A holding drops out once a full exit closes it. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor.
+Pass ownerAddress for one wallet or walletId for one SDP custody wallet. Without either, sourceType=address or sourceType=wallet narrows the page. With one owner filter, discover=true adds the wallet's holdings in integrated strategies that SDP didn't open, without importing ownership or inventing acquisition history. SDP leaves out a live value it can't read instead of showing zero. includeSummary=true totals everything the filter selects, and costBasisKnown and costBasisCoverage mark where earnings history is unknown. Shares in a pending queued withdrawal leave shares, tokenValue and the totals, so follow them through the withdrawal operation. A held intermediate token stays visible as parIntermediate. A holding drops out once SDP closes it: after a full exit, or when a read finds it empty with nothing pending. Pages still fill up: hasMore=true means limit holdings and a non-null nextCursor.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36813,7 +36814,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`ownerAddress`** · `string`
 
-  One wallet address's positions. Can't be combined with walletId.
+  One owner address's positions, never a custody wallet's. Can't be combined with walletId.
 
 - **`sourceType`** · `string` · one of `wallet`, `address`
 
@@ -38143,7 +38144,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 
 `POST /v1/earn/withdraw`
 
-The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range returns 400 BAD_REQUEST. When the withdrawal needs a route choice, nextAction is select_option. Call POST /v1/operations/\{operationId\}/refresh with an offered option's id as optionId to prepare that route's transaction, then review it and submit its new actionId and version. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. When the withdrawal needs a route choice, nextAction is select_option. Call POST /v1/operations/\{operationId\}/refresh with an offered option's id as optionId to prepare that route's transaction, then review it and submit its new actionId and version. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -38819,7 +38820,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
 - **`ownerAddress`** · `string` · min length 32 · max length 44
 
-  One wallet address's operations. Without it, the list holds only SDP custody wallet operations.
+  One owner address's operations, never a custody wallet's. Without it, the list holds only SDP custody wallet operations.
 
 - **`walletId`** · `string` · min length 1 · max length 256
 

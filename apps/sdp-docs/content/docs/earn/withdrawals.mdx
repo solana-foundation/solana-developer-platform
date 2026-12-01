@@ -28,8 +28,8 @@ optional and goes at the top level. See
 | `intermediate` | `value` of a held intermediate token `mint`. Some strategies redeem in two steps, through a token you hold in between. |
 
 SDP converts a `token` amount to whole share units, rounding down. An amount
-above the position's live value, or worth less than one share unit, returns
-`400 BAD_REQUEST`.
+above the position's live value, worth less than one share unit, or outside
+the supported range or precision returns `400 BAD_REQUEST`.
 
 ## Choose an exit route
 
