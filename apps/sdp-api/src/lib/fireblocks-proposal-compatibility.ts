@@ -93,6 +93,8 @@ function legacyAuthorizationState(
 ): CustodyProposalState["authorizationState"] {
   if (state.refusal === null) return "authorized";
   switch (state.providerPhase) {
+    case "signed":
+      throw new Error("A transfer cannot have a sign-only outcome");
     case "completed":
       return state.alertedAt === null ? "committed_after_refusal" : "refusal_alerted";
     case "unsent":

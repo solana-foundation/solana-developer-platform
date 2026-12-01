@@ -8,7 +8,6 @@ import {
   type ProviderAvailabilityEntry,
   SURFACED_EARN_PROVIDERS,
 } from "@sdp/types/provider-access";
-import { type ProviderAccessRefusal, providerAccessRefusal } from "@/lib/provider-availability";
 
 export type EarnProviderAccess = Readonly<
   Partial<Record<EarnProviderId, ProviderAvailabilityEntry>>
@@ -20,15 +19,8 @@ export type EarnVaultDepositAvailability =
   | "strategy_unavailable"
   | "environment_unavailable"
   | "access_unavailable"
-  | "provider_not_entitled"
   | "provider_not_configured"
   | "provider_disabled";
-
-const PROVIDER_REFUSAL_AVAILABILITY = {
-  not_entitled: "provider_not_entitled",
-  not_configured: "provider_not_configured",
-  disabled: "provider_disabled",
-} as const satisfies Record<ProviderAccessRefusal, EarnVaultDepositAvailability>;
 
 /**
  * Which providers this module drives, and whether a deposit is offered.
@@ -50,9 +42,9 @@ export const SURFACED_VAULT_DIRECT_EARN_PROVIDERS: readonly EarnProviderId[] =
   SURFACED_EARN_PROVIDERS.filter((provider) => earnDepositStyle(provider) === "vault_direct");
 
 /**
- * Static client-visible gates for opening a vault position. Organization
- * entitlement and provider configuration remain API-authoritative because
- * they are request-scoped and must not be guessed in the browser.
+ * Static client-visible gates for opening a vault position. Provider
+ * configuration remains API-authoritative because it is request-scoped and
+ * must not be guessed in the browser.
  */
 export function earnVaultDepositAvailability(
   strategy: EarnStrategy,
@@ -90,24 +82,11 @@ export function earnVaultDepositAvailability(
   if (entry === undefined) {
     return "access_unavailable";
   }
-  const refusal = providerAccessRefusal(entry);
-  return refusal === null ? "available" : PROVIDER_REFUSAL_AVAILABILITY[refusal];
-}
-
-/**
- * Whether the organization holds no entitlement to any provider Earn takes deposits with, so a
- * page can say it once instead of leaving every row to explain it.
- *
- * @param providerAccess - The organization's Earn provider entries, or null when unread.
- * @returns True when the entries were read and every offered vault provider is not entitled.
- */
-export function earnDepositsNotOnPlan(providerAccess: EarnProviderAccess | null): boolean {
-  return (
-    providerAccess !== null &&
-    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.every(
-      (provider) => providerAccess[provider]?.entitled === false
-    )
-  );
+  // Earn has no organization gate (ADR 0002): only the deployment's credentials
+  // and whether it runs the provider can refuse the deposit here.
+  if (!entry.configured) return "provider_not_configured";
+  if (!entry.enabled) return "provider_disabled";
+  return "available";
 }
 
 /**

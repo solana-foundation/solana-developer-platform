@@ -145,13 +145,11 @@ export interface ListEarnStrategiesInput {
   minApy?: string;
   maxApy?: string;
   /**
-   * Restrict to one cluster's sub-shelf. Server-resolved, never a raw caller
-   * value: the strategies route defaults it to the environment's own cluster so
-   * a sandbox catalogue keeps answering devnet by default, and threads the
-   * caller's explicit `?cluster=` opt-in through to browse the mirrored mainnet
-   * shelf (PRO-1742). A NULL `host_cluster` row counts as the environment's own
-   * cluster — mapStrategyRow's rule. Callers that want every cluster (the
-   * internal catalogue reads) simply omit it.
+   * Restrict to one cluster's sub-shelf. Server-resolved: discovery passes the
+   * project's own cluster, or the mirrored mainnet shelf when a dashboard
+   * session asks for it (the Treasury preview, PRO-1742). A NULL `host_cluster`
+   * row counts as the environment's own cluster, mapStrategyRow's rule. Callers
+   * that want every cluster (the internal catalogue reads) simply omit it.
    */
   hostCluster?: SolanaCluster;
   sourceKind?: EarnStrategySourceKind;

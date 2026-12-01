@@ -1,7 +1,7 @@
 ---
 module: earn
 title: How Earn works
-description: Strategies, positions and operations, who signs, and where the funds go on every deposit and withdrawal.
+description: Strategies, positions and operations, who signs, and where the funds go.
 ---
 
 ## Strategies, positions and operations
@@ -9,30 +9,33 @@ description: Strategies, positions and operations, who signs, and where the fund
 - A **strategy** is one yield product: a vault, a lending market or a
   real-world-asset fund. One protocol can list several, with different assets,
   rates and withdrawal terms. [Discovery](/docs/earn/strategies) lists them.
-- A **position** is one wallet's holding in one strategy. A deposit creates it;
-  a [withdrawal](/docs/earn/withdrawals) names it by `positionId`.
-- An **operation** is one deposit or withdrawal, from preparation through
-  signing, broadcast and settlement. Every write returns one, and you poll it
-  for progress.
+- A **position** is one wallet's holding in one strategy. A deposit creates it.
+  To [withdraw](/docs/earn/withdrawals), pass its `positionId`.
+- An **operation** tracks one deposit or withdrawal from preparation to
+  settlement. Every write returns one that you poll for progress.
 
 ## Who signs
 
-SDP prepares each transaction, and the wallet you name as `source.ownerAddress`
-signs it: SDP never holds its keys. The wallet signs the exact bytes SDP
-prepared, and SDP rejects any change to them. Preparing grants no permission to
-send: only your `/submit` call does, and only for the transaction you reviewed.
+SDP builds each transaction but never holds the keys that sign it. The signer
+is the wallet you pass as `source.ownerAddress`. Any wallet that can sign a v0
+transaction works. Some real-world-asset funds accept only
+[issuer-approved wallets](/docs/earn/integration-details#provider-eligibility).
 
-`completed` means SDP verified the operation's outcome. A withdrawal payout
-and [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
-are different outcomes: recovery can return shares or release held tokens
-without delivering the deposit token. A signature, confirmed request or escrow
-balance alone proves neither. If SDP can't tell whether something ran, the
-operation stays pending.
+The wallet must sign the transaction exactly as SDP built it, or SDP rejects it.
+SDP broadcasts nothing until you call `/submit`, and then only the transaction
+you reviewed.
+
+`completed` means SDP verified the outcome. For a withdrawal, that's a payout
+or a [recovery](/docs/earn/integration-details#recover-expired-withdrawal-escrow),
+which returns shares or releases held tokens instead of the deposit token. A
+signature, confirmed request or escrow balance alone doesn't prove a payout or
+recovery.
+If SDP can't tell whether something ran, the operation stays pending.
 
 ## Follow the funds
 
-For a share-issuing strategy, the deposit moves assets into the provider's
-accounts and issues shares to the owner's token account:
+In a strategy that issues shares, a deposit sends assets to the provider's
+program, which issues shares to the owner's token account:
 
 <EarnFlow>
 
@@ -42,47 +45,48 @@ accounts and issues shares to the owner's token account:
 
 - **Provider's program and asset accounts**
 
-  Receive the deposit and issue the strategy's shares under protocol rules.
+  Take the deposit and issue shares under the protocol's rules.
 
 - **Owner's share token account**
 
-  Holds the receipt for the position. SDP's database records the activity.
+  Holds the shares that represent the position.
 
 </EarnFlow>
 
-On redemption, the provider redeems the shares under its own withdrawal rules
-and delivers assets to the owner. A delayed request can hold shares in escrow
-while it waits; the request alone is not delivery. Earn adds no SDP omnibus
-wallet or pool, but the underlying provider can pool assets, upgrade its
-program or restrict redemption.
+On a withdrawal, the provider redeems the shares under its own rules and pays
+the owner. A delayed withdrawal pays out only when the provider delivers. Until
+then, its shares can sit in escrow. SDP keeps no omnibus wallet or pool and only
+records these movements. Any pooling happens at the provider, which can also
+upgrade its program or restrict redemptions.
 
 For example, Kamino's K-Vault program is
 `KvauGMspG5k6rtzrqqn7WNn3oZdyKqLKwK2XWQ8FLjd` on mainnet and
 `devkRngFnfp4gBc5a3LsadgbQKdPo8MSZ4prFiNSVmY` on devnet. The strategy's
-`providerReference` is the vault account and its `shareMint` is the receipt
-token. A deposit calls that program to mint shares to the owner; a withdrawal
+`providerReference` is the vault account, and its `shareMint` is the receipt
+token. A deposit calls that program to mint shares to the owner. A withdrawal
 burns them and pays the owner from the vault.
 
 Before signing, you can check that the transaction calls that program and pays
-into that vault; the
+into that vault. The
 [program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/kamino-programs.ts)
-lists each cluster's program. After it confirms, the transaction shows the
+lists the program on each cluster. Once the transaction confirms, it shows the
 shares the owner received. SDP runs the same checks against the strategy or
-position whenever it builds a transaction.
+position every time it builds a transaction.
 
-Provider orders work differently from a vault. A WisdomTree subscription sends
-USDC to an issuer-operated wallet, and its transfer agent delivers fund tokens
-later. Redemption sends fund tokens back to an issuer wallet and waits for USDC.
-Earn neither mints those tokens nor controls their backing. The
+Some funds work through orders instead of a vault. A WisdomTree subscription
+sends USDC to a wallet the issuer operates. The issuer's transfer agent delivers
+the fund tokens later. A redemption sends the fund tokens back to an
+issuer wallet and waits for USDC. Earn doesn't mint those tokens or control
+their backing. The
 [fund and compliance-program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/wisdomtree-programs.ts)
-lists the supported mints and transfer hook. Check each strategy's mechanism
-rather than assuming every real-world asset is a vault.
+lists the supported mints and transfer hook. Check how each strategy works
+instead of assuming every real-world asset is a vault.
 
 ## One integration, many customers
 
-One API key serves all your customers. Send each customer's wallet as
-`source.ownerAddress` when you prepare their deposit; there is no registration
-call. Withdrawals take the owner from the position. Keep the mapping from
+One API key serves all your customers. Pass each customer's wallet as
+`source.ownerAddress` when you prepare their deposit. There's no registration
+step. A withdrawal gets its owner from the position. Keep the mapping from
 customer to wallet in your backend, and filter reads by owner:
 
 ```http
@@ -90,8 +94,8 @@ GET /v1/earn/positions?ownerAddress=<customer-a-wallet>
 GET /v1/operations?ownerAddress=<customer-a-wallet>
 ```
 
-SDP isolates data by organization, project and environment, but the owner
-filter is not an access boundary: your key can read every customer's records in
-its project. Keep the key on your backend, authenticate each customer there and
-check they own the wallet before you forward a request. A public onchain balance
-does not prove the caller controls the address.
+The owner filter isn't access control. SDP separates data only by
+organization, project and environment, so your key can read every customer's
+records in its project. Keep the key on your backend, authenticate each customer there,
+and check that they own the wallet before you forward a request. A public
+onchain balance doesn't prove the caller controls the address.

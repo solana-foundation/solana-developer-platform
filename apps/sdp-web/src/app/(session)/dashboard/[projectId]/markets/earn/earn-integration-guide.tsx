@@ -1,6 +1,5 @@
 "use client";
 
-import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
 import { SOLANA_CLUSTER_LABELS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
@@ -87,7 +86,6 @@ const UNAVAILABLE_DESCRIPTIONS = {
   strategy_unavailable: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
   environment_unavailable: "DashboardMarkets.embeddedYield.unavailableEnvironmentDescription",
   access_unavailable: "DashboardMarkets.embeddedYield.unavailableAccessDescription",
-  provider_not_entitled: "DashboardMarkets.embeddedYield.unavailableNotOnPlanDescription",
   provider_not_configured: "DashboardMarkets.embeddedYield.unavailableNotConfiguredDescription",
   provider_disabled: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
 } as const satisfies Record<Exclude<EarnVaultDepositAvailability, "available">, MessageKey>;
@@ -102,32 +100,6 @@ function unavailableDescriptionKey(
     : UNAVAILABLE_DESCRIPTIONS[availability];
 }
 
-/**
- * The one list the picker shows. Production lists its own (mainnet) shelf.
- * Sandbox lists the fundable devnet shelf first, then the mirrored mainnet
- * catalogue: those rows stay visible but disabled ("Mainnet only"), the same
- * posture as the Treasury strategy table, so nothing is hidden behind a toggle.
- * The guide stays in its skeleton until BOTH shelves have answered: a mainnet
- * deep link resolved against the devnet rows alone would flash "strategy no
- * longer available" before flipping to the network-mismatch explanation. A
- * failed mainnet read only drops its own rows.
- */
-function useIntegrationCatalogue(sdpEnvironment: SdpEnvironment) {
-  const sandbox = sdpEnvironment === "sandbox";
-  const shelf = useEarnStrategies();
-  const mainnet = useEarnStrategies({ cluster: sandbox ? "mainnet-beta" : undefined });
-  if (!sandbox) return shelf;
-
-  const devnetRows = shelf.strategies ?? [];
-  const mainnetRows = mainnet.error ? [] : (mainnet.strategies ?? []);
-  const seen = new Set(devnetRows.map((strategy) => strategy.id));
-  return {
-    strategies: [...devnetRows, ...mainnetRows.filter((strategy) => !seen.has(strategy.id))],
-    error: shelf.error,
-    isLoading: shelf.isLoading || mainnet.isLoading,
-  };
-}
-
 export function EarnIntegrationGuide({
   apiBaseUrl,
   providerAccess,
@@ -136,7 +108,8 @@ export function EarnIntegrationGuide({
   const t = useTranslations();
   const locale = useLocale();
   const { sdpEnvironment } = useDashboardWorkspace();
-  const { strategies, error, isLoading } = useIntegrationCatalogue(sdpEnvironment);
+  // The project's own shelf, as an API key would see it. Only Treasury previews mainnet.
+  const { strategies, error, isLoading } = useEarnStrategies();
   const [selectedStrategyId, setSelectedStrategyId] = useState<string | null>(
     initialStrategyId ?? null
   );

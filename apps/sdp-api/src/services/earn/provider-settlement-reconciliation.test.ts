@@ -152,6 +152,11 @@ async function scenario(direction: EarnMovementDirection) {
   const decimals = purchase ? fund.decimals : 6;
   let destinationVisible = false;
   let destinationAtoms = amount;
+  let destinationSlot = 42;
+  let hasRecipient = true;
+  let hasProgram = true;
+  let sourceVisible = true;
+  const rpcReads: string[] = [];
   const calls: { method: string; path: string }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input));
@@ -184,21 +189,44 @@ async function scenario(direction: EarnMovementDirection) {
           id: request.id,
           result: GENESIS_HASH_BY_CLUSTER["mainnet-beta"],
         });
-      if (request.method === "getTransaction")
+      if (request.method === "getSignatureStatuses") {
+        rpcReads.push("source");
+        return Response.json({
+          jsonrpc: "2.0",
+          id: request.id,
+          result: {
+            context: { slot: 50 },
+            value: [
+              sourceVisible
+                ? {
+                    slot: 41,
+                    confirmations: null,
+                    err: null,
+                    confirmationStatus: "finalized",
+                  }
+                : null,
+            ],
+          },
+        });
+      }
+      if (request.method === "getTransaction") {
+        rpcReads.push("destination");
         return Response.json({
           jsonrpc: "2.0",
           id: request.id,
           result: destinationVisible
             ? {
-                slot: 42,
+                slot: destinationSlot,
                 blockTime: 1790000000,
                 transaction: {
                   signatures: [DESTINATION],
                   message: {
-                    accountKeys: [{ pubkey: recipient, signer: false, writable: true }],
+                    accountKeys: [
+                      { pubkey: hasRecipient ? recipient : OWNER, signer: false, writable: true },
+                    ],
                     instructions: [
                       {
-                        programId: tokenProgram,
+                        programId: hasProgram ? tokenProgram : OWNER,
                         parsed: { type: purchase ? "mintToChecked" : "transfer", info: {} },
                       },
                     ],
@@ -228,6 +256,7 @@ async function scenario(direction: EarnMovementDirection) {
               }
             : null,
         });
+      }
     }
     throw new Error(`Unexpected settlement request ${method} ${url.pathname}`);
   });
@@ -255,6 +284,21 @@ async function scenario(direction: EarnMovementDirection) {
     read,
     allowRetry,
     calls,
+    rpcReads,
+    invalidate: (mode: "recipient" | "program" | "zero_credit" | "older" | "same_slot") => {
+      destinationVisible = true;
+      if (mode === "recipient") hasRecipient = false;
+      if (mode === "program") hasProgram = false;
+      if (mode === "zero_credit") destinationAtoms = "0";
+      if (mode === "older") destinationSlot = 40;
+      if (mode === "same_slot") destinationSlot = 41;
+    },
+    hideSource: () => {
+      sourceVisible = false;
+    },
+    showSource: () => {
+      sourceVisible = true;
+    },
     deliver: () => {
       destinationVisible = true;
     },
@@ -266,6 +310,37 @@ async function scenario(direction: EarnMovementDirection) {
 }
 
 describe("WisdomTree through shared provider reconciliation", () => {
+  it.each(["recipient", "program", "zero_credit", "older", "same_slot"] as const)(
+    "holds an immutable %s mismatch and stops provider and RPC reads",
+    async (mode) => {
+      const flow = await scenario("deposit");
+      flow.invalidate(mode);
+      await flow.poll();
+      expect(await flow.read()).toMatchObject({
+        status: "confirmed",
+        settled_at: null,
+        provider_data: { providerSettlementHold: { reason: "identity_mismatch" } },
+      });
+      const calls = flow.calls.length;
+      await flow.allowRetry();
+      await flow.poll();
+      expect(flow.calls).toHaveLength(calls);
+      expect(flow.rpcReads).toEqual(["destination", "source"]);
+    }
+  );
+  it("keeps unavailable source history pending and settles once it is visible", async () => {
+    const flow = await scenario("deposit");
+    flow.deliver();
+    flow.hideSource();
+    await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
+    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    await flow.allowRetry();
+    flow.showSource();
+    await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "finalized" });
+  });
+
   it("keeps a combined credit pending instead of attributing it to one order", async () => {
     const flow = await scenario("deposit");
     flow.deliverAggregate();
@@ -292,6 +367,7 @@ describe("WisdomTree through shared provider reconciliation", () => {
         { method: "GET", path: `/api/orders/hash/${SOURCE}` },
         { method: "GET", path: `/api/orders/hash/${SOURCE}` },
       ]);
+      expect(flow.rpcReads).toEqual(["destination", "destination", "source"]);
       await flow.poll();
       expect(flow.calls.filter((call) => call.path.startsWith("/api/orders/"))).toHaveLength(2);
       expect(flow.calls.filter((call) => call.method === "POST" && call.path !== "/")).toEqual([

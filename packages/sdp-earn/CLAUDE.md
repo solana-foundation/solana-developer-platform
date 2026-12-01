@@ -181,8 +181,11 @@ removed. Current holdings and obligations use the core routes and shared operati
 ### 5. Provider offering and access
 
 Use the [provider maintenance guide](src/providers/AGENTS.md) to change
-provider offerings, organization deposit entitlement or strategy curation.
+provider offerings or strategy curation.
 It identifies each control and the withdrawal/recovery behavior to preserve.
+
+Earn has no per-organization provider gate (ADR 0002, 2026-11-30 addendum).
+Stale `providerOverrides.earn` values are ignored.
 
 ### Troubleshooting
 
@@ -195,12 +198,11 @@ It identifies each control and the withdrawal/recovery behavior to preserve.
 | `/v1/earn/*` → 403                                                                                              | the release channel does not run Earn (`stable`)                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `/dashboard/markets/embedded-yield` → 404                                                                       | same channel, web side (segment guards); legacy `/dashboard/markets/earn/*` redirects here                                                                                                                                                                                                                                                                                                                                                                            |
 | Dashboard "provider not configured" (503)                                                                       | the named provider has no credentials in this environment                                                                                                                                                                                                                                                                                                                                                                                                             |
-| "requires manual activation"                                                                                    | org lacks the earn provider override                                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | API waits then dies on boot                                                                                     | `DATABASE_URL` not preserved → Doppler's Cloud SQL URL won                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Web typecheck fails in `.next/dev/types`                                                                        | stale generated cache: `rm -rf apps/sdp-web/.next/dev/types`                                                                                                                                                                                                                                                                                                                                                                                                          |
-| Discovery returns `strategies: []` unexpectedly                                                                 | Check the credential's project environment and the requested `cluster`; local calls must use a sandbox project.                                                                                                                                                                                                                                                                                                                                                       |
+| Discovery returns `strategies: []` unexpectedly                                                                 | Check the credential's project environment and the requested `cluster`; local calls must use a sandbox project. A provider with a `CURATED_VAULTS` entry lists only those addresses; `includeCatalogueOnly=true` shows the rest.                                                                                                                                                                                                                                      |
 | Catalogue empty right after boot                                                                                | the sync runs on cron service start and then once per hourly slot; verify the release channel, provider credentials, and scheduler registration, then wait for a live pass                                                                                                                                                                                                                                                                                            |
-| A discovered strategy cannot accept a deposit                                                                   | Check `capabilities.deposit` and its unavailable reason. Preparation also checks cluster, provider availability, active status and entitlement.                                                                                                                                                                                                                                                                                                                       |
+| A discovered strategy cannot accept a deposit                                                                   | Check `capabilities.deposit` and its unavailable reason. Preparation also checks cluster, provider availability and active status.                                                                                                                                                                                                                                                                                                                                    |
 | Kamino APY is blank in sandbox                                                                                  | correct: the metrics endpoint is mainnet's and 404s for devnet pubkeys, so `listStrategyMetrics` returns `[]` outside production and the row renders "—" rather than a fabricated rate                                                                                                                                                                                                                                                                                |
 | Kamino APY looks stale in production                                                                            | the 5-minute metrics refresh is a separate cron — check it registered (`isEarnEnabled`), not the hourly sync                                                                                                                                                                                                                                                                                                                                                          |
 | Local API boots on 8787 despite `PORT=…`                                                                        | the dev wrapper reads **`SDP_API_PORT`**, not `PORT` (apps/sdp-api/scripts/lib/dev-env.mjs)                                                                                                                                                                                                                                                                                                                                                                           |
@@ -210,6 +212,7 @@ It identifies each control and the withdrawal/recovery behavior to preserve.
 | No Ondo rows in discovery                                                                                       | Ondo is hidden through its shared `surfaced` flag. Sync still stores its mainnet row and sandbox mirror; held positions and exits remain available. See the Ondo section below                                                                                                                                                                                                                                                                                        |
 | The Ondo pass fails with `Ondo assets API listed no usdy entry` or `Ondo USDY apy is not a non-negative number` | `ondo.finance/api/v1/assets` changed shape (the `usdy` entry or its numeric `apy` percent). Check the live body; the row keeps its last figures until fixed                                                                                                                                                                                                                                                                                                           |
 | No Ondo row in the sandbox MIRROR either, on a deployment with no mainnet RPC                                   | the production pass needs a mainnet RPC: the catalogue sync hands every on-chain read the preferred endpoint of the requested cluster's managed pool (`ctx.catalogueRpcUrl`, read by `resolveCatalogueRpcUrl`), with no process-default fallback. With no `SOLANA_RPC_<PROVIDER>_MAINNET_API_KEY_URL` the pass is a steady-state skip and the mirror converges to empty. A devnet-only beta mirrors only the keyless Kamino and Jupiter Lend; a local stack sets one. |
+| Deposit fails: "cannot pay the network fee" (raw `InvalidAccountForFee` or `AccountNotFound`)                   | the fee payer holds no SOL. SDP sponsors only custody-wallet movements, only where `EARN_VAULT_FEE_SPONSORSHIP_ENABLED` is set and the cluster has a Kora (ADR 0002, exit safety), and never a swap-funded deposit. Unsponsored, the caller's `feePayer` pays when named, else the source wallet. solana-core 4.5 (devnet) reports an unfunded payer as `InvalidAccountForFee`                                                                                        |
 
 ## Ondo — a TOKEN-HOLDING strategy, no vault program at all
 
@@ -347,9 +350,9 @@ page it links is fetchable as raw markdown):
   docs/earn/kamino-catalogue-inventory.md including the largest near-misses.
   Sync admission determines the indexed catalogue. Legacy strategy reads and
   core deposit admission additionally apply the reviewed execution allowlists
-  (`routes/earn/handlers/curation.ts` in apps/sdp-api). Core discovery includes
-  indexed rows outside that shelf with deposits marked `catalogue_only`; a
-  broader discovery result never widens execution admission.
+  (`routes/earn/handlers/curation.ts` in apps/sdp-api). Core discovery lists
+  that shelf; only `includeCatalogueOnly=true` adds indexed rows outside it,
+  marked `catalogue_only`, and a broader listing never widens execution admission.
 
   Permissionless also means **the vault NAME is attacker-controlled** — free
   text chosen by whoever called `createVaultIxs`. SDP may quote it (it is the
@@ -417,11 +420,12 @@ Since PRO-1742 a sandbox catalogue holds BOTH kinds of row on purpose: its own
 cluster's shelf (fundable) plus a browse-only MIRROR of the production mainnet
 shelf, written by the sync as two cluster-scoped lanes so each sub-shelf
 converges independently (`apps/sdp-api/src/cron/earn-catalogue-sync.ts`). List
-reads default to the environment's own cluster; the mirrored shelf is an
-explicit `?cluster=` opt-in. A mirrored row names a live mainnet strategy and
-mint, but cannot receive devnet funds. `isClusterFundableInEnvironment`
-(src/support.ts) owns that comparison. `mapToEarnStrategy` calls it to emit
-the per-request `fundable` field, which clients consume. The core deposit
+reads answer the environment's own cluster; only a dashboard session reads the
+mirrored shelf (`cluster`, the Treasury preview). A mirrored row names a live
+mainnet strategy and mint, but cannot receive devnet funds.
+`isClusterFundableInEnvironment` (src/support.ts) owns that comparison.
+`mapToEarnStrategy` calls it to emit the per-request `fundable` field, which
+clients consume. The core deposit
 admission path calls it through `assertStrategyDepositable`, both when
 preparing and before requesting a custody signature. Never re-derive the
 comparison in a client or provider adapter.
@@ -433,8 +437,8 @@ REST shelves (Kamino, Jupiter Lend) mirror there; Veda and Ondo read the
 chain, and beta carries no mainnet pool, so their mirror rows stay empty.
 
 Note `fundable` answers the cluster question ALONE. `true` does not promise a
-deposit will succeed: the matching execution capability, money-in environment,
-active strategy, and organization entitlement must still pass. See the field's
+deposit will succeed: the matching execution capability, money-in environment
+and active strategy must still pass. See the field's
 doc comment in `@sdp/types`.
 
 `status` cannot express this: it is the operator's stop switch, and reusing it
@@ -571,8 +575,8 @@ the five-minute pass would re-pay the whole catalogue cost for the rate alone.
 - **Persistence and visibility are separate.** A provider's distillation indexes
   sources within its declared support. The catalogue sync deprecates unlisted
   active strategies and retains their stable exit metadata; operator pauses
-  remain sticky. Legacy strategy reads apply the reviewed execution shelf,
-  while core discovery can show catalogue-only rows. Deposit admission still
+  remain sticky. Discovery lists the reviewed execution shelf and shows
+  catalogue-only rows only on explicit request. Deposit admission still
   enforces that shelf. Keep product curation out of provider clients.
 - Missing required provider configuration ⇒ throw `PROVIDER_NOT_CONFIGURED`
   **before** any network call.

@@ -43,10 +43,10 @@ const operation = await deposit({
 });
 ```
 
-`sign` gets the unsigned transaction (base64) and the operation: show
+`sign` gets the unsigned transaction (base64) and the operation. Show
 `operation.terms` to the customer, then return the transaction
 [signed](https://solana.com/docs/core/transactions) by the owner's wallet,
-base64-encoded. Any Solana wallet works, and SDP never needs it registered.
+base64-encoded. Any wallet that can sign a v0 transaction works.
 
 Generate `idempotencyKey` once per deposit and save it before calling. If the
 process dies or a response is lost, call `deposit` again with the same key: it

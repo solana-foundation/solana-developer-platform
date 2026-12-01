@@ -48,6 +48,10 @@ function stubCatalogueClient() {
       provider: "kamino",
       providerReference,
       hostCluster: "mainnet-beta",
+      composition:
+        providerReference === VAULTS.upstreamDown
+          ? undefined
+          : { ...upstreamPayload(), fetchedAt: "2026-09-14T22:12:45.000Z" },
     })),
     total: Object.keys(VAULTS).length,
   });
@@ -145,6 +149,7 @@ describe("Kamino allocations: route → dashboardFetch → hook", () => {
     // Exactly the figures the cell renders, already stripped to the contract.
     expect(result.current.allocationsByVault?.[VAULTS.happy]).toEqual({
       asOf: "2026-09-14T22:12:44.868Z",
+      fetchedAt: "2026-09-14T22:12:45.000Z",
       allocations: [
         {
           reserve: "2gc9Dm1eB6UgVYFBUN9bWks6Kes9PbWSaPaa9DqyvEiN",
@@ -154,15 +159,12 @@ describe("Kamino allocations: route → dashboardFetch → hook", () => {
       ],
       unallocated: { pct: "0.0154" },
     });
-    // One browser→BFF hop and one BFF→Kamino hop, nothing else on the wire.
+    // One browser→BFF hop. The BFF reads cached discovery data only.
     // The hook states its cluster explicitly for the BFF's mainnet-only gate.
-    expect(seenUrls).toEqual([
-      `${BFF_PATH}?vaults=${VAULTS.happy}&cluster=mainnet-beta`,
-      `${UPSTREAM_BASE}/${VAULTS.happy}/allocations`,
-    ]);
+    expect(seenUrls).toEqual([`${BFF_PATH}?vaults=${VAULTS.happy}&cluster=mainnet-beta`]);
   });
 
-  it("reads every vault in one browser hop and leaves an upstream failure out", async () => {
+  it("reads every vault in one browser hop and leaves an uncached vault out", async () => {
     upstreamResponse = () => new Response("rate limited", { status: 429 });
     let upstreamCalls = 0;
     const happyUpstream = `${UPSTREAM_BASE}/${VAULTS.batchHappy}/allocations`;
@@ -191,7 +193,7 @@ describe("Kamino allocations: route → dashboardFetch → hook", () => {
     expect(seenUrls.filter((url) => url.startsWith(BFF_PATH))).toEqual([
       `${BFF_PATH}?vaults=${VAULTS.batchHappy},${VAULTS.upstreamDown}&cluster=mainnet-beta`,
     ]);
-    // Kamino load is unchanged by the batch: one upstream read per vault.
-    expect(upstreamCalls).toBe(2);
+    // A dashboard read never calls Kamino, even when a snapshot is absent.
+    expect(upstreamCalls).toBe(0);
   });
 });

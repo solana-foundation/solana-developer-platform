@@ -9,6 +9,7 @@ import type {
   EarnStrategySourceKind,
   EarnVaultPositionIntermediate,
 } from "@sdp/types/earn";
+import type { EarnVaultComposition } from "@sdp/types/earn-composition";
 import type {
   EarnProviderRedemptionMode,
   EarnProviderSettlementObservation,
@@ -1277,4 +1278,10 @@ export interface EarnOnboardingProvider extends EarnVaultProvider {
    * malformed reply after a partial write is recoverable only through these.
    */
   onboardingRecoveryReferences(error: SdpEarnError): EarnOnboardingApplicationResult;
+}
+
+/** Public market data only; never credentials, balances or execution inputs. */
+export interface EarnCompositionProvider extends EarnVaultProvider {
+  compositionClusters: readonly SolanaCluster[];
+  readStrategyComposition(providerReference: string): Promise<EarnVaultComposition>;
 }

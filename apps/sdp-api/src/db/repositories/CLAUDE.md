@@ -378,9 +378,17 @@ A removed ramp provider's id moves from `RAMP_PROVIDERS` to
 and reserves ordinary sweep capacity behind priority revocations. Later flags
 survive the claim. Viewer throttling never advances the worker clock.
 
-The pure reducer in `@sdp/types/custody-proposals` owns legal transitions. Only
-`custody-proposal-ledger.ts` commits them with the payment projection, audit and
-intent closure. Its version CAS rejects stale observations. Lifecycle writes
+The pure reducer in `@sdp/types/custody-proposals` owns legal transitions. `custody-proposal-lifecycle.ts` owns the shared versioned write. For transfers,
+`custody-proposal-ledger.ts` commits it with the payment projection, audit and
+intent closure. Sign-only requests use `FireblocksProposalsRepository`, have no
+payment, and end at `signed`; a signature observed after refusal is withheld without
+a money-moved alert. Their deadline, movement and request ID are recorded before the
+provider POST. Operator cancellation retains the existing route-level audit.
+The temporary signing bridge locks legacy before canonical, ingests old-writer facts
+through the reducer and projects new writes atomically. Never recover or broadcast
+signatures from this bridge. Legacy rows have explicit provenance and no invented
+movement; remove the bridge after older revisions drain, then drop its table in a
+migrations-only PR. Its version CAS rejects stale observations. Lifecycle writes
 lock the payment before its proposal; immutable provider IDs and signatures are
 rechecked after that lock because older revisions do not bump proposal versions.
 

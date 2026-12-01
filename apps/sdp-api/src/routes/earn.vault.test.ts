@@ -204,18 +204,7 @@ async function seedAuth(): Promise<void> {
       .prepare(
         "INSERT INTO organizations (id, name, slug, tier, status, settings) VALUES (?, ?, ?, ?, ?, ?)"
       )
-      .bind(
-        TEST_ORG.id,
-        TEST_ORG.name,
-        TEST_ORG.slug,
-        "enterprise",
-        "active",
-        JSON.stringify({
-          providerOverrides: {
-            earn: { kamino: true, veda: true, jupiter_lend: true, ondo: true },
-          },
-        })
-      ),
+      .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, "enterprise", "active", "{}"),
     getDb(env)
       .prepare("INSERT INTO users (id, email, email_verified, status) VALUES (?, ?, ?, ?)")
       .bind(TEST_USER.id, TEST_USER.email, 1, "active"),
@@ -382,8 +371,8 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       );
     if (scenario.state === "provider-denied")
       await getDb(env).execute(
-        "UPDATE organizations SET settings = jsonb_set(settings::jsonb, '{providerOverrides,custody}', ?::jsonb)::text WHERE id = ?",
-        [JSON.stringify({ privy: false }), TEST_ORG.id]
+        "UPDATE organizations SET settings = jsonb_set(settings::jsonb, '{providerOverrides}', ?::jsonb)::text WHERE id = ?",
+        [JSON.stringify({ custody: { privy: false } }), TEST_ORG.id]
       );
     const res = await post("deposit", deposit(strategy.id));
     expect(res.status, await res.clone().text()).toBe(scenario.status);

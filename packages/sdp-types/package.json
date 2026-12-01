@@ -303,6 +303,11 @@
       "types": "./src/earn-provider-orders.ts",
       "import": "./src/earn-provider-orders.ts",
       "default": "./src/earn-provider-orders.ts"
+    },
+    "./earn-composition": {
+      "types": "./src/earn-composition.ts",
+      "import": "./src/earn-composition.ts",
+      "default": "./src/earn-composition.ts"
     }
   },
   "scripts": {

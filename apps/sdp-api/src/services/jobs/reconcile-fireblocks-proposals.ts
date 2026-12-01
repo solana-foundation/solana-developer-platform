@@ -1,4 +1,5 @@
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import { getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import { FireblocksReconciliationRepository } from "@/db/repositories/fireblocks-reconciliation.repository";
@@ -20,6 +21,7 @@ export async function reconcileFireblocksProposals(env: Env): Promise<void> {
   const db = getDb(env);
   const queue = new FireblocksReconciliationRepository(db);
   const ledger = systemProposalLedger(env);
+  await queue.adoptLegacySigning(environment, FIREBLOCKS_RECONCILIATION_LIMIT);
   const candidates = await queue.list(environment, FIREBLOCKS_RECONCILIATION_LIMIT);
   const results = await mapSettledWithConcurrency(
     candidates,
@@ -36,7 +38,10 @@ export async function reconcileFireblocksProposals(env: Env): Promise<void> {
       const row = await repo.get(candidate.id);
       if (!row) return { polled: false, terminal: false };
       const result = await pollFireblocksSigningProposal(env, repo, row);
-      return { polled: result.polled, terminal: result.row.finished_at !== null };
+      return {
+        polled: result.polled,
+        terminal: isTerminalCustodyProposalPhase(result.row.state.providerPhase),
+      };
     }
   );
   let polled = 0;

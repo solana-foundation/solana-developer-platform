@@ -4,39 +4,34 @@ title: Earn
 description: Offer stablecoin yield in your app, from your customers' own wallets, through one API.
 ---
 
-Earn puts vault, lending and real-world-asset yield strategies behind one API.
-Your customer's wallet signs every deposit and withdrawal, and SDP broadcasts it
-and tracks it to settlement. Funds move between the customer's wallet and the
-provider; SDP never holds them
-([follow the funds](/docs/earn/concepts#follow-the-funds)).
+Earn connects your app to vaults, lending markets and real-world-asset funds on
+Solana. Each deposit goes straight from your customer's wallet to the provider.
+SDP never holds the funds.
 
 <EarnFlow>
 
 - **Prepare**
 
-  `POST /v1/earn/deposit` returns an operation with an unsigned transaction.
+  `POST /v1/earn/deposit` returns an unsigned transaction.
 
 - **Sign and submit**
 
-  Your customer's wallet signs it, and `/submit` hands SDP the exact bytes.
+  Have your customer sign it, then submit it.
 
 - **Track**
 
-  Poll `GET /v1/operations/{operationId}` until it completes.
+  Poll the deposit's status until it completes.
 
 </EarnFlow>
 
-Any Solana wallet can sign, and you don't register it with SDP; a few
-real-world-asset funds accept only
-[issuer-approved wallets](/docs/earn/integration-details#provider-eligibility).
-Start with the
-[quickstart](/docs/earn/quickstart), or
+Start with the [quickstart](/docs/earn/quickstart), or
 [run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
-locally with no key, wallet or funds.
+locally without an API key, wallet or funds.
 
 ## Endpoints
 
-What each endpoint takes and returns is in the [API overview](/docs/earn/api-overview).
+The [API overview](/docs/earn/api-overview) shows what each endpoint takes and
+returns.
 
 | Endpoint | What it does |
 | --- | --- |
@@ -48,8 +43,8 @@ What each endpoint takes and returns is in the [API overview](/docs/earn/api-ove
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | Lists a wallet's deposits and withdrawals. |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Reads one operation's status and next action. |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Sends the signed transaction. |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Chooses a withdrawal route before you sign. |
-| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Abandons a withdrawal before you choose its route. |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Prepares the withdrawal route you choose, before you sign. |
+| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels a withdrawal that is still waiting for a route choice. |
 
 ## Guides
 
@@ -57,7 +52,7 @@ What each endpoint takes and returns is in the [API overview](/docs/earn/api-ove
 
 - [Quickstart](/docs/earn/quickstart)
 
-  Make a first deposit in three calls.
+  Make a first deposit in three steps.
 
 - [API overview](/docs/earn/api-overview)
 
@@ -77,7 +72,7 @@ What each endpoint takes and returns is in the [API overview](/docs/earn/api-ove
 
 - [Balances and earnings](/docs/earn/balances)
 
-  Read holdings, totals and earned yield.
+  Read holdings and totals.
 
 - [Withdraw funds](/docs/earn/withdrawals)
 
@@ -85,7 +80,7 @@ What each endpoint takes and returns is in the [API overview](/docs/earn/api-ove
 
 - [Embedded Yield](/docs/guides/embedded-yield)
 
-  Put yield inside your app.
+  Add yield to your app.
 
 - [Integration details](/docs/earn/integration-details)
 

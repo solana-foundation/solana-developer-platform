@@ -53,34 +53,89 @@ function transaction(): ParsedTransaction {
 }
 describe("provider delivery evidence", () => {
   it("records the exact finalized payout in token units", () => {
-    expect(verifyProviderDelivery(movement, position, candidate, transaction())).toMatchObject({
-      outcome: "delivered",
-      amount: "1",
-      observedSlot: "42",
-      sourceSignature: "source",
-      destinationSignature: "delivery",
-    });
+    expect(verifyProviderDelivery(movement, position, candidate, transaction(), 41n)).toMatchObject(
+      {
+        outcome: "delivered",
+        amount: "1",
+        observedSlot: "42",
+        sourceSignature: "source",
+        destinationSignature: "delivery",
+      }
+    );
   });
   it.each(["sourceSignature", "owner", "tokenMint"] as const)("rejects mismatched %s", (field) => {
     expect(() =>
-      verifyProviderDelivery(movement, position, { ...candidate, [field]: "other" }, transaction())
+      verifyProviderDelivery(
+        movement,
+        position,
+        { ...candidate, [field]: "other" },
+        transaction(),
+        41n
+      )
     ).toThrow("identity");
   });
   it("does not turn an unrelated credit into provider fulfillment", () => {
     const tx = transaction();
     tx.instructions = [];
-    expect(verifyProviderDelivery(movement, position, candidate, tx)).toBeNull();
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow("receipt");
   });
   it("requires the intended owner to receive the payout", () => {
     const tx = transaction();
     tx.postTokenBalances = tx.postTokenBalances?.map((balance) => ({ ...balance, owner: "other" }));
-    expect(verifyProviderDelivery(movement, position, candidate, tx)).toBeNull();
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow("receipt");
   });
-  it.each(["failed", "missing_metadata"])("does not settle a %s transaction", (mode) => {
+  it("keeps missing execution metadata retryable", () => {
+    expect(
+      verifyProviderDelivery(
+        movement,
+        position,
+        candidate,
+        {
+          ...transaction(),
+          executionResultKnown: false,
+        },
+        41n
+      )
+    ).toBeNull();
+  });
+  it("holds a failed finalized destination", () => {
+    expect(() =>
+      verifyProviderDelivery(
+        movement,
+        position,
+        candidate,
+        {
+          ...transaction(),
+          err: { InstructionError: [0, 1] },
+        },
+        41n
+      )
+    ).toThrow("receipt");
+  });
+  it.each([40n, 41n])("holds a delivery at slot %s that is not after its source", (slot) => {
+    expect(() =>
+      verifyProviderDelivery(
+        movement,
+        position,
+        candidate,
+        {
+          ...transaction(),
+          slot,
+        },
+        41n
+      )
+    ).toThrow("after its source");
+  });
+  it.each([null, "100", "99"])("holds a missing or non-positive owner credit: %s", (amount) => {
     const tx = transaction();
-    if (mode === "failed") tx.err = { InstructionError: [0, 1] };
-    else tx.executionResultKnown = false;
-    expect(verifyProviderDelivery(movement, position, candidate, tx)).toBeNull();
+    tx.postTokenBalances =
+      amount === null
+        ? []
+        : [{ accountIndex: 0, mint: "usdc", owner: "owner", amount, decimals: 6 }];
+    if (amount === null) tx.preTokenBalances = [];
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow(
+      "positive credit"
+    );
   });
 });
 
@@ -143,7 +198,7 @@ describe("WisdomTree provider delivery evidence", () => {
     "verifies a %s using its output token program and exact recipient credit",
     async (direction) => {
       const { intent, holding, receipt, tx, amount } = await delivery(direction);
-      expect(verifyProviderDelivery(intent, holding, receipt, tx)).toMatchObject({
+      expect(verifyProviderDelivery(intent, holding, receipt, tx, 41n)).toMatchObject({
         ownerAddress: owner,
         providerReference: holding.share_mint,
         tokenMint: receipt.tokenMint,
@@ -158,7 +213,8 @@ describe("WisdomTree provider delivery evidence", () => {
         movement,
         position,
         { ...candidate, expectedAmount: amount },
-        transaction()
+        transaction(),
+        41n
       )
     ).toThrow("amount differs");
   });
@@ -171,7 +227,9 @@ describe("WisdomTree provider delivery evidence", () => {
         ...balance,
         amount: (BigInt(balance.amount) * 2n).toString(),
       }));
-      expect(() => verifyProviderDelivery(intent, holding, receipt, tx)).toThrow("amount differs");
+      expect(() => verifyProviderDelivery(intent, holding, receipt, tx, 41n)).toThrow(
+        "amount differs"
+      );
     }
   );
 
@@ -179,17 +237,25 @@ describe("WisdomTree provider delivery evidence", () => {
     "rejects an invalid provider output amount %s",
     (expectedAmount) => {
       expect(() =>
-        verifyProviderDelivery(movement, position, { ...candidate, expectedAmount }, transaction())
+        verifyProviderDelivery(
+          movement,
+          position,
+          { ...candidate, expectedAmount },
+          transaction(),
+          41n
+        )
       ).toThrow();
     }
   );
 
   it("requires the intended recipient account and token program", async () => {
     const { intent, holding, receipt, tx } = await delivery("withdrawal");
-    expect(verifyProviderDelivery(intent, holding, receipt, { ...tx, accountKeys: [] })).toBeNull();
-    expect(
-      verifyProviderDelivery(intent, holding, receipt, { ...tx, instructions: [] })
-    ).toBeNull();
+    expect(() =>
+      verifyProviderDelivery(intent, holding, receipt, { ...tx, accountKeys: [] }, 41n)
+    ).toThrow("receipt");
+    expect(() =>
+      verifyProviderDelivery(intent, holding, receipt, { ...tx, instructions: [] }, 41n)
+    ).toThrow("receipt");
   });
 });
 

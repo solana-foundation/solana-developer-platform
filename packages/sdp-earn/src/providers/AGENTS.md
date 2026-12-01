@@ -26,9 +26,9 @@ not product-specific HTTP routes.
 - A stored strategy's `paused` or operator-owned `deprecated` status stops new
   deposits and preserves exits. No strategy-status mutation endpoint exists;
   do not invent one or treat a credential removal as a pause.
-- Organization `providerOverrides.earn` changes deposit entitlement, not the
-  global discovery shelf. Credentials and real cluster deployment are separate
-  execution prerequisites. See [When changes appear](#when-changes-appear).
+- Earn has no per-organization provider entitlement. Stale
+  `providerOverrides.earn` values are ignored. Credentials and real cluster
+  deployment remain execution prerequisites.
 
 See the [core contract](../../../../docs/architecture/earn-core-api-proposal.md)
 before changing execution or recovery. Publication follows Earn's existing
@@ -116,7 +116,7 @@ catalogue read for a verified signing, delivery and exit integration.
    in `packages/sdp-types/src/provider-access.ts`. The descriptor states every
    policy: surfacing, deposit style, settlement, slippage floors, deployed
    clusters and participation defaults. The per-policy tables are derived from it.
-   Earn entitlement is override-only; registration grants no organization access.
+   Earn has no organization entitlement to configure.
 2. Add an SDK-free catalogue client under
    `packages/sdp-earn/src/providers/<id>/client.ts`, its entry in
    `EARN_PROVIDER_CLIENTS` and its package subpath export. Declare the supported
@@ -224,7 +224,13 @@ Keep provider-specific signing or broadcast orchestration out of the adapter.
   approval; observation and exits do not acquire a deposit gate.
 - Source confirmation, escrow, provider completion and actual payout are
   separate evidence. Keep unknown amounts unknown and correlate finalized
-  receipts with the original owner, instrument and source action.
+  receipts with the original owner, instrument and source action. Delivery must
+  land in a later slot than the finalized source. Invalid finalized receipts
+  enter a durable hold; missing RPC history or execution metadata stays pending.
+  Settlement uses one destination transaction read while delivery is missing,
+  then one additional source-status read once a destination is visible (previously
+  one read total). Held rows make no further provider or RPC reads. Quote and
+  build request counts are unchanged.
 
 Sponsorship programs must appear in `infra/kora/kora.toml` and the deployed
 sdp-infra devnet/mainnet allowlists for the relevant cluster. The local
@@ -270,14 +276,13 @@ land; retain and reconcile the original attempt. Missing RPC history, a timeout
 or a pending cancellation is not proof of nonexecution. Never replace an
 uncertain signing proposal or order just because the offering is now hidden.
 
-Restoring `surfaced: true` neither grants organization entitlement nor unpauses
-strategies. Check active status, execution-shelf selection, real cluster support,
+Restoring `surfaced: true` does not unpause strategies. Check active status, execution-shelf selection, real cluster support,
 configuration, live eligibility, exposure limits and the existing launch gates.
 Operator pauses remain sticky across syncs. Only sync-owned delist tombstones
 can reactivate automatically when their provider lists them again.
 
-Tracked withdrawals and recovery never inherit surfacing, new-deposit
-entitlement, issuer deposit eligibility or exposure-cap gates. They retain normal
+Tracked withdrawals and recovery never inherit surfacing, issuer deposit
+eligibility or exposure-cap gates. They retain normal
 source authorization and provider execution/liquidity requirements. Hiding also
 limits discovery of untracked external holdings; do not confuse that catalogue
 coverage policy with the retained tracked-position exit path.
@@ -294,7 +299,6 @@ that code was merged. These are healthy-path ingestion intervals, not an SLA.
 | Queued deposit after a hide                       | Next worker advance under the updated cron revision; backoff can delay that observation.                                                  |
 | Provider participation default                    | Fresh API read after rollout; existing rows need no resync.                                                                               |
 | Strategy-specific metadata from provider snapshot | Next successful catalogue ingestion.                                                                                                      |
-| Organization entitlement                          | Next admission read after the authorized settings change; discovery is unchanged.                                                         |
 | Live rate/TVL metrics                             | Five-minute refresh for providers implementing live metrics; otherwise the catalogue cadence. Metrics cannot admit new strategies.        |
 
 `earn-catalogue-sync.ts` checks every five minutes and attempts on worker start,
@@ -359,6 +363,6 @@ pnpm check:value-movement
 
 The Ondo operation-flow regression proves hidden discovery, refusal before
 building/signing, and a tracked deprecated position's withdrawal despite
-disabled deposit entitlements. The catalogue test proves hidden providers keep
+the provider being hidden. The catalogue test proves hidden providers keep
 ingesting. Extend these behaviors for changed capabilities; do not replace them
 with a test that only asserts the value of `surfaced`.

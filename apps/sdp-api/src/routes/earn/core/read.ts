@@ -16,6 +16,7 @@ import type {
 } from "@sdp/types/earn-core";
 import type { z } from "zod";
 import { getDb } from "@/db/client";
+import { createEarnCompositionsRepository } from "@/db/repositories/earn-compositions.repository";
 import {
   createPostgresEarnMovementsRepository,
   type EarnPositionRow,
@@ -63,7 +64,11 @@ import {
   hydrateEarnPositionRows,
   projectEarnCorePosition,
 } from "./position-hydration";
-import { earnDiscoveryQuerySchema, earnPositionsQuerySchema } from "./read-schemas";
+import {
+  earnDashboardDiscoveryQuerySchema,
+  earnDiscoveryQuerySchema,
+  earnPositionsQuerySchema,
+} from "./read-schemas";
 
 /** Why a catalogue row takes no new deposits: retained for discovery, or no adapter can build one. */
 function depositUnavailableReason(
@@ -84,14 +89,18 @@ function discoverySourceOf(
   return null;
 }
 
-/** The validated ingested strategy catalogue, without provider I/O. */
+/**
+ * The reviewed deposit shelf, without provider I/O. Catalogue-only rows appear
+ * only on request, so curation decides what is listed as well as what is fundable.
+ */
 export async function readEarnDiscovery(
   c: AppContext,
-  query: z.output<typeof earnDiscoveryQuerySchema>
+  query: z.output<typeof earnDashboardDiscoveryQuerySchema>
 ): Promise<EarnDiscoveryResponse> {
   const { rows, total, environment } = await readEarnStrategyPage(c, query, {
-    includeCatalogueOnly: true,
+    includeCatalogueOnly: query.includeCatalogueOnly === true,
   });
+  const compositions = await createEarnCompositionsRepository(getDb(c.env)).read(rows);
   const capabilities = new Map<string, EarnCoreStrategy["capabilities"]>();
   const deadline = createVaultDeadline();
   return {
@@ -114,6 +123,7 @@ export async function readEarnDiscovery(
       }
       return {
         ...mapToEarnStrategy(row, environment, c.env),
+        composition: compositions.get(row.id),
         rate: {
           value: row.current_apy,
           measure: "apy",
@@ -134,9 +144,14 @@ export async function readEarnDiscovery(
   };
 }
 
-/** GET /v1/earn/discovery. */
+/**
+ * GET /v1/earn/discovery. An API key reads its project's shelf only; a
+ * dashboard session may also name a cluster, for the Treasury preview.
+ */
 export async function listEarnDiscovery(c: AppContext) {
-  return success(c, await readEarnDiscovery(c, parseQuery(c, earnDiscoveryQuerySchema)));
+  const schema =
+    getAuth(c).authType === "clerk" ? earnDashboardDiscoveryQuerySchema : earnDiscoveryQuerySchema;
+  return success(c, await readEarnDiscovery(c, parseQuery(c, schema)));
 }
 
 function newestFirst(left: EarnPositionRow, right: EarnPositionRow): number {

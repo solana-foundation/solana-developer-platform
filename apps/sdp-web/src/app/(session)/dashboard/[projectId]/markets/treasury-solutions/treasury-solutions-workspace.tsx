@@ -24,7 +24,6 @@ import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspac
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { type EarnOperationsFeed, isEarnOperationTerminal } from "@/lib/earn-core-data";
-import { filterSandboxDevnetStrategies } from "./devnet-mainnet-intersection";
 import { kaminoAllocationsVaults, useKaminoVaultAllocations } from "./kamino-allocations";
 import {
   estimatedTreasuryApy,
@@ -163,10 +162,12 @@ function mergeStrategyCatalogues(
 
 /**
  * The strategy list the treasury page renders. Production shows its own
- * shelf; Sandbox shows the mirrored mainnet shelf above the depositable
- * devnet shelf. Each Sandbox shelf drops its rows behind its own failed read,
- * so a stale list never outlives the error that should have replaced it, and
- * neither shelf's failure or slow load takes the other's rows off the screen.
+ * (mainnet) shelf. Sandbox shows the mainnet shelf as a preview above its own
+ * devnet shelf, both exactly as the API curates them. This page is the only
+ * place one project sees two clusters' shelves. Each Sandbox shelf drops its
+ * rows behind its own failed read, so a stale list never outlives the error
+ * that should have replaced it, and neither shelf's failure or slow load takes
+ * the other's rows off the screen.
  */
 function combinedCatalogueStrategies({
   sandboxCatalogue,
@@ -182,22 +183,17 @@ function combinedCatalogueStrategies({
   strategiesError: unknown;
 }): readonly EarnStrategy[] | undefined {
   if (!sandboxCatalogue) return baseCatalogueStrategies;
-  const mainnetShelf = baseCatalogueError ? undefined : baseCatalogueStrategies;
   return mergeStrategyCatalogues(
-    mainnetShelf,
-    // The devnet rows show only where the mainnet shelf actually offers the
-    // recorded counterpart (see `devnet-mainnet-intersection.ts`); the
-    // allocation summary and the share-mint vocabulary keep the unfiltered
-    // shelf, because this is a browse decision and never a money gate.
-    strategiesError ? undefined : filterSandboxDevnetStrategies(strategies, mainnetShelf)
+    baseCatalogueError ? undefined : baseCatalogueStrategies,
+    strategiesError ? undefined : strategies
   );
 }
 
 // The allocation summary reads the environment's actionable shelf, so the
-// shelves a workspace needs depend on the environment. Sandbox automatically
-// combines the devnet shelf with the mirrored mainnet catalogue, preserving
-// the API's `fundable: false` response on mainnet rows. Production's default
-// shelf is already mainnet.
+// shelves a workspace needs depend on the environment. Sandbox also reads the
+// mainnet shelf (`cluster=mainnet-beta`, which the API accepts from a
+// dashboard session only); its rows arrive `fundable: false`. Production's
+// default shelf is already mainnet.
 function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
   const sandboxCatalogue = sdpEnvironment === "sandbox";
   const catalogueCluster = sandboxCatalogue ? "mainnet-beta" : undefined;

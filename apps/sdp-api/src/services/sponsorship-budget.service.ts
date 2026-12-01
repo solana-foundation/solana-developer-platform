@@ -3,6 +3,7 @@ import { priceSponsoredTransaction } from "@sdp/fee-payment/chain-reads";
 import {
   FeePaymentError,
   type FeePaymentPort,
+  isStructuredProviderRejection,
   type SponsorshipProviderConfiguration,
 } from "@sdp/fee-payment/port";
 import { type ClusterScope, currentClusterScope } from "@sdp/rpc/scope";
@@ -978,13 +979,6 @@ export class BudgetedFeePayment implements SponsorshipFeePayment {
       );
     }
   }
-}
-
-// Only a structured provider verdict proves that a sign request produced no
-// signature. SIGNING_FAILED and the balance/limit codes can also come from a
-// custody exception after signing, so they stay ambiguous.
-function isStructuredProviderRejection(error: unknown): boolean {
-  return error instanceof FeePaymentError && error.code === "PROVIDER_REJECTED";
 }
 
 function reservationHasResponse(reservation: SponsorshipReservation): boolean {

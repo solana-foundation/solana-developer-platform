@@ -9,7 +9,11 @@ program creation, allocation configuration or automation.
 
 `index.ts` mounts five core endpoints and six WisdomTree eligibility operations:
 
-- `GET /discovery`: a filtered catalogue, rates and execution capabilities.
+- `GET /discovery`: the reviewed deposit shelf (`handlers/curation.ts`), rates and
+  execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
+  as `catalogue_only`; editing curation changes the listing and admission together.
+  It answers the project's own cluster. Only a dashboard session may pass
+  `cluster` (the Treasury mainnet preview); an API key that sends it gets 400.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
@@ -45,6 +49,12 @@ stay `null`, and explicit `false` never becomes unknown. Terms links must use
 HTTPS. These fields describe provider requirements, not a participant's live
 approval or SDP geofencing. Never use them as signing or withdrawal gates;
 provider eligibility and normal authorization remain separate.
+
+Every Earn and operation response carries a curated example
+(`openapi/schemas/earn-examples.ts`, `earn-operation-examples.ts`). Without one,
+the API reference assembles field examples into a state the API can't return,
+such as `closedAt` before `createdAt`. `openapi/earn-examples.test.ts` checks
+each curated example against its schema and the business rules.
 
 ## Preparation and authority
 
@@ -160,7 +170,14 @@ needs an authoritative resource reference, which unsent bytes never have. An
 endpoint that cannot answer, or an expiry past the horizon, keeps waiting and
 logs. A
 synchronous signer's `CUSTODY_POLICY_REFUSED` is a definitive refusal: the
-operation ends `failed` with that code, as a rejected proposal does. Only
+operation ends `failed` with that code, as a rejected proposal does. A sponsor's
+`PROVIDER_REJECTED` (including Kora `-32092`) also ends signing without retrying
+the refused bytes, for both synchronous custody and signed proposals. It uses
+`SIGNING_REJECTED` and fixed non-retry copy, even for simulated program failures,
+with `nextAction: null`. Only the sign RPC supplies this verdict: fee-payer
+lookup/config reads and Kora `-32032` authentication failures stay recoverable
+and retain budget protection. The shared sponsor boundary emits
+`sdp_api_sponsorship_refused` without depending on an HTTP route. Only
 verified chain/provider observations establish payout; never copy expected
 amounts into settled fields. A projection of movement or request evidence
 replaces an earlier pass's recovery error; a terminal operation keeps its own.

@@ -6,7 +6,12 @@ import type {
 } from "@sdp/earn/types";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { getTransaction, type ParsedTransaction, tokenBalanceDelta } from "@sdp/rpc/solana";
+import {
+  getSignatureStatuses,
+  getTransaction,
+  type ParsedTransaction,
+  tokenBalanceDelta,
+} from "@sdp/rpc/solana";
 import { acceptTokenAmount, formatDecimalAmount } from "@sdp/solana/amount";
 import type { EarnProviderSettlement } from "@sdp/types/earn-provider-orders";
 import { EARN_PROVIDERS } from "@sdp/types/provider-access";
@@ -29,7 +34,8 @@ export function verifyProviderDelivery(
   movement: EarnMovementRow,
   position: EarnPositionRow,
   candidate: EarnProviderSettlementCandidate,
-  tx: ParsedTransaction
+  tx: ParsedTransaction,
+  sourceFinalizedSlot: bigint
 ): EarnProviderSettlement | null {
   const owner =
     movement.direction === "deposit" ? movement.source_address : movement.destination_address;
@@ -47,15 +53,23 @@ export function verifyProviderDelivery(
       "identity_mismatch",
       "Provider settlement identity differs from its recorded intent"
     );
+  if (!tx.executionResultKnown) return null;
   if (
-    !tx.executionResultKnown ||
     tx.err !== null ||
+    tx.slot <= sourceFinalizedSlot ||
     !tx.accountKeys.includes(candidate.requiredAccount) ||
     !tx.instructions.some((ix) => ix.programId === candidate.programAddress)
   )
-    return null;
+    throw new ProviderSettlementMismatchError(
+      "identity_mismatch",
+      "Finalized provider receipt does not prove delivery after its source transaction"
+    );
   const delta = tokenBalanceDelta(tx, { mint: expectedMint, owner });
-  if (delta === null || delta.baseUnits <= 0n) return null;
+  if (delta === null || delta.baseUnits <= 0n)
+    throw new ProviderSettlementMismatchError(
+      "identity_mismatch",
+      "Finalized provider receipt has no positive credit for the recorded owner and mint"
+    );
   if (
     candidate.expectedAmount !== undefined &&
     acceptTokenAmount(candidate.expectedAmount, delta.decimals, { positive: true }).baseUnits !==
@@ -192,19 +206,27 @@ async function reconcileProviderOrder(
       "Earn provider order requires recovery"
     );
   if (candidate.destinationSignature === null) return;
-  const tx = await getTransaction(
-    createClusterRpc(),
-    signature(candidate.destinationSignature),
-    "finalized"
-  );
+  const rpc = createClusterRpc();
+  const tx = await getTransaction(rpc, signature(candidate.destinationSignature), "finalized");
   if (tx === null) return;
+  // Read only once a destination exists. Historical source status supplies the
+  // slot without downloading its transaction or repeating the source watcher.
+  const [source] = await getSignatureStatuses(rpc, [signature(movement.signature)], {
+    searchTransactionHistory: true,
+  });
+  if (source === undefined || source === null || source.confirmationStatus !== "finalized") return;
+  if (source.err !== null)
+    throw new ProviderSettlementMismatchError(
+      "identity_mismatch",
+      "Provider settlement source transaction failed at finality"
+    );
   const position = await ledger.getPositionById({
     organizationId: movement.organization_id,
     environment,
     positionId: movement.position_id,
   });
   if (!position) throw new Error("Provider order position is missing");
-  const evidence = verifyProviderDelivery(movement, position, candidate, tx);
+  const evidence = verifyProviderDelivery(movement, position, candidate, tx, source.slot);
   if (evidence === null) return;
   const observedAt = new Date().toISOString();
   await ledger.advanceVaultMovement({

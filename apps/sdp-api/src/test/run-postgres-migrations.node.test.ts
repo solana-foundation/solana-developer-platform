@@ -63,9 +63,11 @@ const LAST_SHARED_MIGRATION_NUMBER = 125;
  * touches different tables, so the suffix order between them changes nothing. Only these exact
  * files share the number: a third file with it still fails.
  * - 226: #2849 and #2864.
+ * - 247: #3006 and #3004.
  */
 const SHIPPED_SHARED_MIGRATIONS: ReadonlyMap<number, readonly string[]> = new Map([
   [226, ["0226_payment_transfer_batches_drop_options.sql", "0226_payment_transfer_principal.sql"]],
+  [247, ["0247_custody_sign_only_proposals.sql", "0247_earn_vault_compositions.sql"]],
 ]);
 
 function isShippedPair(number: number, names: readonly string[]): boolean {

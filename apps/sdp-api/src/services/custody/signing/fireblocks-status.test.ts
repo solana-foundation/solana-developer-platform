@@ -2,7 +2,6 @@ import {
   FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES,
   FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES,
   FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
-  FIREBLOCKS_SIGNING_PROPOSAL_STATUSES,
   isFireblocksProposalCancellable,
   isFireblocksTransactionCancellable,
   isFireblocksTransactionCancelled,
@@ -11,7 +10,6 @@ import {
 import { describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { env } from "@/test/helpers/env";
-import { required } from "@/test/helpers/required";
 
 // Provider states: https://developers.fireblocks.com/reference/transaction-statuses
 describe("Fireblocks cancellation states", () => {
@@ -82,17 +80,13 @@ describe("Fireblocks cancellation verdicts", () => {
 });
 
 describe("Fireblocks signing proposal storage", () => {
-  it("keeps the deployed status CHECK equal to the signing proposal status set", async () => {
-    const constraint = required(
-      await getDb(env).queryOne<{ definition: string }>(
+  it("leaves provider status open in canonical and rollout storage", async () => {
+    expect(
+      await getDb(env).queryOne(
         `SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint
-         WHERE conrelid = 'fireblocks_signing_proposals'::regclass
-           AND conname = 'fireblocks_signing_proposals_status_check'`
+       WHERE conrelid = 'fireblocks_signing_proposals'::regclass
+         AND conname = 'fireblocks_signing_proposals_status_check'`
       )
-    );
-    const statuses = required(constraint.definition.match(/'[^']+'/g)).map((value) =>
-      value.slice(1, -1)
-    );
-    expect(statuses.sort()).toEqual([...FIREBLOCKS_SIGNING_PROPOSAL_STATUSES].sort());
+    ).toEqual({ definition: "CHECK ((length(status) > 0))" });
   });
 });

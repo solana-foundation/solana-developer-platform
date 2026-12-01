@@ -103,6 +103,21 @@ it("says why a finished operation failed, and nothing for one that completed", (
   expect(screen.getByText("completed")).toBeDefined();
 });
 
+it("explains a sponsor refusal without offering recovery for the refused transaction", () => {
+  const message =
+    "The transaction fee sponsor rejected this transaction. Retrying will not help; check the transaction and sponsorship policy.";
+  feed.operations = [
+    {
+      ...operation("refused", "failed"),
+      nextAction: null,
+      error: { code: "SIGNING_REJECTED", message },
+    },
+  ];
+  render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  expect(screen.getByText(message)).toBeDefined();
+  expect(screen.queryByRole("button", { name: "recoveryOptions" })).toBeNull();
+});
+
 it("does not refresh historical completions or a different source's completed history", () => {
   const onUpdated = vi.fn();
   feed.operations = [operation("first-source", "settling")];

@@ -1,7 +1,9 @@
+import { earnCachedVaultCompositionSchema } from "@sdp/types/earn-composition";
 import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
 import { z } from "zod";
 import { errorResponseSchema, isoDateTimeSchema, successResponseSchema } from "./base";
 import {
+  EARN_DEVNET_USDC_MINT,
   EARN_EXAMPLE_IDS,
   EARN_OWNER_ADDRESS_EXAMPLE,
   EARN_STRATEGY_EXAMPLE,
@@ -49,7 +51,7 @@ const earnStrategySchema = z
     providerReference: z.string().openapi({
       description:
         "The strategy's onchain address at the provider, such as a vault. It " +
-        "identifies the instrument; never send funds to it.",
+        "identifies the instrument. Never send funds to it.",
       example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
     }),
     name: z.string().openapi({ example: "Allez USDC" }),
@@ -62,7 +64,7 @@ const earnStrategySchema = z
     }),
     depositMints: z.array(z.string()).openapi({
       description: "Mints the strategy accepts directly. The first is the deposit token.",
-      example: ["4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU"],
+      example: [EARN_DEVNET_USDC_MINT],
     }),
     shareMint: z.string().optional().openapi({
       description: "The share token a deposit mints, when the strategy has one.",
@@ -83,6 +85,11 @@ const earnStrategySchema = z
       description: "For `delayed` liquidity: the provider's stated redemption delay.",
       example: 2,
     }),
+    composition: earnCachedVaultCompositionSchema
+      .optional()
+      .describe(
+        "Cached actual lending reserve composition. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote."
+      ),
     riskMetadata: z
       .object({
         curator: z.string().optional().openapi({ example: "allez" }),
@@ -113,9 +120,8 @@ const earnStrategySchema = z
     fundable: z.boolean().openapi({
       description:
         "Whether the strategy exists on your project's cluster. `false` means a " +
-        "deposit can never work from this project. `true` is necessary but not " +
-        "sufficient: the strategy must also be `active`, and your organization " +
-        "must be activated for the provider.",
+        "deposit can never work from this project. `true` alone isn't enough: " +
+        "the strategy must also be `active`.",
     }),
     feeSponsored: z.boolean().openapi({
       description:
@@ -147,7 +153,7 @@ const earnLiveDecimalAmountSchema = z
   .max(128)
   .regex(/^\d+(\.\d+)?$/)
   .openapi({
-    description: "Live decimal value returned by the vault provider; never a float.",
+    description: "Live decimal string from the vault provider. Never a float.",
     example: "25.42",
   });
 
@@ -161,13 +167,12 @@ export const earnWalletPositionSchema = z
       example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
     }),
     label: z.string().openapi({ example: "Allez USDC" }),
-    tokenMint: z.string().openapi({ example: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" }),
+    tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
     shareMint: z.string().openapi({ example: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2" }),
     createdAt: isoDateTimeSchema,
     closedAt: isoDateTimeSchema.nullable(),
     shares: earnLiveDecimalAmountSchema.optional().openapi({
-      description:
-        "Live share balance. Absent when the live read is unavailable; never " + "zero-filled.",
+      description: "Live share balance. Absent when the live read is unavailable, instead of zero.",
     }),
     withdrawableShares: earnLiveDecimalAmountSchema.optional().openapi({
       description:
@@ -188,13 +193,11 @@ export const earnWalletPositionSchema = z
     tokenValue: earnLiveDecimalAmountSchema.optional().openapi({
       description:
         "Live value of the position in the deposit token (`tokenMint`), as the " +
-        "provider reports it: shares times the rate for rate-based strategies, " +
-        "or a withdrawal quote for the whole position for quote-based providers " +
-        "such as Veda and Ondo. A quote already includes spread and price " +
-        "impact, so it does not scale to other share amounts. It is a " +
-        "deposit-token amount, not a share count or a USD conversion; no USD conversion is implied. " +
-        "Absent when the live read or conversion rate is unavailable, including an uninitialized " +
-        "or reset Hastra price. Shares remain visible when only their value is unavailable.",
+        "provider reports it. Rate-based strategies multiply shares by the rate. " +
+        "Quote-based providers such as Veda and Ondo quote a withdrawal of the " +
+        "whole position, which already includes spread and price impact, so it " +
+        "doesn't scale to other share amounts. It's a deposit-token amount, not " +
+        "a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.",
     }),
     parIntermediate: z
       .object({
@@ -218,15 +221,15 @@ export const earnWalletPositionSchema = z
   .openapi({ description: "One live position held by a customer wallet." });
 
 const earnWalletTokenTotalSchema = z.object({
-  tokenMint: z.string().openapi({ example: "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU" }),
+  tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
   walletCount: z.number().int().nonnegative(),
   positionCount: z.number().int().nonnegative(),
   unavailablePositionCount: z.number().int().nonnegative(),
   tokenValue: earnLiveDecimalAmountSchema.optional().openapi({
     description:
-      "Exact live total in the deposit token (`tokenMint`): the sum of the positions' `tokenValue` " +
-      "plus any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any " +
-      "contributing position is unavailable, so partial money is never presented as complete.",
+      "Exact live total in the deposit token (`tokenMint`). It sums the positions' `tokenValue` " +
+      "and any `parIntermediate.tokenValue`, a dollar figure at par. Absent when any " +
+      "contributing position is unavailable, so a partial total never looks complete.",
   }),
 });
 
@@ -251,8 +254,8 @@ const earnWalletStrategyTotalSchema = z.object({
     .openapi({
       description:
         "Complete live positions contributing to this strategy total. Present only when the " +
-        "request passes `includePositions=true` together with `includeOwnerAddresses=true`; use " +
-        "this single drill-down instead of one live request per owner.",
+        "request passes `includePositions=true` with `includeOwnerAddresses=true`. Use it " +
+        "instead of one live request per owner.",
     }),
   walletCount: z.number().int().nonnegative(),
   positionCount: z.number().int().nonnegative(),

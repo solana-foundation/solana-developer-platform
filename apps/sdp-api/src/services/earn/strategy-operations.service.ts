@@ -1,3 +1,4 @@
+import { isStructuredProviderRejection } from "@sdp/fee-payment/port";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { EarnMovementStatus, EarnVaultWithdrawalRequestStatus } from "@sdp/types/earn";
 import { providerSettlementHoldFromData } from "@sdp/types/earn-provider-orders";
@@ -42,6 +43,7 @@ import type {
   CustodyTransactionProposer,
   TransactionProposalObservation,
 } from "@/services/custody/signing/admitted-transaction-proposer";
+import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
 import { createOrgTransactionProposerForCustodyWallet } from "@/services/solana/signer";
@@ -62,7 +64,6 @@ import {
 } from "./strategy-redemption-release.service";
 import {
   type PreparedStrategySigningTarget,
-  type StrategyTransactionScope,
   signPreparedStrategyTransaction,
   sponsorPreparedStrategyTransaction,
 } from "./strategy-transactions.service";
@@ -594,26 +595,24 @@ function isUnavailableWithdrawalRecovery(
 }
 
 /**
- * The synchronous custody signer's signed bytes. A provider wallet policy that refused before
- * signing anything ends the operation, as a rejected proposal does: asking again cannot change
- * its answer. Any other failure propagates to recovery.
+ * Only a definitive custody or sponsor refusal ends signing. Unknown outcomes
+ * propagate to recovery, which retains the original attempt and its accounting.
  */
-async function signWithCustodySigner(
-  env: Env,
-  transactionScope: StrategyTransactionScope,
-  built: PreparedStrategySigningTarget,
-  workerBudget: OperationWorkerBudget
+async function operationSigningResult(
+  sign: () => Promise<string>
 ): Promise<string | OperationUpdate> {
   try {
-    return await signPreparedStrategyTransaction(env, transactionScope, built, workerBudget);
+    return await sign();
   } catch (error) {
-    if (!(error instanceof AppError) || error.code !== "CUSTODY_POLICY_REFUSED") throw error;
-    return {
-      status: "failed",
-      nextAction: null,
-      resourceRef: null,
-      error: { code: error.code, message: error.message },
-    };
+    let refusal: Operation["error"];
+    if (isStructuredProviderRejection(error)) {
+      refusal = { code: "SIGNING_REJECTED", message: SPONSORSHIP_REFUSAL_MESSAGE };
+    } else if (error instanceof AppError && error.code === "CUSTODY_POLICY_REFUSED") {
+      refusal = { code: error.code, message: error.message };
+    } else {
+      throw error;
+    }
+    return { status: "failed", nextAction: null, resourceRef: null, error: refusal };
   }
 }
 
@@ -821,13 +820,18 @@ export async function advanceEarnOperation(
     if (observeOnly) signedTransaction = observation.signedTransaction;
     else {
       await admitDeposit(env, scope, claim.operation);
-      signedTransaction = await sponsorPreparedStrategyTransaction(
-        env,
-        transactionScope,
-        built,
-        observation.signedTransaction,
-        workerBudget
+      const ownerSignedTransaction = observation.signedTransaction;
+      const sponsorship = await operationSigningResult(() =>
+        sponsorPreparedStrategyTransaction(
+          env,
+          transactionScope,
+          built,
+          ownerSignedTransaction,
+          workerBudget
+        )
       );
+      if (typeof sponsorship !== "string") return update(sponsorship);
+      signedTransaction = sponsorship;
     }
   }
   async function prepareCustodyProposal(
@@ -886,7 +890,9 @@ export async function advanceEarnOperation(
         });
       }
       if (!(await admitNewEffect())) return refuseUnsentSignature();
-      const signing = await signWithCustodySigner(env, transactionScope, built, workerBudget);
+      const signing = await operationSigningResult(() =>
+        signPreparedStrategyTransaction(env, transactionScope, built, workerBudget)
+      );
       if (typeof signing !== "string") return update(signing);
       signedTransaction = signing;
     } else {

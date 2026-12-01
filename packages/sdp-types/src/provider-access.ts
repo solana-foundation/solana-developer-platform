@@ -644,7 +644,6 @@ export interface OrganizationProviderOverrides {
   custody?: Partial<Record<CustodyProvider, boolean>>;
   compliance?: Partial<Record<ComplianceProviderId, boolean>>;
   ramps?: Partial<Record<RampProviderId, boolean>>;
-  earn?: Partial<Record<EarnProviderId, boolean>>;
 }
 
 export interface ProviderAvailabilityEntry {
@@ -759,20 +758,20 @@ export type ProjectProviderAvailability = z.infer<typeof projectProviderAvailabi
  * Whether an organization may use a family's providers when its settings carry
  * no override for them. A family that is on by default is turned off for one
  * organization with a `false` override per provider; a family that is off by
- * default needs a `true` override per provider (for Earn that override is the
- * money-in gate of ADR 0002).
+ * default needs a `true` override per provider. Earn takes no overrides: every
+ * organization may use what the release channel and surfacing offer (ADR 0002).
  */
 export const PROVIDER_FAMILY_DEFAULT_ENTITLEMENT = {
   custody: true,
   compliance: false,
   ramps: true,
-  earn: false,
+  earn: true,
 } as const satisfies Record<OrganizationProviderFamily, boolean>;
 
 function resolveFamilyEntitlements<const Provider extends string>(
   providers: readonly Provider[],
   entitledByDefault: boolean,
-  overrides: Partial<Record<Provider, boolean>> | undefined
+  overrides?: Partial<Record<Provider, boolean>>
 ): Record<Provider, boolean> {
   // SAFETY: the entries are built from `providers`, so the keys are exactly `Provider`.
   return Object.fromEntries(
@@ -782,7 +781,8 @@ function resolveFamilyEntitlements<const Provider extends string>(
 
 /**
  * The providers an organization may use: each family's default
- * (`PROVIDER_FAMILY_DEFAULT_ENTITLEMENT`) with the organization's overrides applied.
+ * (`PROVIDER_FAMILY_DEFAULT_ENTITLEMENT`) with the organization's overrides
+ * applied. Earn has no overrides, so every Earn provider is entitled.
  */
 export function resolveOrganizationProviderEntitlements(
   overrides: OrganizationProviderOverrides | undefined
@@ -796,6 +796,6 @@ export function resolveOrganizationProviderEntitlements(
       overrides?.compliance
     ),
     ramps: resolveFamilyEntitlements(RAMP_PROVIDERS, defaults.ramps, overrides?.ramps),
-    earn: resolveFamilyEntitlements(EARN_PROVIDERS, defaults.earn, overrides?.earn),
+    earn: resolveFamilyEntitlements(EARN_PROVIDERS, defaults.earn),
   };
 }

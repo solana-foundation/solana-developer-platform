@@ -197,7 +197,7 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
   function apply(input: Parameters<typeof proposals.transition>[0]) {
     const current = state(input.transferId);
     if (current.version !== input.expectedVersion) return null;
-    const transition = transitionCustodyProposal(current.state, input.event);
+    const transition = transitionCustodyProposal("transfer", current.state, input.event);
     if ("rejected" in transition) return null;
     const next = { ...current, state: transition.next, version: current.version + 1 };
     states.set(current.payment_transfer_id, next);

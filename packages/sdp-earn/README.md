@@ -129,6 +129,30 @@ Two live paths write `earn_strategies`, split by how fast the data they own
 moves. The catalogue sync is the only path that can admit rows; the metrics
 refresh is update-only.
 
+### Vault composition cache
+
+`refresh-earn-compositions` runs every five minutes. Providers opt in through
+`EarnCompositionProvider`; Kamino reads its public
+`GET /kvaults/vaults/{vault}/allocations` endpoint for actual reserve percentages
+and the idle share. These are public descriptions, never execution inputs.
+
+The `earn_vault_compositions` Postgres table keys snapshots by provider, vault
+reference and host cluster. An atomic slot claim deduplicates worker replicas
+and sandbox mainnet mirrors; only admitted, non-deprecated catalogue rows are
+claimed. Up to 100 due vaults are processed per registration with six concurrent
+reads and a ten-second HTTP deadline per vault. A failed read keeps the previous
+snapshot; older observations and late workers cannot replace a newer snapshot.
+`asOf` records the provider's observation, and `fetchedAt` the successful read.
+The hourly catalogue sync never rewrites either marker.
+
+Discovery joins its authorized catalogue page to this public cache in one
+batched database read. Dashboard requests cause **zero provider or RPC calls**.
+Previously, an actively viewed vault could cost one HTTP read per 45 seconds
+per dashboard process; it now costs at most one per five-minute slot across
+replicas and environments, with zero Solana RPC calls in either path. Each
+vault read is one sequential HTTP round trip. Devnet has no Kamino REST source
+and is never sent to the mainnet endpoint.
+
 ### The metrics refresh — the fast half
 
 `apps/sdp-api/src/cron/earn-metrics-refresh.ts`
@@ -168,8 +192,9 @@ refresh is update-only.
   for that environment (the fundable shelf), plus a browse-only MIRROR of the
   production pass's accepted mainnet shelf, written from the same fetch (the
   mirror never re-reads the provider). Mirrored rows derive `fundable: false`
-  and every provider mutation refuses them; reads default to the environment's
-  own cluster and only serve the mirror on an explicit `?cluster=` opt-in. A
+  and every provider mutation refuses them; reads answer the environment's own
+  cluster, and only the dashboard's Treasury preview reads the mirror (a
+  session-only `cluster` parameter). A
   reference both sources list stays on the own (fundable) shelf: the mirror
   under-reports it, warned hourly (ADR 0002, PRO-1742 addendum: this caps a
   fully-faithful mirror to cluster-distinct, address-keyed references).
@@ -225,7 +250,7 @@ threat model EARN-010).
 ## Invariants (do not break)
 
 1. **Money out beats money off.** Money-in gates on environment, strategy,
-   surfacing, entitlement, and provider capability/configuration. Exit and
+   surfacing, and provider capability/configuration. Exit and
    existing-position reads omit the money-in gates; history reads take no
    provider gate. Disabling a provider must never trap funds or hide history.
 2. **Fail closed on drift.** Provider ids from the DB are open strings; all

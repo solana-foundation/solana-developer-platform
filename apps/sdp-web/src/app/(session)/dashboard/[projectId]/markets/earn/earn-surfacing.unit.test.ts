@@ -1,11 +1,7 @@
 import type { EarnStrategy } from "@sdp/types/earn";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
-import {
-  earnDepositsNotOnPlan,
-  earnVaultDepositAvailability,
-  SURFACED_VAULT_DIRECT_EARN_PROVIDERS,
-} from "./earn-surfacing";
+import { earnVaultDepositAvailability } from "./earn-surfacing";
 
 const strategy: EarnStrategy = {
   ...earnStrategyParticipation("kamino"),
@@ -28,7 +24,7 @@ const strategy: EarnStrategy = {
 };
 
 describe("earnVaultDepositAvailability", () => {
-  it("requires the strategy, environment, and organization provider to all allow deposits", () => {
+  it("requires the strategy, environment, and provider to all allow deposits", () => {
     expect(
       earnVaultDepositAvailability(strategy, "sandbox", {
         kamino: { entitled: true, configured: true, enabled: true },
@@ -50,11 +46,6 @@ describe("earnVaultDepositAvailability", () => {
       )
     ).toBe("environment_unavailable");
     expect(earnVaultDepositAvailability(strategy, "sandbox", null)).toBe("access_unavailable");
-    expect(
-      earnVaultDepositAvailability(strategy, "sandbox", {
-        kamino: { entitled: false, configured: true, enabled: false },
-      })
-    ).toBe("provider_not_entitled");
     expect(
       earnVaultDepositAvailability({ ...strategy, fundable: false }, "sandbox", {
         kamino: { entitled: true, configured: true, enabled: true },
@@ -111,7 +102,6 @@ describe("earnVaultDepositAvailability", () => {
       ondo: { entitled: true, configured: true, enabled: true },
     };
 
-    expect(SURFACED_VAULT_DIRECT_EARN_PROVIDERS).not.toContain("ondo");
     expect(earnVaultDepositAvailability(ondo, "production", access)).toBe("strategy_unavailable");
     expect(earnVaultDepositAvailability({ ...ondo, fundable: false }, "sandbox", access)).toBe(
       "cluster_unavailable"
@@ -119,7 +109,6 @@ describe("earnVaultDepositAvailability", () => {
   });
 
   it.each([
-    [{ entitled: false, configured: false, enabled: false }, "provider_not_entitled"],
     [{ entitled: true, configured: false, enabled: false }, "provider_not_configured"],
     [{ entitled: true, configured: true, enabled: false }, "provider_disabled"],
     [{ entitled: true, configured: true, enabled: true }, "available"],
@@ -127,35 +116,7 @@ describe("earnVaultDepositAvailability", () => {
     expect(earnVaultDepositAvailability(strategy, "sandbox", { kamino: entry })).toBe(availability);
   });
 
-  it("treats a provider the access read omits as unverified, not as off the plan", () => {
+  it("treats a provider the access read omits as unverified", () => {
     expect(earnVaultDepositAvailability(strategy, "sandbox", {})).toBe("access_unavailable");
-  });
-});
-
-describe("earnDepositsNotOnPlan", () => {
-  const notEntitled = { entitled: false, configured: true, enabled: false };
-  const entitled = { entitled: true, configured: true, enabled: true };
-  const noneEntitled = Object.fromEntries(
-    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, notEntitled])
-  );
-
-  it("is true only when every offered vault provider is read as not entitled", () => {
-    expect(earnDepositsNotOnPlan(noneEntitled)).toBe(true);
-    for (const provider of SURFACED_VAULT_DIRECT_EARN_PROVIDERS) {
-      expect(earnDepositsNotOnPlan({ ...noneEntitled, [provider]: entitled })).toBe(false);
-    }
-  });
-
-  it("stays quiet when access is unread or a provider's entry is missing", () => {
-    expect(earnDepositsNotOnPlan(null)).toBe(false);
-    const [omitted, ...rest] = SURFACED_VAULT_DIRECT_EARN_PROVIDERS;
-    expect(omitted).toBeDefined();
-    expect(
-      earnDepositsNotOnPlan(Object.fromEntries(rest.map((provider) => [provider, notEntitled])))
-    ).toBe(false);
-  });
-
-  it("ignores an entitlement to a provider Earn does not offer deposits with", () => {
-    expect(earnDepositsNotOnPlan({ ...noneEntitled, hastra: entitled })).toBe(true);
   });
 });

@@ -173,8 +173,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
   >()),
   useEarnStrategies: (options?: { cluster?: "devnet" | "mainnet-beta" }) => {
     mocks.strategiesClusterRequests.push(options?.cluster);
-    // The mirrored mainnet shelf (PRO-1742) is the sandbox catalogue's base
-    // list. Rows arrive `fundable: false`, exactly as the API derives them.
+    // The Treasury preview's mainnet shelf. Rows arrive `fundable: false`,
+    // exactly as the API derives them for a sandbox project.
     if (options?.cluster === "mainnet-beta") {
       const mainnetUnavailable =
         mocks.mainnetStrategiesUnavailable || mocks.mainnetStrategiesLoading;
@@ -206,10 +206,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
                 createdAt: "2026-08-18T00:00:00.000Z",
                 updatedAt: "2026-08-18T00:00:00.000Z",
               },
-              // The mainnet counterparts the intersection filter demands: the
-              // devnet rows may only advertise names this shelf actually
-              // offers, from the same provider. RockawayX is deliberately
-              // absent — the devnet vault mapping to it must stay hidden.
+              // Mainnet rows that share a name with devnet rows, so tests must
+              // pick a row by its network.
               {
                 ...earnStrategyParticipation("kamino"),
                 id: "earn_strategy_mainnet_steakhouse",
@@ -302,9 +300,8 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
               createdAt: "2026-08-18T00:00:00.000Z",
               updatedAt: "2026-08-18T00:00:00.000Z",
             },
-            // A devnet vault with NO mainnet counterpart: the Sandbox shelf
-            // hides it (the rough-name intersection), so nothing below may
-            // treat it as rendered.
+            // A devnet vault with no mainnet namesake still shows: curation
+            // decides the shelf, not a name match.
             {
               ...earnStrategyParticipation("kamino"),
               id: "earn_strategy_devnet_only",
@@ -324,9 +321,7 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
               createdAt: "2026-08-18T00:00:00.000Z",
               updatedAt: "2026-08-18T00:00:00.000Z",
             },
-            // A mapped name whose mainnet counterpart the loaded mainnet shelf
-            // never lists: the catalogue check must veto the mapping, so this
-            // row stays off the Sandbox shelf too (the RockawayX case).
+            // Its mainnet namesake is off the mainnet shelf; the devnet row shows anyway.
             {
               ...earnStrategyParticipation("kamino"),
               id: "earn_strategy_rockaway_devnet",
@@ -1006,19 +1001,18 @@ describe("TreasurySolutionsWorkspace", () => {
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("8.1%"));
     if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    // Deployed weight is the complement of the unallocated share.
-    expect(within(mainnetRow).getByText("99.9% deployed")).toBeTruthy();
+    // The row offers an info icon without an unexplained deployment figure.
+    expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
 
-    const disclosure = within(mainnetRow).getByRole("button", { name: "99.9% deployed" });
+    const disclosure = within(mainnetRow).getByRole("button", { name: "How this vault earns" });
     await user.hover(disclosure);
-    // The table is named for assistive technology only; its column headings
-    // are exposed as columnheaders, not hidden behind a decorative grid.
-    expect(await screen.findByText("Vault allocations")).toBeTruthy();
-    const disclosureTable = screen
-      .getByRole("columnheader", { name: "Allocation" })
-      .closest("table");
+    // The disclosure explains lending before the named table of fund shares.
+    expect(await screen.findByText("How this vault earns")).toBeTruthy();
+    const disclosureTable = screen.getByRole("columnheader", { name: "Share" }).closest("table");
     if (!disclosureTable) throw new Error("Expected the allocations disclosure table");
-    expect(within(disclosureTable).getByRole("columnheader", { name: "Market" })).toBeTruthy();
+    expect(
+      within(disclosureTable).getByRole("columnheader", { name: "Lending pool" })
+    ).toBeTruthy();
     // Two columns, heaviest market first, the idle share last: one weight per
     // row and nothing else (no token, supplied or APY figures).
     const bodyRows = within(disclosureTable)
@@ -1032,7 +1026,7 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(bodyRows).toEqual([
       ["A deliberately long lending market name that must truncate", "76.0%"],
       ["SOL/BTC Market", "23.9%"],
-      ["Unallocated", "0.1%"],
+      ["Held in vault", "0.1%"],
     ]);
     expect(within(disclosureTable).queryByText("Empty Market")).toBeNull();
     // A long market name truncates inside its cell and keeps the full string
@@ -1071,11 +1065,11 @@ describe("TreasurySolutionsWorkspace", () => {
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("8.1%"));
     if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    const disclosure = within(mainnetRow).getByRole("button", { name: "100.0% deployed" });
+    const disclosure = within(mainnetRow).getByRole("button", { name: "How this vault earns" });
     await user.hover(disclosure);
-    const disclosureTable = (
-      await screen.findByRole("columnheader", { name: "Allocation" })
-    ).closest("table");
+    const disclosureTable = (await screen.findByRole("columnheader", { name: "Share" })).closest(
+      "table"
+    );
     if (!disclosureTable) throw new Error("Expected the allocations disclosure table");
     const bodyRows = within(disclosureTable)
       .getAllByRole("row")
@@ -1089,13 +1083,13 @@ describe("TreasurySolutionsWorkspace", () => {
       ["SOL/BTC Market", "60.0%"],
       ["Dwg1ae…1872", "40.0%"],
     ]);
-    expect(within(disclosureTable).queryByText("Unallocated")).toBeNull();
+    expect(within(disclosureTable).queryByText("Held in vault")).toBeNull();
     expect(within(disclosureTable).getByText("Dwg1ae…1872").getAttribute("title")).toBe(
       "Dwg1aeZFYtsyMEkoyJn2ak8oPqaXMWd1uui6FBkM1872"
     );
   });
 
-  it("keeps the disclosure when the deployed weight cannot be certified", async () => {
+  it("keeps the pool disclosure when the idle share is missing", async () => {
     const user = userEvent.setup();
     mocks.allocationsByVault.KvaultMainnet111111111111111111111111111111 = {
       allocations: [{ reserve: "reserve-1", marketName: "SOL/BTC Market", actualPct: "23.94" }],
@@ -1107,10 +1101,8 @@ describe("TreasurySolutionsWorkspace", () => {
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("8.1%"));
     if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    // No unallocated share means no certifiable summary weight, but the
-    // per-reserve rows are still a real read: disclose them under a neutral
-    // summary instead of hiding everything behind the placeholder.
-    const disclosure = within(mainnetRow).getByRole("button", { name: "Allocation details" });
+    // A missing idle share does not hide the reported lending pool shares.
+    const disclosure = within(mainnetRow).getByRole("button", { name: "How this vault earns" });
     await user.hover(disclosure);
     expect(await screen.findByText("SOL/BTC Market")).toBeTruthy();
     expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
@@ -1128,7 +1120,7 @@ describe("TreasurySolutionsWorkspace", () => {
     // The same detail line as a non-Kamino row: never a partial figure.
     expect(within(mainnetRow).getByText("Kamino")).toBeTruthy();
     expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
-    expect(within(mainnetRow).queryByRole("button", { name: /Allocation details/ })).toBeNull();
+    expect(within(mainnetRow).queryByRole("button", { name: /How this vault earns/ })).toBeNull();
   });
 
   it("keeps the last allocation disclosure when a later read fails", () => {
@@ -1145,7 +1137,7 @@ describe("TreasurySolutionsWorkspace", () => {
       .find((row) => row?.textContent?.includes("8.1%"));
     if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
     // A refresh that failed says nothing new about the vault: the last read still stands.
-    expect(within(mainnetRow).getByRole("button", { name: /99.9% deployed/ })).toBeTruthy();
+    expect(within(mainnetRow).getByRole("button", { name: /How this vault earns/ })).toBeTruthy();
   });
 
   it("adds no allocation detail to devnet Kamino rows and requests none", () => {
@@ -1165,9 +1157,7 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(within(strategyCell).getByText("Kamino · Devnet")).toBeTruthy();
     expect(within(strategyCell).queryByRole("button")).toBeNull();
     expect(mocks.allocationsRequests).not.toContain("Kvault11111111111111111111111111111111111");
-    // The devnet-only vault has no mainnet counterpart: the rough-name
-    // intersection hides the whole row, so no cell of it can render at all.
-    expect(screen.queryByText("Kamino Vault USDC")).toBeNull();
+    expect(mocks.allocationsRequests).not.toContain("KvaultDevnetOnly11111111111111111111111111");
   });
 
   it("adds no allocation detail to a non-Kamino strategy", () => {
@@ -1176,7 +1166,7 @@ describe("TreasurySolutionsWorkspace", () => {
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
-    expect(within(delayedRow).queryByRole("button", { name: /deployed/ })).toBeNull();
+    expect(within(delayedRow).queryByRole("button", { name: /How this vault earns/ })).toBeNull();
   });
 
   it("keeps positions newest first until sorted, and sorts balances, APYs and TVLs with unavailable values last", async () => {
@@ -1230,6 +1220,8 @@ describe("TreasurySolutionsWorkspace", () => {
       "Steakhouse USDCKamino",
       "Allez USDCKamino",
       "Steakhouse USDCKamino · Devnet",
+      "Kamino Vault USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
       "Allez USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
     ]);
@@ -1241,6 +1233,8 @@ describe("TreasurySolutionsWorkspace", () => {
       "Steakhouse USDCKamino",
       "Kamino JLP VaultKamino",
       "Allez USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
+      "Kamino Vault USDCKamino · Devnet",
       "Steakhouse USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
     ]);
@@ -1254,6 +1248,8 @@ describe("TreasurySolutionsWorkspace", () => {
       "Allez USDCKamino",
       "Allez USDCKamino · Devnet",
       "Steakhouse USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
+      "Kamino Vault USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
     ]);
 
@@ -1263,6 +1259,8 @@ describe("TreasurySolutionsWorkspace", () => {
       "Allez USDCKamino",
       "Kamino JLP VaultKamino",
       "Steakhouse USDCKamino",
+      "Kamino Vault USDCKamino · Devnet",
+      "RockawayX RWA USDCKamino · Devnet",
       "Steakhouse USDCKamino · Devnet",
       "Allez USDCKamino · Devnet",
       "Veda Treasury FundVeda · Devnet",
@@ -1669,7 +1667,7 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
     expect(mocks.strategiesClusterRequests).not.toContain("mainnet-beta");
   });
 
-  it("shows the Sandbox devnet shelf as the rough-name intersection with mainnet, Veda excepted", () => {
+  it("shows the whole curated devnet shelf in Sandbox, whatever the mainnet shelf lists", () => {
     renderWorkspace();
 
     const section = screen
@@ -1677,18 +1675,16 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
       .closest("section");
     if (!section) throw new Error("Expected the strategy catalogue");
     const catalogue = within(section);
-    // Matched to a mainnet counterpart the loaded mainnet shelf actually
-    // offers, from the same provider.
-    expect(devnetStrategyRow("Steakhouse USDC")).toBeDefined();
-    expect(devnetStrategyRow("Allez USDC")).toBeDefined();
-    // Veda is exempt by provider, so its strategies skip the intersection.
+    // The API curates each cluster's shelf; the page adds no filter of its own.
+    for (const name of [
+      "Steakhouse USDC",
+      "Allez USDC",
+      "Kamino Vault USDC",
+      "RockawayX RWA USDC",
+    ]) {
+      expect(devnetStrategyRow(name)).toBeDefined();
+    }
     expect(catalogue.getByText("Veda Treasury Fund")).toBeTruthy();
-    // A devnet vault with no mainnet counterpart stays off the shelf.
-    expect(catalogue.queryByText("Kamino Vault USDC")).toBeNull();
-    // And so does a mapped name the mainnet shelf never lists: the recorded
-    // RockawayX pair is vetoed by the catalogue check, so the Sandbox shelf
-    // cannot advertise what Production does not offer.
-    expect(devnetStrategyRow("RockawayX RWA USDC")).toBeUndefined();
   });
 
   it("keeps mainnet strategies visible while the Devnet catalogue loads", () => {
@@ -1782,13 +1778,11 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
   });
 });
 
-describe("TreasurySolutionsWorkspace — provider plan", () => {
-  const notEntitled = { entitled: false, configured: true, enabled: false };
-  const entitled = { entitled: true, configured: true, enabled: true };
-  const noneEntitled: EarnProviderAccess = Object.fromEntries(
-    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, notEntitled])
+describe("TreasurySolutionsWorkspace: provider access", () => {
+  const available = { entitled: true, configured: true, enabled: true };
+  const everyProvider: EarnProviderAccess = Object.fromEntries(
+    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
   );
-  const planNotice = "New deposits aren't on your plan. Contact us to enable them.";
 
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {
     return render(
@@ -1798,41 +1792,21 @@ describe("TreasurySolutionsWorkspace — provider plan", () => {
     );
   }
 
-  function strategyRow(name: string): HTMLTableRowElement {
-    const row = screen.getByText(name).closest("tr");
-    if (!row) throw new Error(`Expected a strategy row for ${name}`);
-    return row;
-  }
+  it("offers deposits when every provider is configured and running", () => {
+    renderWithAccess(everyProvider);
 
-  it("says once that new deposits are off the plan and names it on each affected row", () => {
-    renderWithAccess(noneEntitled);
-
-    const section = screen
-      .getByRole("heading", { name: "Available strategies" })
-      .closest("section");
-    if (!section) throw new Error("Expected the strategies section");
-    expect(within(section).getByText(planNotice)).toBeTruthy();
     const row = devnetStrategyRow("Steakhouse USDC");
     if (!row) throw new Error("Expected the devnet Steakhouse row");
-    expect(within(row).getByText("Not on your plan")).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: "Deposit" })).toBeNull();
-    expect(screen.queryByText("Setup required")).toBeNull();
+    expect(within(row).getByRole("button", { name: "Deposit" }).hasAttribute("disabled")).toBe(
+      false
+    );
   });
 
-  it("keeps the notice off while any offered provider is on the plan", () => {
-    renderWithAccess({ ...noneEntitled, kamino: entitled });
-
-    expect(screen.queryByText(planNotice)).toBeNull();
-    expect(within(strategyRow("Veda Treasury Fund")).getByText("Not on your plan")).toBeTruthy();
-  });
-
-  it("says access could not be checked, never that it is off the plan, when the read failed", () => {
+  it("says access could not be checked when the read failed", () => {
     renderWithAccess(null);
 
-    expect(screen.queryByText(planNotice)).toBeNull();
     const row = devnetStrategyRow("Steakhouse USDC");
     if (!row) throw new Error("Expected the devnet Steakhouse row");
     expect(within(row).getByText("Couldn't check access")).toBeTruthy();
-    expect(screen.queryByText("Not on your plan")).toBeNull();
   });
 });

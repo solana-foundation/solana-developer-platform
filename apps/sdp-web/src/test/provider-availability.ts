@@ -21,8 +21,9 @@ import {
 /**
  * Builds a Project's provider availability the way the API returns it: every
  * provider the deployment knows, in family and tuple order, with the listed
- * ones available and the rest unavailable as not entitled. A custody mode the
- * Project's environment does not allow is unavailable as not allowed.
+ * ones available and the rest unavailable as not entitled, or for Earn, which
+ * has no organization gate, as not configured. A custody mode the Project's
+ * environment does not allow is unavailable as not allowed.
  *
  * @param input - The Project and the providers it can use.
  * @param input.project - The Project the availability belongs to.
@@ -72,7 +73,7 @@ export function projectProviderAvailability(input: {
       (provider): ProjectProviderAvailabilityEntry =>
         input.earn.includes(provider)
           ? { family: "earn", provider, available: true }
-          : { family: "earn", provider, available: false, reason: "provider_not_entitled" }
+          : { family: "earn", provider, available: false, reason: "provider_not_configured" }
     ),
   ];
   return { projectId: input.project.id, environment: input.project.environment, providers };
