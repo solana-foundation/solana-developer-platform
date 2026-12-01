@@ -12,9 +12,12 @@ export const EARN_TRANSACTION_MODAL_FRAME = {
   size: "md",
 } as const satisfies Pick<ComponentProps<typeof Modal>, "placement" | "size">;
 
-/** A stable frame across provider detail tabs, including a visit from Deposit. */
+/**
+ * A stable frame across provider detail tabs, including a visit from Deposit: one size for
+ * every tab, so switching never resizes it, and a longer tab scrolls inside.
+ */
 export const STRATEGY_DETAILS_MODAL_FRAME = {
   placement: "center",
-  size: "xl",
-  contentClassName: "flex h-[min(44rem,calc(100dvh-4rem))] flex-col overflow-hidden",
+  size: "lg",
+  contentClassName: "flex h-[min(34rem,calc(100dvh-4rem))] flex-col overflow-hidden",
 } as const satisfies Pick<ComponentProps<typeof Modal>, "placement" | "size" | "contentClassName">;

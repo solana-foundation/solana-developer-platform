@@ -1,17 +1,17 @@
 // @vitest-environment jsdom
 
-import type { EarnStrategy } from "@sdp/types/earn";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
-import { EarnStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsRow } from "./strategy-details-disclosure";
+import type { StrategyForDetails } from "./strategy-details-sections";
 
 afterEach(cleanup);
 
-const strategy: EarnStrategy = {
+/** A vault with only its catalogue terms: nothing beyond what its row shows. */
+const termsOnly: StrategyForDetails = {
   ...earnStrategyParticipation("veda"),
   id: "strategy",
   name: "Veda",
@@ -31,7 +31,19 @@ const strategy: EarnStrategy = {
   updatedAt: "2026-11-18T12:00:00Z",
 };
 
-function catalogue(names: string[], onDeposit = vi.fn()) {
+/** The same vault reporting holdings and a minimum wait: every section has data. */
+const strategy: StrategyForDetails = {
+  ...termsOnly,
+  composition: {
+    asOf: "2026-11-18T12:00:00Z",
+    fetchedAt: "2026-11-18T12:00:00Z",
+    allocations: [{ reserve: "pool", marketName: "Main pool", actualPct: "100" }],
+    unallocated: { pct: "0" },
+    withdrawalMinimumHours: 24,
+  },
+};
+
+function catalogue(names: string[], onDeposit = vi.fn(), value: StrategyForDetails = strategy) {
   return (
     <EnglishTestI18n>
       <table>
@@ -42,7 +54,7 @@ function catalogue(names: string[], onDeposit = vi.fn()) {
               name={name}
               detail="Provider"
               identityClassName=""
-              details={<EarnStrategyDetails strategy={strategy} />}
+              strategy={value}
               action={(close) => (
                 <button
                   type="button"
@@ -80,9 +92,10 @@ describe("strategy details modal", () => {
     const modal = screen.getByRole("dialog", { name: "Details for Plume" });
     expect(within(modal).getAllByRole("tab")).toHaveLength(3);
     expect(within(modal).getByRole("tabpanel", { name: "Composition" })).toBeTruthy();
-    expect(within(modal).queryByText(/Detailed deposit and withdrawal timing/)).toBeNull();
+    expect(within(modal).queryByText(/Minimum wait/)).toBeNull();
     await user.click(within(modal).getByRole("tab", { name: "Timing" }));
     expect(within(modal).getByRole("tabpanel", { name: "Timing" })).toBeTruthy();
+    expect(within(modal).getByText(/Minimum wait: 24 hours/)).toBeTruthy();
     expect(within(modal).queryByRole("tabpanel", { name: "Composition" })).toBeNull();
     view.rerender(catalogue(["Veda", "Kamino", "Plume"]));
     expect(screen.getAllByRole("dialog")).toHaveLength(1);
@@ -108,6 +121,8 @@ describe("strategy details modal", () => {
     const user = userEvent.setup();
     render(catalogue(["Kamino"]));
     const trigger = screen.getByRole("button", { name: "Show details for Kamino" });
+    // No `title`: hovering the icon shows nothing; it opens only on press.
+    expect(trigger.getAttribute("title")).toBeNull();
     trigger.focus();
     await user.keyboard("{Enter}");
     expect(screen.getByRole("dialog")).toBeTruthy();
@@ -123,5 +138,16 @@ describe("strategy details modal", () => {
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
     expect(document.activeElement).toBe(trigger);
+  });
+
+  it("keeps a row plain when its vault reports nothing beyond the row", async () => {
+    const user = userEvent.setup();
+    render(catalogue(["Jupiter Lend USDT"], vi.fn(), termsOnly));
+    const plain = screen.getByText("Jupiter Lend USDT").closest("tr");
+    if (!plain) throw new Error("Expected the strategy row");
+    expect(plain.getAttribute("aria-label")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Show details/ })).toBeNull();
+    await user.click(within(plain).getByText("6.5%"));
+    expect(screen.queryByRole("dialog")).toBeNull();
   });
 });
