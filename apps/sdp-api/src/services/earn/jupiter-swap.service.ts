@@ -771,22 +771,7 @@ export async function fetchJupiterSwapLeg(
     })
   );
 
-  if (!response.ok) {
-    const detail = await readJupiterError(response);
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-      // Jupiter's 4xx names a request problem: no route for the pair, an
-      // untradable (e.g. devnet) mint, or an amount below route minimums. The
-      // swap can't carry this amount, so a withdrawal can try its next exit.
-      throw new VaultRouteRefusedError(`Jupiter could not route this swap: ${detail}`);
-    }
-    getLogger().error(
-      { status: response.status, detail },
-      "jupiter swap: build request failed upstream"
-    );
-    throw providerUnavailable(`Jupiter swap routing is unavailable (upstream ${response.status})`, {
-      status: response.status,
-    });
-  }
+  if (!response.ok) throw await jupiterFailure(response, "build");
 
   let body: JupiterBuildResponse;
   try {
@@ -893,19 +878,7 @@ export async function fetchJupiterSwapQuote(
     })
   );
 
-  if (!response.ok) {
-    const detail = await readJupiterError(response);
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-      throw new VaultRouteRefusedError(`Jupiter could not quote this swap: ${detail}`);
-    }
-    getLogger().error(
-      { status: response.status, detail },
-      "jupiter swap: quote request failed upstream"
-    );
-    throw providerUnavailable(`Jupiter swap quoting is unavailable (upstream ${response.status})`, {
-      status: response.status,
-    });
-  }
+  if (!response.ok) throw await jupiterFailure(response, "quote");
 
   let body: {
     inputMint?: string;
@@ -936,6 +909,40 @@ export async function fetchJupiterSwapQuote(
     outAmount: formatDecimalAmount(BigInt(body.outAmount), outputDecimals),
     priceImpactPct: String(body.priceImpactPct ?? "0"),
   };
+}
+
+const JUPITER_FAILURE_COPY = {
+  build: {
+    refused: "Jupiter could not route this swap",
+    unavailable: "Jupiter swap routing is unavailable",
+    log: "jupiter swap: build request failed upstream",
+  },
+  quote: {
+    refused: "Jupiter could not quote this swap",
+    unavailable: "Jupiter swap quoting is unavailable",
+    log: "jupiter swap: quote request failed upstream",
+  },
+} as const;
+
+/**
+ * The error a failed Jupiter call answers with. Only a 400 is about the swap
+ * itself (no route for the pair, an untradable mint such as a devnet one, an
+ * amount below route minimums), so only it refuses the route and lets a
+ * withdrawal try its next exit. A rejected key (401, 403), a wrong URL (404), a
+ * rate limit (429) or an outage says nothing about this withdrawal: it answers
+ * 503 and logs, so SDP's own credentials never move anyone onto a slower exit.
+ */
+async function jupiterFailure(
+  response: Response,
+  call: keyof typeof JUPITER_FAILURE_COPY
+): Promise<Error> {
+  const detail = await readJupiterError(response);
+  const copy = JUPITER_FAILURE_COPY[call];
+  if (response.status === 400) return new VaultRouteRefusedError(`${copy.refused}: ${detail}`);
+  getLogger().error({ status: response.status, detail }, copy.log);
+  return providerUnavailable(`${copy.unavailable} (upstream ${response.status})`, {
+    status: response.status,
+  });
 }
 
 async function readJupiterError(response: Response): Promise<string> {

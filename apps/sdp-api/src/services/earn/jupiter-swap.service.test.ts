@@ -6,7 +6,6 @@ import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tok
 import { address } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppError } from "@/lib/errors";
 import { env } from "@/test/helpers/env";
 import type { Env } from "@/types/env";
 import {
@@ -572,7 +571,7 @@ describe("fetchJupiterSwapLeg", () => {
     });
   });
 
-  it("surfaces a Jupiter 400 as a caller-fault refusal carrying Jupiter's own reason", async () => {
+  it("refuses the route on a Jupiter 400, carrying Jupiter's own reason", async () => {
     fetchMock.mockImplementation(
       async () =>
         new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 400 })
@@ -585,13 +584,21 @@ describe("fetchJupiterSwapLeg", () => {
     ).rejects.toThrowError(/No route found for this pair/);
   });
 
-  it("answers a Jupiter 5xx as an upstream failure, never a caller fault", async () => {
-    fetchMock.mockResolvedValue(new Response("oops", { status: 502 }));
+  // A rejected key or a wrong URL is SDP's own fault: it must never move a
+  // withdrawal onto a slower exit.
+  it.each([401, 403, 404, 429, 502])(
+    "answers a Jupiter %i as unavailable, never a route refusal",
+    async (status) => {
+      fetchMock.mockResolvedValue(new Response("oops", { status }));
 
-    await expect(
-      fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
-    ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE", statusCode: 503 });
-  });
+      const attempt = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
+      await expect(attempt).rejects.toMatchObject({
+        code: "PROVIDER_UNAVAILABLE",
+        statusCode: 503,
+      });
+      await expect(attempt).rejects.not.toBeInstanceOf(VaultRouteRefusedError);
+    }
+  );
 
   it("refuses malformed amounts rather than scaling garbage", async () => {
     fetchMock.mockResolvedValue(
@@ -695,7 +702,7 @@ describe("fetchJupiterSwapQuote", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("maps an upstream 4xx to a caller-readable refusal", async () => {
+  it("refuses the route on a Jupiter 400, carrying Jupiter's own reason", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 400 })
     );
@@ -707,9 +714,27 @@ describe("fetchJupiterSwapQuote", () => {
       })
     ).rejects.toSatisfy(
       (error: unknown) =>
-        error instanceof AppError && String(error.message).includes("No route found")
+        error instanceof VaultRouteRefusedError && String(error.message).includes("No route found")
     );
   });
+
+  it.each([401, 403, 404, 429, 502])(
+    "answers a Jupiter %i as unavailable, never a route refusal",
+    async (status) => {
+      fetchMock.mockResolvedValue(new Response("oops", { status }));
+
+      const attempt = fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
+        inputMint: USDC,
+        outputMint: PYUSD,
+        sourceAmount: "25",
+      });
+      await expect(attempt).rejects.toMatchObject({
+        code: "PROVIDER_UNAVAILABLE",
+        statusCode: 503,
+      });
+      await expect(attempt).rejects.not.toBeInstanceOf(VaultRouteRefusedError);
+    }
+  );
 
   it("refuses a quote outside the requested contract", async () => {
     fetchMock.mockResolvedValue(okResponse(quoteResponse({ inAmount: "1" })));
