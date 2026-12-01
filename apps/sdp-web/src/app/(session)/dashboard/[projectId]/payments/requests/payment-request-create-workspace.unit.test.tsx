@@ -8,6 +8,7 @@ import { toast } from "sonner";
 import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
@@ -15,6 +16,7 @@ import { stubClipboard } from "@/test/clipboard";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { TEST_PAYMENT_REQUEST_RECIPIENT } from "@/test/payment-requests";
 import { required } from "@/test/required";
+import { CachedRead } from "@/test/swr";
 import { requiredWellKnownMint } from "@/test/well-known-mints";
 import { createdRequestLinkCopied, forgetCreatedRequestLink } from "./created-request-link";
 import { PaymentRequestCreateWorkspace } from "./payment-request-create-workspace";
@@ -50,7 +52,13 @@ const wallet: PaymentsDashboardWallet = {
 function wrapper({ children }: { children: ReactNode }) {
   return (
     <I18nProvider locale="en" messages={getMessages("en")}>
-      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{children}</SWRConfig>
+      <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>
+        {children}
+        <CachedRead
+          name="Requests list"
+          swrKey={paymentsQueryKeys.paymentRequests({ page: 1, pageSize: 25, status: null })}
+        />
+      </SWRConfig>
     </I18nProvider>
   );
 }
@@ -82,7 +90,7 @@ describe("New request page", () => {
     expect(screen.queryByRole("button", { name: "Create and copy link" })).toBeNull();
   });
 
-  it("creates the request, copies its link from inside the press and opens the request", async () => {
+  it("creates the request, copies its link from inside the press, drops the cached list and opens the request", async () => {
     const writes: unknown[] = [];
     let answer: (response: Response) => void = () => {};
     const send = vi.fn<typeof fetch>((_input, init) => {
@@ -131,6 +139,7 @@ describe("New request page", () => {
     expect(dashboardRouter.push).toHaveBeenCalledWith(
       "/dashboard/prj_test_sandbox/payments/requests/preq_1"
     );
+    expect(screen.getByLabelText("Requests list").textContent).toBe("dropped");
     // The request's page says the link was copied; no toast follows the form there.
     expect(createdRequestLinkCopied("preq_1")).toBe(true);
     expect(success).not.toHaveBeenCalled();
@@ -155,7 +164,7 @@ describe("New request page", () => {
     expect(createdRequestLinkCopied("preq_1")).toBe(false);
   });
 
-  it("copies nothing and opens nothing when the create is refused", async () => {
+  it("copies nothing, opens nothing and keeps the cached list when the create is refused", async () => {
     const sends = recordSends(422);
     const user = userEvent.setup();
     const clipboard = stubClipboard("writes");
@@ -166,6 +175,7 @@ describe("New request page", () => {
     await expect(pending).rejects.toThrow("The create named no request");
     expect(createdRequestLinkCopied("preq_1")).toBeNull();
     expect(dashboardRouter.push).not.toHaveBeenCalled();
+    expect(screen.getByLabelText("Requests list").textContent).toBe("cached");
   });
 
   /** One create the page sent: its body and Idempotency-Key. */

@@ -7,13 +7,14 @@ import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { stubMatchMedia } from "@/test/media-queries";
 import { testPaymentRequest } from "@/test/payment-requests";
-import { DashboardSWRCache } from "@/test/swr";
+import { CachedRead, DashboardSWRCache } from "@/test/swr";
 import { forgetCreatedRequestLink, noteCreatedRequestLink } from "./created-request-link";
 import { PaymentRequestDetailWorkspace } from "./payment-request-detail-workspace";
 import * as requestsData from "./payment-requests-page.data";
@@ -44,6 +45,10 @@ function renderDetail(
         <I18nProvider locale="en" messages={getMessages("en")}>
           {children}
         </I18nProvider>
+        <CachedRead
+          name="Requests list"
+          swrKey={paymentsQueryKeys.paymentRequests({ page: 1, pageSize: 25, status: null })}
+        />
       </DashboardSWRCache>
     );
   }
@@ -410,11 +415,12 @@ describe("PaymentRequestDetailWorkspace cancel", () => {
     }
   );
 
-  it("cancels on confirm, holds every control while it runs, then reads the request again", async () => {
+  it("cancels on confirm, holds every control while it runs, drops the cached list, then reads the request again", async () => {
     const pending = Promise.withResolvers<{ ok: true } | { ok: false; error: string }>();
     const cancel = vi.spyOn(requestsData, "cancelPaymentRequest").mockReturnValue(pending.promise);
     const user = userEvent.setup();
     renderDetail("tok_1", paymentRequest, null);
+    await waitFor(() => expect(screen.getByLabelText("Requests list").textContent).toBe("cached"));
 
     expect(
       await screen.findByText("The link stops accepting payments. Cannot be undone.")
@@ -435,5 +441,6 @@ describe("PaymentRequestDetailWorkspace cancel", () => {
     pending.resolve({ ok: true });
     await waitFor(() => expect(dashboardRouter.refresh).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByLabelText("Requests list").textContent).toBe("dropped");
   });
 });

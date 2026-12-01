@@ -1,100 +1,129 @@
-import type { Counterparty } from "@sdp/types/counterparties";
-import type { CounterpartyAccountSummary } from "@sdp/types/payments";
-import type { OrganizationRole } from "@sdp/types/roles";
-import { act, type ReactNode } from "react";
-import type { Root } from "react-dom/client";
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { builtinEnvironments, type EnvironmentReturn } from "vitest/environments";
-import { resolveDashboardAccess } from "@/lib/dashboard-access";
-import { filterDirectory } from "./counterparty-directory-filter";
-import { CounterpartyWorkspace } from "./counterparty-workspace";
+// @vitest-environment jsdom
 
-vi.mock("@/i18n/provider", () => ({
-  useTranslations: () => (key: string) => key,
-  useLocale: () => "en",
-}));
+import type { OrganizationRole } from "@sdp/types/roles";
+import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { Suspense } from "react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
+import { seedDashboardRead } from "@/lib/seed-dashboard-read";
+import { stubClerkSession } from "@/test/clerk";
+import {
+  dashboardDataResponse,
+  dashboardErrorResponse,
+  sentDashboardRequests,
+  stubDashboardFetch,
+} from "@/test/dashboard-fetch";
+import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
+import { stubMatchMedia } from "@/test/media-queries";
+import { CachedRead, refocusAfterThrottle } from "@/test/swr";
+import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
+import { filterDirectory } from "./counterparty-directory-filter";
+import type {
+  CounterpartyDirectory,
+  DirectoryAddress,
+  DirectoryCounterparty,
+} from "./counterparty-page.data";
+import { CounterpartyWorkspace } from "./counterparty-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-const access = vi.hoisted((): { role: OrganizationRole } => ({ role: "member" }));
-vi.mock("@/contexts/dashboard-workspace-context", async () => {
-  const { resolveDashboardAccess: resolve } = await import("@/lib/dashboard-access");
-  return {
-    useOptionalDashboardWorkspace: () => ({ dashboardAccess: resolve(access.role) }),
-    useCanWrite: () => resolve(access.role).capabilities.canWrite,
-  };
-});
+const CONTACTS_PATH = "/api/dashboard/counterparty?page=1&pageSize=100";
+const ADDRESSES_PATH = "/api/dashboard/counterparty/accounts?page=1&pageSize=100";
 
-vi.mock("next/link", () => ({
-  default: ({ children, href }: { children: ReactNode; href: string }) => (
-    <a href={href}>{children}</a>
-  ),
-}));
-
-vi.mock("sonner", () => ({
-  toast: { success: vi.fn(), error: vi.fn() },
-}));
-
-// The real menu is a Radix dropdown; render its sections flat so a test can pick an option.
-vi.mock("@sdp/ui/filter-menu", () => ({
-  FilterMenu: ({ sections }: { sections: { id: string; content: ReactNode }[] }) => (
-    <div>
-      {sections.map((section) => (
-        <div key={section.id} data-filter-section={section.id}>
-          {section.content}
-        </div>
-      ))}
-    </div>
-  ),
-  FilterMenuOptions: ({
-    options,
-    onChange,
-  }: {
-    options: { value: string; label: string }[];
-    onChange: (value: string | undefined) => void;
-  }) => (
-    <>
-      {options.map((option) => (
-        <button
-          key={option.value}
-          type="button"
-          data-filter-option={option.value}
-          onClick={() => onChange(option.value)}
-        >
-          {option.label}
-        </button>
-      ))}
-    </>
-  ),
-}));
-
-function contact(id: string, displayName: string): Counterparty {
+function contact(id: string, displayName: string): DirectoryCounterparty {
   return {
     id,
-    organizationId: "org_test",
-    projectId: "prj_test",
-    externalId: null,
-    entityType: "individual",
     displayName,
-    status: "active",
-    createdBy: null,
+    entityType: "individual",
+    externalId: null,
     createdAt: "2026-01-01T00:00:00.000Z",
-    updatedAt: "2026-01-01T00:00:00.000Z",
   };
 }
 
 const withAddress = contact("cpty_with", "Has Wallet");
 const withoutAddress = contact("cpty_without", "No Wallet");
-const savedAccount: CounterpartyAccountSummary = {
+const savedAddress: DirectoryAddress = {
   counterpartyId: withAddress.id,
-  counterpartyAccountId: "cpa_1",
-  name: "Main wallet",
-  address: "So11111111111111111111111111111111111111112",
-  label: null,
+  address: syntheticWalletAddress(1),
 };
 
+function directoryOf(counterparties: DirectoryCounterparty[]): CounterpartyDirectory {
+  return {
+    counterparties,
+    total: counterparties.length,
+    addresses: { status: "read", accounts: [savedAddress], total: 1 },
+  };
+}
+
+let answerContacts: () => Response;
+let answerAddresses: () => Response;
+let fetchMock: ReturnType<typeof stubDashboardFetch>;
+
+/** The browser's directory read answers with `directory`. */
+function serve(directory: CounterpartyDirectory) {
+  answerContacts = () =>
+    dashboardDataResponse(200, {
+      counterparties: directory.counterparties,
+      total: directory.total,
+    });
+  answerAddresses = () =>
+    dashboardDataResponse(200, {
+      accounts: directory.addresses.accounts,
+      total: directory.addresses.total,
+    });
+}
+
+/**
+ * Mounts the list with its read seeded as its page seeds it, or with no seed, beside the
+ * pickers' contacts a Pay or Deposit screen left cached.
+ */
+async function mount(seeded: CounterpartyDirectory | null, role: OrganizationRole = "member") {
+  const Workspace = walletsWorkspace(role);
+  const seeds =
+    seeded === null
+      ? []
+      : [seedDashboardRead(paymentsQueryKeys.counterpartyDirectory(), Promise.resolve(seeded))];
+  await act(async () => {
+    render(
+      <Workspace>
+        <DashboardReadSeeds seeds={seeds}>
+          <Suspense fallback={null}>
+            <CounterpartyWorkspace />
+          </Suspense>
+        </DashboardReadSeeds>
+        <CachedRead name="Pickers' contacts" swrKey={paymentsQueryKeys.actionCounterparties()} />
+      </Workspace>
+    );
+  });
+}
+
+function contactLinks(): (string | null)[] {
+  return screen.queryAllByRole("link", { name: /Wallet$/ }).map((link) => link.textContent);
+}
+
+beforeEach(() => {
+  stubClerkSession();
+  stubMatchMedia();
+  resetDashboardNavigation();
+  serve(directoryOf([withAddress, withoutAddress]));
+  fetchMock = stubDashboardFetch((request) => {
+    if (request.path === CONTACTS_PATH) return answerContacts();
+    if (request.path === ADDRESSES_PATH) return answerAddresses();
+    if (request.method === "DELETE") return dashboardDataResponse(200, { id: withAddress.id });
+    throw new Error(`No answer for ${request.method} ${request.path}`);
+  });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
 describe("filterDirectory", () => {
-  const addresses = new Map([[withAddress.id, [savedAccount.address]]]);
+  const addresses = new Map([[withAddress.id, [savedAddress.address]]]);
 
   it("narrows by the address filter only when one is passed", () => {
     const all = [withAddress, withoutAddress];
@@ -108,115 +137,86 @@ describe("filterDirectory", () => {
   });
 
   it("searches saved addresses alongside the name", () => {
-    expect(filterDirectory([withAddress, withoutAddress], addresses, { query: "so1111" })).toEqual([
+    const needle = savedAddress.address.slice(0, 6).toLowerCase();
+    expect(filterDirectory([withAddress, withoutAddress], addresses, { query: needle })).toEqual([
       withAddress,
     ]);
   });
 });
 
-describe("CounterpartyWorkspace address filter", () => {
-  let environment: EnvironmentReturn;
-  let root: Root;
-  let container: HTMLDivElement;
+describe("CounterpartyWorkspace read", () => {
+  it("says contacts never read could not be loaded, and reads them again on Try again", async () => {
+    answerContacts = () => dashboardErrorResponse(503, "unavailable");
+    await mount(null);
 
-  beforeAll(async () => {
-    environment = await builtinEnvironments.jsdom.setup(globalThis, {
-      jsdom: { url: "http://localhost" },
-    });
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  });
-  afterEach(async () => {
-    if (root !== undefined) await act(async () => root.unmount());
-    container?.remove();
-  });
-  afterAll(async () => {
-    vi.unstubAllGlobals();
-    await environment.teardown(globalThis);
+    const failed = await screen.findByRole("alert");
+    expect(failed.textContent).toContain("Contacts could not be loaded");
+    expect(screen.queryByRole("link", { name: "Add a contact" })).toBeNull();
+    serve(directoryOf([withAddress, withoutAddress]));
+    await userEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+
+    await waitFor(() => expect(contactLinks()).toEqual(["Has Wallet", "No Wallet"]));
   });
 
-  function workspace(accountsFailed: boolean) {
-    return (
-      <CounterpartyWorkspace
-        counterparties={[withAddress, withoutAddress]}
-        total={2}
-        accounts={accountsFailed ? [] : [savedAccount]}
-        accountsFailed={accountsFailed}
-      />
-    );
-  }
+  it.each<[OrganizationRole, boolean]>([
+    ["member", true],
+    ["viewer", false],
+  ])("offers a %s with no contacts the first one to add: %s", async (role, offered) => {
+    await mount(directoryOf([]), role);
 
-  function visibleNames() {
-    return [...container.querySelectorAll("[data-counterparty-directory-table] tbody tr")].map(
-      (row) => row.textContent ?? ""
-    );
-  }
+    expect(await screen.findByText("You haven't added a contact yet")).toBeTruthy();
+    expect(screen.queryByRole("link", { name: "Add a contact" }) !== null).toBe(offered);
+  });
 
-  it("stops applying a selected address filter once a refresh hides it", async () => {
-    container = document.createElement("div");
-    document.body.append(container);
-    const { createRoot } = await import("react-dom/client");
-    root = createRoot(container);
-    await act(async () => root.render(workspace(false)));
+  it("keeps the contacts when a refresh fails, and says when they were last read", async () => {
+    await mount(directoryOf([withAddress, withoutAddress]));
+    await waitFor(() => expect(contactLinks()).toEqual(["Has Wallet", "No Wallet"]));
+    answerContacts = () => dashboardErrorResponse(503, "unavailable");
 
-    const hasAddress = container.querySelector<HTMLButtonElement>('[data-filter-option="with"]');
-    if (hasAddress === null) throw new Error("Expected the address filter to be offered");
-    await act(async () => hasAddress.click());
-    expect(visibleNames()).toHaveLength(1);
-    expect(visibleNames()[0]).toContain("Has Wallet");
+    refocusAfterThrottle();
 
-    // A refresh whose saved-address read fails: the same mounted list, new props.
-    await act(async () => root.render(workspace(true)));
+    expect(await screen.findByText(/^Refresh failed\. Last updated .+\.$/)).toBeTruthy();
+    expect(contactLinks()).toEqual(["Has Wallet", "No Wallet"]);
+  });
 
-    expect(container.querySelector('[data-filter-section="address"]')).toBeNull();
-    expect(container.textContent).not.toContain("DashboardPayments.counterparty.noMatches");
-    const names = visibleNames();
-    expect(names).toHaveLength(2);
-    expect(names.some((name) => name.includes("No Wallet"))).toBe(true);
+  it("stops applying a selected address filter once a refresh cannot read the addresses", async () => {
+    // A phone's filter menu shows each filter's choices in one panel.
+    stubMatchMedia(() => true);
+    const user = userEvent.setup();
+    await mount(directoryOf([withAddress, withoutAddress]));
+    await user.click(await screen.findByRole("button", { name: "Filter" }));
+    await user.click(screen.getByRole("menuitemradio", { name: "Has an address" }));
+    await waitFor(() => expect(contactLinks()).toEqual(["Has Wallet"]));
+    answerAddresses = () => dashboardErrorResponse(503, "unavailable");
+
+    refocusAfterThrottle();
+
+    expect(await screen.findByText(/^Saved addresses could not all be loaded/)).toBeTruthy();
+    expect(contactLinks()).toEqual(["Has Wallet", "No Wallet"]);
+    // The address filter is no longer offered, so nothing counts as selected.
+    expect(screen.getByRole("button", { name: "Filter" })).toBeTruthy();
   });
 });
 
-describe("CounterpartyWorkspace for a read-only member", () => {
-  let environment: EnvironmentReturn;
-  let root: Root;
-  let container: HTMLDivElement;
-
-  beforeAll(async () => {
-    environment = await builtinEnvironments.jsdom.setup(globalThis, {
-      jsdom: { url: "http://localhost" },
-    });
-    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
-  });
-  afterEach(async () => {
-    access.role = "member";
-    if (root !== undefined) await act(async () => root.unmount());
-    container?.remove();
-  });
-  afterAll(async () => {
-    vi.unstubAllGlobals();
-    await environment.teardown(globalThis);
-  });
-
-  async function renderEmptyDirectory(role: OrganizationRole) {
-    access.role = role;
-    container = document.createElement("div");
-    document.body.append(container);
-    const { createRoot } = await import("react-dom/client");
-    root = createRoot(container);
-    await act(async () =>
-      root.render(<CounterpartyWorkspace counterparties={[]} total={0} accounts={[]} />)
+describe("CounterpartyWorkspace delete", () => {
+  it("re-reads the list in place and drops the pickers' contacts, without reloading the page", async () => {
+    const user = userEvent.setup();
+    await mount(directoryOf([withAddress]));
+    await waitFor(() =>
+      expect(screen.getByLabelText("Pickers' contacts").textContent).toBe("cached")
     );
-  }
+    serve(directoryOf([]));
 
-  it("offers a member the first contact from the empty directory", async () => {
-    await renderEmptyDirectory("member");
-    expect(container.querySelector('a[href$="/payments/counterparty/create"]')).not.toBeNull();
-  });
+    await user.click(await screen.findByRole("button", { name: "Counterparty actions" }));
+    await user.click(await screen.findByRole("menuitem", { name: "Delete counterparty" }));
+    const confirm = within(await screen.findByRole("dialog", { name: "Delete counterparty" }));
+    await user.click(confirm.getByRole("button", { name: "Delete" }));
 
-  it("offers a viewer no contact to add", async () => {
-    expect(resolveDashboardAccess("viewer").capabilities.canWrite).toBe(false);
-    await renderEmptyDirectory("viewer");
-    expect(container.textContent).toContain("DashboardPayments.counterparty.noContacts");
-    expect(container.querySelector('a[href$="/payments/counterparty/create"]')).toBeNull();
-    expect(container.textContent).not.toContain("DashboardPayments.counterparty.addContact");
+    expect(await screen.findByText("You haven't added a contact yet")).toBeTruthy();
+    const sent = sentDashboardRequests(fetchMock).map(({ method, path }) => `${method} ${path}`);
+    expect(sent[0]).toBe("DELETE /api/dashboard/counterparty/cpty_with");
+    expect(sent.slice(1).sort()).toEqual([`GET ${ADDRESSES_PATH}`, `GET ${CONTACTS_PATH}`]);
+    expect(screen.getByLabelText("Pickers' contacts").textContent).toBe("dropped");
+    expect(dashboardRouter.refresh).not.toHaveBeenCalled();
   });
 });

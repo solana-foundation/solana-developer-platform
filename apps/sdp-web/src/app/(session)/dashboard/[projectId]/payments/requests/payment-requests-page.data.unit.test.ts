@@ -7,13 +7,13 @@ import {
   fetchPaymentRequestCanceler,
   fetchPaymentRequestDetail,
   fetchPaymentRequestLinkToken,
-  loadPaymentRequestsList,
   PAYMENT_REQUESTS_LIST_DEFAULT_PAGE_SIZE,
   PAYMENT_REQUESTS_PAGE_SIZE,
-  type PaymentRequestsListState,
+  type PaymentRequestListRow,
   parsePaymentRequestsListParams,
   paymentRequestMatchesSearch,
   paymentRequestsListHref,
+  readPaymentRequestsList,
 } from "./payment-requests-page.data";
 
 function requestRow(id: string, changes: Partial<PaymentRequest>): PaymentRequest {
@@ -131,100 +131,93 @@ describe("paymentRequestsListHref", () => {
   });
 });
 
-/**
- * A list API that serves `rows` as one page with `total`, whatever was asked, and records each
- * call's page, size and status.
- */
-function pageApi(rows: PaymentRequest[], total: number) {
-  const calls: { page: string | null; pageSize: string | null; status: string | null }[] = [];
-  const request: Parameters<typeof loadPaymentRequestsList>[0] = async (path) => {
-    const query = new URL(path, "https://sdp.test").searchParams;
-    calls.push({
-      page: query.get("page"),
-      pageSize: query.get("pageSize"),
-      status: query.get("status"),
-    });
+/** A Requests list row as the API lists it, with every field the list shows. */
+function listRow(id: string, status: PaymentRequest["status"]): PaymentRequestListRow {
+  return {
+    id,
+    status,
+    amount: "1",
+    token: requiredWellKnownMint("USDC", "mainnet-beta"),
+    destinationAddress: TEST_PAYMENT_REQUEST_RECIPIENT,
+    reference: `ref_${id}`,
+    createdAt: "2026-09-14T00:00:00.000Z",
+  };
+}
+
+/** A list API that serves `rows` as one page with `total`, whatever was asked, and records each path. */
+function pageApi(rows: readonly object[], total: number) {
+  const paths: string[] = [];
+  const request: Parameters<typeof readPaymentRequestsList>[0] = async (path) => {
+    paths.push(path);
     return Response.json({
       data: { paymentRequests: rows, total, page: 1, pageSize: rows.length },
     });
   };
-  return { request, calls };
+  return { request, paths };
 }
 
-function rowWithStatus(id: string, status: PaymentRequest["status"]): PaymentRequest {
-  return requestRow(id, { status });
-}
-
-function listState(changes: Partial<PaymentRequestsListState> = {}): PaymentRequestsListState {
-  return { page: 1, pageSize: 25, status: null, search: null, ...changes };
-}
-
-describe("loadPaymentRequestsList", () => {
-  it("reads the API's page, size and status, and returns its rows and total", async () => {
-    const rows = [rowWithStatus("preq_1", "canceled"), rowWithStatus("preq_2", "expired")];
+describe("readPaymentRequestsList", () => {
+  it("reads the API's page, size and status, and returns every row it lists with its exact total", async () => {
+    const rows = [listRow("preq_1", "canceled"), listRow("preq_2", "expired")];
     const api = pageApi(rows, 60);
-    const result = await loadPaymentRequestsList(
-      api.request,
-      listState({ page: 2, pageSize: 50, status: "canceled" })
-    );
-    expect(result).toEqual({
-      ok: true,
-      data: rows,
-      total: 60,
-      totalIsExact: true,
-      hasNextPage: false,
-    });
-    expect(api.calls).toEqual([{ page: "2", pageSize: "50", status: "canceled" }]);
+    await expect(
+      readPaymentRequestsList(api.request, { page: 2, pageSize: 50, status: "canceled" })
+    ).resolves.toEqual({ rows, total: 60, totalIsExact: true, hasNextPage: false });
+    expect(api.paths).toEqual(["/v1/payments/requests?page=2&pageSize=50&status=canceled"]);
 
     const unfiltered = pageApi(rows, 2);
-    await loadPaymentRequestsList(unfiltered.request, listState());
-    expect(unfiltered.calls).toEqual([{ page: "1", pageSize: "25", status: null }]);
+    await readPaymentRequestsList(unfiltered.request, { page: 1, pageSize: 25, status: null });
+    expect(unfiltered.paths).toEqual(["/v1/payments/requests?page=1&pageSize=25"]);
   });
 
   it("leaves out of Awaiting payment a row the API returns as paid, and marks its total inexact", async () => {
     const api = pageApi(
-      [rowWithStatus("preq_open", "awaiting_payment"), rowWithStatus("preq_landed", "paid")],
+      [listRow("preq_open", "awaiting_payment"), listRow("preq_landed", "paid")],
       40
     );
-    const result = await loadPaymentRequestsList(
-      api.request,
-      listState({ status: "awaiting_payment" })
-    );
-    expect(result.data).toEqual([rowWithStatus("preq_open", "awaiting_payment")]);
-    expect(result.total).toBe(40);
-    expect(result.totalIsExact).toBe(false);
-    expect(result.hasNextPage).toBe(true);
+    await expect(
+      readPaymentRequestsList(api.request, { page: 1, pageSize: 25, status: "awaiting_payment" })
+    ).resolves.toEqual({
+      rows: [listRow("preq_open", "awaiting_payment")],
+      total: 40,
+      totalIsExact: false,
+      hasNextPage: true,
+    });
   });
 
   it("offers a next page while the API's total reaches past this one", async () => {
-    const rows = [rowWithStatus("preq_1", "paid")];
-    const last = await loadPaymentRequestsList(
-      pageApi(rows, 51).request,
-      listState({ page: 3, pageSize: 25, status: "paid" })
-    );
+    const rows = [listRow("preq_1", "paid")];
+    const last = await readPaymentRequestsList(pageApi(rows, 51).request, {
+      page: 3,
+      pageSize: 25,
+      status: "paid",
+    });
     expect(last.hasNextPage).toBe(false);
-    const middle = await loadPaymentRequestsList(
-      pageApi(rows, 51).request,
-      listState({ page: 2, pageSize: 25, status: "paid" })
-    );
+    const middle = await readPaymentRequestsList(pageApi(rows, 51).request, {
+      page: 2,
+      pageSize: 25,
+      status: "paid",
+    });
     expect(middle.hasNextPage).toBe(true);
   });
 
-  it("reports a failed read", async () => {
-    const request: Parameters<typeof loadPaymentRequestsList>[0] = async () =>
+  it("rejects a failed read", async () => {
+    const request: Parameters<typeof readPaymentRequestsList>[0] = async () =>
       new Response("boom", { status: 500 });
-    const result = await loadPaymentRequestsList(
-      request,
-      listState({ status: "awaiting_payment" })
-    );
-    expect(result).toEqual({
-      ok: false,
-      data: [],
-      total: 0,
-      error: "boom",
-      totalIsExact: true,
-      hasNextPage: false,
-    });
+    await expect(
+      readPaymentRequestsList(request, { page: 1, pageSize: 25, status: null })
+    ).rejects.toThrow(/\(500\)/);
+  });
+
+  it("rejects a row missing a field the list shows", async () => {
+    const { reference: _missing, ...withoutReference } = listRow("preq_1", "paid");
+    await expect(
+      readPaymentRequestsList(pageApi([withoutReference], 1).request, {
+        page: 1,
+        pageSize: 25,
+        status: null,
+      })
+    ).rejects.toThrow();
   });
 });
 
