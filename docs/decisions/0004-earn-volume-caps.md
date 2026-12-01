@@ -2,7 +2,7 @@
 
 Date: 2026-09-11
 Status: Accepted for the platform-wide vault exposure cap (PRO-1934).
-The partner-key tripwire has no configured limits. Its launch decision is
+The partner project tripwire has no configured limits. Its launch decision is
 pending in [PRO-2393].
 
 The vault cap checks deposit preparation and rechecks durable writes under a
@@ -149,32 +149,32 @@ Reuses the policy engine rather than adding a parallel limits system.
 
 Caller-signed deposits use `POST /v1/earn/deposit`. Its request quota counts
 calls, and the vault exposure cap measures platform-wide exposure to one vault.
-[PRO-1936] tracks a rolling amount cap per partner API key.
+[PRO-1936] tracks a rolling amount cap shared by all API keys in a partner project.
 
 Product and Security must sign off before any limit is configured. Record the
 approved thresholds, counting rules, refusal and telemetry behavior in
 [PRO-2393]. A deferral requires written risk acceptance there. The
 [limit registry](../../apps/sdp-api/src/services/earn/partner-deposit-limits.ts)
 stays empty until sign-off. Each entry sets `mode`, `windowSeconds`, `hardLimit`
-and an optional `softLimit` for one API key ID and funding mint.
+and an optional `softLimit` for one project ID and funding mint.
 Thresholds use decimal token units of the requested mint, including when a swap
 funds the deposit.
 
-Add approved entries in a reviewed API release. A rotated key has its own ID
-and rolling window, so include its approved entries before switching traffic.
-Enforcement takes effect across the deployment once every serving revision
-uses the same configuration.
+Add approved entries in a reviewed API release. Key rotation preserves the
+project's usage. Enforcement takes effect across the deployment once every
+serving revision uses the same configuration.
 
-The implementation counts each committed owner-address preparation once in the
-rolling window, including rows created before configuration. The operation's
-later status has no effect on usage. The check runs after idempotent replay
-and again in the operation write transaction under a lock for the key and
-mint. The second check happens before SDP returns a transaction to sign.
+Every committed API-key preparation for an owner-address deposit counts once
+in the rolling window, including rows created before configuration. The
+operation's later status has no effect on usage. The repository checks
+capacity after idempotent replay and again before inserting under a lock
+scoped to the project, environment and mint.
 Withdrawals, submit and settlement do not consume additional volume. SDP
 continues observing signed transactions and recording on-chain effects.
 
-Both checks emit `sdp_api_earn_partner_deposit_limit_evaluated` with the scope,
-mode and verdict. The stages are `preparation` and `durable_admission`. A soft
+Both checks emit `sdp_api_earn_volume_cap_evaluated` with
+`cap: "partner_deposit"`, the scope, mode and verdict. The stages are
+`preparation` and `durable_admission`. A soft
 threshold matches at or above its limit. A hard threshold matches only above
 its limit. Shadow mode emits the verdict. Enforcement also returns
 `409 PARTNER_DEPOSIT_LIMIT` without usage or limit amounts. A configured

@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isDecimalString } from "@sdp/solana/amount";
 import { SDP_ENVIRONMENTS, type SdpEnvironment } from "@sdp/types/api-keys";
 import {
   isTerminalOperationStatus,
@@ -32,13 +33,12 @@ import {
   acceptCurrentRedemptionReleaseWithin,
   releaseCurrentRedemptionReleaseWithin,
 } from "@/db/repositories/earn-redemption-release.repository";
-import { conflict, internalError, notFound } from "@/lib/errors";
+import { conflict, internalError, notFound, partnerDepositLimitExceeded } from "@/lib/errors";
 import { type MoneyPrincipal, moneyPrincipalSchema } from "@/lib/money-principal";
 import { OPERATION_WORKER_LEASE_MS } from "@/services/earn/operation-worker-budget";
 import {
-  assertPartnerDepositAdmission,
   evaluatePartnerDepositAdmission,
-  lockPartnerDepositAdmission,
+  type PartnerDepositAdmission,
   partnerDepositAdmission,
 } from "@/services/earn/partner-deposit-admission";
 
@@ -217,6 +217,40 @@ const scopeValues = (scope: OperationScope) => [
   scope.projectId,
   scope.environment,
 ];
+
+const projectedVolume = z.object({ projected: z.string().refine(isDecimalString) });
+
+// A separate lock statement lets the next read see the preceding writer's commit.
+async function lockPartnerDepositAdmission(
+  tx: DatabaseExecutor,
+  admission: PartnerDepositAdmission
+) {
+  await tx.queryOne(
+    "SELECT pg_advisory_xact_lock(hashtext('sdp:earn-partner-deposit'), hashtext(?::text))",
+    [JSON.stringify([...scopeValues(admission), admission.mint])]
+  );
+}
+
+// Every retained caller-signable preparation in the project counts until it ages out.
+async function readProjectedPartnerDepositVolume(
+  db: DatabaseExecutor,
+  admission: PartnerDepositAdmission
+): Promise<string> {
+  const row = await db.queryOne(
+    `SELECT (COALESCE(SUM((intent #>> '{amount,value}')::numeric), 0) + ?::numeric)::text
+       AS projected
+     FROM operations
+     WHERE ${scopeSql} AND kind = 'earn.deposit'
+       AND principal ->> 'kind' = 'api_key'
+       AND source ->> 'ownerAddress' IS NOT NULL AND intent #>> '{amount,mint}' = ?
+       AND created_at > to_char(
+         timezone('UTC', statement_timestamp() - make_interval(secs => ?::double precision)),
+         'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"'
+       )`,
+    [admission.amount, ...scopeValues(admission), admission.mint, admission.limit.windowSeconds]
+  );
+  return projectedVolume.parse(row).projected;
+}
 
 function parseRecord(value: unknown): OperationRecord {
   const row = rowSchema.parse(value);
@@ -455,8 +489,36 @@ export function createOperationsRepository(db: DatabaseClient) {
         (current.operation.cancelRequestedAt !== null && current.actionPurpose === "execute"),
     };
   }
+  async function findByRequest(
+    executor: DatabaseExecutor,
+    scope: OperationScope,
+    kind: Operation["kind"],
+    requestKey: string
+  ): Promise<OperationRecord | null> {
+    const row = await executor.queryOne(
+      `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${scopeSql} AND kind = ? AND request_key = ?`,
+      [...scopeValues(scope), kind, requestKey]
+    );
+    return row === null ? null : parseRecord(row);
+  }
+
   return {
     get: (scope: OperationScope, id: string) => read(db, scope, id, false),
+
+    /** Check capacity before the builder calls providers. The write checks again under lock. */
+    async partnerDepositWouldBlock(
+      scope: OperationScope,
+      principal: MoneyPrincipal | null,
+      intent: OperationIntent
+    ): Promise<boolean> {
+      const admission = partnerDepositAdmission(scope, principal, intent);
+      return (
+        admission !== null &&
+        evaluatePartnerDepositAdmission(admission, "preparation", () =>
+          readProjectedPartnerDepositVolume(db, admission)
+        )
+      );
+    },
 
     /** The exact current action's attempt, without claiming or starting execution. */
     async getCurrentAttempt(scope: OperationScope, id: string): Promise<OperationAttempt | null> {
@@ -464,13 +526,8 @@ export function createOperationsRepository(db: DatabaseClient) {
       return currentAttempt(db, scope, row.operation);
     },
 
-    async findByRequest(scope: OperationScope, kind: Operation["kind"], requestKey: string) {
-      const row = await db.queryOne(
-        `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${scopeSql} AND kind = ? AND request_key = ?`,
-        [...scopeValues(scope), kind, requestKey]
-      );
-      return row === null ? null : parseRecord(row);
-    },
+    findByRequest: (scope: OperationScope, kind: Operation["kind"], requestKey: string) =>
+      findByRequest(db, scope, kind, requestKey),
 
     async createOrReplay(
       input: CreateOperationInput
@@ -484,8 +541,28 @@ export function createOperationsRepository(db: DatabaseClient) {
       const terms = operationTermsSchema.parse(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
       const admission = partnerDepositAdmission(input, principal, intent);
+      function replay(record: OperationRecord) {
+        if (
+          record.fingerprint !== input.fingerprint ||
+          !sameJson(record.principal, principal) ||
+          !sameJson(record.source, source)
+        )
+          throw conflict("Idempotency key already used with different operation input");
+        return { record, replayed: true };
+      }
+
       return db.transaction(async (tx) => {
-        if (admission !== null) await lockPartnerDepositAdmission(tx, admission);
+        if (admission !== null) {
+          await lockPartnerDepositAdmission(tx, admission);
+          const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
+          if (prior !== null) return replay(prior);
+          const blocked = await evaluatePartnerDepositAdmission(
+            admission,
+            "durable_admission",
+            () => readProjectedPartnerDepositVolume(tx, admission)
+          );
+          if (blocked) throw partnerDepositLimitExceeded();
+        }
         // A configured request can wait for the lock. Start its window at insertion.
         const insertedAt =
           admission === null
@@ -513,33 +590,10 @@ export function createOperationsRepository(db: DatabaseClient) {
             sqlJson(buildRef),
           ]
         );
-        if (row !== null) {
-          const record = parseRecord(row);
-          if (admission !== null) {
-            const stage = "durable_admission";
-            const decision = await evaluatePartnerDepositAdmission(
-              tx,
-              admission,
-              stage,
-              record.operation.id
-            );
-            assertPartnerDepositAdmission(admission, stage, decision);
-          }
-          return { record, replayed: false };
-        }
-        const prior = await tx.queryOne(
-          `SELECT ${OPERATION_COLUMNS} FROM operations WHERE ${scopeSql} AND kind = ? AND request_key = ?`,
-          [...scopeValues(input), intent.kind, input.requestKey]
-        );
+        if (row !== null) return { record: parseRecord(row), replayed: false };
+        const prior = await findByRequest(tx, input, intent.kind, input.requestKey);
         if (prior === null) throw internalError("Operation request disappeared during replay");
-        const record = parseRecord(prior);
-        if (
-          record.fingerprint !== input.fingerprint ||
-          !sameJson(record.principal, principal) ||
-          !sameJson(record.source, source)
-        )
-          throw conflict("Idempotency key already used with different operation input");
-        return { record, replayed: true };
+        return replay(prior);
       });
     },
 

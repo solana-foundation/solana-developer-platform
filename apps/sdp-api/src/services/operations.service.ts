@@ -82,6 +82,11 @@ export class OperationsService {
     return record.operation;
   }
 
+  /** Check the configured deposit cap before building with the current principal. */
+  partnerDepositWouldBlock(scope: OperationScope, intent: OperationIntent): Promise<boolean> {
+    return this.repository.partnerDepositWouldBlock(scope, currentMoneyPrincipal(), intent);
+  }
+
   /** Create or replay the immutable request after a side-effect-free build. */
   async prepare(
     scope: OperationScope,

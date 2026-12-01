@@ -2,6 +2,9 @@ import { SdpPaymentsError } from "@sdp/payments/errors";
 import { scrubTelemetry } from "@sdp/redaction/scrub";
 import { getLogger } from "./logger";
 
+/** Shared event for all Earn volume cap evaluations. */
+export const EARN_VOLUME_CAP_EVALUATED_EVENT = "sdp_api_earn_volume_cap_evaluated";
+
 export type MoneyPathEvent = Record<string, unknown> & { event: string };
 
 export function logEvent(level: "info" | "warn" | "error", payload: MoneyPathEvent): void {

@@ -25,22 +25,20 @@ const limitSchema = z
 
 export type EarnPartnerDepositLimit = z.infer<typeof limitSchema>;
 
-/**
- * Policies by API key ID and input mint. Entries require Product and Security
- * sign-off. An absent entry is off.
- */
-const PARTNER_DEPOSIT_LIMITS: Readonly<
-  Record<string, Readonly<Record<string, EarnPartnerDepositLimit>>>
-> = {};
+const registrySchema = z.record(z.string().min(1), z.record(z.string().min(1), limitSchema));
 
+// Policies by project ID and input mint. Entries require Product and Security
+// sign-off. Parse once at startup so invalid configuration cannot admit traffic.
+const PARTNER_DEPOSIT_LIMITS = registrySchema.parse({} satisfies z.input<typeof registrySchema>);
+
+/** Read the configured project allowance, if any, for this input mint. */
 export function resolveEarnPartnerDepositLimit(
-  apiKeyId: string,
+  projectId: string,
   mint: string
 ): EarnPartnerDepositLimit | null {
-  const byMint = Object.hasOwn(PARTNER_DEPOSIT_LIMITS, apiKeyId)
-    ? PARTNER_DEPOSIT_LIMITS[apiKeyId]
+  const byMint = Object.hasOwn(PARTNER_DEPOSIT_LIMITS, projectId)
+    ? PARTNER_DEPOSIT_LIMITS[projectId]
     : undefined;
-  return byMint !== undefined && Object.hasOwn(byMint, mint)
-    ? limitSchema.parse(byMint[mint])
-    : null;
+  const limit = byMint !== undefined && Object.hasOwn(byMint, mint) ? byMint[mint] : undefined;
+  return limit ?? null;
 }

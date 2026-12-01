@@ -17,9 +17,8 @@ import type {
   PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
 import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
-import { badRequest, internalError, notFound } from "@/lib/errors";
+import { badRequest, internalError, notFound, partnerDepositLimitExceeded } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
-import { currentMoneyPrincipal } from "@/lib/money-principal";
 import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
 import { getIdempotencyRecordKey, markIdempotencyCommitted } from "@/middleware/idempotency";
@@ -32,11 +31,6 @@ import {
   type CustodyRuntimeWalletProjection,
 } from "@/services/custody/signing/custody-runtime-target";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
-import {
-  assertPartnerDepositAdmission,
-  evaluatePartnerDepositAdmission,
-  partnerDepositAdmission,
-} from "@/services/earn/partner-deposit-admission";
 import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
@@ -603,19 +597,10 @@ export async function prepareEarnOperation(c: AppContext) {
   const service = createOperationsService(c.env);
   const request = { intent: resolved.intent, requestKey };
   let prior = await service.replayPreparation(resolved.actor, request);
-  if (prior === null) {
-    const admission = partnerDepositAdmission(
-      resolved.actor,
-      currentMoneyPrincipal(),
-      resolved.intent
-    );
-    if (admission !== null) {
-      const stage = "preparation";
-      const decision = await evaluatePartnerDepositAdmission(getDb(c.env), admission, stage, null);
-      // The sum can see a same-key commit that the first replay lookup missed.
-      if (decision.blocked) prior = await service.replayPreparation(resolved.actor, request);
-      if (prior === null) assertPartnerDepositAdmission(admission, stage, decision);
-    }
+  if (prior === null && (await service.partnerDepositWouldBlock(resolved.actor, resolved.intent))) {
+    // The sum can see a same-key commit that the first replay lookup missed.
+    prior = await service.replayPreparation(resolved.actor, request);
+    if (prior === null) throw partnerDepositLimitExceeded();
   }
   if (prior !== null) {
     markIdempotencyCommitted(c);

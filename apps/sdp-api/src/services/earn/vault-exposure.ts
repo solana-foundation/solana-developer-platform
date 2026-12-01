@@ -21,7 +21,11 @@ import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
 import { isEarnVolumeCapsEnforced } from "@/lib/feature-flags";
-import { describeError, logEvent } from "@/runtime/money-path-events";
+import {
+  describeError,
+  EARN_VOLUME_CAP_EVALUATED_EVENT,
+  logEvent,
+} from "@/runtime/money-path-events";
 import {
   DEFAULT_VAULT_EXPOSURE_CAP,
   VAULT_EXPOSURE_CAPS,
@@ -93,9 +97,6 @@ const VAULT_EXPOSURE_CAP_ISSUE_CODE = "VAULT_EXPOSURE_CAP";
 const VAULT_EXPOSURE_CAP_MESSAGE =
   "This deposit would take SDP's total holdings in the vault past its exposure cap. " +
   "The vault is exit-only for new money until other positions leave; existing positions are unaffected.";
-
-/** The structured event every evaluation emits, blocked or not. */
-export const EARN_VOLUME_CAP_EVALUATED_EVENT = "sdp_api_earn_volume_cap_evaluated";
 
 /** How long one vault's exposure figure is reused before the ledger is re-read. */
 const VAULT_EXPOSURE_CACHE_TTL_MS = 30_000;

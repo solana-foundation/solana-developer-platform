@@ -219,7 +219,7 @@ const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   // Earn volume caps (ADR 0004)
   VAULT_EXPOSURE_CAP:
     "This deposit would take SDP's total holdings in the vault past its exposure cap",
-  PARTNER_DEPOSIT_LIMIT: "This deposit exceeds the rolling allowance for this API key",
+  PARTNER_DEPOSIT_LIMIT: "This deposit exceeds the project's rolling allowance",
   AMOUNT_BELOW_RENT_MINIMUM:
     "A SOL amount sent to an address with no account must be at least the rent-exempt minimum",
   TRANSFER_BATCH_RUN_EXISTS:
@@ -411,6 +411,11 @@ export function vaultExposureCapExceeded(
   details?: Record<string, unknown>
 ): AppError {
   return new AppError("VAULT_EXPOSURE_CAP", message, details);
+}
+
+/** The project has insufficient rolling capacity for this caller-signed deposit. */
+export function partnerDepositLimitExceeded(): AppError {
+  return new AppError("PARTNER_DEPOSIT_LIMIT");
 }
 
 /**

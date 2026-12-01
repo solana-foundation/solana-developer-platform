@@ -27,10 +27,10 @@ don't fit in one transaction, preparation fails before anything is signed.
 `slippageBps` also caps the swap, which otherwise allows 2 bps (0.02%). Devnet has
 no swap routes, so fund a devnet deposit with the deposit token.
 
-If SDP configures a rolling deposit limit for your API key and funding mint,
-each successful preparation counts in `amount.mint` units, including swap-funded
-and unsigned deposits. Replaying a preparation with the same `Idempotency-Key`
-adds no volume.
+If SDP configures a rolling deposit limit for your project and funding mint,
+all API keys in the project share the allowance. Each successful preparation
+counts in `amount.mint` units, including swap-funded and unsigned deposits.
+Replaying a preparation with the same `Idempotency-Key` adds no volume.
 
 A deposit that would exceed an enforced limit returns
 `409 PARTNER_DEPOSIT_LIMIT` before you receive a transaction to sign.

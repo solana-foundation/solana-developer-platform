@@ -1450,7 +1450,7 @@ describe("Earn core operation HTTP flow", () => {
     const resolveLimit = vi.spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit");
     resolveLimit.mockReturnValue({ mode: "enforce", windowSeconds: 3600, hardLimit: "10" });
     await prepare();
-    expect(resolveLimit).toHaveBeenCalledWith(apiKey.id, TOKEN);
+    expect(resolveLimit).toHaveBeenCalledWith(tenant.project.id, TOKEN);
     resolveLimit.mockClear();
 
     mocks.withdrawalEnabled = true;

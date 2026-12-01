@@ -172,9 +172,14 @@ describe("durable operations repository", () => {
   describe("partner deposit amount limit", () => {
     const apiKeyId = "key_partner";
 
-    function deposit(requestKey: string, value: string, mint = "mint"): CreateOperationInput {
+    function deposit(
+      requestKey: string,
+      value: string,
+      mint = "mint",
+      key = apiKeyId
+    ): CreateOperationInput {
       return input({
-        principal: { kind: "api_key", apiKeyId },
+        principal: { kind: "api_key", apiKeyId: key },
         requestKey,
         intent: {
           kind: "earn.deposit",
@@ -197,8 +202,8 @@ describe("durable operations repository", () => {
       vi.restoreAllMocks();
     });
 
-    it("admits one of two overlapping deposits and replays its key at the limit", async () => {
-      const inputs = [deposit("first", "0.6"), deposit("second", "0.6")];
+    it("serializes different API keys in the project and replays the winner at the limit", async () => {
+      const inputs = [deposit("first", "0.6"), deposit("second", "0.6", "mint", "other-key")];
       const ready = deferred<void>();
       let entered = 0;
       const outcomes = await runWithTenantDatabaseIdentity(scope, () =>
@@ -232,18 +237,25 @@ describe("durable operations repository", () => {
       await expect(repository().createOrReplay(deposit("fill", "0.4"))).resolves.toMatchObject({
         replayed: false,
       });
-      await expect(
-        repository().createOrReplay(deposit(result.record.requestKey, "0.6"))
-      ).resolves.toMatchObject({
+      const winner = inputs.find((candidate) => candidate.requestKey === result.record.requestKey);
+      if (winner === undefined) throw new Error("Expected the admitted request");
+      await expect(repository().createOrReplay(winner)).resolves.toMatchObject({
         record: { operation: { id: result.record.operation.id } },
         replayed: true,
       });
       await expect(repository().createOrReplay(deposit("over", "0.000001"))).rejects.toMatchObject({
         code: "PARTNER_DEPOSIT_LIMIT",
       });
+      await expect(
+        repository().createOrReplay({
+          ...winner,
+          principal: { kind: "api_key", apiKeyId: "rotated-key" },
+        })
+      ).rejects.toThrow("different operation input");
     });
 
-    it("retains cancelled preparations until they age out and scopes amounts to the key and input mint", async () => {
+    it("counts pre-activation and cancelled deposits across key rotation until they age out", async () => {
+      vi.mocked(partnerDepositLimits.resolveEarnPartnerDepositLimit).mockReturnValueOnce(null);
       const { record } = await repository().createOrReplay(deposit("first", "1"));
       await getDb(env).execute(
         "UPDATE operations SET status = 'cancelled', next_action = NULL WHERE id = ?",
@@ -258,9 +270,12 @@ describe("durable operations repository", () => {
         replayed: false,
       });
       await expect(
+        repository().createOrReplay(deposit("rotated-key", "1", "mint", "rotated-key"))
+      ).rejects.toMatchObject({ code: "PARTNER_DEPOSIT_LIMIT" });
+      await expect(
         repository().createOrReplay({
-          ...deposit("other-key", "1"),
-          principal: { kind: "api_key", apiKeyId: "other-key" },
+          ...deposit("other-project", "1"),
+          projectId: "other-project",
         })
       ).resolves.toMatchObject({ replayed: false });
 
@@ -287,7 +302,9 @@ describe("durable operations repository", () => {
       expect(logEvent).toHaveBeenCalledWith(
         "warn",
         expect.objectContaining({
-          event: "sdp_api_earn_partner_deposit_limit_evaluated",
+          event: moneyPathEvents.EARN_VOLUME_CAP_EVALUATED_EVENT,
+          cap: "partner_deposit",
+          enforced: false,
           stage: "durable_admission",
           mode: "shadow",
           projected_amount: "2",
