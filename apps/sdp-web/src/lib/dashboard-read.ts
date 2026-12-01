@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { use, useEffect } from "react";
 import useSWR, {
   type Arguments,
   type Cache,
@@ -9,7 +9,10 @@ import useSWR, {
   useSWRConfig,
 } from "swr";
 
-/** What a dashboard key holds: the data, and when it was last read successfully. */
+/**
+ * What a dashboard key holds: the data, and when the read that returned it started. A write
+ * after that moment may not be in it, whenever the read finished.
+ */
 export interface DashboardReadValue<Data> {
   data: Data;
   readAt: number;
@@ -112,44 +115,52 @@ export function useDashboardRead<Data>(
     serializedKey !== "" &&
     cache.get(serializedKey)?.data === undefined &&
     fallback[serializedKey] !== undefined;
+  // Every seed in the dashboard is the promise `seedDashboardRead` made; nothing else sets one.
+  // SWR suspends on the same promise, so reading it here adds no wait. SWR's own `data` cannot
+  // stand for the seed: under `keepPreviousData` it is the previous key's rows.
+  const seed: DashboardReadValue<Data> | undefined = seeded
+    ? use(fallback[serializedKey])
+    : undefined;
+  const firstRead = seed !== undefined && !writtenSince(cache, key, seed.readAt) ? seed : undefined;
   const options: SWRConfiguration<DashboardReadValue<Data>, Error> = {
     keepPreviousData: false,
     dedupingInterval: REMOUNT_DEDUPE_MS,
     ...config,
   };
-  if (seeded) options.revalidateOnMount = false;
+  // A seed that stands is the first read, so the mount does not ask again. One that failed or
+  // was overwritten is read on mount by SWR, which sends one request however many readers the
+  // key has.
+  if (seeded) options.revalidateOnMount = firstRead === undefined;
   const { data, error, isValidating, mutate } = useSWR<DashboardReadValue<Data>, Error>(
     key,
-    async () => ({ data: await fetcher(), readAt: Date.now() }),
+    async () => {
+      const startedAt = Date.now();
+      return { data: await fetcher(), readAt: startedAt };
+    },
     options
   );
 
-  const overwritten = seeded && data !== undefined && writtenSince(cache, key, data.readAt);
-
   // SWR never stores a seed, so a later mount with nothing cached would take the same seed
-  // again, however old. Storing it makes it the key's first read; an empty or overwritten one
-  // is read now.
+  // again, however old. Storing it makes it the key's first read.
   useEffect(() => {
     // Another reader of the key in the same commit may already have stored the seed.
-    if (!seeded || cache.get(serializedKey)?.data !== undefined) return;
-    if (data === undefined || overwritten) {
-      void mutate();
-      return;
-    }
-    void mutate(data, { revalidate: Date.now() - data.readAt > SEED_FRESH_MS });
-  }, [seeded, overwritten, data, mutate, cache, serializedKey]);
+    if (firstRead === undefined || cache.get(serializedKey)?.data !== undefined) return;
+    void mutate(firstRead, { revalidate: Date.now() - firstRead.readAt > SEED_FRESH_MS });
+  }, [firstRead, mutate, cache, serializedKey]);
 
   const control = {
     validating: isValidating,
     refresh: () => {
-      void mutate();
+      // `mutate()` starts a request even while one is in flight, so a second press waits.
+      if (!isValidating) void mutate();
     },
   };
-  if (data !== undefined && !overwritten) {
+  const held = seeded ? firstRead : data;
+  if (held !== undefined) {
     return {
       status: "ready",
-      data: data.data,
-      readAt: data.readAt,
+      data: held.data,
+      readAt: held.readAt,
       refreshError: error ?? null,
       ...control,
     };

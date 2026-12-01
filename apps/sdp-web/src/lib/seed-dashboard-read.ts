@@ -17,8 +17,11 @@ export type DashboardReadSeed = readonly [serializedKey: string, read: Promise<u
  */
 export function seedDashboardRead<Data>(key: Arguments, read: Promise<Data>): DashboardReadSeed {
   const serializedKey = unstable_serialize(key);
+  // Stamped where the read starts, not where it lands: a slow read that began before a write
+  // must not pass for one made after it.
+  const startedAt = Date.now();
   const seed = read.then(
-    (data) => ({ data, readAt: Date.now() }),
+    (data) => ({ data, readAt: startedAt }),
     (error) => {
       console.error(
         JSON.stringify({
