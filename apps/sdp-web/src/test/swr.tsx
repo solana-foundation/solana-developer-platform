@@ -1,5 +1,5 @@
 import { act } from "@testing-library/react";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useState } from "react";
 import useSWR, { type Key, SWRConfig } from "swr";
 import { vi } from "vitest";
 import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
@@ -51,9 +51,7 @@ export function CachedRead({ name, swrKey }: { name: string; swrKey: Key }) {
     revalidateOnReconnect: false,
   });
   const [wasCached, setWasCached] = useState(false);
-  useEffect(() => {
-    if (data !== undefined) setWasCached(true);
-  }, [data]);
+  if (data !== undefined && !wasCached) setWasCached(true);
   let shown = "reading";
   if (data !== undefined) shown = data;
   else if (wasCached) shown = "dropped";

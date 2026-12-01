@@ -179,6 +179,17 @@ describe("CounterpartyWorkspace read", () => {
     expect(contactLinks()).toEqual(["Has Wallet", "No Wallet"]);
   });
 
+  it("says a refresh failed over an empty list, and still shows the empty state", async () => {
+    await mount(directoryOf([]));
+    await screen.findByText("You haven't added a contact yet");
+    answerContacts = () => dashboardErrorResponse(503, "unavailable");
+
+    refocusAfterThrottle();
+
+    expect(await screen.findByText(/^Refresh failed\. Last updated .+\.$/)).toBeTruthy();
+    expect(screen.getByText("You haven't added a contact yet")).toBeTruthy();
+  });
+
   it("stops applying a selected address filter once a refresh cannot read the addresses", async () => {
     // A phone's filter menu shows each filter's choices in one panel.
     stubMatchMedia(() => true);

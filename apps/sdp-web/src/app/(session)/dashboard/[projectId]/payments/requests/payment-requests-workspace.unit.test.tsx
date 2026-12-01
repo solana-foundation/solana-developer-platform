@@ -110,17 +110,27 @@ describe("PaymentRequestsWorkspace read", () => {
     );
   });
 
-  it("keeps the rows when a refresh fails, and says when they were last read", async () => {
-    const fetchMock = stubDashboardFetch(() => dashboardErrorResponse(503, "unavailable"));
-    await renderWorkspace();
-    await screen.findByText("5.00 SOL");
+  it.each([
+    { kept: "rows", seeded: listPage(), shown: "5.00 SOL" },
+    {
+      kept: "empty state",
+      seeded: listPage({ rows: [], total: 0 }),
+      shown: "You haven't created a request yet",
+    },
+  ])(
+    "keeps the $kept when a refresh fails, and says when the list was last read",
+    async ({ seeded, shown }) => {
+      const fetchMock = stubDashboardFetch(() => dashboardErrorResponse(503, "unavailable"));
+      await renderWorkspace(FIRST_PAGE, seeded);
+      await screen.findByText(shown);
 
-    refocusAfterThrottle();
+      refocusAfterThrottle();
 
-    expect(await screen.findByText(/^Refresh failed\. Last updated .+\.$/)).toBeTruthy();
-    expect(screen.getByText("5.00 SOL")).toBeTruthy();
-    expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([LIST_PATH]);
-  });
+      expect(await screen.findByText(/^Refresh failed\. Last updated .+\.$/)).toBeTruthy();
+      expect(screen.getByText(shown)).toBeTruthy();
+      expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([LIST_PATH]);
+    }
+  );
 });
 
 describe("PaymentRequestsWorkspace search", () => {

@@ -145,7 +145,7 @@ function listRow(id: string, status: PaymentRequest["status"]): PaymentRequestLi
 }
 
 /** A list API that serves `rows` as one page with `total`, whatever was asked, and records each path. */
-function pageApi(rows: readonly object[], total: number) {
+function pageApi(rows: readonly PaymentRequestListRow[], total: number) {
   const paths: string[] = [];
   const request: Parameters<typeof readPaymentRequestsList>[0] = async (path) => {
     paths.push(path);
@@ -210,14 +210,13 @@ describe("readPaymentRequestsList", () => {
   });
 
   it("rejects a row missing a field the list shows", async () => {
-    const { reference: _missing, ...withoutReference } = listRow("preq_1", "paid");
+    const { reference: _missing, ...rest } = listRow("preq_1", "paid");
+    const withoutReference: Omit<PaymentRequestListRow, "reference"> = rest;
+    const request: Parameters<typeof readPaymentRequestsList>[0] = async () =>
+      Response.json({ data: { paymentRequests: [withoutReference], total: 1 } });
     await expect(
-      readPaymentRequestsList(pageApi([withoutReference], 1).request, {
-        page: 1,
-        pageSize: 25,
-        status: null,
-      })
-    ).rejects.toThrow();
+      readPaymentRequestsList(request, { page: 1, pageSize: 25, status: null })
+    ).rejects.toThrow(/reference/);
   });
 });
 
