@@ -94,7 +94,10 @@ Use decimal strings and exact decimal helpers, never `Number` for money.
 
 Strategy visibility, executability and wallet funding are separate decisions.
 Discovery returns the API's reviewed shelf; the dashboard never asks for
-catalogue-only rows. Show returned rows even when deposits are unavailable
+catalogue-only rows. Every surface lists the project's own shelf. Treasury alone
+adds another cluster: a sandbox project shows the mainnet shelf as a preview
+(`cluster=mainnet-beta`), and neither shelf gets a client-side filter. Show
+returned rows even when deposits are unavailable
 (another cluster or adapter). Treasury rows
 carry their reason; the Embedded Yield picker lists every strategy as a plain
 option and says why the selected one can't be funded under it, code still
@@ -105,9 +108,24 @@ observation time; do not imply stale or unavailable APY is a current quote.
 Provider-unconfigured reads degrade to a quiet notice. Inspect error codes,
 not only HTTP status, when describing unavailable execution.
 
+Every discovery strategy includes `requiresKyc`, `requiresKyb`,
+`geographicallyRestricted` and `termsUrl`; validate them with the shared
+participation schema at the client boundary. Preserve `null` for unknown or
+conditional requirements, and use only verified provider terms links.
+Geographic restrictions describe provider terms, not SDP IP enforcement.
+These fields do not establish a wallet's approval or replace live admission;
+never use them to block existing-position withdrawals.
+
+Hiding a provider removes discovery and new deposits, not its tracked holdings
+or exits. Do not apply provider surfacing or new-deposit entitlement to those
+withdrawals. Discovery currently has no polling or focus refresh; an open list
+needs Refresh/reload after a visibility change. Server admission still refuses
+disabled deposits even while a loaded list is stale.
+
 Only Solana addresses render. Render provider position labels as supplied.
 Keep cluster checks and provider availability at the shared seam, including
-mainnet strategies visible but unavailable to a sandbox project.
+the Treasury preview's mainnet rows, visible but unavailable to a sandbox
+project.
 
 ## UI rules
 

@@ -12,6 +12,8 @@ program creation, allocation configuration or automation.
 - `GET /discovery`: the reviewed deposit shelf (`handlers/curation.ts`), rates and
   execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
   as `catalogue_only`; editing curation changes the listing and admission together.
+  It answers the project's own cluster. Only a dashboard session may pass
+  `cluster` (the Treasury mainnet preview); an API key that sends it gets 400.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.
 - `POST /deposit`: prepare by strategy, source and token amount.
 - `POST /withdraw`: prepare by position and explicit quantity.
@@ -39,6 +41,14 @@ Regenerate OpenAPI, route actions, served paths, playground, API reference,
 Postman, AI resources and module map using their owning generators. Generated
 files must not be edited manually. The consumer integration guide lives at
 `apps/sdp-docs/content/docs/earn/integration-details.mdx`.
+
+Discovery publishes `requiresKyc`, `requiresKyb`, `geographicallyRestricted`
+and `termsUrl` on every strategy. Read reviewed provider defaults at the read
+projection; stored risk metadata cannot override them. Missing/conditional requirements
+stay `null`, and explicit `false` never becomes unknown. Terms links must use
+HTTPS. These fields describe provider requirements, not a participant's live
+approval or SDP geofencing. Never use them as signing or withdrawal gates;
+provider eligibility and normal authorization remain separate.
 
 Every Earn and operation response carries a curated example
 (`openapi/schemas/earn-examples.ts`, `earn-operation-examples.ts`). Without one,
@@ -116,6 +126,12 @@ broadcast boundary, including exits. Re-read API-key grants and member role and
 project access there. Refusal permits only observation of known bytes and
 provider cleanup. Keep the shared admission layer's default exit semantics.
 
+Before deposit broadcast, recheck `EarnDepositEligibilityProvider` against the
+stored provider, owner and instrument, including after delayed custody approval.
+A refusal durably restricts the attempt to observation and retains
+`DEPOSIT_REFUSED`; a provider outage retries without sending. Never run this
+check during pending approval polling, withdrawals or settlement observation.
+
 A durable provider account/proposal identity precedes the single create.
 Fenced leases prevent takeover from racing a possibly active worker. The lease
 is 180 seconds; the action budget is 120 seconds. Reserve time at each external
@@ -165,6 +181,18 @@ and retain budget protection. The shared sponsor boundary emits
 verified chain/provider observations establish payout; never copy expected
 amounts into settled fields. A projection of movement or request evidence
 replaces an earlier pass's recovery error; a terminal operation keeps its own.
+
+Provider-order source finality records only the opening leg and leaves the
+operation `settling`. `EarnProviderSettlementProvider` supplies a correlated
+candidate; the shared verifier requires successful finalized delivery to the
+recorded owner, mint and required account. A reported output amount only
+cross-checks the observed token delta. Missing orders, hashes or receipts stay
+unresolved. Provider refusal or refund status alone cannot establish delivery,
+a refund or nonexecution. Mutable issuer contradictions stay retryable and emit
+warnings. Finalized chain contradictions create a durable hold: complete token
+metadata with no owner credit is a conflict, while omitted token metadata or
+owner fields remains unknown. Health counts held movements separately from
+provider polling and delivery lag.
 
 ## Replacement boundary
 

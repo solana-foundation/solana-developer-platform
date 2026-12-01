@@ -279,7 +279,10 @@ a provider wait as chain backlog. Match observation eligibility with
 `EARN_OBSERVATION_PREDICATES`; finalized current releases exclude their old
 queued obligations. Keep the missing-valuation predicate aligned with
 `idx_earn_valuation_health` so history growth cannot turn health into a full
-ledger scan. A failed query must not publish healthy zeros.
+ledger scan. A failed query must not publish healthy zeros. Provider settlement
+holds leave the provider poll/delivery queues and appear in `provider_hold` with
+a persistent `held_count`. A malformed present hold throws; it never reads as
+an absent hold or authorizes automatic settlement.
 
 ## Ramps: status pull queue
 

@@ -5,6 +5,8 @@ import { toast } from "sonner";
 import useSWR, { type Key } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClerkSession } from "@/test/clerk";
+import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
+import { PRODUCTION_PROJECT } from "@/test/projects";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 import * as custodyActions from "./actions";
 import { custodyQueryKeys } from "./custody-query-key";
@@ -13,6 +15,7 @@ import { WalletActionsMenu } from "./wallet-actions-menu";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 beforeEach(() => {
+  resetDashboardNavigation();
   stubClerkSession();
 });
 
@@ -57,6 +60,18 @@ function renderMenu(reads: { card: BalancesRead; page: BalancesRead }) {
 }
 
 describe("WalletActionsMenu", () => {
+  it("offers no devnet SOL on the Organization's production project", async () => {
+    setDashboardUrl(`/dashboard/${PRODUCTION_PROJECT.id}/wallets`, {});
+    renderMenu({ card: async () => ({}), page: async () => ({}) });
+    const trigger = screen.getByRole("button", { name: "Wallet actions for Ops" });
+    await waitFor(() => expect(trigger.hasAttribute("disabled")).toBe(false));
+
+    await userEvent.setup().click(trigger);
+
+    expect(await screen.findByRole("menuitem", { name: "Prove ownership" })).toBeTruthy();
+    expect(screen.queryByRole("menuitem", { name: /devnet SOL/ })).toBeNull();
+  });
+
   // The action itself carries no Idempotency-Key; the menu must not hold the first answer either.
   it("runs the signer check again after a failed press", async () => {
     const check = vi

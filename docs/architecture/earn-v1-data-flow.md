@@ -14,7 +14,7 @@ tenancy, custody, signing, fees, RPC, webhooks, cron, compliance, API-key grants
 audit all already exist and are reused. For the
 step-by-step of changing what Earn offers (provider / vault / category /
 custodian), see the
-[Earn pluggability playbook](../contributing/earn-pluggability-playbook.md).
+[Earn pluggability playbook](../../packages/sdp-earn/src/providers/AGENTS.md).
 
 ## System context
 
@@ -117,8 +117,9 @@ becomes a payout movement.
 > scoped to the OWN lanes: every non-production environment additionally
 > carries a browse-only MIRROR of production's accepted mainnet shelf, written
 > by the same single writer, delisted within its own cluster sub-shelf, and
-> served only on an explicit `?cluster=` opt-in (the dashboard's sandbox-only
-> toggle). Mirrored rows derive `fundable: false` and every provider mutation
+> served only to the dashboard's Treasury page as a preview (`cluster` is a
+> dashboard-session parameter; API keys get 400). Mirrored rows derive
+> `fundable: false` and every provider mutation
 > refuses them, so the gates above are unchanged: the curated mainnet
 > catalogue became REVIEWABLE outside production, never fundable there. Full
 > rationale, the collision cap, and the convergence rules: ADR 0002, PRO-1742

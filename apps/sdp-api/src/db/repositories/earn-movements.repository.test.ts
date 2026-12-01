@@ -173,6 +173,77 @@ describe("Unified earn movement ledger (postgres)", () => {
   }
 
   describe("provider settlement accounting", () => {
+    it("parks mismatched provider evidence, scopes the hold, and blocks later automatic settlement", async () => {
+      const { movement } = await ledger.createSignedVaultDepositIntent(
+        intent({ provider: "wisdomtree" })
+      );
+      const observedAt = new Date().toISOString();
+      await ledger.advanceVaultMovement({
+        organizationId: ORG,
+        movementId: movement.id,
+        toStatus: "confirmed",
+        confirmedAt: observedAt,
+      });
+      await ledger.recordVaultMovementChainFinalization({
+        organizationId: ORG,
+        movementId: movement.id,
+        observedAt,
+      });
+      const claimInput = {
+        environment: "sandbox" as const,
+        providers: ["wisdomtree"],
+        limit: 1,
+        retryBefore: new Date(Date.now() + 60_000).toISOString(),
+      };
+      expect(await ledger.claimProviderOrderMovements(claimInput)).toHaveLength(1);
+      const holdInput = {
+        organizationId: ORG,
+        projectId: PROJECT,
+        environment: "sandbox" as const,
+        movementId: movement.id,
+        hold: {
+          reason: "amount_mismatch" as const,
+          message: "Provider amount differs from finalized receipt",
+          observedAt,
+        },
+      };
+      expect(
+        await ledger.holdProviderOrderMovement({ ...holdInput, organizationId: ORG_OTHER })
+      ).toBeNull();
+      expect(
+        await ledger.holdProviderOrderMovement({ ...holdInput, projectId: "other-project" })
+      ).toBeNull();
+      expect(
+        await ledger.holdProviderOrderMovement({ ...holdInput, environment: "production" })
+      ).toBeNull();
+      const held = await ledger.holdProviderOrderMovement(holdInput);
+      expect(held?.status).toBe("confirmed");
+      expect(held?.settled_at).toBeNull();
+      expect(held?.provider_data.providerSettlementHold).toEqual(holdInput.hold);
+      expect(await ledger.holdProviderOrderMovement(holdInput)).toBeNull();
+      expect(await ledger.claimProviderOrderMovements(claimInput)).toEqual([]);
+      expect(
+        await ledger.advanceVaultMovement({
+          organizationId: ORG,
+          movementId: movement.id,
+          toStatus: "finalized",
+          confirmedAt: observedAt,
+          settledAt: observedAt,
+          sharesOut: "99",
+          providerSettlement: {
+            outcome: "delivered",
+            sourceSignature: "earn-mv-signature-1",
+            destinationSignature: "destination",
+            ownerAddress: WALLET_PUBKEY,
+            providerReference: VAULT,
+            tokenMint: SHARE_MINT,
+            amount: "99",
+            observedSlot: "42",
+          },
+        })
+      ).toBeNull();
+    });
+
     it("records a cancelled redemption as returned shares with zero payout", async () => {
       const { position } = await ledger.createSignedVaultDepositIntent(
         intent({ provider: "plume" })

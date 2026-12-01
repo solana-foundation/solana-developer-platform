@@ -14,6 +14,11 @@ before submission is accepted. Current unsigned builds use
 `earn_external_wallet_transactions` describe the historical schema. The
 schema-only companion removes it after the rewrite is serving.
 
+Current provider maintenance procedures live only in the
+[provider guide](../../packages/sdp-earn/src/providers/AGENTS.md). The dated
+addenda below preserve design history, including superseded flags and routes;
+they are not instructions for changing current offerings.
+
 ## Context
 
 Solana Earn (SDP Markets V1) fronts yield strategies through external
@@ -40,55 +45,19 @@ funds in a strategy whose provider was switched off.
    registries in `@sdp/types/earn`. Adding a new RWA or DeFi source is a
    registry/catalogue change.
 
-3. **Vault-infra providers — compiler-guided code change.** Adding an id to
-   `EARN_PROVIDERS` (`@sdp/types/provider-access`) intentionally breaks the
-   build until every `satisfies Record<EarnProviderId, ...>` map is filled:
-   the client registry (`EARN_PROVIDER_CLIENTS` in `@sdp/earn`) and the
-   availability definitions (`provider-availability.service.ts`). The
-   compiler enumerates every registration point, so "a lot of lift" is
-   replaced by "follow the type errors". Full checklist:
-   - `packages/sdp-types/src/provider-access.ts` — add the id to
-     `EARN_PROVIDERS` (Earn has no organization entitlement to configure;
-     see the 2026-11-30 addendum).
-   - `packages/sdp-earn/src/providers/<id>/client.ts` — subclass
-     `StubEarnClient` (`providers/stub.ts`), declaring only the `provider`
-     literal and `declaredSupport`; every operation throws `NOT_IMPLEMENTED`
-     until the integration overrides it.
-   - `packages/sdp-earn/src/index.ts` — register in `EARN_PROVIDER_CLIENTS`
-     (+ `package.json` exports entry for the new subpath). Guarded by the
-     registry-consistency test in `packages/sdp-earn/src/index.test.ts`.
-   - `apps/sdp-api/src/services/provider-availability.service.ts` — one
-     line: `<id>: keyPairCredentialDefinition("<Label>", "<ID>")`.
-   - `apps/sdp-api/src/types/env.d.ts` (compile-enforced by the helper),
-     `turbo.json` `globalEnv`, `scripts/secret-keys.mjs` — declare
-     `<ID>_API_KEY` / `<ID>_SANDBOX_API_KEY` (+ Doppler). The latter two are
-     guarded by `provider-availability.drift.test.ts`.
+3. **Vault-infra providers are compiler-guided integrations.** The closed
+   provider registry makes missing registrations a compile/test failure. The
+   exact evidence, files and checks belong to the single
+   [provider guide](../../packages/sdp-earn/src/providers/AGENTS.md).
 
-   The followable walk-through, with verify steps, lives in the
-   [Earn pluggability playbook](../contributing/earn-pluggability-playbook.md).
+### Offering changes without broken exits
 
-### Enable/disable without breakage
-
-Independent switches, all runtime-safe:
-
-- **Environment kill switch:** a provider with no credentials configured is
-  `configured: false` — hidden from availability and refused at money-in with
-  a clean 503. Removing a key disables the provider for that deployment;
-  no code change.
-- **No org-level entitlement (2026-11-30 addendum):** every organization may
-  use every Earn provider the release channel offers and SDP surfaces. Earn
-  takes no `providerOverrides`, unlike custody, compliance and ramps.
-- **Strategy status:** `active | paused | deprecated` gates individual
-  strategies without touching the provider, and an operator stop is durable —
-  catalogue sync cannot overwrite `paused`/`deprecated`, so an emergency pause
-  holds until the status is deliberately written back. See the playbook's vault
-  checklist.
-- **Feature flag:** the whole `/v1/earn` family sits behind `EARN_ENABLED`.
-- **Surfacing (2026-08-14 addendum):** `EARN_PROVIDER_SURFACING` declares which
-  registered providers SDP currently OFFERS. An un-surfaced provider keeps its
-  code, credentials, crons and catalogue rows, but its strategies vanish from
-  every public read and `POST /portfolio-accounts` refuses it. This is the _product_
-  switch. The ones above are deployment switches.
+Catalogue membership, offering visibility and deposit admission are distinct
+policies. A commercial pause must preserve held-position reads, withdrawals
+and unresolved settlement. The current controls and deployment timing live in
+the [provider guide](../../packages/sdp-earn/src/providers/AGENTS.md), not in
+this historical decision record. Removing required execution credentials is
+not a commercial pause.
 
 ### Invariants that make disabling safe
 
@@ -117,8 +86,9 @@ Independent switches, all runtime-safe:
 
 - New provider ≈ one contained PR; the type system is the checklist.
 - New curator/strategy source ≈ data + optional label, shippable same day.
-- Disabling a provider stops new deposits immediately, leaves withdrawals,
-  reads and the withdrawal-ledger history untouched, and requires no deploy.
+- Pausing new exposure retains withdrawals, held-position reads and financial
+  history. Provider surfacing requires deployed code; Earn has no organization
+  entitlement gate. The provider guide specifies the timing of each control.
 - Deviation to note: the strategy catalogue is platform-global (carries an
   `environment` column) rather than org/project-scoped — see the header of
   migration `0048_earn.sql`.
@@ -198,7 +168,7 @@ capability slots in without burdening providers that lack it.
   skipped, so USDT is effectively production-only.
 
 Operational checklists (provider / vault / category / custodian) live in the
-[Earn pluggability playbook](../contributing/earn-pluggability-playbook.md).
+[Earn pluggability playbook](../../packages/sdp-earn/src/providers/AGENTS.md).
 
 ## Addendum — 2026-08-04 Markets/Earn flag hierarchy
 
@@ -924,9 +894,10 @@ environment (the fundable shelf, exactly as before), plus a browse-only MIRROR
 of the production pass's accepted mainnet shelf. One fetch per data source per
 pass; the mirror is a second WRITE, never a second provider read. Reads default
 to the environment's own cluster; the mirror is an explicit `?cluster=` opt-in
-(the Treasury strategies card's toggle, sandbox-only). Mirrored rows derive
-`fundable: false` on every read and every provider mutation refuses them
-(`isClusterFundableInEnvironment`), so the honesty the old persistence refusal
+(the Treasury strategies card's toggle, sandbox-only). _(Narrowed 2026-11-30,
+addendum at the end: only a dashboard session may pass `cluster`.)_ Mirrored
+rows derive `fundable: false` on every read and every provider mutation refuses
+them (`isClusterFundableInEnvironment`), so the honesty the old persistence refusal
 protected lives in the read model and the UI. The refusal itself survives as
 the own-lane foreign-cluster drop: a provider's non-production source reporting
 mainnet instruments is still drift, warned and skipped.
@@ -1374,3 +1345,23 @@ with the Earn grants can deposit with any provider the API lists as fundable.
 
 This supersedes "Org-level entitlement" in the enable/disable section and the
 "Entitlement corrected to override-only" amendment above.
+
+## Addendum (2026-11-30): the mainnet mirror is a Treasury preview
+
+`GET /v1/earn/discovery` answers an API key with its project's own cluster
+only. `cluster` is no longer a public filter: the strict query schema refuses
+it from an API key with 400, and the public OpenAPI document omits it.
+
+- A dashboard session may still pass `cluster`. The SDP Treasury page is its
+  one caller: a sandbox project shows the mirrored mainnet shelf beside its own
+  devnet shelf as a preview, and those rows stay `fundable: false`.
+- Every other surface, the API and the Embedded Yield guide included, lists the
+  project's shelf only.
+- Treasury no longer filters devnet rows by a mainnet name match. Once discovery
+  listed only the curated shelf (#3001), that filter hid four of the five
+  curated devnet Kamino vaults. `CURATED_VAULTS` and `HIDDEN_VAULTS` in
+  `apps/sdp-api/src/routes/earn/handlers/curation.ts`, keyed by cluster, are
+  the only curation.
+
+This narrows the PRO-1742 addendum's `?cluster=` opt-in to dashboard sessions.
+The mirror lane and what it stores are unchanged.

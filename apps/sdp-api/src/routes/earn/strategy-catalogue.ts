@@ -5,6 +5,7 @@ import type { EarnStrategy } from "@sdp/types/earn";
 import {
   type EarnProviderId,
   earnDepositSlippagePolicy,
+  earnStrategyParticipation,
   earnWithdrawSlippageFloor,
   isEarnProviderSurfaced,
   SURFACED_EARN_PROVIDERS,
@@ -81,6 +82,7 @@ export function mapToEarnStrategy(
       : earnWithdrawSlippageFloor(row.provider);
   const fundable = isClusterFundableInEnvironment(row.host_cluster, environment);
   return {
+    ...earnStrategyParticipation(row.provider),
     id: row.id,
     provider: row.provider,
     providerReference: row.provider_reference,
@@ -131,12 +133,11 @@ export async function readEarnStrategyPage(
 ) {
   const repo = getEarnRepository(c);
   const { environment, cluster: projectCluster } = currentClusterScope();
-  // The shelf a caller can act on is the default; `?cluster=` is the explicit
-  // opt-in that browses another cluster's sub-shelf — in practice a sandbox
-  // reader reviewing the mirrored mainnet catalogue (PRO-1742). Opting in
-  // changes what is LISTED, never what can take a deposit: a foreign-cluster
-  // row still arrives `fundable: false` and every provider mutation re-asserts
-  // the same predicate.
+  // The project's own cluster, unless a dashboard session names one: the
+  // Treasury page's mainnet preview from a sandbox project. API keys cannot
+  // (`earnDashboardDiscoveryQuerySchema`). Naming a cluster changes what is
+  // listed, never what can take a deposit: a foreign-cluster row arrives
+  // `fundable: false`, and every provider mutation checks the same predicate.
   const cluster = query.cluster ?? projectCluster;
   const { rows, total } = await repo.listStrategies({
     environment,

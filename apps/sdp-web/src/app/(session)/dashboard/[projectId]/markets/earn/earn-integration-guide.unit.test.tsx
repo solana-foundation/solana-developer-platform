@@ -2,6 +2,7 @@
 
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -15,6 +16,7 @@ import {
 } from "./earn-integration-snippets";
 
 const liveStrategy: EarnStrategy = {
+  ...earnStrategyParticipation("kamino"),
   id: "earn_strategy_live",
   provider: "kamino",
   providerReference: "Kvault11111111111111111111111111111111111",
@@ -56,6 +58,7 @@ const secondLiveStrategy: EarnStrategy = {
 /** Jupiter deposits are production-only; its sandbox mirror is browse-only. */
 const productionOnlyStrategy: EarnStrategy = {
   ...liveStrategy,
+  ...earnStrategyParticipation("jupiter_lend"),
   id: "earn_strategy_jupiter",
   provider: "jupiter_lend",
   providerReference: "JupiterUSDT111111111111111111111111111111",
@@ -69,6 +72,7 @@ const productionOnlyStrategy: EarnStrategy = {
 /** Veda PRIME supports production; its devnet Test Vault remains fundable. */
 const vedaPrimeStrategy: EarnStrategy = {
   ...liveStrategy,
+  ...earnStrategyParticipation("veda"),
   id: "earn_strategy_veda",
   provider: "veda",
   providerReference: "VedaVault1111111111111111111111111111111111",
@@ -82,7 +86,6 @@ const vedaPrimeStrategy: EarnStrategy = {
 const mocks = vi.hoisted(() => ({
   environment: "sandbox" as SdpEnvironment,
   strategyClusters: [] as Array<SolanaCluster | undefined>,
-  mainnetLoading: false,
 }));
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
@@ -93,15 +96,13 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 vi.mock("./earn-data", () => ({
   useEarnStrategies: (options?: { cluster?: SolanaCluster }) => {
     mocks.strategyClusters.push(options?.cluster);
-    const mainnet = options?.cluster === "mainnet-beta";
     return {
-      strategies: mainnet
-        ? mocks.mainnetLoading
-          ? undefined
-          : [mainnetStrategy]
-        : [liveStrategy, secondLiveStrategy, productionOnlyStrategy, vedaPrimeStrategy],
+      strategies:
+        options?.cluster === "mainnet-beta"
+          ? [mainnetStrategy]
+          : [liveStrategy, secondLiveStrategy, productionOnlyStrategy, vedaPrimeStrategy],
       error: undefined,
-      isLoading: mainnet && mocks.mainnetLoading,
+      isLoading: false,
     };
   },
 }));
@@ -122,7 +123,6 @@ function renderWithEnglish(children: ReactNode) {
 afterEach(() => {
   mocks.environment = "sandbox";
   mocks.strategyClusters.length = 0;
-  mocks.mainnetLoading = false;
   vi.clearAllMocks();
   cleanup();
 });
@@ -220,49 +220,16 @@ describe("EarnIntegrationGuide", () => {
     expect(await screen.findByRole("button", { name: "Copied" })).toBeTruthy();
   });
 
-  it("lists mainnet strategies in sandbox as plain options, with no network toggle", async () => {
+  it("lists only the project's own shelf in sandbox, never the mainnet preview", async () => {
     const user = userEvent.setup();
-    renderWithEnglish(
-      <EarnIntegrationGuide providerAccess={providerAccess} strategyId={mainnetStrategy.id} />
-    );
+    renderWithEnglish(<EarnIntegrationGuide providerAccess={providerAccess} />);
 
-    // Sandbox reads both shelves and shows them as one list.
-    expect(mocks.strategyClusters).toContain("mainnet-beta");
-    expect(screen.queryByLabelText("Strategy network")).toBeNull();
-
-    // A mainnet pick names the network beside its code, which stays readable.
-    expect(
-      screen.getByText("This strategy runs on Mainnet, so this project can't fund it.")
-    ).toBeTruthy();
-    expect(screen.getByText(/STRATEGY_ID = "earn_strategy_mainnet"/)).toBeTruthy();
-
+    // Only Treasury reads another cluster; the guide lists what an API key sees.
+    expect(mocks.strategyClusters.length).toBeGreaterThan(0);
+    expect(mocks.strategyClusters).not.toContain("mainnet-beta");
     await user.click(screen.getByRole("combobox", { name: "Choose a strategy" }));
-    const mainnetRow = await screen.findByRole("option", { name: /Kamino JLP Vault/ });
-    expect(mainnetRow.getAttribute("aria-disabled")).not.toBe("true");
-    expect(mainnetRow.textContent).not.toMatch(/only|unavailable|plan/i);
-  });
-
-  it("keeps loading until the mainnet shelf answers, so a mainnet deep link never flashes as unknown", () => {
-    mocks.mainnetLoading = true;
-    const { container } = renderWithEnglish(
-      <EarnIntegrationGuide providerAccess={providerAccess} strategyId={mainnetStrategy.id} />
-    );
-
-    expect(container.querySelector('[data-embedded-yield-loading="integrate"]')).toBeTruthy();
-    expect(screen.queryByText("Strategy not found")).toBeNull();
-    expect(screen.queryByRole("combobox")).toBeNull();
-  });
-
-  it("names the network for a mainnet pick", () => {
-    renderWithEnglish(
-      <EarnIntegrationGuide
-        providerAccess={{ kamino: { entitled: true, configured: true, enabled: true } }}
-        strategyId={mainnetStrategy.id}
-      />
-    );
-
-    expect(screen.getByText(/runs on Mainnet/)).toBeTruthy();
-    expect(screen.queryByText(/your plan/)).toBeNull();
+    expect(await screen.findByRole("option", { name: /Kamino Growth Vault/ })).toBeTruthy();
+    expect(screen.queryByRole("option", { name: /Kamino JLP Vault/ })).toBeNull();
   });
 
   it("lets the API derive enforceable floors from caller slippage", () => {

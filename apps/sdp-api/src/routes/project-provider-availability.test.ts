@@ -126,8 +126,7 @@ const EARN_AVAILABILITY: ProjectProviderAvailabilityEntry[] = [
   { family: "earn", provider: "perena", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "kamino", available: true },
   { family: "earn", provider: "jupiter_lend", available: true },
-  // Ondo's execution swaps through the platform Jupiter key, which this deployment lacks.
-  { family: "earn", provider: "ondo", available: false, reason: "provider_not_configured" },
+  { family: "earn", provider: "ondo", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "hastra", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "wisdomtree", available: false, reason: "provider_not_offered" },
   { family: "earn", provider: "plume", available: false, reason: "provider_not_offered" },
