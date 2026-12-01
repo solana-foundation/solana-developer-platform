@@ -1,0 +1,761 @@
+import { generateKeyPairSync } from "node:crypto";
+import { ProviderCallError } from "@sdp/custody/outcome";
+import { SigningError } from "@sdp/custody/signing";
+import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
+import { FIREBLOCKS_BROADCAST_STATUSES } from "@sdp/types/fireblocks";
+import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
+import {
+  AccountRole,
+  appendTransactionMessageInstruction,
+  assertIsTransactionPartialSigner,
+  assertIsTransactionWithinSizeLimit,
+  blockhash,
+  compileTransaction,
+  createTransactionMessage,
+  generateKeyPair,
+  generateKeyPairSigner,
+  getAddressFromPublicKey,
+  getBase64EncodedWireTransaction,
+  partiallySignTransaction,
+  pipe,
+  type SignatureBytes,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signBytes,
+  type Transaction,
+} from "@solana/kit";
+import { afterEach, aroundEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
+import { getDb } from "@/db/client";
+import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
+import { AppError, custodyPolicyRefusalMessage } from "@/lib/errors";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
+import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
+import { createSigningService } from "@/services/custody/signing.service";
+import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
+import { inSandboxScope } from "@/test/helpers/cluster-rpc";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
+import {
+  seedTestByokConnection,
+  writeTestFireblocksCredentialSecret,
+} from "@/test/helpers/custody-connections";
+import { deferred } from "@/test/helpers/deferred";
+import { env } from "@/test/helpers/env";
+import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
+import { seedTestDatabase } from "@/test/mocks/db";
+import type { Env } from "@/types/env";
+
+const ORGANIZATION_ID = "org_fireblocks_signing";
+const PROJECT_ID = "prj_fireblocks_signing";
+const USER_ID = "usr_fireblocks_signing";
+const BYOK_WALLET_ID = "cwlt_fireblocks_signing_byok";
+const MANAGED_WALLET_ID = "cwlt_fireblocks_signing_managed";
+const TENANT_API_KEY = "tenant-fireblocks-key";
+const MANAGED_API_KEY = "managed-fireblocks-key";
+const API_SECRET_PEM = generateKeyPairSync("rsa", { modulusLength: 2048 })
+  .privateKey.export({ type: "pkcs8", format: "pem" })
+  .toString();
+const WALLET_KEYS = await generateKeyPair();
+const WALLET = await getAddressFromPublicKey(WALLET_KEYS.publicKey);
+const OTHER_KEYS = await generateKeyPair();
+const CREATE = "POST /v1/transactions";
+const READ = "GET /v1/transactions/proposal-1";
+const CANCEL = "POST /v1/transactions/proposal-1/cancel";
+const testEnv: Env = { ...env, CUSTODY_ENCRYPTION_KEY: Buffer.alloc(32, 29).toString("base64") };
+
+let providerFetch: ReturnType<typeof stubProviderFetch>;
+
+aroundEach((runTest) => inSandboxScope(runTest));
+
+beforeEach(async () => {
+  await seedTestDatabase(env);
+  const db = getDb(testEnv);
+  await db.execute(
+    `INSERT INTO organizations (id, name, slug, tier, status, settings)
+     VALUES (?, 'Fireblocks signing', 'fireblocks-signing', 'enterprise', 'active', ?)`,
+    [ORGANIZATION_ID, JSON.stringify({ providerOverrides: { custody: { fireblocks: true } } })]
+  );
+  await db.execute(
+    `INSERT INTO users (id, email, email_verified, status)
+     VALUES (?, 'fireblocks-signing@example.com', 1, 'active')`,
+    [USER_ID]
+  );
+  await seedDefaultProjects(db, {
+    organizationId: ORGANIZATION_ID,
+    createdBy: USER_ID,
+    members: [],
+    ids: { sandbox: PROJECT_ID, production: `${PROJECT_ID}_production` },
+  });
+  providerFetch = stubProviderFetch();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.restoreAllMocks();
+});
+
+describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
+  const credentialId = "pcred_fireblocks_signing";
+
+  beforeEach(async () => {
+    const stored = await writeTestFireblocksCredentialSecret(testEnv, {
+      organizationId: ORGANIZATION_ID,
+      credentialId,
+      apiKey: TENANT_API_KEY,
+      apiSecretPem: API_SECRET_PEM,
+      vaultAccountId: "42",
+      assetId: "SOL_TEST",
+    });
+    await getDb(testEnv).transaction((tx) =>
+      seedTestByokConnection(tx, "fireblocks", {
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        connectionId: "cconn_fireblocks_signing",
+        credentialId,
+        createdBy: USER_ID,
+        stored,
+        providerAccountFingerprint: "sha256:fireblocks-signing",
+        wallets: [
+          {
+            id: BYOK_WALLET_ID,
+            walletId: "fb_42",
+            publicKey: WALLET,
+            label: null,
+            purpose: "transfer",
+            status: "active",
+          },
+        ],
+        lastCheckStatus: "success",
+        defaultCustodyWalletId: BYOK_WALLET_ID,
+      })
+    );
+  });
+
+  it("records the proposal, creates it once under the record's id and returns the wallet's signature once Fireblocks signs", async () => {
+    const transaction = await sponsoredTransaction("signed");
+    const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
+    const atCreate: { proposals: Awaited<ReturnType<typeof recordedProposals>> | null } = {
+      proposals: null,
+    };
+    providerFetch
+      .mockImplementationOnce(async () => {
+        atCreate.proposals = await recordedProposals(BYOK_WALLET_ID);
+        return fireblocksAnswer("PENDING_AUTHORIZATION", {});
+      })
+      .mockResolvedValueOnce(fireblocksAnswer("SIGNED", signedMessage(signature)));
+    const signer = await byokSigner();
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).resolves.toEqual([{ [WALLET]: signature }]);
+    const proposal = await onlyProposal();
+    expect(required(atCreate.proposals).map((row) => [row.id, row.state.providerPhase])).toEqual([
+      [proposal.id, "submitting"],
+    ]);
+    expect(proposal.state).toMatchObject({
+      providerPhase: "signed",
+      providerStatus: "SIGNED",
+      providerTransactionId: "proposal-1",
+      authorizationState: "authorized",
+    });
+    expect(sentRequests()).toEqual([CREATE, READ]);
+    const create = new Request(...required(providerFetch.mock.calls[0]));
+    expect(create.headers.get("x-api-key")).toBe(TENANT_API_KEY);
+    expect(await create.json()).toEqual({
+      operation: "PROGRAM_CALL",
+      externalTxId: proposal.id,
+      assetId: "SOL_TEST",
+      source: { type: "VAULT_ACCOUNT", id: "42" },
+      extraParameters: {
+        programCallData: getBase64EncodedWireTransaction(transaction),
+        signOnly: true,
+        useDurableNonce: false,
+      },
+    });
+  });
+
+  const UNSTARTED: [string, (caller: AbortController) => Promise<void>][] = [
+    [
+      "the proposal cannot be recorded",
+      async () => {
+        vi.spyOn(FireblocksProposalsRepository.prototype, "create").mockRejectedValueOnce(
+          new Error("database unavailable")
+        );
+      },
+    ],
+    [
+      "admission refuses the signature",
+      async () => {
+        await getDb(testEnv).execute(
+          "UPDATE provider_credentials SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = ?",
+          [credentialId]
+        );
+      },
+    ],
+    [
+      "the caller already stopped waiting",
+      async (caller) => {
+        caller.abort(new Error("the caller stopped waiting"));
+      },
+    ],
+  ];
+
+  it.each(UNSTARTED)("records and sends nothing when %s", async (_case, arrange) => {
+    const caller = new AbortController();
+    const transaction = await sponsoredTransaction("unstarted");
+    const signer = await byokSigner();
+    await arrange(caller);
+
+    await expect(
+      signer.signTransactions([transaction], { abortSignal: caller.signal })
+    ).rejects.toThrow();
+    // The answer may come before work it no longer waits on: give that work time to show.
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(providerFetch).not.toHaveBeenCalled();
+    expect(await recordedProposals(BYOK_WALLET_ID)).toEqual([]);
+  });
+
+  const EXITS: [string, (caller: AbortController) => void][] = [
+    [
+      "the caller stops waiting",
+      (caller) => {
+        providerFetch
+          .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+          .mockImplementationOnce(async () => {
+            caller.abort(new Error("the caller stopped waiting"));
+            return fireblocksAnswer("PENDING_AUTHORIZATION", {});
+          });
+      },
+    ],
+    [
+      "a read fails at Fireblocks",
+      () => {
+        providerFetch
+          .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+          .mockResolvedValueOnce(Response.json({}, { status: 503 }));
+      },
+    ],
+    [
+      "recording a status fails",
+      () => {
+        vi.spyOn(FireblocksProposalsRepository.prototype, "observe").mockRejectedValueOnce(
+          new Error("database unavailable")
+        );
+        providerFetch.mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}));
+      },
+    ],
+  ];
+
+  it.each(EXITS)(
+    "requests and records the proposal's cancellation when %s",
+    async (_exit, arrange) => {
+      const caller = new AbortController();
+      arrange(caller);
+      providerFetch.mockResolvedValueOnce(Response.json({ success: true }));
+      const transaction = await sponsoredTransaction("withdrawn");
+      const signer = await byokSigner();
+
+      const run = await onFakedClock(() =>
+        signer.signTransactions([transaction], { abortSignal: caller.signal })
+      );
+
+      await expect(run.signing).rejects.toThrow();
+      // A caller that stopped waiting is answered at once; the withdrawal finishes after.
+      const proposal = await proposalOnceDecidedBySdp();
+      expect(sentRequests().at(-1)).toBe(CANCEL);
+      expect(proposal.state).toMatchObject({
+        providerTransactionId: "proposal-1",
+        authorizationState: "cancel_acknowledged",
+      });
+    }
+  );
+
+  it("answers the signing timeout within the signing bound, with the proposal's cancellation already requested", async () => {
+    holdPendingUntilCancelled();
+    const transaction = await sponsoredTransaction("unapproved");
+    const signer = await byokSigner();
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).rejects.toBeInstanceOf(SigningError);
+    await expect(run.signing).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+    expect(run.elapsedMs).toBeLessThan(custodySigningTimeoutMs(testEnv));
+    // Read until the wait ended, then withdrawn before the caller was answered.
+    expect(run.sentWhenSettled[0]).toBe(CREATE);
+    expect(new Set(run.sentWhenSettled.slice(1, -1))).toEqual(new Set([READ]));
+    expect(run.sentWhenSettled.at(-1)).toBe(CANCEL);
+    expect((await onlyProposal()).state.authorizationState).toBe("cancel_acknowledged");
+  });
+
+  it("looks up a create that got no answer by its external id and cancels it, never sending it again", async () => {
+    providerFetch.mockRejectedValueOnce(new TypeError("fetch failed"));
+    answerLookup("PENDING_AUTHORIZATION", {});
+    providerFetch.mockResolvedValueOnce(Response.json({ success: true }));
+    const signer = await byokSigner();
+
+    await expect(
+      signer.signTransactions([await sponsoredTransaction("unanswered")])
+    ).rejects.toBeInstanceOf(ProviderCallError);
+
+    const proposal = await onlyProposal();
+    expect(sentRequests()).toEqual([
+      CREATE,
+      `GET /v1/transactions/external_tx_id/${proposal.id}`,
+      CANCEL,
+    ]);
+    expect(proposal.state).toMatchObject({
+      providerPhase: "pending",
+      providerTransactionId: "proposal-1",
+      authorizationState: "cancel_acknowledged",
+    });
+  });
+
+  const STOPPED_OPEN = { providerPhase: "submitting", authorizationState: "refused" } as const;
+
+  // A null create status is a create that got no answer at all.
+  it.each([
+    ["Fireblocks refused the create and holds none", 400, 404, { providerPhase: "not_sent" }],
+    ["the create failed at Fireblocks and it holds none", 503, 404, STOPPED_OPEN],
+    ["the create got no answer and Fireblocks holds none", null, 404, STOPPED_OPEN],
+    ["the create got no answer and the lookup failed", null, 503, STOPPED_OPEN],
+  ] as const)(
+    "cancels nothing, and closes the proposal only when Fireblocks refused it: %s",
+    async (_case, createStatus, lookupStatus, expected) => {
+      if (createStatus === null) providerFetch.mockRejectedValueOnce(new TypeError("fetch failed"));
+      else providerFetch.mockResolvedValueOnce(Response.json({}, { status: createStatus }));
+      providerFetch.mockResolvedValueOnce(Response.json({}, { status: lookupStatus }));
+      const signer = await byokSigner();
+
+      await expect(
+        signer.signTransactions([await sponsoredTransaction("not held")])
+      ).rejects.toBeInstanceOf(ProviderCallError);
+
+      const proposal = await onlyProposal();
+      expect(sentRequests()).toEqual([
+        CREATE,
+        `GET /v1/transactions/external_tx_id/${proposal.id}`,
+      ]);
+      expect(proposal.state).toMatchObject(expected);
+    }
+  );
+
+  it("records a signature the lookup finds after an unanswered create as withheld, and cancels nothing", async () => {
+    const transaction = await sponsoredTransaction("found signed");
+    const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
+    providerFetch.mockRejectedValueOnce(new TypeError("fetch failed"));
+    answerLookup("SIGNED", signedMessage(signature));
+    const signer = await byokSigner();
+
+    await expect(signer.signTransactions([transaction])).rejects.toBeInstanceOf(ProviderCallError);
+
+    const proposal = await onlyProposal();
+    expect(sentRequests()).toEqual([CREATE, `GET /v1/transactions/external_tx_id/${proposal.id}`]);
+    expect(proposal.state).toMatchObject({
+      providerPhase: "signed",
+      providerTransactionId: "proposal-1",
+      authorizationState: "refused",
+    });
+  });
+
+  it("answers with the error that ended the wait even when the deadline passes during the withdrawal", async () => {
+    vi.spyOn(FireblocksProposalsRepository.prototype, "observe").mockRejectedValueOnce(
+      new Error("database unavailable")
+    );
+    const cancelAnswer = deferred<Response>();
+    providerFetch
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+      .mockImplementationOnce(() => cancelAnswer.promise);
+    const transaction = await sponsoredTransaction("late failure");
+    const signer = await byokSigner();
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+
+    const signing = signer.signTransactions([transaction]);
+    signing.catch(() => {});
+    await realIo(() => sentRequests().includes(CANCEL), 5_000);
+    // Past the wait's deadline, short of the signing bound, while the cancellation is in flight.
+    await vi.advanceTimersByTimeAsync(custodySigningTimeoutMs(testEnv) - 1_000);
+    cancelAnswer.resolve(Response.json({ success: true }));
+
+    await expect(signing).rejects.toThrow("database unavailable");
+  });
+
+  it("withholds a signature Fireblocks returns after the proposal was cancelled in SDP", async () => {
+    const transaction = await sponsoredTransaction("stopped");
+    const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
+    providerFetch
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+      .mockImplementationOnce(async () => {
+        const proposal = await onlyProposal();
+        await proposalsRepository().requestCancellation(proposal.id, "operator_cancelled");
+        return fireblocksAnswer("SIGNED", signedMessage(signature));
+      });
+    const signer = await byokSigner();
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).rejects.toBeInstanceOf(SigningError);
+    expect(run.sentWhenSettled).toEqual([CREATE, READ]);
+  });
+
+  const FORGED_SIGNATURES: [
+    string,
+    (messageBytes: Transaction["messageBytes"]) => Promise<SignatureBytes>,
+  ][] = [
+    [
+      "over other bytes",
+      () => signBytes(WALLET_KEYS.privateKey, new TextEncoder().encode("other")),
+    ],
+    ["by another key", (messageBytes) => signBytes(OTHER_KEYS.privateKey, messageBytes)],
+  ];
+
+  it.each(FORGED_SIGNATURES)("refuses a signature %s", async (_forgery, forge) => {
+    const transaction = await sponsoredTransaction("forged");
+    const forged = signedMessage(await forge(transaction.messageBytes));
+    providerFetch.mockResolvedValueOnce(fireblocksAnswer("SIGNED", forged));
+    answerLookup("SIGNED", forged);
+    const signer = await byokSigner();
+
+    const signing = signer.signTransactions([transaction]);
+
+    await expect(signing).rejects.toBeInstanceOf(ProviderCallError);
+    await expect(signing).rejects.toMatchObject({ kind: "invalid_signature" });
+  });
+
+  it("answers a policy refusal as 422 CUSTODY_POLICY_REFUSED without Fireblocks' wording, and cancels nothing", async () => {
+    const wording = "Transfers from this vault are blocked by the treasury rule";
+    providerFetch.mockResolvedValueOnce(
+      fireblocksAnswer("BLOCKED", { subStatus: "BLOCKED_BY_POLICY", note: wording })
+    );
+    const signer = await byokSigner();
+
+    const refusal = await signer.signTransactions([await sponsoredTransaction("blocked")]).then(
+      () => {
+        throw new Error("The refused transaction was signed");
+      },
+      (error: unknown) => error
+    );
+
+    assert.instanceOf(refusal, AppError);
+    expect(refusal).toMatchObject({
+      code: "CUSTODY_POLICY_REFUSED",
+      statusCode: 422,
+      message: custodyPolicyRefusalMessage("fireblocks"),
+    });
+    expect(JSON.stringify(refusal.toResponse())).not.toContain(wording);
+    expect(sentRequests()).toEqual([CREATE]);
+    expect((await onlyProposal()).state.providerPhase).toBe("failed");
+  });
+
+  it.each([
+    ["BLOCKED", "failed"],
+    ["REJECTED", "failed"],
+    ["CANCELLED", "cancelled"],
+  ] as const)(
+    "answers a %s verdict as an unexpected error, and cancels nothing",
+    async (status, phase) => {
+      providerFetch.mockResolvedValueOnce(fireblocksAnswer(status, {}));
+      const signer = await byokSigner();
+
+      const error = await signer.signTransactions([await sponsoredTransaction("refused")]).then(
+        () => {
+          throw new Error("The refused transaction was signed");
+        },
+        (cause: unknown) => cause
+      );
+
+      expect(error).toBeInstanceOf(Error);
+      expect(error).not.toBeInstanceOf(AppError);
+      expect(error).not.toBeInstanceOf(SigningError);
+      expect(error).not.toBeInstanceOf(ProviderCallError);
+      expect(sentRequests()).toEqual([CREATE]);
+      expect((await onlyProposal()).state.providerPhase).toBe(phase);
+    }
+  );
+
+  it.each([
+    ...FIREBLOCKS_BROADCAST_STATUSES.map((status) => ({ status })),
+    { status: "SIGNED", txHash: "broadcast-transaction-hash" },
+  ])("refuses a sign-only answer that reports a broadcast: %j", async (broadcast) => {
+    const transaction = await sponsoredTransaction("broadcast");
+    const answer = {
+      ...broadcast,
+      ...signedMessage(await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes)),
+    };
+    providerFetch.mockResolvedValueOnce(fireblocksAnswer(broadcast.status, answer));
+    answerLookup(broadcast.status, answer);
+    const signer = await byokSigner();
+
+    const signing = signer.signTransactions([transaction]);
+
+    await expect(signing).rejects.toBeInstanceOf(ProviderCallError);
+    await expect(signing).rejects.toMatchObject({ kind: "conflict" });
+  });
+
+  it("creates the proposals of one call one after another", async () => {
+    const [first, second] = await Promise.all([
+      sponsoredTransaction("first"),
+      sponsoredTransaction("second"),
+    ]);
+    const firstSignature = await signBytes(WALLET_KEYS.privateKey, first.messageBytes);
+    const secondSignature = await signBytes(WALLET_KEYS.privateKey, second.messageBytes);
+    const firstAnswer = deferred<Response>();
+    providerFetch
+      .mockImplementationOnce(() => firstAnswer.promise)
+      .mockResolvedValueOnce(
+        fireblocksAnswer("SIGNED", { id: "proposal-2", ...signedMessage(secondSignature) })
+      );
+    const signer = await byokSigner();
+
+    const signing = signer.signTransactions([first, second]);
+    await realIo(() => providerFetch.mock.calls.length > 0, 5_000);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(sentRequests()).toEqual([CREATE]);
+    expect(await recordedProposals(BYOK_WALLET_ID)).toHaveLength(1);
+    firstAnswer.resolve(fireblocksAnswer("SIGNED", signedMessage(firstSignature)));
+
+    await expect(signing).resolves.toEqual([
+      { [WALLET]: firstSignature },
+      { [WALLET]: secondSignature },
+    ]);
+    const createSchema = z.object({ externalTxId: z.string() });
+    const externalIds = await Promise.all(
+      providerFetch.mock.calls.map(
+        async (call) => createSchema.parse(await new Request(...call).json()).externalTxId
+      )
+    );
+    const recorded = (await recordedProposals(BYOK_WALLET_ID)).map((proposal) => proposal.id);
+    expect(recorded).toHaveLength(2);
+    expect(new Set(externalIds)).toEqual(new Set(recorded));
+  });
+});
+
+describe("signing a managed Fireblocks wallet at the custody waist", () => {
+  beforeEach(async () => {
+    const configId = "cust_fireblocks_signing";
+    await seedTestCustodyRows(testEnv, {
+      configs: [
+        {
+          id: configId,
+          organizationId: ORGANIZATION_ID,
+          projectId: PROJECT_ID,
+          provider: "fireblocks",
+          configEncrypted: JSON.stringify({
+            provider: "fireblocks",
+            apiKey: MANAGED_API_KEY,
+            apiSecretEncrypted: "sealed-api-secret",
+            vaultAccountId: "42",
+          }),
+          status: "active",
+        },
+      ],
+      wallets: [
+        {
+          id: MANAGED_WALLET_ID,
+          owner: { kind: "config", custodyConfigId: configId },
+          walletId: "fb_42",
+          publicKey: WALLET,
+          label: null,
+          purpose: "transfer",
+          status: "active",
+        },
+      ],
+    });
+  });
+
+  it("waits on a sign-only program call without recording it, and cancels it at the deadline", async () => {
+    holdPendingUntilCancelled();
+    const transaction = await sponsoredTransaction("managed");
+    const signer = await new CustodyRuntimeTargets(
+      getDb(testEnv),
+      testEnv,
+      new Map()
+    ).getTransactionSignerForWalletRecord(
+      ORGANIZATION_ID,
+      PROJECT_ID,
+      MANAGED_WALLET_ID,
+      "recurring.cancel",
+      (organizationId, record) =>
+        createSignerFromEncryptedConfig(testEnv, organizationId, record, {
+          encrypt: vi.fn<CustodyCipher["encrypt"]>(),
+          decrypt: vi.fn<CustodyCipher["decrypt"]>().mockResolvedValue(API_SECRET_PEM),
+        })
+    );
+    assertIsTransactionPartialSigner(signer);
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).rejects.toMatchObject({ code: "NETWORK_ERROR" });
+    expect(run.sentWhenSettled[0]).toBe(CREATE);
+    expect(run.sentWhenSettled.at(-1)).toBe(CANCEL);
+    const create = new Request(...required(providerFetch.mock.calls[0]));
+    expect(create.headers.get("x-api-key")).toBe(MANAGED_API_KEY);
+    expect(await create.json()).toMatchObject({
+      operation: "PROGRAM_CALL",
+      source: { type: "VAULT_ACCOUNT", id: "42" },
+      extraParameters: {
+        programCallData: getBase64EncodedWireTransaction(transaction),
+        signOnly: true,
+        useDurableNonce: false,
+      },
+    });
+    expect(await recordedProposals(MANAGED_WALLET_ID)).toEqual([]);
+  });
+});
+
+/** The custody waist's signer for the BYOK wallet, for an exit, which needs no money principal. */
+async function byokSigner() {
+  const signer = await createSigningService(testEnv).getTransactionSignerForWalletRecord(
+    ORGANIZATION_ID,
+    PROJECT_ID,
+    BYOK_WALLET_ID,
+    "recurring.cancel"
+  );
+  assertIsTransactionPartialSigner(signer);
+  return signer;
+}
+
+/** A transaction its fee payer has signed, waiting on the custody wallet's signature. */
+async function sponsoredTransaction(memo: string) {
+  const sponsor = await generateKeyPairSigner();
+  const transaction = compileTransaction(
+    pipe(
+      createTransactionMessage({ version: 0 }),
+      (message) => setTransactionMessageFeePayer(sponsor.address, message),
+      (message) =>
+        setTransactionMessageLifetimeUsingBlockhash(
+          { blockhash: blockhash("11111111111111111111111111111111"), lastValidBlockHeight: 100n },
+          message
+        ),
+      (message) =>
+        appendTransactionMessageInstruction(
+          {
+            programAddress: MEMO_PROGRAM_ADDRESS,
+            accounts: [{ address: WALLET, role: AccountRole.READONLY_SIGNER }],
+            data: new TextEncoder().encode(memo),
+          },
+          message
+        )
+    )
+  );
+  assertIsTransactionWithinSizeLimit(transaction);
+  return partiallySignTransaction([sponsor.keyPair], transaction);
+}
+
+function proposalsRepository() {
+  return new FireblocksProposalsRepository(getDb(testEnv), {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+  });
+}
+
+function recordedProposals(custodyWalletId: string) {
+  return proposalsRepository().list(custodyWalletId, 0);
+}
+
+async function onlyProposal() {
+  const proposals = await recordedProposals(BYOK_WALLET_ID);
+  expect(proposals).toHaveLength(1);
+  return required(proposals[0]);
+}
+
+/** The BYOK wallet's proposal once SDP has stopped authorizing it, or after five seconds. */
+async function proposalOnceDecidedBySdp() {
+  const until = performance.now() + 5_000;
+  for (;;) {
+    const proposal = await onlyProposal();
+    if (proposal.state.authorizationState !== "authorized" || performance.now() > until)
+      return proposal;
+    await nextTurn();
+  }
+}
+
+/** Fireblocks' answer about the sign-only request on vault 42. */
+function fireblocksAnswer(status: string, fields: Record<string, unknown>): Response {
+  return Response.json({
+    id: "proposal-1",
+    status,
+    operation: "PROGRAM_CALL",
+    assetId: "SOL_TEST",
+    source: { type: "VAULT_ACCOUNT", id: "42" },
+    ...fields,
+  });
+}
+
+function signedMessage(signature: SignatureBytes) {
+  return { signedMessages: [{ signature: { fullSig: Buffer.from(signature).toString("hex") } }] };
+}
+
+/** Answers the next request, a lookup by external id, with what Fireblocks holds under that id. */
+function answerLookup(status: string, fields: Record<string, unknown>): void {
+  providerFetch.mockImplementationOnce(async (input, init) => {
+    const externalTxId = required(new URL(new Request(input, init).url).pathname.split("/").at(-1));
+    return fireblocksAnswer(status, { ...fields, externalTxId });
+  });
+}
+
+/** Fireblocks keeping the proposal pending however often it is read, until it is cancelled. */
+function holdPendingUntilCancelled(): void {
+  providerFetch.mockImplementation(async (input, init) => {
+    const sent = new Request(input, init);
+    const line = `${sent.method} ${new URL(sent.url).pathname}`;
+    switch (line) {
+      case CREATE:
+      case READ:
+        return fireblocksAnswer("PENDING_AUTHORIZATION", {});
+      case CANCEL:
+        return Response.json({ success: true });
+      default:
+        throw new Error(`unexpected provider request: ${line}`);
+    }
+  });
+}
+
+/** Each request sent to Fireblocks so far, as its method and path. */
+function sentRequests(): string[] {
+  return providerFetch.mock.calls.map((call) => {
+    const request = new Request(...call);
+    return `${request.method} ${new URL(request.url).pathname}`;
+  });
+}
+
+/**
+ * Runs `work` under a faked clock that moves a second at a time while the signer waits on it and
+ * holds while real I/O (the database, request signing) runs, so the code's own timers decide
+ * when the answer comes. Once a cancellation is sent the clock holds until the answer, as a
+ * withdrawal runs on real I/O alone.
+ */
+async function onFakedClock<T>(work: () => Promise<T>) {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+  const signing = work();
+  const state: { sentWhenSettled: string[] | null } = { sentWhenSettled: null };
+  const settle = () => {
+    state.sentWhenSettled = sentRequests();
+  };
+  signing.then(settle, settle);
+  let elapsedMs = 0;
+  while (state.sentWhenSettled === null) {
+    const sent = providerFetch.mock.calls.length;
+    await vi.advanceTimersByTimeAsync(1_000);
+    elapsedMs += 1_000;
+    await realIo(
+      () => state.sentWhenSettled !== null || providerFetch.mock.calls.length > sent,
+      250
+    );
+    if (sentRequests().includes(CANCEL))
+      await realIo(() => state.sentWhenSettled !== null, Number.POSITIVE_INFINITY);
+  }
+  return { signing, sentWhenSettled: state.sentWhenSettled, elapsedMs };
+}
+
+/** Lets real I/O run without moving the faked clock: until `done` or `budgetMs` of real time. */
+async function realIo(done: () => boolean, budgetMs: number): Promise<void> {
+  const until = performance.now() + budgetMs;
+  while (!done() && performance.now() < until) await nextTurn();
+  for (let turn = 0; turn < 5; turn++) await nextTurn();
+}
+
+function nextTurn(): Promise<void> {
+  return new Promise((resolve) => setImmediate(resolve));
+}
