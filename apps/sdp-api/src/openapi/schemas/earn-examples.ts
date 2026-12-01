@@ -49,10 +49,10 @@ export const EARN_DEVNET_USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints.devnet.address
 export const EARN_POSITION_EXAMPLE = {
   id: IDS.position,
   provider: "kamino",
-  providerReference: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
-  label: "Allez USDC",
+  providerReference: "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
+  label: "Steakhouse USDC",
   tokenMint: EARN_DEVNET_USDC_MINT,
-  shareMint: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+  shareMint: "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
   createdAt: "2026-11-20T15:00:41.000Z",
   closedAt: null,
   feeSponsored: false,

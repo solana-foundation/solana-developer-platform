@@ -39,15 +39,17 @@ separate policies.
 
 ## Register a provider
 
-Start the provider's `surfaced` at `false`. Complete these registrations before
-surfacing the provider:
+Keep the provider off the Earn shelf (`EARN_SHELF` in
+`packages/sdp-types/src/earn-shelf.ts`) until everything below passes. Complete
+these registrations first:
 
 1. Add the ID to `EARN_PROVIDERS` and its entry to `EARN_PROVIDER_DESCRIPTORS`
    in `packages/sdp-types/src/provider-access.ts`. The descriptor states every
-   policy: surfacing, deposit style, settlement, slippage floors and deployed
-   clusters. The per-policy tables are derived from it.
-   Earn has no organization gate: a surfaced, configured provider is open to every
-   organization the release channel serves.
+   execution policy: deposit style, settlement, slippage floors and deployed
+   clusters. The per-policy tables are derived from it. Whether SDP offers the
+   provider is not a descriptor field: it is the shelf.
+   Earn has no organization gate: a configured provider on the shelf is open to
+   every organization the release channel serves.
 2. Add an SDK-free catalogue client under
    `packages/sdp-earn/src/providers/<id>/client.ts`, its entry in
    `EARN_PROVIDER_CLIENTS` and its package subpath export. Declare the supported
@@ -195,16 +197,17 @@ simulations; they do not create swap-status polling or a second deposit build.
 
 ## Pause or hide a provider
 
-`EARN_PROVIDER_SURFACING` controls new exposure. Hiding a provider does not remove
-its credentials, strategy records, positions or exit capability. An operator
-pause must survive catalogue refresh. Keep reads and withdrawals available for
-held positions, independent of new-deposit surfacing gates.
+The Earn shelf controls new exposure: delete one line to hide a strategy, or all
+of a provider's entries to hide the provider. Hiding does not remove its
+credentials, strategy records, positions or exit capability. An operator pause
+(stored strategy `status`) must survive catalogue refresh. Keep reads and
+withdrawals available for held positions, independent of the shelf.
 
 Catalogue sync and metrics refresh continue for hidden integrations so stored
-holdings and later re-surfacing use truthful metadata. Do not make a client-side
+holdings and later re-listing use truthful metadata. Do not make a client-side
 visibility flag a server authorization control.
 
-## Verification before surfacing
+## Verification before adding to the shelf
 
 - Catalogue tests cover declared support, real clusters, complete pagination,
   unknown values and sanitized failures without network access.
@@ -225,5 +228,6 @@ visibility flag a server authorization control.
   withdrawal and actual settlement. State which live flows and signed-in browser
   steps were verified; local tests do not establish those outcomes.
 
-Do not surface an integration that passes catalogue tests but lacks a complete,
-reviewed execution and exit path for its advertised capabilities.
+Add a provider's strategies to the shelf last, in their own PR. Do not add an
+integration that passes catalogue tests but lacks a complete, reviewed
+execution and exit path for its advertised capabilities.

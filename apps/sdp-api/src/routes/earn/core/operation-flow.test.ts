@@ -234,7 +234,7 @@ function spyOnFlowBoundaries() {
   );
   vi.spyOn(admission, "assertVaultDepositAdmissible").mockResolvedValue("kamino");
   vi.spyOn(admission, "assertRecordedStrategyDepositAdmitted").mockResolvedValue(undefined);
-  vi.spyOn(catalogue, "isEarnStrategyInExecutionShelf").mockReturnValue(true);
+  vi.spyOn(catalogue, "isStrategyRowOnShelf").mockReturnValue(true);
   vi.spyOn(intentExecution, "readConfirmedBlockHeight").mockResolvedValue(50n);
 }
 const TOKEN = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";

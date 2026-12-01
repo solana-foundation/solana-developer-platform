@@ -28,6 +28,7 @@ import {
   seedEarnApiKey,
   seedEarnAuthzTenant,
 } from "@/test/helpers/earn";
+import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
@@ -49,14 +50,10 @@ vi.mock("@/services/earn/execution-registry", async (original) => ({
 
 // Controlled Kamino picks, so discovery's curation is tested without today's shelf.
 // The file's other fixtures are Veda rows, which neither list names.
-vi.mock("@/routes/earn/handlers/curation", async (original) => ({
-  ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
-  CURATED_VAULTS: {
-    devnet: { kamino: ["curated-kamino-vault", "hidden-kamino-vault"] },
-    "mainnet-beta": { kamino: ["curated-mainnet-vault", "kamino-composition"] },
-  },
-  HIDDEN_VAULTS: { devnet: ["kamino:hidden-kamino-vault"] },
-}));
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
+  return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
+});
 
 const rpc = installClusterRpcStub();
 
@@ -238,6 +235,7 @@ async function seedStrategy(reference: string, overrides: Partial<UpsertEarnStra
     environment: "sandbox",
     ...overrides,
   });
+  if (row) admitToTestEarnShelf(row);
   if (!row) throw new Error("missing strategy");
   return row;
 }
@@ -314,6 +312,7 @@ describe("Earn core read contracts", () => {
       hostCluster: "devnet",
       environment: "sandbox",
     });
+    if (row) admitToTestEarnShelf(row);
     if (!row) throw new Error("missing strategy");
     const response = await get(
       `discovery?id=${row.id}&provider=veda&depositMint=${TOKEN}&minApy=0.05`
@@ -334,14 +333,10 @@ describe("Earn core read contracts", () => {
     expect(readVaultPositions).not.toHaveBeenCalled();
   });
 
-  it("lists only the curated vaults unless catalogue-only rows are requested", async () => {
+  it("lists only shelf vaults unless catalogue-only rows are requested", async () => {
     const repo = createPostgresEarnRepository(getDb(env));
     const ids = new Map<string, string>();
-    for (const reference of [
-      "curated-kamino-vault",
-      "uncurated-kamino-vault",
-      "hidden-kamino-vault",
-    ]) {
+    for (const reference of ["shelf-kamino-vault", "off-shelf-kamino-vault"]) {
       const row = await repo.upsertStrategy({
         provider: "kamino",
         providerReference: reference,
@@ -360,6 +355,7 @@ describe("Earn core read contracts", () => {
         environment: "sandbox",
       });
       if (!row) throw new Error("missing strategy");
+      if (reference === "shelf-kamino-vault") admitToTestEarnShelf(row);
       ids.set(reference, row.id);
     }
     const listed = async (query: string) => {
@@ -372,27 +368,26 @@ describe("Earn core read contracts", () => {
     const shelf = await listed("");
     expect(shelf.total).toBe(1);
     expect(shelf.strategies.map((strategy) => strategy.id)).toEqual([
-      ids.get("curated-kamino-vault"),
+      ids.get("shelf-kamino-vault"),
     ]);
 
     const catalogue = await listed("&includeCatalogueOnly=true");
-    expect(catalogue.total).toBe(3);
+    expect(catalogue.total).toBe(2);
     const reasons = new Map(
       catalogue.strategies.map((strategy) => [
         strategy.providerReference,
         strategy.capabilities.depositUnavailableReason,
       ])
     );
-    expect(reasons.get("uncurated-kamino-vault")).toBe("catalogue_only");
-    expect(reasons.get("hidden-kamino-vault")).toBe("catalogue_only");
-    expect(reasons.get("curated-kamino-vault")).not.toBe("catalogue_only");
+    expect(reasons.get("off-shelf-kamino-vault")).toBe("catalogue_only");
+    expect(reasons.get("shelf-kamino-vault")).not.toBe("catalogue_only");
   });
 
   it("lists an off-shelf strategy only when catalogue-only rows are requested", async () => {
     const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
       provider: "veda",
-      providerReference: "hidden-morpho-strategy",
-      name: "Morpho strategy",
+      providerReference: "off-shelf-veda-strategy",
+      name: "Off-shelf strategy",
       sourceKind: "defi",
       underlyingSource: null,
       depositMints: [TOKEN],
@@ -446,11 +441,12 @@ describe("Earn core read contracts", () => {
         environment: "sandbox",
       });
       if (!row) throw new Error("missing strategy");
+      if (!reference.startsWith("off-shelf")) admitToTestEarnShelf(row);
       return row.id;
     };
-    const devnet = await seed("curated-kamino-vault", "devnet");
-    const mainnet = await seed("curated-mainnet-vault", "mainnet-beta");
-    await seed("uncurated-mainnet-vault", "mainnet-beta");
+    const devnet = await seed("shelf-kamino-vault", "devnet");
+    const mainnet = await seed("shelf-mainnet-vault", "mainnet-beta");
+    await seed("off-shelf-mainnet-vault", "mainnet-beta");
     const ids = async (response: Response) => {
       expect(response.status).toBe(200);
       const body: { data: EarnDiscoveryResponse } = await response.json();
@@ -462,7 +458,7 @@ describe("Earn core read contracts", () => {
     ]);
     expect((await get("discovery?provider=kamino&cluster=mainnet-beta")).status).toBe(400);
 
-    // The Treasury page's mainnet preview: curated, and never fundable from sandbox.
+    // The Treasury page's mainnet preview: the mainnet shelf, never fundable from sandbox.
     const preview = await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta");
     expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
   });

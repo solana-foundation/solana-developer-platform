@@ -17,8 +17,8 @@ vi.mock("@/runtime/money-path-events", async (importOriginal) => ({
  */
 const CAPPED_VAULT = "CappedVault11111111111111111111111111111111";
 const UNCAPPED_VAULT = "UncappedVault1111111111111111111111111111111";
-vi.mock("@/routes/earn/handlers/curation", async (importOriginal) => {
-  const actual = await importOriginal<typeof import("@/routes/earn/handlers/curation")>();
+vi.mock("@/services/earn/vault-exposure-caps", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/services/earn/vault-exposure-caps")>();
   return {
     ...actual,
     VAULT_EXPOSURE_CAPS: {
@@ -30,7 +30,7 @@ vi.mock("@/routes/earn/handlers/curation", async (importOriginal) => {
   };
 });
 
-const { DEFAULT_VAULT_EXPOSURE_CAP } = await import("@/routes/earn/handlers/curation");
+const { DEFAULT_VAULT_EXPOSURE_CAP } = await import("@/services/earn/vault-exposure-caps");
 const {
   EARN_VOLUME_CAP_EVALUATED_EVENT,
   assessVaultExposure,

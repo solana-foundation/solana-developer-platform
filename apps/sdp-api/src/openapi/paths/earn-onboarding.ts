@@ -20,7 +20,7 @@ import {
   projectScopeWithRequiredIdempotencyHeaders,
 } from "./helpers";
 
-/** Internal only. Earn publication and provider surfacing remain separately gated. */
+/** Internal only. Earn publication and the Earn shelf remain separately gated. */
 export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
   const status = z.object({
     counterpartyId: z.string(),

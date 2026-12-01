@@ -50,9 +50,9 @@ const earnStrategySchema = z
       description:
         "The strategy's onchain address at the provider, such as a vault. It " +
         "identifies the instrument. Never send funds to it.",
-      example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
+      example: "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
     }),
-    name: z.string().openapi({ example: "Allez USDC" }),
+    name: z.string().openapi({ example: "Steakhouse USDC" }),
     sourceKind: z.enum(["defi", "rwa"]).openapi({
       description: "Where the yield comes from: onchain DeFi or real-world assets.",
     }),
@@ -66,7 +66,7 @@ const earnStrategySchema = z
     }),
     shareMint: z.string().optional().openapi({
       description: "The share token a deposit mints, when the strategy has one.",
-      example: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2",
+      example: "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
     }),
     apyType: z.enum(["variable", "fixed"]),
     currentApy: z
@@ -158,11 +158,11 @@ export const earnWalletPositionSchema = z
     provider: z.string().openapi({ example: "kamino" }),
     providerReference: z.string().openapi({
       description: "The strategy's onchain address.",
-      example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
+      example: "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
     }),
-    label: z.string().openapi({ example: "Allez USDC" }),
+    label: z.string().openapi({ example: "Steakhouse USDC" }),
     tokenMint: z.string().openapi({ example: EARN_DEVNET_USDC_MINT }),
-    shareMint: z.string().openapi({ example: "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2" }),
+    shareMint: z.string().openapi({ example: "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs" }),
     createdAt: isoDateTimeSchema,
     closedAt: isoDateTimeSchema.nullable(),
     shares: earnLiveDecimalAmountSchema.optional().openapi({
@@ -230,9 +230,9 @@ const earnWalletTokenTotalSchema = z.object({
 const earnWalletStrategyTotalSchema = z.object({
   provider: z.string().openapi({ example: "kamino" }),
   providerReference: z.string().openapi({
-    example: "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx",
+    example: "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
   }),
-  label: z.string().openapi({ example: "Allez USDC" }),
+  label: z.string().openapi({ example: "Steakhouse USDC" }),
   ownerAddresses: z
     .array(earnOwnerAddressSchema)
     .optional()

@@ -11,17 +11,16 @@ import {
   seedEarnApiKey,
   seedEarnAuthzTenant,
 } from "@/test/helpers/earn";
+import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount } from "@/test/mocks/kv";
 
 // Discovery lists the reviewed shelf, so the indexed fixtures must not depend on today's picks.
-vi.mock("@/routes/earn/handlers/curation", async (original) => ({
-  ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
-  CURATED_VAULTS: {},
-  HIDDEN_VAULTS: {},
-  HIDDEN_STRATEGY_TERMS: [],
-}));
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
+  return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
+});
 
 // These product-specific routes are absent, including their former 410 stubs.
 const REMOVED_EARN_ROUTES = [
@@ -113,6 +112,7 @@ async function strategy(overrides: Partial<UpsertEarnStrategyInput> = {}) {
     environment: "sandbox",
     ...overrides,
   });
+  if (row) admitToTestEarnShelf(row);
   if (!row) throw new Error("Missing strategy fixture");
   return row;
 }

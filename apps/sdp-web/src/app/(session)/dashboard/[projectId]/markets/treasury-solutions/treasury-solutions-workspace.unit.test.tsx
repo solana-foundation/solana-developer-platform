@@ -8,11 +8,11 @@ import { useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EarnWithdrawalRecovery } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
-import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import {
   type EarnProviderAccess,
-  SURFACED_VAULT_DIRECT_EARN_PROVIDERS,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-surfacing";
+  SHELF_VAULT_DIRECT_EARN_PROVIDERS,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
 import {
   earnCoreClient,
@@ -113,6 +113,28 @@ const SHARE_MINT = "Share1111111111111111111111111111111111111";
 // A share mint known only through the strategy catalogue — no position row.
 const CATALOGUE_SHARE_MINT = "ShareCatalogue11111111111111111111111111111";
 
+// Pin Treasury's behavior, not the shipped picks: every fixture vault is on
+// both clusters' shelves for each provider the real shelf offers.
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const actual = await original<typeof import("@sdp/types/earn-shelf")>();
+  const fixtureReferences = [
+    "Kvault11111111111111111111111111111111111",
+    "KvaultCatalogue1111111111111111111111111111",
+    "KvaultDevnetOnly11111111111111111111111111",
+    "KvaultExited1111111111111111111111111111111",
+    "KvaultMainnet111111111111111111111111111111",
+    "KvaultMainnetAllez1111111111111111111111",
+    "KvaultMainnetSteakhouse1111111111111111111",
+    "KvaultRetired111111111111111111111111111111",
+    "KvaultRockaway11111111111111111111111111",
+    "VedaFund1111111111111111111111111111111111",
+  ];
+  const listed = Object.fromEntries(
+    actual.EARN_SHELF_PROVIDERS.map((provider) => [provider, fixtureReferences])
+  );
+  const shelf = { devnet: listed, "mainnet-beta": listed };
+  return { ...actual, EARN_SHELF: shelf, ...actual.earnShelfPredicates(shelf) };
+});
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({ sdpEnvironment: mocks.environment }),
@@ -1772,7 +1794,7 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
 describe("TreasurySolutionsWorkspace: provider access", () => {
   const available = { entitled: true, configured: true, enabled: true };
   const everyProvider: EarnProviderAccess = Object.fromEntries(
-    SURFACED_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
+    SHELF_VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [provider, available])
   );
 
   function renderWithAccess(providerAccess: EarnProviderAccess | null) {

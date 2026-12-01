@@ -24,6 +24,7 @@ import {
   writeTestPrivyCredentialSecret,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
+import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -33,12 +34,10 @@ import type { Env } from "@/types/env";
 
 const build = vi.hoisted(() => vi.fn());
 // Admission fixtures are independent of the current address curation picks.
-vi.mock("@/routes/earn/handlers/curation", async (original) => ({
-  ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
-  CURATED_VAULTS: {},
-  HIDDEN_VAULTS: {},
-  HIDDEN_STRATEGY_TERMS: [],
-}));
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
+  return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
+});
 vi.mock("@sdp/types/release-channels", async (original) => {
   const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
   return mockCustodyReleaseChannels(await original<typeof import("@sdp/types/release-channels")>());
@@ -270,6 +269,7 @@ async function seedStrategy(overrides: Partial<UpsertEarnStrategyInput>): Promis
     environment: "sandbox",
     ...overrides,
   });
+  if (strategy) admitToTestEarnShelf(strategy);
   assert(strategy);
   return strategy;
 }

@@ -29,6 +29,11 @@ import {
   sortByOptionalDecimal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-decimal";
 import {
+  type EarnProviderAccess,
+  earnVaultDepositAvailability,
+  SHELF_VAULT_DIRECT_EARN_PROVIDERS,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
+import {
   type EarnDepositAvailabilityLabels,
   earnDepositAvailabilityLabel,
   earnDetailLine,
@@ -51,11 +56,6 @@ import {
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
-import {
-  type EarnProviderAccess,
-  earnVaultDepositAvailability,
-  SURFACED_VAULT_DIRECT_EARN_PROVIDERS,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-surfacing";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -1299,7 +1299,7 @@ function TreasuryStrategies({
   unrecordedShareMints,
 }: TreasuryStrategiesProps) {
   const t = useTranslations();
-  const depositsEnabled = SURFACED_VAULT_DIRECT_EARN_PROVIDERS.some((provider) =>
+  const depositsEnabled = SHELF_VAULT_DIRECT_EARN_PROVIDERS.some((provider) =>
     isVaultDirectDepositEnabled(environment, provider)
   );
   const hasRows = !isLoading && !failed && strategies !== undefined && strategies.length > 0;

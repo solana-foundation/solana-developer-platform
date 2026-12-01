@@ -165,8 +165,9 @@ or completed an actual transfer-agent order.
 
 ## Not done, deliberately — the go-live checklist
 
-- **Surfacing stays `false`** (`EARN_PROVIDER_DESCRIPTORS.wisdomtree.surfaced`). The
-  playbook's rule is flip LAST, in its own PR, after an end-to-end deposit —
+- **WisdomTree stays off the Earn shelf** (`EARN_SHELF`,
+  `packages/sdp-types/src/earn-shelf.ts`). The playbook's rule is to add it
+  LAST, in its own PR, after an end-to-end deposit,
   which needs real Connect credentials AND production vault-direct deposits
   (PRO-1703): WisdomTree is mainnet-only and their sandbox is Ethereum
   Sepolia, so no official Solana sandbox E2E exists. The Surfpool round trip
@@ -183,4 +184,4 @@ or completed an actual transfer-agent order.
   registration, fund entitlement, and packed
   credentials in `WISDOMTREE_API_KEY` / `WISDOMTREE_SANDBOX_API_KEY`
   (format on `EarnRuntimeEnvironment`). Onboarding does not clear the separate
-  production deposit and provider-surfacing launch gates.
+  production deposit and Earn shelf launch gates.

@@ -39,11 +39,9 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   );
 });
 
-vi.mock("@sdp/types/provider-access", async (importOriginal) => {
-  const { mockEarnProviderSurfacing } = await import("@/test/helpers/provider-maturity");
-  return mockEarnProviderSurfacing(
-    await importOriginal<typeof import("@sdp/types/provider-access")>()
-  );
+vi.mock("@sdp/types/earn-shelf", async (importOriginal) => {
+  const { mockEarnProviderOnShelf } = await import("@/test/helpers/provider-maturity");
+  return mockEarnProviderOnShelf(await importOriginal<typeof import("@sdp/types/earn-shelf")>());
 });
 
 type CustodyUnavailableModes = Extract<
@@ -392,7 +390,7 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
     custodyReleaseChannel.outOfChannelMode = null;
     custodyReleaseChannel.stageOverride = null;
     providerMaturity.moduleMaturityOverride = null;
-    providerMaturity.surfacedEarnProvider = null;
+    providerMaturity.earnProviderOnShelf = null;
     await seedTestDatabase(env);
     await clearKVStores(env);
     await seedFixture();
@@ -584,7 +582,7 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
   });
 
   it("reports providers the deployment holds no credentials for as unavailable, except BYOK custody", async () => {
-    providerMaturity.surfacedEarnProvider = "upshift";
+    providerMaturity.earnProviderOnShelf = "upshift";
     await setProviderOverrides(FIXTURE_PROVIDER_OVERRIDES);
     const unconfigured = deploymentEnv({
       PRIVY_APP_ID: undefined,

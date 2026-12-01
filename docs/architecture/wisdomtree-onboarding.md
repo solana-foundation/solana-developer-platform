@@ -8,7 +8,7 @@ person's `organization_guid` identifies its moderator; it is never a child
 mapping and does not enable the business-wallet deposit rail.
 
 This change adds backend onboarding, not a dashboard form. Earn remains held
-out of public OpenAPI/docs and WisdomTree remains unsurfaced. Existing launch,
+out of public OpenAPI/docs and WisdomTree stays off the Earn shelf. Existing launch,
 mainnet-deposit and settlement-tracking requirements still apply. The global
 catalogue remains a separate credential-scoped workflow; this change does not
 claim a production Moderator trading launch.

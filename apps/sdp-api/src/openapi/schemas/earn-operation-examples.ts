@@ -8,7 +8,7 @@ import {
 
 /** Devnet USDC and the example position's share mint, as in the positions examples. */
 const USDC = EARN_DEVNET_USDC_MINT;
-const SHARES = "hXm2xSRF5PLKGMrTvAWqKhR76MuJX5dAabeSChkjqu2";
+const SHARES = "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs";
 const OWNER = { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE };
 
 /** An unsigned v0 transaction whose fee payer and signer is the example owner. */

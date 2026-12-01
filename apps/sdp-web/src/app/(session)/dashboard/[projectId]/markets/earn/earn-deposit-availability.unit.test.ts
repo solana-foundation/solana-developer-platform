@@ -1,6 +1,20 @@
 import type { EarnStrategy } from "@sdp/types/earn";
-import { describe, expect, it } from "vitest";
-import { earnVaultDepositAvailability } from "./earn-surfacing";
+import { describe, expect, it, vi } from "vitest";
+import { earnVaultDepositAvailability } from "./earn-deposit-availability";
+
+// Pin the order of the availability checks, not the shipped picks: the fixture
+// vault is on both clusters' shelves for every provider the real shelf offers.
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const actual = await original<typeof import("@sdp/types/earn-shelf")>();
+  const listed = Object.fromEntries(
+    actual.EARN_SHELF_PROVIDERS.map((provider) => [
+      provider,
+      ["Kvault11111111111111111111111111111111111"],
+    ])
+  );
+  const shelf = { devnet: listed, "mainnet-beta": listed };
+  return { ...actual, EARN_SHELF: shelf, ...actual.earnShelfPredicates(shelf) };
+});
 
 const strategy: EarnStrategy = {
   id: "earn_strategy_live",
@@ -44,6 +58,16 @@ describe("earnVaultDepositAvailability", () => {
       )
     ).toBe("environment_unavailable");
     expect(earnVaultDepositAvailability(strategy, "sandbox", null)).toBe("access_unavailable");
+    // Off the Earn shelf: the same answer the API's deposit admission gives.
+    expect(
+      earnVaultDepositAvailability(
+        { ...strategy, providerReference: "off-shelf-vault" },
+        "sandbox",
+        {
+          kamino: { entitled: true, configured: true, enabled: true },
+        }
+      )
+    ).toBe("strategy_unavailable");
     expect(
       earnVaultDepositAvailability({ ...strategy, fundable: false }, "sandbox", {
         kamino: { entitled: true, configured: true, enabled: true },

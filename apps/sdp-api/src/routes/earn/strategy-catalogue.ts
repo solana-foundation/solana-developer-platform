@@ -2,49 +2,27 @@ import { isClusterFundableInEnvironment } from "@sdp/earn/support";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
-import {
-  type EarnProviderId,
-  earnDepositSlippagePolicy,
-  earnWithdrawSlippageFloor,
-  isEarnProviderSurfaced,
-  SURFACED_EARN_PROVIDERS,
-} from "@sdp/types/provider-access";
+import { EARN_SHELF_PROVIDERS, earnShelfEntries, isOnEarnShelf } from "@sdp/types/earn-shelf";
+import { earnDepositSlippagePolicy, earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
 import type { EarnStrategyRow, ListEarnStrategiesInput } from "@/db/repositories/earn.repository";
 import { isEarnHastraDexExitConfigured, isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
 import type { Env } from "@/types/env";
-import { CURATED_VAULTS, HIDDEN_STRATEGY_TERMS, HIDDEN_VAULTS } from "./handlers/curation";
 import { pageWindow } from "./handlers/shared";
 
 /**
- * Execution admission uses provider surfacing and reviewed source curation.
- * Discovery lists these strategies only when asked for catalogue-only rows,
- * and listing one never grants deposit eligibility.
+ * Whether a stored strategy is on the Earn shelf (`@sdp/types/earn-shelf`),
+ * the one list that decides what discovery shows and what takes new deposits.
+ * Listing a row through `includeCatalogueOnly` never makes it depositable.
  */
-function isHiddenStrategy(row: EarnStrategyRow): boolean {
-  if (!isEarnProviderSurfaced(row.provider)) {
-    return true;
-  }
-
-  const hidden = HIDDEN_VAULTS[row.host_cluster] ?? [];
-  if (hidden.includes(`${row.provider}:${row.provider_reference}` as never)) {
-    return true;
-  }
-
-  const curated = CURATED_VAULTS[row.host_cluster]?.[row.provider as EarnProviderId];
-  if (curated !== undefined && !curated.includes(row.provider_reference)) {
-    return true;
-  }
-
-  const searchable = [row.provider_reference, row.name, row.underlying_source ?? ""]
-    .join("\n")
-    .toLowerCase();
-  return HIDDEN_STRATEGY_TERMS.some((term) => searchable.includes(term));
-}
-
-/** The reviewed execution shelf, separate from the broader indexed catalogue. */
-export function isEarnStrategyInExecutionShelf(row: EarnStrategyRow): boolean {
-  return !isHiddenStrategy(row);
+export function isStrategyRowOnShelf(
+  row: Pick<EarnStrategyRow, "host_cluster" | "provider" | "provider_reference">
+): boolean {
+  return isOnEarnShelf({
+    hostCluster: row.host_cluster,
+    provider: row.provider,
+    providerReference: row.provider_reference,
+  });
 }
 
 /**
@@ -109,7 +87,7 @@ export function mapToEarnStrategy(
   };
 }
 
-/** Shared catalogue filters; only discovery's explicit opt-in includes catalogue-only rows. */
+/** Lists the cluster's shelf; only discovery's explicit opt-in adds catalogue-only rows. */
 export async function readEarnStrategyPage(
   c: AppContext,
   query: {
@@ -148,14 +126,12 @@ export async function readEarnStrategyPage(
     depositMint: query.depositMint,
     minApy: query.minApy,
     maxApy: query.maxApy,
-    // Catalogue-only rows bypass execution-shelf filters. Admission checks
-    // that shelf separately before allowing a new deposit.
-    providers: SURFACED_EARN_PROVIDERS,
-    excludeProviderKeys: options.includeCatalogueOnly ? undefined : (HIDDEN_VAULTS[cluster] ?? []),
-    allowedProviderReferences: options.includeCatalogueOnly
-      ? undefined
-      : (CURATED_VAULTS[cluster] ?? {}),
-    excludeRelatedTerms: options.includeCatalogueOnly ? undefined : HIDDEN_STRATEGY_TERMS,
+    // The shelf's exact pairs for this cluster, or, on the catalogue-only
+    // opt-in, every indexed row of a shelf provider. Deposit admission checks
+    // the shelf again (`isStrategyRowOnShelf`), so the opt-in never widens it.
+    ...(options.includeCatalogueOnly
+      ? { providers: EARN_SHELF_PROVIDERS }
+      : { shelfEntries: earnShelfEntries(cluster) }),
     ...pageWindow(query),
   });
   return { rows, total, environment };

@@ -1,4 +1,4 @@
-import type * as ProviderAccess from "@sdp/types/provider-access";
+import type * as EarnShelf from "@sdp/types/earn-shelf";
 import type { EarnProviderId, RampProviderId } from "@sdp/types/provider-access";
 import type * as ReleaseChannels from "@sdp/types/release-channels";
 import type {
@@ -8,7 +8,7 @@ import type {
 } from "@sdp/types/release-channels";
 
 type ReleaseChannelsModule = typeof ReleaseChannels;
-type ProviderAccessModule = typeof ProviderAccess;
+type EarnShelfModule = typeof EarnShelf;
 
 /** `@sdp/types/release-channels` with its ramp stage manifest widened to any stage per provider. */
 export type ReleaseChannelMaturityModule = Omit<
@@ -33,21 +33,21 @@ interface ModuleMaturityOverride {
 export interface ProviderMaturityToggle {
   rampMaturityOverride: RampMaturityOverride | null;
   moduleMaturityOverride: ModuleMaturityOverride | null;
-  surfacedEarnProvider: EarnProviderId | null;
+  earnProviderOnShelf: EarnProviderId | null;
 }
 
 /**
  * Per-file toggle read by {@link mockReleaseChannelMaturity} and
- * {@link mockEarnProviderSurfacing}. A test file sets `rampMaturityOverride` to
+ * {@link mockEarnProviderOnShelf}. A test file sets `rampMaturityOverride` to
  * give one ramp provider another stage, or
  * `moduleMaturityOverride` to give one module another stage, or
- * `surfacedEarnProvider` to surface one Earn provider the real surfacing table
- * hides, and resets whichever it sets to `null` in its `beforeEach`.
+ * `earnProviderOnShelf` to offer one Earn provider the real Earn shelf leaves
+ * off, and resets whichever it sets to `null` in its `beforeEach`.
  */
 export const providerMaturity: ProviderMaturityToggle = {
   rampMaturityOverride: null,
   moduleMaturityOverride: null,
-  surfacedEarnProvider: null,
+  earnProviderOnShelf: null,
 };
 
 /**
@@ -99,17 +99,16 @@ export function mockReleaseChannelMaturity(
 }
 
 /**
- * Build the `@sdp/types/provider-access` mock whose `isEarnProviderSurfaced` also
- * surfaces `providerMaturity.surfacedEarnProvider`; everything else is the real module.
+ * Build the `@sdp/types/earn-shelf` mock whose `isEarnProviderOnShelf` also
+ * offers `providerMaturity.earnProviderOnShelf`; everything else is the real module.
  * Load it with `await import()` inside the test file's `vi.mock` factory.
  * @param original - The real module, from the factory's `importOriginal`.
- * @returns The module with its Earn surfacing overridden.
+ * @returns The module with one more provider offered.
  */
-export function mockEarnProviderSurfacing(original: ProviderAccessModule): ProviderAccessModule {
+export function mockEarnProviderOnShelf(original: EarnShelfModule): EarnShelfModule {
   return {
     ...original,
-    isEarnProviderSurfaced: (provider) =>
-      provider === providerMaturity.surfacedEarnProvider ||
-      original.isEarnProviderSurfaced(provider),
+    isEarnProviderOnShelf: (provider) =>
+      provider === providerMaturity.earnProviderOnShelf || original.isEarnProviderOnShelf(provider),
   };
 }

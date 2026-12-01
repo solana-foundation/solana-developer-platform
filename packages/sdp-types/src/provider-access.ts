@@ -136,19 +136,15 @@ export interface EarnSlippageFloor {
 export type EarnDepositFloorSupport = "enforceable" | "unsupported";
 
 /**
- * Everything SDP declares about one Earn provider.
+ * Everything SDP declares about one Earn provider. Whether SDP OFFERS it, and
+ * which of its strategies, is not here: that is the Earn shelf
+ * (`@sdp/types/earn-shelf`).
  *
  * Every per-provider policy table in this module is a column of
  * `EARN_PROVIDER_DESCRIPTORS`, so registering a provider is one entry and the
  * compiler rejects one with a field missing.
  */
 export interface EarnProviderDescriptor {
-  /**
-   * Offered providers appear in discovery and accept new deposits. Existing
-   * positions and exits remain readable when a provider is hidden, and
-   * catalogue sync and metrics refresh continue independently of surfacing.
-   */
-  readonly surfaced: boolean;
   /** How money reaches the provider's vault; see `EARN_DEPOSIT_STYLES`. */
   readonly depositStyle: EarnDepositStyle;
   /**
@@ -226,7 +222,6 @@ function deployedClusters(
  * deployment anywhere, they take deposits nowhere.
  */
 const UNIMPLEMENTED_PROVIDER = {
-  surfaced: false,
   depositStyle: "vault_direct",
   depositSettlement: "atomic",
   withdrawalSettlement: "atomic",
@@ -238,16 +233,9 @@ const UNIMPLEMENTED_PROVIDER = {
 
 export const EARN_PROVIDER_DESCRIPTORS = {
   veda: {
-    // Surfaced 2026-08-31: the Veda vault-direct integration is live — the
-    // catalogue half reads vaults on chain (@sdp/earn), the execution half builds
-    // deposits and withdrawals (@sdp/veda).
-    //
-    // The shelf follows `VEDA_DEPLOYMENTS` (@sdp/types/veda-programs): devnet is
-    // confirmed, so SANDBOX carries the Test Vault; production carries the
-    // separately deployed USDC PRIME and OUSD PRIME vaults.
-    // Surfacing decides whether rows REACH customers,
-    // never whether any exist.
-    surfaced: true,
+    // The catalogue half reads vaults on chain (@sdp/earn), the execution half
+    // builds deposits and withdrawals (@sdp/veda). `VEDA_DEPLOYMENTS` names the
+    // vaults that can be indexed; the Earn shelf names the ones offered.
     // Implemented: a non-custodial BoringVault deposit signed from the
     // organization's custody wallet, same shape as Kamino. Not a stub's
     // placeholder — `@sdp/veda` builds the instruction and implements no
@@ -263,7 +251,6 @@ export const EARN_PROVIDER_DESCRIPTORS = {
   upshift: UNIMPLEMENTED_PROVIDER,
   perena: UNIMPLEMENTED_PROVIDER,
   kamino: {
-    surfaced: true,
     depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
@@ -283,7 +270,6 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // Jupiter Earn is a mainnet-only, public on-chain market. Its USDT row is
     // visible in both product catalogues; the sandbox copy is browse-only while
     // production projects may execute against the mainnet program.
-    surfaced: true,
     depositStyle: "vault_direct",
     depositSettlement: "atomic",
     withdrawalSettlement: "atomic",
@@ -293,14 +279,13 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: deployedClusters(JUPITER_LEND_EARN_PROGRAM_IDS),
   },
   ondo: {
-    // Surfaced 2026-09-14 (PRO-1832), registered dormant 2026-09-02 (PRO-1803).
+    // Offered 2026-09-14 (PRO-1832), registered dormant 2026-09-02 (PRO-1803).
     // Mainnet-only like Jupiter Lend: the production catalogue carries the USDY
     // row and production projects may execute against it (the deposit is a
     // Jupiter-routed USDC→USDY swap, `@sdp/ondo`); the sandbox copy arrives
     // through the PRO-1742 mirror, browse-only. The `currentApy` source is the
     // issuer's public assets API (PRO-1833); no figure is derived from token price
     // or wallet balances.
-    surfaced: true,
     // Non-custodial like Kamino/Veda, though the "vault" is the open market:
     // the deposit is a custody-signed USDC→USDY swap and the position is the
     // USDY balance in the organization's own wallet. There is no address to
@@ -323,9 +308,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // Registered WIP. SDP has verified only Hastra's mainnet token/config
     // deployment, so sandbox will eventually receive a browse-only mirror while
     // production execution remains gated on the integration's end-to-end release
-    // review. Flip this last, per the Earn provider playbook; exits stay
-    // registered while it is false.
-    surfaced: false,
+    // review. Add it to the Earn shelf last, per the Earn provider playbook;
+    // exits stay registered while it is off.
     // One owner-signed transaction performs USDC -> wYLDS -> PRIME. Hastra does
     // not expose a deposit address and never takes custody of the signing key.
     depositStyle: "vault_direct",
@@ -350,11 +334,11 @@ export const EARN_PROVIDER_DESCRIPTORS = {
   },
   wisdomtree: {
     // Registered ahead of launch: catalogue, execution client and eligibility
-    // checks are integrated, but the go-live gate (playbook §4: flip LAST, in its
-    // own PR, after an end-to-end deposit works) has not been passed — WisdomTree
-    // is Solana-mainnet-only, so that E2E is blocked on production vault deposits
-    // opening (PRO-1703) and on real WisdomTree Connect credentials.
-    surfaced: false,
+    // checks are integrated, but the go-live gate (playbook §4: add it to the
+    // Earn shelf LAST, in its own PR, after an end-to-end deposit works) has not
+    // been passed. WisdomTree is Solana-mainnet-only, so that E2E is blocked on
+    // production vault deposits opening (PRO-1703) and on real WisdomTree
+    // Connect credentials.
     // WisdomTree's on-receipt deposit wallet LOOKS like a fundable address, but
     // presenting it as one would strand money: attribution runs through the
     // SENDING wallet's KYC registration, so USDC from an unregistered wallet is
@@ -372,8 +356,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     deployedClusters: [],
   },
   plume: {
-    // Enable only after live cross-chain settlement and recovery validation.
-    surfaced: false,
+    // Add to the Earn shelf only after live cross-chain settlement and recovery
+    // validation.
     depositStyle: "vault_direct",
     depositSettlement: "provider_order",
     withdrawalSettlement: "provider_order",
@@ -412,8 +396,6 @@ function earnProviderDescriptor(provider: string): EarnProviderDescriptor | unde
     : undefined;
 }
 
-/** Which registered providers SDP offers (`EarnProviderDescriptor.surfaced`). */
-export const EARN_PROVIDER_SURFACING = descriptorColumn("surfaced");
 /** Each provider's deposit shape (`EarnProviderDescriptor.depositStyle`). */
 export const EARN_PROVIDER_DEPOSIT_STYLE = descriptorColumn("depositStyle");
 /** What finality proves for a deposit (`EarnProviderDescriptor.depositSettlement`). */
@@ -513,11 +495,6 @@ export function earnWithdrawSlippageFloor(provider: string): EarnSlippageFloor |
   return earnProviderDescriptor(provider)?.withdrawSlippageFloor ?? null;
 }
 
-/** The offered providers, in `EARN_PROVIDERS` order. */
-export const SURFACED_EARN_PROVIDERS: readonly EarnProviderId[] = EARN_PROVIDERS.filter(
-  (provider) => EARN_PROVIDER_SURFACING[provider]
-);
-
 /**
  * Whether a provider's non-custodial vault deposit may be opened from a
  * project in `environment`: the environment's cluster
@@ -537,14 +514,6 @@ export function isVaultDirectDepositEnabled(environment: string, provider: strin
   // SAFETY: `Object.hasOwn` just proved `environment` is an `SdpEnvironment`.
   const cluster = CLUSTER_BY_SDP_ENVIRONMENT[environment as SdpEnvironment];
   return descriptor.deployedClusters.includes(cluster);
-}
-
-/**
- * Fail-closed surfacing check for an OPEN string: an unrecognized id reads as
- * "not offered".
- */
-export function isEarnProviderSurfaced(provider: string): boolean {
-  return earnProviderDescriptor(provider)?.surfaced ?? false;
 }
 
 export type RampProviderSurfacing = boolean | "sandbox";

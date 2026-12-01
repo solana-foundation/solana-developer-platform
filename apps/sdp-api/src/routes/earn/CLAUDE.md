@@ -9,9 +9,9 @@ program creation, allocation configuration or automation.
 
 `index.ts` mounts five core endpoints and six WisdomTree eligibility operations:
 
-- `GET /discovery`: the reviewed deposit shelf (`handlers/curation.ts`), rates and
-  execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
-  as `catalogue_only`; editing curation changes the listing and admission together.
+- `GET /discovery`: the Earn shelf (`EARN_SHELF`, `packages/sdp-types/src/earn-shelf.ts`),
+  rates and execution capabilities. `includeCatalogueOnly=true` adds indexed off-shelf rows
+  as `catalogue_only`; editing the shelf changes the listing and admission together.
   It answers the project's own cluster. Only a dashboard session may pass
   `cluster` (the Treasury mainnet preview); an API key that sends it gets 400.
 - `GET /positions`: selected holdings, discovery and optional complete-scope totals.

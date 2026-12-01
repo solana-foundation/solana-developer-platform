@@ -101,7 +101,8 @@ stays a small enough fraction of any vault that its customers can always leave.
   that event: the 409's `details` carry just `vaultAddress` and the preview's
   `blockingIssues` message is a fixed sentence, because the aggregate is every
   tenant's holdings and must not reach any single tenant (SOLA9-9).
-- Config lives beside `CURATED_VAULTS` in `curation.ts`, keyed by vault
+- Config lives in `apps/sdp-api/src/services/earn/vault-exposure-caps.ts`
+  (beside `CURATED_VAULTS` in `curation.ts` until 2026-12-01), keyed by vault
   address, and inherits the CODEOWNERS gate from PRO-1869. A missing entry
   means the platform default applies; `null` means uncapped (explicit, so a
   reviewer sees it).

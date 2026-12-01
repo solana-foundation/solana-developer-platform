@@ -256,7 +256,7 @@ describe("fetchEarnVaultPositions", () => {
     await expect(fetchEarnVaultPositions(["one", "two"])).resolves.toEqual(data.positions);
     expect(String(fetchMock.mock.calls[2]?.[0])).toContain("afterMovementIds=one%2Ctwo");
   });
-  it("follows every live keyset page without filtering un-surfaced providers", async () => {
+  it("follows every live keyset page without filtering providers off the shelf", async () => {
     // Pages that report more must be full, so the first page carries a whole
     // page of rows and only the final one is short.
     const pages = [

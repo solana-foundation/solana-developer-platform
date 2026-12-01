@@ -1,6 +1,6 @@
 import { JupiterLendVaultDirectClient } from "@sdp/jupiter-lend/client";
 import { hashString } from "@sdp/payments/hash";
-import * as providerAccess from "@sdp/types/provider-access";
+import * as earnShelf from "@sdp/types/earn-shelf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow, UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
@@ -14,13 +14,14 @@ import * as executionRegistry from "@/services/earn/execution-registry";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { recordCallScopes } from "@/test/helpers/cluster-scope";
+import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores, readRateLimitCount, seedRateLimit } from "@/test/mocks/kv";
 
 let spies: ReturnType<typeof spyOnCollaborators>;
-const surfacingEnabled = { value: true };
+const onShelf = { value: true };
 const rateLimitStoreDown = { value: false };
 
 function spyOnCollaborators() {
@@ -35,8 +36,13 @@ function spyOnCollaborators() {
   vi.spyOn(executionRegistry, "resolveVaultWithdrawClient").mockReturnValue(client);
   vi.spyOn(executionRegistry, "resolveEarnExecutionClient").mockReturnValue(client);
   vi.spyOn(executionRegistry, "isEarnDirectWithdrawalConfigured").mockReturnValue(true);
-  vi.spyOn(providerAccess, "isEarnProviderSurfaced").mockImplementation(
-    () => surfacingEnabled.value
+  const isOnEarnShelf = earnShelf.isOnEarnShelf;
+  const isEarnProviderOnShelf = earnShelf.isEarnProviderOnShelf;
+  vi.spyOn(earnShelf, "isOnEarnShelf").mockImplementation(
+    (strategy) => onShelf.value && isOnEarnShelf(strategy)
+  );
+  vi.spyOn(earnShelf, "isEarnProviderOnShelf").mockImplementation(
+    (provider) => onShelf.value && isEarnProviderOnShelf(provider)
   );
 
   const stores = redisStores.createKVStoreSet(env);
@@ -55,19 +61,17 @@ function spyOnCollaborators() {
 }
 
 // Pin admission behavior, not the editorial address shelf chosen for a release.
-vi.mock("@/routes/earn/handlers/curation", async (original) => ({
-  ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
-  CURATED_VAULTS: {},
-  HIDDEN_VAULTS: {},
-  HIDDEN_STRATEGY_TERMS: [],
-}));
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
+  return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
+});
 
 /**
  * The wallet (caller-signed) routes — the gates, and the ADR 0002
  * gate ASYMMETRY between them (PRO-1722).
  *
  * The deposit BUILD takes the full money-in stack (environment capability,
- * surfacing, entitlement, catalogue admission); the withdrawal BUILD takes
+ * the Earn shelf, entitlement, catalogue admission); the withdrawal BUILD takes
  * only 404-scoping and must keep working with every one of those gates
  * hostile — the "exit safety" describe proves the contrast under identical
  * conditions. Signature verification, replay and consumption semantics live
@@ -182,6 +186,7 @@ async function seedStrategy(
     environment: "sandbox",
     ...overrides,
   });
+  if (strategy) admitToTestEarnShelf(strategy);
   if (!strategy) throw new Error("Failed to seed earn strategy");
   return strategy;
 }
@@ -253,7 +258,7 @@ function builtRow(overrides: Partial<EarnWalletTransactionRow> = {}): EarnWallet
 }
 
 beforeEach(async () => {
-  surfacingEnabled.value = true;
+  onShelf.value = true;
   rateLimitStoreDown.value = false;
   spies = spyOnCollaborators();
   await seedTestDatabase(env);
@@ -421,9 +426,9 @@ describe("core deposit preparation replaces legacy deposit builds", () => {
     expect(spies.deposit).not.toHaveBeenCalled();
   });
 
-  it("rechecks provider surfacing", async () => {
+  it("rechecks the Earn shelf", async () => {
     await seedAuth();
-    surfacingEnabled.value = false;
+    onShelf.value = false;
     const strategy = await seedStrategy();
     expect((await prepareDeposit(depositBody(strategy.id))).status).toBe(400);
     expect(spies.deposit).not.toHaveBeenCalled();
@@ -564,9 +569,9 @@ describe("core wallet withdrawal preparation", () => {
 });
 
 describe("exit safety (ADR 0002): the exit outlives every money-in gate", () => {
-  it("builds the exit while the provider is un-surfaced and the strategy is paused", async () => {
+  it("builds the exit while the provider is off the shelf and the strategy is paused", async () => {
     await seedAuth();
-    surfacingEnabled.value = false;
+    onShelf.value = false;
     await seedStrategy({ status: "paused" });
     const positionId = await seedWalletPosition();
 

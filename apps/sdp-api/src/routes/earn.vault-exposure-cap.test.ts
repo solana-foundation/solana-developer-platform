@@ -15,6 +15,7 @@ import { app } from "@/index";
 import { resetVaultExposureCacheForTesting } from "@/services/earn/vault-exposure";
 import type { WalletDepositBuildInput } from "@/services/earn/vault-wallet.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { admitToTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
@@ -27,12 +28,10 @@ vi.mock("@/runtime/money-path-events", async (original) => ({
   ...(await original<typeof import("@/runtime/money-path-events")>()),
   logEvent,
 }));
-vi.mock("@/routes/earn/handlers/curation", async (original) => ({
-  ...(await original<typeof import("@/routes/earn/handlers/curation")>()),
-  CURATED_VAULTS: {},
-  HIDDEN_VAULTS: {},
-  HIDDEN_STRATEGY_TERMS: [],
-}));
+vi.mock("@sdp/types/earn-shelf", async (original) => {
+  const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
+  return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
+});
 vi.mock("@/services/earn/vault-wallet.service", async (original) => ({
   ...(await original<typeof import("@/services/earn/vault-wallet.service")>()),
   buildWalletDepositTransaction: build,
@@ -167,6 +166,7 @@ async function seedStrategy(
     environment: "sandbox",
     ...overrides,
   });
+  if (strategy) admitToTestEarnShelf(strategy);
   if (!strategy) throw new Error("Failed to seed earn strategy");
   return strategy;
 }
