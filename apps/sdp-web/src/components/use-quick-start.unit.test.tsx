@@ -153,12 +153,16 @@ describe("useQuickStart", () => {
   it("keeps the last known status when a re-read fails", async () => {
     const spy = answer({ failure: true });
     const { result } = renderHook(() => useQuickStart(), { wrapper });
+    const readsBeforeFailure = statusReads(spy);
     act(() => invalidateQuickStartStatus());
-    await waitFor(() => expect(statusReads(spy)).toBeGreaterThan(0));
+    // A failing read must actually run before "status kept" means anything.
+    await waitFor(() => expect(statusReads(spy)).toBeGreaterThan(readsBeforeFailure));
     expect(result.current.status).toEqual(STATUS);
 
     answer({ status: null });
+    const readsBeforeUnknown = statusReads(spy);
     act(() => invalidateQuickStartStatus());
+    await waitFor(() => expect(statusReads(spy)).toBeGreaterThan(readsBeforeUnknown));
     await waitFor(() => expect(result.current.status).toEqual(STATUS));
   });
 

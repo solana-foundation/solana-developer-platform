@@ -5,7 +5,6 @@ import Link from "next/link";
 import { WizardSummaryList } from "@/app/(session)/dashboard/[projectId]/payments/wizard-summary-list";
 import { useTranslations } from "@/i18n/provider";
 import { getRampProviderLabel } from "@/lib/ramps";
-import { openExternalRampUrl } from "@/lib/trusted-ramp-destinations";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import type { ContactControls } from "./components/contact-combobox";
 import { OnrampStepContent } from "./components/onramp-step-content";
@@ -17,17 +16,8 @@ import type { RailProps } from "./ramp-action-page";
 import { getRampTransferState } from "./ramp-transfer-state";
 import { preStepSummaryDetails } from "./wizard-summary";
 
-function onrampPrimaryLabel(
-  wizard: OnrampWizard,
-  verificationPending: boolean,
-  verificationUrl: string | undefined,
-  t: ReturnType<typeof useTranslations>
-): string {
+function onrampPrimaryLabel(wizard: OnrampWizard, t: ReturnType<typeof useTranslations>): string {
   switch (true) {
-    case verificationPending:
-      return t("DashboardPayments.verificationPending");
-    case verificationUrl !== undefined:
-      return t("DashboardPayments.completeVerification");
     case wizard.currentStepId === "REVIEW" && wizard.fields.provider !== null:
       return t("DashboardPayments.ramps.continueWithProvider", {
         provider: getRampProviderLabel(wizard.fields.provider),
@@ -37,13 +27,8 @@ function onrampPrimaryLabel(
   }
 }
 
-function onrampPrimaryAction(
-  wizard: OnrampWizard,
-  verificationUrl: string | undefined
-): () => void {
+function onrampPrimaryAction(wizard: OnrampWizard): () => void {
   switch (true) {
-    case verificationUrl !== undefined:
-      return () => openExternalRampUrl(verificationUrl);
     case wizard.isLastStep:
       return wizard.finish;
     default:
@@ -69,22 +54,18 @@ function displaySteps(wizard: OnrampWizard, t: ReturnType<typeof useTranslations
 }
 
 /**
- * What the frame shows for where the deposit is: the verification the provider still wants,
- * whether the transfer can still be canceled, and the hints, labels and gates that follow.
+ * What the frame shows for where the deposit is: whether the transfer can still be canceled,
+ * and the hints, labels and gates that follow.
  */
 function onrampFrameState(
   wizard: OnrampWizard,
   onCancel: (() => void) | undefined,
   t: ReturnType<typeof useTranslations>
 ) {
-  const verificationUrl: string | undefined = undefined;
-  const verificationPending = false;
   const transferState =
     wizard.transferStatus === undefined ? null : getRampTransferState(wizard.transferStatus.status);
   const cancelable = transferState?.cancelable === true;
   return {
-    verificationUrl,
-    verificationPending,
     footerHint:
       wizard.currentStepId === "DEPOSIT" && wizard.fields.provider === null
         ? t("DashboardPayments.ramps.pickProviderHint")
@@ -102,12 +83,11 @@ function onrampFrameState(
         : undefined,
     primaryDisabled:
       wizard.hostedQuoteLoading ||
-      verificationPending ||
       !wizard.canProceed ||
       (wizard.currentStepId === "DEPOSIT" && wizard.walletsLoading),
     // The primary keeps its words while the hosted quote that opens the provider's checkout runs.
     primaryLoading: wizard.hostedQuoteLoading,
-    hidePrimary: wizard.currentStepId === "PROVIDER" && !verificationUrl,
+    hidePrimary: wizard.currentStepId === "PROVIDER",
     hostedStage: wizard.onTransactionStage && wizard.quote?.deliveryMode === "hosted",
     showInlineStatus: wizard.onTransactionStage && Boolean(wizard.quote),
   };
@@ -163,9 +143,9 @@ export function OnrampRail({
       completionTitle={frame.completionTitle}
       primaryDisabled={frame.primaryDisabled}
       primaryLoading={frame.primaryLoading}
-      primaryLabel={onrampPrimaryLabel(wizard, frame.verificationPending, frame.verificationUrl, t)}
+      primaryLabel={onrampPrimaryLabel(wizard, t)}
       walletsError={wizard.liveWalletsError}
-      onPrimary={onrampPrimaryAction(wizard, frame.verificationUrl)}
+      onPrimary={onrampPrimaryAction(wizard)}
       onSecondary={wizard.handleSecondary}
       counterpartyDialog={null}
       summary={provider === null ? undefined : <WizardSummaryList details={summaryDetails} />}
