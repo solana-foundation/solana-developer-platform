@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { type ReactElement, Suspense } from "react";
+import type { Arguments } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { DashboardSWRCache } from "@/test/swr";
 import { useDashboardRead } from "./dashboard-read";
 import { DashboardReadSeeds } from "./dashboard-read-seed";
 import { type DashboardReadSeed, seedDashboardRead } from "./seed-dashboard-read";
+import { useDropDashboardReads } from "./use-drop-dashboard-reads";
 
 const KEY = custodyQueryKeys.walletBalances({ walletId: "wallet_one" });
 
@@ -21,18 +23,34 @@ function Held({ read }: { read: () => Promise<string> }) {
   );
 }
 
-/** A page whose server seeded `KEY` with `seeds`, with the browser's reader mounted or not. */
+/** A write in this session, dropping the reads `writes` names as a write's caller does. */
+function Write({ writes }: { writes: (key: Arguments) => boolean }) {
+  const drop = useDropDashboardReads();
+  return (
+    <button type="button" onClick={() => void drop(writes)}>
+      Write
+    </button>
+  );
+}
+
+/**
+ * A page whose server seeded `KEY` with `seeds`, with the browser's reader mounted or not, and a
+ * write to the keys `writes` names when it is passed.
+ */
 function Page({
   seeds,
   mounted,
   read,
+  writes,
 }: {
   seeds: readonly DashboardReadSeed[];
   mounted: boolean;
   read: () => Promise<string>;
+  writes?: (key: Arguments) => boolean;
 }) {
   return (
     <DashboardReadSeeds seeds={seeds}>
+      {writes === undefined ? null : <Write writes={writes} />}
       <Suspense fallback={<p>waiting</p>}>{mounted ? <Held read={read} /> : null}</Suspense>
     </DashboardReadSeeds>
   );
@@ -40,6 +58,10 @@ function Page({
 
 const unanswered = () => new Promise<string>(() => {});
 const serverSeeds = () => [seedDashboardRead(KEY, Promise.resolve("read by the server"))];
+
+async function write() {
+  await act(async () => fireEvent.click(screen.getByRole("button", { name: "Write" })));
+}
 
 /** Mounts `page`, awaiting the seed its reader suspends on. */
 async function mount(page: ReactElement) {
@@ -103,4 +125,66 @@ describe("DashboardReadSeeds", () => {
       );
     }
   );
+
+  it("shows a seed older than ten seconds, and reads the key again", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const answer = Promise.withResolvers<string>();
+    const read = vi.fn(() => answer.promise);
+    const seeds = serverSeeds();
+    await Promise.all(seeds.map(([, seed]) => seed));
+    now.mockReturnValue(11_001);
+
+    await mount(<Page seeds={seeds} mounted read={read} />);
+
+    expect(screen.getByText("read by the server")).toBeTruthy();
+    expect(read).toHaveBeenCalledTimes(1);
+    answer.resolve("read by the browser");
+    expect(await screen.findByText("read by the browser")).toBeTruthy();
+  });
+
+  it.each<[string, boolean]>([
+    ["never read in the browser", false],
+    ["read in the browser before it", true],
+  ])(
+    "shows a seed from before a write to its key, %s, as loading until the browser's read",
+    async (_history, readBefore) => {
+      const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+      const answer = Promise.withResolvers<string>();
+      const read = vi.fn(() => answer.promise);
+      const seeds = serverSeeds();
+      const writes = custodyQueryKeys.isWalletLiveDataKey;
+      const rerender = await mount(
+        <Page seeds={seeds} mounted={readBefore} read={read} writes={writes} />
+      );
+      rerender(<Page seeds={seeds} mounted={false} read={read} writes={writes} />);
+      now.mockReturnValue(2_000);
+      await write();
+
+      await act(async () => rerender(<Page seeds={seeds} mounted read={read} writes={writes} />));
+
+      expect(screen.getByText("loading")).toBeTruthy();
+      expect(screen.queryByText("read by the server")).toBeNull();
+      expect(read).toHaveBeenCalledTimes(1);
+      answer.resolve("read by the browser");
+      expect(await screen.findByText("read by the browser")).toBeTruthy();
+    }
+  );
+
+  it.each<[string, (key: Arguments) => boolean, number]>([
+    ["a write to other keys", custodyQueryKeys.isWalletInventoryKey, 1_000],
+    ["a seed read over ten seconds after the write", custodyQueryKeys.isWalletLiveDataKey, 11_001],
+  ])("takes a seed as the first read after %s", async (_case, writes, seededAt) => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const read = vi.fn(unanswered);
+    const rerender = await mount(<Page seeds={[]} mounted={false} read={read} writes={writes} />);
+    await write();
+    now.mockReturnValue(seededAt);
+
+    const seeds = serverSeeds();
+    await act(async () => rerender(<Page seeds={seeds} mounted read={read} writes={writes} />));
+
+    expect(screen.getByText("read by the server")).toBeTruthy();
+    expect(screen.queryByText("reading")).toBeNull();
+    expect(read).not.toHaveBeenCalled();
+  });
 });

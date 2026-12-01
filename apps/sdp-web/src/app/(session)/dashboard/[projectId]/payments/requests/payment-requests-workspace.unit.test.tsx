@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import { seedDashboardRead } from "@/lib/seed-dashboard-read";
+import { useDropDashboardReads } from "@/lib/use-drop-dashboard-reads";
 import { stubClerkSession } from "@/test/clerk";
 import { stubClipboard } from "@/test/clipboard";
 import {
@@ -70,6 +71,16 @@ async function renderWorkspace(
   });
 }
 
+/** A write that changes the requests, dropping their reads as creating one does. */
+function WriteRequests() {
+  const drop = useDropDashboardReads();
+  return (
+    <button type="button" onClick={() => void drop(paymentsQueryKeys.isPaymentRequestsKey)}>
+      Write
+    </button>
+  );
+}
+
 beforeEach(() => {
   stubClerkSession();
   // The workspace's motion components read the reduced-motion query, which jsdom lacks.
@@ -100,6 +111,36 @@ describe("PaymentRequestsWorkspace read", () => {
       LIST_PATH,
       LIST_PATH,
     ]);
+  });
+
+  it("shows a list handed back with its seed from before a write as loading, then as read again", async () => {
+    const answer = Promise.withResolvers<Response>();
+    stubDashboardFetch(() => answer.promise);
+    const Workspace = walletsWorkspace("admin");
+    const seeds = [
+      seedDashboardRead(paymentsQueryKeys.paymentRequests(FIRST_PAGE), Promise.resolve(listPage())),
+    ];
+    const requests = (listShown: boolean) => (
+      <Workspace>
+        <WriteRequests />
+        <DashboardReadSeeds seeds={seeds}>
+          <Suspense fallback={null}>
+            {listShown ? <PaymentRequestsWorkspace listState={FIRST_PAGE} /> : null}
+          </Suspense>
+        </DashboardReadSeeds>
+      </Workspace>
+    );
+    const { rerender } = await act(async () => render(requests(false)));
+    await userEvent.click(screen.getByRole("button", { name: "Write" }));
+
+    await act(async () => rerender(requests(true)));
+
+    expect(document.querySelector('[data-loading-layout="payment-requests"]')).not.toBeNull();
+    expect(screen.queryByText("5.00 SOL")).toBeNull();
+    answer.resolve(
+      dashboardDataResponse(200, { paymentRequests: [otherRequest, paymentRequest], total: 2 })
+    );
+    expect(await screen.findByText("80.00 SOL")).toBeTruthy();
   });
 
   it("offers the first request when the project has none", async () => {
