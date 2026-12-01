@@ -67,6 +67,19 @@ describe("privyProvider.sign", () => {
     });
   });
 
+  it("reads a signed transaction answer that leaves out the optional encoding", async () => {
+    const { method, data } = privySignedTransactionAnswer(transaction, {
+      [wallet]: walletSignature,
+    });
+    const body = { method, data: { signed_transaction: data.signed_transaction } };
+
+    await expect(signAgainst({ status: 200, body })).resolves.toEqual({
+      phase: "signed",
+      signature: walletSignature,
+      providerStatus: "signed",
+    });
+  });
+
   it("reads Privy's policy_violation code on a refusal as a policy failure", async () => {
     const body = { code: "policy_violation", error: "Denied by the wallet's policy" };
 

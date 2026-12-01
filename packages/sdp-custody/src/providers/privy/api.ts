@@ -36,7 +36,7 @@ export function privySignTransactionBody(transaction: Transaction): Record<strin
 
 export const privySignTransactionAnswerSchema = z.object({
   method: z.literal("signTransaction"),
-  data: z.object({ encoding: z.literal("base64"), signed_transaction: z.base64() }),
+  data: z.object({ encoding: z.literal("base64").optional(), signed_transaction: z.base64() }),
 });
 
 /**
