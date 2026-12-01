@@ -138,7 +138,9 @@ async function signedByProposal(
       // A conflicting answer leaves the last provider id unconfirmed as this request's.
       providerIdConfirmed: !(error instanceof ProviderCallError && error.kind === "conflict"),
       createRefused:
-        providerId === undefined && error instanceof ProviderCallError && !error.mayHaveExecuted,
+        providerId === undefined &&
+        error instanceof ProviderCallError &&
+        error.outcome === "refused",
     });
     throw failure;
   } finally {

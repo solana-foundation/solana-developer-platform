@@ -70,32 +70,37 @@ export type Transfer =
   | TransferVerdict<"cancelled">;
 
 /**
- * Why a provider call ended without a verdict, and whether the provider may have acted on the
- * request anyway. Only an answer that refuses the request itself rules that out.
+ * What a failed provider call settled. `refused`: the provider answered and declined, so nothing
+ * was started. `unknown`: the provider may have acted on the request anyway, so the caller looks
+ * the request up by its own id and never sends it again.
  */
+export const PROVIDER_CALL_OUTCOMES = ["refused", "unknown"] as const;
+export type ProviderCallOutcome = (typeof PROVIDER_CALL_OUTCOMES)[number];
+
+/** Why a provider call ended without a verdict, and what that settled. */
 export const PROVIDER_CALL_FAILURES = {
-  no_answer: { mayHaveExecuted: true },
-  provider_fault: { mayHaveExecuted: true },
-  unreadable_answer: { mayHaveExecuted: true },
-  invalid_signature: { mayHaveExecuted: true },
-  conflict: { mayHaveExecuted: true },
-  credential: { mayHaveExecuted: false },
-  rate_limited: { mayHaveExecuted: false },
-  rejected: { mayHaveExecuted: false },
-} as const satisfies Record<string, { mayHaveExecuted: boolean }>;
+  no_answer: { outcome: "unknown" },
+  provider_fault: { outcome: "unknown" },
+  unreadable_answer: { outcome: "unknown" },
+  invalid_signature: { outcome: "unknown" },
+  conflict: { outcome: "unknown" },
+  credential: { outcome: "refused" },
+  rate_limited: { outcome: "refused" },
+  rejected: { outcome: "refused" },
+} as const satisfies Record<string, { outcome: ProviderCallOutcome }>;
 
 export type ProviderCallFailure = keyof typeof PROVIDER_CALL_FAILURES;
 
-/** The failures that prove the provider refused the request: nothing was started. */
+/** The failures that prove the provider refused the request. */
 export type ProviderRefusal = {
-  [Kind in ProviderCallFailure]: (typeof PROVIDER_CALL_FAILURES)[Kind]["mayHaveExecuted"] extends false
+  [Kind in ProviderCallFailure]: (typeof PROVIDER_CALL_FAILURES)[Kind]["outcome"] extends "refused"
     ? Kind
     : never;
 }[ProviderCallFailure];
 
 /** Carries the failure kind and the HTTP status only, never provider wording or a response body. */
 export class ProviderCallError extends Error {
-  readonly mayHaveExecuted: boolean;
+  readonly outcome: ProviderCallOutcome;
 
   constructor(
     readonly kind: ProviderCallFailure,
@@ -109,7 +114,7 @@ export class ProviderCallError extends Error {
       options
     );
     this.name = "ProviderCallError";
-    this.mayHaveExecuted = PROVIDER_CALL_FAILURES[kind].mayHaveExecuted;
+    this.outcome = PROVIDER_CALL_FAILURES[kind].outcome;
   }
 
   /** The failure kind and HTTP status as one word, for logs that record an error's code. */
@@ -122,7 +127,7 @@ export class ProviderCallError extends Error {
 export function isProviderRefusal(
   error: ProviderCallError
 ): error is ProviderCallError & { kind: ProviderRefusal } {
-  return !error.mayHaveExecuted;
+  return error.outcome === "refused";
 }
 
 function failureForStatus(status: number): ProviderCallFailure {
