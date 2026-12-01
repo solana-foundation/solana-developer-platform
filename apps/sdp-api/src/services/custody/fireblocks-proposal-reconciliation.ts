@@ -4,7 +4,7 @@ import {
 } from "@sdp/types/custody-proposals";
 import type { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
-import { conflict } from "@/lib/errors";
+import { AppError, conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import { createOrgSigningProposalObserver } from "@/services/solana/signer";
@@ -121,10 +121,17 @@ export async function pollFireblocksSigningProposal(
   // A dashboard viewer's status-read lease only dedups the provider read; cancellation
   // keeps its own claim, so an open page cannot starve a stopped request's cancellation.
   const readRan = await repo.claimPoll(row.id);
-  try {
-    if (readRan) await readFireblocksSigningProposal(env, repo, row);
-  } finally {
-    await cancelFireblocksSigningProposal(env, repo, row);
+  if (readRan) {
+    try {
+      await readFireblocksSigningProposal(env, repo, row);
+    } catch (error) {
+      // A provider that could not be read still lets a stopped request be cancelled. An answer
+      // that is not about this request does not: nothing is cancelled on a record in doubt.
+      if (!(error instanceof AppError && error.code === "CONFLICT"))
+        await cancelFireblocksSigningProposal(env, repo, row);
+      throw error;
+    }
   }
+  await cancelFireblocksSigningProposal(env, repo, row);
   return { row: await repo.require(row.id), polled: readRan };
 }
