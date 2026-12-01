@@ -152,7 +152,7 @@ function throwApiError(cause: unknown, signal: AbortSignal): never {
   throw cause;
 }
 
-function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {
+export function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {
   const startedAt = Date.now() - record.durationMs;
   if (record.outcome === "failed") {
     logVendorCallFailure(record.provider, record.operation, record.cause, startedAt, details);
