@@ -94,7 +94,7 @@ Click **Continue**.
 Send the details to `POST /v1/issuance/tokens`:
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -136,7 +136,7 @@ On **Who holds the keys**, choose a wallet for **Mint authority** (it also signs
 Add the controls to the same body. `signingCustodyWalletId` is the SDP wallet `id` from `GET /v1/wallets` (`cwlt_…`), not the provider's `walletId` or the wallet's public key. It's optional on create; you can set it at deploy. `isMintable` and `isFreezable` default to `true`.
 
 ```typescript title="create-token.ts"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens", {
   method: "POST",
   headers: {
     Authorization: "Bearer sf_...",

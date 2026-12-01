@@ -40,7 +40,7 @@ describe("search endpoint", () => {
   });
 });
 
-// api.solana.com/llms.txt links the shared constant, and check:links only reads
+// sdp-api.solana.com/llms.txt links the shared constant, and check:links only reads
 // MDX, so a renamed page would leave that link dead without this check.
 describe("AI guide URL", () => {
   it("names a docs page", () => {

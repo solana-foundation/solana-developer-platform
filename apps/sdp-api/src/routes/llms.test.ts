@@ -70,19 +70,19 @@ describe("GET /llms.txt", () => {
       new URL("../../../sdp-docs/public/llms.txt", import.meta.url),
       "utf8"
     );
-    const production = { PUBLIC_API_ORIGIN: "https://api.solana.com" };
+    const production = { PUBLIC_API_ORIGIN: "https://sdp-api.solana.com" };
     expect(familySection(docs)).toBe(familySection(await llmsBody("experimental", production)));
   });
 
   it("points a devnet reader at devnet's API and docs, never production's", async () => {
     const body = await llmsBody("beta", {
-      PUBLIC_API_ORIGIN: "https://api-devnet.solana.com",
+      PUBLIC_API_ORIGIN: "https://sdp-api-devnet.solana.com",
       FRONTEND_URL: "https://platform-devnet.solana.com",
     });
 
-    expect(body).toContain("https://api-devnet.solana.com/openapi.json");
+    expect(body).toContain("https://sdp-api-devnet.solana.com/openapi.json");
     expect(body).toContain("https://platform-devnet.solana.com/docs/reference/api");
-    expect(body).not.toContain("https://api.solana.com");
+    expect(body).not.toContain("https://sdp-api.solana.com");
     expect(body).not.toContain("https://platform.solana.com");
   });
 });

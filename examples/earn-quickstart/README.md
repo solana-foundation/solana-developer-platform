@@ -34,7 +34,7 @@ const apiKey = process.env.SDP_API_KEY;
 if (!apiKey) throw new Error("Set SDP_API_KEY");
 
 const operation = await deposit({
-  apiUrl: "https://api-devnet.solana.com",
+  apiUrl: "https://sdp-api-devnet.solana.com",
   apiKey,
   deposit: {
     strategyId: "<strategy-id>",

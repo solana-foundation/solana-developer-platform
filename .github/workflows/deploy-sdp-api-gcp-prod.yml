@@ -273,7 +273,7 @@ jobs:
           serving=""
           for attempt in 1 2 3; do
             if serving="$(
-              curl --fail --silent --show-error --max-time 10 "https://api.solana.com/health/ready" |
+              curl --fail --silent --show-error --max-time 10 "https://sdp-api.solana.com/health/ready" |
                 jq -er --arg revision "${serving_revision}" 'select(.revision == $revision) | .commit'
             )" && [[ "${serving}" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "${serving}^{commit}" 2>/dev/null; then
               break
@@ -576,7 +576,7 @@ jobs:
           for attempt in {1..12}; do
             if response="$(
               curl --fail --silent --show-error --max-time 10 \
-                "https://api.solana.com/health/ready"
+                "https://sdp-api.solana.com/health/ready"
             )" && jq -e --arg revision "${CANDIDATE_REVISION}" '
               .status == "ready"
               and .revision == $revision
@@ -754,7 +754,7 @@ jobs:
           set -euo pipefail
           serving=""
           for attempt in 1 2 3; do
-            if serving="$(curl --fail --silent --show-error --max-time 10 "https://api.solana.com/health/ready" | jq -er '.revision')"; then
+            if serving="$(curl --fail --silent --show-error --max-time 10 "https://sdp-api.solana.com/health/ready" | jq -er '.revision')"; then
               break
             fi
             sleep $((attempt * 10))

@@ -184,7 +184,10 @@ test("cancellation-safe rollback restores resolved traffic and the cron image to
   const candidateDeploy = workflow.indexOf("gcloud run services update", candidateStep);
   const promotionStep = workflow.indexOf("- name: Promote service and cron with rollback");
   const promotion = workflow.indexOf("--to-revisions", promotionStep);
-  const canonicalReadiness = workflow.indexOf('"https://api.solana.com/health/ready"', promotion);
+  const canonicalReadiness = workflow.indexOf(
+    '"https://sdp-api.solana.com/health/ready"',
+    promotion
+  );
   const cronUpdate = workflow.indexOf(
     'gcloud run services update "$' + "{CRON_SERVICE}",
     canonicalReadiness

@@ -8,7 +8,12 @@ export const DEFAULT_SDP_DOCS_URL = `${DEFAULT_SDP_WEB_URL}/docs`;
 /** The SDP Terms of Use (`SDP_TERMS`), a public page of the dashboard app. */
 export const SDP_TERMS_PATH = "/terms";
 export const DEFAULT_SDP_TERMS_URL = `${DEFAULT_SDP_WEB_URL}${SDP_TERMS_PATH}`;
-export const DEFAULT_SDP_API_URL = "https://api.solana.com";
+export const DEFAULT_SDP_API_URL = "https://sdp-api.solana.com";
+/**
+ * The production API's host before sdp-api.solana.com. It serves the same API only while callers
+ * and provider webhooks move off it; it is then removed and handed back, with this constant.
+ */
+export const LEGACY_SDP_API_URL = "https://api.solana.com";
 /** The docs page that guides agents and AI systems, as a slug under the docs URL. */
 export const SDP_AI_GUIDE_DOCS_SLUG = "reference/docs-for-ai";
 export const DEFAULT_SDP_AI_GUIDE_URL = `${DEFAULT_SDP_DOCS_URL}/${SDP_AI_GUIDE_DOCS_SLUG}`;
@@ -126,7 +131,7 @@ export function toDeploymentUrls(
     );
   }
   if (apiOrigin !== null && apiOrigin !== DEFAULT_SDP_API_URL) {
-    // A host boundary, so `https://api.solana.com.evil` never matches.
+    // A host boundary, so `https://sdp-api.solana.com.evil` never matches.
     const apiPattern = new RegExp(`${escapeRegExp(DEFAULT_SDP_API_URL)}(?![\\w-]|\\.\\w)`, "g");
     rewrites.push((part) => part.replace(apiPattern, apiOrigin));
   }

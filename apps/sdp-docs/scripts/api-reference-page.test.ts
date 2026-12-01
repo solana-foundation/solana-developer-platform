@@ -267,7 +267,7 @@ describe("renderOperation", () => {
     assert.ok(!markdown.includes('tab="404"'));
     assert.ok(!markdown.includes('tab="409"'));
     assert.ok(markdown.includes("[standard error shape](/docs/reference/conventions/errors)"));
-    assert.ok(markdown.includes("curl -X POST 'https://api.solana.com/v1/widgets/wdg_1'"));
+    assert.ok(markdown.includes("curl -X POST 'https://sdp-api.solana.com/v1/widgets/wdg_1'"));
   });
 
   it("nests a JSON response's fields under its status, object in object", () => {
@@ -1078,7 +1078,7 @@ describe("stripMdxEsm", () => {
       '```python tab="Python"',
       "import os, requests",
       "",
-      'r = requests.get("https://api.solana.com/health")',
+      'r = requests.get("https://sdp-api.solana.com/health")',
       "```",
       "",
     ].join("\n");

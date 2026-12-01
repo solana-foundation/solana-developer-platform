@@ -95,7 +95,7 @@ jobs:
             --region "${REGION}" --project "${PROJECT_ID}" --image "${image}"
 
           for attempt in {1..12}; do
-            if curl --fail --silent --show-error --max-time 10 "https://api.solana.com/health/ready" |
+            if curl --fail --silent --show-error --max-time 10 "https://sdp-api.solana.com/health/ready" |
               jq -e --arg revision "${previous}" '.revision == $revision' >/dev/null; then
               break
             fi

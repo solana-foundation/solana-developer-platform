@@ -4,9 +4,9 @@
 
 ## Canonical URLs
 - Docs: https://platform.solana.com/docs
-- API: https://api.solana.com
+- API: https://sdp-api.solana.com
 - API reference: https://platform.solana.com/docs/reference/api
-- OpenAPI: https://api.solana.com/openapi.json
+- OpenAPI: https://sdp-api.solana.com/openapi.json
 - AI guide: https://platform.solana.com/docs/reference/docs-for-ai
 
 ## Docs
@@ -129,8 +129,8 @@ the summary. Click **Create key**.
 [![API key review showing Production, selected permissions, and the Treasury wallet](/images/go-to-mainnet/05-production-api-key.png)](/docs/images/go-to-mainnet/05-production-api-key.png)
 
 Copy the key to your secret manager; it's shown once. Replace your backend's
-sandbox key, and point it at `https://api.solana.com` instead of
-`https://api-devnet.solana.com`. See
+sandbox key, and point it at `https://sdp-api.solana.com` instead of
+`https://sdp-api-devnet.solana.com`. See
 [API key grants and wallet access](/docs/developing-with-sdp/manage-api-keys).
 
 ## 5. Fund your wallet with mainnet USDC
@@ -187,10 +187,10 @@ An environment belongs to the **project**, not to individual requests. Every ten
 
 | Environment  | Network      | Dashboard                  | API                           |
 | ------------ | ------------ | -------------------------- | ----------------------------- |
-| `sandbox`    | devnet       | `platform-devnet.solana.com` | `https://api-devnet.solana.com` |
-| `production` | mainnet      | `platform.solana.com`      | `https://api.solana.com`      |
+| `sandbox`    | devnet       | `platform-devnet.solana.com` | `https://sdp-api-devnet.solana.com` |
+| `production` | mainnet      | `platform.solana.com`      | `https://sdp-api.solana.com`      |
 
-A key's format doesn't name its environment; the project it belongs to does. Each host keeps its own accounts, organizations, and keys, so a sandbox key works only against `api-devnet.solana.com`.
+A key's format doesn't name its environment; the project it belongs to does. Each host keeps its own accounts, organizations, and keys, so a sandbox key works only against `sdp-api-devnet.solana.com`.
 
 Both environments expose the same route shapes. Build and test against your sandbox project, then move to production with a production project's API key and the production API URL. [Go to mainnet](/docs/guides/go-to-mainnet) covers requesting access and setting up your production wallets and API key.
 
@@ -446,7 +446,7 @@ position, and the amount. `value` is in whole tokens, so `"10"` is 10 USDC:
 **TypeScript**
 
 ```ts
-const api = "https://api-devnet.solana.com";
+const api = "https://sdp-api-devnet.solana.com";
 const headers = { Authorization: `Bearer ${apiKey}`, "Content-Type": "application/json" };
 
 const prepared = await fetch(`${api}/v1/earn/deposit`, {
@@ -460,7 +460,7 @@ const { operation } = (await prepared.json()).data;
 **curl**
 
 ```bash
-curl -sS https://api-devnet.solana.com/v1/earn/deposit \
+curl -sS https://sdp-api-devnet.solana.com/v1/earn/deposit \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $PREPARE_KEY" \
@@ -534,7 +534,7 @@ await fetch(`${api}/v1/operations/${operation.id}/submit`, {
 **curl**
 
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: $SUBMIT_KEY" \
@@ -560,7 +560,7 @@ while (!["completed", "failed", "cancelled"].includes(current.status)) {
 **curl**
 
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/operations/$OPERATION_ID" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -899,7 +899,7 @@ const open = strategies.filter((strategy) => strategy.capabilities.deposit && st
 **curl**
 
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/earn/discovery?depositMint=<token-mint>&pageSize=100" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/earn/discovery?depositMint=<token-mint>&pageSize=100" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -1074,7 +1074,7 @@ const { positions } = (await response.json()).data;
 **curl**
 
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/earn/positions?ownerAddress=<wallet-address>" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/earn/positions?ownerAddress=<wallet-address>" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -1106,7 +1106,7 @@ const position = (await response.json()).data;
 **curl**
 
 ```bash
-curl -sS "https://api-devnet.solana.com/v1/earn/positions/<position-id>" \
+curl -sS "https://sdp-api-devnet.solana.com/v1/earn/positions/<position-id>" \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -1751,11 +1751,11 @@ Public: this route takes no API key.
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/health'
+curl 'https://sdp-api.solana.com/health'
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/health", {
+const res = await fetch("https://sdp-api.solana.com/health", {
   method: "GET"
 });
 ```
@@ -1763,7 +1763,7 @@ const res = await fetch("https://api.solana.com/health", {
 ```python tab="Python"
 import requests
 
-r = requests.get("https://api.solana.com/health")
+r = requests.get("https://sdp-api.solana.com/health")
 ```
 
 ## Example responses
@@ -1836,11 +1836,11 @@ Public: this route takes no API key.
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/health/ready'
+curl 'https://sdp-api.solana.com/health/ready'
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/health/ready", {
+const res = await fetch("https://sdp-api.solana.com/health/ready", {
   method: "GET"
 });
 ```
@@ -1848,7 +1848,7 @@ const res = await fetch("https://api.solana.com/health/ready", {
 ```python tab="Python"
 import requests
 
-r = requests.get("https://api.solana.com/health/ready")
+r = requests.get("https://sdp-api.solana.com/health/ready")
 ```
 
 ## Example responses
@@ -2129,7 +2129,7 @@ Any of:
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/wallets' \
+curl -X POST 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -2143,7 +2143,7 @@ curl -X POST 'https://api.solana.com/v1/wallets' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/wallets", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -2163,7 +2163,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/wallets",
+r = requests.post("https://sdp-api.solana.com/v1/wallets",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "provider": "privy",
@@ -2329,7 +2329,7 @@ Delete wallet request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X DELETE 'https://api.solana.com/v1/wallets' \
+curl -X DELETE 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -2342,7 +2342,7 @@ curl -X DELETE 'https://api.solana.com/v1/wallets' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/wallets", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets", {
   method: "DELETE",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -2361,7 +2361,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.delete("https://api.solana.com/v1/wallets",
+r = requests.delete("https://sdp-api.solana.com/v1/wallets",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "provider": "privy",
@@ -2575,12 +2575,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/wallets' \
+curl 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/wallets", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -2591,7 +2591,7 @@ const res = await fetch("https://api.solana.com/v1/wallets", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/wallets",
+r = requests.get("https://sdp-api.solana.com/v1/wallets",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -2735,12 +2735,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/wallets/managed-signing/configurations' \
+curl 'https://sdp-api.solana.com/v1/wallets/managed-signing/configurations' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/wallets/managed-signing/configurations", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets/managed-signing/configurations", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -2751,7 +2751,7 @@ const res = await fetch("https://api.solana.com/v1/wallets/managed-signing/confi
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/wallets/managed-signing/configurations",
+r = requests.get("https://sdp-api.solana.com/v1/wallets/managed-signing/configurations",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -2923,12 +2923,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/wallets/balances/aggregate' \
+curl 'https://sdp-api.solana.com/v1/wallets/balances/aggregate' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/wallets/balances/aggregate", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets/balances/aggregate", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -2939,7 +2939,7 @@ const res = await fetch("https://api.solana.com/v1/wallets/balances/aggregate", 
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/wallets/balances/aggregate",
+r = requests.get("https://sdp-api.solana.com/v1/wallets/balances/aggregate",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -3063,12 +3063,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/wallets/public-key?walletId=privy_wallet_123' \
+curl 'https://sdp-api.solana.com/v1/wallets/public-key?walletId=privy_wallet_123' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/wallets/public-key?walletId=privy_wallet_123", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets/public-key?walletId=privy_wallet_123", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -3079,7 +3079,7 @@ const res = await fetch("https://api.solana.com/v1/wallets/public-key?walletId=p
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/wallets/public-key?walletId=privy_wallet_123",
+r = requests.get("https://sdp-api.solana.com/v1/wallets/public-key?walletId=privy_wallet_123",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -3245,7 +3245,7 @@ walletId is the Provider wallet ID to check, required. Ambiguous Provider IDs ar
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/wallets/signer-check' \
+curl -X POST 'https://sdp-api.solana.com/v1/wallets/signer-check' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -3257,7 +3257,7 @@ curl -X POST 'https://api.solana.com/v1/wallets/signer-check' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/wallets/signer-check", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets/signer-check", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -3275,7 +3275,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/wallets/signer-check",
+r = requests.post("https://sdp-api.solana.com/v1/wallets/signer-check",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "walletId": "privy_wallet_123"
@@ -3503,12 +3503,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/wallets/privy_wallet_123' \
+curl 'https://sdp-api.solana.com/v1/wallets/privy_wallet_123' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/wallets/privy_wallet_123", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets/privy_wallet_123", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -3519,7 +3519,7 @@ const res = await fetch("https://api.solana.com/v1/wallets/privy_wallet_123", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/wallets/privy_wallet_123",
+r = requests.get("https://sdp-api.solana.com/v1/wallets/privy_wallet_123",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -3758,7 +3758,7 @@ Update wallet request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X PATCH 'https://api.solana.com/v1/wallets/privy_wallet_123' \
+curl -X PATCH 'https://sdp-api.solana.com/v1/wallets/privy_wallet_123' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -3770,7 +3770,7 @@ curl -X PATCH 'https://api.solana.com/v1/wallets/privy_wallet_123' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/wallets/privy_wallet_123", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets/privy_wallet_123", {
   method: "PATCH",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -3788,7 +3788,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.patch("https://api.solana.com/v1/wallets/privy_wallet_123",
+r = requests.patch("https://sdp-api.solana.com/v1/wallets/privy_wallet_123",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "label": "Treasury signer"
@@ -3985,12 +3985,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/projects' \
+curl 'https://sdp-api.solana.com/v1/projects' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/projects", {
+const res = await fetch("https://sdp-api.solana.com/v1/projects", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -4001,7 +4001,7 @@ const res = await fetch("https://api.solana.com/v1/projects", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/projects",
+r = requests.get("https://sdp-api.solana.com/v1/projects",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -4191,12 +4191,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/projects/prj_example' \
+curl 'https://sdp-api.solana.com/v1/projects/prj_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/projects/prj_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/projects/prj_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -4207,7 +4207,7 @@ const res = await fetch("https://api.solana.com/v1/projects/prj_example", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/projects/prj_example",
+r = requests.get("https://sdp-api.solana.com/v1/projects/prj_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -4427,12 +4427,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/projects/prj_example/provider-availability' \
+curl 'https://sdp-api.solana.com/v1/projects/prj_example/provider-availability' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/projects/prj_example/provider-availability", {
+const res = await fetch("https://sdp-api.solana.com/v1/projects/prj_example/provider-availability", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -4443,7 +4443,7 @@ const res = await fetch("https://api.solana.com/v1/projects/prj_example/provider
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/projects/prj_example/provider-availability",
+r = requests.get("https://sdp-api.solana.com/v1/projects/prj_example/provider-availability",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -4767,12 +4767,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/integrations' \
+curl 'https://sdp-api.solana.com/v1/integrations' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/integrations", {
+const res = await fetch("https://sdp-api.solana.com/v1/integrations", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -4783,7 +4783,7 @@ const res = await fetch("https://api.solana.com/v1/integrations", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/integrations",
+r = requests.get("https://sdp-api.solana.com/v1/integrations",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -5052,12 +5052,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/templates' \
+curl 'https://sdp-api.solana.com/v1/issuance/templates' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/templates", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/templates", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -5068,7 +5068,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/templates", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/templates",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/templates",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -5248,12 +5248,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/templates/stablecoin' \
+curl 'https://sdp-api.solana.com/v1/issuance/templates/stablecoin' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/templates/stablecoin", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/templates/stablecoin", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -5264,7 +5264,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/templates/stablecoin
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/templates/stablecoin",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/templates/stablecoin",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -5794,7 +5794,7 @@ Create token request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -5822,7 +5822,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens' \
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -5856,7 +5856,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens", {
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "name": "Example Token",
@@ -6290,12 +6290,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -6306,7 +6306,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -6489,12 +6489,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/facets' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/facets' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/facets", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/facets", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -6505,7 +6505,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/facets", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/facets",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/facets",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -6867,12 +6867,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -6883,7 +6883,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example",
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/tok_example",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/tok_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -7315,7 +7315,7 @@ Update token request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X PATCH 'https://api.solana.com/v1/issuance/tokens/tok_example' \
+curl -X PATCH 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -7330,7 +7330,7 @@ curl -X PATCH 'https://api.solana.com/v1/issuance/tokens/tok_example' \
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example", {
   method: "PATCH",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -7351,7 +7351,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example",
 ```python tab="Python"
 import os, requests
 
-r = requests.patch("https://api.solana.com/v1/issuance/tokens/tok_example",
+r = requests.patch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -7518,11 +7518,11 @@ Public: this route takes no API key.
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/metadata.json'
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/metadata.json'
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/metadata.json", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/metadata.json", {
   method: "GET"
 });
 ```
@@ -7530,7 +7530,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/m
 ```python tab="Python"
 import requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/tok_example/metadata.json")
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/metadata.json")
 ```
 
 ## Example responses
@@ -7842,12 +7842,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/supply/refresh' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/supply/refresh' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/supply/refresh", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/supply/refresh", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -7858,7 +7858,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/s
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/supply/refresh",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/supply/refresh",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -8162,12 +8162,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/transactions' \
+curl 'https://sdp-api.solana.com/v1/issuance/transactions' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/transactions", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/transactions", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -8178,7 +8178,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/transactions", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/transactions",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/transactions",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -8422,12 +8422,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/transactions' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/transactions' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/transactions", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/transactions", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -8438,7 +8438,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/t
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/tok_example/transactions",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/transactions",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -8618,12 +8618,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/audit' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/audit' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/audit", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/audit", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -8634,7 +8634,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/a
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/tok_example/audit",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/audit",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -9021,7 +9021,7 @@ Direct token deployment request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/deploy/execute' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/execute' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -9039,7 +9039,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/deploy/execu
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/deploy/execute", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -9063,7 +9063,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/deploy/execute",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/execute",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -9316,12 +9316,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/deploy/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/deploy/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -9332,7 +9332,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/d
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/deploy/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -9715,7 +9715,7 @@ Confirm a caller-signed deployment request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/deploy/confirm-submitted-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/confirm-submitted-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -9727,7 +9727,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/deploy/confi
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/deploy/confirm-submitted-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/confirm-submitted-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -9745,7 +9745,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/d
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/deploy/confirm-submitted-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/confirm-submitted-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "signature": "5x...signature",
@@ -9983,12 +9983,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/deploy/metadata/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/metadata/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/deploy/metadata/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/metadata/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -9999,7 +9999,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/d
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/deploy/metadata/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/deploy/metadata/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -10297,7 +10297,7 @@ Mint request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/mint/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/mint/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -10315,7 +10315,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/mint/build-u
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/mint/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/mint/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -10339,7 +10339,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/m
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/mint/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/mint/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -10633,7 +10633,7 @@ Mint request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/mint/execute' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/mint/execute' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -10654,7 +10654,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/mint/execute
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/mint/execute", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/mint/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -10681,7 +10681,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/mint/execute",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/mint/execute",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -10991,7 +10991,7 @@ Burn request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/burn/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/burn/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -11009,7 +11009,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/burn/build-u
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/burn/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/burn/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -11033,7 +11033,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/b
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/burn/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/burn/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -11322,7 +11322,7 @@ Burn request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/burn/execute' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/burn/execute' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -11343,7 +11343,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/burn/execute
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/burn/execute", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/burn/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -11370,7 +11370,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/burn/execute",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/burn/execute",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -11687,7 +11687,7 @@ Seize (force transfer) request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/seize/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/seize/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -11707,7 +11707,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/seize/build-
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/seize/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/seize/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -11733,7 +11733,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/s
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/seize/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/seize/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -12032,7 +12032,7 @@ Seize (force transfer) request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/seize/execute' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/seize/execute' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -12055,7 +12055,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/seize/execut
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/seize/execute", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/seize/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -12084,7 +12084,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/seize/execute",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/seize/execute",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -12397,7 +12397,7 @@ Force burn request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/force-burn/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/force-burn/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -12416,7 +12416,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/force-burn/b
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/force-burn/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/force-burn/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -12441,7 +12441,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/f
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/force-burn/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/force-burn/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -12735,7 +12735,7 @@ Force burn request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/force-burn/execute' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/force-burn/execute' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -12757,7 +12757,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/force-burn/e
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/force-burn/execute", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/force-burn/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -12785,7 +12785,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/force-burn/execute",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/force-burn/execute",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -13046,7 +13046,7 @@ Pause token request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/pause' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/pause' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -13058,7 +13058,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/pause' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/pause", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/pause", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -13076,7 +13076,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/pause",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/pause",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "signingCustodyWalletId": "cwlt_example"
@@ -13327,7 +13327,7 @@ Pause token request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/unpause' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/unpause' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -13339,7 +13339,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/unpause' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/unpause", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/unpause", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -13357,7 +13357,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/unpause",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/unpause",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "signingCustodyWalletId": "cwlt_example"
@@ -13568,7 +13568,7 @@ Freeze account request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/freeze-account' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/freeze-account' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -13582,7 +13582,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/freeze-accou
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/freeze-account", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/freeze-account", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -13602,7 +13602,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/freeze-account",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/freeze-account",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "accountAddress": "So11111111111111111111111111111111111111112",
@@ -13803,7 +13803,7 @@ Unfreeze account request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/unfreeze-account' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/unfreeze-account' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -13816,7 +13816,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/unfreeze-acc
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/unfreeze-account", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/unfreeze-account", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -13835,7 +13835,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/unfreeze-account",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/unfreeze-account",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "accountAddress": "So11111111111111111111111111111111111111112",
@@ -14018,12 +14018,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -14034,7 +14034,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/f
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -14320,7 +14320,7 @@ Update authority request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/authority/update/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/authority/update/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -14337,7 +14337,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/authority/up
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/authority/update/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/authority/update/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -14360,7 +14360,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/a
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/authority/update/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/authority/update/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -14642,7 +14642,7 @@ Update authority request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/authority/update/execute' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/authority/update/execute' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -14662,7 +14662,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/authority/up
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/authority/update/execute", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/authority/update/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -14688,7 +14688,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/authority/update/execute",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/authority/update/execute",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -14896,12 +14896,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/control-list' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/control-list", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -14912,7 +14912,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/c
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/tok_example/control-list",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -15103,7 +15103,7 @@ Add token allowlist entry request body.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/control-list' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -15114,7 +15114,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/control-list
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/control-list", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -15131,7 +15131,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/c
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/control-list",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "signingCustodyWalletId": "cwlt_example",
@@ -15264,12 +15264,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/control-list/labels' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/labels' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/control-list/labels", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/labels", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -15280,7 +15280,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/c
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/tok_example/control-list/labels",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/labels",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -15399,12 +15399,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl -X DELETE 'https://api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example' \
+curl -X DELETE 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example", {
   method: "DELETE",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -15415,7 +15415,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/c
 ```python tab="Python"
 import os, requests
 
-r = requests.delete("https://api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example",
+r = requests.delete("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -15512,12 +15512,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -15528,7 +15528,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/h
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -15648,7 +15648,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -15658,7 +15658,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/holder-enrol
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -15674,7 +15674,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/tok_example/h
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/tok_example/holder-enrollments",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "walletAddress": "11111111111111111111111111111111",
@@ -15950,12 +15950,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/wallets/privy_wallet_123/balances' \
+curl 'https://sdp-api.solana.com/v1/payments/wallets/privy_wallet_123/balances' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/wallets/privy_wallet_123/balances", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/wallets/privy_wallet_123/balances", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -15966,7 +15966,7 @@ const res = await fetch("https://api.solana.com/v1/payments/wallets/privy_wallet
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/wallets/privy_wallet_123/balances",
+r = requests.get("https://sdp-api.solana.com/v1/payments/wallets/privy_wallet_123/balances",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -16313,12 +16313,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transa
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/transactions' \
+curl 'https://sdp-api.solana.com/v1/transactions' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/transactions", {
+const res = await fetch("https://sdp-api.solana.com/v1/transactions", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -16329,7 +16329,7 @@ const res = await fetch("https://api.solana.com/v1/transactions", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/transactions",
+r = requests.get("https://sdp-api.solana.com/v1/transactions",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -16788,7 +16788,7 @@ Create transfer request payload for a source custody wallet. This endpoint does 
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/transfers/execute' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/transfers/execute' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -16804,7 +16804,7 @@ curl -X POST 'https://api.solana.com/v1/payments/transfers/execute' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/transfers/execute", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/transfers/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -16826,7 +16826,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/transfers/execute",
+r = requests.post("https://sdp-api.solana.com/v1/payments/transfers/execute",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "projectId": "prj_example",
@@ -17370,12 +17370,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/transfers' \
+curl 'https://sdp-api.solana.com/v1/payments/transfers' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/transfers", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/transfers", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -17386,7 +17386,7 @@ const res = await fetch("https://api.solana.com/v1/payments/transfers", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/transfers",
+r = requests.get("https://sdp-api.solana.com/v1/payments/transfers",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -17842,12 +17842,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/transfers/xfr_example' \
+curl 'https://sdp-api.solana.com/v1/payments/transfers/xfr_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/transfers/xfr_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/transfers/xfr_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -17858,7 +17858,7 @@ const res = await fetch("https://api.solana.com/v1/payments/transfers/xfr_exampl
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/transfers/xfr_example",
+r = requests.get("https://sdp-api.solana.com/v1/payments/transfers/xfr_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -18157,7 +18157,7 @@ Estimate transaction chunking and fees for a transfer batch.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/payments/transfer-batches/estimate' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/transfer-batches/estimate' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -18177,7 +18177,7 @@ curl -X POST 'https://api.solana.com/v1/payments/transfer-batches/estimate' \
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/transfer-batches/estimate", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/transfer-batches/estimate", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -18203,7 +18203,7 @@ const res = await fetch("https://api.solana.com/v1/payments/transfer-batches/est
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/payments/transfer-batches/estimate",
+r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/estimate",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "projectId": "prj_example",
@@ -18784,7 +18784,7 @@ Create an outbound transfer batch.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/transfer-batches/execute' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/transfer-batches/execute' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -18807,7 +18807,7 @@ curl -X POST 'https://api.solana.com/v1/payments/transfer-batches/execute' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/transfer-batches/execute", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/transfer-batches/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -18836,7 +18836,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/transfer-batches/execute",
+r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/execute",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "projectId": "prj_example",
@@ -19484,7 +19484,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/transfer-batches/xbatch_example/retry' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch_example/retry' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY"
 ```
@@ -19492,7 +19492,7 @@ curl -X POST 'https://api.solana.com/v1/payments/transfer-batches/xbatch_example
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/transfer-batches/xbatch_example/retry", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch_example/retry", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -19506,7 +19506,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/transfer-batches/xbatch_example/retry",
+r = requests.post("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch_example/retry",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key})
 ```
 
@@ -19819,12 +19819,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/transfer-batches' \
+curl 'https://sdp-api.solana.com/v1/payments/transfer-batches' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/transfer-batches", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/transfer-batches", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -19835,7 +19835,7 @@ const res = await fetch("https://api.solana.com/v1/payments/transfer-batches", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/transfer-batches",
+r = requests.get("https://sdp-api.solana.com/v1/payments/transfer-batches",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -20346,12 +20346,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `transf
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/transfer-batches/xbatch_example' \
+curl 'https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/transfer-batches/xbatch_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -20362,7 +20362,7 @@ const res = await fetch("https://api.solana.com/v1/payments/transfer-batches/xba
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/transfer-batches/xbatch_example",
+r = requests.get("https://sdp-api.solana.com/v1/payments/transfer-batches/xbatch_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -20782,7 +20782,7 @@ Creates an outbound recurring payment intent. Activation and collection are adde
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/recurring-payments' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/recurring-payments' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -20801,7 +20801,7 @@ curl -X POST 'https://api.solana.com/v1/payments/recurring-payments' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -20826,7 +20826,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/recurring-payments",
+r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "sourceCustodyWalletId": "cwlt_example",
@@ -21119,12 +21119,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/recurring-payments' \
+curl 'https://sdp-api.solana.com/v1/payments/recurring-payments' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -21135,7 +21135,7 @@ const res = await fetch("https://api.solana.com/v1/payments/recurring-payments",
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/recurring-payments",
+r = requests.get("https://sdp-api.solana.com/v1/payments/recurring-payments",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -21504,7 +21504,7 @@ Updates a recurring payment. Pending payments are edited directly. Active metada
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X PATCH 'https://api.solana.com/v1/payments/recurring-payments/prp_example' \
+curl -X PATCH 'https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -21524,7 +21524,7 @@ curl -X PATCH 'https://api.solana.com/v1/payments/recurring-payments/prp_example
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/prp_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example", {
   method: "PATCH",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -21550,7 +21550,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.patch("https://api.solana.com/v1/payments/recurring-payments/prp_example",
+r = requests.patch("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "sourceCustodyWalletId": "cwlt_example",
@@ -21856,12 +21856,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/recurring-payments/prp_example' \
+curl 'https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/prp_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -21872,7 +21872,7 @@ const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/p
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/recurring-payments/prp_example",
+r = requests.get("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -22210,7 +22210,7 @@ Optional precondition for activating a recurring payment.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/recurring-payments/prp_example/activate' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/activate' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -22220,7 +22220,7 @@ curl -X POST 'https://api.solana.com/v1/payments/recurring-payments/prp_example/
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/prp_example/activate", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/activate", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -22236,7 +22236,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/recurring-payments/prp_example/activate",
+r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/activate",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={})
 ```
@@ -22563,7 +22563,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/recurring-payments/prp_example/cancel' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/cancel' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY"
 ```
@@ -22571,7 +22571,7 @@ curl -X POST 'https://api.solana.com/v1/payments/recurring-payments/prp_example/
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/prp_example/cancel", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/cancel", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -22585,7 +22585,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/recurring-payments/prp_example/cancel",
+r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/cancel",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key})
 ```
 
@@ -23267,7 +23267,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/recurring-payments/prp_example/collect' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/collect' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY"
 ```
@@ -23275,7 +23275,7 @@ curl -X POST 'https://api.solana.com/v1/payments/recurring-payments/prp_example/
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/prp_example/collect", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/collect", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -23289,7 +23289,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/recurring-payments/prp_example/collect",
+r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/collect",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key})
 ```
 
@@ -23699,7 +23699,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/recurring-payments/prp_example/resume' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/resume' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY"
 ```
@@ -23707,7 +23707,7 @@ curl -X POST 'https://api.solana.com/v1/payments/recurring-payments/prp_example/
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/prp_example/resume", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/resume", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -23721,7 +23721,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/recurring-payments/prp_example/resume",
+r = requests.post("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/resume",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key})
 ```
 
@@ -24004,12 +24004,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/recurring-payments/prp_example/collection-attempts' \
+curl 'https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/collection-attempts' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/prp_example/collection-attempts", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/collection-attempts", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -24020,7 +24020,7 @@ const res = await fetch("https://api.solana.com/v1/payments/recurring-payments/p
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/recurring-payments/prp_example/collection-attempts",
+r = requests.get("https://sdp-api.solana.com/v1/payments/recurring-payments/prp_example/collection-attempts",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -24293,7 +24293,7 @@ Create payment request payload.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/requests' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/requests' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -24308,7 +24308,7 @@ curl -X POST 'https://api.solana.com/v1/payments/requests' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/requests", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/requests", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -24329,7 +24329,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/requests",
+r = requests.post("https://sdp-api.solana.com/v1/payments/requests",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "walletId": "privy_wallet_123",
@@ -24579,12 +24579,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/requests' \
+curl 'https://sdp-api.solana.com/v1/payments/requests' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/requests", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/requests", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -24595,7 +24595,7 @@ const res = await fetch("https://api.solana.com/v1/payments/requests", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/requests",
+r = requests.get("https://sdp-api.solana.com/v1/payments/requests",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -24833,12 +24833,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/requests/preq_example' \
+curl 'https://sdp-api.solana.com/v1/payments/requests/preq_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/requests/preq_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/requests/preq_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -24849,7 +24849,7 @@ const res = await fetch("https://api.solana.com/v1/payments/requests/preq_exampl
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/requests/preq_example",
+r = requests.get("https://sdp-api.solana.com/v1/payments/requests/preq_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -25000,12 +25000,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/requests/preq_example/link-token' \
+curl 'https://sdp-api.solana.com/v1/payments/requests/preq_example/link-token' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/requests/preq_example/link-token", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/requests/preq_example/link-token", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -25016,7 +25016,7 @@ const res = await fetch("https://api.solana.com/v1/payments/requests/preq_exampl
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/requests/preq_example/link-token",
+r = requests.get("https://sdp-api.solana.com/v1/payments/requests/preq_example/link-token",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -25247,7 +25247,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `paymen
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/requests/preq_example/cancel' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/requests/preq_example/cancel' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY"
 ```
@@ -25255,7 +25255,7 @@ curl -X POST 'https://api.solana.com/v1/payments/requests/preq_example/cancel' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/requests/preq_example/cancel", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/requests/preq_example/cancel", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -25269,7 +25269,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/requests/preq_example/cancel",
+r = requests.post("https://sdp-api.solana.com/v1/payments/requests/preq_example/cancel",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key})
 ```
 
@@ -25547,7 +25547,7 @@ Creates an SDP subscription plan record. Prepare the on-chain Solana subscriptio
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/subscription-plans' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscription-plans' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -25568,7 +25568,7 @@ curl -X POST 'https://api.solana.com/v1/payments/subscription-plans' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/subscription-plans", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscription-plans", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -25595,7 +25595,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/subscription-plans",
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "ownerWalletId": "wal_merchant",
@@ -25821,12 +25821,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/subscription-plans' \
+curl 'https://sdp-api.solana.com/v1/payments/subscription-plans' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscription-plans", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscription-plans", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -25837,7 +25837,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscription-plans",
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/subscription-plans",
+r = requests.get("https://sdp-api.solana.com/v1/payments/subscription-plans",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -26104,7 +26104,7 @@ Optional overrides used when preparing the Solana subscriptions create-plan tran
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/payments/subscription-plans/psp_example/create/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example/create/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -26120,7 +26120,7 @@ curl -X POST 'https://api.solana.com/v1/payments/subscription-plans/psp_example/
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscription-plans/psp_example/create/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example/create/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -26142,7 +26142,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscription-plans/p
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/payments/subscription-plans/psp_example/create/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example/create/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "destinations": [
@@ -26367,12 +26367,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/subscription-plans/psp_example' \
+curl 'https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscription-plans/psp_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -26383,7 +26383,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscription-plans/p
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/subscription-plans/psp_example",
+r = requests.get("https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -26634,7 +26634,7 @@ Updates mutable SDP subscription plan fields.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X PATCH 'https://api.solana.com/v1/payments/subscription-plans/psp_example' \
+curl -X PATCH 'https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -26648,7 +26648,7 @@ curl -X PATCH 'https://api.solana.com/v1/payments/subscription-plans/psp_example
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/subscription-plans/psp_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example", {
   method: "PATCH",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -26668,7 +26668,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.patch("https://api.solana.com/v1/payments/subscription-plans/psp_example",
+r = requests.patch("https://sdp-api.solana.com/v1/payments/subscription-plans/psp_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "planPda": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
@@ -26914,7 +26914,7 @@ Creates a pending SDP subscription record tied to a counterparty. Lifecycle, sch
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/payments/subscriptions' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -26928,7 +26928,7 @@ curl -X POST 'https://api.solana.com/v1/payments/subscriptions' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/payments/subscriptions", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -26948,7 +26948,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/payments/subscriptions",
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "planId": "psp_example",
@@ -27173,12 +27173,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/subscriptions' \
+curl 'https://sdp-api.solana.com/v1/payments/subscriptions' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscriptions", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -27189,7 +27189,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscriptions", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/subscriptions",
+r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -27460,7 +27460,7 @@ Inputs for preparing the subscriber-signed Solana subscription authorization tra
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -27471,7 +27471,7 @@ curl -X POST 'https://api.solana.com/v1/payments/subscriptions/psub_example/auth
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -27488,7 +27488,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_e
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/authorize/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "subscriberTokenAccount": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
@@ -27745,14 +27745,14 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/payments/subscriptions/psub_example/cancel/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{}'
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_example/cancel/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -27765,7 +27765,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_e
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/payments/subscriptions/psub_example/cancel/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/cancel/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={})
 ```
@@ -28020,14 +28020,14 @@ Empty request body for preparing subscriber-signed subscription lifecycle transa
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/payments/subscriptions/psub_example/resume/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/resume/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{}'
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_example/resume/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/resume/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -28040,7 +28040,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_e
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/payments/subscriptions/psub_example/resume/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/resume/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={})
 ```
@@ -28409,7 +28409,7 @@ Inputs for preparing the collector-signed Solana subscriptions transfer transact
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -28418,7 +28418,7 @@ curl -X POST 'https://api.solana.com/v1/payments/subscriptions/psub_example/coll
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -28433,7 +28433,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_e
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction",
+r = requests.post("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collect/build-unsigned-transaction",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "receiverTokenAccount": "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU"
@@ -28671,12 +28671,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/subscriptions/psub_example' \
+curl 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -28687,7 +28687,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_e
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/subscriptions/psub_example",
+r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -28947,12 +28947,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `recurr
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/subscriptions/psub_example/collection-attempts' \
+curl 'https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collection-attempts' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_example/collection-attempts", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collection-attempts", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -28963,7 +28963,7 @@ const res = await fetch("https://api.solana.com/v1/payments/subscriptions/psub_e
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/subscriptions/psub_example/collection-attempts",
+r = requests.get("https://sdp-api.solana.com/v1/payments/subscriptions/psub_example/collection-attempts",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -29207,12 +29207,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `onramp
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/ramps/onramp/supported-pairs' \
+curl 'https://sdp-api.solana.com/v1/payments/ramps/onramp/supported-pairs' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/ramps/onramp/supported-pairs", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/ramps/onramp/supported-pairs", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -29223,7 +29223,7 @@ const res = await fetch("https://api.solana.com/v1/payments/ramps/onramp/support
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/ramps/onramp/supported-pairs",
+r = requests.get("https://sdp-api.solana.com/v1/payments/ramps/onramp/supported-pairs",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -29480,12 +29480,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `offram
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/payments/ramps/offramp/supported-pairs' \
+curl 'https://sdp-api.solana.com/v1/payments/ramps/offramp/supported-pairs' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/ramps/offramp/supported-pairs", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/ramps/offramp/supported-pairs", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -29496,7 +29496,7 @@ const res = await fetch("https://api.solana.com/v1/payments/ramps/offramp/suppor
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/payments/ramps/offramp/supported-pairs",
+r = requests.get("https://sdp-api.solana.com/v1/payments/ramps/offramp/supported-pairs",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -29744,7 +29744,7 @@ Create an on-ramp quote. The response's `quote.deliveryMode` says whether to ope
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/payments/ramps/onramp/start' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/ramps/onramp/start' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -29758,7 +29758,7 @@ curl -X POST 'https://api.solana.com/v1/payments/ramps/onramp/start' \
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/ramps/onramp/start", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/ramps/onramp/start", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -29778,7 +29778,7 @@ const res = await fetch("https://api.solana.com/v1/payments/ramps/onramp/start",
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/payments/ramps/onramp/start",
+r = requests.post("https://sdp-api.solana.com/v1/payments/ramps/onramp/start",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "provider": "moonpay",
@@ -29907,7 +29907,7 @@ Names the sandbox on-ramp transfer. Only the transfer ID is accepted.
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/payments/ramps/sandbox/simulate' \
+curl -X POST 'https://sdp-api.solana.com/v1/payments/ramps/sandbox/simulate' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -29916,7 +29916,7 @@ curl -X POST 'https://api.solana.com/v1/payments/ramps/sandbox/simulate' \
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/payments/ramps/sandbox/simulate", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/ramps/sandbox/simulate", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -29931,7 +29931,7 @@ const res = await fetch("https://api.solana.com/v1/payments/ramps/sandbox/simula
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/payments/ramps/sandbox/simulate",
+r = requests.post("https://sdp-api.solana.com/v1/payments/ramps/sandbox/simulate",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "transferId": "xfr_example"
@@ -30122,7 +30122,7 @@ Address compliance screening request payload.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/compliance/address-screenings' \
+curl -X POST 'https://sdp-api.solana.com/v1/compliance/address-screenings' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -30136,7 +30136,7 @@ curl -X POST 'https://api.solana.com/v1/compliance/address-screenings' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/compliance/address-screenings", {
+const res = await fetch("https://sdp-api.solana.com/v1/compliance/address-screenings", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -30156,7 +30156,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/compliance/address-screenings",
+r = requests.post("https://sdp-api.solana.com/v1/compliance/address-screenings",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "address": "8dHEsGLpCZHZbXnFVvqWq4kMfM2pVDuNrXvVJVhQWRGZ",
@@ -30327,12 +30327,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/counterparties/field-options' \
+curl 'https://sdp-api.solana.com/v1/counterparties/field-options' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/counterparties/field-options", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/field-options", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -30343,7 +30343,7 @@ const res = await fetch("https://api.solana.com/v1/counterparties/field-options"
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/counterparties/field-options",
+r = requests.get("https://sdp-api.solana.com/v1/counterparties/field-options",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -30530,12 +30530,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/counterparties' \
+curl 'https://sdp-api.solana.com/v1/counterparties' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/counterparties", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -30546,7 +30546,7 @@ const res = await fetch("https://api.solana.com/v1/counterparties", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/counterparties",
+r = requests.get("https://sdp-api.solana.com/v1/counterparties",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -30748,7 +30748,7 @@ Create counterparty request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/counterparties' \
+curl -X POST 'https://sdp-api.solana.com/v1/counterparties' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -30762,7 +30762,7 @@ curl -X POST 'https://api.solana.com/v1/counterparties' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/counterparties", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -30782,7 +30782,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/counterparties",
+r = requests.post("https://sdp-api.solana.com/v1/counterparties",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "externalId": "customer_42",
@@ -30955,12 +30955,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/counterparties/cpty_example' \
+curl 'https://sdp-api.solana.com/v1/counterparties/cpty_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -30971,7 +30971,7 @@ const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example",
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/counterparties/cpty_example",
+r = requests.get("https://sdp-api.solana.com/v1/counterparties/cpty_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -31178,7 +31178,7 @@ Update counterparty request body. At least one field must be provided.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X PATCH 'https://api.solana.com/v1/counterparties/cpty_example' \
+curl -X PATCH 'https://sdp-api.solana.com/v1/counterparties/cpty_example' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -31192,7 +31192,7 @@ curl -X PATCH 'https://api.solana.com/v1/counterparties/cpty_example' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example", {
   method: "PATCH",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -31212,7 +31212,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.patch("https://api.solana.com/v1/counterparties/cpty_example",
+r = requests.patch("https://sdp-api.solana.com/v1/counterparties/cpty_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "externalId": "customer_42",
@@ -31346,7 +31346,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X DELETE 'https://api.solana.com/v1/counterparties/cpty_example' \
+curl -X DELETE 'https://sdp-api.solana.com/v1/counterparties/cpty_example' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY"
 ```
@@ -31354,7 +31354,7 @@ curl -X DELETE 'https://api.solana.com/v1/counterparties/cpty_example' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example", {
   method: "DELETE",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -31368,7 +31368,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.delete("https://api.solana.com/v1/counterparties/cpty_example",
+r = requests.delete("https://sdp-api.solana.com/v1/counterparties/cpty_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key})
 ```
 
@@ -31705,12 +31705,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/counterparties/cpty_example/ramp-requirements?provider=moonpay&direction=onramp&assetRail=usdc.solana&fiatCurrency=USD' \
+curl 'https://sdp-api.solana.com/v1/counterparties/cpty_example/ramp-requirements?provider=moonpay&direction=onramp&assetRail=usdc.solana&fiatCurrency=USD' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/ramp-requirements?provider=moonpay&direction=onramp&assetRail=usdc.solana&fiatCurrency=USD", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example/ramp-requirements?provider=moonpay&direction=onramp&assetRail=usdc.solana&fiatCurrency=USD", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -31721,7 +31721,7 @@ const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/r
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/counterparties/cpty_example/ramp-requirements?provider=moonpay&direction=onramp&assetRail=usdc.solana&fiatCurrency=USD",
+r = requests.get("https://sdp-api.solana.com/v1/counterparties/cpty_example/ramp-requirements?provider=moonpay&direction=onramp&assetRail=usdc.solana&fiatCurrency=USD",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -31926,12 +31926,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/counterparties/cpty_example/accounts' \
+curl 'https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/accounts", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -31942,7 +31942,7 @@ const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/a
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/counterparties/cpty_example/accounts",
+r = requests.get("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -32174,7 +32174,7 @@ Create counterparty account request body.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/counterparties/cpty_example/accounts' \
+curl -X POST 'https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -32192,7 +32192,7 @@ curl -X POST 'https://api.solana.com/v1/counterparties/cpty_example/accounts' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/accounts", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -32216,7 +32216,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/counterparties/cpty_example/accounts",
+r = requests.post("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "accountKind": "crypto_wallet",
@@ -32469,12 +32469,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/counterparties/cpty_example/provider-accounts' \
+curl 'https://sdp-api.solana.com/v1/counterparties/cpty_example/provider-accounts' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/provider-accounts", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example/provider-accounts", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -32485,7 +32485,7 @@ const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/p
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/counterparties/cpty_example/provider-accounts",
+r = requests.get("https://sdp-api.solana.com/v1/counterparties/cpty_example/provider-accounts",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -32680,12 +32680,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example' \
+curl 'https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -32696,7 +32696,7 @@ const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/a
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example",
+r = requests.get("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -32923,7 +32923,7 @@ Update counterparty account request body. At least one field must be provided.
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X PATCH 'https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example' \
+curl -X PATCH 'https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -32940,7 +32940,7 @@ curl -X PATCH 'https://api.solana.com/v1/counterparties/cpty_example/accounts/cp
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example", {
   method: "PATCH",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -32963,7 +32963,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.patch("https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example",
+r = requests.patch("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "label": "Primary USDC wallet",
@@ -33108,7 +33108,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `counte
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X DELETE 'https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example' \
+curl -X DELETE 'https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY"
 ```
@@ -33116,7 +33116,7 @@ curl -X DELETE 'https://api.solana.com/v1/counterparties/cpty_example/accounts/c
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example", {
   method: "DELETE",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -33130,7 +33130,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.delete("https://api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example",
+r = requests.delete("https://sdp-api.solana.com/v1/counterparties/cpty_example/accounts/cpacct_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key})
 ```
 
@@ -33252,12 +33252,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/asset-profiles/field-options' \
+curl 'https://sdp-api.solana.com/v1/issuance/asset-profiles/field-options' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/field-options", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/asset-profiles/field-options", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -33268,7 +33268,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/field
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/asset-profiles/field-options",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/asset-profiles/field-options",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -33528,12 +33528,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/asset-profiles' \
+curl 'https://sdp-api.solana.com/v1/issuance/asset-profiles' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/asset-profiles", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -33544,7 +33544,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/asset-profiles",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/asset-profiles",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -34265,7 +34265,7 @@ Create token + asset profile request body: the token-create fields plus the asse
 ## Example request
 
 ```bash tab="cURL"
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/create-with-asset-profile' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/create-with-asset-profile' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -34314,7 +34314,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/create-with-asset-profil
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens/create-with-asset-profile", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens/create-with-asset-profile", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -34369,7 +34369,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/tokens/create-with-a
 ```python tab="Python"
 import os, requests
 
-r = requests.post("https://api.solana.com/v1/issuance/tokens/create-with-asset-profile",
+r = requests.post("https://sdp-api.solana.com/v1/issuance/tokens/create-with-asset-profile",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "name": "Example Token",
@@ -34748,12 +34748,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/asset-profiles/by-token/tok_example' \
+curl 'https://sdp-api.solana.com/v1/issuance/asset-profiles/by-token/tok_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/by-token/tok_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/asset-profiles/by-token/tok_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -34764,7 +34764,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/by-to
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/asset-profiles/by-token/tok_example",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/asset-profiles/by-token/tok_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -35044,12 +35044,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example' \
+curl 'https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -35060,7 +35060,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/asset
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example",
+r = requests.get("https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -35410,7 +35410,7 @@ Update asset profile request body. At least one field must be provided.
 ## Example request
 
 ```bash tab="cURL"
-curl -X PATCH 'https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example' \
+curl -X PATCH 'https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
@@ -35461,7 +35461,7 @@ curl -X PATCH 'https://api.solana.com/v1/issuance/asset-profiles/asset_profile_e
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example", {
   method: "PATCH",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -35518,7 +35518,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/asset
 ```python tab="Python"
 import os, requests
 
-r = requests.patch("https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example",
+r = requests.patch("https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"},
   json={
     "assetCategory": "stablecoin",
@@ -35725,12 +35725,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `issuan
 ## Example request
 
 ```bash tab="cURL"
-curl -X DELETE 'https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example' \
+curl -X DELETE 'https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example", {
   method: "DELETE",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -35741,7 +35741,7 @@ const res = await fetch("https://api.solana.com/v1/issuance/asset-profiles/asset
 ```python tab="Python"
 import os, requests
 
-r = requests.delete("https://api.solana.com/v1/issuance/asset-profiles/asset_profile_example",
+r = requests.delete("https://sdp-api.solana.com/v1/issuance/asset-profiles/asset_profile_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -36109,12 +36109,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/earn/discovery' \
+curl 'https://sdp-api.solana.com/v1/earn/discovery' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/earn/discovery", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/discovery", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -36125,7 +36125,7 @@ const res = await fetch("https://api.solana.com/v1/earn/discovery", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/earn/discovery",
+r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -36557,12 +36557,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/earn/positions' \
+curl 'https://sdp-api.solana.com/v1/earn/positions' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/earn/positions", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -36573,7 +36573,7 @@ const res = await fetch("https://api.solana.com/v1/earn/positions", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/earn/positions",
+r = requests.get("https://sdp-api.solana.com/v1/earn/positions",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -36849,12 +36849,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/earn/positions/position_example' \
+curl 'https://sdp-api.solana.com/v1/earn/positions/position_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/earn/positions/position_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/positions/position_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -36865,7 +36865,7 @@ const res = await fetch("https://api.solana.com/v1/earn/positions/position_examp
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/earn/positions/position_example",
+r = requests.get("https://sdp-api.solana.com/v1/earn/positions/position_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -37336,7 +37336,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/earn/deposit' \
+curl -X POST 'https://sdp-api.solana.com/v1/earn/deposit' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -37355,7 +37355,7 @@ curl -X POST 'https://api.solana.com/v1/earn/deposit' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/earn/deposit", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/deposit", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -37380,7 +37380,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/earn/deposit",
+r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "strategyId": "earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
@@ -37960,7 +37960,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/earn/withdraw' \
+curl -X POST 'https://sdp-api.solana.com/v1/earn/withdraw' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -37975,7 +37975,7 @@ curl -X POST 'https://api.solana.com/v1/earn/withdraw' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/earn/withdraw", {
+const res = await fetch("https://sdp-api.solana.com/v1/earn/withdraw", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -37996,7 +37996,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/earn/withdraw",
+r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "positionId": "earn_position_3b6a81ce-00b0-4c5a-9761-cb359932e97e",
@@ -38561,12 +38561,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/operations' \
+curl 'https://sdp-api.solana.com/v1/operations' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/operations", {
+const res = await fetch("https://sdp-api.solana.com/v1/operations", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -38577,7 +38577,7 @@ const res = await fetch("https://api.solana.com/v1/operations", {
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/operations",
+r = requests.get("https://sdp-api.solana.com/v1/operations",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -39087,12 +39087,12 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 ## Example request
 
 ```bash tab="cURL"
-curl 'https://api.solana.com/v1/operations/operation_example' \
+curl 'https://sdp-api.solana.com/v1/operations/operation_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```ts tab="TypeScript"
-const res = await fetch("https://api.solana.com/v1/operations/operation_example", {
+const res = await fetch("https://sdp-api.solana.com/v1/operations/operation_example", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -39103,7 +39103,7 @@ const res = await fetch("https://api.solana.com/v1/operations/operation_example"
 ```python tab="Python"
 import os, requests
 
-r = requests.get("https://api.solana.com/v1/operations/operation_example",
+r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
 ```
 
@@ -39592,7 +39592,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/operations/operation_example/submit' \
+curl -X POST 'https://sdp-api.solana.com/v1/operations/operation_example/submit' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -39606,7 +39606,7 @@ curl -X POST 'https://api.solana.com/v1/operations/operation_example/submit' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/operations/operation_example/submit", {
+const res = await fetch("https://sdp-api.solana.com/v1/operations/operation_example/submit", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -39626,7 +39626,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/operations/operation_example/submit",
+r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/submit",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "actionId": "opa_example",
@@ -40106,7 +40106,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/operations/operation_example/refresh' \
+curl -X POST 'https://sdp-api.solana.com/v1/operations/operation_example/refresh' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -40119,7 +40119,7 @@ curl -X POST 'https://api.solana.com/v1/operations/operation_example/refresh' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/operations/operation_example/refresh", {
+const res = await fetch("https://sdp-api.solana.com/v1/operations/operation_example/refresh", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -40138,7 +40138,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/operations/operation_example/refresh",
+r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/refresh",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={
     "actionId": "opa_example",
@@ -40627,7 +40627,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
 ```bash tab="cURL"
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/operations/operation_example/cancel' \
+curl -X POST 'https://sdp-api.solana.com/v1/operations/operation_example/cancel' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -40637,7 +40637,7 @@ curl -X POST 'https://api.solana.com/v1/operations/operation_example/cancel' \
 ```ts tab="TypeScript"
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/operations/operation_example/cancel", {
+const res = await fetch("https://sdp-api.solana.com/v1/operations/operation_example/cancel", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -40653,7 +40653,7 @@ import os, requests, uuid
 
 # Reuse this key when you retry this request.
 idempotency_key = str(uuid.uuid4())
-r = requests.post("https://api.solana.com/v1/operations/operation_example/cancel",
+r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/cancel",
   headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}", "Idempotency-Key": idempotency_key},
   json={})
 ```
@@ -40773,15 +40773,15 @@ Give your coding agent these entry points. They cover the supported public surfa
 - Markdown pages: add `.md` to any docs URL (`/docs/reference/docs-for-ai.md`), or request the page with `Accept: text/markdown`. `/docs.md` lists every page. Each page's **Copy page** menu copies the same Markdown.
 - [SKILL.md](/SKILL.md): an agent skill with SDP's rules for environments, API key grants, idempotency, and prepare versus execute. The sidebar's **Agent setup** menu has the install command for your agent. The agent-neutral one is `npx skills add solana-foundation/solana-developer-platform --skill sdp-docs`.
 - [API reference](/docs/reference/api): every public operation, generated from the public OpenAPI contract.
-- [OpenAPI JSON](https://api.solana.com/openapi.json): the public API contract itself.
-- [API llms.txt](https://api.solana.com/llms.txt): the API's own discovery file, with its endpoint families and how to authenticate.
+- [OpenAPI JSON](https://sdp-api.solana.com/openapi.json): the public API contract itself.
+- [API llms.txt](https://sdp-api.solana.com/llms.txt): the API's own discovery file, with its endpoint families and how to authenticate.
 - [Postman collection](/docs/reference/postman-collection): the public API as a collection, generated from the same contract.
 
 ## Recommended ingestion order
 
 1. Start with [llms.txt](/docs/ai/llms.txt).
 2. Load [llms-full.txt](/docs/ai/llms-full.txt) when you need every page.
-3. Use the [API reference](/docs/reference/api) and [OpenAPI JSON](https://api.solana.com/openapi.json) for exact request and response schemas.
+3. Use the [API reference](/docs/reference/api) and [OpenAPI JSON](https://sdp-api.solana.com/openapi.json) for exact request and response schemas.
 4. Use the product guides for workflow order, operational limits, and supported patterns.
 
 ## Scope
@@ -40816,8 +40816,8 @@ SDP runs in two places, each with its own accounts, organizations, and API keys:
 
 | | Dashboard | API | Network |
 | --- | --- | --- | --- |
-| Devnet sandbox | [platform-devnet.solana.com](https://platform-devnet.solana.com) | `https://api-devnet.solana.com` | devnet, open to everyone |
-| Mainnet | [platform.solana.com](https://platform.solana.com/dashboard) | `https://api.solana.com` | mainnet, after SDP approves your organization |
+| Devnet sandbox | [platform-devnet.solana.com](https://platform-devnet.solana.com) | `https://sdp-api-devnet.solana.com` | devnet, open to everyone |
+| Mainnet | [platform.solana.com](https://platform.solana.com/dashboard) | `https://sdp-api.solana.com` | mainnet, after SDP approves your organization |
 
 Start in the Devnet sandbox. Nothing there holds real value. Request mainnet when your integration works there; see [Go to mainnet](/docs/guides/go-to-mainnet).
 
@@ -40917,7 +40917,7 @@ Production projects take only your own provider account. `POST /v1/wallets/manag
 ```bash title="Terminal"
 export IDEMPOTENCY_KEY=$(uuidgen)
 
-curl -X POST https://api.solana.com/v1/wallets \
+curl -X POST https://sdp-api.solana.com/v1/wallets \
   -H "Authorization: Bearer sf_..." \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -40935,7 +40935,7 @@ Every wallet names the provider account it lives under: `provider` for SDP's acc
 
 ```bash
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/wallets' \
+curl -X POST 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -40951,7 +40951,7 @@ curl -X POST 'https://api.solana.com/v1/wallets' \
 ```typescript
 // Reuse this key when you retry this request.
 const idempotencyKey = crypto.randomUUID();
-const res = await fetch("https://api.solana.com/v1/wallets", {
+const res = await fetch("https://sdp-api.solana.com/v1/wallets", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -40971,7 +40971,7 @@ const res = await fetch("https://api.solana.com/v1/wallets", {
 ```java title="CreateWallet.java"
 String idempotencyKey = java.util.UUID.randomUUID().toString();
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/wallets"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/wallets"))
     .header("Authorization", "Bearer sf_...")
     .header("Idempotency-Key", idempotencyKey)
     .header("Content-Type", "application/json")
@@ -40991,14 +40991,14 @@ HttpRequest request = HttpRequest.newBuilder()
 **curl**
 
 ```bash title="Terminal"
-curl "https://api.solana.com/v1/wallets?view=summary" \
+curl "https://sdp-api.solana.com/v1/wallets?view=summary" \
   -H "Authorization: Bearer sf_..."
 ```
 
 **TypeScript**
 
 ```typescript title="list-wallets.ts"
-const response = await fetch("https://api.solana.com/v1/wallets?view=summary", {
+const response = await fetch("https://sdp-api.solana.com/v1/wallets?view=summary", {
   headers: { "Authorization": "Bearer sf_..." },
 });
 const { data } = await response.json();
@@ -41009,7 +41009,7 @@ const { data } = await response.json();
 
 ```java title="ListWallets.java"
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/wallets?view=summary"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/wallets?view=summary"))
     .header("Authorization", "Bearer sf_...")
     .GET()
     .build();
@@ -41076,10 +41076,10 @@ The full key is shown only once. Store it in your secrets manager right away; SD
 
 ### 4. Wire up your client and verify
 
-The API base URL is https://api.solana.com. Wire two HTTP clients, one per key, with a thin wrapper around `fetch`:
+The API base URL is https://sdp-api.solana.com. Wire two HTTP clients, one per key, with a thin wrapper around `fetch`:
 
 ```javascript title="sdp-client.js"
-const BASE = "https://api.solana.com";
+const BASE = "https://sdp-api.solana.com";
 
 class SdpClient {
   constructor(apiKey, baseUrl = BASE) {
@@ -41637,7 +41637,7 @@ Source: https://platform.solana.com/docs/developing-with-sdp/idempotency
 Clients time out, connections drop and workers die mid-run. Send an `Idempotency-Key` header so a retry returns the first attempt's answer instead of doing the work twice.
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/payments/transfers/execute \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Idempotency-Key: 0192f8a4-6c1e-7d4b-8f3a-b7e52c8d9f0a" \
   -H "Content-Type: application/json" \
@@ -41685,7 +41685,7 @@ async function sendTransfer(payout: Payout): Promise<Response> {
   for (let attempt = 1; attempt <= 8; attempt++) {
     let response: Response;
     try {
-      response = await fetch("https://api.solana.com/v1/payments/transfers/execute", {
+      response = await fetch("https://sdp-api.solana.com/v1/payments/transfers/execute", {
         method: "POST",
         headers: {
           Authorization: "Bearer sf_...",
@@ -41810,7 +41810,7 @@ Source: https://platform.solana.com/docs/developing-with-sdp/authentication
 Send your API key in the `Authorization` header. The example reads it from `SDP_API_KEY`:
 
 ```bash
-curl 'https://api.solana.com/v1/wallets' \
+curl 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -42028,14 +42028,14 @@ Source: https://platform.solana.com/docs/wallet-operations/balances
 **curl**
 
 ```bash
-curl 'https://api.solana.com/v1/payments/wallets/privy_wallet_123/balances' \
+curl 'https://sdp-api.solana.com/v1/payments/wallets/privy_wallet_123/balances' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 **TypeScript**
 
 ```typescript
-const res = await fetch("https://api.solana.com/v1/payments/wallets/privy_wallet_123/balances", {
+const res = await fetch("https://sdp-api.solana.com/v1/payments/wallets/privy_wallet_123/balances", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -42047,7 +42047,7 @@ const res = await fetch("https://api.solana.com/v1/payments/wallets/privy_wallet
 
 ```java title="GetWalletBalances.java"
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/payments/wallets/privy_wallet_123/balances"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/payments/wallets/privy_wallet_123/balances"))
     .header("Authorization", "Bearer sf_...")
     .GET()
     .build();
@@ -42277,7 +42277,7 @@ The page waits while Solana finalizes the transfer, then shows the outcome: **Tr
 **curl**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/payments/transfers/execute \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: payment-invoice-1234" \
@@ -42294,7 +42294,7 @@ curl -X POST https://api.solana.com/v1/payments/transfers/execute \
 
 ```typescript title="execute-transfer.ts"
 const response = await fetch(
-  "https://api.solana.com/v1/payments/transfers/execute",
+  "https://sdp-api.solana.com/v1/payments/transfers/execute",
   {
     method: "POST",
     headers: {
@@ -42319,7 +42319,7 @@ const { data } = await response.json();
 
 ```java title="ExecuteTransfer.java"
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/payments/transfers/execute"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/payments/transfers/execute"))
     .header("Authorization", "Bearer sf_...")
     .header("Content-Type", "application/json")
     .header("Idempotency-Key", "payment-invoice-1234")
@@ -42362,7 +42362,7 @@ Click a row to open the transaction's record, which has its own **View on explor
 If the response said `processing`, read the transfer until it settles:
 
 ```bash
-curl 'https://api.solana.com/v1/payments/transfers/xfr_example' \
+curl 'https://sdp-api.solana.com/v1/payments/transfers/xfr_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -42435,7 +42435,7 @@ SDP stores the memo on its own record. It does **not** add a Solana memo instruc
 **curl**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/payments/transfers/execute \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Idempotency-Key: order-2026-05-14-4837" \
   -H "Content-Type: application/json" \
@@ -42452,7 +42452,7 @@ curl -X POST https://api.solana.com/v1/payments/transfers/execute \
 
 ```typescript title="send-payment-with-memo.ts"
 const response = await fetch(
-  "https://api.solana.com/v1/payments/transfers/execute",
+  "https://sdp-api.solana.com/v1/payments/transfers/execute",
   {
     method: "POST",
     headers: {
@@ -42476,7 +42476,7 @@ const { data } = await response.json();
 
 ```java title="SendPaymentWithMemo.java"
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/payments/transfers/execute"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/payments/transfers/execute"))
     .header("Authorization", "Bearer sf_...")
     .header("Idempotency-Key", "order-2026-05-14-4837")
     .header("Content-Type", "application/json")
@@ -42541,7 +42541,7 @@ A payout run pays many recipients at once: marketplace sellers, payroll, affilia
 One request creates a durable batch, chunks its recipients into Solana transactions, and returns the batch, recipient, and transfer records:
 
 ```bash
-curl -X POST https://api.solana.com/v1/payments/transfer-batches/execute \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: 3f0c9e7a-5b1d-4c2e-9a8f-6d4b2e1c0a97" \
@@ -42584,7 +42584,7 @@ Derive the `externalId` from data you already have, so a worker that crashes and
 ```ts title="payroll-worker.ts"
 // Safe to run again after a crash: the run's id comes from the period, not from storage.
 const externalId = `payroll-${period}`;
-const response = await fetch("https://api.solana.com/v1/payments/transfer-batches/execute", {
+const response = await fetch("https://sdp-api.solana.com/v1/payments/transfer-batches/execute", {
   method: "POST",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`,
@@ -42616,7 +42616,7 @@ if (response.ok) {
 A batch with `failed` recipients paid some recipients and not others. A `failed` recipient was not paid: its transaction never reached the network, or the network rejected it. Its `error` says why; when the source wallet could not cover the amount, it reads "The wallet used for this payment does not have enough funds", so fund the wallet before you retry. To finish the run, retry the batch:
 
 ```bash
-curl -X POST https://api.solana.com/v1/payments/transfer-batches/{batchId}/retry \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/{batchId}/retry \
   -H "Authorization: Bearer sf_..." \
   -H "Idempotency-Key: 8b2e4f1c-7d3a-4e9b-a6c5-1f0d9e8c7b6a"
 ```
@@ -42671,7 +42671,7 @@ A new key is a new payment, even with an identical body. The `signature` is uniq
 **curl**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/payments/transfers/execute \
+curl -X POST https://sdp-api.solana.com/v1/payments/transfers/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: payout-row-4837" \
@@ -42691,7 +42691,7 @@ async function payoutRecipient(row: PayoutRow): Promise<string> {
   if (row.transferId) return row.transferId; // already submitted
 
   const response = await fetch(
-    "https://api.solana.com/v1/payments/transfers/execute",
+    "https://sdp-api.solana.com/v1/payments/transfers/execute",
     {
       method: "POST",
       headers: {
@@ -42720,7 +42720,7 @@ async function payoutRecipient(row: PayoutRow): Promise<string> {
 
 ```java title="PayoutRecipient.java"
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/payments/transfers/execute"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/payments/transfers/execute"))
     .header("Authorization", "Bearer sf_...")
     .header("Content-Type", "application/json")
     .header("Idempotency-Key", idempotencyKey)
@@ -42742,7 +42742,7 @@ After the loop finishes, list all outbound transfers in the run's time window an
 **curl**
 
 ```bash title="Terminal"
-curl "https://api.solana.com/v1/payments/transfers?direction=outbound&from=2026-05-14T00:00:00Z&to=2026-05-14T23:59:59Z&pageSize=100" \
+curl "https://sdp-api.solana.com/v1/payments/transfers?direction=outbound&from=2026-05-14T00:00:00Z&to=2026-05-14T23:59:59Z&pageSize=100" \
   -H "Authorization: Bearer sf_..."
 ```
 
@@ -42752,7 +42752,7 @@ curl "https://api.solana.com/v1/payments/transfers?direction=outbound&from=2026-
 async function* listOutboundTransfers(from: string, to: string) {
   let page = 1;
   while (true) {
-    const url = new URL("https://api.solana.com/v1/payments/transfers");
+    const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
     url.searchParams.set("direction", "outbound");
     url.searchParams.set("from", from);
     url.searchParams.set("to", to);
@@ -42930,14 +42930,14 @@ The minimal inbound request:
 **curl**
 
 ```bash title="Terminal"
-curl "https://api.solana.com/v1/payments/transfers?direction=inbound&pageSize=50" \
+curl "https://sdp-api.solana.com/v1/payments/transfers?direction=inbound&pageSize=50" \
   -H "Authorization: Bearer sf_..."
 ```
 
 **TypeScript**
 
 ```typescript title="list-inbound-transfers.ts"
-const url = new URL("https://api.solana.com/v1/payments/transfers");
+const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
 url.searchParams.set("direction", "inbound");
 url.searchParams.set("pageSize", "50");
 
@@ -43010,7 +43010,7 @@ async function reconcileTick(openOrders: Order[]) {
   orders: for (const order of openOrders) {
     let page = 1;
     while (true) {
-      const url = new URL("https://api.solana.com/v1/payments/transfers");
+      const url = new URL("https://sdp-api.solana.com/v1/payments/transfers");
       url.searchParams.set("custodyWalletId", order.custodyWalletId);
       url.searchParams.set("includeObserved", "true");
       url.searchParams.set("direction", "inbound");
@@ -43074,7 +43074,7 @@ Every quote names a **Counterparty**, the customer the provider runs KYC on, and
 `GET /v1/payments/ramps/onramp/supported-pairs` and `GET /v1/payments/ramps/offramp/supported-pairs` list the fiat and crypto pairs SDP supports, and the providers that cover each one. Which fiat currencies work depends on the provider and the asset, so check here rather than assume.
 
 ```bash title="Terminal"
-curl "https://api.solana.com/v1/payments/ramps/onramp/supported-pairs?source=USD&dest=usdc.solana" \
+curl "https://sdp-api.solana.com/v1/payments/ramps/onramp/supported-pairs?source=USD&dest=usdc.solana" \
   -H "Authorization: Bearer sf_..."
 ```
 
@@ -43093,7 +43093,7 @@ curl "https://api.solana.com/v1/payments/ramps/onramp/supported-pairs?source=USD
 **curl**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/payments/ramps/onramp/estimate \
+curl -X POST https://sdp-api.solana.com/v1/payments/ramps/onramp/estimate \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -43107,7 +43107,7 @@ curl -X POST https://api.solana.com/v1/payments/ramps/onramp/estimate \
 
 ```typescript title="estimate-onramp.ts"
 const response = await fetch(
-  "https://api.solana.com/v1/payments/ramps/onramp/estimate",
+  "https://sdp-api.solana.com/v1/payments/ramps/onramp/estimate",
   {
     method: "POST",
     headers: {
@@ -43138,7 +43138,7 @@ Each entry has a `status`:
 **curl**
 
 ```bash title="Terminal" rotate-providers
-curl -X POST https://api.solana.com/v1/payments/ramps/onramp/start \
+curl -X POST https://sdp-api.solana.com/v1/payments/ramps/onramp/start \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -43155,7 +43155,7 @@ curl -X POST https://api.solana.com/v1/payments/ramps/onramp/start \
 
 ```typescript title="onramp-quote.ts" rotate-providers
 const response = await fetch(
-  "https://api.solana.com/v1/payments/ramps/onramp/start",
+  "https://sdp-api.solana.com/v1/payments/ramps/onramp/start",
   {
     method: "POST",
     headers: {
@@ -43182,7 +43182,7 @@ const { data } = await response.json();
 import requests
 
 response = requests.post(
-    "https://api.solana.com/v1/payments/ramps/onramp/start",
+    "https://sdp-api.solana.com/v1/payments/ramps/onramp/start",
     headers={"Authorization": "Bearer sf_..."},
     json={
         "provider": "moonpay",
@@ -43234,7 +43234,7 @@ A deposit that doesn't match the instruction returns `400`, and one for a transf
 `POST /v1/payments/ramps/transfers/cancel` cancels the transfer behind a quote while it's still `pending` or `awaiting_payment`, before the customer has paid. Your API key needs `ramp_transfers.manage`.
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/payments/ramps/transfers/cancel \
+curl -X POST https://sdp-api.solana.com/v1/payments/ramps/transfers/cancel \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -d '{ "transferId": "xfr_..." }'
@@ -43413,7 +43413,7 @@ Token-2022 extensions make compliance enforceable onchain. Freeze one holder's a
 
 ```javascript title="compliance-action.js" rotate-token-ops
 const response = await fetch(
-  "https://api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account",
+  "https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account",
   {
     method: "POST",
     headers: {
@@ -43434,7 +43434,7 @@ import requests
 import uuid
 
 response = requests.post(
-    "https://api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account",
+    "https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account",
     headers={"Authorization": "Bearer sf_...", "Idempotency-Key": str(uuid.uuid4())},
     json=operation_params,
 )
@@ -43444,7 +43444,7 @@ result = response.json()
 **curl**
 
 ```bash title="Terminal" rotate-token-ops
-curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account \
   -H "Authorization: Bearer sf_..." \
   -H "Idempotency-Key: $(uuidgen)" \
   -H "Content-Type: application/json" \
@@ -43563,12 +43563,12 @@ Click **Continue**.
 List the templates to see what each one sets:
 
 ```bash
-curl 'https://api.solana.com/v1/issuance/templates' \
+curl 'https://sdp-api.solana.com/v1/issuance/templates' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 ```typescript
-const res = await fetch("https://api.solana.com/v1/issuance/templates", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/templates", {
   method: "GET",
   headers: {
     Authorization: `Bearer ${process.env.SDP_API_KEY}`
@@ -43607,7 +43607,7 @@ Click **Continue**.
 Send the details to `POST /v1/issuance/tokens`:
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -43646,7 +43646,7 @@ On **Who holds the keys**, choose a wallet for **Mint authority** (it also signs
 Add the controls to the same body. `signingCustodyWalletId` is the SDP wallet `id` from `GET /v1/wallets` (`cwlt_…`), not the provider's `walletId` or the wallet's public key. It's optional on create; you can set it at deploy. `isMintable` and `isFreezable` default to `true`.
 
 ```typescript title="create-token.ts"
-const res = await fetch("https://api.solana.com/v1/issuance/tokens", {
+const res = await fetch("https://sdp-api.solana.com/v1/issuance/tokens", {
   method: "POST",
   headers: {
     Authorization: "Bearer sf_...",
@@ -43767,14 +43767,14 @@ Save or discard any edits first: the dashboard holds the deploy while changes ar
 You need the token `id` (`tok_…`) from create. If you don't have it, list your tokens:
 
 ```bash
-curl 'https://api.solana.com/v1/issuance/tokens' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
 Then list your wallets and use the wallet record's `id`, not its provider `walletId` or public key:
 
 ```bash
-curl 'https://api.solana.com/v1/wallets' \
+curl 'https://sdp-api.solana.com/v1/wallets' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -43799,7 +43799,7 @@ SDP signs, sends and confirms the deploy in one request. The token shows **Deplo
 **API**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/deploy/execute \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/deploy/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: deploy-acme-001" \
@@ -43808,7 +43808,7 @@ curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/deploy/execute
 
 ```typescript title="deploy-token.ts"
 const res = await fetch(
-  "https://api.solana.com/v1/issuance/tokens/tok_abc123/deploy/execute",
+  "https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/deploy/execute",
   {
     method: "POST",
     headers: {
@@ -43865,7 +43865,7 @@ After deployment, `signingCustodyWalletId` only records who deployed. Mint and a
 Fetch the token at any time to check:
 
 ```bash
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -43953,7 +43953,7 @@ The toast reads "Mint transaction finalized." and **Transactions** lists the min
 **API**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: mint-001" \
@@ -43969,7 +43969,7 @@ curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute \
 
 ```typescript title="mint-tokens.ts"
 const res = await fetch(
-  "https://api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute",
+  "https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/mint/execute",
   {
     method: "POST",
     headers: {
@@ -44026,7 +44026,7 @@ For a force burn, open **Recovery** on **Operations** and click **Force burn**. 
 **Burn from a custody wallet.** The `source` must be the signing wallet or its token account, or the call fails with `400 INVALID_BURN_SOURCE`. A wallet that holds too little gets `400 INSUFFICIENT_TOKEN_BALANCE`.
 
 ```typescript title="burn-tokens.ts"
-await fetch("https://api.solana.com/v1/issuance/tokens/tok_abc123/burn/execute", {
+await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/burn/execute", {
   method: "POST",
   headers: {
     Authorization: "Bearer sf_...",
@@ -44043,7 +44043,7 @@ await fetch("https://api.solana.com/v1/issuance/tokens/tok_abc123/burn/execute",
 **Force burn from any holder** (needs `issuance.enforce`):
 
 ```typescript title="force-burn-tokens.ts"
-await fetch("https://api.solana.com/v1/issuance/tokens/tok_abc123/force-burn/execute", {
+await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/force-burn/execute", {
   method: "POST",
   headers: {
     Authorization: "Bearer sf_...",
@@ -44078,7 +44078,7 @@ Reload the page if the supply looks stale.
 **API**
 
 ```bash
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/supply/refresh' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/supply/refresh' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -44170,7 +44170,7 @@ The entry appears under **Approved recipients**, with a trash button that remove
 **API**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/control-list \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/control-list \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -d '{
@@ -44181,7 +44181,7 @@ curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/control-list \
 
 ```typescript title="add-allowlist-entry.ts"
 const res = await fetch(
-  "https://api.solana.com/v1/issuance/tokens/tok_abc123/control-list",
+  "https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/control-list",
   {
     method: "POST",
     headers: {
@@ -44214,7 +44214,7 @@ Check which addresses are approved, before minting to a new destination or durin
 **API**
 
 ```bash title="Terminal"
-curl "https://api.solana.com/v1/issuance/tokens/tok_abc123/control-list?search=So1&label=Treasury" \
+curl "https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/control-list?search=So1&label=Treasury" \
   -H "Authorization: Bearer sf_..."
 ```
 
@@ -44235,7 +44235,7 @@ Search and the label filter run over the whole list, not just the current page.
 To fill a label filter, fetch the labels in use. The response returns `data.labels` and the unfiltered `data.total`:
 
 ```bash
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/control-list/labels' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/labels' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -44256,7 +44256,7 @@ On **Compliance**, click the trash button beside the address. For an onchain lis
 **API**
 
 ```bash
-curl -X DELETE 'https://api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example' \
+curl -X DELETE 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/control-list/al_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -44311,7 +44311,7 @@ The token page has no screening action. When screening is enabled for your organ
 
 ```bash
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/compliance/address-screenings' \
+curl -X POST 'https://sdp-api.solana.com/v1/compliance/address-screenings' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -44369,7 +44369,7 @@ The toast reads "Unfreeze transaction finalized."
 **Freeze:**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account \
   -H "Authorization: Bearer sf_..." \
   -H "Idempotency-Key: $(uuidgen)" \
   -H "Content-Type: application/json" \
@@ -44384,7 +44384,7 @@ curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/freeze-account
 **Unfreeze:**
 
 ```typescript title="unfreeze-account.ts"
-await fetch("https://api.solana.com/v1/issuance/tokens/tok_abc123/unfreeze-account", {
+await fetch("https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/unfreeze-account", {
   method: "POST",
   headers: {
     Authorization: "Bearer sf_...",
@@ -44398,7 +44398,7 @@ await fetch("https://api.solana.com/v1/issuance/tokens/tok_abc123/unfreeze-accou
 **List frozen accounts:**
 
 ```bash
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/frozen-accounts' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -44436,7 +44436,7 @@ To resume, click **Resume** on the **Transfers** row and then **Resume transfers
 
 ```bash
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/pause' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/pause' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -44449,7 +44449,7 @@ curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/pause' \
 
 ```bash
 IDEMPOTENCY_KEY=$(uuidgen)
-curl -X POST 'https://api.solana.com/v1/issuance/tokens/tok_example/unpause' \
+curl -X POST 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example/unpause' \
   -H "Authorization: Bearer $SDP_API_KEY" \
   -H "Idempotency-Key: $IDEMPOTENCY_KEY" \
   -H "Content-Type: application/json" \
@@ -44479,7 +44479,7 @@ On **Operations**, open **Recovery** and click **Force transfer**. Enter the **S
 **API**
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/seize/execute \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/seize/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: seize-001" \
@@ -44551,7 +44551,7 @@ Below them, **Extensions** shows the template and whether the token is freezable
 Fetch the token:
 
 ```bash
-curl 'https://api.solana.com/v1/issuance/tokens/tok_example' \
+curl 'https://sdp-api.solana.com/v1/issuance/tokens/tok_example' \
   -H "Authorization: Bearer $SDP_API_KEY"
 ```
 
@@ -44580,7 +44580,7 @@ On **Permissions**, click **Edit** beside the authority. Pick another wallet, or
 SDP signs the rotation:
 
 ```bash title="Terminal"
-curl -X POST https://api.solana.com/v1/issuance/tokens/tok_abc123/authority/update/execute \
+curl -X POST https://sdp-api.solana.com/v1/issuance/tokens/tok_abc123/authority/update/execute \
   -H "Authorization: Bearer sf_..." \
   -H "Content-Type: application/json" \
   -H "Idempotency-Key: rotate-001" \
@@ -45281,7 +45281,7 @@ The collection is generated from the same public OpenAPI contract as the [API re
 
 After you import it, set two collection variables:
 
-- `baseUrl`: the API host to call. It defaults to `https://api.solana.com`.
+- `baseUrl`: the API host to call. It defaults to `https://sdp-api.solana.com`.
 - `sdpApiKey`: your API key (`sf_...`), sent as a bearer token.
 
 ## Idempotency keys

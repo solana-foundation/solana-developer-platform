@@ -97,7 +97,9 @@ Configure `PUBLIC_API_ORIGIN` directly on each API service before deployment:
 | Environment | Required value               |
 | ----------- | ---------------------------- |
 | Dev         | `https://api-dev.solana.com` |
-| Production  | `https://api.solana.com`     |
+| Production  | `https://sdp-api.solana.com` |
+
+`https://api.solana.com` serves production only while callers and provider webhooks move to `sdp-api.solana.com`; it is then removed from the prod LB and handed back. Issuance never ran on prod, so no on-chain metadata names it. Beta serves `api-devnet.solana.com` beside `sdp-api-devnet.solana.com` on the same terms: Issuance is not on the beta channel, so no devnet token metadata names it, and it is retired once callers move.
 
 This value is mandatory for hosted services because token deployment embeds metadata URLs permanently on-chain. Do not rely solely on request-derived proxy headers for those URLs. The image-only workflows preserve this service configuration and do not create or update it.
 
@@ -192,7 +194,7 @@ The production deploy workflow:
 5. Captures the current service traffic and cron image for rollback.
 6. Deploys a no-traffic candidate revision and verifies its immutable digest.
 7. Polls the candidate's `/health/ready` endpoint until Postgres and Redis are ready and the instance has working egress. A fresh instance reports `checks.egress: "pending"` (503) until it can reach Clerk, which is also its Cloud Run startup probe.
-8. Records the revision it is replacing for the quick rollback, sends production traffic to the candidate, verifies `https://api.solana.com/health/ready`, and updates `sdp-prod-cron` to the same digest.
+8. Records the revision it is replacing for the quick rollback, sends production traffic to the candidate, verifies `https://sdp-api.solana.com/health/ready`, and updates `sdp-prod-cron` to the same digest.
 9. Runs the production canary, up to three times. Three failures in a row hold production on the new revision (see [Production Rollback](#production-rollback)).
 10. In `release-web`, confirms `/health/ready` still reports the promoted revision and posts the `sdp-web production gate` status for the commit.
 
@@ -206,7 +208,7 @@ Check:
 2. The `sdp_schema_sha` label on `sdp-prod-api-public-migrate` is at or ahead of the deployed commit's last migration.
 3. The candidate and canonical `/health/ready` checks passed for the deployed revision, including Postgres, Redis and egress. `checks.egress: "unverified"` means the instance stopped waiting for egress and served anyway; look for `sdp_api_egress_unverified` in the API logs.
 4. The cron service references the same image as the API service.
-5. `https://api.solana.com/health` succeeds.
+5. `https://sdp-api.solana.com/health` succeeds.
 6. Cloud Run error rate, latency, logs, and Sentry remain healthy.
 7. At least one representative authenticated API flow succeeds.
 8. The sdp-web production deployment in Vercel is for the deployed commit, or Slack reported `web held` and the run summary says why.
@@ -223,7 +225,7 @@ The workflow validates the SHA, resolves its tag to an immutable digest, verifie
 
 ## Beta
 
-Beta (`https://api-devnet.solana.com`) is a devnet-only environment in its own GCP project, `solana-developer-platform-beta`, with its own registry, services, migration job and database. It runs the signed merge image of every merge that passes the stage smoke, the same gate production sits behind, reports `releaseChannel: beta` on `/health`, and never gates production.
+Beta (`https://sdp-api-devnet.solana.com`) is a devnet-only environment in its own GCP project, `solana-developer-platform-beta`, with its own registry, services, migration job and database. It runs the signed merge image of every merge that passes the stage smoke, the same gate production sits behind, reports `releaseChannel: beta` on `/health`, and never gates production.
 
 ### Beta deploy
 
@@ -235,7 +237,7 @@ Once the stage deploy and smoke pass, the merge deploy's `Dispatch the beta depl
 4. Refuses a migration marked `-- sdp:migration-compat: breaking` until beta serves the commit before its last edit, as the production deploy does. It reads that commit from the serving image's `SDP_BUILD_SHA`, not from `/health/ready`, so a beta that fails readiness can still be repaired. A beta run can skip merges (a failed or queued run), so the serving build may still read what the migration drops; deploy that parent to beta first. While beta serves no image from `sdp-beta`, nothing reads its schema and the check passes.
 5. Updates and executes the beta migration job with that image.
 6. Updates `sdp-beta-api-public` and waits for the revision to be Ready.
-7. Checks that `https://api-devnet.solana.com/health` reports `releaseChannel: beta`.
+7. Checks that `https://sdp-api-devnet.solana.com/health` reports `releaseChannel: beta`.
 8. Updates `sdp-beta-cron`.
 9. Posts the `sdp-web beta gate` commit status once `/health/ready` reports the deployed revision, the same way `release-web` posts the production gate.
 
@@ -289,7 +291,7 @@ Dispatch `Roll back sdp-api prod to the previous build` from `main`. In a couple
 While the hold is set, merge and approval deploys refuse, so the next merge cannot redeploy the change. Manual dispatches still run. To resume:
 
 1. Fix `main`, or confirm the held commit is safe after all.
-2. Dispatch `Deploy sdp-api to Cloud Run (prod)` from `main` with `clear_hold` checked and `image_sha` set to the commit production should serve, for example the one it serves now (`curl -s https://api.solana.com/health/ready | jq -r .commit`).
+2. Dispatch `Deploy sdp-api to Cloud Run (prod)` from `main` with `clear_hold` checked and `image_sha` set to the commit production should serve, for example the one it serves now (`curl -s https://sdp-api.solana.com/health/ready | jq -r .commit`).
 3. That run lifts the hold once its canary passes. If its canary fails, production stays on that build and the hold stays.
 4. Re-run the refused merge deploy, or merge again. Dispatch a fresh `Apply pending migrations to prod` run for held migrations, since an approved run cannot be re-run.
 
@@ -333,7 +335,7 @@ Production records the commit it last migrated with as the `sdp_schema_sha` labe
 
 Migrations reach production only through that approval flow (and through unheld merges, whose migrate step finds nothing pending). Releases and manual redeploys never run the migrate job; both refuse an image that adds migrations production has not applied, and every deploy refuses a commit behind the recorded schema. Keep `release-production` configured with required reviewers, `prevent_self_review`, and a `main` branch policy; the gate depends on it.
 
-A `breaking` migration also waits for the code that stopped using the old shape: a merge or approval run that would apply one is refused unless production already serves the commit before its last pending edit (`git merge-base --is-ancestor <newest pending commit touching the file>^ <serving commit>`), read from `commit` on `https://api.solana.com/health/ready` while all traffic is on one revision; an image that does not report `commit` fails the check. The pending range starts at `sdp_schema_sha`, or at the latest release tag while that label is unknown. When the code change never reached production on its own, for example because it merged seconds before the migration, revert the migration pull request, let the revert deploy, and land it again. A run that applies a `breaking` migration is never restored, and the quick rollback cannot cross it.
+A `breaking` migration also waits for the code that stopped using the old shape: a merge or approval run that would apply one is refused unless production already serves the commit before its last pending edit (`git merge-base --is-ancestor <newest pending commit touching the file>^ <serving commit>`), read from `commit` on `https://sdp-api.solana.com/health/ready` while all traffic is on one revision; an image that does not report `commit` fails the check. The pending range starts at `sdp_schema_sha`, or at the latest release tag while that label is unknown. When the code change never reached production on its own, for example because it merged seconds before the migration, revert the migration pull request, let the revert deploy, and land it again. A run that applies a `breaking` migration is never restored, and the quick rollback cannot cross it.
 
 The approval run enforces its own integrity because GitHub sees the dispatching bot, not the migration author, as the run's actor: the commit must have a green stage deploy and smoke before the prompt appears, the approver may not have authored or committed any pending migration in the range being applied, a re-run of an approved run is refused (dispatch a fresh one), and the kill switch is re-checked when the deploy starts.
 
@@ -395,7 +397,7 @@ This repository no longer contains a Cloudflare runtime or deployment path. The 
 After this change is merged, a maintainer with access to every historical Cloudflare account and environment must complete the teardown:
 
 1. Open a tracked change with an owner, rollback window, and approvals. Inventory every account and environment, including any legacy QA account. Resolve whether the Workers named `sdp-api`, `sdp-api-dev`, or `sdp-api-production` still exist and enumerate their scheduled triggers, custom-domain routes, `workers.dev` exposure, Hyperdrive configurations, API-key/rate-limit/cache/session KV namespaces, and credentials. Mark every dependency as dedicated or shared before changing it.
-2. Verify both Cloud Run environments, migrations, cron services, certificates, `https://api.solana.com/health/ready`, `https://api-dev.solana.com/health/ready`, and representative authenticated flows. Confirm the API DNS records resolve to the current GCP ingress, and document any Worker route still associated with those hostnames without changing the DNS records. Record the current production SHA and immutable service/cron digest.
+2. Verify both Cloud Run environments, migrations, cron services, certificates, `https://sdp-api.solana.com/health/ready`, `https://api-dev.solana.com/health/ready`, and representative authenticated flows. Confirm the API DNS records resolve to the current GCP ingress, and document any Worker route still associated with those hostnames without changing the DNS records. Record the current production SHA and immutable service/cron digest.
 3. Exercise the production rollback before the old platform is removed: deploy a known schema-compatible image from a successful, trusted production release, verify it, then redeploy the recorded current SHA. Do not continue until the API service and cron service are healthy and restored to the recorded current digest.
 4. Observe the legacy Worker routes and direct `workers.dev` endpoints for the agreed rollback window. That window must cover the longest relevant DNS/client cache TTL plus the team's monitoring period. Confirm that no application traffic reaches the Workers; do not delete them before this observation completes.
 5. Remove only the SDP API Worker triggers, custom-domain routes, and `workers.dev` exposure, then delete the inventoried API Workers. Preserve the shared DNS zone, nameservers, API DNS records, and unrelated Cloudflare resources.

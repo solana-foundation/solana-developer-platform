@@ -19,7 +19,7 @@ description: Per-wallet token balances with optional USD valuation via SDP.
 <Tab value="Java">
 ```java title="GetWalletBalances.java"
 HttpRequest request = HttpRequest.newBuilder()
-    .uri(URI.create("https://api.solana.com/v1/payments/wallets/privy_wallet_123/balances"))
+    .uri(URI.create("https://sdp-api.solana.com/v1/payments/wallets/privy_wallet_123/balances"))
     .header("Authorization", "Bearer sf_...")
     .GET()
     .build();
