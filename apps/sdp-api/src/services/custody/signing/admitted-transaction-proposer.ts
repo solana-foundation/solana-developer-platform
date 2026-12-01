@@ -42,7 +42,7 @@ export interface TransactionProposalObservation {
  */
 export type ProposalsForAccess = (access: ProposalAccess) => Promise<CustodyProposals>;
 
-const fireblocksProposals: ProposalsForAccess = (access) =>
+export const fireblocksProposals: ProposalsForAccess = (access) =>
   createFireblocksProposalsFromCredential(
     { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
     // The proposer decides admission from live rows immediately before each create.
@@ -162,7 +162,7 @@ export function admittedTransactionProposer(
   },
   decide: () => Promise<MoneyAdmissionDecision>,
   context: AdmittedTransactionContext,
-  proposalsFor: ProposalsForAccess = fireblocksProposals
+  proposalsFor: ProposalsForAccess
 ): CustodyTransactionProposer {
   const admit = async (binding: OperationProposalBinding): Promise<ProposalAccess> => {
     try {

@@ -90,6 +90,7 @@ import {
 import {
   admittedTransactionProposer,
   type CustodyTransactionProposer,
+  fireblocksProposals,
 } from "./admitted-transaction-proposer";
 import { privyWalletExternalId } from "./provider-wallet-lifecycle";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
@@ -876,7 +877,8 @@ export class CustodyRuntimeTargets {
           );
         return (await this.admitWalletRecord(current, ids))();
       },
-      { ...ids, address: target.wallet.publicKey }
+      { ...ids, address: target.wallet.publicKey },
+      fireblocksProposals
     );
   }
 
