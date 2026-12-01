@@ -1,6 +1,6 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
-import { EARN_SHELF_PROVIDERS, isOnEarnShelf } from "@sdp/types/earn-shelf";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import {
   type EarnProviderId,
   earnDepositStyle,
@@ -36,17 +36,13 @@ export type EarnVaultDepositAvailability =
  * from this file directly, never through that client module.
  */
 
-/** Earn shelf providers whose deposits are signed from an SDP custody wallet. */
-export const SHELF_VAULT_DIRECT_EARN_PROVIDERS: readonly EarnProviderId[] =
-  EARN_SHELF_PROVIDERS.filter((provider) => earnDepositStyle(provider) === "vault_direct");
-
 /**
  * Static client-visible gates for opening a vault position. Provider
  * configuration remains API-authoritative because it is request-scoped and
  * must not be guessed in the browser.
  */
 export function earnVaultDepositAvailability(
-  strategy: EarnStrategy,
+  strategy: EarnStrategy & Partial<Pick<EarnCoreStrategy, "capabilities">>,
   environment: SdpEnvironment,
   providerAccess: EarnProviderAccess | null
 ): EarnVaultDepositAvailability {
@@ -63,8 +59,9 @@ export function earnVaultDepositAvailability(
   if (
     strategy.status !== "active" ||
     earnDepositStyle(strategy.provider) !== "vault_direct" ||
-    // The same shelf the API admits deposits from (`@sdp/types/earn-shelf`).
-    !isOnEarnShelf(strategy)
+    // Discovery's own answer: the API marks a row off the Earn shelf
+    // `catalogue_only`, so the browser never carries a copy of the shelf.
+    strategy.capabilities?.depositUnavailableReason === "catalogue_only"
   ) {
     return "strategy_unavailable";
   }

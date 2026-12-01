@@ -1,19 +1,8 @@
-import {
-  EARN_SHELF_PROVIDERS,
-  type EarnShelf,
-  earnShelfEntries,
-  earnShelfPredicates,
-  isEarnProviderOnShelf,
-  isOnEarnShelf,
-} from "@sdp/types/earn-shelf";
+import { type EarnShelf, earnShelfEntries, earnShelfPredicates } from "@sdp/types/earn-shelf";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { JUPITER_LEND_USDT } from "@sdp/types/jupiter-lend-programs";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
-import {
-  EARN_PROVIDER_DEPLOYED_CLUSTERS,
-  EARN_PROVIDERS,
-  type EarnProviderId,
-} from "@sdp/types/provider-access";
+import { EARN_PROVIDER_DEPLOYED_CLUSTERS, type EarnProviderId } from "@sdp/types/provider-access";
 import { VEDA_DEPLOYMENTS } from "@sdp/types/veda-programs";
 import { SOLANA_CLUSTERS, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
@@ -81,12 +70,6 @@ describe("the shipped Earn shelf", () => {
     const keys = SHELF_ROWS.map((row) => `${row.cluster}:${row.provider}:${row.providerReference}`);
     expect(new Set(keys).size).toBe(keys.length);
   });
-
-  it("offers exactly the providers that have entries", () => {
-    expect(EARN_SHELF_PROVIDERS).toEqual(
-      EARN_PROVIDERS.filter((provider) => SHELF_ROWS.some((row) => row.provider === provider))
-    );
-  });
 });
 
 describe("earnShelfPredicates", () => {
@@ -120,15 +103,14 @@ describe("earnShelfPredicates", () => {
     ).toBe(false);
   });
 
-  it("reads unknown clusters and providers, including prototype keys, as off the shelf", () => {
-    for (const [hostCluster, provider] of [
-      ["testnet", "kamino"],
-      ["devnet", "unknown"],
-      ["devnet", "constructor"],
-      ["toString", "kamino"],
-    ]) {
+  it("reads unknown providers, including prototype keys, as off the shelf", () => {
+    for (const provider of ["unknown", "constructor", "toString"]) {
       expect(
-        predicates.isOnEarnShelf({ hostCluster, provider, providerReference: "devnet-vault" })
+        predicates.isOnEarnShelf({
+          hostCluster: "devnet",
+          provider,
+          providerReference: "devnet-vault",
+        })
       ).toBe(false);
     }
     expect(predicates.isEarnProviderOnShelf("constructor")).toBe(false);
@@ -141,18 +123,5 @@ describe("earnShelfPredicates", () => {
     expect(predicates.earnShelfEntries("devnet")).toEqual([
       { provider: "kamino", providerReference: "devnet-vault" },
     ]);
-  });
-
-  it("answers the shipped shelf through the module's own exports", () => {
-    const [first] = SHELF_ROWS;
-    if (!first) throw new Error("the shipped shelf is empty");
-    expect(
-      isOnEarnShelf({
-        hostCluster: first.cluster,
-        provider: first.provider,
-        providerReference: first.providerReference,
-      })
-    ).toBe(true);
-    expect(isEarnProviderOnShelf(first.provider)).toBe(true);
   });
 });

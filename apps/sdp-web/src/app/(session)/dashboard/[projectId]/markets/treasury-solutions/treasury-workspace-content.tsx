@@ -7,7 +7,6 @@ import {
   isEarnVaultHoldingEmpty,
 } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { isVaultDirectDepositEnabled } from "@sdp/types/provider-access";
 import { SOLANA_CLUSTER_LABELS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -31,7 +30,6 @@ import {
 import {
   type EarnProviderAccess,
   earnVaultDepositAvailability,
-  SHELF_VAULT_DIRECT_EARN_PROVIDERS,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import {
   type EarnDepositAvailabilityLabels,
@@ -1299,9 +1297,11 @@ function TreasuryStrategies({
   unrecordedShareMints,
 }: TreasuryStrategiesProps) {
   const t = useTranslations();
-  const depositsEnabled = SHELF_VAULT_DIRECT_EARN_PROVIDERS.some((provider) =>
-    isVaultDirectDepositEnabled(environment, provider)
-  );
+  // Discovery's answer: some listed row can take a deposit from this project.
+  // Unknown until the rows load, so the rate disclosure shows meanwhile.
+  const depositsEnabled =
+    strategies?.some((strategy) => strategy.fundable && strategy.capabilities?.deposit !== false) ??
+    true;
   const hasRows = !isLoading && !failed && strategies !== undefined && strategies.length > 0;
 
   return (

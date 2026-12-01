@@ -41,9 +41,9 @@ export const DEFAULT_VAULT_EXPOSURE_CAP: VaultExposureCap = {
 };
 
 /**
- * Per-vault overrides of `DEFAULT_VAULT_EXPOSURE_CAP`, keyed by CLUSTER then
- * `provider:vaultAddress`, because a vault is its address and addresses are
- * cluster-specific (the same rule as the Earn shelf, `@sdp/types/earn-shelf`).
+ * Per-vault overrides of `DEFAULT_VAULT_EXPOSURE_CAP`, keyed by cluster, then
+ * provider, then vault address: the Earn shelf's shape (`@sdp/types/earn-shelf`),
+ * because a vault is its address and addresses are cluster-specific.
  *
  * Three states, and the difference is the point of the shape:
  * - ABSENT entry: the platform default applies. Nothing needs adding here for
@@ -58,9 +58,11 @@ export const DEFAULT_VAULT_EXPOSURE_CAP: VaultExposureCap = {
  * Enforcement lives in `services/earn/vault-exposure.ts`, inside the single
  * money-in admission predicate; withdrawals never consult this (ADR 0002).
  */
-export const VAULT_EXPOSURE_CAPS: Partial<
-  Record<SolanaCluster, Record<`${EarnProviderId}:${string}`, VaultExposureCap | null>>
-> = {
+export const VAULT_EXPOSURE_CAPS: {
+  readonly [Cluster in SolanaCluster]?: {
+    readonly [Provider in EarnProviderId]?: Readonly<Record<string, VaultExposureCap | null>>;
+  };
+} = {
   "mainnet-beta": {},
   devnet: {},
 };

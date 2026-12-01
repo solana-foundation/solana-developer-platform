@@ -29,7 +29,7 @@ vi.mock("@/services/earn/vault-exposure-caps", async (importOriginal) => {
   return {
     ...actual,
     VAULT_EXPOSURE_CAPS: {
-      devnet: { [`kamino:${VAULT}`]: { maxShareOfTvlBps: 10_000, maxAbsolute: "100" } },
+      devnet: { kamino: { [VAULT]: { maxShareOfTvlBps: 10_000, maxAbsolute: "100" } } },
     },
   };
 });

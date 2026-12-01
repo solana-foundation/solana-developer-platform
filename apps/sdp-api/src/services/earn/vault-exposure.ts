@@ -135,12 +135,16 @@ export function resolveVaultExposureCap(
   provider: string,
   vaultAddress: string
 ): VaultExposureCap | null {
-  const key = `${provider as EarnProviderId}:${vaultAddress}` as const;
-  const entries = VAULT_EXPOSURE_CAPS[cluster];
-  if (entries && key in entries) {
-    return entries[key] ?? null;
+  const byProvider = VAULT_EXPOSURE_CAPS[cluster];
+  if (byProvider === undefined || !Object.hasOwn(byProvider, provider)) {
+    return DEFAULT_VAULT_EXPOSURE_CAP;
   }
-  return DEFAULT_VAULT_EXPOSURE_CAP;
+  // SAFETY: `Object.hasOwn` just proved `provider` is a key of this cluster's caps.
+  const byVault = byProvider[provider as EarnProviderId];
+  if (byVault === undefined || !Object.hasOwn(byVault, vaultAddress)) {
+    return DEFAULT_VAULT_EXPOSURE_CAP;
+  }
+  return byVault[vaultAddress] ?? null;
 }
 
 /**

@@ -25,7 +25,6 @@ import { getIdempotencyRecordKey, markIdempotencyCommitted } from "@/middleware/
 import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { resolveDepositSwapRequest } from "@/routes/earn/handlers/shared";
-import { isStrategyRowOnShelf } from "@/routes/earn/strategy-catalogue";
 import { resolveEarnCustodyWallet } from "@/routes/earn/wallet-scope";
 import {
   CustodyRuntimeTargets,
@@ -230,12 +229,6 @@ async function prepareDepositAction(
   }
   const strategy = resolved.strategy;
   if (strategy === null) throw internalError("Deposit strategy was not resolved");
-  if (!isStrategyRowOnShelf(strategy)) {
-    throw badRequest("This strategy is available for discovery only", {
-      reason: "catalogue_only",
-      strategyId: strategy.id,
-    });
-  }
   const provider = await assertVaultDepositAdmissible(c, strategy, intent.amount.value);
   const tokenMint = strategy.deposit_mints[0];
   if (tokenMint === undefined || strategy.share_mint === null)

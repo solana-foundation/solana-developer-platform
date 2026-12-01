@@ -1,20 +1,6 @@
 import type { EarnStrategy } from "@sdp/types/earn";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { earnVaultDepositAvailability } from "./earn-deposit-availability";
-
-// Pin the order of the availability checks, not the shipped picks: the fixture
-// vault is on both clusters' shelves for every provider the real shelf offers.
-vi.mock("@sdp/types/earn-shelf", async (original) => {
-  const actual = await original<typeof import("@sdp/types/earn-shelf")>();
-  const listed = Object.fromEntries(
-    actual.EARN_SHELF_PROVIDERS.map((provider) => [
-      provider,
-      ["Kvault11111111111111111111111111111111111"],
-    ])
-  );
-  const shelf = { devnet: listed, "mainnet-beta": listed };
-  return { ...actual, ...actual.earnShelfPredicates(shelf) };
-});
 
 const strategy: EarnStrategy = {
   id: "earn_strategy_live",
@@ -58,14 +44,20 @@ describe("earnVaultDepositAvailability", () => {
       )
     ).toBe("environment_unavailable");
     expect(earnVaultDepositAvailability(strategy, "sandbox", null)).toBe("access_unavailable");
-    // Off the Earn shelf: the same answer the API's deposit admission gives.
+    // Discovery marks a row off the Earn shelf `catalogue_only`.
     expect(
       earnVaultDepositAvailability(
-        { ...strategy, providerReference: "off-shelf-vault" },
-        "sandbox",
         {
-          kamino: { entitled: true, configured: true, enabled: true },
-        }
+          ...strategy,
+          capabilities: {
+            deposit: false,
+            withdraw: true,
+            admission: "evaluated_on_prepare",
+            depositUnavailableReason: "catalogue_only",
+          },
+        },
+        "sandbox",
+        { kamino: { entitled: true, configured: true, enabled: true } }
       )
     ).toBe("strategy_unavailable");
     expect(

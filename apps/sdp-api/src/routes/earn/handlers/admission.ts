@@ -12,6 +12,7 @@ import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import { badRequest, forbidden } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
+import { isStrategyRowOnShelf } from "@/routes/earn/strategy-catalogue";
 import { assertVaultExposureWithinCap } from "@/services/earn/vault-exposure";
 import {
   assertProjectProviderAdmitted,
@@ -19,7 +20,11 @@ import {
 } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 
-/** Shared admission for catalogue status, cluster and provider deposit capability. */
+/**
+ * Shared admission for the Earn shelf, catalogue status, cluster and provider
+ * deposit capability. Preparation and submission both run it, so a strategy
+ * taken off the shelf between the two refuses at submit too.
+ */
 export function assertStrategyDepositable(
   strategy: EarnStrategyRow,
   environment: SdpEnvironment
@@ -28,6 +33,13 @@ export function assertStrategyDepositable(
     // Phrased as "not found" upstream; reaching here means a caller crossed
     // project environments with a valid id from the other one.
     throw badRequest(`Strategy ${strategy.id} does not belong to this ${environment} project.`);
+  }
+
+  if (!isStrategyRowOnShelf(strategy)) {
+    throw badRequest("This strategy is available for discovery only", {
+      reason: "catalogue_only",
+      strategyId: strategy.id,
+    });
   }
 
   if (strategy.status !== "active") {

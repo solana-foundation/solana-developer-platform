@@ -48,8 +48,8 @@ vi.mock("@/services/earn/execution-registry", async (original) => ({
   resolveVaultDirectClient: () => ({ readVaultPositions }),
 }));
 
-// Controlled Kamino picks, so discovery's curation is tested without today's shelf.
-// The file's other fixtures are Veda rows, which neither list names.
+// A writable test shelf, so discovery is tested without today's picks: a seeded
+// row is on the shelf only after `admitToTestEarnShelf`.
 vi.mock("@sdp/types/earn-shelf", async (original) => {
   const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
   return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());

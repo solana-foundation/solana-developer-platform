@@ -36,13 +36,11 @@ function spyOnCollaborators() {
   vi.spyOn(executionRegistry, "resolveVaultWithdrawClient").mockReturnValue(client);
   vi.spyOn(executionRegistry, "resolveEarnExecutionClient").mockReturnValue(client);
   vi.spyOn(executionRegistry, "isEarnDirectWithdrawalConfigured").mockReturnValue(true);
+  // Takes the vault off the shelf; its provider stays offered, as when one
+  // shelf line is deleted.
   const isOnEarnShelf = earnShelf.isOnEarnShelf;
-  const isEarnProviderOnShelf = earnShelf.isEarnProviderOnShelf;
   vi.spyOn(earnShelf, "isOnEarnShelf").mockImplementation(
     (strategy) => onShelf.value && isOnEarnShelf(strategy)
-  );
-  vi.spyOn(earnShelf, "isEarnProviderOnShelf").mockImplementation(
-    (provider) => onShelf.value && isEarnProviderOnShelf(provider)
   );
 
   const stores = redisStores.createKVStoreSet(env);
@@ -570,7 +568,7 @@ describe("core wallet withdrawal preparation", () => {
 });
 
 describe("exit safety (ADR 0002): the exit outlives every money-in gate", () => {
-  it("builds the exit while the provider is off the shelf and the strategy is paused", async () => {
+  it("builds the exit while the vault is off the shelf and the strategy is paused", async () => {
     await seedAuth();
     onShelf.value = false;
     await seedStrategy({ status: "paused" });

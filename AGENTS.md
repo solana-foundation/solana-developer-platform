@@ -94,8 +94,8 @@ Public docs and AI artifacts should mirror the supported public surface only.
   catalog. Do not commit cross-repository workspace, link, file, Git, or URL dependencies; see
   `docs/architecture/solana-earn-consumption.md`.
 - **Earn's shelf is one list.** `EARN_SHELF` in `packages/sdp-types/src/earn-shelf.ts` names every
-  strategy, per cluster and provider, that discovery lists and new deposits may open into; the API and
-  the dashboard read nothing else. Surface one: add its `providerReference` with a one-line reason. Hide
+  strategy, per cluster and provider, that discovery lists and new deposits may open into; the API reads
+  nothing else, and the dashboard follows discovery's answer. Surface one: add its `providerReference` with a one-line reason. Hide
   one: delete its line. Offer a provider: give it entries once its catalogue indexes them. Exits never
   read it. The file header has the rules; `apps/sdp-api/src/routes/earn/earn-shelf.test.ts` pins each
   entry to its provider's deployment table.

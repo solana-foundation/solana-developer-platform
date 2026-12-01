@@ -191,8 +191,9 @@ Clerk or the DB is ignored.
 **One list decides what Earn offers: `EARN_SHELF` in
 `packages/sdp-types/src/earn-shelf.ts`.** It names every strategy, per cluster
 and provider, that discovery lists and new deposits may open into. Discovery,
-deposit admission, holding discovery and the dashboard read nothing else, and
-its header has the rules plus the surface, hide and add-a-provider recipe.
+deposit admission and holding discovery read nothing else, the dashboard follows
+discovery's answer, and its header has the rules plus the surface, hide and
+add-a-provider recipe.
 Mainnet carries Kamino, Veda, Jupiter Lend and Ondo strategies; devnet carries
 Kamino's Steakhouse USDC and Veda's Test Vault, and sandbox's mainnet mirror
 uses the mainnet list (browse-only). WisdomTree, Hastra and Plume are registered

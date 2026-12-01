@@ -1,12 +1,14 @@
 import { EARN_PROVIDERS, type EarnProviderId } from "./provider-access";
+import { VEDA_DEPLOYMENTS, VEDA_MAINNET_VAULTS } from "./veda-programs";
 import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-known-tokens";
 
 /**
  * ── THE EARN SHELF ──────────────────────────────────────────────────────────
  * Every strategy SDP lists in discovery and accepts NEW deposits into, per
- * cluster and provider. This is the only list: discovery, deposit preparation,
- * the operation worker's admission and the dashboard all read it, and nothing
- * else decides what is shown or offered.
+ * cluster and provider. No other list decides what is shown or offered:
+ * discovery and deposit admission (prepare, submit and the operation worker)
+ * read it, and the dashboard follows discovery's answer. Deposits can still
+ * stop for other reasons (see the rules below).
  *
  * - Surface a strategy: add its `providerReference` (as discovery returns it)
  *   under its cluster and provider, with a one-line reason.
@@ -69,14 +71,9 @@ export const EARN_SHELF = {
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "A2wsxhA7pF4B2UKVfXocb6TAAP9ipfPJam6oMKgDE5BK",
     ],
-    veda: [
-      // USDC PRIME (vault 4), supplied by Veda for SDP, November 2026.
-      // biome-ignore lint/security/noSecrets: vault state address constant, not a secret
-      "7PjRdSecsdyUaasPqsQSDyBz67FMJPZT82KCkpXCb1sy",
-      // OUSD PRIME (vault 5), supplied by Veda for SDP, November 2026.
-      // biome-ignore lint/security/noSecrets: vault state address constant, not a secret
-      "5qXvYYBRWwW9JYgFAfu3TpWLRaeJ31sEWNWW2cSvU8ZV",
-    ],
+    // Every vault Veda supplied for SDP (USDC PRIME and OUSD PRIME, November
+    // 2026). To hide one, list the others' `vaultStateAddress` instead.
+    veda: VEDA_MAINNET_VAULTS.map((vault) => vault.vaultStateAddress),
     jupiter_lend: [
       // The USDT market, the only market the Jupiter Lend client admits.
       WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address,
@@ -99,17 +96,14 @@ export const EARN_SHELF = {
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "7319GuA3DwpJV1SHKKbyLp9MZwiopfc9rUKqZqWJua7J",
     ],
-    veda: [
-      // Veda's devnet Test Vault (USDC).
-      // biome-ignore lint/security/noSecrets: vault state address constant, not a secret
-      "3wbKP5UGLT7gAZBAsLjvPC1NbfnWKtT3Dq7cniMWkzfU",
-    ],
+    // Veda's devnet Test Vault (USDC).
+    veda: VEDA_DEPLOYMENTS.devnet?.vaultStateAddresses ?? [],
   },
 } as const satisfies EarnShelf;
 
 /** The fields the shelf reads from a strategy, in the read model's spelling. */
 export interface EarnShelfStrategy {
-  readonly hostCluster: string;
+  readonly hostCluster: SolanaCluster;
   readonly provider: string;
   readonly providerReference: string;
 }
@@ -125,16 +119,14 @@ export interface EarnShelfEntry {
  * through these, never `EARN_SHELF` directly, so a test can swap the whole
  * shelf by spreading `earnShelfPredicates(testShelf)` over the original module
  * (see `apps/sdp-api/src/test/helpers/earn-shelf.ts`).
- * Every lookup guards the open strings it is given, so an unknown cluster or
- * provider reads as "not on the shelf".
+ * The provider is an open string, so an unknown one (a prototype key included)
+ * reads as "not on the shelf".
  */
 export function earnShelfPredicates(shelf: EarnShelf) {
-  const listed = (cluster: string, provider: string): readonly string[] => {
-    if (!Object.hasOwn(shelf, cluster)) return [];
-    // SAFETY: `Object.hasOwn` just proved `cluster` is a key of the shelf.
-    const byProvider = shelf[cluster as SolanaCluster];
+  const listed = (cluster: SolanaCluster, provider: string): readonly string[] => {
+    const byProvider = shelf[cluster];
     if (!Object.hasOwn(byProvider, provider)) return [];
-    // SAFETY: as above, for the provider key.
+    // SAFETY: `Object.hasOwn` just proved `provider` is a key of this cluster's shelf.
     return byProvider[provider as EarnProviderId] ?? [];
   };
   const providers: readonly EarnProviderId[] = EARN_PROVIDERS.filter((provider) =>

@@ -84,23 +84,6 @@ const mocks = vi.hoisted(() => ({
   strategyClusters: [] as Array<SolanaCluster | undefined>,
 }));
 
-// Pin the guide's behavior, not the shipped picks: every fixture vault is on
-// both clusters' shelves for each provider the real shelf offers.
-vi.mock("@sdp/types/earn-shelf", async (original) => {
-  const actual = await original<typeof import("@sdp/types/earn-shelf")>();
-  const fixtureReferences = [
-    "JupiterUSDT111111111111111111111111111111",
-    "Kvault11111111111111111111111111111111111",
-    "KvaultGrowth111111111111111111111111111111",
-    "KvaultMainnet111111111111111111111111111111",
-    "VedaVault1111111111111111111111111111111111",
-  ];
-  const listed = Object.fromEntries(
-    actual.EARN_SHELF_PROVIDERS.map((provider) => [provider, fixtureReferences])
-  );
-  const shelf = { devnet: listed, "mainnet-beta": listed };
-  return { ...actual, ...actual.earnShelfPredicates(shelf) };
-});
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useDashboardWorkspace: () => ({ sdpEnvironment: mocks.environment }),
