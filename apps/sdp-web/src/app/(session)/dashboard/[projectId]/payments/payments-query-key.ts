@@ -39,6 +39,11 @@ export const paymentsQueryKeys = {
     pageSize: number;
     status: PaymentRequestStatus | null;
   }) => ["payment-requests", page, pageSize, status] as const,
+  /** Every page and filter of the Requests list. */
+  isPaymentRequestsKey: (key: Arguments) => Array.isArray(key) && key[0] === "payment-requests",
+  /** The contacts the Pay, Deposit and schedule pickers share. */
+  isActionCounterpartiesKey: (key: Arguments) => key === paymentsQueryKeys.actionCounterparties(),
+  isCounterpartyDirectoryKey: (key: Arguments) => key === paymentsQueryKeys.counterpartyDirectory(),
   requirementsStatusPoll: ({ subjectKey }: { subjectKey: string }) =>
     ["counterparty-requirements-status-poll", subjectKey] as const,
   /** The counterparty lists a new counterparty or account appears in. */

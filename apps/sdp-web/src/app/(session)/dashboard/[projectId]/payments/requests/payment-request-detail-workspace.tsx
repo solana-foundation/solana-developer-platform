@@ -43,6 +43,7 @@ import { transactionHref } from "@/lib/payments-routes";
 import { downloadSolanaQrCode } from "@/lib/solana-qr";
 import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { useDropDashboardReads } from "@/lib/use-drop-dashboard-reads";
 import { createdRequestLinkCopied, forgetCreatedRequestLink } from "./created-request-link";
 import { REQUEST_STATUS_TONE, REQUEST_STATUS_TRANSLATION_KEYS } from "./payment-request-status";
 import {
@@ -334,6 +335,7 @@ function RequestPaymentLink({
 function RequestDangerZone({ requestId }: { requestId: string }) {
   const t = useTranslations();
   const router = useRouter();
+  const dropReads = useDropDashboardReads();
   const [confirming, setConfirming] = useState(false);
   const [canceling, setCanceling] = useState(false);
 
@@ -343,6 +345,8 @@ function RequestDangerZone({ requestId }: { requestId: string }) {
     setCanceling(false);
     setConfirming(false);
     if (result.ok) {
+      // The list read before the cancel still shows the request open.
+      await dropReads(paymentsQueryKeys.isPaymentRequestsKey);
       toast.success(t("DashboardPayments.requestDetail.requestCanceled"));
     } else {
       toast.error(t("DashboardPayments.requestDetail.cancelFailed"), {

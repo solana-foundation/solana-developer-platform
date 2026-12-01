@@ -4,6 +4,7 @@ import { useCallback } from "react";
 import { useSWRConfig } from "swr";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { type DashboardRead, useDashboardRead } from "@/lib/dashboard-read";
+import { useDropDashboardReads } from "@/lib/use-drop-dashboard-reads";
 import {
   type CounterpartyDirectory,
   fetchCounterpartyDirectoryFromBrowser,
@@ -23,17 +24,16 @@ type DirectoryPlacement = "on_screen" | "off_screen";
 
 /**
  * After a contact is created or deleted, the Contact list and the contacts the Pay, Deposit and
- * schedule pickers share are read again. A revalidation reaches only a key's mounted readers, so
- * a list off screen is dropped instead: its next reader starts from a fresh read, never from
- * this session's cached one. The list on screen revalidates in place and keeps its rows.
+ * schedule pickers share are read again. The pickers are never on screen beside these writes,
+ * so their contacts are dropped; the Contact list revalidates in place when it is on screen
+ * and is dropped when it is not.
  */
 export function useContactsChanged(): (directory: DirectoryPlacement) => Promise<void> {
   const { mutate } = useSWRConfig();
+  const drop = useDropDashboardReads();
   return useCallback(
     async (directory) => {
-      const dropPickerContacts = mutate(paymentsQueryKeys.actionCounterparties(), undefined, {
-        revalidate: false,
-      });
+      const dropPickerContacts = drop(paymentsQueryKeys.isActionCounterpartiesKey);
       switch (directory) {
         case "on_screen":
           await Promise.all([
@@ -43,7 +43,7 @@ export function useContactsChanged(): (directory: DirectoryPlacement) => Promise
           return;
         case "off_screen":
           await Promise.all([
-            mutate(paymentsQueryKeys.counterpartyDirectory(), undefined, { revalidate: false }),
+            drop(paymentsQueryKeys.isCounterpartyDirectoryKey),
             dropPickerContacts,
           ]);
           return;
@@ -51,6 +51,6 @@ export function useContactsChanged(): (directory: DirectoryPlacement) => Promise
           return directory satisfies never;
       }
     },
-    [mutate]
+    [mutate, drop]
   );
 }

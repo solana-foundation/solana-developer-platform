@@ -18,6 +18,7 @@ import {
   formatDateTime,
   formatDecimalAmount,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-presentation";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { WizardFrame } from "@/components/wizard-frame";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
@@ -28,6 +29,7 @@ import { type DashboardFetchResult, dashboardFetch } from "@/lib/dashboard-fetch
 import { fetchResultAnswer } from "@/lib/idempotency";
 import { PAYMENT_REQUESTS_HREF, paymentRequestHref } from "@/lib/payments-routes";
 import { useProjectHref } from "@/lib/use-dashboard-project";
+import { useDropDashboardReads } from "@/lib/use-drop-dashboard-reads";
 import { useOutcomeUnknownNotice } from "@/lib/use-outcome-unknown";
 import { noteCreatedRequestLink } from "./created-request-link";
 import { expiresAtForAction, settleExpiresAt } from "./payment-request-expiry";
@@ -276,6 +278,7 @@ export function PaymentRequestCreateWorkspace({
 function PaymentRequestCreateForm({ wallets, walletsError }: PaymentRequestCreateWorkspaceProps) {
   const t = useTranslations();
   const notice = useOutcomeUnknownNotice(null);
+  const dropReads = useDropDashboardReads();
   const locale = useLocale();
   const router = useRouter();
   const projectHref = useProjectHref();
@@ -349,6 +352,8 @@ function PaymentRequestCreateForm({ wallets, walletsError }: PaymentRequestCreat
         return;
       }
       setLinkCreated(true);
+      // The list read before this request was made no longer holds it.
+      await dropReads(paymentsQueryKeys.isPaymentRequestsKey);
       created = res.data?.data;
     } finally {
       setSubmitting(false);
