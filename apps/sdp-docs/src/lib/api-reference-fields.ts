@@ -321,6 +321,8 @@ function unpositioned(nodes: BlockNode[]): BlockNode[] {
 function responseTabs(list: List, where: string): FlowElement {
   const entries = list.children.map((item) => statusOf(item, where));
   const bodies = new Map(entries.map((entry) => [entry.status, entry.body]));
+  // A status is a tab's value and key, so two of one would leave a tab with two panels.
+  if (bodies.size < entries.length) throw new Error(`${where}: Responses lists a status twice`);
   // Every copy is taken from the Markdown's own nodes before any body is laid out.
   const shown = entries.map((entry) => {
     const listed = sameFieldsAs(entry.body);

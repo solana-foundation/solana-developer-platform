@@ -655,6 +655,13 @@ describe("the operation's fields on the page", () => {
     );
   });
 
+  it("fails a page that lists a status twice", () => {
+    assert.throws(
+      () => laidOut(REFERENCE_PATH, body.replace("- **`409`**", "- **`404`**")),
+      /create-widget\.mdx: Responses lists a status twice/
+    );
+  });
+
   it("leaves a description's own bullets as prose, neither counted nor folded", () => {
     const [ok] = panels;
     assert.ok(ok);
