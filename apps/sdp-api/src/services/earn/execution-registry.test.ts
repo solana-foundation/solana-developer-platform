@@ -116,7 +116,17 @@ describe("resolveVaultDirectClient", () => {
    * wrote them, so it must keep failing closed exactly like a never-known id.
    */
   it("answers null for anything this deployment cannot execute", () => {
-    for (const provider of ["ground", "upshift", "perena", "not-a-provider", "__proto__", ""]) {
+    for (const provider of [
+      "ground",
+      "upshift",
+      "perena",
+      "not-a-provider",
+      "__proto__",
+      // Inherited object keys must fail closed like any unknown id.
+      "toString",
+      "constructor",
+      "",
+    ]) {
       expect(
         resolveVaultDirectClient(executionEnv, provider, createVaultDeadline()),
         provider

@@ -7073,7 +7073,6 @@ describe("Payments routes — recurring", () => {
   );
 
   it("journals failed on-chain activation attempts and retries with a fresh signature", async () => {
-    const _sourceSigner = recurringExecution.sourceSigner();
     mockDistinctRecentBlockhashes();
     confirmTransactionMock
       .mockResolvedValueOnce({

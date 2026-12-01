@@ -358,7 +358,6 @@ typecheck using its real package name, and the required workspace/CI checks.
 ```bash
 pnpm --filter @sdp/earn test
 pnpm --filter @sdp/api exec vitest run \
-  src/services/earn-provider-registry.test.ts \
   src/services/earn/execution-registry.test.ts \
   src/services/provider-availability.service.test.ts \
   src/services/provider-availability.project.test.ts \

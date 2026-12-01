@@ -10,7 +10,6 @@ import { createPostgresEarnRepository } from "./earn.repository.postgres";
 
 const TEST_PROJECT_ID = "prj_earn_repo_test";
 const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const _DESTINATION = "4Nd1mYzL3T2fLGV1kZQcQq5o5FQMYuu1v6oCTKW6PYt5";
 // Bulk catalogue syncs land many rows on one sdp_iso_now() value, so every
 // list ORDER BY carries an id tiebreaker (see 0048_earn.sql). Pinning
 // created_at reproduces that case deterministically.
