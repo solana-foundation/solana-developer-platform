@@ -1,7 +1,8 @@
 "use client";
 
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { useMemo } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { useClientNow } from "@/lib/use-client-now";
@@ -39,23 +40,15 @@ function PlumeDetailsContent({
       ? Math.max(0, Math.ceil((now - Date.parse(snapshot.asOf)) / 60_000))
       : null;
   const isStale = age !== null && age > EARN_COMPOSITION_REFRESH_MINUTES;
-  const percent = new Intl.NumberFormat(locale, {
-    style: "percent",
-    maximumFractionDigits: 1,
-    minimumFractionDigits: 1,
-  });
-  const usd = new Intl.NumberFormat(locale, {
-    style: "currency",
-    currency: "USD",
-    maximumFractionDigits: 0,
-  });
-  // These are provider calendar dates in Eastern time, not instants to shift into the viewer's zone.
-  const deadline = new Intl.DateTimeFormat(locale, {
-    month: "short",
-    day: "numeric",
-    year: "numeric",
-    timeZone: "UTC",
-  });
+  const readTimestamp = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        dateStyle: "medium",
+        timeStyle: "short",
+        timeZone,
+      }),
+    [locale, timeZone]
+  );
   const hasHoldings =
     snapshot && (snapshot.allocations.length > 0 || Number(snapshot.unallocated.pct) > 0);
   return (
@@ -66,115 +59,16 @@ function PlumeDetailsContent({
         </p>
       ) : null}
       {section === "composition" ? (
-        <section className="min-w-0">
-          {hasHoldings ? (
-            <>
-              <p className="mb-3 text-secondary">
-                {t("DashboardMarkets.plumeDetails.compositionExplanation")}
-              </p>
-              <dl className="divide-y divide-border-subtle">
-                {snapshot.allocations.map((holding) => (
-                  <div key={holding.reserve} className="flex justify-between gap-4 py-2">
-                    <dt className="min-w-0 break-words">{holding.marketName}</dt>
-                    <dd className="shrink-0 tabular-nums">
-                      {percent.format(Number(holding.actualPct) / 100)}
-                    </dd>
-                  </div>
-                ))}
-                {Number(snapshot.unallocated.pct) > 0 ? (
-                  <div className="flex justify-between gap-4 py-2">
-                    <dt>{t("DashboardMarkets.plumeDetails.liquidAssets")}</dt>
-                    <dd className="shrink-0 tabular-nums">
-                      {percent.format(Number(snapshot.unallocated.pct) / 100)}
-                    </dd>
-                  </div>
-                ) : null}
-              </dl>
-              <p className="mt-3 text-tertiary">
-                {t("DashboardMarkets.plumeDetails.compositionNote")}
-              </p>
-            </>
-          ) : (
-            <p className="text-secondary">
-              {t("DashboardMarkets.plumeDetails.compositionUnavailable")}
-            </p>
-          )}
-        </section>
+        <PlumeCompositionSection hasHoldings={hasHoldings === true} snapshot={snapshot} />
       ) : null}
-      {section === "liquidity" ? (
-        <section className="min-w-0">
-          <p className="mb-3 text-secondary">
-            {t("DashboardMarkets.plumeDetails.liquidityExplanation")}
-          </p>
-          {snapshot?.liquiditySchedule?.length ? (
-            <dl className="divide-y divide-border-subtle">
-              {snapshot.liquiditySchedule.map((tier) => (
-                <div
-                  key={`${tier.date}-${tier.businessDays}`}
-                  className="flex items-center justify-between gap-4 py-2"
-                >
-                  <dt>
-                    {tier.businessDays === null
-                      ? t("DashboardMarkets.plumeDetails.scheduled")
-                      : t(
-                          tier.businessDays === 1
-                            ? "DashboardMarkets.plumeDetails.businessDayOne"
-                            : "DashboardMarkets.plumeDetails.businessDays",
-                          { days: tier.businessDays }
-                        )}
-                    <span className="block text-tertiary">
-                      {deadline.format(new Date(`${tier.date}T12:00:00Z`))}
-                    </span>
-                  </dt>
-                  <dd className="shrink-0 tabular-nums">{usd.format(tier.liquidityUsd)}</dd>
-                </div>
-              ))}
-            </dl>
-          ) : (
-            <p className="text-secondary">
-              {t("DashboardMarkets.plumeDetails.liquidityUnavailable")}
-            </p>
-          )}
-          <p className="mt-3 text-tertiary">{t("DashboardMarkets.plumeDetails.liquidityNote")}</p>
-        </section>
-      ) : null}
-      {section === "timing" ? (
-        <section className="min-w-0">
-          <dl className="space-y-4">
-            <div>
-              <dt className="font-medium">{t("DashboardMarkets.plumeDetails.deposit")}</dt>
-              <dd className="mt-1 text-secondary">
-                {t("DashboardMarkets.plumeDetails.depositTiming")}
-              </dd>
-            </div>
-            <div>
-              <dt className="font-medium">
-                {t("DashboardMarkets.plumeDetails.standardWithdrawal")}
-              </dt>
-              <dd className="mt-1 text-secondary">
-                {snapshot?.withdrawalMinimumHours === undefined
-                  ? t("DashboardMarkets.plumeDetails.waitUnavailable")
-                  : t("DashboardMarkets.plumeDetails.minimumWait", {
-                      hours: snapshot.withdrawalMinimumHours,
-                    })}
-              </dd>
-              <dd className="mt-1 text-tertiary">
-                {t("DashboardMarkets.plumeDetails.standardTiming")}
-              </dd>
-            </div>
-          </dl>
-        </section>
-      ) : null}
+      {section === "liquidity" ? <PlumeLiquiditySection snapshot={snapshot} /> : null}
+      {section === "timing" ? <PlumeTimingSection snapshot={snapshot} /> : null}
       <div className="mt-4 border-t border-border-subtle pt-3 text-tertiary">
         {snapshot ? (
           <>
             <p>
               {t("DashboardMarkets.plumeDetails.asOf", {
-                date: new Intl.DateTimeFormat(locale, {
-                  dateStyle: "medium",
-                  timeStyle: "short",
-                  timeZone,
-                }).format(new Date(snapshot.asOf)),
+                date: readTimestamp.format(new Date(snapshot.asOf)),
               })}
             </p>
             {!isStale ? (
@@ -198,5 +92,152 @@ function PlumeDetailsContent({
         </a>
       </div>
     </>
+  );
+}
+
+/** The holdings tab: one weight per reported asset, then the liquid share. */
+function PlumeCompositionSection({
+  hasHoldings,
+  snapshot,
+}: {
+  hasHoldings: boolean;
+  snapshot: Strategy["composition"] | undefined;
+}) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const percent = useMemo(
+    () =>
+      new Intl.NumberFormat(locale, {
+        style: "percent",
+        maximumFractionDigits: 1,
+        minimumFractionDigits: 1,
+      }),
+    [locale]
+  );
+  if (!snapshot || !hasHoldings) {
+    return (
+      <section className="min-w-0">
+        <p className="text-secondary">
+          {t("DashboardMarkets.plumeDetails.compositionUnavailable")}
+        </p>
+      </section>
+    );
+  }
+  return (
+    <section className="min-w-0">
+      <p className="mb-3 text-secondary">
+        {t("DashboardMarkets.plumeDetails.compositionExplanation")}
+      </p>
+      <dl className="divide-y divide-border-subtle">
+        {snapshot.allocations.map((holding) => (
+          <div key={holding.reserve} className="flex justify-between gap-4 py-2">
+            <dt className="min-w-0 break-words">{holding.marketName}</dt>
+            <dd className="shrink-0 tabular-nums">
+              {percent.format(Number(holding.actualPct) / 100)}
+            </dd>
+          </div>
+        ))}
+        {Number(snapshot.unallocated.pct) > 0 ? (
+          <div className="flex justify-between gap-4 py-2">
+            <dt>{t("DashboardMarkets.plumeDetails.liquidAssets")}</dt>
+            <dd className="shrink-0 tabular-nums">
+              {percent.format(Number(snapshot.unallocated.pct) / 100)}
+            </dd>
+          </div>
+        ) : null}
+      </dl>
+      <p className="mt-3 text-tertiary">{t("DashboardMarkets.plumeDetails.compositionNote")}</p>
+    </section>
+  );
+}
+
+/** The liquidity tab: the provider's cumulative redemption commitments by deadline. */
+function PlumeLiquiditySection({ snapshot }: { snapshot: Strategy["composition"] | undefined }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const usd = useMemo(
+    () =>
+      new Intl.NumberFormat(locale, {
+        style: "currency",
+        currency: "USD",
+        maximumFractionDigits: 0,
+      }),
+    [locale]
+  );
+  // These are provider calendar dates in Eastern time, not instants to shift into the viewer's zone.
+  const deadline = useMemo(
+    () =>
+      new Intl.DateTimeFormat(locale, {
+        month: "short",
+        day: "numeric",
+        year: "numeric",
+        timeZone: "UTC",
+      }),
+    [locale]
+  );
+  return (
+    <section className="min-w-0">
+      <p className="mb-3 text-secondary">
+        {t("DashboardMarkets.plumeDetails.liquidityExplanation")}
+      </p>
+      {snapshot?.liquiditySchedule?.length ? (
+        <dl className="divide-y divide-border-subtle">
+          {snapshot.liquiditySchedule.map((tier) => (
+            <div
+              key={`${tier.date}-${tier.businessDays}`}
+              className="flex items-center justify-between gap-4 py-2"
+            >
+              <dt>
+                {tier.businessDays === null
+                  ? t("DashboardMarkets.plumeDetails.scheduled")
+                  : t(
+                      tier.businessDays === 1
+                        ? "DashboardMarkets.plumeDetails.businessDayOne"
+                        : "DashboardMarkets.plumeDetails.businessDays",
+                      { days: tier.businessDays }
+                    )}
+                <span className="block text-tertiary">
+                  {deadline.format(new Date(`${tier.date}T12:00:00Z`))}
+                </span>
+              </dt>
+              <dd className="shrink-0 tabular-nums">{usd.format(tier.liquidityUsd)}</dd>
+            </div>
+          ))}
+        </dl>
+      ) : (
+        <p className="text-secondary">{t("DashboardMarkets.plumeDetails.liquidityUnavailable")}</p>
+      )}
+      <p className="mt-3 text-tertiary">{t("DashboardMarkets.plumeDetails.liquidityNote")}</p>
+    </section>
+  );
+}
+
+/** The timing tab: the standard routes' published expectations, gaps stated as gaps. */
+function PlumeTimingSection({ snapshot }: { snapshot: Strategy["composition"] | undefined }) {
+  const t = useTranslations();
+  return (
+    <section className="min-w-0">
+      <dl className="space-y-4">
+        <div>
+          <dt className="font-medium">{t("DashboardMarkets.plumeDetails.deposit")}</dt>
+          <dd className="mt-1 text-secondary">
+            {t("DashboardMarkets.plumeDetails.depositTiming")}
+          </dd>
+        </div>
+        <div>
+          <dt className="font-medium">{t("DashboardMarkets.plumeDetails.standardWithdrawal")}</dt>
+          <dd className="mt-1 text-secondary">
+            {snapshot?.withdrawalMinimumHours === undefined
+              ? t("DashboardMarkets.plumeDetails.waitUnavailable")
+              : t("DashboardMarkets.plumeDetails.minimumWait", {
+                  hours: snapshot.withdrawalMinimumHours,
+                })}
+          </dd>
+          <dd className="mt-1 text-tertiary">
+            {t("DashboardMarkets.plumeDetails.standardTiming")}
+          </dd>
+        </div>
+      </dl>
+    </section>
   );
 }

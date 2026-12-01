@@ -22,6 +22,12 @@ import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useCopy } from "@/lib/use-copy";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useEarnStrategies } from "./earn-data";
+import {
+  type EarnProviderAccess,
+  type EarnVaultDepositAvailability,
+  earnVaultDepositAvailability,
+  earnVaultDepositOnlyEnvironment,
+} from "./earn-deposit-availability";
 import { earnProviderLabel, earnStrategyLiquidityLabel } from "./earn-format";
 import {
   buildEarnIntegrationSections,
@@ -30,12 +36,6 @@ import {
 } from "./earn-integration-snippets";
 import { formatProviderApy } from "./earn-market-presentation";
 import { EarnStrategyDetails } from "./earn-strategy-details";
-import {
-  type EarnProviderAccess,
-  type EarnVaultDepositAvailability,
-  earnVaultDepositAvailability,
-  earnVaultDepositOnlyEnvironment,
-} from "./earn-deposit-availability";
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsModal } from "./strategy-details-modal";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";

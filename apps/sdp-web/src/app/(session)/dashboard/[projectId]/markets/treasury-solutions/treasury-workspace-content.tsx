@@ -54,6 +54,7 @@ import {
   EarnRowIdentity,
   EarnSummary,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-blocks";
+import { EarnStrategyDetails } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy-details";
 import {
   EARN_TABLE,
   EARN_TABLE_FRAME,
@@ -66,6 +67,7 @@ import {
   earnVaultPositionStatusLabels,
   earnVaultWithdrawalUiState,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-ui-state";
+import { StrategyDetailsRow } from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-details-disclosure";
 import {
   EarnSummarySkeleton,
   EarnTableSkeleton,
@@ -88,8 +90,6 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { formatDateTime } from "@/lib/date-format";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { EarnStrategyDetails } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-strategy-details";
-import { StrategyDetailsRow } from "@/app/(session)/dashboard/[projectId]/markets/earn/strategy-details-disclosure";
 import {
   isOpenVaultPosition,
   type TreasuryAllocation,

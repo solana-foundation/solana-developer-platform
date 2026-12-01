@@ -664,7 +664,11 @@ export function EarnOperationReview({
     operation.terms.expiresAt !== null && Date.parse(operation.terms.expiresAt) <= Date.now();
 
   const { busy, error, act } = useEarnOperationActions(operation, onUpdated, update, refresh);
+  // The review's in-flight flag is live state the hosting dialog gates its own
+  // controls on; reporting it keeps the operation actions owned by the review
+  // that runs them, with nothing but the flag leaving the child.
   useEffect(() => {
+    // react-doctor-disable-next-line no-prop-callback-in-effect, no-pass-live-state-to-parent -- the flag reports an operation in flight, not render state for the parent to derive from
     onPendingChange?.(busy);
   }, [busy, onPendingChange]);
 
