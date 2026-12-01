@@ -1,5 +1,7 @@
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import type { SdpReleaseChannel } from "@sdp/types/release-channels";
 import type { OrganizationRole } from "@sdp/types/roles";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { type Address, address, getBase58Decoder, type Signature, signature } from "@solana/kit";
 import type { ReactNode } from "react";
 import type { WalletListEntry } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-list-schema";
@@ -8,6 +10,7 @@ import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { EnglishI18n } from "./i18n";
 import { PRODUCTION_PROJECT, SANDBOX_PROJECT } from "./projects";
 import { dashboardFlagsAt } from "./release-channel-flags";
+import { requiredWellKnownMint } from "./well-known-mints";
 
 function syntheticBytes(length: number, index: number): Uint8Array {
   const bytes = new Uint8Array(length).fill(7);
@@ -25,6 +28,18 @@ function syntheticBytes(length: number, index: number): Uint8Array {
 export function syntheticWalletAddress(index: number): Address {
   return address(getBase58Decoder().decode(syntheticBytes(32, index)));
 }
+
+/**
+ * 4,000 USDC as a Sandbox wallet's balance read returns it. A Sandbox Project runs on devnet,
+ * where the API prices nothing, so the balance carries no USD value: USDC is valued by its mint.
+ */
+export const DEVNET_USDC_BALANCE: CustodyWalletTokenBalance = {
+  token: WELL_KNOWN_TOKENS.USDC.symbol,
+  mint: requiredWellKnownMint("USDC", "devnet"),
+  amount: "4000000000",
+  uiAmount: "4000",
+  decimals: WELL_KNOWN_TOKENS.USDC.mints.devnet.decimals,
+};
 
 /** A listed wallet with every field present, so the same value seeds the list and answers it. */
 export type ListedWallet = Required<WalletListEntry>;

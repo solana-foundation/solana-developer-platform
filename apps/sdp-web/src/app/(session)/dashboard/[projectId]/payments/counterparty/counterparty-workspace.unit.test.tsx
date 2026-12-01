@@ -5,6 +5,7 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ZodError } from "zod";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
 import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import { seedDashboardRead } from "@/lib/seed-dashboard-read";
@@ -21,10 +22,11 @@ import { refreshFailedLine } from "@/test/read-status";
 import { CachedRead, refocusAfterThrottle } from "@/test/swr";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 import { filterDirectory } from "./counterparty-directory-filter";
-import type {
-  CounterpartyDirectory,
-  DirectoryAddress,
-  DirectoryCounterparty,
+import {
+  type CounterpartyDirectory,
+  type DirectoryAddress,
+  type DirectoryCounterparty,
+  fetchCounterpartyDirectoryFromBrowser,
 } from "./counterparty-page.data";
 import { CounterpartyWorkspace } from "./counterparty-workspace";
 
@@ -142,6 +144,36 @@ describe("filterDirectory", () => {
     expect(filterDirectory([withAddress, withoutAddress], addresses, { query: needle })).toEqual([
       withAddress,
     ]);
+  });
+});
+
+describe("fetchCounterpartyDirectoryFromBrowser", () => {
+  it("keeps the contacts and the addresses already read when an address page's body is cut off", async () => {
+    const firstPage = Array.from({ length: 100 }, (_, index) => ({
+      counterpartyId: withAddress.id,
+      address: syntheticWalletAddress(index),
+    }));
+    answerAddresses = () => dashboardDataResponse(200, { accounts: firstPage, total: 150 });
+    stubDashboardFetch((request) => {
+      if (request.path === CONTACTS_PATH) return answerContacts();
+      if (request.path === ADDRESSES_PATH) return answerAddresses();
+      if (request.path === "/api/dashboard/counterparty/accounts?page=2&pageSize=100") {
+        return new Response('{"data":{"accounts":[', { status: 200 });
+      }
+      throw new Error(`No answer for ${request.method} ${request.path}`);
+    });
+
+    await expect(fetchCounterpartyDirectoryFromBrowser()).resolves.toEqual({
+      counterparties: [withAddress, withoutAddress],
+      total: 2,
+      addresses: { status: "failed", accounts: firstPage, total: 150 },
+    });
+  });
+
+  it("rejects an address page whose body breaks the schema", async () => {
+    answerAddresses = () => dashboardDataResponse(200, { accounts: "unreadable", total: 1 });
+
+    await expect(fetchCounterpartyDirectoryFromBrowser()).rejects.toBeInstanceOf(ZodError);
   });
 });
 

@@ -183,16 +183,21 @@ describe("a transaction's page", () => {
     expect(screen.queryByText("View in Payments")).toBeNull();
   });
 
-  it("says in place when a payment's transfer cannot be read, and reads it again on retry", async () => {
+  it("keeps a payment's ledger record when its transfer cannot be read, and reads it again on retry", async () => {
     let answer = () => dashboardErrorResponse(503, "Upstream timed out");
     stubDashboardFetch(() => answer());
     await renderPayment(LEDGER_PAYMENT, null);
 
     const failed = await screen.findByRole("alert");
-    expect(failed.textContent).toContain("Couldn't load this transaction");
+    expect(failed.textContent).toContain("Couldn't load this payment's details");
+    expect(screen.getByText("Confirmed")).toBeDefined();
+    expect(screen.getByText("12.50 ACME")).toBeDefined();
+    expect(screen.getByText("sig_pay")).toBeDefined();
+    expect(screen.queryByText("Network fee")).toBeNull();
     answer = () => dashboardDataResponse(200, { transfer: PAYMENT_TRANSFER });
-    fireEvent.click(required(failed.querySelector("button")));
+    fireEvent.click(within(failed).getByRole("button", { name: "Retry" }));
 
-    expect(await screen.findByText("Confirmed")).toBeDefined();
+    expect(await screen.findByText("Network fee")).toBeDefined();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });

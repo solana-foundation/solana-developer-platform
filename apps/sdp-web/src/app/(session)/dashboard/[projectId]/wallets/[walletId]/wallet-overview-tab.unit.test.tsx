@@ -1,6 +1,4 @@
 // @vitest-environment jsdom
-import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
@@ -14,23 +12,13 @@ import { stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { pinReadClock, refreshFailedLine } from "@/test/read-status";
 import { required } from "@/test/required";
-import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
-import { requiredWellKnownMint } from "@/test/well-known-mints";
+import { DEVNET_USDC_BALANCE, syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 import type { WalletPageView } from "./wallet-detail.shared";
 import { WalletOverviewTab } from "./wallet-overview-tab";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const UNAVAILABLE = "Tracked balances are unavailable right now. Showing wallet-reported balance.";
-
-// A Sandbox Project runs on devnet, where the API prices nothing: USDC is valued by its mint.
-const USDC_BALANCE: CustodyWalletTokenBalance = {
-  token: WELL_KNOWN_TOKENS.USDC.symbol,
-  mint: requiredWellKnownMint("USDC", "devnet"),
-  amount: "4000000000",
-  uiAmount: "4000",
-  decimals: WELL_KNOWN_TOKENS.USDC.mints.devnet.decimals,
-};
 
 const wallet: WalletPageView = {
   walletId: "wallet_one",
@@ -115,7 +103,7 @@ describe("WalletOverviewTab balance", () => {
     const revisit = await renderOverview([
       seedDashboardRead(
         custodyQueryKeys.walletBalances({ walletId: "wallet_one" }),
-        Promise.resolve([USDC_BALANCE])
+        Promise.resolve([DEVNET_USDC_BALANCE])
       ),
     ]);
     moveClock("2026-12-01T12:00:00.000Z");

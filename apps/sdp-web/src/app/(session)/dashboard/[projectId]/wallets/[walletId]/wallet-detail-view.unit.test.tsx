@@ -1,7 +1,5 @@
 // @vitest-environment jsdom
 
-import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type State, SWRConfig, unstable_serialize } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,6 +22,7 @@ import { stubMatchMedia } from "@/test/media-queries";
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { required } from "@/test/required";
 import {
+  DEVNET_USDC_BALANCE,
   syntheticWalletAddress,
   syntheticWalletSignature,
   WalletsTestWorkspace,
@@ -35,19 +34,9 @@ import { WalletDetailView } from "./wallet-detail-view";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-const USDC = WELL_KNOWN_TOKENS.USDC;
-// A Sandbox Project runs on devnet, where the API prices nothing: USDC is valued by its mint.
 const USDC_MINT = requiredWellKnownMint("USDC", "devnet");
 const WALLET_PATH = `/dashboard/${SANDBOX_PROJECT.id}/wallets/wallet_one`;
 const ACTIVITY_PATH = "/api/dashboard/wallets/wallet_one/activity";
-
-const USDC_BALANCE: CustodyWalletTokenBalance = {
-  token: USDC.symbol,
-  mint: USDC_MINT,
-  amount: "4000000000",
-  uiAmount: "4000",
-  decimals: USDC.mints.devnet.decimals,
-};
 
 const OUTGOING_ROW = {
   id: "payment-xfr_7c1c0000c1c7",
@@ -179,7 +168,7 @@ beforeEach(() => {
   resetDashboardNavigation();
   stubClerkSession();
   stubMatchMedia();
-  vi.spyOn(balancesData, "fetchWalletBalance").mockResolvedValue([USDC_BALANCE]);
+  vi.spyOn(balancesData, "fetchWalletBalance").mockResolvedValue([DEVNET_USDC_BALANCE]);
 });
 
 afterEach(() => {

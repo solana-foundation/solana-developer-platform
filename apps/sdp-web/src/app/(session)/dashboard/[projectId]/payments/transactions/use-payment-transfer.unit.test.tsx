@@ -49,10 +49,18 @@ describe("usePaymentTransfer", () => {
     expect(read).toHaveBeenCalledTimes(4);
   });
 
-  it("leaves a pending ramp to the ramp's own poll", async () => {
+  it("reads a ramp waiting on its deposit every 3 seconds until a read says it is final", async () => {
     const read = await watch({ ...PAYMENT_TRANSFER, type: "offramp", status: "awaiting_payment" });
-    await elapse(WATCH_REFRESH_MS * 2);
-    expect(read).toHaveBeenCalledTimes(1);
+    await elapse(3_000);
+    expect(read).toHaveBeenCalledTimes(2);
+    await elapse(3_000);
+    expect(read).toHaveBeenCalledTimes(3);
+
+    read.mockResolvedValue({ ...PAYMENT_TRANSFER, type: "offramp", status: "completed" });
+    await elapse(3_000);
+    expect(read).toHaveBeenCalledTimes(4);
+    await elapse(3_000 * 3);
+    expect(read).toHaveBeenCalledTimes(4);
   });
 
   it("does not read a pending payment again while its tab is hidden", async () => {
