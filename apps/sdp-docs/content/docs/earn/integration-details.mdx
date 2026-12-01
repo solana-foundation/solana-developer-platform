@@ -31,7 +31,7 @@ Every operation says what to do next in `nextAction`:
 | `nextAction.type` | What to do |
 | --- | --- |
 | `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
-| `select_option` | Choose an `id` from `terms.options` and call `/refresh` with it as `optionId`. Review the new transaction. |
+| `select_option` | Choose an `id` from `terms.options` and call `/refresh` with it as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
 | `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP requests the custody provider's signature. |
 | `sign_in_provider` | SDP custody wallets only. Sign at the custody provider by following `instructions`, or `handoffUrl` when present, then keep polling. Don't call `/submit` again. |
@@ -45,7 +45,8 @@ reviews it.
 These calls live under `/v1/operations/{operationId}`. SDP sends a transaction
 only after you call `/submit`, and there's no separate approval step. `actionId`
 and `version` identify the exact transaction you were shown. Each refresh
-issues a new pair, and submitting an old pair returns `409`.
+issues a new pair, and submitting an old pair returns `409`. Submit and refresh
+with the API key that prepared the operation: another key gets `409`.
 
 Signing or broadcasting outside SDP doesn't update the operation. Send the same
 signed transaction to `/submit` even if you already broadcast it yourself, so
@@ -79,8 +80,8 @@ treat the hold as proof of nonexecution.
 
 ## Refresh and cancel
 
-Both work only while an operation waits for a route choice (`select_option`),
-before SDP gives you a transaction to sign:
+For an owner address, both work only while an operation waits for a route
+choice (`select_option`), before SDP gives you a transaction to sign:
 
 - **Refresh** picks a withdrawal route and prepares its transaction. It doesn't
   sign, send or cancel anything. The chosen route stays fixed.
@@ -98,6 +99,14 @@ still sign and broadcast that transaction. SDP can't revoke a signature or pull
 a broadcast transaction back. If the customer declines to sign, close the
 prompt. Nothing executes, and you don't need to call SDP.
 
+The other `409` reasons:
+
+| `details.reason` | When |
+| --- | --- |
+| `stale_operation_action` | The `actionId` and `version` aren't the current pair, for example after a refresh. |
+| `operation_in_progress` | SDP is working on the operation at that moment, such as sending an accepted submit. Poll it, or retry shortly. |
+| `operation_not_cancellable` | A `/cancel` while `canCancel` is `false`. |
+
 ## Recover expired withdrawal escrow
 
 A queued withdrawal that isn't filled before its deadline can leave its shares
@@ -111,7 +120,7 @@ Select it with `/refresh`, review the new transaction, then sign and submit as
 usual. Recovery returns the shares to the same owner. It doesn't pay out the
 deposit token. Once SDP verifies the transaction and the provider's outcome,
 the result has `settlementOutcome: "recovered"` with the returned share mint and
-amount.
+amount. The original withdrawal then reads `cancelled`, with no payout.
 
 Each preparation checks up to three recorded requests, oldest first, and offers
 the first escrow that can still be recovered. It skips closed requests and
@@ -157,16 +166,20 @@ decides that only after the blockhash expires and two finalized-history checks,
 at least 30 seconds apart, both miss the transaction. The second check must
 miss it on every RPC endpoint SDP uses, with at least two different endpoints
 answering. With only one endpoint, the outcome stays pending. Once SDP proves
-the release never ran, the redemption address is free and you can prepare a
-new release.
+the release never ran, it drops its hold on the redemption address and you can
+prepare a new release.
 
 ## Retries and idempotency
 
 Generate a new `Idempotency-Key` for each request and save it with the body
 before you send it. After an uncertain response, such as a timeout or a `5xx`,
 resend the same body with the same key, including the same signed transaction.
-SDP returns the original response. Don't rebuild a retry from a newer quote or
-balance.
+Don't rebuild a retry from a newer quote or balance.
+
+For 24 hours SDP returns the original response. While the original is still
+running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
+`Retry-After`. If a retry returns the same `5xx`, or the 24 hours have passed,
+read the operation instead.
 
 To resume work you already started, list `GET /v1/operations?ownerAddress=...`
 and continue from each operation's `nextAction` instead of preparing another
@@ -180,8 +193,8 @@ owner filter for owner-address operations. Poll quickly right after a user
 acts, then back off while a provider settles. Reading a status never runs
 anything.
 
-Replaying a refresh with its original key returns the original response, even
-after a later submit. It doesn't build anything new. Read
+For 24 hours, replaying a refresh with its original key returns the original
+response, even after a later submit. It doesn't build anything new. Read
 `GET /v1/operations/{operationId}` for the current state.
 
 After you submit, start over with a new key only when the operation is `failed`
@@ -189,8 +202,9 @@ because the transaction was definitively rejected or proven never to have run.
 `REDEMPTION_SUPERSEDED` ends tracking without that proof, so never retry it
 automatically.
 
-A definitive refusal from the fee sponsor's transaction signing call ends the
-operation `failed` with `SIGNING_REJECTED` and `nextAction: null`. Retrying the
+SDP sponsors fees only for SDP custody wallets. For those, a definitive refusal
+from the fee sponsor's transaction signing call ends the operation `failed`
+with `SIGNING_REJECTED` and `nextAction: null`. Retrying the
 same transaction will not help; check the transaction and sponsorship policy
 before preparing a corrected one with a new key. Its sponsorship reservation is
 released. Fee-payer discovery failures, sponsor authentication failures and
@@ -221,12 +235,12 @@ value. Keep the holding visible; never replace its missing value with zero.
 
 | Cost | What you can know |
 | --- | --- |
-| Network fees and rent | The owner pays them, unless you set a separate `feePayer`, which must also sign. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
+| Network fees and rent | For an owner address, the owner pays them unless you set a separate `feePayer`, which must also sign. SDP can sponsor an SDP custody wallet's fees. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
 | Provider costs | Management, performance, swap and redemption charges depend on the strategy and route. Show the provider's metadata and the reviewed estimate. A queue discount also lowers proceeds. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
-`terms.fees` lists the known fees for the transaction. `null` means they're
-unavailable, not free. The field also doesn't cover ongoing provider costs.
+`terms.fees` is `null` today, which doesn't mean free: Earn doesn't itemize
+transaction fees or ongoing provider costs.
 `rate.value` is the APY the provider reports. It isn't a promise of returns
 after costs, and Earn doesn't normalize rates across providers into one net
 yield.
@@ -244,9 +258,7 @@ ACL policy. A listing doesn't prove an arbitrary token can be deposited or
 moved. Issuer freezes, delegates and transfer restrictions can still affect
 holdings and exits.
 
-SDP's [tokenization tools](/docs/tokens/tokenize-an-asset) are a separate
-module with their own availability. Earn doesn't issue tokens, configure access
-lists or enroll issuer policies.
+Earn doesn't issue tokens, configure access lists or enroll issuer policies.
 
 ## Provider eligibility
 

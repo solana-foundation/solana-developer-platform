@@ -30,10 +30,10 @@ Use a position's `id` as the `positionId` when you
 `ownerAddress`, the list covers every position your key can see in the
 project. See [position filters](/docs/reference/api/earn/list-earn-core-positions).
 
-The list leaves out tracked holdings that a read finds empty, so track an
-outstanding withdrawal through its operation. Pages still fill up: when
-`hasMore` is `true`, the page has `limit` holdings. Pass its `nextCursor` as
-`before` to read the next page.
+The list leaves out a holding once SDP closes it: after a full exit, or when a
+read finds it empty with nothing pending. Pages still fill up: when `hasMore` is
+`true`, the page has `limit` holdings. Pass its `nextCursor` as `before` to
+read the next page.
 
 ## Read one position
 
@@ -62,8 +62,9 @@ curl -sS "https://api-devnet.solana.com/v1/earn/positions/<position-id>" \
   filter.
 - Reading a discovered holding doesn't start tracking it. If SDP already tracks
   it, the response includes the tracked `id`.
-- An unknown position, or one outside your project, returns `404`. A
-  discovered holding SDP can't verify right now returns `503`.
+- An unknown position, one outside your project, or a closed one read without
+  `afterMovementIds` returns `404`. A discovered holding SDP can't verify right
+  now returns `503`.
 - A balance read right after a transaction can lag. Once the operation is
   `completed` and its `resourceRef.kind` is `earn.movement`, pass its
   `resourceRef.id` as `afterMovementIds` to read a balance that includes it. A
@@ -75,8 +76,9 @@ curl -sS "https://api-devnet.solana.com/v1/earn/positions/<position-id>" \
 
   Keep `balanceReadContext.minimumSlotMovementId`, the movement behind that
   slot, for the next refresh instead of every completed movement ID. After a
-  full exit, the read still returns the closed position with its `closedAt`,
-  so you can drop the empty holding and refresh the wallet together.
+  full exit, this read still returns the closed position, with `shares` `"0"`
+  and its `closedAt`, so you can drop the empty holding and refresh the wallet
+  together.
 
 SDP leaves out a value it can't read live instead of showing zero. See
 [position parameters](/docs/reference/api/earn/get-earn-position).
@@ -96,14 +98,18 @@ keeps its cost basis.
 
 ## Totals and earnings
 
-`includeSummary=true` totals everything the filter selects, across all pages.
-Add `includeOwnerAddresses=true` for totals per owner. With that set,
-`includePositions=true` adds each position.
+`includeSummary=true` totals everything the filter selects, across all pages,
+by strategy and by token. Add `includeOwnerAddresses=true` to list the owners
+behind each strategy's total. With that set, `includePositions=true` adds each
+position.
 
 Earn doesn't return an earned-yield amount. If you show one, compute it only
 where `costBasisKnown` is `true`. `summary.costBasisCoverage` is `complete` when
 that's true for every position.
-Keep pending queue shares and intermediate tokens visible until they settle.
+
+Shares in a pending queued withdrawal leave the position's `shares`,
+`tokenValue` and totals, so a queued full exit reads `"0"` until it settles.
+Show the pending amount from the withdrawal operation's `terms.inputAmount`.
 
 ## Activity
 

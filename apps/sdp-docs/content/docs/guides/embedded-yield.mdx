@@ -32,11 +32,12 @@ in discovery; see [deposit availability](/docs/earn/strategies#pick-one-that-acc
    deposits.
 2. Prepare the deposit with the customer's wallet as `source.ownerAddress`.
 3. Show `terms`, have the wallet sign `nextAction.transaction`, and submit it.
-4. Poll the operation until it's `completed`, then show the customer's
-   positions from `GET /v1/earn/positions?ownerAddress=...`.
+4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
+   it's `completed`, show the customer's positions from
+   `GET /v1/earn/positions?ownerAddress=...`.
 
 Withdrawals follow the same steps with a `positionId`, plus a route choice when
-a strategy offers more than one exit. Before you handle retries, refresh or
+the operation returns `select_option`. Before you handle retries, refresh or
 cancellation, read [integration details](/docs/earn/integration-details). To
 scope reads to each customer, see
 [one integration, many customers](/docs/earn/concepts#one-integration-many-customers).

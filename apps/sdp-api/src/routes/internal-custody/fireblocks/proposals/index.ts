@@ -146,7 +146,7 @@ async function cancelSigning(c: AppContext, row: FireblocksSigningProposalRow) {
   // Refusal precedes provider reads: a late signature must never reach the broadcaster.
   const before = await readFireblocksSigningProposal(c.env, repo, row);
   if (!before) throw conflict("Fireblocks proposal is unavailable; cancellation is unconfirmed");
-  const { attempted, acknowledged } = await cancelFireblocksSigningProposal(c.env, repo, row.id);
+  const { attempted, acknowledged } = await cancelFireblocksSigningProposal(c.env, repo, row);
   if (attempted)
     try {
       await readFireblocksSigningProposal(c.env, repo, await repo.require(row.id));

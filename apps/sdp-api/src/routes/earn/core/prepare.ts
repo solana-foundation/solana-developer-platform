@@ -33,6 +33,7 @@ import {
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
 import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
+import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
 import {
   type PreparedStrategyWithdrawalChoice,
   prepareCurrentRedemptionRelease,
@@ -600,7 +601,11 @@ export async function prepareEarnOperation(c: AppContext) {
   });
   if (prior !== null) {
     markIdempotencyCommitted(c);
-    return success(c, { operation: prior });
+    // The stored row has no result and can trail its movement: answer with the
+    // operation `GET /v1/operations/{operationId}` would return.
+    return success(c, {
+      operation: await projectEarnOperation(c.env, resolved.actor, prior),
+    });
   }
   const prepared = await prepareEarnStrategyAction(c, resolved);
   const result = await service.prepare(resolved.actor, {

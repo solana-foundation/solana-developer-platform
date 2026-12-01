@@ -102,7 +102,9 @@ Follow `validate → authorize → idempotent`. Every mutation requires a key.
 Authorization checks resource access, not mutable execution state. Deposit
 admission follows replay. A replay cannot skip fresh credential and wallet
 binding checks. Wallet bindings come from authentication, not an independent
-route read.
+route read. Past the key's 24 hours a same-key preparation is answered from its
+operation row: return `projectEarnOperation`'s view, as `GET` does, because
+the row alone carries no result and can trail its movement.
 
 Preparation records immutable intent and a versioned action, and returns `202`.
 It quotes, derives protection floors and simulates without signing, opening a

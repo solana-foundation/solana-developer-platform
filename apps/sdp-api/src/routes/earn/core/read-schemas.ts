@@ -11,7 +11,9 @@ const apyFilter = z
   .max(128)
   .regex(/^\d+(\.\d+)?$/);
 const booleanFlag = z.enum(["true", "false"]).transform((value) => value === "true");
-const optionalBoolean = booleanFlag.optional();
+
+const AFTER_MOVEMENT_IDS =
+  "Up to 100 comma-separated earn.movement ids, each an operation's resourceRef.id. Balances are read at or after the slot where they confirmed, and balanceReadContext reports it.";
 
 /**
  * Discovery filters narrow the reviewed deposit shelf of the project's own
@@ -20,14 +22,43 @@ const optionalBoolean = booleanFlag.optional();
  */
 const earnDiscoveryQueryObject = listEarnStrategiesQuerySchema
   .extend({
-    id: z.string().min(1).max(128).optional(),
-    provider: z.string().min(1).max(128).optional(),
-    depositMint: z.string().min(1).max(64).optional(),
-    minApy: apyFilter.optional(),
-    maxApy: apyFilter.optional(),
+    page: listEarnStrategiesQuerySchema.shape.page.describe("Page number, from 1."),
+    pageSize: listEarnStrategiesQuerySchema.shape.pageSize.describe("Strategies per page."),
+    sourceKind: listEarnStrategiesQuerySchema.shape.sourceKind.describe(
+      "Only strategies of this source kind."
+    ),
+    apyType: listEarnStrategiesQuerySchema.shape.apyType.describe(
+      "Only strategies with this rate type."
+    ),
+    liquidityTerm: listEarnStrategiesQuerySchema.shape.liquidityTerm.describe(
+      "Only instant strategies, or only delayed ones, whose exits queue or whose shares are locked."
+    ),
+    id: z.string().min(1).max(128).describe("Only the strategy with this id.").optional(),
+    provider: z
+      .string()
+      .min(1)
+      .max(128)
+      .describe("Only strategies from this provider, such as kamino.")
+      .optional(),
+    depositMint: z
+      .string()
+      .min(1)
+      .max(64)
+      .describe("Only strategies that take this token mint directly.")
+      .optional(),
+    minApy: apyFilter
+      .describe(
+        "Only strategies whose rate.value is at least this decimal fraction (0.05 is 5%). A null rate never matches."
+      )
+      .optional(),
+    maxApy: apyFilter
+      .describe(
+        "Only strategies whose rate.value is at most this decimal fraction. A null rate never matches."
+      )
+      .optional(),
     includeCatalogueOnly: booleanFlag
       .describe(
-        "true also lists indexed strategies that take no new deposits, marked depositUnavailableReason catalogue_only, such as the strategy of a holding found with discover=true."
+        "true also lists indexed strategies that take no new deposits, marked capabilities.depositUnavailableReason catalogue_only, such as the strategy of a holding found with discover=true."
       )
       .optional(),
   })
@@ -69,16 +100,49 @@ export const earnDashboardDiscoveryQuerySchema = earnDiscoveryQueryObject
 /** One optional owner filter; broad queries retain each ownership boundary. */
 export const earnPositionsQuerySchema = z
   .object({
-    walletId: z.string().min(1).max(128).optional(),
-    ownerAddress: earnWalletPositionsQuerySchema.shape.ownerAddress.optional(),
-    sourceType: z.enum(["wallet", "address"]).optional(),
-    limit: earnVaultPositionsQuerySchema.shape.limit,
-    before: earnWalletPositionsQuerySchema.shape.before,
-    afterMovementIds: earnVaultPositionsQuerySchema.shape.afterMovementIds,
-    includeSummary: optionalBoolean,
-    includeOwnerAddresses: optionalBoolean,
-    includePositions: optionalBoolean,
-    discover: optionalBoolean,
+    walletId: z
+      .string()
+      .min(1)
+      .max(128)
+      .describe("One SDP custody wallet's positions. Can't be combined with ownerAddress.")
+      .optional(),
+    ownerAddress: earnWalletPositionsQuerySchema.shape.ownerAddress
+      .describe(
+        "One owner address's positions, never a custody wallet's. Can't be combined with walletId."
+      )
+      .optional(),
+    sourceType: z
+      .enum(["wallet", "address"])
+      .describe(
+        "Without walletId or ownerAddress, lists only SDP custody wallet positions (wallet) or only owner-address positions (address). With one, it must match."
+      )
+      .optional(),
+    limit: earnVaultPositionsQuerySchema.shape.limit.describe("Positions per page."),
+    before: earnWalletPositionsQuerySchema.shape.before.describe(
+      "The previous page's nextCursor, to read the next page."
+    ),
+    afterMovementIds:
+      earnVaultPositionsQuerySchema.shape.afterMovementIds.describe(AFTER_MOVEMENT_IDS),
+    includeSummary: booleanFlag
+      .describe(
+        "true adds summary, which totals every position the filter selects, across all pages, by strategy and by token."
+      )
+      .optional(),
+    includeOwnerAddresses: booleanFlag
+      .describe(
+        "With includeSummary=true, true lists the owner addresses behind each summary.totalsByStrategy entry."
+      )
+      .optional(),
+    includePositions: booleanFlag
+      .describe(
+        "With includeOwnerAddresses=true, true adds each position to its summary.totalsByStrategy entry."
+      )
+      .optional(),
+    discover: booleanFlag
+      .describe(
+        "With walletId or ownerAddress, true also lists the wallet's holdings in integrated strategies that SDP doesn't track."
+      )
+      .optional(),
   })
   .strict()
   .superRefine((query, ctx) => {
@@ -129,5 +193,9 @@ export const earnPositionParamsSchema = z.object({
 
 /** A position detail can request the same confirmation floor as the list. */
 export const earnPositionQuerySchema = z
-  .object({ afterMovementIds: earnVaultPositionsQuerySchema.shape.afterMovementIds })
+  .object({
+    afterMovementIds: earnVaultPositionsQuerySchema.shape.afterMovementIds.describe(
+      `${AFTER_MOVEMENT_IDS} Another position's movement returns 404.`
+    ),
+  })
   .strict();
