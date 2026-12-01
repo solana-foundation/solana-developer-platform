@@ -91,7 +91,7 @@
       "allocationsExplanation": "The vault supplies funds to lending pools on Kamino. Borrowers pay interest and pledge assets to secure their loans.",
       "allocationsShares": "Percentages show how the vault's funds are split.",
       "allocationsIdleExplanation": "Funds held in the vault are not earning lending interest.",
-      "allocationsFreshness": "Vault composition may be up to {minutes} minutes out of date.",
+      "allocationsFreshness": "Vault composition refreshes every {minutes} minutes.",
       "allocationsStale": "Vault composition was last reported {minutes} minutes ago. Refresh is delayed.",
       "allocationsFreshnessUnknown": "Vault composition refreshes every 5 minutes. Its observation time is unavailable.",
       "allocationsAsOf": "As of {date}",

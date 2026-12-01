@@ -7,6 +7,7 @@ import type {
   EarnVaultPosition,
   EarnVaultWithdrawal,
 } from "@sdp/types/earn";
+import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import type { Operation } from "@sdp/types/operations";
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
@@ -194,6 +195,14 @@ function combinedCatalogueStrategies({
 // mainnet shelf (`cluster=mainnet-beta`, which the API accepts from a
 // dashboard session only); its rows arrive `fundable: false`. Production's
 // default shelf is already mainnet.
+//
+// Both shelves poll at the composition worker's own cadence: the row carries
+// the vault composition snapshot the worker rewrites every
+// EARN_COMPOSITION_REFRESH_MINUTES, so an open page tracks it without a
+// reload or manual Refresh — the polling the deleted allocations hook used to
+// own, at the cadence the snapshot can actually change.
+const SHELF_REFRESH_MS = EARN_COMPOSITION_REFRESH_MINUTES * 60_000;
+
 function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
   const sandboxCatalogue = sdpEnvironment === "sandbox";
   const catalogueCluster = sandboxCatalogue ? "mainnet-beta" : undefined;
@@ -202,13 +211,13 @@ function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
     error: strategiesError,
     isLoading: strategiesLoading,
     refresh: refreshStrategies,
-  } = useEarnStrategies();
+  } = useEarnStrategies({ refreshIntervalMs: SHELF_REFRESH_MS });
   const {
     strategies: baseCatalogueStrategies,
     error: baseCatalogueError,
     isLoading: baseCatalogueLoading,
     refresh: refreshCatalogue,
-  } = useEarnStrategies({ cluster: catalogueCluster });
+  } = useEarnStrategies({ cluster: catalogueCluster, refreshIntervalMs: SHELF_REFRESH_MS });
   const catalogueStrategies = useMemo(
     () =>
       combinedCatalogueStrategies({

@@ -88,7 +88,11 @@ export async function fetchEarnStrategies(cluster?: SolanaCluster): Promise<Earn
   throw new Error("Earn strategies pagination exceeded its safety limit");
 }
 
-export function useEarnStrategies(options?: { cluster?: SolanaCluster }) {
+export function useEarnStrategies(options?: {
+  cluster?: SolanaCluster;
+  /** Poll cadence for surfaces that render data the worker rewrites; omitted never polls. */
+  refreshIntervalMs?: number;
+}) {
   const cluster = options?.cluster;
   // The cluster is part of the key: two views of different shelves must never
   // serve each other's cache entry, while the default view keeps deduping with
@@ -100,11 +104,17 @@ export function useEarnStrategies(options?: { cluster?: SolanaCluster }) {
   //
   // No focus refetch: catalogue figures move only on the five-minute metrics
   // cron, so a focus would re-page the whole shelf for nothing new. A reload
-  // or the page's own Refresh reads it again.
+  // or the page's own Refresh reads it again. A surface that must track the
+  // cron between reloads — the Treasury shelves, whose rows carry the vault
+  // composition snapshot — opts into `refreshIntervalMs` instead.
   const { data, error, isLoading, mutate } = useSWR(
     earnQueryKeys.strategies({ cluster: cluster ?? "environment-default" }),
     () => fetchEarnStrategies(cluster),
-    { keepPreviousData: true, revalidateOnFocus: false }
+    {
+      keepPreviousData: true,
+      revalidateOnFocus: false,
+      refreshInterval: options?.refreshIntervalMs,
+    }
   );
   return { strategies: data, error, isLoading, refresh: () => void mutate() };
 }
