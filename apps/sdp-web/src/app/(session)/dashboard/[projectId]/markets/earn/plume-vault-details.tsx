@@ -1,6 +1,9 @@
 "use client";
 
-import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
+import {
+  EARN_COMPOSITION_REFRESH_MINUTES,
+  EARN_COMPOSITION_STALE_MINUTES,
+} from "@sdp/types/earn-composition";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { useMemo } from "react";
 import type { MessageKey } from "@/i18n/messages";
@@ -42,7 +45,10 @@ function PlumeDetailsContent({
     snapshot && now !== null
       ? Math.max(0, Math.ceil((now - Date.parse(snapshot.asOf)) / 60_000))
       : null;
-  const isStale = age !== null && age > EARN_COMPOSITION_REFRESH_MINUTES;
+  // Kamino's tab shares this headroom: discovery is not polled here, so an
+  // interval-length threshold would flag a healthy worker's snapshot as delayed
+  // before that cycle's save lands.
+  const isStale = age !== null && age > EARN_COMPOSITION_STALE_MINUTES;
   const readTimestamp = useMemo(
     () =>
       new Intl.DateTimeFormat(locale, {

@@ -39,7 +39,12 @@ function fixture() {
         yieldAssets: [
           {
             slug: "credit",
-            tokens: [{ position: { value: 60 }, pendingTransactions: [{ value: 10 }] }],
+            tokens: [
+              {
+                position: { value: 60 },
+                pendingTransactions: [{ type: "PendingDeposit", value: 10 }],
+              },
+            ],
           },
         ],
       },
@@ -120,6 +125,24 @@ describe("Plume cached offering details", () => {
     assert.deepEqual(result.allocations, []);
     assert.equal(result.unallocated.pct, "0");
     assert.deepEqual(result.liquiditySchedule, []);
+  });
+
+  it("does not count a pending redemption as a holding", async () => {
+    const data = fixture();
+    // A queued redemption is reported as a positive value while its assets are
+    // still in the position; counting it would inflate the holding and shift
+    // every other percentage.
+    data.positions.positions.yieldAssets[0].tokens[0].pendingTransactions.push({
+      type: "PendingWithdrawal",
+      value: 30,
+    });
+    serve(data);
+    const result = await client.readStrategyComposition(vault.shareMint);
+    assert.deepEqual(result.allocations, [
+      { reserve: "credit", marketName: "Credit fund", actualPct: "70" },
+      { reserve: "off-chain", marketName: "Off-chain assets", actualPct: "20" },
+    ]);
+    assert.equal(result.unallocated.pct, "10");
   });
 
   it("rejects partial holdings so the cache keeps its last complete observation", async () => {

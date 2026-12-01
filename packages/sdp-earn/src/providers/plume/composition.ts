@@ -15,16 +15,26 @@ import { internalError } from "#/errors";
 import { plumeRawRequest, plumeRequest, plumeVaultInfoSchema } from "./api";
 
 const valueSchema = z.number().finite().nonnegative();
-const positionSchema = z.object({
+const liquidPositionSchema = z.object({
   position: z.object({ value: valueSchema }),
   pendingTransactions: z.array(z.object({ value: valueSchema })),
+});
+// Yield-asset pending transactions are typed upstream (the Nest API reports
+// "PendingDeposit" or "PendingWithdrawal"); liquid-asset ones are not.
+const yieldPositionSchema = z.object({
+  position: z.object({ value: valueSchema }),
+  pendingTransactions: z.array(
+    z.object({ type: z.enum(["PendingDeposit", "PendingWithdrawal"]), value: valueSchema })
+  ),
 });
 const positionsSchema = z.object({
   vaultAddress: z.string().min(1),
   positions: z.object({
-    liquidAssets: z.array(positionSchema),
+    liquidAssets: z.array(liquidPositionSchema),
     offChainValue: valueSchema.optional(),
-    yieldAssets: z.array(z.object({ slug: z.string().min(1), tokens: z.array(positionSchema) })),
+    yieldAssets: z.array(
+      z.object({ slug: z.string().min(1), tokens: z.array(yieldPositionSchema) })
+    ),
   }),
   // A partial upstream read must not silently renormalize the remaining assets to 100%.
   errors: z.array(z.object({})).max(0).optional(),
@@ -55,12 +65,25 @@ const windowsSchema = z.object({
   ),
 });
 
-/** The vault position's USD value: held tokens plus unsettled transactions, in decimal space. */
-function positionValue(position: z.infer<typeof positionSchema>): string {
-  // Plume reports unsettled deposits/withdrawals separately from held tokens.
+/** The liquid position's USD value: held tokens plus unsettled transactions, in decimal space. */
+function liquidPositionValue(position: z.infer<typeof liquidPositionSchema>): string {
+  // Liquid-asset pending transactions carry no type upstream; the reported
+  // movement is counted toward the position.
   return sumDecimalAmounts([
     decimalStringFromNumber(position.position.value),
     ...position.pendingTransactions.map((pending) => decimalStringFromNumber(pending.value)),
+  ]);
+}
+
+/** The yield position's USD value: held tokens plus unsettled deposits, in decimal space.
+ * Pending withdrawals are excluded: a queued redemption stays in `position.value`
+ * until it is fulfilled, so adding its value again would overstate the holding. */
+function yieldPositionValue(position: z.infer<typeof yieldPositionSchema>): string {
+  return sumDecimalAmounts([
+    decimalStringFromNumber(position.position.value),
+    ...position.pendingTransactions
+      .filter((pending) => pending.type === "PendingDeposit")
+      .map((pending) => decimalStringFromNumber(pending.value)),
   ]);
 }
 
@@ -121,7 +144,7 @@ export async function readPlumeComposition(
   const holdings = positions.positions.yieldAssets.map((asset) => ({
     reserve: asset.slug,
     marketName: names.get(asset.slug) ?? asset.slug,
-    value: sumDecimalAmounts(asset.tokens.map(positionValue)),
+    value: sumDecimalAmounts(asset.tokens.map(yieldPositionValue)),
   }));
   if (positions.positions.offChainValue)
     holdings.push({
@@ -129,7 +152,7 @@ export async function readPlumeComposition(
       marketName: "Off-chain assets",
       value: decimalStringFromNumber(positions.positions.offChainValue),
     });
-  const liquid = sumDecimalAmounts(positions.positions.liquidAssets.map(positionValue));
+  const liquid = sumDecimalAmounts(positions.positions.liquidAssets.map(liquidPositionValue));
   const total = sumDecimalAmounts([liquid, ...holdings.map((asset) => asset.value)]);
   // Shares of the whole vault: the ratio times 100, kept in decimal space so no
   // float artifact reaches the published percentages.

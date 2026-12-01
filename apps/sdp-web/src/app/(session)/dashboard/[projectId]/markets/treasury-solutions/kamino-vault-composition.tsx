@@ -1,7 +1,10 @@
 "use client";
 
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
-import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
+import {
+  EARN_COMPOSITION_REFRESH_MINUTES,
+  EARN_COMPOSITION_STALE_MINUTES,
+} from "@sdp/types/earn-composition";
 import { formatAllocationWeight } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -11,15 +14,6 @@ import {
   kaminoDisclosureRows,
   kaminoMarketLabel,
 } from "./kamino-allocations-format";
-
-/**
- * A healthy worker refreshes every EARN_COMPOSITION_REFRESH_MINUTES, but the
- * snapshot's own markers can lag that: `fetchedAt` only moves when a refresh
- * SUCCEEDS, and an outage keeps the previous one. Judging staleness at the
- * interval itself would brand an ordinary outage-delayed snapshot stale one
- * run after it was fresh, so the threshold gets one full interval of headroom.
- */
-const EARN_COMPOSITION_STALE_MINUTES = EARN_COMPOSITION_REFRESH_MINUTES * 2;
 
 /** How current a composition snapshot is, named so its message can be selected with a switch. */
 type KaminoCompositionFreshness =

@@ -2,6 +2,16 @@ import { z } from "zod";
 
 export const EARN_COMPOSITION_REFRESH_MINUTES = 5;
 
+/**
+ * A healthy worker refreshes every EARN_COMPOSITION_REFRESH_MINUTES, but the
+ * snapshot's own markers can lag that: `fetchedAt`/`asOf` only moves when a
+ * refresh SUCCEEDS, and an outage keeps the previous one. Judging staleness at
+ * the interval itself would brand an ordinary outage-delayed snapshot stale one
+ * run after it was fresh, so the threshold gets one full interval of headroom.
+ * Shared so every composition surface judges staleness alike.
+ */
+export const EARN_COMPOSITION_STALE_MINUTES = EARN_COMPOSITION_REFRESH_MINUTES * 2;
+
 /** Percent units, not a fraction: "90" means 90% of all vault assets. */
 export const earnCompositionPercentageSchema = z
   .string()
