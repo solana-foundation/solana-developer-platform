@@ -1,16 +1,18 @@
 // @vitest-environment jsdom
 
-import type { CustodyWalletOwner, CustodyWalletSummary } from "@sdp/types/custody";
 import type { OrganizationRole } from "@sdp/types/roles";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import type { ComponentProps, ReactNode } from "react";
+import { type ReactNode, Suspense } from "react";
 import { Toaster } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DashboardHeaderTabsTrailingContext } from "@/components/dashboard-header-tabs-trailing-context";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
+import { seedDashboardRead } from "@/lib/seed-dashboard-read";
 import { readWalletFavorites, walletFavoritesKey } from "@/lib/wallet-favorites";
 import { stubClerkSession } from "@/test/clerk";
 import {
   dashboardDataResponse,
+  dashboardErrorResponse,
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
@@ -22,13 +24,19 @@ import {
 import { SANDBOX_PROJECT } from "@/test/projects";
 import { required } from "@/test/required";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
+import { custodyQueryKeys } from "./custody-query-key";
+import type { WalletListEntry } from "./wallet-list-schema";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 const { WalletsOverview } = await import("./wallets-overview");
 
 const WALLETS_PATH = `/dashboard/${SANDBOX_PROJECT.id}/wallets`;
+const LIST_PATH = "/api/dashboard/wallets";
 const BALANCES_PATH = "/api/dashboard/wallets?includeBalances=true&view=summary";
+
+/** A listed wallet with every field present, so the same value seeds the list and answers it. */
+type ListedWallet = Required<WalletListEntry>;
 
 function favoritesKey(): string {
   const key = walletFavoritesKey({ userId: "user_test", orgId: "org_test" }, SANDBOX_PROJECT.id);
@@ -36,12 +44,8 @@ function favoritesKey(): string {
   return key;
 }
 
-function makeWallet(
-  overrides: Partial<Omit<CustodyWalletSummary, keyof CustodyWalletOwner>>
-): CustodyWalletSummary {
+function makeWallet(overrides: Partial<ListedWallet>): ListedWallet {
   return {
-    id: "row",
-    custodyConfigId: "config",
     provider: "fireblocks",
     isRuntimeExecutionAllowed: true,
     walletId: "fb_wallet",
@@ -49,53 +53,72 @@ function makeWallet(
     label: "Settlement Fireblocks",
     purpose: "transfer",
     status: "active",
-    createdAt: "2026-09-01T00:00:00.000Z",
     ...overrides,
   };
 }
 
 const SETTLEMENT = makeWallet({});
 const OFF_RAMP = makeWallet({
-  id: "row-2",
   provider: "dfns",
   walletId: "wa-offramp",
   publicKey: syntheticWalletAddress(2),
   label: "Off ramp demo wallet",
   purpose: "root",
 });
+const WALLETS = [SETTLEMENT, OFF_RAMP];
 
 let slot: HTMLDivElement;
 let fetchMock: ReturnType<typeof stubDashboardFetch>;
+let answerList: () => Response;
+let answerBalances: () => Response | Promise<Response>;
+
+function balancesOf(wallets: readonly ListedWallet[]): Response {
+  return dashboardDataResponse(200, {
+    wallets: wallets.map(({ walletId }) => ({ walletId, balances: [] })),
+  });
+}
+
+/** The browser's list read answers with `wallets`, and the cards' balances read covers them. */
+function serve(wallets: ListedWallet[]) {
+  answerList = () => dashboardDataResponse(200, { wallets });
+  answerBalances = () => balancesOf(wallets);
+}
 
 function openOverview(search = "") {
   setDashboardUrl(`${WALLETS_PATH}${search}`, {});
   window.history.replaceState(null, "", `${WALLETS_PATH}${search}`);
 }
 
-function renderOverview(
-  overrides: Partial<ComponentProps<typeof WalletsOverview>> = {},
-  role: OrganizationRole = "admin"
-) {
+/** Mounts the overview with the list seeded as the page seeds it, or with no seed. */
+async function mount(seeded: ListedWallet[] | null, role: OrganizationRole) {
   const Workspace = walletsWorkspace(role);
-  return render(
-    <WalletsOverview
-      canManageCustody={role === "admin"}
-      configsError={null}
-      wallets={[SETTLEMENT, OFF_RAMP]}
-      walletsError={null}
-      {...overrides}
-    />,
-    {
+  const seeds =
+    seeded === null ? [] : [seedDashboardRead(custodyQueryKeys.wallets(), Promise.resolve(seeded))];
+  await act(async () => {
+    render(<WalletsOverview canManageCustody={role === "admin"} configsError={null} />, {
       wrapper: ({ children }: { children: ReactNode }) => (
         <Workspace>
-          <DashboardHeaderTabsTrailingContext.Provider value={slot}>
-            {children}
-          </DashboardHeaderTabsTrailingContext.Provider>
+          <DashboardReadSeeds seeds={seeds}>
+            <DashboardHeaderTabsTrailingContext.Provider value={slot}>
+              <Suspense fallback={null}>{children}</Suspense>
+            </DashboardHeaderTabsTrailingContext.Provider>
+          </DashboardReadSeeds>
           <Toaster />
         </Workspace>
       ),
-    }
-  );
+    });
+  });
+}
+
+async function renderListed(wallets: ListedWallet[], role: OrganizationRole) {
+  serve(wallets);
+  await mount(wallets, role);
+}
+
+/** No seed, and the browser's own read of the list fails: the list has never answered. */
+async function renderUnread() {
+  answerList = () => dashboardErrorResponse(503, "Upstream timed out");
+  await mount(null, "admin");
 }
 
 /** Presses Undo on the toast titled `title`. */
@@ -110,6 +133,10 @@ function walletLinks(): HTMLElement[] {
   return screen.queryAllByRole("link", { name: /^Open / });
 }
 
+function sentPaths(): string[] {
+  return sentDashboardRequests(fetchMock).map((request) => request.path);
+}
+
 beforeEach(() => {
   stubClerkSession();
   resetDashboardNavigation();
@@ -117,14 +144,16 @@ beforeEach(() => {
   window.localStorage.clear();
   slot = document.createElement("div");
   document.body.append(slot);
-  fetchMock = stubDashboardFetch(async () =>
-    dashboardDataResponse(200, {
-      wallets: [
-        { walletId: SETTLEMENT.walletId, balances: [] },
-        { walletId: OFF_RAMP.walletId, balances: [] },
-      ],
-    })
-  );
+  fetchMock = stubDashboardFetch((request) => {
+    switch (request.path) {
+      case LIST_PATH:
+        return answerList();
+      case BALANCES_PATH:
+        return answerBalances();
+      default:
+        throw new Error(`No answer for ${request.path}`);
+    }
+  });
 });
 afterEach(() => {
   cleanup();
@@ -135,9 +164,9 @@ afterEach(() => {
 });
 
 describe("wallet cards", () => {
-  it("names each wallet with its purpose and provider, root wallets included", () => {
-    renderOverview();
-    const settlement = screen.getByRole("link", { name: "Open Settlement Fireblocks" });
+  it("names each wallet with its purpose and provider, root wallets included", async () => {
+    await renderListed(WALLETS, "admin");
+    const settlement = await screen.findByRole("link", { name: "Open Settlement Fireblocks" });
     const offRamp = screen.getByRole("link", { name: "Open Off ramp demo wallet" });
     expect(screen.getByText("Transfers · Fireblocks")).not.toBeNull();
     expect(screen.getByText("Root wallet · DFNS")).not.toBeNull();
@@ -145,79 +174,85 @@ describe("wallet cards", () => {
     expect(offRamp.getAttribute("href")).toBe(`${WALLETS_PATH}/wa-offramp`);
   });
 
-  it("marks only a wallet whose signing is restricted", () => {
-    renderOverview({
-      wallets: [{ ...SETTLEMENT, isRuntimeExecutionAllowed: false }, OFF_RAMP],
-    });
+  it("marks only a wallet whose signing is restricted", async () => {
+    await renderListed([{ ...SETTLEMENT, isRuntimeExecutionAllowed: false }, OFF_RAMP], "admin");
+    await screen.findByRole("link", { name: "Open Off ramp demo wallet" });
     expect(screen.getAllByText(/Restricted/)).toHaveLength(1);
   });
 
-  it("re-reads the wallets and their balances from the tab row, and switches to the list", async () => {
-    renderOverview();
-    await waitFor(() => expect(sentDashboardRequests(fetchMock)).toHaveLength(1));
+  it("re-reads the list and the card balances from the tab row, without reloading the page", async () => {
+    await renderListed(WALLETS, "admin");
+    await waitFor(() =>
+      expect(sentPaths()).toEqual(expect.arrayContaining([LIST_PATH, BALANCES_PATH]))
+    );
+    const sentBefore = sentPaths().length;
 
     fireEvent.click(within(slot).getByRole("button", { name: "Refresh wallets and balances" }));
-    expect(dashboardRouter.refresh).toHaveBeenCalledTimes(1);
-    await waitFor(() =>
-      expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
-        BALANCES_PATH,
-        BALANCES_PATH,
-      ])
-    );
 
+    await waitFor(() =>
+      expect(sentPaths().slice(sentBefore).sort()).toEqual([LIST_PATH, BALANCES_PATH])
+    );
+    expect(dashboardRouter.refresh).not.toHaveBeenCalled();
+  });
+
+  it("switches to the list view from the tab row", async () => {
+    await renderListed(WALLETS, "admin");
+    const list = await within(slot).findByRole("radio", { name: "List" });
     act(() => {
-      fireEvent.click(within(slot).getByRole("radio", { name: "List" }));
+      fireEvent.click(list);
     });
     expect(window.location.search).toBe("?view=list");
   });
 
   it("says when the balances arrived, and nothing before they have", async () => {
-    renderOverview();
+    const balances = Promise.withResolvers<Response>();
+    serve(WALLETS);
+    answerBalances = () => balances.promise;
+    await mount(WALLETS, "admin");
+    await screen.findByRole("link", { name: "Open Settlement Fireblocks" });
     expect(slot.querySelector("time")).toBeNull();
 
-    const time = await waitFor(() => {
-      const element = slot.querySelector("time");
-      if (element === null) throw new Error("No refresh time yet");
-      return element;
-    });
+    balances.resolve(balancesOf(WALLETS));
+    const time = await waitFor(() => required(slot.querySelector("time")));
     expect(time.getAttribute("dateTime")).toMatch(/^\d{4}-\d{2}-\d{2}T/);
   });
 
-  it("leaves the tab row alone on the API Playground tab", () => {
+  it("leaves the tab row alone on the API Playground tab", async () => {
     openOverview("?tab=playground");
-    renderOverview();
+    await renderListed(WALLETS, "admin");
+    await screen.findByRole("link", { name: "Open Settlement Fireblocks" });
     expect(slot.childElementCount).toBe(0);
   });
 
-  it("lists the wallets as rows when the list view is chosen", () => {
+  it("lists the wallets as rows when the list view is chosen", async () => {
     openOverview("?view=list");
-    renderOverview();
-    const [, settlementRow, offRampRow] = screen.getAllByRole("row");
+    await renderListed(WALLETS, "admin");
+    const [, settlementRow, offRampRow] = await screen.findAllByRole("row");
     expect(within(settlementRow).getByText("Transfers · Fireblocks")).not.toBeNull();
     expect(within(offRampRow).getByText("Root wallet · DFNS")).not.toBeNull();
   });
 });
 
 describe("search", () => {
-  it("shows no field for a handful of wallets, and ignores a search left in the URL", () => {
+  it("shows no field for a handful of wallets, and ignores a search left in the URL", async () => {
     openOverview("?query=offramp");
-    renderOverview();
+    await renderListed(WALLETS, "admin");
+    await screen.findByRole("link", { name: "Open Settlement Fireblocks" });
     expect(screen.queryByRole("searchbox")).toBeNull();
     expect(walletLinks()).toHaveLength(2);
   });
 
-  it("filters a long list by the search in the URL", () => {
+  it("filters a long list by the search in the URL", async () => {
     openOverview("?query=vault-7");
     const many = Array.from({ length: 8 }, (_, index) =>
       makeWallet({
-        id: `row-${index}`,
         walletId: `vault-${index}`,
         publicKey: syntheticWalletAddress(10 + index),
         label: `Vault ${index}`,
       })
     );
-    renderOverview({ wallets: many });
-    expect(screen.getByRole("searchbox")).toHaveProperty("value", "vault-7");
+    await renderListed(many, "admin");
+    expect(await screen.findByRole("searchbox")).toHaveProperty("value", "vault-7");
     expect(walletLinks().map((link) => link.getAttribute("href"))).toEqual([
       `${WALLETS_PATH}/vault-7`,
     ]);
@@ -225,32 +260,57 @@ describe("search", () => {
 });
 
 describe("empty and failed lists", () => {
-  it("sends an admin with no wallets to the setup flow", () => {
-    renderOverview({ wallets: [] });
-    expect(screen.getByRole("link", { name: "Create wallet" }).getAttribute("href")).toBe(
-      `${WALLETS_PATH}/setup`
-    );
+  it("sends an admin with no wallets to the setup flow", async () => {
+    await renderListed([], "admin");
+    const create = await screen.findByRole("link", { name: "Create wallet" });
+    expect(create.getAttribute("href")).toBe(`${WALLETS_PATH}/setup`);
   });
 
-  it("offers a member with no wallets nothing to create", () => {
-    renderOverview({ wallets: [] }, "member");
-    expect(screen.getByText("No wallets available")).not.toBeNull();
+  it("offers a member with no wallets nothing to create", async () => {
+    await renderListed([], "member");
+    expect(await screen.findByText("No wallets available")).not.toBeNull();
     expect(screen.queryByRole("link", { name: "Create wallet" })).toBeNull();
   });
 
-  it("reports a failed read instead of an empty project", () => {
-    renderOverview({ walletsError: "Upstream timed out" });
-    expect(screen.getByRole("alert").textContent).toContain("Upstream timed out");
+  it("reports a list that has never been read instead of an empty project", async () => {
+    await renderUnread();
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("Unable to load wallets");
+    expect(alert.textContent).toContain("Upstream timed out");
     expect(screen.queryByRole("link", { name: "Create wallet" })).toBeNull();
     expect(walletLinks()).toHaveLength(0);
   });
 
+  it("keeps the last list when a refresh fails, and says it may be behind", async () => {
+    serve(WALLETS);
+    answerList = () => dashboardErrorResponse(503, "Upstream timed out");
+    await mount(WALLETS, "admin");
+    expect(
+      await screen.findByText(
+        "The wallets could not be refreshed. Showing the last list read, which may be out of date."
+      )
+    ).not.toBeNull();
+    expect(walletLinks()).toHaveLength(2);
+  });
+
   // The loading view holds the tab row; a row that came and went would move the page.
-  it.each<[string, Partial<ComponentProps<typeof WalletsOverview>>]>([
-    ["no wallets", { wallets: [] }],
-    ["a failed read", { walletsError: "Upstream timed out" }],
-  ])("keeps the tab row's place with %s, where there is no toolbar", (_state, overrides) => {
-    renderOverview(overrides);
+  it.each<[string, () => Promise<HTMLElement>]>([
+    [
+      "no wallets",
+      async () => {
+        await renderListed([], "admin");
+        return screen.findByRole("link", { name: "Create wallet" });
+      },
+    ],
+    [
+      "a list never read",
+      async () => {
+        await renderUnread();
+        return screen.findByRole("alert");
+      },
+    ],
+  ])("keeps the tab row's place with %s, where there is no toolbar", async (_state, settle) => {
+    await settle();
     expect(slot.childElementCount).toBe(1);
     expect(within(slot).queryAllByRole("button")).toHaveLength(0);
   });
@@ -258,8 +318,10 @@ describe("empty and failed lists", () => {
 
 describe("favorites", () => {
   it("pins a wallet to the sidebar and undoes it from the toast", async () => {
-    renderOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Add Off ramp demo wallet to favorites" }));
+    await renderListed(WALLETS, "admin");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add Off ramp demo wallet to favorites" })
+    );
 
     expect(readWalletFavorites(favoritesKey())).toEqual([
       { walletId: "wa-offramp", name: "Off ramp demo wallet", provider: "dfns" },
@@ -275,8 +337,10 @@ describe("favorites", () => {
   });
 
   it("unpins a wallet, and Undo puts it back in its place", async () => {
-    renderOverview();
-    fireEvent.click(screen.getByRole("button", { name: "Add Settlement Fireblocks to favorites" }));
+    await renderListed(WALLETS, "admin");
+    fireEvent.click(
+      await screen.findByRole("button", { name: "Add Settlement Fireblocks to favorites" })
+    );
     fireEvent.click(screen.getByRole("button", { name: "Add Off ramp demo wallet to favorites" }));
     fireEvent.click(
       screen.getByRole("button", { name: "Remove Settlement Fireblocks from favorites" })
@@ -292,7 +356,7 @@ describe("favorites", () => {
     ]);
   });
 
-  it("renames pins and drops wallets that are gone when the list loads", () => {
+  it("renames pins and drops wallets that are gone when the list loads", async () => {
     window.localStorage.setItem(
       favoritesKey(),
       JSON.stringify([
@@ -300,16 +364,18 @@ describe("favorites", () => {
         { walletId: "deleted", name: "Gone", provider: "para" },
       ])
     );
-    renderOverview();
+    await renderListed(WALLETS, "admin");
+    await screen.findByRole("link", { name: "Open Off ramp demo wallet" });
     expect(readWalletFavorites(favoritesKey())).toEqual([
       { walletId: "wa-offramp", name: "Off ramp demo wallet", provider: "dfns" },
     ]);
   });
 
-  it("keeps the pins when the list failed to load", () => {
+  it("keeps the pins when the list failed to load", async () => {
     const stored = [{ walletId: "deleted", name: "Gone", provider: "para" }];
     window.localStorage.setItem(favoritesKey(), JSON.stringify(stored));
-    renderOverview({ walletsError: "Upstream timed out" });
+    await renderUnread();
+    await screen.findByRole("alert");
     expect(readWalletFavorites(favoritesKey())).toEqual(stored);
   });
 });

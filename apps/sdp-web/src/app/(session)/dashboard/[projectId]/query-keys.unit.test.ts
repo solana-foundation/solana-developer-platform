@@ -10,6 +10,7 @@ const plainKeys = [
   paymentsQueryKeys.actionCounterparties(),
   paymentsQueryKeys.actionWallets(),
   paymentsQueryKeys.counterpartyFieldOptions(),
+  custodyQueryKeys.wallets(),
   custodyQueryKeys.walletCardBalances(),
   issuanceQueryKeys.createTokenSignerWallets(),
   earnQueryKeys.vaultPositions(),
@@ -67,6 +68,25 @@ describe("dashboard query-key factories", () => {
     const nonMatches = [paymentsQueryKeys.actionWallets(), earnQueryKeys.fundingWallets()];
     for (const key of nonMatches) {
       expect(custodyQueryKeys.isWalletLiveDataKey(key)).toBe(false);
+    }
+  });
+
+  it("matches every wallet inventory key and nothing else", () => {
+    const matches = [
+      custodyQueryKeys.wallets(),
+      paymentsQueryKeys.actionWallets(),
+      earnQueryKeys.fundingWallets(),
+      issuanceQueryKeys.authorityWallets({ tokenId: "token_1" }),
+    ];
+    for (const key of matches) {
+      expect(custodyQueryKeys.isWalletInventoryKey(key)).toBe(true);
+    }
+    const nonMatches = [
+      custodyQueryKeys.walletCardBalances(),
+      custodyQueryKeys.walletBalances({ walletId: "wal_1" }),
+    ];
+    for (const key of nonMatches) {
+      expect(custodyQueryKeys.isWalletInventoryKey(key)).toBe(false);
     }
   });
 

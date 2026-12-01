@@ -2,7 +2,7 @@ import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { type ComponentProps, isValidElement } from "react";
 import { unstable_serialize } from "swr";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import * as providerAvailability from "@/lib/provider-availability.server";
@@ -117,6 +117,10 @@ beforeEach(() => {
   vi.spyOn(providerAvailability, "fetchProjectProviderAvailability").mockImplementation(
     fetchAvailability
   );
+});
+
+afterEach(() => {
+  vi.restoreAllMocks();
 });
 
 /** The view the page hands its wallet to, and the reads it seeds for the browser, by key. */
@@ -302,13 +306,17 @@ describe("WalletDetailPage", () => {
           },
         }),
     ],
-  ])("fails the seeded balances read when the API answers with %s", async (_answer, answer) => {
-    answering(BALANCES_PATH, async () => answer());
+  ])(
+    "seeds no balances when the API answers with %s, leaving them to the browser",
+    async (_answer, answer) => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      answering(BALANCES_PATH, async () => answer());
 
-    const { seeds } = await renderPage();
+      const { seeds } = await renderPage();
 
-    await expect(required(seeds.get(BALANCES_KEY))).rejects.toBeInstanceOf(Error);
-  });
+      await expect(required(seeds.get(BALANCES_KEY))).resolves.toBeUndefined();
+    }
+  );
 
   it("never reads issued tokens where Issuance is off", async () => {
     mockIssuanceFlag.mockResolvedValue(false);
