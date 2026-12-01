@@ -528,8 +528,10 @@ export class HastraVaultDirectClient
       });
     } catch (cause) {
       if (!(cause instanceof EarnSwapFloorError)) throw cause;
+      // A floor miss is the market moving, not the DEX exit closing: the API answers it as
+      // slippage instead of handing the withdrawal to par redemption.
       throw new SdpHastraError(
-        "WITHDRAW_REFUSED",
+        "SLIPPAGE_EXCEEDED",
         cause.stage === "quote"
           ? `The wYLDS market pays ${quote.outAmount} USDC, below the requested ${args.floor.text} floor.`
           : `Jupiter's guaranteed output ${cause.availableAmount} is below the requested ` +

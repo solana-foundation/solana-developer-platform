@@ -3,7 +3,6 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
-import { type AppError, badRequest, providerUnavailable } from "@/lib/errors";
 import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -16,6 +15,7 @@ import {
   selectStrategyWithdrawalChoice,
 } from "./strategy-queued-operations.service";
 import { StrategyWithdrawalRecoveryDeferredError } from "./strategy-withdrawal-recovery.service";
+import { VaultRouteRefusedError } from "./vault-refusals";
 
 const { resolve, buildQueued, readRecoveries } = vi.hoisted(() => ({
   resolve: vi.fn(),
@@ -178,6 +178,7 @@ describe("shared strategy withdrawal options", () => {
       deadlineSeconds: 120,
     });
     expect(selected.option).toMatchObject({
+      label: "Queued withdrawal (25 bps discount, 2-minute window)",
       settlement: "delayed",
       estimatedSeconds: null,
       amount: { mint: "token", value: "9.975" },
@@ -197,6 +198,19 @@ describe("shared strategy withdrawal options", () => {
     expect(prepared.options.map((option) => option.id)).toEqual(["solver_queue:25:120"]);
     expect(direct.quoteVaultWithdrawal).toHaveBeenCalledTimes(1);
     expect(queued.quoteQueuedWithdrawal).toHaveBeenCalledTimes(1);
+    // The plan and each route it reaches resolve their own client, each with a fresh deadline.
+    expect(resolve).toHaveBeenCalledTimes(3);
+    expect(new Set(resolve.mock.calls.map((call) => call[2])).size).toBe(3);
+  });
+
+  it("answers 503 for an open instant exit it can't read, without quoting the queue", async () => {
+    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
+      Object.assign(new Error("Vault state is unreadable"), { code: "VAULT_UNREADABLE" })
+    );
+    await expect(choices({ position, shares: "2" })).rejects.toMatchObject({
+      code: "PROVIDER_UNAVAILABLE",
+    });
+    expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
   });
 
   it("quotes only the reviewed route a refresh keeps", async () => {
@@ -320,17 +334,17 @@ describe("shared strategy withdrawal options", () => {
 
   describe("answering a withdrawal no exit built for", () => {
     /** The plan's answer to these build refusals, as a rejected promise. */
-    function answer(plan: StrategyWithdrawalPlan, refusals: readonly AppError[]) {
+    function answer(plan: StrategyWithdrawalPlan, refusals: readonly VaultRouteRefusedError[]) {
       return Promise.resolve().then(() => plan.refuse(refusals));
     }
 
-    it("prefers a retryable refusal, then the instant exit's own refusal", async () => {
+    it("answers the first route refusal, then the no-route 400", async () => {
       const plan = await inScope(() => planStrategyWithdrawal(env, { position, shares: "2" }));
       await expect(
-        answer(plan, [badRequest("Instant exit refused"), providerUnavailable("Queue unreadable")])
-      ).rejects.toMatchObject({ statusCode: 503, message: "Queue unreadable" });
-      await expect(
-        answer(plan, [badRequest("Instant exit refused"), badRequest("Queue refused")])
+        answer(plan, [
+          new VaultRouteRefusedError("Instant exit refused"),
+          new VaultRouteRefusedError("Queue refused"),
+        ])
       ).rejects.toMatchObject({ statusCode: 400, message: "Instant exit refused" });
       await expect(answer(plan, [])).rejects.toThrow("No supported withdrawal route");
     });
@@ -341,9 +355,9 @@ describe("shared strategy withdrawal options", () => {
       );
       const plan = await inScope(() => planStrategyWithdrawal(env, { position, shares: "2" }));
       expect(plan.exits).toEqual([]);
-      await expect(answer(plan, [badRequest("Instant exit refused")])).rejects.toMatchObject({
-        code: "PROVIDER_UNAVAILABLE",
-      });
+      await expect(
+        answer(plan, [new VaultRouteRefusedError("Instant exit refused")])
+      ).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE" });
     });
 
     it("answers a deferred recovery before anything else", async () => {
@@ -357,7 +371,7 @@ describe("shared strategy withdrawal options", () => {
       );
       expect(plan.consent).toEqual([]);
       await expect(
-        answer(plan, [providerUnavailable("Queue unreadable"), badRequest("Instant exit refused")])
+        answer(plan, [new VaultRouteRefusedError("Instant exit refused")])
       ).rejects.toBeInstanceOf(StrategyWithdrawalRecoveryDeferredError);
     });
   });

@@ -784,17 +784,12 @@ function EarnOperationActions({
   );
 }
 
-/**
- * A withdrawal under review whose one route settles later. The API takes the instant exit
- * whenever the vault offers it, so this is the vault's queue or the provider's own order.
- */
 function isDelayedExitReview(operation: Operation): boolean {
-  const [route] = operation.terms.options;
   return (
     operation.kind === "earn.withdraw" &&
     operation.status === "prepared" &&
-    operation.terms.options.length === 1 &&
-    route?.settlement === "delayed"
+    operation.nextAction?.type !== "select_option" &&
+    operation.terms.options[0]?.settlement === "delayed"
   );
 }
 

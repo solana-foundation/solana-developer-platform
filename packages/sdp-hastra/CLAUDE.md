@@ -68,7 +68,9 @@ on failure. `resetHastraReadCaches()` is the test seam for both memories.
   The API advertises and builds it only when `EARN_HASTRA_DEX_EXIT_ENABLED` is
   truthy and `JUPITER_SWAP_API_KEY` is configured; the flag is off by default.
   Once on, it is the exit SDP prepares first, with par redemption as the
-  fallback when the swap is refused or unreadable.
+  fallback when the DEX exit is closed or refused. A floor miss throws
+  `SLIPPAGE_EXCEEDED` and an unusable swap `SWAP_UNAVAILABLE`, so neither reaches
+  par redemption.
 - Default par redemption is a separate capability: PRIME -> wYLDS followed by
   `vault-mint.request_redeem`. Hastra delegates, rather than burns, wYLDS at
   request time. An operator later burns it and pays USDC. There is no

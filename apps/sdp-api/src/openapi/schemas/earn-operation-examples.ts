@@ -145,7 +145,7 @@ const PRIME_REQUEST = "earn_vault_withdrawal_request_1f3b5d7e-9a2c-4e6b-8d0f-2a4
 
 const QUEUED_EXIT = {
   id: "solver_queue:5:259200",
-  label: "Queued withdrawal (5 bps discount)",
+  label: "Queued withdrawal (5 bps discount, 3-day window)",
   settlement: "delayed",
   estimatedSeconds: null,
   mechanism: "solver_queue",
@@ -274,7 +274,7 @@ export const EARN_OPERATION_EXAMPLES = {
   refresh: RECOVERY_SELECTED,
   cancel: RECOVERY_CANCELLED,
   get: DEPOSIT_COMPLETED,
-  list: { operations: [QUEUED_WITHDRAWAL_SETTLING, DEPOSIT_COMPLETED], nextCursor: null },
+  list: { operations: [QUEUED_WITHDRAWAL_SETTLING], nextCursor: null },
 } as const;
 
 /** The shared operation envelope, carrying one route's example. */

@@ -45,7 +45,7 @@ import {
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
-import { rethrowVaultProviderFailure } from "./vault-refusals";
+import { rethrowVaultProviderFailure, VaultRouteRefusedError } from "./vault-refusals";
 import { rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
@@ -226,6 +226,7 @@ function throwSimulationRefusal(
   simulation: {
     error: string;
     fault: "caller" | "sponsor";
+    programRefusal: boolean;
     logs: readonly string[];
     /** The chain's raw `TransactionError` variant; travels in `details`, never in prose. */
     raw?: string;
@@ -241,7 +242,10 @@ function throwSimulationRefusal(
     );
   }
   // The message is what a customer reads in the modal; the variant the chain
-  // answered with rides in `details` so an operator can still grep for it.
+  // answered with rides in `details` so an operator can still grep for it. A
+  // program's refusal is the route's own, so a withdrawal can try its next exit.
+  if (simulation.programRefusal)
+    throw new VaultRouteRefusedError(message, rawSimulationDetails(simulation.raw));
   throw badRequest(message, rawSimulationDetails(simulation.raw));
 }
 

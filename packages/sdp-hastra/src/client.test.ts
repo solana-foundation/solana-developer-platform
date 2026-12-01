@@ -629,7 +629,7 @@ describe("Hastra DEX withdrawal", () => {
         shares: "100",
         minAmountOut: "120",
       })
-    ).rejects.toMatchObject({ code: "WITHDRAW_REFUSED" });
+    ).rejects.toMatchObject({ code: "SLIPPAGE_EXCEEDED" });
   });
 
   it("passes the swap port's own quote failure through and names only an unusable quote", async () => {

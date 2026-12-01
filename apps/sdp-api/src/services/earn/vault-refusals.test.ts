@@ -6,7 +6,7 @@ import {
   SdpRpcError,
 } from "@sdp/rpc/errors";
 import { describe, expect, it } from "vitest";
-import { rethrowVaultProviderFailure } from "./vault-refusals";
+import { rethrowVaultProviderFailure, VaultRouteRefusedError } from "./vault-refusals";
 
 class TestProviderError extends Error {
   constructor(
@@ -25,6 +25,7 @@ const STATUS_BY_CODE = {
   INVALID_AMOUNT: 400,
   DEPOSIT_REFUSED: 400,
   WITHDRAW_REFUSED: 400,
+  SLIPPAGE_EXCEEDED: 400,
   REDEMPTION_REFUSED: 400,
   COMPLIANCE_APPROVAL_REQUIRED: 400,
   INVALID_QUEUE_PARAMETERS: 400,
@@ -51,6 +52,29 @@ describe("rethrowVaultProviderFailure", () => {
         expect.objectContaining({ statusCode: status })
       );
     }
+  });
+
+  it("tags only route refusals for the next withdrawal route", () => {
+    const answer = (code: string) => {
+      try {
+        rethrowVaultProviderFailure(new TestProviderError(code, "provider failure"));
+      } catch (error) {
+        return error;
+      }
+    };
+    for (const code of [
+      "DEPOSIT_REFUSED",
+      "WITHDRAW_REFUSED",
+      "REDEMPTION_REFUSED",
+      "COMPLIANCE_APPROVAL_REQUIRED",
+      "INVALID_QUEUE_PARAMETERS",
+    ])
+      expect(answer(code)).toBeInstanceOf(VaultRouteRefusedError);
+    expect(answer("INVALID_AMOUNT")).not.toBeInstanceOf(VaultRouteRefusedError);
+    expect(answer("SLIPPAGE_EXCEEDED")).not.toBeInstanceOf(VaultRouteRefusedError);
+    expect(answer("SLIPPAGE_EXCEEDED")).toMatchObject({
+      details: { reason: "slippage_exceeded" },
+    });
   });
 
   it("carries a provider refusal's own sentence to the caller", () => {

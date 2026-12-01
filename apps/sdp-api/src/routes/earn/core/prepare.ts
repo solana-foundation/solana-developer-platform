@@ -17,13 +17,7 @@ import type {
   PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
 import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
-import {
-  AppError,
-  badRequest,
-  internalError,
-  notFound,
-  partnerDepositLimitExceeded,
-} from "@/lib/errors";
+import { badRequest, internalError, notFound, partnerDepositLimitExceeded } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
@@ -41,6 +35,7 @@ import { earnRuntime } from "@/services/earn/runtime";
 import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
 import {
+  isConsentWithdrawalOption,
   listStrategyWithdrawalChoices,
   type PreparedStrategyWithdrawalChoice,
   planStrategyWithdrawal,
@@ -52,6 +47,7 @@ import {
 } from "@/services/earn/strategy-queued-operations.service";
 import { strategySharesForTokenAmount } from "@/services/earn/strategy-terms";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
+import { VaultRouteRefusedError } from "@/services/earn/vault-refusals";
 import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vault-sponsorship";
 import {
   buildWalletDepositTransaction,
@@ -429,10 +425,17 @@ function withdrawalAdapterPosition(position: WithdrawalPosition, source: EarnStr
   };
 }
 
+/** The route a withdrawal refresh names: an option just chosen, or the route it already holds. */
+export interface WithdrawalRouteSelection {
+  optionId: string;
+  /** Chosen from `select_option` in this refresh, rather than kept from an earlier review. */
+  chosen: boolean;
+}
+
 async function prepareWithdrawalAction(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
-  selectedOptionId?: string
+  selection?: WithdrawalRouteSelection
 ): Promise<PreparedOperationAction> {
   const { intent, source } = resolved;
   if (intent.kind !== "earn.withdraw") throw internalError("Expected a withdrawal intent");
@@ -462,11 +465,17 @@ async function prepareWithdrawalAction(
     terms.options = [selected.option];
     return buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
   };
-  const plan = await planStrategyWithdrawal(c.env, { ...planning, optionId: selectedOptionId });
-  // A refresh keeps its reviewed route and a selection names one: the plan holds that route alone.
-  if (selectedOptionId !== undefined) {
+  // The exit offered beside a recovery or release is SDP's exit, so choosing it gets the
+  // same fallback as SDP's own pick. A consent route is never recovered here.
+  if (selection?.chosen === true && !isConsentWithdrawalOption(selection.optionId)) {
+    const exits = await planStrategyWithdrawal(c.env, { ...planning, recovery: undefined });
+    return preparePreferredExit(exits, prepareRoute);
+  }
+  const plan = await planStrategyWithdrawal(c.env, { ...planning, optionId: selection?.optionId });
+  // A refresh keeps its reviewed route and a chosen recovery names one: the plan holds it alone.
+  if (selection !== undefined) {
     const choices = await listStrategyWithdrawalChoices(plan);
-    return prepareRoute(selectStrategyWithdrawalChoice(choices, selectedOptionId));
+    return prepareRoute(selectStrategyWithdrawalChoice(choices, selection.optionId));
   }
   if (plan.consent.length === 0) return preparePreferredExit(plan, prepareRoute);
   // Recovery and release change what the owner gets back, so the caller chooses.
@@ -483,29 +492,16 @@ async function prepareWithdrawalAction(
 }
 
 /**
- * Whether the provider or the chain refused a route for this withdrawal (a 400), or the
- * route couldn't be read (a 503). A slippage miss isn't one: the price moved, and a retry
- * can still leave instantly.
- */
-function isRefusedExitRoute(cause: unknown): cause is AppError {
-  return (
-    cause instanceof AppError &&
-    (cause.statusCode === 400 || cause.statusCode === 503) &&
-    cause.details?.reason !== "slippage_exceeded"
-  );
-}
-
-/**
  * SDP's pick: the first exit route that quotes and builds, instant before delayed, so the
- * owner leaves instantly whenever the vault allows it. A route the provider or chain
- * refuses hands over to the next one; any other failure is about the request, not the
- * route, and stops here.
+ * owner leaves instantly whenever the vault allows it. Only a route the provider or chain
+ * refused (`VaultRouteRefusedError`) hands over to the next one. A caller fault, a
+ * slippage miss or an unreadable route answers as it is: a retry can still leave instantly.
  */
 async function preparePreferredExit(
   plan: StrategyWithdrawalPlan,
   prepareRoute: (selected: PreparedStrategyWithdrawalChoice) => Promise<PreparedOperationAction>
 ): Promise<PreparedOperationAction> {
-  const refusals: AppError[] = [];
+  const refusals: VaultRouteRefusedError[] = [];
   for (const exit of plan.exits) {
     // Sequential on purpose: a delayed route is quoted only after the instant one fails.
     const selected = await exit.quote();
@@ -513,7 +509,7 @@ async function preparePreferredExit(
     try {
       return await prepareRoute(selected);
     } catch (cause) {
-      if (!isRefusedExitRoute(cause)) throw cause;
+      if (!(cause instanceof VaultRouteRefusedError)) throw cause;
       refusals.push(cause);
     }
   }
@@ -635,11 +631,11 @@ async function buildSelectedWithdrawalAction(
 export async function prepareEarnStrategyAction(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
-  selectedOptionId?: string
+  selection?: WithdrawalRouteSelection
 ): Promise<PreparedOperationAction> {
   return resolved.intent.kind === "earn.deposit"
     ? prepareDepositAction(c, resolved)
-    : prepareWithdrawalAction(c, resolved, selectedOptionId);
+    : prepareWithdrawalAction(c, resolved, selection);
 }
 
 /** Both preparation routes return the same durable operation envelope. */

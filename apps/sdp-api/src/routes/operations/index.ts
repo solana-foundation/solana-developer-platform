@@ -20,6 +20,7 @@ import {
   authorizeEarnWithdrawal,
   earnOperationActor,
   prepareEarnStrategyAction,
+  type WithdrawalRouteSelection,
 } from "@/routes/earn/core/prepare";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
 import { listReadableEarnWallets } from "@/routes/earn/wallet-scope";
@@ -43,6 +44,17 @@ import {
 interface AuthorizedOperation {
   record: OperationRecord;
   preparation: AuthorizedEarnPreparation | null;
+}
+
+/** The route a refresh prepares: the option just chosen, or the one a withdrawal holds. */
+function refreshedWithdrawalRoute(
+  record: OperationRecord,
+  optionId: string | undefined
+): WithdrawalRouteSelection | undefined {
+  if (optionId !== undefined) return { optionId, chosen: true };
+  if (record.operation.intent.kind !== "earn.withdraw") return undefined;
+  const [kept] = record.operation.terms.options;
+  return kept === undefined ? undefined : { optionId: kept.id, chosen: false };
 }
 
 /** The custody wallet that signs a stored operation, or null for an owner address. */
@@ -232,10 +244,7 @@ operations.post(
     const prepared = await prepareEarnStrategyAction(
       c,
       preparation,
-      body.optionId ??
-        (record.operation.intent.kind === "earn.withdraw"
-          ? record.operation.terms.options[0]?.id
-          : undefined)
+      refreshedWithdrawalRoute(record, body.optionId)
     );
     const evidence = proposalAttempt
       ? { kind: "resolved_attempt" as const, resourceRef: reference }

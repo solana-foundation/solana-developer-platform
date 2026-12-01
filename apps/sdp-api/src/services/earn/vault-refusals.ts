@@ -1,18 +1,22 @@
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable, isTransientRpcError } from "@sdp/rpc/transient";
-import { badRequest, conflict, providerUnavailable } from "@/lib/errors";
+import { AppError, badRequest, conflict, providerUnavailable } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 
 /**
  * How the API answers each shared vault provider code. Exhaustive, so a code
  * added to `VaultProviderErrorCode` does not compile until it is classified.
  *
- * - `refused`: a caller-fixable 400 carrying the provider's own sentence. Each
- *   names something the request or the vault's current state makes impossible:
- *   an amount unusable at the mint's scale, a paused or capped vault, shares
- *   still inside the post-deposit lock, a compliance approval SDP does not
- *   implement, or queue terms the contract rejects.
+ * - `refused`: the provider refuses this route right now, a 400 carrying its
+ *   own sentence: a paused or capped vault, shares still inside the
+ *   post-deposit lock, a compliance approval SDP does not implement, or queue
+ *   terms the contract rejects. It is a `VaultRouteRefusedError`, the one 400 a
+ *   withdrawal hands to its next exit route.
+ * - `invalid`: the caller's amount is unusable at the mint's scale, a 400 no
+ *   other route would accept either.
+ * - `slippage`: the market would pay less than the caller's floor, a 400 with
+ *   `details.reason` `slippage_exceeded`. The price moved, so a retry may pass.
  * - `stale`: a 409. A queue request PDA present when the caller selected it may
  *   close before the cancellation build; the caller should refresh history.
  * - `unavailable`: state SDP could not read, or a swap answer it could not use:
@@ -31,9 +35,10 @@ import { getLogger } from "@/runtime/logger";
  * they drift.
  */
 const VAULT_PROVIDER_ERROR_ANSWERS = {
-  INVALID_AMOUNT: "refused",
+  INVALID_AMOUNT: "invalid",
   DEPOSIT_REFUSED: "refused",
   WITHDRAW_REFUSED: "refused",
+  SLIPPAGE_EXCEEDED: "slippage",
   REDEMPTION_REFUSED: "refused",
   COMPLIANCE_APPROVAL_REQUIRED: "refused",
   INVALID_QUEUE_PARAMETERS: "refused",
@@ -50,8 +55,20 @@ const VAULT_PROVIDER_ERROR_ANSWERS = {
   MINT_MISMATCH: "bubbles",
 } as const satisfies Record<
   VaultProviderErrorCode,
-  "refused" | "stale" | "unavailable" | "bubbles"
+  "refused" | "invalid" | "slippage" | "stale" | "unavailable" | "bubbles"
 >;
+
+/**
+ * A provider or the chain refused this route for this request: the vault said no, or a
+ * program rejected the route's transaction in simulation. Withdrawal preparation hands
+ * it to the next exit route; every other 400 is the caller's to fix and stops there.
+ */
+export class VaultRouteRefusedError extends AppError {
+  constructor(message: string, details?: Record<string, unknown>) {
+    super("BAD_REQUEST", message, details);
+    this.name = "VaultRouteRefusedError";
+  }
+}
 
 function hasStringCode(error: unknown): error is Error & { code: string } {
   return error instanceof Error && "code" in error && typeof error.code === "string";
@@ -93,9 +110,10 @@ export function isVaultProviderUnavailable(error: unknown): boolean {
  */
 export function rethrowVaultProviderFailure(error: unknown): never {
   const failure = vaultProviderFailure(error);
-  if (failure?.answer === "refused") {
-    throw badRequest(failure.message);
-  }
+  if (failure?.answer === "refused") throw new VaultRouteRefusedError(failure.message);
+  if (failure?.answer === "invalid") throw badRequest(failure.message);
+  if (failure?.answer === "slippage")
+    throw badRequest(failure.message, { reason: "slippage_exceeded" });
   if (failure?.answer === "stale") {
     // The PDA was present when the caller selected it but may close before the
     // cancellation build. Treat that race as stale state, not an API outage or

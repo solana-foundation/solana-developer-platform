@@ -80,6 +80,11 @@ export interface VaultSimulationVerdict {
    * flavour is exactly the misattribution this field exists to prevent.
    */
   sponsorCause?: "balance" | "prefund";
+  /**
+   * Set when a program rejected one of the transaction's instructions, rather than an
+   * account that couldn't pay or a program that doesn't exist: the route itself refused.
+   */
+  programRefusal?: true;
 }
 
 /**
@@ -506,6 +511,7 @@ function describeVerdictBody(
       return {
         message: `instruction at index ${String(index)} was rejected: ${describeInstructionErrorDetail(detail, logs)}`,
         fault: "caller",
+        programRefusal: true,
       };
     }
 

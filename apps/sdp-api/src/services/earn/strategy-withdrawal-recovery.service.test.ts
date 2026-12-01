@@ -726,6 +726,7 @@ describe("current redemption release preparation", () => {
       ok: false,
       error: "changed current request",
       fault: "caller",
+      programRefusal: false,
       logs: [],
     });
     await expect(

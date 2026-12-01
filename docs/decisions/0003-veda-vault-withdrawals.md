@@ -15,8 +15,9 @@ cancellation and records the provider-paid asset amount.
 one flow, in the API, so Treasury, Embedded Yield and API callers all get it.
 SDP prepares the instant exit whenever the vault offers it, and a delayed exit
 (the solver queue, an operator redemption or a provider order) only when the
-instant exit is closed, refuses the withdrawal or can't be read. A slippage
-miss on the instant exit is answered as a 400, never routed to the queue. This
+instant exit is closed or the provider or a program refuses it
+(`VaultRouteRefusedError`). A caller fault, a slippage miss or an unreadable
+route is answered as it is, never routed to the queue. This
 supersedes §2 ("Never auto-select a route"): a holder asked to choose between
 paying now and joining a discounted queue should not have to. The trade-off is
 Hastra's optional Jupiter exit, which trades at market rather than par: turning

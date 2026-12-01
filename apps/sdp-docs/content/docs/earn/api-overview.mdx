@@ -19,7 +19,7 @@ Read. Each endpoint links to its full reference.
 | [`GET /v1/earn/positions`](/docs/reference/api/earn/list-earn-core-positions) | `ownerAddress`, plus optional `discover` and `includeSummary` | A page of [positions](#position) |
 | [`GET /v1/earn/positions/{positionId}`](/docs/reference/api/earn/get-earn-position) | A position `id` | One [position](#position) |
 | [`POST /v1/earn/deposit`](/docs/reference/api/earn/prepare-earn-deposit) | `strategyId`, `source.ownerAddress`, `amount` | An [operation](#operation) to sign |
-| [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, an `amount` with a `kind` | An [operation](#operation) to sign |
+| [`POST /v1/earn/withdraw`](/docs/reference/api/earn/prepare-earn-withdrawal) | `positionId`, an `amount` with a `kind` | An [operation](#operation) to sign, or a recovery to choose |
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | `ownerAddress`, plus optional `status`, `kind` and `operationIds` | A page of [operations](#operation) |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Nothing | One [operation](#operation) |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | `actionId`, `version`, `signedTransaction` | The [operation](#operation), now `queued` |
@@ -36,9 +36,10 @@ for [a configured deposit limit](/docs/earn/deposits#prepare) and
 
 1. Find a strategy with `GET /v1/earn/discovery`.
 2. Prepare with `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. You get an
-   operation back.
-3. For a withdrawal, SDP picks the instant exit whenever the vault offers
-   one. `terms.options` says whether the payout is `instant` or `delayed`.
+   operation back. A withdrawal takes the instant exit whenever the vault offers
+   one. Its `terms.options` says whether the payout is `instant` or `delayed`.
+3. If its `nextAction.type` is `select_option`, choose a recovery or release
+   with `/refresh`.
 4. Sign `nextAction.transaction` with the owner's wallet, then `/submit` it.
 5. Poll the operation until it is final, then read the position for the new
    balance.

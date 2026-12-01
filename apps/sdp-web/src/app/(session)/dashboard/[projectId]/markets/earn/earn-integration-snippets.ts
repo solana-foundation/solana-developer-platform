@@ -164,8 +164,8 @@ export async function prepareEarnWithdrawal(input: {
 // queue or provider order only when it isn't. terms.options[0].settlement says which
 // ("instant" or "delayed"), so tell the owner before they sign.
 // Sign/submit the current action as in the deposit flow, then poll until completed.
-// A delayed exit stays settling until the provider pays out. Its queued request
-// escrows shares; it is not a completed payout.
+// Once submitted, a delayed exit stays settling until the provider pays out. A solver
+// queue request escrows the shares meanwhile; that is not a completed payout.
 // select_option appears only to recover or release held assets: show terms.options and
 // call refreshEarnOperation with the chosen optionId to prepare its transaction.`;
 

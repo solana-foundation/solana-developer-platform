@@ -8,6 +8,7 @@ import {
 import type {
   EarnRuntimeContext,
   EarnVaultParRedemptionProvider,
+  EarnVaultProvider,
   EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultQueuedWithdrawalTerms,
   EarnVaultQueuedWithdrawProvider,
@@ -24,7 +25,7 @@ import {
   type EarnVaultWithdrawalRequestRow,
   type EarnWalletWithdrawalRequestTransactionRow,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
-import { type AppError, badRequest, conflict, notFound } from "@/lib/errors";
+import { badRequest, conflict, internalError, notFound } from "@/lib/errors";
 import type { Env } from "@/types/env";
 import { isEarnDirectWithdrawalConfigured, resolveEarnExecutionClient } from "./execution-registry";
 import { earnRuntime } from "./runtime";
@@ -48,6 +49,7 @@ import {
 import {
   isVaultProviderUnavailable,
   rethrowVaultProviderFailure,
+  type VaultRouteRefusedError,
   vaultProviderErrorCode,
 } from "./vault-refusals";
 import type { VaultFeeMode } from "./vault-sponsorship";
@@ -208,22 +210,52 @@ function parRedemptionTerms(
 
 type WithdrawalOption = OperationTerms["options"][number];
 
-/** Every withdrawal option id starts with the route it prepares, then any `:`-separated terms. */
-const WITHDRAWAL_ROUTES = [
-  "direct",
-  "operator_redemption",
-  "recover_expired_escrow",
-  "release_current_redemption",
-  "solver_queue",
-] as const;
-type WithdrawalRoute = (typeof WITHDRAWAL_ROUTES)[number];
+/**
+ * Every withdrawal option id starts with the route it prepares, then any `:`-separated
+ * terms. An exit pays out; a consent route gives held assets back instead.
+ */
+const WITHDRAWAL_ROUTES = {
+  direct: "exit",
+  operator_redemption: "exit",
+  solver_queue: "exit",
+  recover_expired_escrow: "consent",
+  release_current_redemption: "consent",
+} as const satisfies Record<string, "exit" | "consent">;
+type WithdrawalRoute = keyof typeof WITHDRAWAL_ROUTES;
 
 /** The route a reviewed option id names. */
 function withdrawalRouteOf(optionId: string): WithdrawalRoute {
   const [prefix] = optionId.split(":", 1);
-  const route = WITHDRAWAL_ROUTES.find((candidate) => candidate === prefix);
-  if (route === undefined) throw badRequest("Choose one of the reviewed withdrawal options");
-  return route;
+  if (prefix === undefined || !Object.hasOwn(WITHDRAWAL_ROUTES, prefix))
+    throw badRequest("Choose one of the reviewed withdrawal options");
+  // SAFETY: `Object.hasOwn` just proved the prefix is a key of the route table.
+  return prefix as WithdrawalRoute;
+}
+
+/**
+ * Whether a reviewed option recovers or releases held assets rather than paying out.
+ *
+ * @param optionId - An option id from a withdrawal's `terms.options`.
+ * @return True for an expired-escrow recovery or a pending-redemption release.
+ * @throws A 400 when the id names no withdrawal route.
+ */
+export function isConsentWithdrawalOption(optionId: string): boolean {
+  return WITHDRAWAL_ROUTES[withdrawalRouteOf(optionId)] === "consent";
+}
+
+/**
+ * The provider's client again under a fresh deadline, so a route SDP reaches late still
+ * gets a full read budget. The plan already proved the capability on the same provider.
+ */
+function routeClient<T extends EarnVaultProvider>(
+  env: Env,
+  provider: string,
+  capable: (client: EarnVaultProvider) => client is T
+): T {
+  const client = resolveEarnExecutionClient(env, provider, createVaultDeadline());
+  if (client === null || !capable(client))
+    throw internalError(`The ${provider} client lost a withdrawal capability mid-plan`);
+  return client;
 }
 
 /** What a withdrawal takes out, and whose recorded obligations it may recover. */
@@ -250,14 +282,14 @@ export interface StrategyWithdrawalPlan {
   /** Exit routes, every instant one before any delayed one. */
   readonly exits: readonly StrategyWithdrawalExit[];
   /**
-   * Answer a withdrawal no route survived. A deferred recovery or a read outage is a
-   * retryable 503, since a retry can still find a route, then a build's own refusal, then
-   * the no-route 400.
+   * Answer a withdrawal no route survived. A deferred recovery or an unreadable vault is
+   * a retryable 503, since a retry can still find a route, then the first route refusal,
+   * then the no-route 400.
    *
-   * @param refusals - Build refusals, in the order their routes were tried.
+   * @param refusals - Route refusals from builds, in the order their routes were tried.
    * @throws Always.
    */
-  refuse(refusals: readonly AppError[]): never;
+  refuse(refusals: readonly VaultRouteRefusedError[]): never;
 }
 
 /** The provider's own exit: an instant redemption, or an order the provider pays out later. */
@@ -300,6 +332,17 @@ async function quoteDirectExit(
   return { id: "direct", kind: "direct", option };
 }
 
+/** A queue's fill window as a label reads it: whole days, hours or minutes. */
+function fillWindowLabel(seconds: number): string {
+  for (const [unit, size] of [
+    ["day", 86_400],
+    ["hour", 3_600],
+    ["minute", 60],
+  ] as const)
+    if (seconds >= size && seconds % size === 0) return `${seconds / size}-${unit}`;
+  return `${seconds}-second`;
+}
+
 /** The solver queue at the vault's lowest discount and shortest deadline. */
 async function quoteSolverQueueExit(
   client: EarnVaultQueuedWithdrawProvider,
@@ -328,7 +371,7 @@ async function quoteSolverQueueExit(
     terms,
     option: {
       id,
-      label: `Queued withdrawal (${terms.discountBps} bps discount)`,
+      label: `Queued withdrawal (${terms.discountBps} bps discount, ${fillWindowLabel(terms.deadlineSeconds)} window)`,
       settlement: "delayed",
       estimatedSeconds: null,
       mechanism: "solver_queue",
@@ -419,15 +462,17 @@ export async function planStrategyWithdrawal(
       ? prepareCurrentRedemptionReleaseChoice(env, input, parClient)
       : [],
   ]);
-  const reads: PromiseSettledResult<unknown>[] = [queueRead];
-  // Route reads degrade independently: a failed read closes only its own route.
+  // Each route quotes through its own client and deadline when reached, never the plan's.
+  // A route SDP can't read may still be open, so it answers 503 for a retry instead of
+  // handing over to a slower or discounted one. Any other failed read closes only its route.
   const exit = (
     quote: () => Promise<PreparedStrategyWithdrawalChoice | null>
   ): StrategyWithdrawalExit => ({
     async quote() {
       const [read] = await Promise.allSettled([quote()]);
-      reads.push(read);
-      return read.status === "fulfilled" ? read.value : null;
+      if (read.status === "fulfilled") return read.value;
+      if (isVaultProviderUnavailable(read.reason)) rethrowVaultProviderFailure(read.reason);
+      return null;
     },
   });
   const instant: StrategyWithdrawalExit[] = [];
@@ -439,7 +484,14 @@ export async function planStrategyWithdrawal(
     supportsVaultWithdraw(client) &&
     (queueClient === null || queue?.instant || supportsVaultProviderOrderWithdraw(client))
   ) {
-    const direct = exit(() => quoteDirectExit(client, runtime, input, shares));
+    const direct = exit(() =>
+      quoteDirectExit(
+        routeClient(env, input.position.provider, supportsVaultWithdraw),
+        runtime,
+        input,
+        shares
+      )
+    );
     if (supportsVaultProviderOrderWithdraw(client)) delayed.push(direct);
     else instant.push(direct);
   }
@@ -448,7 +500,15 @@ export async function planStrategyWithdrawal(
     wants("operator_redemption") &&
     (shares !== undefined || input.intermediateAmount !== undefined)
   )
-    delayed.push(exit(() => quoteParRedemptionExit(parClient, runtime, input)));
+    delayed.push(
+      exit(() =>
+        quoteParRedemptionExit(
+          routeClient(env, input.position.provider, supportsVaultParRedemption),
+          runtime,
+          input
+        )
+      )
+    );
   const queueAsset = queue?.queueAsset;
   if (
     shares !== undefined &&
@@ -458,19 +518,25 @@ export async function planStrategyWithdrawal(
     queueAsset?.allowWithdrawals &&
     compareDecimalAmounts(shares, queueAsset.minimumShares) >= 0
   )
-    delayed.push(exit(() => quoteSolverQueueExit(queueClient, runtime, input, shares, queueAsset)));
+    delayed.push(
+      exit(() =>
+        quoteSolverQueueExit(
+          routeClient(env, input.position.provider, supportsVaultQueuedWithdraw),
+          runtime,
+          input,
+          shares,
+          queueAsset
+        )
+      )
+    );
   return {
     consent: [...escrowRecoveries.choices, ...currentRedemptionReleases],
     exits: [...instant, ...delayed],
     refuse(refusals) {
       if (escrowRecoveries.deferred !== null) throw escrowRecoveries.deferred;
-      // An unreadable provider is an outage, not a missing route: a retry can still find one.
-      const outage = reads
-        .flatMap((read): unknown[] => (read.status === "rejected" ? [read.reason] : []))
-        .find(isVaultProviderUnavailable);
-      if (outage !== undefined) rethrowVaultProviderFailure(outage);
-      const unavailable = refusals.find((refusal) => refusal.statusCode === 503);
-      if (unavailable !== undefined) throw unavailable;
+      // An unreadable vault hides its routes rather than closing them: a retry can find one.
+      if (queueRead.status === "rejected" && isVaultProviderUnavailable(queueRead.reason))
+        rethrowVaultProviderFailure(queueRead.reason);
       const [refused] = refusals;
       if (refused !== undefined) throw refused;
       throw badRequest("No supported withdrawal route is currently available");

@@ -545,11 +545,11 @@ describe("Earn operation review", () => {
         estimate: { mint: "usdc", value: "9.95" },
         minimum: null,
         fees: null,
-        description: "Queued withdrawal (5 bps discount)",
+        description: "Queued withdrawal (5 bps discount, 3-day window)",
         options: [
           {
             id: "solver_queue:5:259200",
-            label: "Queued withdrawal (5 bps discount)",
+            label: "Queued withdrawal (5 bps discount, 3-day window)",
             settlement: "delayed",
             estimatedSeconds: null,
           },

@@ -41,7 +41,7 @@ import {
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { app } from "@/index";
-import { AppError, badRequest } from "@/lib/errors";
+import { AppError, badRequest, providerUnavailable } from "@/lib/errors";
 import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
 import * as meteredQuota from "@/middleware/metered-quota";
 import * as admission from "@/routes/earn/handlers/admission";
@@ -61,6 +61,7 @@ import type {
 import * as queuedOperations from "@/services/earn/strategy-queued-operations.service";
 import * as vaultExecution from "@/services/earn/vault-execution.service";
 import * as intentExecution from "@/services/earn/vault-intent-execution.service";
+import { VaultRouteRefusedError } from "@/services/earn/vault-refusals";
 import type {
   WalletDepositBuildInput,
   WalletWithdrawalBuildInput,
@@ -231,7 +232,7 @@ function planFlowWithdrawal(...args: Parameters<typeof actualPlanWithdrawal>) {
     terms: { mechanism: "solver_queue", shares: "10", discountBps: 5, deadlineSeconds: 259200 },
     option: {
       id: "queued",
-      label: "Queued withdrawal (5 bps discount)",
+      label: "Queued withdrawal (5 bps discount, 3-day window)",
       settlement: "delayed",
       estimatedSeconds: null,
     },
@@ -1846,7 +1847,7 @@ describe("Earn core operation HTTP flow", () => {
 
     it("takes the queue when the provider refuses the instant exit", async () => {
       mocks.withdrawBuild.mockRejectedValueOnce(
-        badRequest("Vault withdrawal simulation failed: insufficient funds")
+        new VaultRouteRefusedError("Vault withdrawal simulation failed: insufficient funds")
       );
       const response = await prepareExit("instant_refused");
       expect(response.status, await response.clone().text()).toBe(202);
@@ -1854,7 +1855,7 @@ describe("Earn core operation HTTP flow", () => {
         status: "prepared",
         nextAction: { type: "submit" },
         terms: {
-          description: "Queued withdrawal (5 bps discount)",
+          description: "Queued withdrawal (5 bps discount, 3-day window)",
           estimate: { mint: TOKEN, value: "9.95" },
           options: [{ id: "queued", settlement: "delayed" }],
         },
@@ -1865,14 +1866,55 @@ describe("Earn core operation HTTP flow", () => {
 
     it("answers with the instant refusal when the queue refuses too", async () => {
       mocks.withdrawBuild.mockRejectedValueOnce(
-        badRequest("Vault withdrawal simulation failed: insufficient funds")
+        new VaultRouteRefusedError("Vault withdrawal simulation failed: insufficient funds")
       );
-      mocks.queuedBuild.mockRejectedValueOnce(badRequest("Shares are still locked"));
+      mocks.queuedBuild.mockRejectedValueOnce(
+        new VaultRouteRefusedError("Shares are still locked")
+      );
       const response = await prepareExit("every_exit_refused");
       expect(response.status, await response.clone().text()).toBe(400);
       expect(await response.json()).toMatchObject({
         error: { message: "Vault withdrawal simulation failed: insufficient funds" },
       });
+    });
+
+    it("falls back to the queue when the exit chosen beside a recovery is refused", async () => {
+      mocks.recoveryBeside = true;
+      const operation = await readOperation(await prepareExit("chosen_exit_refused"));
+      expect(operation.nextAction).toEqual({ type: "select_option" });
+      expect(operation.terms.options.map((option) => option.id)).toEqual([
+        "direct",
+        RECOVERY_BESIDE,
+      ]);
+      mocks.withdrawBuild.mockRejectedValueOnce(
+        new VaultRouteRefusedError("Vault withdrawal simulation failed: insufficient funds")
+      );
+      const chosen = await request(
+        `operations/${operation.id}/refresh`,
+        "POST",
+        { actionId: operation.actionId, version: operation.version, optionId: "direct" },
+        "choose-refused-exit"
+      );
+      expect(chosen.status, await chosen.clone().text()).toBe(202);
+      expect(await readOperation(chosen)).toMatchObject({
+        nextAction: { type: "submit" },
+        terms: { options: [{ id: "queued", settlement: "delayed" }] },
+      });
+      expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+      [
+        "a caller fault",
+        badRequest("A custody strategy operation cannot override its fee payer"),
+        400,
+      ],
+      ["an unreadable instant exit", providerUnavailable("Vault state is unreadable"), 503],
+    ] as const)("answers %s instead of queueing", async (tag, refusal, status) => {
+      mocks.withdrawBuild.mockRejectedValueOnce(refusal);
+      const response = await prepareExit(`stops_${tag.replaceAll(" ", "_")}`);
+      expect(response.status, await response.clone().text()).toBe(status);
+      expect(mocks.queuedBuild).not.toHaveBeenCalled();
     });
 
     it("keeps a slippage miss on the instant exit instead of queueing", async () => {

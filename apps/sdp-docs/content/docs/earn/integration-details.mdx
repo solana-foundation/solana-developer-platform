@@ -155,8 +155,10 @@ in the provider's escrow. To get them back, send `POST /v1/earn/withdraw` for
 the same tracked `positionId` with `amount: { "kind": "all" }`. When the
 provider proves the recorded request still holds those expired shares,
 `terms.options` offers **Recover expired escrowed shares** through
-`select_option`. If the position still holds other shares, the same choice
-offers SDP's exit for them too.
+`select_option`.
+
+If the position still holds other shares, the same choice offers SDP's exit for
+them too. Choosing it prepares that exit the same way a new withdrawal does.
 
 Select it with `/refresh`, review the new transaction, then sign and submit as
 usual. Recovery returns the shares to the same owner. It doesn't pay out the

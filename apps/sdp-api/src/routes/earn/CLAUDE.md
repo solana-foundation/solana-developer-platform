@@ -141,10 +141,14 @@ cannot fit. Never return a standalone funding swap or a deposit continuation.
 Every vault withdraws through one flow (ADR 0003, amended 2026-12-01).
 `planStrategyWithdrawal` lists exit routes instant before delayed and quotes
 each only when it is reached. Preparation builds the first that quotes, and
-moves on only when the provider or chain refuses it (400) or it can't be read
-(503), never on `slippage_exceeded`. `nextAction: select_option` appears only
+moves on only on a `VaultRouteRefusedError` (`vault-refusals.ts`): a provider
+refusal code or a program's rejection in simulation. A caller fault,
+`slippage_exceeded` (`SLIPPAGE_EXCEEDED` from a provider) or an unreadable route
+(503) answers as it is. `nextAction: select_option` appears only
 for a consent choice (expired-escrow recovery, Hastra release), beside SDP's
-exit. `POST /v1/operations/{operationId}/refresh` requires the current
+exit. Choosing that exit runs the same instant-first fallback; a route kept by
+a later refresh never falls back. Each route quotes through its own client and
+deadline. `POST /v1/operations/{operationId}/refresh` requires the current
 `actionId` and `version`, plus `optionId` only for that selection. It prepares
 a new review without authorizing execution. Later refreshes retain the prepared
 route and fail if it is unavailable.
@@ -325,9 +329,9 @@ validation and simulation. Never persist
 that evidence or accept it from a caller; every later preparation or refresh
 reads fresh provider state.
 Offer one recovery choice per review.
-Route reads degrade independently, but when no route survives, an unreadable
-provider or an unusable swap quote (`SWAP_UNAVAILABLE`) answers `503`, never
-the no-route `400`. Reads of a recorded
+A route whose quote can't be read (an outage, or an unusable swap quote,
+`SWAP_UNAVAILABLE`) answers `503` at once, never the next route or the no-route
+`400`: a retry can still take it. Other failed reads close only their own route. Reads of a recorded
 obligation (expired escrow, pending release) fail closed through
 `rethrowVaultProviderFailure`.
 Returning shares is `settlementOutcome: recovered`, not delivered asset payout.

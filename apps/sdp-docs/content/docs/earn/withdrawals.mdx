@@ -50,8 +50,9 @@ payout arrives:
 including any queue discount. Show both to the owner before they sign.
 
 If the instant exit would return less than its slippage floor, preparation
-returns `400 BAD_REQUEST` with `details.reason` `slippage_exceeded`. SDP doesn't
-queue a withdrawal because the price moved. Prepare it again.
+returns `400 BAD_REQUEST` with `details.reason` `slippage_exceeded`. If SDP
+can't read the instant exit, it returns `503 PROVIDER_UNAVAILABLE`. SDP doesn't
+queue a withdrawal for either. Prepare it again.
 
 ## Recover or release held assets
 

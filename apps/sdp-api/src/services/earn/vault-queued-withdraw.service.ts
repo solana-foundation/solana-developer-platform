@@ -55,7 +55,7 @@ import {
 } from "./vault-execution.service";
 import { readConfirmedBlockHeight } from "./vault-intent-execution.service";
 import { findClosingParEventInHistoryPage } from "./vault-queued-withdrawal-reconciliation.service";
-import { rethrowVaultProviderFailure } from "./vault-refusals";
+import { rethrowVaultProviderFailure, VaultRouteRefusedError } from "./vault-refusals";
 import { rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 import { verifySignedWalletTransaction } from "./vault-wallet.service";
@@ -451,11 +451,13 @@ async function compileWalletPlan(input: {
     owner: address(input.position.ownerAddress),
     fee,
   });
-  if (!simulation.ok)
-    throw badRequest(
-      `Asynchronous withdrawal simulation failed: ${simulation.error}`,
-      rawSimulationDetails(simulation.raw)
-    );
+  if (!simulation.ok) {
+    const message = `Asynchronous withdrawal simulation failed: ${simulation.error}`;
+    const details = rawSimulationDetails(simulation.raw);
+    // A program's refusal is the route's own, so a withdrawal can try its next exit.
+    if (simulation.programRefusal) throw new VaultRouteRefusedError(message, details);
+    throw badRequest(message, details);
+  }
   return compileUnsignedVaultTransaction({
     deadline,
     expectedAssetIdentity,

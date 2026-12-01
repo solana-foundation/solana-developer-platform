@@ -413,6 +413,8 @@ export async function simulateVaultPlan(
       fault: "caller" | "sponsor";
       /** See `VaultSimulationVerdict.sponsorCause`; present on sponsor faults. */
       sponsorCause?: "balance" | "prefund";
+      /** A program rejected one of the plan's instructions (`VaultSimulationVerdict.programRefusal`). */
+      programRefusal: boolean;
       /**
        * The chain's own `TransactionError` variant, for operators and logs.
        * Absent when the plan was refused before the chain was asked.
@@ -450,6 +452,7 @@ export async function simulateVaultPlan(
         ok: false,
         error: verdict.message,
         fault: verdict.fault,
+        programRefusal: verdict.programRefusal === true,
         raw: verdict.raw,
         logs: result.value.logs === null ? [] : result.value.logs,
       };
@@ -473,6 +476,7 @@ export async function simulateVaultPlan(
       ok: false,
       error: cause instanceof Error ? cause.message : "invalid vault plan",
       fault: "caller",
+      programRefusal: false,
       logs: [],
     };
   }
@@ -552,6 +556,7 @@ export async function simulateVaultPlan(
       error: verdict.message,
       fault: verdict.fault,
       ...(verdict.sponsorCause === undefined ? {} : { sponsorCause: verdict.sponsorCause }),
+      programRefusal: verdict.programRefusal === true,
       raw: verdict.raw,
       logs: result.value.logs ?? [],
     };

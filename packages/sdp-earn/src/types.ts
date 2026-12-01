@@ -220,6 +220,8 @@ export type VaultProviderErrorCode =
   | "DEPOSIT_REFUSED"
   /** The vault refuses this exit right now (paused, locked, restricted). */
   | "WITHDRAW_REFUSED"
+  /** The market would pay less than the caller's floor: the price moved, so a retry may pass. */
+  | "SLIPPAGE_EXCEEDED"
   /** The provider refuses this redemption request or its cancellation. */
   | "REDEMPTION_REFUSED"
   /** The vault requires an external compliance approval SDP does not implement. */
