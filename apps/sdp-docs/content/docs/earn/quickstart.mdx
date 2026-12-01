@@ -10,8 +10,8 @@ To see the whole flow offline,
 You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
 with the Earn **Execute** permission (`earn.execute`), which includes Read.
 Every `POST` also needs an `Idempotency-Key`. If a response gets lost, resend
-the same request with the same key. SDP returns the first response and doesn't
-make a second deposit.
+the same request with the same key. SDP answers with the same operation
+instead of making a second deposit.
 
 ## 1. Prepare
 
@@ -80,14 +80,15 @@ SDP returns `202` with an operation that holds the unsigned transaction:
 ```
 
 Show your customer the `terms` before they sign. `estimate` is the quoted share
-amount and `minimum` is the least the transaction accepts. A `null` value is
-unknown, so don't show it as zero.
+amount and `minimum` is the fewest shares the transaction accepts. Don't show a
+`null` as zero: a `null` estimate is unknown, and a `null` minimum means the
+strategy takes no floor.
 
 ## 2. Sign and submit
 
 Have the customer's wallet [sign](https://solana.com/docs/core/transactions)
 `nextAction.transaction`, a v0 transaction, without changing it. Sign within
-about a minute, before the network passes `lastValidBlockHeight`. Don't
+about 30 seconds, before the network passes `lastValidBlockHeight`. Don't
 broadcast it yourself. SDP does that after you submit.
 
 Send the signed transaction, base64-encoded, to

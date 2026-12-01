@@ -278,7 +278,7 @@ Gates follow module declarations, never sentences:
   public reference and shared snippet model. Keep a hand-written call only when
   it teaches a different body, query, retry key or multi-step flow.
 - Frontmatter (titles, descriptions) of shared pages must stay module-neutral.
-- `check:links` checks the channel in the manifest; CI runs it on `experimental` and `stable`.
+- `check:links` checks the channel in the manifest; CI runs it on `experimental`, `beta` and `stable`.
 - `check:links` resolves this repository's `tree/main` and `blob/main` GitHub links against the checkout instead of fetching them, so a page can link a file its own PR adds, and a wrong path fails offline.
 - `src/components/docs-shell/home.tsx` lists custody, ramp, compliance and RPC partners from the shared provider registries. Custody and ramp logos follow their release-channel gates; compliance appears only when its module is published. Add a logo mapping when a provider is added.
 - Committed generated files (`public/llms*.txt`, Postman, `reference/api/index.mdx`, `src/generated/public-surface.json`, `src/generated/api-examples.json`) are built at `experimental`; the deployment's build regenerates them for its channel. The root `content/docs/meta.json` is hand-maintained.
@@ -372,7 +372,9 @@ Guides walk the `source.ownerAddress` flow only: the owner's wallet signs, and
 SDP never needs it registered. An SDP custody wallet (`source.walletId`) gets
 one note, at the end of the quickstart, and rows for its next actions (`submit`,
 `sign_in_provider`) in Integration details' table, which lists every
-`nextAction.type` the operation schema allows. Guides document the Earn API and
+`nextAction.type` the operation schema allows. A claim that holds only for one
+source (who pays fees, when refresh and cancel work) names that source in a
+clause instead of walking the custody flow. Guides document the Earn API and
 how to integrate it, nothing more: assume readers know Solana signing and
 wallets, show no signing or environment setup code, and link Solana's docs
 instead. Code examples are TypeScript first, with curl as the second tab.

@@ -41,7 +41,8 @@ const DEPOSIT_PREPARED: Operation = {
     description: "Deposit into the strategy",
     expiresAt: null,
     estimate: { mint: SHARES, value: "98.41" },
-    minimum: { mint: SHARES, value: "97.92" },
+    // The example vault is devnet Kamino, whose program takes no share floor.
+    minimum: null,
     fees: null,
     options: [],
   },

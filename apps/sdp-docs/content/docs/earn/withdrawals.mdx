@@ -27,9 +27,9 @@ optional and goes at the top level. See
 | `token` | Shares worth `value` of the strategy's deposit token `mint`. |
 | `intermediate` | `value` of a held intermediate token `mint`. Some strategies redeem in two steps, through a token you hold in between. |
 
-A `token` amount outside the supported numeric range or precision returns
-`400 BAD_REQUEST` with
-`Withdrawal token amount is out of range or has unsupported precision`.
+SDP converts a `token` amount to whole share units, rounding down. An amount
+above the position's live value, worth less than one share unit, or outside
+the supported range or precision returns `400 BAD_REQUEST`.
 
 ## Choose an exit route
 
@@ -37,12 +37,13 @@ An instant exit burns the shares and pays out in one transaction. A queued exit
 files a withdrawal request instead. The shares sit in the provider's escrow
 until the provider pays out, which can take days.
 
-When a strategy offers more than one route, `nextAction.type` is
-`select_option` and `terms.options` lists each route with its `settlement`,
-`estimatedSeconds` and `amount`. To choose one, call
-`POST /v1/operations/{operationId}/refresh` with its `optionId` and the current
-`actionId` and `version`. SDP prepares that route's transaction for you to
-review, and later refreshes keep the same route.
+When a withdrawal needs a route choice, `nextAction.type` is `select_option` and
+`terms.options` lists each route with its `id`, `label` and `settlement`
+(`instant` or `delayed`), plus its `amount` when known. `estimatedSeconds` can
+be `null`. To choose one, call `POST /v1/operations/{operationId}/refresh` with
+the route's `id` as `optionId` and the current `actionId` and `version`. SDP
+prepares that route's transaction for you to review. You can't change the route
+after that.
 
 While the withdrawal waits for your choice, `canCancel` is `true` and
 `POST /v1/operations/{operationId}/cancel` cancels it. Cancelling needs the
@@ -54,10 +55,10 @@ Sign and submit as for a [deposit](/docs/earn/deposits#sign-and-submit), then
 poll the [operation](/docs/earn/api-overview#operation):
 
 - A queued withdrawal shows `submitted` until its request confirms, then
-  `settling` until the provider pays out. Poll it every few minutes. The
-  strategy's `redemptionDelayDays` estimates the wait.
+  `settling` until the provider pays out. Poll it every few minutes.
 - A request ID or escrowed shares don't mean the payout happened. There's no
-  separate claim step.
+  separate claim step. If the request is cancelled unfilled, the operation ends
+  `cancelled` with no payout.
 - `completed` means SDP verified the outcome. A normal withdrawal delivers the
   payout. A recovery returns shares or releases held tokens instead. A `null`
   `result.settledAmount` means there's no verified amount, so don't show it as
