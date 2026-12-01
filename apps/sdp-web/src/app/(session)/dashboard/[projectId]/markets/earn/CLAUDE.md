@@ -111,7 +111,7 @@ not only HTTP status, when describing unavailable execution.
 Every discovery strategy includes `requiresKyc`, `requiresKyb`,
 `geographicallyRestricted` and `termsUrl`; validate them with the shared
 participation schema at the client boundary. Preserve `null` for unknown or
-conditional requirements, and use only verified provider/strategy terms links.
+conditional requirements, and use only verified provider terms links.
 Geographic restrictions describe provider terms, not SDP IP enforcement.
 These fields do not establish a wallet's approval or replace live admission;
 never use them to block existing-position withdrawals.

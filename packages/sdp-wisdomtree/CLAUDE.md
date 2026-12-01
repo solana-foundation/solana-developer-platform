@@ -82,6 +82,10 @@ order. The provider's precise amount conventions and batched-delivery behavior
 still need live validation. The shared delivery-signature uniqueness guard
 continues to prevent one receipt from settling multiple movements.
 
+Mutable Connect identity, hash or output contradictions emit diagnostics and
+remain retryable. Only the shared verifier's finalized chain contradictions
+create durable holds; corrected issuer reports need no manual hold release.
+
 ## The compliance model is the integration's spine
 
 Every fund mint carries a transfer hook (shared program
@@ -213,9 +217,6 @@ or completed an actual transfer-agent order.
   (PRO-1703): WisdomTree is mainnet-only and their sandbox is Ethereum
   Sepolia, so no official Solana sandbox E2E exists. The Surfpool round trip
   proves the on-chain integration only; it does not clear this gate.
-- Mutable Connect identity, hash or output contradictions emit diagnostics and
-  remain retryable. Only the shared verifier's finalized chain contradictions
-  create durable holds; corrected issuer reports need no manual hold release.
 - **Live order settlement validation**: verify both source/destination hash
   roles, exact reported output conventions, and finalized issuer delivery with
   an authorized tenant. Offline tests exercise the real reader and shared
