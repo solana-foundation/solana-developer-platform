@@ -2,16 +2,12 @@
 
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
-import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@sdp/ui/tooltip";
-import { InfoIcon } from "lucide-react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { useClientNow } from "@/lib/use-client-now";
 import {
   formatAllocationWeight,
   formatKaminoAsOf,
-  hasKaminoAllocationContent,
   kaminoDisclosureRows,
   kaminoMarketLabel,
 } from "./kamino-allocations-format";
@@ -42,19 +38,23 @@ function kaminoCompositionFreshness(
   return { state: "fresh" };
 }
 
-function KaminoAllocationsTooltipContent({
-  composition,
-  locale,
+/**
+ * The composition tab's content for a Kamino strategy, from the snapshot the
+ * strategy row itself carries — discovery attaches the one shared database
+ * snapshot, so this costs no read of its own.
+ */
+export function KaminoVaultComposition({
+  allocations,
 }: {
-  composition: EarnCachedVaultComposition;
-  locale: string;
+  allocations: EarnCachedVaultComposition;
 }) {
+  const locale = useLocale();
   const t = useTranslations();
-  const rows = kaminoDisclosureRows(composition);
+  const rows = kaminoDisclosureRows(allocations);
   const timeZone = useTimeZone();
   const now = useClientNow(15_000);
-  const asOfLabel = formatKaminoAsOf(composition.asOf, locale, timeZone);
-  const freshness = kaminoCompositionFreshness(composition.fetchedAt, now);
+  const asOfLabel = formatKaminoAsOf(allocations.asOf, locale, timeZone);
+  const freshness = kaminoCompositionFreshness(allocations.fetchedAt, now);
   let freshnessNote: string;
   switch (freshness.state) {
     case "unknown": {
@@ -86,12 +86,9 @@ function KaminoAllocationsTooltipContent({
         <sup aria-hidden="true">*</sup>
       </p>
       <p className="mb-3 opacity-80">{t("DashboardMarkets.treasury.allocationsExplanation")}</p>
-      {/* Two columns in a FIXED layout inside the tooltip's fixed width: the market column
-      truncates on its child span (never the cell, see CLAUDE.md), the weight column is sized
-      for "100.0%" and never wraps, so no market name or figure can run past the tooltip's
-      edge. The visible caption explains what the percentages measure. */}
+      {/* Keep amounts whole and let long market labels wrap inside the expanded row. */}
       <table className="w-full table-fixed border-collapse">
-        <caption className="mb-2 text-left opacity-80">
+        <caption className="mb-2 caption-top text-left opacity-80">
           {t("DashboardMarkets.treasury.allocationsShares")}
         </caption>
         <colgroup>
@@ -113,7 +110,7 @@ function KaminoAllocationsTooltipContent({
             row.kind === "market" ? (
               <tr key={row.reserve}>
                 <td className="pt-1.5 pe-4">
-                  <span className="block truncate" title={row.marketName}>
+                  <span className="block break-words" title={row.marketName}>
                     {kaminoMarketLabel(row.marketName)}
                   </span>
                 </td>
@@ -124,7 +121,7 @@ function KaminoAllocationsTooltipContent({
             ) : (
               <tr className="opacity-80" key="idle">
                 <td className="pt-1.5 pe-4">
-                  <span className="block truncate">
+                  <span className="block break-words">
                     {t("DashboardMarkets.treasury.allocationsIdle")}
                   </span>
                 </td>
@@ -143,51 +140,10 @@ function KaminoAllocationsTooltipContent({
       ) : null}
       <p className="mt-2 opacity-80">* {freshnessNote}</p>
       {asOfLabel ? (
-        <span className="mt-2 block truncate opacity-80">
+        <span className="mt-2 block break-words opacity-80">
           {t("DashboardMarkets.treasury.allocationsAsOf", { date: asOfLabel })}
         </span>
       ) : null}
     </>
-  );
-}
-
-/**
- * An info icon beside Kamino's name explains how the vault earns interest, with
- * its own composition on hover and focus. The composition rides the strategy
- * row itself — discovery attaches the one shared database snapshot, so this
- * costs no read of its own. A row without a snapshot (a devnet vault Kamino's
- * mainnet-only source cannot describe, a non-Kamino strategy, or a mainnet
- * vault before its first successful refresh) adds nothing.
- */
-export function StrategyAllocations({
-  strategy,
-}: {
-  strategy: Pick<EarnCoreStrategy, "composition">;
-}) {
-  const t = useTranslations();
-  const locale = useLocale();
-  const { composition } = strategy;
-  if (!composition || !hasKaminoAllocationContent(composition)) return null;
-
-  // A phone's detail line has room for the provider alone.
-  return (
-    <span className="ms-1.5 hidden @2xl:inline">
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <button
-              aria-label={t("DashboardMarkets.treasury.allocationsTitle")}
-              className="inline-flex items-center rounded-sm align-middle text-tertiary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
-              type="button"
-            >
-              <InfoIcon aria-hidden="true" className="size-3.5 shrink-0" />
-            </button>
-          </TooltipTrigger>
-          <TooltipContent className="w-72 text-xs leading-5">
-            <KaminoAllocationsTooltipContent composition={composition} locale={locale} />
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
-    </span>
   );
 }

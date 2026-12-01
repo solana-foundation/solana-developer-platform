@@ -46,6 +46,15 @@ const VAULT_DIRECT_EARN_PROVIDERS = EARN_PROVIDERS.filter(
   (provider) => earnDepositStyle(provider) === "vault_direct"
 );
 
+// jsdom implements no ResizeObserver, while the details modal's tabs read it.
+if (!globalThis.ResizeObserver) {
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  };
+}
+
 // jsdom implements no matchMedia, while the workspace's motion components read
 // it through useReducedMotion.
 if (!window.matchMedia) {
@@ -966,7 +975,7 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(delayedRow.textContent).not.toMatch(/\d%/);
   });
 
-  it("discloses a Kamino vault's allocations in the Information column", async () => {
+  it("opens a Kamino details modal to disclose its allocations", async () => {
     const user = userEvent.setup();
     // The snapshot rides the discovery row itself: fetched two minutes ago, so
     // the disclosure reads as current.
@@ -996,8 +1005,10 @@ describe("TreasurySolutionsWorkspace", () => {
     // The row offers an info icon without an unexplained deployment figure.
     expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
 
-    const disclosure = within(mainnetRow).getByRole("button", { name: "How this vault earns" });
-    await user.hover(disclosure);
+    const disclosure = within(mainnetRow).getByRole("button", {
+      name: "Show details for Kamino JLP Vault",
+    });
+    await user.click(disclosure);
     // The disclosure explains lending before the named table of fund shares.
     expect(await screen.findByText("How this vault earns")).toBeTruthy();
     const disclosureTable = screen.getByRole("columnheader", { name: "Share" }).closest("table");
@@ -1021,12 +1032,12 @@ describe("TreasurySolutionsWorkspace", () => {
       ["Held in vault", "0.1%"],
     ]);
     expect(within(disclosureTable).queryByText("Empty Market")).toBeNull();
-    // A long market name truncates inside its cell and keeps the full string
-    // reachable, so nothing can run past the tooltip's edge.
+    // A long market name wraps inside its cell and keeps the full string
+    // reachable, so nothing can run past the modal's edge.
     const longName = within(disclosureTable).getByText(
       "A deliberately long lending market name that must truncate"
     );
-    expect(longName.className).toContain("truncate");
+    expect(longName.className).toContain("break-words");
     expect(longName.getAttribute("title")).toBe(
       "A deliberately long lending market name that must truncate"
     );
@@ -1059,8 +1070,10 @@ describe("TreasurySolutionsWorkspace", () => {
       .map((element) => element.closest("tr"))
       .find((row) => row?.textContent?.includes("8.1%"));
     if (!mainnetRow) throw new Error("Expected the mainnet mirror strategy row");
-    const disclosure = within(mainnetRow).getByRole("button", { name: "How this vault earns" });
-    await user.hover(disclosure);
+    const disclosure = within(mainnetRow).getByRole("button", {
+      name: "Show details for Kamino JLP Vault",
+    });
+    await user.click(disclosure);
     const disclosureTable = (await screen.findByRole("columnheader", { name: "Share" })).closest(
       "table"
     );
@@ -1083,7 +1096,8 @@ describe("TreasurySolutionsWorkspace", () => {
     );
   });
 
-  it("adds no allocation detail before the vault's first composition refresh", () => {
+  it("still opens details before the vault's first composition refresh, without inventing figures", async () => {
+    const user = userEvent.setup();
     renderWorkspace();
 
     const mainnetRow = screen
@@ -1095,10 +1109,15 @@ describe("TreasurySolutionsWorkspace", () => {
     // the vault yet, so the row never shows a partial figure.
     expect(within(mainnetRow).getByText("Kamino")).toBeTruthy();
     expect(within(mainnetRow).queryByText(/deployed/)).toBeNull();
-    expect(within(mainnetRow).queryByRole("button", { name: /How this vault earns/ })).toBeNull();
+    await user.click(
+      within(mainnetRow).getByRole("button", { name: "Show details for Kamino JLP Vault" })
+    );
+    expect(
+      await screen.findByText("Composition details are not available for this offering yet.")
+    ).toBeTruthy();
   });
 
-  it("adds no allocation detail to devnet Kamino rows", () => {
+  it("keeps devnet Kamino rows' details free of a snapshot discovery never had", () => {
     renderWorkspace();
 
     // The devnet shelf's instant row shares the mainnet mirror's name: pick
@@ -1113,16 +1132,29 @@ describe("TreasurySolutionsWorkspace", () => {
     const strategyCell = within(instantRow).getAllByRole("cell")[0];
     if (!strategyCell) throw new Error("Expected the strategy cell");
     expect(within(strategyCell).getByText("Kamino · Devnet")).toBeTruthy();
-    expect(within(strategyCell).queryByRole("button")).toBeNull();
+    expect(
+      within(strategyCell).getByRole("button", { name: "Show details for Steakhouse USDC" })
+    ).toBeTruthy();
   });
 
-  it("adds no allocation detail to a non-Kamino strategy", () => {
+  it("opens tabs for a non-Kamino strategy with available liquidity and explicit gaps", async () => {
+    const user = userEvent.setup();
     renderWorkspace();
 
     const delayedRow = screen.getByText("Veda Treasury Fund").closest("tr");
     if (!delayedRow) throw new Error("Expected the delayed strategy row");
     expect(within(delayedRow).getByText("Veda · Devnet")).toBeTruthy();
-    expect(within(delayedRow).queryByRole("button", { name: /How this vault earns/ })).toBeNull();
+    await user.click(delayedRow);
+    const details = await screen.findByRole("dialog", { name: "Details for Veda Treasury Fund" });
+    expect(
+      within(details).getByText("Composition details are not available for this offering yet.")
+    ).toBeTruthy();
+    await user.click(within(details).getByRole("tab", { name: "Liquidity" }));
+    expect(within(details).getByText("T+7 days")).toBeTruthy();
+    await user.click(within(details).getByRole("tab", { name: "Timing" }));
+    expect(
+      within(details).getByText(/Detailed deposit and withdrawal timing is not available/)
+    ).toBeTruthy();
   });
 
   it("keeps positions newest first until sorted, and sorts balances, APYs and TVLs with unavailable values last", async () => {

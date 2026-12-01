@@ -49,13 +49,16 @@ import {
   sumDecimalStrings,
 } from "./earn-market-presentation";
 import { EarnRowIdentity, EarnSummary } from "./earn-page-blocks";
+import { EarnStrategyDetails } from "./earn-strategy-details";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 import {
   EMBEDDED_YIELD_STRATEGY_COLUMNS as COLUMNS,
   EMBEDDED_YIELD_WALLET_GRID,
 } from "./embedded-yield-layout";
-import { PlumeVaultDetails } from "./plume-vault-details";
+import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
+import { StrategyDetailsModal } from "./strategy-details-modal";
+import { isStrategyRowControl, useStrategyDisclosure } from "./use-strategy-disclosure";
 
 /** Each count in the summary's stat line, worded for one and for several, as Payments words its census. */
 const SUMMARY_COUNT_WORDS = {
@@ -332,6 +335,7 @@ function StrategyRows({
   // The row's mark is its first deposit token's; a strategy with no token totals shows none.
   const firstMint = strategy.totalsByToken[0]?.tokenMint;
   const asset = firstMint === undefined ? undefined : earnMintAsset(firstMint);
+  const disclosure = useStrategyDisclosure();
   const details = <StrategyWalletDetails cluster={cluster} strategy={strategy} />;
   const liquidity = definition ? earnStrategyLiquidityLabel(definition, t) : undefined;
   // Its provider and assets, then how fast money comes out.
@@ -344,17 +348,23 @@ function StrategyRows({
   return (
     <Fragment>
       <TableRow
-        aria-controls={detailsId}
-        aria-expanded={isOpen}
-        aria-label={t("DashboardMarkets.embeddedYield.viewCustomerWallets", {
-          strategy: strategy.label,
-        })}
+        aria-haspopup="dialog"
+        data-earn-details-id={disclosure.detailsId}
+        aria-label={t("DashboardMarkets.strategyDetails.show", { name: strategy.label })}
         className="cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-strong"
-        onClick={onToggle}
+        onClick={(event) => {
+          if (!isStrategyRowControl(event.target)) {
+            event.currentTarget.focus();
+            disclosure.open();
+          }
+        }}
         onKeyDown={(event) => {
-          if (event.key === "Enter" || event.key === " ") {
+          if (
+            event.target === event.currentTarget &&
+            (event.key === "Enter" || event.key === " ")
+          ) {
             event.preventDefault();
-            onToggle();
+            disclosure.open();
           }
         }}
         tabIndex={0}
@@ -363,10 +373,14 @@ function StrategyRows({
           <EarnRowIdentity
             asset={asset}
             detail={
-              <>
-                {detail}
-                {definition ? <PlumeVaultDetails strategy={definition} /> : null}
-              </>
+              <span className="inline-flex max-w-full items-center">
+                <span className="truncate">{detail}</span>
+                <StrategyDetailsTrigger
+                  detailsId={disclosure.detailsId}
+                  name={strategy.label}
+                  onOpen={disclosure.open}
+                />
+              </span>
             }
             name={strategy.label}
           />
@@ -398,16 +412,36 @@ function StrategyRows({
               ))}
         </TableCell>
         <TableCell className={cn(PAYMENTS_TABLE_CELL, COLUMNS.toggle)}>
-          <ChevronRightIcon
-            aria-hidden="true"
-            className={cn(
-              "ml-auto size-4 text-tertiary transition-transform duration-200 ease-out motion-reduce:transition-none",
-              isOpen && "rotate-90"
-            )}
-          />
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-controls={detailsId}
+            aria-expanded={isOpen}
+            aria-label={t("DashboardMarkets.embeddedYield.viewCustomerWallets", {
+              strategy: strategy.label,
+            })}
+            className="ml-auto flex size-8 items-center justify-center rounded-control hover:bg-surface-tile focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
+          >
+            <ChevronRightIcon
+              aria-hidden="true"
+              className={cn(
+                "size-4 text-tertiary transition-transform duration-200 ease-out motion-reduce:transition-none",
+                isOpen && "rotate-90"
+              )}
+            />
+          </button>
         </TableCell>
       </TableRow>
-      <tr id={detailsId}>
+      {disclosure.isOpen ? (
+        <StrategyDetailsModal
+          detailsId={disclosure.detailsId}
+          name={strategy.label}
+          onClose={disclosure.close}
+        >
+          <EarnStrategyDetails strategy={definition} />
+        </StrategyDetailsModal>
+      ) : null}
+      <tr id={detailsId} aria-hidden={!isOpen}>
         <td className="p-0" colSpan={Object.keys(COLUMNS).length}>
           <AnimatePresence initial={false}>
             {isOpen ? (

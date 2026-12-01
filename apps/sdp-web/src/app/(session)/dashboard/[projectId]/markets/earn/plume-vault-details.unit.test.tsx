@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { cleanup, render, screen } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
@@ -24,11 +23,14 @@ const strategy = {
   },
 } satisfies Pick<EarnCoreStrategy, "provider" | "hostCluster" | "composition">;
 
-function mount(value: Pick<EarnCoreStrategy, "provider" | "hostCluster" | "composition"> = strategy) {
+function mount(
+  value: Pick<EarnCoreStrategy, "provider" | "hostCluster" | "composition"> = strategy,
+  section: "composition" | "liquidity" | "timing" = "composition"
+) {
   vi.spyOn(Date, "now").mockReturnValue(now);
   return render(
     <I18nProvider locale="en" messages={getMessages("en")}>
-      <PlumeVaultDetails strategy={value} />
+      <PlumeVaultDetails strategy={value} section={section} />
     </I18nProvider>
   );
 }
@@ -38,54 +40,58 @@ afterEach(() => {
 });
 
 describe("Plume vault details", () => {
-  it("opens on click and explains composition, cumulative liquidity and actual route timing", async () => {
+  it("shows holdings on the composition tab", async () => {
     mount();
-    const user = userEvent.setup();
-    await user.click(screen.getByRole("button", { name: "Plume vault details" }));
     expect(await screen.findByText("Credit fund")).toBeTruthy();
     expect(screen.getByText("98.0%")).toBeTruthy();
     expect(screen.getByText("Liquid assets")).toBeTruthy();
-    await user.click(screen.getByRole("tab", { name: "Liquidity" }));
+    expect(screen.queryByText("Within 1 business day")).toBeNull();
+  });
+
+  it("shows cumulative amounts and exact deadlines on the liquidity tab", () => {
+    mount(strategy, "liquidity");
     expect(screen.getByText("Within 1 business day")).toBeTruthy();
     expect(screen.getByText("Scheduled deadline")).toBeTruthy();
     expect(screen.getByText("$4,000,000")).toBeTruthy();
     expect(screen.getByText(/Amounts are cumulative, shared by all investors/)).toBeTruthy();
-    await user.click(screen.getByRole("tab", { name: "Timing" }));
+  });
+
+  it("describes only SDP's standard routes on the timing tab", () => {
+    mount(strategy, "timing");
     expect(screen.getByText(/Minimum wait: 24 hours/)).toBeTruthy();
     expect(screen.getByText(/Standard cross-chain processing/)).toBeTruthy();
     expect(screen.getByText(/Eligibility is not a delivery deadline/)).toBeTruthy();
-    await user.keyboard("{Escape}");
-    expect(screen.queryByRole("tab", { name: "Timing" })).toBeNull();
+    expect(screen.getByText(/SDP uses standard withdrawals/)).toBeTruthy();
+    expect(screen.queryByText("Instant withdrawal / redeem")).toBeNull();
   });
 
-  it("opens on hover and flags a stale snapshot without replacing its figures", async () => {
+  it("flags a stale snapshot without replacing its figures", async () => {
     mount({
       ...strategy,
       composition: { ...strategy.composition, asOf: new Date(now - 20 * 60_000).toISOString() },
     });
-    await userEvent.setup().hover(screen.getByRole("button", { name: "Plume vault details" }));
     expect(await screen.findByText(/Last read 20 minutes ago/)).toBeTruthy();
     expect(screen.getByText("98.0%")).toBeTruthy();
   });
 
-  it("is keyboard accessible and never presents missing data as zero liquidity", async () => {
-    mount({ provider: "plume", hostCluster: "mainnet-beta" });
-    const user = userEvent.setup();
-    await user.tab();
-    await user.keyboard("{Enter}");
+  it("never presents missing data as zero liquidity", async () => {
+    const missing = { provider: "plume", hostCluster: "mainnet-beta" } as const;
+    const view = mount(missing);
     expect(await screen.findByText("No holdings breakdown is available yet.")).toBeTruthy();
-    await user.click(screen.getByRole("tab", { name: "Liquidity" }));
+    view.unmount();
+    const liquidity = mount(missing, "liquidity");
     expect(screen.getByText("No liquidity schedule is available yet.")).toBeTruthy();
     expect(screen.queryByText("$0")).toBeNull();
-    await user.click(screen.getByRole("tab", { name: "Timing" }));
+    liquidity.unmount();
+    mount(missing, "timing");
     expect(screen.getByText("The current minimum waiting period is unavailable.")).toBeTruthy();
   });
 
   it("adds no Plume disclosure to other providers or devnet", () => {
     const view = mount({ ...strategy, provider: "kamino" });
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(view.container.innerHTML).toBe("");
     view.unmount();
-    mount({ ...strategy, hostCluster: "devnet" });
-    expect(screen.queryByRole("button")).toBeNull();
+    const devnet = mount({ ...strategy, hostCluster: "devnet" });
+    expect(devnet.container.innerHTML).toBe("");
   });
 });

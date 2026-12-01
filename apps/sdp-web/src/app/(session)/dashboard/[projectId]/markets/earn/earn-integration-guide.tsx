@@ -22,12 +22,6 @@ import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useCopy } from "@/lib/use-copy";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useEarnStrategies } from "./earn-data";
-import {
-  type EarnProviderAccess,
-  type EarnVaultDepositAvailability,
-  earnVaultDepositAvailability,
-  earnVaultDepositOnlyEnvironment,
-} from "./earn-deposit-availability";
 import { earnProviderLabel, earnStrategyLiquidityLabel } from "./earn-format";
 import {
   buildEarnIntegrationSections,
@@ -35,7 +29,16 @@ import {
   type EarnIntegrationSections,
 } from "./earn-integration-snippets";
 import { formatProviderApy } from "./earn-market-presentation";
-import { PlumeVaultDetails } from "./plume-vault-details";
+import { EarnStrategyDetails } from "./earn-strategy-details";
+import {
+  type EarnProviderAccess,
+  type EarnVaultDepositAvailability,
+  earnVaultDepositAvailability,
+  earnVaultDepositOnlyEnvironment,
+} from "./earn-deposit-availability";
+import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
+import { StrategyDetailsModal } from "./strategy-details-modal";
+import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 type EarnIntegrationGuideProps = {
   apiBaseUrl?: string | null;
@@ -226,7 +229,11 @@ function CatalogueContent({
                 )}
               </Callout>
             )}
-            <StrategyDetails locale={locale} strategy={selectedOption.strategy} />
+            <StrategyDetails
+              key={selectedOption.strategy.id}
+              locale={locale}
+              strategy={selectedOption.strategy}
+            />
           </>
         ) : (
           <StrategySelectionEmptyState initialStrategyMissing={initialStrategyMissing} />
@@ -311,6 +318,7 @@ function StrategySelectionEmptyState({
  * note above it, so no availability is restated here.
  */
 function StrategyDetails({ locale, strategy }: { locale: string; strategy: EarnCoreStrategy }) {
+  const { detailsId, isOpen, open, close } = useStrategyDisclosure();
   const t = useTranslations();
   const liquidity = earnStrategyLiquidityLabel(strategy, t);
   const apy = formatProviderApy(strategy.currentApy, locale);
@@ -324,8 +332,13 @@ function StrategyDetails({ locale, strategy }: { locale: string; strategy: EarnC
     <div className="flex min-w-0 flex-col gap-4">
       <p className="text-meta text-secondary tabular-nums">
         {facts.join(" · ")}
-        <PlumeVaultDetails strategy={strategy} />
+        <StrategyDetailsTrigger detailsId={detailsId} name={strategy.name} onOpen={open} />
       </p>
+      {isOpen ? (
+        <StrategyDetailsModal detailsId={detailsId} name={strategy.name} onClose={close}>
+          <EarnStrategyDetails strategy={strategy} />
+        </StrategyDetailsModal>
+      ) : null}
       <CodeBlock code={strategy.id} title={t("DashboardMarkets.embeddedYield.strategyId")} />
     </div>
   );

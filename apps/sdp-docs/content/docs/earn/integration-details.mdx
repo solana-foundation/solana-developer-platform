@@ -50,13 +50,15 @@ zeroes or interpolate missing deadlines. An empty schedule has no published tier
 default USDC standard redemption window on Plume. It establishes eligibility,
 not guaranteed settlement. Actual withdrawal completion depends on liquidity
 and cross-chain delivery of USDC to Solana; automatic settlement needs no
-separate claim transaction. Instant withdrawals require sufficient liquidity
-and may carry a fee.
+separate claim transaction. SDP's core API and dashboard currently use the
+standard withdrawal route; Plume's instant redemption mode is not exposed
+as a selectable SDP withdrawal option.
 
 SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
 estimate does not apply to this route; there is no published fixed end-to-end
-deposit estimate. The dashboard information panel separates deposit timing,
-standard withdrawal eligibility and instant withdrawal conditions.
+deposit estimate. The dashboard's fixed-size vault details modal separates
+composition, liquidity and timing into tabs. Its timing tab describes the
+standard deposit and withdrawal routes available through SDP.
 
 Sources: [Plume liquidity and redemptions](https://app.plume.org/docs/about/liquidity-and-redemptions),
 [liquidity schedule](https://app.plume.org/docs/developers/api/reference/vaults/slug/liquidity-schedule/get),

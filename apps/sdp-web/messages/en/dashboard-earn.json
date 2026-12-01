@@ -1,11 +1,19 @@
 {
   "DashboardMarkets": {
-    "plumeDetails": {
-      "title": "Plume vault details",
-      "description": "Holdings, redemption liquidity and settlement timing.",
+    "strategyDetails": {
+      "show": "Show details for {name}",
+      "title": "Details for {name}",
+      "sections": "Vault details",
+      "backToDeposit": "Back to deposit",
       "composition": "Composition",
       "liquidity": "Liquidity",
       "timing": "Timing",
+      "compositionUnavailable": "Composition details are not available for this offering yet.",
+      "liquidityUnavailable": "Liquidity details are not available for this offering yet.",
+      "liquidityNote": "Availability is checked when you prepare a withdrawal. This is not a guarantee of immediate delivery.",
+      "timingUnavailable": "Detailed deposit and withdrawal timing is not available for this offering yet. Review the current terms when preparing an action."
+    },
+    "plumeDetails": {
       "compositionExplanation": "How the vault's reported assets are allocated.",
       "liquidAssets": "Liquid assets",
       "compositionNote": "Includes pending asset transfers. Liquid assets span the vault's chains and are not a quote for instant withdrawal.",
@@ -21,9 +29,7 @@
       "standardWithdrawal": "Standard withdrawal / redeem",
       "minimumWait": "Minimum wait: {hours} hours before eligible for fulfillment.",
       "waitUnavailable": "The current minimum waiting period is unavailable.",
-      "standardTiming": "Eligibility is not a delivery deadline. Settlement depends on the liquidity schedule and bridge processing. USDC is returned to Solana automatically.",
-      "instantWithdrawal": "Instant withdrawal / redeem",
-      "instantTiming": "Available only with sufficient liquidity. Cross-chain delivery still takes time, and a fee may apply. Review the current withdrawal terms.",
+      "standardTiming": "SDP uses standard withdrawals. Eligibility is not a delivery deadline. Settlement depends on the liquidity schedule and bridge processing. USDC is returned to Solana automatically.",
       "asOf": "Data read {date}",
       "freshness": "Refreshes about every {minutes} minutes.",
       "stale": "Last read {minutes} minutes ago. Refresh is delayed; figures and deadlines may have changed.",

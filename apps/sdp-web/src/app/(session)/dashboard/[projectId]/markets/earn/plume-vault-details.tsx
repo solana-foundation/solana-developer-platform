@@ -1,63 +1,34 @@
 "use client";
 
-import { Popover } from "@base-ui/react/popover";
-import { Tabs } from "@base-ui/react/tabs";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
-import { InfoIcon } from "lucide-react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { useClientNow } from "@/lib/use-client-now";
 
+type DetailsSection = "composition" | "liquidity" | "timing";
+
 type Strategy = Pick<EarnCoreStrategy, "provider" | "hostCluster" | "composition">;
 
-const TAB_CLASS =
-  "flex-1 rounded-control px-3 py-1.5 text-xs text-secondary outline-none hover:text-primary focus-visible:ring-2 focus-visible:ring-border-strong data-[active]:bg-surface data-[active]:text-primary data-[active]:shadow-sm";
-
-/** Uses the existing discovery snapshot. Opening or hovering never causes provider I/O. */
-export function PlumeVaultDetails({ strategy }: { strategy: Strategy }) {
-  const t = useTranslations();
+/** Read-only content for one provider-details tab; no extra provider reads. */
+export function PlumeVaultDetails({
+  strategy,
+  section,
+}: {
+  strategy: Strategy;
+  section: DetailsSection;
+}) {
   if (strategy.provider !== "plume" || strategy.hostCluster !== "mainnet-beta") return null;
-  return (
-    <Popover.Root>
-      <Popover.Trigger
-        openOnHover
-        delay={120}
-        aria-label={t("DashboardMarkets.plumeDetails.title")}
-        className="ms-1.5 inline-flex items-center rounded-sm align-middle text-tertiary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-border-strong"
-        onClick={(event) => event.stopPropagation()}
-        onKeyDown={(event) => event.stopPropagation()}
-      >
-        <InfoIcon aria-hidden="true" className="size-3.5 shrink-0" />
-      </Popover.Trigger>
-      <Popover.Portal>
-        <Popover.Positioner
-          side="bottom"
-          align="start"
-          sideOffset={8}
-          collisionPadding={16}
-          className="z-50"
-        >
-          <Popover.Popup
-            onClick={(event) => event.stopPropagation()}
-            onKeyDown={(event) => event.stopPropagation()}
-            className="max-h-[min(80dvh,var(--available-height))] w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-card border border-border-subtle bg-surface p-4 text-xs leading-5 text-primary shadow-lg outline-none"
-          >
-            <Popover.Title className="font-medium">
-              {t("DashboardMarkets.plumeDetails.title")}
-            </Popover.Title>
-            <Popover.Description className="mt-1 text-tertiary">
-              {t("DashboardMarkets.plumeDetails.description")}
-            </Popover.Description>
-            <PlumeDetailsContent strategy={strategy} />
-          </Popover.Popup>
-        </Popover.Positioner>
-      </Popover.Portal>
-    </Popover.Root>
-  );
+  return <PlumeDetailsContent strategy={strategy} section={section} />;
 }
 
-function PlumeDetailsContent({ strategy }: { strategy: Strategy }) {
+function PlumeDetailsContent({
+  strategy,
+  section,
+}: {
+  strategy: Strategy;
+  section: DetailsSection;
+}) {
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
@@ -90,26 +61,12 @@ function PlumeDetailsContent({ strategy }: { strategy: Strategy }) {
   return (
     <>
       {isStale ? (
-        <p className="mt-3 text-secondary" role="status">
+        <p className="mb-4 text-secondary" role="status">
           {t("DashboardMarkets.plumeDetails.stale", { minutes: age })}
         </p>
       ) : null}
-      <Tabs.Root defaultValue="composition" className="mt-4">
-        <Tabs.List
-          aria-label={t("DashboardMarkets.plumeDetails.title")}
-          className="mb-4 flex gap-1 rounded-control bg-surface-tile p-1"
-        >
-          <Tabs.Tab value="composition" className={TAB_CLASS}>
-            {t("DashboardMarkets.plumeDetails.composition")}
-          </Tabs.Tab>
-          <Tabs.Tab value="liquidity" className={TAB_CLASS}>
-            {t("DashboardMarkets.plumeDetails.liquidity")}
-          </Tabs.Tab>
-          <Tabs.Tab value="timing" className={TAB_CLASS}>
-            {t("DashboardMarkets.plumeDetails.timing")}
-          </Tabs.Tab>
-        </Tabs.List>
-        <Tabs.Panel value="composition">
+      {section === "composition" ? (
+        <section className="min-w-0">
           {hasHoldings ? (
             <>
               <p className="mb-3 text-secondary">
@@ -142,8 +99,10 @@ function PlumeDetailsContent({ strategy }: { strategy: Strategy }) {
               {t("DashboardMarkets.plumeDetails.compositionUnavailable")}
             </p>
           )}
-        </Tabs.Panel>
-        <Tabs.Panel value="liquidity">
+        </section>
+      ) : null}
+      {section === "liquidity" ? (
+        <section className="min-w-0">
           <p className="mb-3 text-secondary">
             {t("DashboardMarkets.plumeDetails.liquidityExplanation")}
           </p>
@@ -177,8 +136,10 @@ function PlumeDetailsContent({ strategy }: { strategy: Strategy }) {
             </p>
           )}
           <p className="mt-3 text-tertiary">{t("DashboardMarkets.plumeDetails.liquidityNote")}</p>
-        </Tabs.Panel>
-        <Tabs.Panel value="timing">
+        </section>
+      ) : null}
+      {section === "timing" ? (
+        <section className="min-w-0">
           <dl className="space-y-4">
             <div>
               <dt className="font-medium">{t("DashboardMarkets.plumeDetails.deposit")}</dt>
@@ -201,17 +162,9 @@ function PlumeDetailsContent({ strategy }: { strategy: Strategy }) {
                 {t("DashboardMarkets.plumeDetails.standardTiming")}
               </dd>
             </div>
-            <div>
-              <dt className="font-medium">
-                {t("DashboardMarkets.plumeDetails.instantWithdrawal")}
-              </dt>
-              <dd className="mt-1 text-secondary">
-                {t("DashboardMarkets.plumeDetails.instantTiming")}
-              </dd>
-            </div>
           </dl>
-        </Tabs.Panel>
-      </Tabs.Root>
+        </section>
+      ) : null}
       <div className="mt-4 border-t border-border-subtle pt-3 text-tertiary">
         {snapshot ? (
           <>
