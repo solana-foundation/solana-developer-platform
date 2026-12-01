@@ -402,13 +402,21 @@ async function admitRecordedCustodyBroadcast(
         custodyWalletId,
         built.movement
       );
-      // The attempt was signed by proposal: a wallet that now signs directly is another account.
-      if (handle.kind !== "transaction_proposer")
-        throw new ProposalAdmissionRefusedError(
-          "custody_account_changed",
-          conflict("Custody transaction account changed")
-        );
-      await handle.proposer.admit(claim.attempt.proposalBinding);
+      switch (handle.kind) {
+        // The attempt was signed by proposal: a wallet that now signs directly is another account.
+        case "signer":
+          throw new ProposalAdmissionRefusedError(
+            "custody_account_changed",
+            conflict("Custody transaction account changed")
+          );
+        case "transaction_proposer":
+          await handle.proposer.admit(claim.attempt.proposalBinding);
+          break;
+        default: {
+          const unhandled: never = handle;
+          throw new Error(`Unhandled transaction handle: ${JSON.stringify(unhandled)}`);
+        }
+      }
     }
     return null;
   } catch (error) {
@@ -876,26 +884,38 @@ export async function advanceEarnOperation(
       custodyWalletId,
       movement
     );
-    if (handle.kind === "signer") {
-      if (stopping) throw conflict("Operation cancellation was requested");
-      await admitDeposit(env, scope, claim.operation);
-      if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
-        return update({
-          status: "failed",
-          nextAction: null,
-          resourceRef: null,
-          error: { code: "TRANSACTION_EXPIRED", message: "The transaction expired before signing" },
-        });
+    switch (handle.kind) {
+      case "signer": {
+        if (stopping) throw conflict("Operation cancellation was requested");
+        await admitDeposit(env, scope, claim.operation);
+        if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
+          return update({
+            status: "failed",
+            nextAction: null,
+            resourceRef: null,
+            error: {
+              code: "TRANSACTION_EXPIRED",
+              message: "The transaction expired before signing",
+            },
+          });
+        }
+        if (!(await admitNewEffect())) return refuseUnsentSignature();
+        const signing = await operationSigningResult(() =>
+          signPreparedStrategyTransaction(env, transactionScope, built, workerBudget)
+        );
+        if (typeof signing !== "string") return update(signing);
+        signedTransaction = signing;
+        break;
       }
-      if (!(await admitNewEffect())) return refuseUnsentSignature();
-      const signing = await operationSigningResult(() =>
-        signPreparedStrategyTransaction(env, transactionScope, built, workerBudget)
-      );
-      if (typeof signing !== "string") return update(signing);
-      signedTransaction = signing;
-    } else {
-      const outcome = await prepareCustodyProposal(handle.proposer);
-      if (outcome !== undefined) return outcome;
+      case "transaction_proposer": {
+        const outcome = await prepareCustodyProposal(handle.proposer);
+        if (outcome !== undefined) return outcome;
+        break;
+      }
+      default: {
+        const unhandled: never = handle;
+        throw new Error(`Unhandled transaction handle: ${JSON.stringify(unhandled)}`);
+      }
     }
     if (signedTransaction === null) throw internalError("Custody signing returned no transaction");
     const signed = await verifySignedWalletTransaction(built, signedTransaction);
