@@ -325,6 +325,8 @@ describe("strategy details: a vault that reports nothing yet", () => {
 
     const timing = await openDetails(missing, "Timing");
     expect(within(timing.panel).queryByText(/Minimum wait/)).toBeNull();
+    // A missing wait is stated as a gap, above the provider's own route note.
+    expect(within(timing.panel).getAllByText("Not published for this vault yet.")).toHaveLength(1);
     expect(within(timing.panel).getByText(/SDP uses standard withdrawals/)).toBeTruthy();
   });
 

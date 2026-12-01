@@ -13,7 +13,7 @@ import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import type { TranslationValues } from "@/i18n/translate";
-import { formatDateTime } from "@/lib/date-format";
+import { formatDate, formatDateTime } from "@/lib/date-format";
 import { useClientNow } from "@/lib/use-client-now";
 import {
   type CompositionFreshness,
@@ -300,17 +300,6 @@ function LiquidityTiers({ tiers }: { tiers: LiquiditySchedule }) {
       }),
     [locale]
   );
-  // Tier dates are provider calendar dates, not instants to shift into the viewer's zone.
-  const deadline = useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, {
-        month: "short",
-        day: "numeric",
-        year: "numeric",
-        timeZone: "UTC",
-      }),
-    [locale]
-  );
   if (tiers.length === 0) {
     return <p className="text-secondary">{t("DashboardMarkets.strategyDetails.scheduleEmpty")}</p>;
   }
@@ -324,7 +313,8 @@ function LiquidityTiers({ tiers }: { tiers: LiquiditySchedule }) {
           <dt>
             {tierDeadlineLabel(tier.businessDays, t)}
             <span className="block text-tertiary">
-              {deadline.format(new Date(`${tier.date}T12:00:00Z`))}
+              {/* A provider calendar date, not an instant to shift into the viewer's zone. */}
+              {formatDate(locale, "UTC", tier.date) ?? tier.date}
             </span>
           </dt>
           <dd className="shrink-0 tabular-nums">{usd.format(tier.liquidityUsd)}</dd>
@@ -356,12 +346,9 @@ function TimingSection({ snapshot, copy }: { snapshot: Snapshot; copy: StrategyD
         </div>
         <div>
           <dt className="font-medium">{t(copy.withdrawalLabel)}</dt>
-          {minimumHours === undefined && copy.withdrawalTiming === undefined ? (
-            <dd className="mt-1 text-secondary">{unpublished}</dd>
-          ) : null}
-          {minimumHours === undefined ? null : (
-            <dd className="mt-1 text-secondary">{minimumWaitLabel(minimumHours, t)}</dd>
-          )}
+          <dd className="mt-1 text-secondary">
+            {minimumHours === undefined ? unpublished : minimumWaitLabel(minimumHours, t)}
+          </dd>
           {copy.withdrawalTiming ? (
             <dd className="mt-1 text-tertiary">{t(copy.withdrawalTiming)}</dd>
           ) : null}
