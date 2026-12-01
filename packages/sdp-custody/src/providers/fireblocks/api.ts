@@ -35,9 +35,6 @@ export function fireblocksVaultAddressesPath(vaultAccountId: string, assetId: st
 
 export const FIREBLOCKS_SIGN_ONLY_OPERATION = "PROGRAM_CALL";
 
-/** Every operation SDP has ever used to ask Fireblocks for a signature. New requests are sign-only. */
-export const FIREBLOCKS_SIGNING_OPERATIONS = [FIREBLOCKS_SIGN_ONLY_OPERATION, "RAW"] as const;
-
 /** A transaction SDP compiled, for Fireblocks to sign and never broadcast. */
 export function fireblocksSignOnlyBody(request: {
   externalId: string;

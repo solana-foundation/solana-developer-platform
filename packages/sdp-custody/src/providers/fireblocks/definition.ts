@@ -10,7 +10,6 @@ import type {
 } from "#/provider";
 import {
   FIREBLOCKS_SIGN_ONLY_OPERATION,
-  FIREBLOCKS_SIGNING_OPERATIONS,
   FIREBLOCKS_TRANSACTIONS_PATH,
   FIREBLOCKS_TRANSFER_OPERATION,
   type FireblocksTransaction,
@@ -63,12 +62,11 @@ export const fireblocksProvider = {
       );
     },
     async read(send, ref, wallet): Promise<Proposal | null> {
-      const transaction = await signingRequest(send, ref, wallet, [FIREBLOCKS_SIGN_ONLY_OPERATION]);
+      const transaction = await signingRequest(send, ref, wallet);
       return transaction && fireblocksProposal(transaction);
     },
     async status(send, ref, wallet): Promise<ProposalStatus | null> {
-      // A request recorded before sign-only program calls can still be followed to its end.
-      const transaction = await signingRequest(send, ref, wallet, FIREBLOCKS_SIGNING_OPERATIONS);
+      const transaction = await signingRequest(send, ref, wallet);
       return transaction && { providerId: transaction.id, providerStatus: transaction.status };
     },
     cancel: cancelTransaction,
@@ -101,7 +99,7 @@ export const fireblocksProvider = {
       const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
       if (response.status === 404) return null;
       const transaction = parseAnswer(fireblocksTransactionSchema, response);
-      if (!isRequestOf(transaction, ref, [FIREBLOCKS_TRANSFER_OPERATION], assetId, wallet)) {
+      if (!isRequestOf(transaction, ref, FIREBLOCKS_TRANSFER_OPERATION, assetId, wallet)) {
         throw new ProviderCallError("conflict", response.status);
       }
       return fireblocksTransfer(transaction);
@@ -114,14 +112,13 @@ export const fireblocksProvider = {
 async function signingRequest(
   send: Send,
   ref: ProposalRef,
-  wallet: WalletRef,
-  operations: readonly string[]
+  wallet: WalletRef
 ): Promise<FireblocksTransaction | null> {
   const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
   if (response.status === 404) return null;
   const transaction = parseAnswer(fireblocksTransactionSchema, response);
   const assetId = custodyClusterConfig().fireblocks.nativeAsset;
-  if (!isRequestOf(transaction, ref, operations, assetId, wallet)) {
+  if (!isRequestOf(transaction, ref, FIREBLOCKS_SIGN_ONLY_OPERATION, assetId, wallet)) {
     throw new ProviderCallError("conflict", response.status);
   }
   return transaction;
@@ -139,14 +136,13 @@ async function cancelTransaction(send: Send, providerId: string): Promise<boolea
 function isRequestOf(
   transaction: FireblocksTransaction,
   ref: ProposalRef,
-  operations: readonly string[],
+  operation: string,
   assetId: string,
   wallet: WalletRef
 ): boolean {
   return (
     (ref.by === "provider_id" ? transaction.id : transaction.externalTxId) === ref.id &&
-    transaction.operation !== undefined &&
-    operations.includes(transaction.operation) &&
+    transaction.operation === operation &&
     transaction.assetId === assetId &&
     transaction.source?.type === "VAULT_ACCOUNT" &&
     transaction.source.id === wallet.walletId
