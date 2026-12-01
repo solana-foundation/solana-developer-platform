@@ -3,6 +3,7 @@
 import { isRampTransferType } from "@sdp/types/payments";
 import { UNIFIED_TRANSACTION_MODULE_CONTRACTS } from "@sdp/types/unified-transactions";
 import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
+import { rampTransferPollInterval } from "@/app/(session)/dashboard/[projectId]/payments/ramps/ramp-phase";
 import { type DashboardRead, useDashboardRead } from "@/lib/dashboard-read";
 import { WATCH_REFRESH_MS } from "@/lib/dashboard-read-cadence";
 import {
@@ -11,15 +12,17 @@ import {
 } from "./transaction-detail.data";
 
 /**
- * How often a payment's page re-reads its transfer: while the payment is pending, unless it is
- * a ramp, which `useLiveRampTransfer` already polls.
+ * How often a payment's page re-reads its transfer: a ramp at the ramp's own cadence until it is
+ * final, any other payment while it is pending.
  */
-export function pendingPaymentPollInterval(transfer: PaymentTransferDetail | undefined): number {
+export function paymentTransferPollInterval(transfer: PaymentTransferDetail | undefined): number {
   if (transfer === undefined) return 0;
-  const hasRampPoller = transfer.type !== undefined && isRampTransferType(transfer.type);
+  if (transfer.type !== undefined && isRampTransferType(transfer.type)) {
+    return rampTransferPollInterval(transfer);
+  }
   const pending =
     UNIFIED_TRANSACTION_MODULE_CONTRACTS.payments.status[transfer.status] === "pending";
-  return pending && !hasRampPoller ? WATCH_REFRESH_MS : 0;
+  return pending ? WATCH_REFRESH_MS : 0;
 }
 
 export function usePaymentTransfer(transferId: string): DashboardRead<PaymentTransferDetail> {
@@ -32,7 +35,9 @@ export function usePaymentTransfer(transferId: string): DashboardRead<PaymentTra
     () => fetchPaymentTransferFromDashboard(transferId),
     {
       // Inline, so the read that ends the payment's pending state ends the poll (AGENTS.md).
-      refreshInterval: (value) => pendingPaymentPollInterval(value?.data ?? shown),
+      refreshInterval: (value) => paymentTransferPollInterval(value?.data ?? shown),
+      // Below the ramp's fastest cadence, so a ramp's poll is not deduped away (AGENTS.md).
+      dedupingInterval: 2_000,
       refreshWhenHidden: false,
     }
   );

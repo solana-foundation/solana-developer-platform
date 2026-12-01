@@ -40,7 +40,7 @@ import { PAYMENT_REQUESTS_HREF } from "@/lib/payments-routes";
 import { getRampProviderLabel } from "@/lib/ramps";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
-import { RampOpenSale, useLiveRampTransfer } from "./ramp-open-sale";
+import { RampOpenSale } from "./ramp-open-sale";
 import { type PaymentTransferDetail, withTransferState } from "./transaction-detail.data";
 import { TRANSACTION_MODULE_HREFS, walletHref } from "./transaction-module-hrefs";
 import { isPaymentTransferStatus, useTransactionStatus } from "./transaction-status";
@@ -537,7 +537,7 @@ function PaymentTransactionRecord({
 
 function TransactionRecord({
   transaction: ledgerTransaction,
-  transfer: readTransfer,
+  transfer,
   transferNotice,
   issuedTokensByMint,
   counterpartyName,
@@ -552,8 +552,6 @@ function TransactionRecord({
   counterpartyName: string | null;
 }) {
   const t = useTranslations();
-  // A ramp in motion keeps its own, faster poll; its reads replace the transfer read here.
-  const transfer = useLiveRampTransfer(readTransfer);
   const transaction =
     transfer === null ? ledgerTransaction : withTransferState(ledgerTransaction, transfer);
   const summary = useTransactionSummary(
