@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import * as fundingWallets from "./deposit/earn-funding-wallets";
 import { EarnCoreActionModal, EarnOperationReview } from "./earn-core-action-modal";
 
 const mocks = vi.hoisted(() => ({
@@ -24,15 +25,6 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => ({ selectedProjectId: "project" }),
 }));
 vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
-vi.mock("./deposit/earn-funding-wallets", () => ({
-  useEarnFundingWallets: () => ({
-    wallets: [
-      { id: "wallet", isRuntimeExecutionAllowed: true, label: "Treasury" },
-      { id: "reserve", isRuntimeExecutionAllowed: true, label: "Reserve" },
-    ],
-  }),
-  walletDisplayName: (wallet: { label: string }) => wallet.label,
-}));
 vi.mock("@/lib/earn-core-data", () => ({
   earnCoreClient: mocks,
   isEarnOperationTerminal: (operation: Operation) =>
@@ -43,6 +35,20 @@ vi.mock("@/lib/earn-core-data", () => ({
     update: vi.fn(),
   }),
 }));
+
+/** A schema-complete funding wallet: only `id` and `label` matter to these tests. */
+function fundingWallet(id: string, label: string): fundingWallets.EarnFundingWallet {
+  return {
+    id,
+    walletId: `provider-${id}`,
+    publicKey: `Pubkey${id.toUpperCase()}1111111111111111111111111111111111`,
+    label,
+    purpose: null,
+    status: "active",
+    isRuntimeExecutionAllowed: true,
+    balances: [],
+  };
+}
 
 function operation(overrides: Partial<Operation> = {}): Operation {
   return {
@@ -138,6 +144,16 @@ beforeEach(() => {
   vi.resetAllMocks();
   sessionStorage.clear();
   resetIdempotencyKeyStoresForTests();
+  // Wallet inventory enters through the hook's real interface, spied on the
+  // module instance (Tests — Module mocking reserves `vi.mock` for
+  // single-valued ambient inputs); `walletDisplayName` stays the real thing.
+  vi.spyOn(fundingWallets, "useEarnFundingWallets").mockReturnValue({
+    wallets: [fundingWallet("wallet", "Treasury"), fundingWallet("reserve", "Reserve")],
+    error: undefined,
+    isLoading: false,
+    refresh: () => undefined,
+    refreshBalances: async () => undefined,
+  });
 });
 afterEach(() => {
   cleanup();
