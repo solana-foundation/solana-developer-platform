@@ -1,4 +1,4 @@
-import type { List, ListItem, Paragraph, PhrasingContent, Root, RootContent } from "mdast";
+import type { List, ListItem, Nodes, Paragraph, PhrasingContent, Root, RootContent } from "mdast";
 import {
   FACT_SEPARATOR,
   REQUIRED_FACT,
@@ -76,7 +76,7 @@ function plainTextOf(nodes: PhrasingContent[]): string {
   return nodes
     .map((node) => {
       if (node.type === "text" || node.type === "inlineCode") return node.value;
-      return "children" in node ? plainTextOf(node.children as PhrasingContent[]) : "";
+      return "children" in node ? plainTextOf(node.children) : "";
     })
     .join("");
 }
@@ -264,10 +264,9 @@ function sameFieldsAs(body: BlockNode[]): string | undefined {
   return status.value;
 }
 
-function stripPositions(node: unknown): void {
-  if (typeof node !== "object" || node === null) return;
-  Reflect.deleteProperty(node, "position");
-  if ("children" in node && Array.isArray(node.children)) node.children.forEach(stripPositions);
+function stripPositions(node: Nodes): void {
+  delete node.position;
+  if ("children" in node) node.children.forEach(stripPositions);
 }
 
 /** A copy of `nodes` with no source positions, which search would otherwise index again. */

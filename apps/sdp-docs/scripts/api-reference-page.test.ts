@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ApiFamily, ApiOperation, ApiSchema } from "@sdp/api-catalog/reference";
 import { structure } from "fumadocs-core/mdx-plugins/remark-structure";
+import type { Nodes, Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
@@ -537,20 +538,29 @@ describe("the operation's fields on the page", () => {
   };
   const body = renderOperation(operation);
 
-  type Node = {
-    type: string;
-    name?: string;
-    value?: string;
-    attributes?: { name: string; value: unknown }[];
-    children?: Node[];
-    spread?: boolean;
-    data?: { hProperties?: { className?: string[] } };
+  type JsxElement = Extract<Nodes, { type: "mdxJsxFlowElement" | "mdxJsxTextElement" }>;
+  type JsxAttribute = Extract<JsxElement["attributes"][number], { type: "mdxJsxAttribute" }>;
+  const everyNode = (node: Nodes): Nodes[] => [
+    node,
+    ...("children" in node ? node.children.flatMap(everyNode) : []),
+  ];
+  const named = (node: Nodes, name: string) =>
+    everyNode(node).filter(
+      (each): each is JsxElement =>
+        (each.type === "mdxJsxFlowElement" || each.type === "mdxJsxTextElement") &&
+        each.name === name
+    );
+  const attributeOf = (element: JsxElement, name: string) =>
+    element.attributes.find(
+      (attribute): attribute is JsxAttribute =>
+        attribute.type === "mdxJsxAttribute" && attribute.name === name
+    );
+  const classesOf = (node: Nodes) => {
+    const className = node.data?.hProperties?.className;
+    return Array.isArray(className) ? className : [];
   };
-  const everyNode = (node: Node): Node[] => [node, ...(node.children ?? []).flatMap(everyNode)];
-  const named = (node: Node, name: string) => everyNode(node).filter((each) => each.name === name);
-  const attributeOf = (node: Node, name: string) =>
-    node.attributes?.find((attribute) => attribute.name === name);
-  const textOf = (node: Node): string => node.value ?? (node.children ?? []).map(textOf).join("");
+  const textOf = (node: Nodes): string =>
+    "value" in node ? node.value : "children" in node ? node.children.map(textOf).join("") : "";
   const laidOut = (path: string) => {
     const processor = unified()
       .use(remarkParse)
@@ -558,11 +568,11 @@ describe("the operation's fields on the page", () => {
       .use(remarkDocsBlocks, { surface: publicSurface });
     const tree = processor.parse(body);
     processor.runSync(tree, { path });
-    return tree as Node;
+    return tree;
   };
   const page = laidOut(REFERENCE_PATH);
   const panels = named(page, "ApiResponse");
-  const foldsOf = (node: Node) =>
+  const foldsOf = (node: Nodes) =>
     named(node, "ApiFold").map(
       (fold) => `${attributeOf(fold, "label")?.value}${attributeOf(fold, "open") ? " open" : ""}`
     );
@@ -598,7 +608,7 @@ describe("the operation's fields on the page", () => {
     );
     assert.ok(size);
     const variants = everyNode(size).filter((node) =>
-      node.data?.hProperties?.className?.includes("launch-api-variant")
+      classesOf(node).includes("launch-api-variant")
     );
     assert.deepEqual(
       variants.map((variant) => textOf(variant)),
@@ -622,15 +632,13 @@ describe("the operation's fields on the page", () => {
       assert.ok(spans.includes(part), part);
     }
     // A loose list keeps a lone field's first line (`*` under details) in its own <p>.
-    const lists = everyNode(page).filter((node) =>
-      node.data?.hProperties?.className?.includes("launch-api-fields")
-    );
+    const lists = everyNode(page).filter((node) => classesOf(node).includes("launch-api-fields"));
     assert.ok(lists.length > 0);
-    assert.ok(lists.every((list) => list.spread === true));
+    assert.ok(lists.every((list) => list.type === "list" && list.spread === true));
   });
 
   it("keeps search to the Markdown's text, each field once", () => {
-    const onReferencePage = () => (_tree: unknown, file: { path: string }) => {
+    const onReferencePage = () => (_tree: Root, file: { path: string }) => {
       file.path = REFERENCE_PATH;
     };
     const search = structure(body, [
