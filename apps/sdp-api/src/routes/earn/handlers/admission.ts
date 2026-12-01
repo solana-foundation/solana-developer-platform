@@ -84,7 +84,7 @@ export async function assertRecordedStrategyDepositAdmitted(
     provider: strategy.provider,
   });
   assertStrategyDepositable(strategy, environment);
-  await assertEarnJurisdictionAdmits(getDb(env), scope, environment, {
+  await assertEarnJurisdictionAdmits(getDb(env), scope, {
     ...strategy,
     provider: strategy.provider,
   });
@@ -168,7 +168,6 @@ export async function assertVaultDepositAdmissible(
   await assertEarnJurisdictionAdmits(
     getDb(c.env),
     { organizationId: auth.organizationId, projectId: requireProjectId(c) },
-    environment,
     { ...strategy, provider }
   );
 

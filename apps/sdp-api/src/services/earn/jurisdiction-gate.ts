@@ -1,3 +1,4 @@
+import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
   type EarnJurisdictionOverride,
@@ -62,28 +63,28 @@ export function earnJurisdictionVerdict(
   return decideEarnJurisdiction({ ...route, ...facts });
 }
 
-const REFUSAL_COPY: Record<
-  Exclude<EarnJurisdictionVerdict, { available: true }>["reason"],
-  string
-> = {
+const REFUSAL_COPY = {
   jurisdiction_undeclared:
     "This organization has not declared a jurisdiction, so Earn deposits are unavailable.",
   jurisdiction_sanctioned: "Earn deposits are not available in your region.",
   jurisdiction_prohibited: "This strategy is not available in your region.",
   terms_unreviewed: "This strategy is not yet available in your region.",
-};
+} as const satisfies Record<
+  Exclude<EarnJurisdictionVerdict, { available: true }>["reason"],
+  string
+>;
 
 /**
  * Money-in only (ADR 0002): refuses a NEW deposit through a route the
  * organization's declared jurisdiction does not admit. Withdrawals and exits
- * never call this.
+ * never call this. The environment comes from the open cluster scope.
  */
 export async function assertEarnJurisdictionAdmits(
   db: DatabaseExecutor,
   scope: { organizationId: string; projectId: string },
-  environment: SdpEnvironment,
   strategy: { id: string; provider: EarnProviderId; provider_reference: string }
 ): Promise<void> {
+  const { environment } = currentClusterScope();
   if (environment !== "production") return;
   const facts = await loadEarnJurisdictionFacts(db, scope.organizationId);
   const route = { provider: strategy.provider, providerReference: strategy.provider_reference };

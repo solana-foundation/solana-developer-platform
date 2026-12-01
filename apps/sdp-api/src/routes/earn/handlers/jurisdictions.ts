@@ -1,3 +1,4 @@
+import { type CountryCode, isCountryCode } from "@sdp/types/countries";
 import type { EarnJurisdictionOverride } from "@sdp/types/organization-entitlements";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 
@@ -34,8 +35,6 @@ import type { EarnProviderId } from "@sdp/types/provider-access";
  * (`@sdp/types/earn-shelf`): it is a reviewed
  * product decision, edited by deploy, not provider-reported state.
  */
-
-export type CountryCode = string;
 
 export interface EarnJurisdictionRule {
   readonly prohibited: readonly CountryCode[];
@@ -106,10 +105,7 @@ const US_AND_TERRITORIES: readonly CountryCode[] = ["US", "PR", "GU", "VI", "AS"
  * record is exhaustive over `EarnProviderId`, so registering a provider forces
  * the decision, and `jurisdictions.test.ts` fails a mainnet shelf provider left `null`.
  */
-export const EARN_PROVIDER_JURISDICTION_RULES: Record<
-  EarnProviderId,
-  EarnProviderJurisdictionPolicy
-> = {
+export const EARN_PROVIDER_JURISDICTION_RULES = {
   ondo: {
     // USDY eligibility: individuals located or resident in, and entities
     // organized in or principally doing business in, these countries may not
@@ -247,7 +243,7 @@ export const EARN_PROVIDER_JURISDICTION_RULES: Record<
   // every owner, and deposits move only from an eligibility-checked wallet.
   wisdomtree: PROVIDER_RUNS_ELIGIBILITY,
   plume: null,
-};
+} as const satisfies Record<EarnProviderId, EarnProviderJurisdictionPolicy>;
 
 /**
  * Extra rules for one route (`provider:providerReference`), such as a vault
@@ -283,15 +279,18 @@ export function decideEarnJurisdiction(input: {
   countryCode: string | null;
   overrides: readonly EarnJurisdictionOverride[];
 }): EarnJurisdictionVerdict {
-  const { provider, providerReference, countryCode } = input;
+  const { provider, providerReference } = input;
+  // A stored value that is not an ISO 3166-1 code reads as undeclared (fails closed).
+  const countryCode =
+    input.countryCode !== null && isCountryCode(input.countryCode) ? input.countryCode : null;
   if (countryCode !== null && SANCTIONED_JURISDICTIONS.includes(countryCode)) {
     return { available: false, reason: "jurisdiction_sanctioned" };
   }
-  const providerRule = EARN_PROVIDER_JURISDICTION_RULES[provider];
+  const providerRule: EarnProviderJurisdictionPolicy = EARN_PROVIDER_JURISDICTION_RULES[provider];
   if (providerRule === PROVIDER_RUNS_ELIGIBILITY) return { available: true, override: false };
   if (countryCode === null) return { available: false, reason: "jurisdiction_undeclared" };
 
-  const routeKey = `${provider}:${providerReference}`;
+  const routeKey: `${EarnProviderId}:${string}` = `${provider}:${providerReference}`;
   const overridden = input.overrides.some(
     (override) =>
       override.countryCode === countryCode &&
@@ -300,10 +299,7 @@ export function decideEarnJurisdiction(input: {
   if (overridden) return { available: true, override: true };
 
   if (providerRule === null) return { available: false, reason: "terms_unreviewed" };
-  const rules = [
-    providerRule,
-    EARN_STRATEGY_JURISDICTION_RULES[routeKey as `${EarnProviderId}:${string}`],
-  ];
+  const rules = [providerRule, EARN_STRATEGY_JURISDICTION_RULES[routeKey]];
   if (rules.some((rule) => rule?.prohibited.includes(countryCode))) {
     return { available: false, reason: "jurisdiction_prohibited" };
   }

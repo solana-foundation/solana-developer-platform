@@ -1,8 +1,10 @@
 import { earnShelfEntries } from "@sdp/types/earn-shelf";
+import type { EarnJurisdictionOverride } from "@sdp/types/organization-entitlements";
 import { describe, expect, it } from "vitest";
 import {
   decideEarnJurisdiction,
   EARN_PROVIDER_JURISDICTION_RULES,
+  type EarnProviderJurisdictionPolicy,
   PROVIDER_RUNS_ELIGIBILITY,
   SANCTIONED_JURISDICTIONS,
 } from "./jurisdictions";
@@ -40,7 +42,7 @@ describe("decideEarnJurisdiction", () => {
   });
 
   it("a provider-wide override admits every route of that provider, only for its country", () => {
-    const overrides = [{ countryCode: "SG", allow: ["jupiter_lend"] }];
+    const overrides: EarnJurisdictionOverride[] = [{ countryCode: "SG", allow: ["jupiter_lend"] }];
     expect(decideEarnJurisdiction({ ...JUPITER, countryCode: "SG", overrides })).toEqual({
       available: true,
       override: true,
@@ -96,7 +98,9 @@ describe("decideEarnJurisdiction", () => {
   });
 
   it("a route override admits that route only; a set lists several", () => {
-    const overrides = [{ countryCode: "US", allow: ["jupiter_lend:usdt", "ondo:usdy"] }];
+    const overrides: EarnJurisdictionOverride[] = [
+      { countryCode: "US", allow: ["jupiter_lend:usdt", "ondo:usdy"] },
+    ];
     expect(decideEarnJurisdiction({ ...JUPITER, countryCode: "US", overrides })).toMatchObject({
       available: true,
     });
@@ -164,7 +168,10 @@ describe("EARN_PROVIDER_JURISDICTION_RULES", () => {
   });
 
   it("lists only ISO 3166-1 alpha-2 codes, each once per list", () => {
-    for (const rule of Object.values(EARN_PROVIDER_JURISDICTION_RULES)) {
+    const rules: readonly EarnProviderJurisdictionPolicy[] = Object.values(
+      EARN_PROVIDER_JURISDICTION_RULES
+    );
+    for (const rule of rules) {
       if (rule === null || rule === PROVIDER_RUNS_ELIGIBILITY) continue;
       for (const list of [rule.prohibited, rule.qualifiedOnly]) {
         expect(list.every((code) => /^[A-Z]{2}$/.test(code))).toBe(true);

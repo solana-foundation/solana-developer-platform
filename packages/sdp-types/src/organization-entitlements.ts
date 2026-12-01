@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { COUNTRY_CODES } from "./countries";
 
 const providerFlagsSchema = z.record(z.string(), z.boolean());
 
@@ -15,7 +16,7 @@ const providerFlagsSchema = z.record(z.string(), z.boolean());
  * jurisdiction.
  */
 export const earnJurisdictionOverrideSchema = z.object({
-  countryCode: z.string().regex(/^[A-Z]{2}$/),
+  countryCode: z.enum(COUNTRY_CODES),
   allow: z.array(z.string().min(1)).min(1),
 });
 

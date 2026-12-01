@@ -1,3 +1,4 @@
+import { isEarnProviderId } from "@sdp/earn";
 import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
@@ -462,7 +463,7 @@ export function parseEarnJurisdictionOverridesFromClerkMetadata(
       const separator = item.indexOf(":");
       const provider = separator === -1 ? item : item.slice(0, separator);
       const reference = separator === -1 ? null : item.slice(separator + 1);
-      return (EARN_PROVIDERS as readonly string[]).includes(provider) && reference !== "";
+      return isEarnProviderId(provider) && reference !== "";
     });
     if (allow.length !== result.data.allow.length) dropped = true;
     if (allow.length > 0) parsed.push({ countryCode: result.data.countryCode, allow });
@@ -1653,10 +1654,10 @@ export async function syncProviderAccessFromClerk(
         ? { providerOverrides: clerkMetadata.providerOverrides }
         : {}),
       ...(enableProductionProject ? { enableProductionProject: true } : {}),
-      ...(clerkMetadata.earnJurisdictionOverrides
-        ? { earnJurisdictionOverrides: clerkMetadata.earnJurisdictionOverrides }
-        : {}),
     };
+    if (clerkMetadata.earnJurisdictionOverrides) {
+      nextSettings.earnJurisdictionOverrides = clerkMetadata.earnJurisdictionOverrides;
+    }
 
     const persisted = hasOwnEntries(nextSettings as Record<string, unknown>) ? nextSettings : null;
 
