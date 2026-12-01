@@ -1,8 +1,10 @@
 import type { EarnStrategy } from "@sdp/types/earn";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import { earnVaultDepositAvailability } from "./earn-deposit-availability";
 
 const strategy: EarnStrategy = {
+  ...earnStrategyParticipation("kamino"),
   id: "earn_strategy_live",
   provider: "kamino",
   providerReference: "Kvault11111111111111111111111111111111111",
@@ -102,20 +104,28 @@ describe("earnVaultDepositAvailability", () => {
     );
   });
 
-  it("offers Ondo USDY on production while its mirrored sandbox row stays browse-only", () => {
+  it("keeps an off-shelf Ondo row unavailable even for an enabled organization", () => {
     const ondo = {
       ...strategy,
+      ...earnStrategyParticipation("ondo"),
       provider: "ondo",
       sourceKind: "rwa" as const,
       hostCluster: "mainnet-beta" as const,
       depositSlippage: { quoteRequired: true as const, defaultToleranceBps: 50 },
       withdrawalSlippage: { quoteRequired: true as const, defaultToleranceBps: 50 },
+      // Ondo is off the Earn shelf, so discovery marks its row `catalogue_only`.
+      capabilities: {
+        deposit: false,
+        withdraw: true,
+        admission: "evaluated_on_prepare" as const,
+        depositUnavailableReason: "catalogue_only" as const,
+      },
     };
     const access = {
       ondo: { entitled: true, configured: true, enabled: true },
     };
 
-    expect(earnVaultDepositAvailability(ondo, "production", access)).toBe("available");
+    expect(earnVaultDepositAvailability(ondo, "production", access)).toBe("strategy_unavailable");
     expect(earnVaultDepositAvailability({ ...ondo, fundable: false }, "sandbox", access)).toBe(
       "cluster_unavailable"
     );

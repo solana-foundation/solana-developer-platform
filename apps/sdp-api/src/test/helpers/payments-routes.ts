@@ -472,6 +472,9 @@ export async function recurringCollectionTransactionForSignature(options: {
     slot: 100n,
     accountKeys: [row.subscription_authority_address],
     executionResultKnown: true,
+    preTokenBalances: [],
+    postTokenBalances: [],
+    tokenBalancesKnown: false,
     err: null,
     instructions: [
       {
@@ -493,7 +496,7 @@ export async function recurringCollectionTransactionForSignature(options: {
         info: null,
       },
     ],
-  } satisfies solanaRpc.ParsedTransaction;
+  } satisfies solanaRpc.FetchedTransaction;
 }
 
 /**

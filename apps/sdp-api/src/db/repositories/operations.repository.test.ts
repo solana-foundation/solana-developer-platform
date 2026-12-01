@@ -284,6 +284,30 @@ describe("durable operations repository", () => {
     ).rejects.toThrow("irreversible");
   });
 
+  it("retains the refusal reason and observation restriction together across takeover", async () => {
+    const claim = await createClaim();
+    await repository().recordSignedAttempt(scope, claim, signed);
+    const refusal = { code: "DEPOSIT_REFUSED", message: "Provider stopped accepting deposits" };
+    await repository().restrictToObservation(scope, claim, refusal);
+    await expireLease(claim);
+    const recovered = await repository().claimRecovery(scope, claim.operation.id);
+    expect(recovered?.attempt.observationOnly).toBe(true);
+    expect(recovered?.attempt.signedTransaction).toBe(signed.signedTransaction);
+    expect(recovered?.operation.error).toEqual(refusal);
+  });
+
+  it("rolls back the observation restriction when its refusal cannot be persisted", async () => {
+    const claim = await createClaim();
+    await expect(
+      repository().restrictToObservation(scope, claim, {
+        code: "DEPOSIT_REFUSED",
+        message: "x".repeat(2001),
+      })
+    ).rejects.toThrow();
+    expect((await repository().getAttempt(scope, claim.operation.id))?.observationOnly).toBe(false);
+    expect((await repository().get(scope, claim.operation.id))?.operation.error).toBeNull();
+  });
+
   it("rolls back signed bytes, audit admission, and execution acceptance together", async () => {
     const claim = await createClaim();
     await expect(

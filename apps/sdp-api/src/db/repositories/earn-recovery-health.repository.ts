@@ -13,6 +13,7 @@ import { FINALIZED_CURRENT_REDEMPTION_RELEASE_COVERS_REQUEST_SQL } from "./earn-
 export interface EarnRecoveryHealth {
   queue: string;
   overdue_seconds: number;
+  held_count: number;
 }
 
 /**
@@ -24,7 +25,11 @@ export async function readEarnRecoveryHealth(
   db: DatabaseClient,
   environment: SdpEnvironment
 ): Promise<EarnRecoveryHealth[]> {
-  const rows = await db.queryMany<{ queue: string; overdue_seconds: number | string }>(
+  const rows = await db.queryMany<{
+    queue: string;
+    overdue_seconds: number | string;
+    held_count: number | string;
+  }>(
     `WITH obligations AS (
       SELECT 'operations' AS queue, MIN(operation.next_check_at) AS due_at
       FROM operations operation
@@ -59,10 +64,12 @@ export async function readEarnRecoveryHealth(
       SELECT 'provider_poll', MIN(COALESCE(reconciliation_attempted_at, chain_finalized_at)::timestamptz + interval '1 minute')
       FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
+        AND provider_data -> 'providerSettlementHold' IS NULL
       UNION ALL
       SELECT 'provider_delivery', MIN(chain_finalized_at::timestamptz + interval '1 day')
       FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
         AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
+        AND provider_data -> 'providerSettlementHold' IS NULL
       UNION ALL
       SELECT 'queued_poll', MIN(COALESCE(request.next_check_at, request.updated_at)::timestamptz)
       FROM earn_vault_withdrawal_requests request
@@ -85,9 +92,19 @@ export async function readEarnRecoveryHealth(
         AND status = 'finalized' AND signature IS NOT NULL
         AND ((direction = 'withdrawal' AND token_amount_settled IS NULL)
           OR (provider = 'kamino' AND direction = 'deposit' AND deposit_receipt_observed_at IS NULL))
-    ) SELECT queue, GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (now() - due_at)), 0)) AS overdue_seconds
-      FROM obligations`,
-    Array.from({ length: 9 }, () => environment)
+    ) SELECT queue, GREATEST(0, COALESCE(EXTRACT(EPOCH FROM (now() - due_at)), 0)) AS overdue_seconds,
+        0 AS held_count
+      FROM obligations
+      UNION ALL
+      SELECT 'provider_hold', 0, COUNT(*) AS held_count
+      FROM earn_movements WHERE environment = ? AND execution_model = 'vault_direct'
+        AND status = 'confirmed' AND chain_finalized_at IS NOT NULL
+        AND provider_data -> 'providerSettlementHold' IS NOT NULL`,
+    Array.from({ length: 10 }, () => environment)
   );
-  return rows.map((row) => ({ queue: row.queue, overdue_seconds: Number(row.overdue_seconds) }));
+  return rows.map((row) => ({
+    queue: row.queue,
+    overdue_seconds: Number(row.overdue_seconds),
+    held_count: Number(row.held_count),
+  }));
 }

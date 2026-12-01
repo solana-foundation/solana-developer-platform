@@ -1,4 +1,5 @@
 import { earnCachedVaultCompositionSchema } from "@sdp/types/earn-composition";
+import { earnStrategyParticipationSchema } from "@sdp/types/earn-participation";
 import { z } from "zod";
 import { errorResponseSchema, isoDateTimeSchema, successResponseSchema } from "./base";
 import {
@@ -39,6 +40,7 @@ const earnStrategySlippagePolicySchema = z
 
 const earnStrategySchema = z
   .object({
+    ...earnStrategyParticipationSchema.shape,
     id: z.string().openapi({
       description: "The strategy's ID. Pass it as `strategyId` to prepare a deposit.",
       example: EARN_EXAMPLE_IDS.strategy,
@@ -129,7 +131,11 @@ const earnStrategySchema = z
     createdAt: isoDateTimeSchema,
     updatedAt: isoDateTimeSchema,
   })
-  .openapi({ description: "One strategy in the catalog.", example: EARN_STRATEGY_EXAMPLE });
+  .openapi({
+    description:
+      "One strategy in the catalog. Participation requirements come from provider defaults.",
+    example: EARN_STRATEGY_EXAMPLE,
+  });
 
 export const earnStrategiesResponse = successResponseSchema(
   z.object({
@@ -192,7 +198,7 @@ export const earnWalletPositionSchema = z
         "Quote-based providers such as Veda and Ondo quote a withdrawal of the " +
         "whole position, which already includes spread and price impact, so it " +
         "doesn't scale to other share amounts. It's a deposit-token amount, not " +
-        "a share count or a USD value. Absent when the live read is unavailable.",
+        "a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.",
     }),
     parIntermediate: z
       .object({

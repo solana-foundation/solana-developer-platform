@@ -744,6 +744,10 @@ One yield product that you can deposit into. Discovery returns a page of these:
   "shareMint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
   "liquidityTerm": "instant",
   "fundable": true,
+  "requiresKyc": null,
+  "requiresKyb": null,
+  "geographicallyRestricted": true,
+  "termsUrl": "https://kamino.com/terms",
   "rate": { "value": "0.062", "observedAt": "2026-11-20T14:00:00.000Z" },
   "capabilities": { "deposit": true, "withdraw": true }
 }
@@ -757,8 +761,14 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown. |
 | `liquidityTerm` | `instant`, or `delayed` when withdrawals queue. |
 | `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. |
+| `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
+| `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
+| `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
 
-[Strategies](/docs/earn/strategies) covers how to choose one.
+Participation fields are always present. They describe requirements, not a
+customer's approval, an SDP geography check or terms acceptance. A terms link
+is a starting point; additional product agreements may apply. More on choosing
+one in [Strategies](/docs/earn/strategies).
 
 ## Position
 
@@ -831,7 +841,7 @@ and every call after that returns its new state:
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | After submit, the record SDP tracks. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once final: `positionId`, `signature`, `settledAmount` and `settlementOutcome`. |
-| `error` | When it failed: a `code` and a `message`. |
+| `error` | A failure or settlement hold: a `code` and a `message`. `PROVIDER_SETTLEMENT_MISMATCH` keeps the operation `settling` pending investigation. |
 
 | `status` | Meaning |
 | --- | --- |
@@ -911,7 +921,44 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
 A listed strategy can still refuse a deposit. SDP checks provider limits,
 issuer rules and liquidity live when you prepare it.
 
-## Read the terms
+## Catalogue and availability
+
+Earn keeps indexing registered providers independently of whether it offers
+new deposits. Hidden providers are absent from discovery. Hiding a provider,
+pausing a strategy or disabling new deposits does not remove your tracked
+positions or apply those deposit restrictions to withdrawals.
+
+New strategies normally arrive in the hourly catalogue update, after a
+successful provider read and any required enablement. Visibility changes to
+already indexed rows do not wait for that update. Discovery responses may be
+cached for 30 seconds. Refresh or reload an open dashboard to update its list;
+the server checks deposit admission again when you prepare and execute.
+
+## Check participation requirements
+
+Every strategy includes `requiresKyc`, `requiresKyb`,
+`geographicallyRestricted` and `termsUrl`. These describe the supported
+strategy route and may differ between products from one provider.
+
+| Field | Meaning |
+| --- | --- |
+| `requiresKyc` | Whether individual identity verification is required. |
+| `requiresKyb` | Whether business verification is required. |
+| `geographicallyRestricted` | Whether published geographic restrictions apply. |
+| `termsUrl` | A verified HTTPS terms link, or `null` when unverified. |
+
+For the three flags, `true` means a confirmed requirement or restriction,
+`false` means confirmed not required, and `null` means unknown or conditional.
+Keep unknown values visible instead of treating them as `false`. Participation
+requirements come from provider defaults.
+
+These fields describe requirements, not your customer's approval status.
+`geographicallyRestricted` does not mean SDP performs an IP or jurisdiction
+check. A terms link does not record acceptance, and none of these fields adds
+a withdrawal gate. See [provider eligibility](/docs/earn/integration-details#provider-eligibility)
+for the live admission checks.
+
+## Read rates and withdrawal terms
 
 - `rate.value` is the provider-reported APY as a decimal fraction, so
   `"0.062"` is 6.2%. A `null` rate is unknown, so don't show it as 0%.
@@ -1296,6 +1343,32 @@ Signing or broadcasting outside SDP doesn't update the operation. Send the same
 signed transaction to `/submit` even if you already broadcast it yourself, so
 SDP can track it.
 
+## Provider settlement
+
+An opening transfer can be finalized while its operation stays `settling`.
+Completion requires provider-correlated, finalized delivery to the recorded
+owner. Order estimates and unrelated balance changes do not prove delivery.
+
+Keep polling when an order is missing or inaccessible, or its delivery hash is
+not available yet. A provider refusal or refund status alone does not prove a
+payout, a refund, or that the original transaction never executed.
+
+Delivery must land in a later slot than the finalized source transaction. A
+missing source history, execution metadata or token-balance ownership keeps
+settlement pending. An unobservable credit stays pending too.
+
+With complete token metadata, a finalized receipt with no owner credit is held.
+The same applies to a wrong token account or program, an observed non-positive
+credit, or a delivery slot at or before the finalized source slot. The operation
+stays `settling` with `error.code: PROVIDER_SETTLEMENT_MISMATCH`.
+
+Conflicting issuer reports, including reported output amounts, remain retryable
+and emit diagnostics. A corrected report can settle through the usual verifier.
+
+For a hold based on finalized chain evidence, automatic checks pause for
+investigation. Contact support; do not resubmit the original transaction or
+treat the hold as proof of nonexecution.
+
 ## Refresh and cancel
 
 Both work only while an operation waits for a route choice (`select_option`),
@@ -1434,6 +1507,10 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
+A position can have a known `shares` balance while its `tokenValue` is absent.
+Treat an unavailable conversion rate, including a reset Hastra price, as unknown
+value. Keep the holding visible; never replace its missing value with zero.
+
 | Cost | What you can know |
 | --- | --- |
 | Network fees and rent | The owner pays them, unless you set a separate `feePayer`, which must also sign. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
@@ -1471,9 +1548,21 @@ jurisdiction, investor qualification or accreditation, KYC/AML, subscriptions
 and redemptions. The rules differ by product, and Earn has no universal
 compliance approval or jurisdiction screen.
 
-When a provider supports an eligibility check, Earn runs it before building the
-deposit. WisdomTree requires a customer mapping in the same project, an approved
-wallet and access to the selected fund. Its onboarding (KYC/KYB, documents and
+Read `requiresKyc`, `requiresKyb`, `geographicallyRestricted` and `termsUrl`
+on each strategy before offering it. `true` confirms a requirement;
+`false` confirms it is not required for that route; `null` means unknown or
+conditional. These fields do not approve a customer, enforce geography or
+record agreement acceptance. The terms link is a starting point; additional
+product agreements can apply.
+
+Where a provider supports an eligibility check, Earn runs it before building the
+deposit and checks again before broadcasting, including after delayed custody
+signing. A refusal stops new broadcasts while Earn keeps observing any exposed
+signed transaction. Provider outages leave the operation retryable. Eligibility
+can still change before issuer delivery.
+
+WisdomTree requires a customer mapping in the same project, an approved wallet
+and access to the selected fund. Its onboarding (KYC/KYB, documents and
 wallet registration) is a separate issuer workflow. Only an active business
 customer can register a wallet. A retail application alone doesn't make a
 wallet eligible.
@@ -36251,13 +36340,13 @@ Source: https://platform.solana.com/docs/reference/api/earn
 ### Discover strategies
 Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strategies
 
-> Lists the strategies SDP offers for deposit, with their rates and capabilities. rate.value is the provider-reported APY as a decimal fraction.
+> Lists the strategies SDP offers for deposit, with their rates and capabilities.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
 `GET /v1/earn/discovery`
 
-A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. Preparing a deposit still checks each wallet's admission live.
+Hidden providers are excluded even when their catalogue rows remain indexed. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. Preparing a deposit still checks each wallet's admission live.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36300,6 +36389,22 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
   - **`data`** · `object` · required
 
     - **`strategies`** · `object[]` · required
+
+      - **`requiresKyc`** · `boolean | null` · required
+
+        Whether the investing participant must complete KYC. False means verified not required; null means unknown or conditional.
+
+      - **`requiresKyb`** · `boolean | null` · required
+
+        Whether the investing business must complete KYB. False means verified not required; null means unknown or conditional.
+
+      - **`geographicallyRestricted`** · `boolean | null` · required
+
+        Whether provider terms restrict participation by geography. This does not mean SDP enforces IP geofencing; null means unknown or conditional.
+
+      - **`termsUrl`** · `string | null` · required · format `uri`
+
+        HTTPS provider or strategy terms and conditions URL with a hostname; null when unverified.
 
       - **`id`** · `string` · required · example `earn_strategy_3b6a81ce-00b0-4c5a-9761-cb359932e97e`
 
@@ -36555,6 +36660,10 @@ r = requests.get("https://api.solana.com/v1/earn/discovery",
   "data": {
     "strategies": [
       {
+        "requiresKyc": null,
+        "requiresKyb": null,
+        "geographicallyRestricted": true,
+        "termsUrl": "https://kamino.com/terms",
         "id": "earn_strategy_8d1f0c52-6a3e-4b7e-9f21-3c5d7a9e4b10",
         "provider": "kamino",
         "providerReference": "BEEfo7xwgK2ZP13Pxo7qqTPzAteKJmXjVWtMWcXSvbn2",
@@ -36713,7 +36822,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-        Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read is unavailable.
+        Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
 
       - **`parIntermediate`** · `object`
 
@@ -36831,7 +36940,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-            Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read is unavailable.
+            Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
 
           - **`parIntermediate`** · `object`
 
@@ -37135,7 +37244,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-      Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read is unavailable.
+      Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
 
     - **`parIntermediate`** · `object`
 
@@ -39172,7 +39281,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
 `GET /v1/operations/{operationId}`
 
-Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A Hastra current-redemption release reports settledAmount null, so read the position for the live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
+Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A Hastra current-redemption release reports settledAmount null, so read the position for the live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -39635,7 +39744,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/submit-operation
 
 `POST /v1/operations/{operationId}/submit`
 
-Pass the current actionId and version. For an ownerAddress source, also pass signedTransaction, the prepared transaction signed in the owner's wallet and base64-encoded. SDP checks it against the stored message and the required signatures, then records your authorization. A worker broadcasts and tracks the transaction, so poll GET /v1/operations/\{operationId\}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast step, the worker rechecks the credential, execute permission, project membership and wallet binding. Losing authority stops new steps, but it never proves a transaction didn't run. If the worker never sends the signed transaction, the operation ends failed with TRANSACTION_EXPIRED only once its blockhash has expired and every configured RPC endpoint misses it in a finalized read, with at least two different endpoints answering. With a single endpoint, an uncertain outcome stays pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps watching for the signed transaction. The refusal becomes final only once SDP proves the transaction never ran. SDP still records a deposit it sees on chain, even when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction. The worker requests the custody provider's signature, which can return sign_in_provider instructions but never needs a second submit. If a wallet policy at the provider refuses to sign, the operation ends failed with CUSTODY_POLICY_REFUSED. If the fee sponsor rejects the transaction during signing, the operation ends failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer lookup failures, sponsor authentication failures and unknown sponsor outcomes stay in recovery.
+Pass the current actionId and version. For an ownerAddress source, also pass signedTransaction, the prepared transaction signed in the owner's wallet and base64-encoded. SDP checks it against the stored message and the required signatures, then records your authorization. A worker broadcasts and tracks the transaction, so poll GET /v1/operations/\{operationId\}. Stale actions return 409. Requires earn.execute and the current action principal. Before each new signing or broadcast step, the worker rechecks the credential, execute permission, project membership and wallet binding. Losing authority stops new steps, but it never proves a transaction didn't run. Before broadcasting a deposit, the worker also rechecks provider-supported eligibility for the recorded wallet and fund, including after delayed custody signing. An eligibility refusal reports DEPOSIT_REFUSED while exposed signed bytes remain under observation; provider outages remain retryable. Withdrawals and settlement observation do not acquire a deposit eligibility gate. If the worker never sends the signed transaction, the operation ends failed with TRANSACTION_EXPIRED only once its blockhash has expired and every configured RPC endpoint misses it in a finalized read, with at least two different endpoints answering. With a single endpoint, an uncertain outcome stays pending. A vault exposure-cap refusal stops further broadcasts and reports DEPOSIT_REFUSED while SDP keeps watching for the signed transaction. The refusal becomes final only once SDP proves the transaction never ran. SDP still records a deposit it sees on chain, even when current caps or exposure reads refuse new deposits. For an SDP custody wallet, omit signedTransaction. The worker requests the custody provider's signature, which can return sign_in_provider instructions but never needs a second submit. If a wallet policy at the provider refuses to sign, the operation ends failed with CUSTODY_POLICY_REFUSED. If the fee sponsor rejects the transaction during signing, the operation ends failed with SIGNING_REJECTED and no nextAction; retrying the same transaction will not help. Fee-payer lookup failures, sponsor authentication failures and unknown sponsor outcomes stay in recovery.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 

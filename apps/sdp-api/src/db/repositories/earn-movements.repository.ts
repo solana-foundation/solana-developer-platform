@@ -11,6 +11,8 @@ import {
 } from "@sdp/types/earn";
 import {
   type EarnProviderSettlement,
+  type EarnProviderSettlementHold,
+  earnProviderSettlementHoldSchema,
   earnProviderSettlementSchema,
 } from "@sdp/types/earn-provider-orders";
 import {
@@ -514,6 +516,14 @@ export interface EarnMovementsRepository {
     limit: number;
     retryBefore: string;
   }): Promise<EarnMovementRow[]>;
+  /** Park a confirmed provider obligation without asserting success or nonexecution. */
+  holdProviderOrderMovement(input: {
+    movementId: string;
+    organizationId: string;
+    projectId: string | null;
+    environment: SdpEnvironment;
+    hold: EarnProviderSettlementHold;
+  }): Promise<EarnMovementRow | null>;
   recordVaultMovementChainFinalization(input: {
     movementId: string;
     organizationId: string;
@@ -2002,6 +2012,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         SELECT id FROM earn_movements WHERE execution_model='vault_direct'
           AND status='confirmed' AND chain_finalized_at IS NOT NULL AND environment=?
           AND provider=ANY(?::text[])
+          AND provider_data -> 'providerSettlementHold' IS NULL
           AND (reconciliation_attempted_at IS NULL OR reconciliation_attempted_at < ?)
         ORDER BY COALESCE(reconciliation_attempted_at,created_at),id
         LIMIT ? FOR UPDATE SKIP LOCKED
@@ -2010,6 +2021,29 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
         .bind(input.environment, [...input.providers], input.retryBefore, input.limit)
         .all<Record<string, unknown>>();
       return rows.results.map(mapMovementRow);
+    },
+
+    async holdProviderOrderMovement(input) {
+      const hold = earnProviderSettlementHoldSchema.parse(input.hold);
+      const row = await db
+        .prepare(`UPDATE earn_movements
+        SET provider_data=jsonb_set(provider_data, '{providerSettlementHold}', ?::jsonb),
+            updated_at=sdp_iso_now()
+        WHERE id=? AND organization_id=? AND project_id IS NOT DISTINCT FROM ?
+          AND environment=? AND execution_model='vault_direct'
+          AND status='confirmed' AND chain_finalized_at IS NOT NULL
+          AND provider_data -> 'providerSettlementHold' IS NULL
+          AND provider_data -> 'providerSettlement' IS NULL
+        RETURNING *`)
+        .bind(
+          JSON.stringify(hold),
+          input.movementId,
+          input.organizationId,
+          input.projectId,
+          input.environment
+        )
+        .first<Record<string, unknown>>();
+      return row ? mapMovementRow(row) : null;
     },
 
     async recordVaultMovementChainFinalization(input) {
@@ -2719,7 +2753,8 @@ function providerSettlementPredicate(evidence: AdvanceVaultMovementInput["provid
 } {
   if (evidence === undefined) return { sql: "", bindings: [] };
   return {
-    sql: `AND signature = ? AND vault_address = ?
+    sql: `AND provider_data -> 'providerSettlementHold' IS NULL
+    AND signature = ? AND vault_address = ?
     AND (CASE WHEN direction = 'deposit' THEN source_address ELSE destination_address END) = ?
     AND (SELECT CASE WHEN ? = 'cancelled' OR earn_movements.direction = 'deposit' THEN p.share_mint ELSE p.token_mint END FROM earn_positions p WHERE p.id = earn_movements.position_id) = ?`,
     bindings: [

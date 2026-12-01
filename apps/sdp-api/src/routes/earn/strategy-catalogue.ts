@@ -3,7 +3,11 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
 import { EARN_SHELF_PROVIDERS, earnShelfEntries, isOnEarnShelf } from "@sdp/types/earn-shelf";
-import { earnDepositSlippagePolicy, earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
+import {
+  earnDepositSlippagePolicy,
+  earnStrategyParticipation,
+  earnWithdrawSlippageFloor,
+} from "@sdp/types/provider-access";
 import type { EarnStrategyRow, ListEarnStrategiesInput } from "@/db/repositories/earn.repository";
 import { isEarnHastraDexExitConfigured, isEarnVaultSponsorshipEnabled } from "@/lib/feature-flags";
 import { type AppContext, getEarnRepository } from "@/routes/earn/context";
@@ -59,6 +63,7 @@ export function mapToEarnStrategy(
       : earnWithdrawSlippageFloor(row.provider);
   const fundable = isClusterFundableInEnvironment(row.host_cluster, environment);
   return {
+    ...earnStrategyParticipation(row.provider),
     id: row.id,
     provider: row.provider,
     providerReference: row.provider_reference,

@@ -21,10 +21,21 @@ import {
 import type { Env } from "@/types/env";
 
 /**
- * Shared admission for the Earn shelf, catalogue status, cluster and provider
- * deposit capability. Preparation and submission both run it, so a strategy
- * taken off the shelf between the two refuses at submit too.
+ * New deposits open only into strategies on the Earn shelf
+ * (`@sdp/types/earn-shelf`). Both admission entry points below run this first,
+ * so preparation, submission and the operation worker refuse the same way, and
+ * a strategy taken off the shelf after preparation refuses at submit too.
  */
+function assertStrategyOnShelf(strategy: EarnStrategyRow): void {
+  if (!isStrategyRowOnShelf(strategy)) {
+    throw badRequest("This strategy is available for discovery only", {
+      reason: "catalogue_only",
+      strategyId: strategy.id,
+    });
+  }
+}
+
+/** Shared admission for catalogue status, cluster and provider deposit capability. */
 export function assertStrategyDepositable(
   strategy: EarnStrategyRow,
   environment: SdpEnvironment
@@ -33,13 +44,6 @@ export function assertStrategyDepositable(
     // Phrased as "not found" upstream; reaching here means a caller crossed
     // project environments with a valid id from the other one.
     throw badRequest(`Strategy ${strategy.id} does not belong to this ${environment} project.`);
-  }
-
-  if (!isStrategyRowOnShelf(strategy)) {
-    throw badRequest("This strategy is available for discovery only", {
-      reason: "catalogue_only",
-      strategyId: strategy.id,
-    });
   }
 
   if (strategy.status !== "active") {
@@ -68,6 +72,7 @@ export async function assertRecordedStrategyDepositAdmitted(
   strategy: EarnStrategyRow
 ): Promise<void> {
   const { environment } = currentClusterScope();
+  assertStrategyOnShelf(strategy);
   assertVaultDirectDepositStyle(strategy.provider);
   if (!isEarnProviderId(strategy.provider))
     throw providerNotConfigured("Strategy provider is unavailable");
@@ -141,6 +146,7 @@ export async function assertVaultDepositAdmissible(
 ): Promise<EarnProviderId> {
   const { environment } = currentClusterScope();
 
+  assertStrategyOnShelf(strategy);
   assertVaultDirectDepositStyle(strategy.provider);
   if (!isEarnProviderId(strategy.provider)) {
     throw providerNotConfigured(

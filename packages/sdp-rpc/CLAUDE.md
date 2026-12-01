@@ -12,6 +12,15 @@ change the v0 transactions SDP builds or broadcasts. `pnpm
 check:transaction-reads` runs in CI and requires the shared option on production
 transaction reads. It rejects an omitted option or an explicit v0-only cap.
 
+## Parsed transaction receipts
+
+`getTransaction` returns `FetchedTransaction`: token-balance arrays always exist,
+while `tokenBalancesKnown` records whether the RPC supplied both raw arrays.
+An empty normalized array alone cannot prove that no transfer occurred. Check
+execution metadata, token metadata availability and ownership before treating
+an absent credit as contradictory finalized evidence. Normalization adds no RPC
+reads.
+
 ## Pool slots
 
 Each cluster's pool is every filled `SOLANA_RPC_<PROVIDER>_<CLUSTER>_API_KEY_URL`

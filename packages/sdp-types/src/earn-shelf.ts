@@ -24,7 +24,7 @@ import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-k
  * - Keyed by REFERENCE, never by name. Kamino's registry is permissionless and
  *   a vault name is free text anyone can copy.
  * - The reference is the vault state account for Kamino and Veda, and the asset
- *   mint for Jupiter Lend (USDT) and Ondo (USDY).
+ *   mint for Jupiter Lend (USDT), Ondo (USDY) and Hastra (PRIME).
  * - A strategy shows only if the catalogue sync also indexed it. That is set by
  *   each provider's deployment table (`VEDA_DEPLOYMENTS`, `JUPITER_LEND_USDT`,
  *   `ONDO_DEPLOYMENTS`), the deposit-token list and, for Kamino mainnet, the
@@ -78,10 +78,8 @@ export const EARN_SHELF = {
       // The USDT market, the only market the Jupiter Lend client admits.
       WELL_KNOWN_TOKENS.USDT.mints["mainnet-beta"].address,
     ],
-    ondo: [
-      // USDY, bought and sold through a Jupiter-routed swap.
-      WELL_KNOWN_TOKENS.USDY.mints["mainnet-beta"].address,
-    ],
+    // Ondo USDY (`WELL_KNOWN_TOKENS.USDY`) is off the shelf since 2026-11-27,
+    // while new USDY exposure is paused; existing positions still exit.
   },
   devnet: {
     // Devnet lists only vaults that mirror a production pick and work on

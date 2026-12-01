@@ -1,3 +1,4 @@
+import type { EarnProviderSettlementMismatchReason } from "@sdp/types/earn-provider-orders";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 
 export type SdpEarnErrorCode =
@@ -41,6 +42,18 @@ export class SdpEarnError extends Error {
     super(message || DEFAULT_ERROR_MESSAGES[code], options);
     this.name = "SdpEarnError";
     this.statusCode = ERROR_STATUS_CODES[code];
+  }
+}
+
+/** Non-retryable provider evidence conflict, distinct from a transient upstream outage. */
+export class ProviderSettlementMismatchError extends SdpEarnError {
+  constructor(
+    readonly reason: EarnProviderSettlementMismatchReason,
+    message: string,
+    readonly amounts?: { readonly expectedAmount: string; readonly observedAmount: string }
+  ) {
+    super("CONFLICT", message, { reason, ...amounts });
+    this.name = "ProviderSettlementMismatchError";
   }
 }
 
