@@ -244,6 +244,11 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // The catalogue half reads vaults on chain (@sdp/earn), the execution half
     // builds deposits and withdrawals (@sdp/veda). `VEDA_DEPLOYMENTS` names the
     // vaults that can be indexed; the Earn shelf names the ones offered.
+    //
+    // Participation verified 2026-12-01: the Terms of Service (text dated
+    // 2026-10-26; the page header still says 2026-07-21) §3(a) bar Restricted
+    // Territories and leave eligibility to vault-specific terms. Veda's docs
+    // publish none for the PRIME vaults, and neither runs compliance mode.
     participation: {
       requiresKyc: null,
       requiresKyb: null,
@@ -264,6 +269,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
   },
   upshift: {
     ...UNIMPLEMENTED_PROVIDER,
+    // Participation verified 2026-12-01: the Terms of Use (updated 2026-09-03)
+    // bar U.S. residents and name no KYC requirement.
     participation: {
       requiresKyc: null,
       requiresKyb: null,
@@ -273,6 +280,8 @@ export const EARN_PROVIDER_DESCRIPTORS = {
   },
   perena: {
     ...UNIMPLEMENTED_PROVIDER,
+    // Participation verified 2026-12-01: the Terms of Use (updated 2026-04-29)
+    // §4 bar US Persons and Prohibited Jurisdictions and name no KYC requirement.
     participation: {
       requiresKyc: null,
       requiresKyb: null,
@@ -281,6 +290,9 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     },
   },
   kamino: {
+    // Participation verified 2026-12-01: the Terms of Service (updated
+    // 2026-08-07) §2 bar U.S. Persons and sanctioned countries and name no KYC
+    // requirement.
     participation: {
       requiresKyc: null,
       requiresKyb: null,
@@ -306,11 +318,15 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // Jupiter Earn is a mainnet-only, public on-chain market. Its USDT row is
     // visible in both product catalogues; the sandbox copy is browse-only while
     // production projects may execute against the mainnet program.
+    //
+    // Participation verified 2026-12-01: the jup.ag Terms of Use (§1
+    // "Prohibited Localities") and Lend's own Service Terms of Use (16 July
+    // 2025, shown only in the app's terms dialog, so not linkable) both
+    // exclude the US, and each reserves KYC checks "if deemed necessary".
     participation: {
       requiresKyc: null,
       requiresKyb: null,
       geographicallyRestricted: true,
-      // Provider terms; Lend also presents product service terms in its app.
       termsUrl: "https://developers.jup.ag/docs/legal/terms-of-use",
     },
     depositStyle: "vault_direct",
@@ -326,6 +342,12 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // sync keep running; existing positions retain the reverse-swap withdrawal
     // adapter. The production catalogue carries mainnet USDY and the sandbox
     // mirror remains stored. Putting it back on the shelf needs no catalogue reset.
+    //
+    // Participation verified 2026-12-01: USDY's Important Notes page names these
+    // Terms of Service (updated 2026-02-02). USDY's Eligibility page
+    // (docs.ondo.finance/general-access-products/usdy/eligibility) bars US,
+    // Canadian and other persons from acquiring USDY. Issuer KYC applies to
+    // onboarding with the issuer, which the market swap SDP routes skips.
     participation: {
       requiresKyc: null,
       requiresKyb: null,
@@ -356,6 +378,10 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // production execution remains gated on the integration's end-to-end release
     // review. Add it to the Earn shelf last, per the Earn provider playbook;
     // exits stay registered while it is off.
+    //
+    // Participation verified 2026-12-01: the Terms of Use (updated 2026-09-23)
+    // cover the USDC -> wYLDS -> PRIME route (§2B), bar US persons (§1) and say
+    // Hastra "may" require eligibility documents.
     participation: {
       requiresKyc: null,
       requiresKyb: null,
@@ -391,11 +417,17 @@ export const EARN_PROVIDER_DESCRIPTORS = {
     // been passed. WisdomTree is Solana-mainnet-only, so that E2E is blocked on
     // production vault deposits opening (PRO-1703) and on real WisdomTree
     // Connect credentials.
+    //
+    // Participation verified 2026-12-01: the Connect Terms of Service (updated
+    // 2026-03-11; curl gets a Cloudflare 403, a browser loads them) require
+    // onboarding with owner identity (§1) from approved jurisdictions (§4),
+    // and Connect's onboarding guide says WisdomTree runs KYC or KYB on each
+    // customer it onboards. The app's order-terms route shows nothing signed out.
     participation: {
       requiresKyc: true,
       requiresKyb: true,
       geographicallyRestricted: true,
-      termsUrl: "https://app.wisdomtreeconnect.com/web/order/terms-and-conditions",
+      termsUrl: "https://www.wisdomtreeconnect.com/terms-of-service",
     },
     // WisdomTree's on-receipt deposit wallet LOOKS like a fundable address, but
     // presenting it as one would strand money: attribution runs through the
@@ -416,6 +448,10 @@ export const EARN_PROVIDER_DESCRIPTORS = {
   plume: {
     // Add to the Earn shelf only after live cross-chain settlement and recovery
     // validation.
+    //
+    // Participation verified 2026-12-01: Nest's Terms and Conditions (modified
+    // 2026-03-20) §2 bar US and Singapore residents, and Nest's FAQ
+    // (docs.nest.credit/support/faq) defers KYC to each vault's eligibility.
     participation: {
       requiresKyc: null,
       requiresKyb: null,

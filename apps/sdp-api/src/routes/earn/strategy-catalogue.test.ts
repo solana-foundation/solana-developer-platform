@@ -66,7 +66,7 @@ describe("strategy participation metadata", () => {
       requiresKyc: true,
       requiresKyb: true,
       geographicallyRestricted: true,
-      termsUrl: "https://app.wisdomtreeconnect.com/web/order/terms-and-conditions",
+      termsUrl: "https://www.wisdomtreeconnect.com/terms-of-service",
     });
   });
 

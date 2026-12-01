@@ -58,7 +58,9 @@ for confirmed absence on that route, and `null` for unknown or conditional
 cases. Do not infer no KYC from a permissionless transfer or no geographic
 restrictions from a keyless API. Terms links must be verified HTTPS provider
 or product terms, never a homepage standing in for an unknown agreement.
-Record source provenance when adding or changing these declarations.
+Open each link signed out: a login-gated app route can load with no terms in
+it. Record source provenance (document, revision date, clause) in a comment
+beside the declaration when adding or changing one.
 
 This is descriptive metadata, not customer approval or authorization. It does
 not add IP geofencing, terms acceptance storage or a withdrawal gate. Provider
