@@ -74,6 +74,26 @@ export async function createOrgTransferProposerForCustodyWallet<Module extends S
   );
 }
 
+export async function createOrgTransferDestinationCheckForCustodyWallet<
+  Module extends SdpModule = never,
+>(
+  env: Env,
+  orgId: string,
+  projectId: string,
+  custodyWalletId: string,
+  movement: WaistMovement<Module>
+): Promise<Pick<CustodyTransferProposer, "address" | "checkDestination"> | null> {
+  const proposer = await createSigningService(env).getTransferProposerForWalletRecord(
+    orgId,
+    projectId,
+    custodyWalletId,
+    movement
+  );
+  return proposer
+    ? { address: proposer.address, checkDestination: proposer.checkDestination }
+    : null;
+}
+
 /** Read-only recovery for a recorded proposal, bound to its intent. It never creates a transfer. */
 export async function createOrgTransferProposalReader(
   env: Env,
@@ -125,6 +145,22 @@ export async function createOrgTransferProposalCanceller(
     custodyWalletId,
     binding
   );
+}
+
+export async function createOrgSigningProposalStatusReader(
+  env: Env,
+  orgId: string,
+  projectId: string,
+  custodyWalletId: string,
+  binding: TransferProposalIntent & { sourceAddress: string | null }
+): Promise<Pick<SigningProposalObserver, "status">> {
+  const { status } = await createSigningService(env).getSigningProposalObserverForWalletRecord(
+    orgId,
+    projectId,
+    custodyWalletId,
+    binding
+  );
+  return { status };
 }
 
 /** Read-and-cancel recovery for a recorded signing proposal. It never creates one or returns a signature. */

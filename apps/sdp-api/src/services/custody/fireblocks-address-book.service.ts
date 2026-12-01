@@ -9,7 +9,7 @@ import { badRequest, conflict, notFound } from "@/lib/errors";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { AppContext } from "@/routes/payments/context";
 import type { DestinationState } from "@/services/custody/signing/admitted-proposer";
-import { createOrgTransferProposerForCustodyWallet } from "@/services/solana/signer";
+import { createOrgTransferDestinationCheckForCustodyWallet } from "@/services/solana/signer";
 
 /**
  * Pay's Fireblocks destination advisory. It resolves the wallet through the custody waist, as the
@@ -35,14 +35,14 @@ async function resolveFireblocksDestinationContext(
   const projectId = requireProjectId(c);
   if (!walletAccessAllows(getAuth(c).walletAccess, input.walletId))
     throw notFound("Custody wallet");
-  const proposer = await createOrgTransferProposerForCustodyWallet<"payments">(
+  const advisor = await createOrgTransferDestinationCheckForCustodyWallet<"payments">(
     c.env,
     organizationId,
     projectId,
     input.walletId,
     "payments.transfer"
   );
-  if (!proposer) throw badRequest("An active Fireblocks BYOK wallet is required");
+  if (!advisor) throw badRequest("An active Fireblocks BYOK wallet is required");
   const [account, contact] = await Promise.all([
     createCounterpartyAccountsRepository(
       c.env,
@@ -71,14 +71,14 @@ async function resolveFireblocksDestinationContext(
     throw badRequest("A Solana contact address is required");
   if (address !== input.address)
     throw conflict("Contact address changed. Select the destination again.");
-  return { proposer, address };
+  return { advisor, address };
 }
 export async function checkFireblocksDestination(
   c: AppContext,
   input: FireblocksDestinationInput
 ): Promise<FireblocksDestinationResult> {
-  const { proposer, address } = await resolveFireblocksDestinationContext(c, input);
-  return proposer.checkDestination({
+  const { advisor, address } = await resolveFireblocksDestinationContext(c, input);
+  return advisor.checkDestination({
     token: input.token,
     native: input.token === "SOL" || input.token === SOL_MINT,
     address,
