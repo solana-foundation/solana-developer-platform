@@ -3,7 +3,7 @@
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { RotateCwIcon } from "lucide-react";
-import { useMemo } from "react";
+import { useCallback, useMemo } from "react";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { useFullTurnSpin } from "@/lib/use-full-turn-spin";
@@ -21,17 +21,30 @@ function useReadAtFormat(): (readAt: number) => string {
 }
 
 /**
+ * The one sentence for data kept through a failed refresh, for surfaces that take text rather
+ * than an element; `ReadRefreshFailed` renders the same sentence.
+ */
+export function useRefreshFailedSentence(): (readAt: number) => string {
+  const t = useTranslations();
+  const formatReadAt = useReadAtFormat();
+  return useCallback(
+    (readAt) =>
+      t("Shared.SharedComponents.refreshFailedLastUpdated", { time: formatReadAt(readAt) }),
+    [t, formatReadAt]
+  );
+}
+
+/**
  * Under data whose refresh failed: says so, and when the data on screen was last read. Every
  * page that keeps its last data through a failed refresh shows this one line.
  *
  * @param props.readAt - When the data still shown was last read (`DashboardRead`'s `readAt`).
  */
 export function ReadRefreshFailed({ readAt }: { readAt: number }) {
-  const t = useTranslations();
-  const formatReadAt = useReadAtFormat();
+  const refreshFailedSentence = useRefreshFailedSentence();
   return (
     <p className="text-meta text-tertiary" role="status">
-      {t("Shared.SharedComponents.refreshFailedLastUpdated", { time: formatReadAt(readAt) })}
+      {refreshFailedSentence(readAt)}
     </p>
   );
 }

@@ -2,8 +2,9 @@
 
 import { useMemo } from "react";
 import type { KnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
-import { ApiPlaygroundShell } from "@/components/api-playground-shell";
+import { type ApiPlaygroundMessage, ApiPlaygroundShell } from "@/components/api-playground-shell";
 import { ApiPlaygroundShellSkeleton } from "@/components/api-playground-shell-skeleton";
+import { useRefreshFailedSentence } from "@/components/dashboard-read-status";
 import { useTranslations } from "@/i18n/provider";
 import { useWallets } from "./use-wallets";
 import type { WalletListEntry } from "./wallet-list-schema";
@@ -20,6 +21,14 @@ interface WalletsPlaygroundProps {
 
 /** A failed list read names no wallet: the examples show placeholders beside the error. */
 const NO_WALLETS_READ: WalletListEntry[] = [];
+
+/** What the Playground says about the wallet list its examples are built from. */
+type WalletsListState =
+  | { kind: "current" }
+  | { kind: "unread"; message: string }
+  | { kind: "refresh_failed"; readAt: number };
+
+const LIST_CURRENT: WalletsListState = { kind: "current" };
 
 function toPlaygroundWallet(wallet: WalletListEntry): WalletsPlaygroundWalletView {
   return {
@@ -44,11 +53,19 @@ export function WalletsPlayground(props: WalletsPlaygroundProps) {
         <WalletsPlaygroundShell
           {...props}
           wallets={NO_WALLETS_READ}
-          walletsError={listed.error.message}
+          listState={{ kind: "unread", message: listed.error.message }}
         />
       );
     case "ready":
-      return <WalletsPlaygroundShell {...props} wallets={listed.data} walletsError={null} />;
+      return (
+        <WalletsPlaygroundShell
+          {...props}
+          wallets={listed.data}
+          listState={
+            listed.refreshError ? { kind: "refresh_failed", readAt: listed.readAt } : LIST_CURRENT
+          }
+        />
+      );
     default:
       return listed satisfies never;
   }
@@ -59,12 +76,13 @@ function WalletsPlaygroundShell({
   connectedProviders,
   configsError,
   wallets,
-  walletsError,
+  listState,
 }: WalletsPlaygroundProps & {
   wallets: WalletListEntry[];
-  walletsError: string | null;
+  listState: WalletsListState;
 }) {
   const t = useTranslations();
+  const refreshFailedSentence = useRefreshFailedSentence();
   const endpoints = useMemo(
     () =>
       buildWalletsPlaygroundEndpointConfigs({
@@ -84,9 +102,25 @@ function WalletsPlaygroundShell({
         apiBaseUrl={apiBaseUrl}
         leftMessages={[
           ...(configsError ? [{ text: configsError, tone: "critical" as const }] : []),
-          ...(walletsError ? [{ text: walletsError, tone: "critical" as const }] : []),
+          ...listStateMessages(listState, refreshFailedSentence),
         ]}
       />
     </div>
   );
+}
+
+function listStateMessages(
+  listState: WalletsListState,
+  refreshFailedSentence: (readAt: number) => string
+): ApiPlaygroundMessage[] {
+  switch (listState.kind) {
+    case "current":
+      return [];
+    case "unread":
+      return [{ text: listState.message, tone: "critical" }];
+    case "refresh_failed":
+      return [{ text: refreshFailedSentence(listState.readAt), tone: "neutral" }];
+    default:
+      return listState satisfies never;
+  }
 }

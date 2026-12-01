@@ -27,6 +27,7 @@ import {
   truncateMiddle,
   walletSignersKey,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
+import { ReadRefreshFailed } from "@/components/dashboard-read-status";
 import {
   RecordBlock,
   RecordFact,
@@ -125,11 +126,7 @@ function BalanceFigure({ walletId }: { walletId: string }) {
             <UnpricedHoldingsHint balances={held.data} />
           </p>
           {/* A refresh that fails keeps the last figure read, and says it may be behind. */}
-          {held.refreshError ? (
-            <p className="text-meta text-tertiary">
-              {t("DashboardCustody.walletBalanceRefreshFailed")}
-            </p>
-          ) : null}
+          {held.refreshError ? <ReadRefreshFailed readAt={held.readAt} /> : null}
         </div>
       );
     default:

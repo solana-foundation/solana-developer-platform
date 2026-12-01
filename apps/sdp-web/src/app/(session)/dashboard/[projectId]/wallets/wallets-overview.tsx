@@ -32,6 +32,7 @@ import {
   WalletsToolbarRowHold,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-route-skeletons";
 import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs";
+import { ReadRefreshFailed } from "@/components/dashboard-read-status";
 import { useWalletFavorites } from "@/components/use-wallet-favorites";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
@@ -478,6 +479,7 @@ export function WalletsOverview({ canManageCustody, configsError }: WalletsOverv
         <ListedWallets
           wallets={listed.data}
           refreshError={listed.refreshError}
+          readAt={listed.readAt}
           canManageCustody={canManageCustody}
           configsError={configsError}
           isOverviewTab={isOverviewTab}
@@ -491,12 +493,14 @@ export function WalletsOverview({ canManageCustody, configsError }: WalletsOverv
 function ListedWallets({
   wallets,
   refreshError,
+  readAt,
   canManageCustody,
   configsError,
   isOverviewTab,
 }: WalletsOverviewProps & {
   wallets: WalletListEntry[];
   refreshError: Error | null;
+  readAt: number;
   isOverviewTab: boolean;
 }) {
   const t = useTranslations();
@@ -573,9 +577,7 @@ function ListedWallets({
   };
 
   // A refresh that fails keeps the last list read, and says it may be behind.
-  const refreshNotice = refreshError ? (
-    <p className="text-meta text-tertiary">{t("DashboardCustody.walletsRefreshFailed")}</p>
-  ) : null;
+  const refreshNotice = refreshError ? <ReadRefreshFailed readAt={readAt} /> : null;
 
   if (wallets.length === 0) {
     return (
