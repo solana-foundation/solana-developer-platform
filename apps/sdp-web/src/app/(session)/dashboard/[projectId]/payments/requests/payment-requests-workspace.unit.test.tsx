@@ -84,7 +84,7 @@ afterEach(() => {
 });
 
 describe("PaymentRequestsWorkspace read", () => {
-  it("says a list never read could not be loaded, and reads it again on Try again", async () => {
+  it("says a list never read could not be loaded, and reads it again on Retry", async () => {
     let answer = () => dashboardErrorResponse(503, "unavailable");
     const fetchMock = stubDashboardFetch(() => answer());
     await renderWorkspace(FIRST_PAGE, null);
@@ -92,7 +92,7 @@ describe("PaymentRequestsWorkspace read", () => {
     const failed = await screen.findByRole("alert");
     expect(failed.textContent).toContain("Unable to load payment requests");
     answer = () => dashboardDataResponse(200, { paymentRequests: [paymentRequest], total: 1 });
-    await userEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+    await userEvent.click(within(failed).getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByText("5.00 SOL")).toBeTruthy();
     expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([

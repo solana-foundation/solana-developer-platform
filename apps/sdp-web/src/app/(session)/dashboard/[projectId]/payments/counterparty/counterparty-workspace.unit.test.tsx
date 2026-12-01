@@ -145,7 +145,7 @@ describe("filterDirectory", () => {
 });
 
 describe("CounterpartyWorkspace read", () => {
-  it("says contacts never read could not be loaded, and reads them again on Try again", async () => {
+  it("says contacts never read could not be loaded, and reads them again on Retry", async () => {
     answerContacts = () => dashboardErrorResponse(503, "unavailable");
     await mount(null);
 
@@ -153,7 +153,7 @@ describe("CounterpartyWorkspace read", () => {
     expect(failed.textContent).toContain("Contacts could not be loaded");
     expect(screen.queryByRole("link", { name: "Add a contact" })).toBeNull();
     serve(directoryOf([withAddress, withoutAddress]));
-    await userEvent.click(within(failed).getByRole("button", { name: "Try again" }));
+    await userEvent.click(within(failed).getByRole("button", { name: "Retry" }));
 
     await waitFor(() => expect(contactLinks()).toEqual(["Has Wallet", "No Wallet"]));
   });
