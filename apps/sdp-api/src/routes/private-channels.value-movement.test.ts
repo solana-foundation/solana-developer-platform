@@ -14,7 +14,7 @@ import {
   buildPrivateChannelDepositFingerprint,
   buildPrivateChannelWithdrawalFingerprint,
 } from "@/lib/idempotency";
-import * as walletSignerModule from "@/services/custody/signing/wallet-signer";
+import * as walletSignerModule from "@/services/custody/signing/admitted-signer";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";

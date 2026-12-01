@@ -24,7 +24,7 @@ import {
   type CustodyProposalRecovery,
   type ProposalAccess,
   ProposalAdmissionRefusedError,
-} from "@/services/custody/signing/admitted-proposer";
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import * as ledgerFactory from "@/services/jobs/proposal-recovery-ledger";
 import type { ProposalLedger } from "@/services/payments/custody-proposal-ledger";
 import * as signer from "@/services/solana/signer";

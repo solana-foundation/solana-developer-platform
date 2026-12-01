@@ -11,7 +11,7 @@ import {
   proposalCanceller,
   proposalReader,
   proposalRecovery,
-} from "./admitted-proposer";
+} from "./admitted-transfer-proposer";
 
 const FIREBLOCKS_API = "https://sandbox-api.fireblocks.io";
 const { address: SOURCE } = await generateKeyPairSigner();

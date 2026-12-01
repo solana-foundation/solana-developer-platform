@@ -31,7 +31,7 @@ import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
-import { ProposalAdmissionRefusedError } from "./admitted-proposer";
+import { ProposalAdmissionRefusedError } from "./admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "./custody-runtime-target";
 
 const organizationId = "org_proposal_recovery";

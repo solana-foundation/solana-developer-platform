@@ -390,7 +390,7 @@ for (const { id, names, allowed } of [
   {
     id: "fireblocks-native-transfer",
     names: ["createFireblocksTransfersFromCredential"],
-    allowed: ["apps/sdp-api/src/services/custody/signing/admitted-proposer.ts"],
+    allowed: ["apps/sdp-api/src/services/custody/signing/admitted-transfer-proposer.ts"],
   },
   {
     id: "custody-proposal-recovery",
@@ -403,7 +403,7 @@ for (const { id, names, allowed } of [
     allowed: ["apps/sdp-api/src/services/custody/signing/custody-runtime-target.ts"],
   },
   {
-    id: "wallet-signer",
+    id: "admitted-signer",
     names: ["walletSigner", "custodyProposals", "custodyTransfers"],
     allowed: ["apps/sdp-api/src/services/custody/signing/provider-adapter-factory.ts"],
   },

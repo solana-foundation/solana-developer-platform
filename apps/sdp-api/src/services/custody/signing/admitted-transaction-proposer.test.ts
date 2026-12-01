@@ -21,12 +21,12 @@ import { describe, expect, it, vi } from "vitest";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { required } from "@/test/helpers/required";
-import { type ProposalAccess, ProposalNotSentError } from "./admitted-proposer";
+import type { CustodyProposals } from "./admitted-signer";
 import {
   admittedTransactionProposer,
   type ProposalsForAccess,
 } from "./admitted-transaction-proposer";
-import type { CustodyProposals } from "./wallet-signer";
+import { type ProposalAccess, ProposalNotSentError } from "./admitted-transfer-proposer";
 
 const owner = syntheticAddress(1);
 const feePayer = syntheticAddress(2);
