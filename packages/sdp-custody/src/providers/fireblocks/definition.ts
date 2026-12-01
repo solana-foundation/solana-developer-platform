@@ -33,6 +33,7 @@ import {
   fireblocksVaultAddressesPath,
   fireblocksVaultAssetPath,
   fireblocksVaultPath,
+  fireblocksVaultSchema,
   isFireblocksSuccess,
 } from "./api";
 import { fireblocksProposal, fireblocksTransfer } from "./status";
@@ -41,7 +42,9 @@ import { fireblocksProposal, fireblocksTransfer } from "./status";
  * Fireblocks vault accounts. It has no Direct Signing: every signature is a sign-only request
  * that is created, read until Fireblocks decides, and cancelled if SDP gives up on it. A transfer
  * is built, signed and broadcast by Fireblocks. The wallet id is the vault account id. The vault
- * handlers answer a failed request with a `FireblocksApiError`, which their callers branch on.
+ * handlers throw a `FireblocksApiError` for an error status, which their callers branch on. An
+ * empty success to `vaults.create` throws a `ProviderCallError`; a vault `vaults.read` cannot
+ * read, or one that is another vault, throws a `SigningError`.
  */
 export const fireblocksProvider = {
   id: "fireblocks",
@@ -160,7 +163,10 @@ export const fireblocksProvider = {
     async read(send, vaultId, assetId): Promise<CustodyVault> {
       const response = await send({ method: "GET", path: fireblocksVaultPath(vaultId) });
       if (!isFireblocksSuccess(response)) throw fireblocksApiError(response);
-      const vault = fireblocksVault(response.body, assetId);
+      const parsed = fireblocksVaultSchema.safeParse(response.body);
+      if (!parsed.success)
+        throw new SigningError("Invalid Fireblocks vault response", "PROVIDER_NOT_CONFIGURED");
+      const vault = fireblocksVault(parsed.data, assetId);
       if (vault.id !== vaultId)
         throw new SigningError("Fireblocks vault identity mismatch", "CONFLICT");
       return vault;

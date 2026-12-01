@@ -160,7 +160,6 @@ export interface CustodyProviderDefinition {
   /** Wallets SDP creates under the provider account and finds again. */
   wallets?: {
     create(send: Send, request: CreateWalletRequest): Promise<WalletRecord>;
-    read(send: Send, walletId: string): Promise<WalletRecord>;
     /** Null when the provider holds no wallet under that external id. */
     find(send: Send, externalId: string): Promise<WalletRecord | null>;
   };

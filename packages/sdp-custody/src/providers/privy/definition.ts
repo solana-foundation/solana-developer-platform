@@ -58,12 +58,6 @@ export const privyProvider = {
         })
       );
     },
-    async read(send, walletId): Promise<WalletRecord> {
-      return parseAnswer(
-        privyWalletRecordSchema,
-        await send({ method: "GET", path: privyWalletPath(walletId) })
-      );
-    },
     async find(send, externalId): Promise<WalletRecord | null> {
       const response = await send({ method: "GET", path: privyExternalWalletPath(externalId) });
       if (response.status === 404) return null;

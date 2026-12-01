@@ -1,13 +1,12 @@
 import { ProviderCallError } from "#/outcome";
 import type { Send, Sender, WalletRecord } from "#/provider";
-import { SigningError } from "#/signing";
+import { SigningError, type SigningErrorCode } from "#/signing";
 import { privyProvider } from "./definition";
 import { createPrivySender } from "./sender";
 
 const PRIVY_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface ProvisionPrivyOptions {
-  walletId?: string;
   externalId?: string;
   idempotencyKey?: string;
   credentialRequest?: boolean;
@@ -39,19 +38,6 @@ export async function provisionPrivyWallet(
 
   const sender = createPrivySender({ appId, appSecret });
   validatePrivyProvisionOptions(options);
-
-  const walletId = options.walletId;
-  if (walletId) {
-    const existing = await privyCall(sender, false, (send) =>
-      privyProvider.wallets.read(send, walletId)
-    );
-
-    if (!existing.walletId || !existing.address) {
-      throw new SigningError("Privy wallet lookup failed", "PROVIDER_NOT_CONFIGURED");
-    }
-
-    return { walletId: existing.walletId, address: existing.address };
-  }
 
   const externalId = options.externalId;
   const credentialRequest = options.credentialRequest === true || externalId !== undefined;
@@ -112,7 +98,6 @@ function validatePrivyProvisionOptions(options: ProvisionPrivyOptions): void {
   const hasIdempotencyKey = options.idempotencyKey !== undefined;
   if (
     hasExternalId !== hasIdempotencyKey ||
-    (options.walletId !== undefined && hasExternalId) ||
     (options.externalId !== undefined && !/^[a-zA-Z0-9_-]{1,64}$/.test(options.externalId)) ||
     (options.idempotencyKey !== undefined &&
       (options.idempotencyKey.length === 0 || options.idempotencyKey.length > 256))
@@ -148,24 +133,28 @@ async function privyCall<T>(
   }
 }
 
-function privyCallError(error: unknown, storedCredentialRequest: boolean): SigningError {
-  const status = error instanceof ProviderCallError ? error.httpStatus : null;
+function privyCallError(cause: unknown, storedCredentialRequest: boolean): SigningError {
+  const status = cause instanceof ProviderCallError ? cause.httpStatus : null;
   if (status !== null && (status < 200 || status >= 300)) {
-    const code =
-      status === 401 && storedCredentialRequest
-        ? "PROVIDER_CREDENTIAL_INVALID"
-        : status >= 500 && storedCredentialRequest
-          ? "NETWORK_ERROR"
-          : "PROVIDER_NOT_CONFIGURED";
-    return new SigningError(`Privy API error: ${status}`, code);
+    return new SigningError(
+      `Privy API error: ${status}`,
+      privyErrorStatusCode(status, storedCredentialRequest)
+    );
   }
 
   // No answer, or a success whose body could not be read: the outcome is unknown.
   return new SigningError(
-    `Failed to call Privy API: ${error instanceof Error ? error.message : "Unknown error"}`,
+    `Failed to call Privy API: ${cause instanceof Error ? cause.message : "Unknown error"}`,
     "NETWORK_ERROR",
-    error instanceof Error ? error : undefined
+    cause instanceof Error ? cause : undefined
   );
+}
+
+function privyErrorStatusCode(status: number, storedCredentialRequest: boolean): SigningErrorCode {
+  if (!storedCredentialRequest) return "PROVIDER_NOT_CONFIGURED";
+  if (status === 401) return "PROVIDER_CREDENTIAL_INVALID";
+  if (status >= 500) return "NETWORK_ERROR";
+  return "PROVIDER_NOT_CONFIGURED";
 }
 
 export async function findPrivyWalletByExternalId(

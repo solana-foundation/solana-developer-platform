@@ -9,9 +9,8 @@ import { createFireblocksSender } from "./sender";
 
 const VAULT_READ_TIMEOUT_MS = 10_000;
 
-export type FireblocksVault = CustodyVault;
 export interface FireblocksVaultPage {
-  vaults: FireblocksVault[];
+  vaults: CustodyVault[];
   nextCursor: string | null;
 }
 interface VaultAccess {
@@ -61,10 +60,7 @@ export async function listFireblocksVaults(
 }
 
 /** Confirm the selected vault's current name and network before importing it. */
-export async function getFireblocksVault(
-  config: VaultAccess,
-  id: string
-): Promise<FireblocksVault> {
+export async function getFireblocksVault(config: VaultAccess, id: string): Promise<CustodyVault> {
   if (!/^\d{1,100}$/.test(id))
     throw new SigningError("Invalid vault ID", "PROVIDER_NOT_CONFIGURED");
   const sender = await createFireblocksSender(config);

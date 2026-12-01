@@ -1,8 +1,7 @@
 import { getBase64EncodedWireTransaction, isAddress, type Transaction } from "@solana/kit";
 import { z } from "zod";
 import type { CustodyVault, ProposalRef, ProviderResponse } from "#/provider";
-import { SigningError } from "#/signing";
-import { FireblocksApiError } from "./http";
+import { FireblocksApiError, fireblocksErrorCode } from "./http";
 
 /** https://developers.fireblocks.com/reference/createtransaction */
 export const FIREBLOCKS_TRANSACTIONS_PATH = "/v1/transactions";
@@ -171,28 +170,16 @@ export const fireblocksVaultSchema = z.object({
   assets: z.array(z.object({ id: z.string() })),
 });
 
-/** One vault account as SDP shows it. Throws a {@link SigningError} when the answer is not one. */
-export function fireblocksVault(value: unknown, assetId: string): CustodyVault {
-  const parsed = fireblocksVaultSchema.safeParse(value);
-  if (!parsed.success)
-    throw new SigningError("Invalid Fireblocks vault response", "PROVIDER_NOT_CONFIGURED");
-  const item = parsed.data;
+type FireblocksVaultAnswer = z.output<typeof fireblocksVaultSchema>;
+
+/** One vault account as SDP shows it. */
+export function fireblocksVault(item: FireblocksVaultAnswer, assetId: string): CustodyVault {
   return {
     id: item.id,
     name: item.name.trim().slice(0, 256) || `Vault ${item.id}`,
     hasSolanaWallet: item.assets.some((asset) => asset.id === assetId),
   };
 }
-
-const fireblocksErrorCodeSchema = z.object({
-  code: z.union([
-    z.number(),
-    z
-      .string()
-      .regex(/^-?\d{1,10}$/)
-      .transform(Number),
-  ]),
-});
 
 export function isFireblocksSuccess(response: ProviderResponse): boolean {
   return response.status >= 200 && response.status < 300;
@@ -203,9 +190,5 @@ export function isFireblocksSuccess(response: ProviderResponse): boolean {
  * keeps Fireblocks' numeric error code, never its text.
  */
 export function fireblocksApiError(response: ProviderResponse): FireblocksApiError {
-  const error = fireblocksErrorCodeSchema.safeParse(response.body);
-  return new FireblocksApiError(
-    response.status,
-    error.success && Number.isSafeInteger(error.data.code) ? error.data.code : undefined
-  );
+  return new FireblocksApiError(response.status, fireblocksErrorCode(response));
 }
