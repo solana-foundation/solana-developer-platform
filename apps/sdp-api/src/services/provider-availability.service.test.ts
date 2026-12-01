@@ -20,6 +20,7 @@ import {
   getProjectProviderAvailability,
   getProviderAvailability,
   parseClerkOrganizationTierMetadata,
+  parseEarnJurisdictionOverridesFromClerkMetadata,
   parseProviderOverridesFromClerkMetadata,
   syncProviderAccessFromClerk,
 } from "@/services/provider-availability.service";
@@ -602,6 +603,37 @@ describe("provider-availability.service", () => {
     }
   });
 
+  it("parseEarnJurisdictionOverridesFromClerkMetadata keeps provider and route entries", () => {
+    expect(
+      parseEarnJurisdictionOverridesFromClerkMetadata([
+        "ondo",
+        "kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E",
+        "veda",
+      ])
+    ).toEqual(["ondo", "kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E", "veda"]);
+  });
+
+  it("parseEarnJurisdictionOverridesFromClerkMetadata drops what would grant by accident", () => {
+    expect(
+      parseEarnJurisdictionOverridesFromClerkMetadata([
+        "*",
+        "onda",
+        "kamino:",
+        "",
+        { countryCode: "SG", allow: ["ondo"] },
+        "ondo",
+      ])
+    ).toEqual(["ondo"]);
+    expect(parseEarnJurisdictionOverridesFromClerkMetadata({ ondo: true })).toBeUndefined();
+    expect(parseEarnJurisdictionOverridesFromClerkMetadata(undefined)).toBeUndefined();
+    expect(
+      parseClerkOrganizationTierMetadata({
+        id: "org_parse_test",
+        private_metadata: { sdp: { earnJurisdictionOverrides: ["ondo"] } },
+      }).earnJurisdictionOverrides
+    ).toEqual(["ondo"]);
+  });
+
   it("parseProviderOverridesFromClerkMetadata drops a stale rpc family and keeps the families it knows", () => {
     expect(
       parseProviderOverridesFromClerkMetadata({
@@ -650,6 +682,41 @@ describe("provider-availability.service", () => {
     expect(stripped?.settings ? JSON.parse(stripped.settings) : null).toEqual({
       defaultEnvironment: "sandbox",
     });
+  });
+
+  it("refuses a Clerk snapshot older than the one stored, so a late sync cannot restore a revoked override", async () => {
+    const override = ["kamino"];
+    const sync = (updatedAt: number, earnJurisdictionOverrides?: unknown) =>
+      syncProviderAccessFromClerk(getDb(env), {
+        productionProjectsAllowed: true,
+        organizationId: TEST_ORG_ID,
+        clerkOrganization: {
+          id: "org_clerk_stale_test",
+          updated_at: updatedAt,
+          private_metadata: { sdp: { enableProductionProject: true, earnJurisdictionOverrides } },
+        },
+      });
+    const stored = async () => {
+      const row = await getDb(env)
+        .prepare("SELECT settings FROM organizations WHERE id = ?")
+        .bind(TEST_ORG_ID)
+        .first<{ settings: string | null }>();
+      return row?.settings ? JSON.parse(row.settings) : null;
+    };
+
+    // Clerk holds the override at t=1 and an operator revokes it at t=2. The
+    // t=2 sync commits first; the t=1 read commits after it and must lose.
+    await sync(2);
+    expect(await stored()).toEqual({ enableProductionProject: true, clerkSyncedAt: 2 });
+    const late = await sync(1, override);
+    expect(late.productionEntitlementChanged).toBe(false);
+    expect(await stored()).toEqual({ enableProductionProject: true, clerkSyncedAt: 2 });
+
+    // A newer snapshot still applies, and an equal one replays idempotently.
+    await sync(3, override);
+    expect(await stored()).toMatchObject({ earnJurisdictionOverrides: override, clerkSyncedAt: 3 });
+    await sync(3, override);
+    expect(await stored()).toMatchObject({ earnJurisdictionOverrides: override, clerkSyncedAt: 3 });
   });
 
   it("syncs enableProductionProject and collapses settings to null when nothing remains", async () => {

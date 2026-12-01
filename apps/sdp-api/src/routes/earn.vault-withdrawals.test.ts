@@ -546,7 +546,7 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
     }
   });
 
-  it("withdraws in PRODUCTION even while vault deposits are environment-closed there", async () => {
+  it("withdraws in PRODUCTION even while vault deposits are environment-closed there and the declared jurisdiction refuses deposits", async () => {
     // The deposit route fail-closes production; an exit must work wherever a
     // position exists, or the fail-close itself would trap funds.
     const scopes = recordCallScopes(buildWithdrawal);
@@ -590,6 +590,18 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
       projectId: TEST_PRODUCTION_PROJECT.id,
       custodyWalletId: "cwlt_earn_vw_prod",
     });
+
+    // A sanctioned declaration refuses every new deposit (the jurisdiction
+    // gate); the exit stays open, or the gate would trap funds.
+    await getDb(env)
+      .prepare(
+        `UPDATE organizations
+         SET jurisdiction_country_code = 'IR', terms_accepted_version = 'test',
+             mainnet_requested_at = sdp_datetime_now(), mainnet_requested_by_user_id = ?
+         WHERE id = ?`
+      )
+      .bind(TEST_USER.id, TEST_ORG.id)
+      .run();
 
     const res = await postVaultWithdrawal(
       { positionId, shares: "10" },

@@ -1,3 +1,4 @@
+import { isEarnProviderId } from "@sdp/earn";
 import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
@@ -9,6 +10,10 @@ import {
   isCustodyModeAllowedInEnvironment,
 } from "@sdp/types/custody";
 import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
+import {
+  type EarnJurisdictionOverride,
+  earnJurisdictionOverrideSchema,
+} from "@sdp/types/organization-entitlements";
 import {
   normalizeOrganizationTier,
   type OrganizationSettings,
@@ -62,6 +67,7 @@ type OrganizationProviderRow = {
 type ClerkOrganizationWithMetadata = {
   id: string;
   private_metadata?: unknown;
+  updated_at?: number;
 };
 
 type ProviderAvailabilityDefinition = {
@@ -435,10 +441,45 @@ export function parseProviderOverridesFromClerkMetadata(
   return hasOwnEntries(next as Record<string, unknown>) ? next : undefined;
 }
 
+/**
+ * The Earn jurisdiction overrides an operator set in Clerk
+ * (`private_metadata.sdp.earnJurisdictionOverrides`): a list of provider ids
+ * and `provider:providerReference` routes. An entry that is not a string, or
+ * names no registered Earn provider, is dropped (and logged) rather than
+ * stored, so a typo grants nothing.
+ */
+export function parseEarnJurisdictionOverridesFromClerkMetadata(
+  source: unknown
+): EarnJurisdictionOverride[] | undefined {
+  if (source === undefined) return undefined;
+  const entries = Array.isArray(source) ? source : [];
+  const parsed: EarnJurisdictionOverride[] = [];
+  let dropped = !Array.isArray(source);
+  for (const entry of entries) {
+    const result = earnJurisdictionOverrideSchema.safeParse(entry);
+    if (!result.success) {
+      dropped = true;
+      continue;
+    }
+    const [provider, ...rest] = result.data.split(":");
+    const reference = rest.length > 0 ? rest.join(":") : null;
+    if (provider === undefined || !isEarnProviderId(provider) || reference === "") {
+      dropped = true;
+      continue;
+    }
+    parsed.push(result.data);
+  }
+  if (dropped) {
+    logEvent("warn", { event: "sdp_api_earn_jurisdiction_override_invalid" });
+  }
+  return parsed.length > 0 ? parsed : undefined;
+}
+
 export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizationWithMetadata): {
   tier: OrganizationTier;
   providerOverrides?: OrganizationProviderOverrides;
   enableProductionProject: boolean;
+  earnJurisdictionOverrides?: EarnJurisdictionOverride[];
 } {
   const privateMetadata = asRecord(organization.private_metadata);
   const sdp = asRecord(privateMetadata?.sdp);
@@ -447,6 +488,9 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
     tier: normalizeOrganizationTier(typeof sdp?.tier === "string" ? sdp.tier : undefined),
     providerOverrides: parseProviderOverridesFromClerkMetadata(sdp?.providerOverrides),
     enableProductionProject: sdp?.enableProductionProject === true,
+    earnJurisdictionOverrides: parseEarnJurisdictionOverridesFromClerkMetadata(
+      sdp?.earnJurisdictionOverrides
+    ),
   };
 }
 
@@ -1588,20 +1632,30 @@ export async function syncProviderAccessFromClerk(
   // Settings are one JSON column patched by read-merge-write; the row lock keeps
   // this sync from clobbering a concurrent dashboard settings update (and vice
   // versa), matching the updateOrganization handler.
-  const { existingSettings, persistedSettings } = await db.transaction(async (tx) => {
+  const snapshotAt = params.clerkOrganization.updated_at;
+  const outcome = await db.transaction(async (tx) => {
     const row = await tx
-      .prepare("SELECT settings FROM organizations WHERE id = ? FOR UPDATE")
+      .prepare("SELECT tier, settings FROM organizations WHERE id = ? FOR UPDATE")
       .bind(params.organizationId)
-      .first<{ settings: string | null }>();
+      .first<{ tier: string; settings: string | null }>();
 
     if (!row) {
       throw new AppError("NOT_FOUND", "Organization not found");
     }
 
     const existing = parseOrganizationSettings(row.settings);
+    // Two syncs can read Clerk in one order and take this lock in the other.
+    // The row remembers the snapshot it holds, so the older read loses instead
+    // of restoring what a newer edit revoked.
+    const storedAt = existing?.clerkSyncedAt;
+    if (snapshotAt !== undefined && storedAt !== undefined && snapshotAt < storedAt) {
+      return { stale: true as const, tier: normalizeOrganizationTier(row.tier), existing };
+    }
     const {
       providerOverrides: _staleOverrides,
       enableProductionProject: _staleEnableProduction,
+      earnJurisdictionOverrides: _staleEarnJurisdictionOverrides,
+      clerkSyncedAt: _staleClerkSyncedAt,
       ...retainedSettings
     } = existing ?? {};
     const nextSettings: OrganizationSettings = {
@@ -1611,6 +1665,10 @@ export async function syncProviderAccessFromClerk(
         : {}),
       ...(enableProductionProject ? { enableProductionProject: true } : {}),
     };
+    if (clerkMetadata.earnJurisdictionOverrides) {
+      nextSettings.earnJurisdictionOverrides = clerkMetadata.earnJurisdictionOverrides;
+    }
+    if (snapshotAt !== undefined) nextSettings.clerkSyncedAt = snapshotAt;
 
     const persisted = hasOwnEntries(nextSettings as Record<string, unknown>) ? nextSettings : null;
 
@@ -1623,8 +1681,17 @@ export async function syncProviderAccessFromClerk(
       .bind(clerkMetadata.tier, toStoredOrganizationSettings(persisted), params.organizationId)
       .run();
 
-    return { existingSettings: existing, persistedSettings: persisted };
+    return { stale: false as const, existingSettings: existing, persistedSettings: persisted };
   });
+
+  if (outcome.stale) {
+    logEvent("info", {
+      event: "sdp_api_clerk_sync_stale_snapshot",
+      organization_id: params.organizationId,
+    });
+    return { tier: outcome.tier, settings: outcome.existing, productionEntitlementChanged: false };
+  }
+  const { existingSettings, persistedSettings } = outcome;
 
   const wasProductionEnabled = existingSettings?.enableProductionProject === true;
   const productionEntitlementChanged = wasProductionEnabled !== enableProductionProject;
