@@ -1,23 +1,11 @@
 import { z } from "zod";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
-import { fireblocksTransactionSchema } from "./api";
-import { FireblocksApiError, fireblocksRequest } from "./http";
+import { fireblocksRequest } from "./http";
 
 export interface FireblocksTransferAccess {
   apiKey: string;
   apiSecretPem: string;
-}
-
-export interface FireblocksTransferRequest {
-  operation: "TRANSFER";
-  externalTxId: string;
-  assetId: string;
-  source: { type: "VAULT_ACCOUNT"; id: string };
-  destination: { type: "ONE_TIME_ADDRESS"; oneTimeAddress: { address: string } };
-  amount: string;
-  treatAsGrossAmount: false;
-  note: string;
 }
 
 const optionalText = z
@@ -25,7 +13,6 @@ const optionalText = z
   .max(256)
   .nullish()
   .transform((value) => value ?? undefined);
-export type FireblocksTransferResult = z.infer<typeof fireblocksTransactionSchema>;
 const assetSchema = z.object({
   id: z.string().min(1).max(256),
   type: z.string(),
@@ -39,11 +26,6 @@ const catalogues = new Map<string, { expires: number; value: Promise<Asset[]> }>
 function invalid(): never {
   throw new SigningError("Invalid Fireblocks transfer response", "NETWORK_ERROR");
 }
-function result(value: unknown): FireblocksTransferResult {
-  const parsed = fireblocksTransactionSchema.safeParse(value);
-  return parsed.success ? parsed.data : invalid();
-}
-
 /** Static catalogue only: share concurrent reads, cache successes for five minutes. */
 export async function resolveFireblocksTransferAsset(
   runtime: CustodyProvisioningRuntime,
@@ -94,73 +76,4 @@ export async function resolveFireblocksTransferAsset(
     );
   }
   return { id: matches[0].id, decimals: matches[0].decimals };
-}
-
-/** A native transfer: Fireblocks builds, approves, signs and broadcasts. No RAW fallback. */
-export async function createFireblocksTransfer(
-  runtime: CustodyProvisioningRuntime,
-  access: FireblocksTransferAccess,
-  body: FireblocksTransferRequest
-): Promise<FireblocksTransferResult> {
-  return result(
-    await fireblocksRequest(runtime, {
-      ...access,
-      method: "POST",
-      uri: "/v1/transactions",
-      body,
-    })
-  );
-}
-
-/** Recovery is read-only, including after timeouts and unknown submission outcomes. */
-export async function readFireblocksTransfer(
-  runtime: CustodyProvisioningRuntime,
-  access: FireblocksTransferAccess,
-  externalTxId: string
-): Promise<FireblocksTransferResult | null> {
-  try {
-    return result(
-      await fireblocksRequest(runtime, {
-        ...access,
-        method: "GET",
-        uri: `/v1/transactions/external_tx_id/${encodeURIComponent(externalTxId)}`,
-      })
-    );
-  } catch (error) {
-    if (error instanceof FireblocksApiError && error.status === 404) return null;
-    throw error;
-  }
-}
-
-/**
- * Request cancellation of a known transaction before broadcast. Acknowledgment is not a
- * terminal outcome: callers must keep reading the original external transaction id.
- */
-export async function cancelFireblocksTransaction(
-  runtime: CustodyProvisioningRuntime,
-  access: FireblocksTransferAccess,
-  transactionId: string
-): Promise<boolean> {
-  const response = await fireblocksRequest<unknown>(runtime, {
-    ...access,
-    method: "POST",
-    uri: `/v1/transactions/${encodeURIComponent(transactionId)}/cancel`,
-    // Cancellation cannot create another transfer. Do not cache a success:false reply for
-    // 24 hours: every retry must ask the provider to evaluate cancellation again.
-    // https://developers.fireblocks.com/api-reference/transactions/cancel-a-transaction
-  });
-  const parsed = z.object({ success: z.boolean() }).safeParse(response);
-  if (!parsed.success) {
-    throw new SigningError("Invalid Fireblocks cancellation response", "NETWORK_ERROR");
-  }
-  return parsed.data.success;
-}
-
-/** Request cancellation of a native transfer through the shared transaction endpoint. */
-export function cancelFireblocksTransfer(
-  runtime: CustodyProvisioningRuntime,
-  access: FireblocksTransferAccess,
-  transactionId: string
-): Promise<boolean> {
-  return cancelFireblocksTransaction(runtime, access, transactionId);
 }

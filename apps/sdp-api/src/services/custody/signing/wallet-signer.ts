@@ -70,17 +70,29 @@ function boundClient(
 }
 
 export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;
+export type CustodyTransfers = NonNullable<CustodyClient["transfer"]>;
+
+interface HandlerSetup {
+  provider: DefinedCustodyProvider;
+  custodyMode: CustodyMode;
+  sender: Sender;
+  admit: () => Promise<void>;
+}
+
+/** A provider's transfer handlers, for a transfer the provider builds and sends itself. `admit` runs before every create. */
+export function custodyTransfers(setup: HandlerSetup): CustodyTransfers {
+  const { transfer } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
+  if (!transfer) {
+    throw new SigningError("Custody provider offers no transfers", "PROVIDER_NOT_CONFIGURED");
+  }
+  return transfer;
+}
 
 /**
  * A provider's Custody Proposal handlers, for a flow that keeps a proposal across requests
  * instead of waiting for its signature inside one. `admit` runs before every create.
  */
-export function custodyProposals(setup: {
-  provider: DefinedCustodyProvider;
-  custodyMode: CustodyMode;
-  sender: Sender;
-  admit: () => Promise<void>;
-}): CustodyProposals {
+export function custodyProposals(setup: HandlerSetup): CustodyProposals {
   const { proposal } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
   if (!proposal) {
     throw new SigningError("Custody provider offers no proposals", "PROVIDER_NOT_CONFIGURED");

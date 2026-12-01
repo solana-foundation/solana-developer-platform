@@ -59,6 +59,12 @@ export interface TransferExpectation {
   assetId: string;
 }
 
+/** A Custody Proposal as the provider names it, with no verdict and never a signature. */
+export interface ProposalStatus {
+  providerId: string;
+  providerStatus: string;
+}
+
 export interface ProposalRef {
   by: "provider_id" | "external_id";
   id: string;
@@ -86,6 +92,11 @@ export interface CustodyProviderDefinition {
      * proposal was created for: an answer about any other request is not a verdict.
      */
     read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<Proposal | null>;
+    /**
+     * The proposal's id and status in the provider's own words, for a caller that only records
+     * them. Null when the provider holds none; an answer about another request throws.
+     */
+    status(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<ProposalStatus | null>;
     /** Whether the provider took the cancellation request. That is not proof the proposal is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
   };

@@ -13,6 +13,7 @@ import type {
   CreateTransferRequest,
   CustodyProviderDefinition,
   ProposalRef,
+  ProposalStatus,
   Send,
   Sender,
   SignRequest,
@@ -53,9 +54,6 @@ interface Verdict {
   providerStatus: string;
 }
 
-/** Where a Custody Proposal stands, without the signature it may carry. */
-export type ProposalStatus = Pick<Proposal, "phase" | "providerId" | "providerStatus">;
-
 /** One provider call, reported once when it ends. `verdict` is null for a call that returns none. */
 export type ProviderCallRecord = {
   provider: CustodyProvider;
@@ -83,10 +81,7 @@ export interface CustodyClient {
         create(request: CreateProposalRequest, signal?: AbortSignal): Promise<Proposal>;
         /** `signed` names the wallet and transaction the proposal was created for. */
         read(ref: ProposalRef, signed: SignRequest, signal?: AbortSignal): Promise<Proposal | null>;
-        /**
-         * Where the proposal stands, for a caller that holds no transaction to check a signature
-         * against. A signature the provider holds is never returned.
-         */
+        /** The proposal's id and status in the provider's words: no verdict, never a signature. */
         status(
           ref: ProposalRef,
           wallet: WalletRef,
@@ -108,7 +103,7 @@ export interface CustodyClient {
     | undefined;
 }
 
-function verdictOf(result: SignResult | Proposal | ProposalStatus | Transfer): Verdict {
+function verdictOf(result: SignResult | Proposal | Transfer): Verdict {
   return { phase: result.phase, providerStatus: result.providerStatus };
 }
 
@@ -261,17 +256,8 @@ export function createCustodyClient(
             call(
               "proposal.read",
               signal,
-              async (send): Promise<ProposalStatus | null> => {
-                const read = await proposal.read(send, ref, forProviderWallet(wallet));
-                return (
-                  read && {
-                    phase: read.phase,
-                    providerId: read.providerId,
-                    providerStatus: read.providerStatus,
-                  }
-                );
-              },
-              (status) => (status ? verdictOf(status) : null)
+              (send) => proposal.status(send, ref, forProviderWallet(wallet)),
+              () => null
             ),
           cancel: (providerId, signal) =>
             call(

@@ -75,19 +75,6 @@ export const FIREBLOCKS_ADDRESS_STATUSES = [
 ] as const;
 export type FireblocksAddressStatus = (typeof FIREBLOCKS_ADDRESS_STATUSES)[number];
 
-/** COMPLETED requires verified settlement details; unfamiliar provider states remain pending. */
-export function fireblocksPaymentStatus(
-  status: string,
-  settlementVerified: boolean
-): "failed" | "confirmed" | "processing" {
-  switch (status) {
-    case "COMPLETED":
-      return settlementVerified ? "confirmed" : "processing";
-    default:
-      return isFireblocksTransactionFailed(status) ? "failed" : "processing";
-  }
-}
-
 /** Signing and provider-broadcast proposals share the same pre-broadcast cancellation rules. */
 export const FIREBLOCKS_CANCELLABLE_PROPOSAL_STATUSES = FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES;
 export function isFireblocksProposalCancellable(status: string): boolean {

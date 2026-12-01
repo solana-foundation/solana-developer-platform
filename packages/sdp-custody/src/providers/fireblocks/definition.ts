@@ -1,7 +1,13 @@
 import type { Address } from "@solana/kit";
 import { custodyClusterConfig } from "#/cluster-config";
 import { type Proposal, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
-import type { CustodyProviderDefinition, ProposalRef, Send, WalletRef } from "#/provider";
+import type {
+  CustodyProviderDefinition,
+  ProposalRef,
+  ProposalStatus,
+  Send,
+  WalletRef,
+} from "#/provider";
 import {
   FIREBLOCKS_SIGN_ONLY_OPERATION,
   FIREBLOCKS_TRANSACTIONS_PATH,
@@ -56,14 +62,12 @@ export const fireblocksProvider = {
       );
     },
     async read(send, ref, wallet): Promise<Proposal | null> {
-      const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
-      if (response.status === 404) return null;
-      const transaction = parseAnswer(fireblocksTransactionSchema, response);
-      const assetId = custodyClusterConfig().fireblocks.nativeAsset;
-      if (!isRequestOf(transaction, ref, FIREBLOCKS_SIGN_ONLY_OPERATION, assetId, wallet)) {
-        throw new ProviderCallError("conflict", response.status);
-      }
-      return fireblocksProposal(transaction);
+      const transaction = await signOnlyRequest(send, ref, wallet);
+      return transaction && fireblocksProposal(transaction);
+    },
+    async status(send, ref, wallet): Promise<ProposalStatus | null> {
+      const transaction = await signOnlyRequest(send, ref, wallet);
+      return transaction && { providerId: transaction.id, providerStatus: transaction.status };
     },
     cancel: cancelTransaction,
   },
@@ -102,6 +106,22 @@ export const fireblocksProvider = {
     cancel: cancelTransaction,
   },
 } as const satisfies CustodyProviderDefinition;
+
+/** The sign-only request SDP created for this wallet, or null when Fireblocks holds none. */
+async function signOnlyRequest(
+  send: Send,
+  ref: ProposalRef,
+  wallet: WalletRef
+): Promise<FireblocksTransaction | null> {
+  const response = await send({ method: "GET", path: fireblocksTransactionPath(ref) });
+  if (response.status === 404) return null;
+  const transaction = parseAnswer(fireblocksTransactionSchema, response);
+  const assetId = custodyClusterConfig().fireblocks.nativeAsset;
+  if (!isRequestOf(transaction, ref, FIREBLOCKS_SIGN_ONLY_OPERATION, assetId, wallet)) {
+    throw new ProviderCallError("conflict", response.status);
+  }
+  return transaction;
+}
 
 /** One endpoint cancels a sign-only request and a transfer alike. */
 async function cancelTransaction(send: Send, providerId: string): Promise<boolean> {

@@ -7,10 +7,7 @@ import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-
 import { conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
-import {
-  createOrgTransferProposalCanceller,
-  createOrgTransferProposalReader,
-} from "@/services/solana/signer";
+import { createOrgSigningProposalObserver } from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 
 /** A create the provider never accepted is expired once it ages past a day unread. */
@@ -21,15 +18,16 @@ export async function readFireblocksSigningProposal(
   repo: FireblocksProposalsRepository,
   row: FireblocksSigningProposalRow
 ) {
-  const reader = await createOrgTransferProposalReader(
+  const observer = await createOrgSigningProposalObserver(
     env,
     row.organization_id,
     row.project_id,
     row.custody_wallet_id,
     row.binding
   );
-  const result = await reader.read(row.id);
-  if (!result) {
+  // The read refuses a transaction that is not this wallet's sign-only request under this id.
+  const status = await observer.status(row.id);
+  if (!status) {
     if (
       row.state.providerTransactionId === null &&
       Date.now() - Date.parse(row.created_at) >= FIREBLOCKS_UNACCEPTED_PROPOSAL_MAX_AGE_MS
@@ -38,16 +36,12 @@ export async function readFireblocksSigningProposal(
     return null;
   }
   if (
-    result.externalTxId !== row.id ||
-    result.operation !== row.binding.operation ||
-    result.assetId !== row.binding.assetId ||
-    result.source?.type !== "VAULT_ACCOUNT" ||
-    result.source.id !== row.binding.vaultAccountId ||
-    (row.state.providerTransactionId !== null && row.state.providerTransactionId !== result.id)
+    row.state.providerTransactionId !== null &&
+    row.state.providerTransactionId !== status.providerId
   )
     throw conflict("Fireblocks proposal identity changed");
-  await repo.observe(row.id, result.id, result.status);
-  return result;
+  await repo.observe(row.id, status.providerId, status.providerStatus);
+  return status;
 }
 
 /**
@@ -67,7 +61,7 @@ export async function cancelFireblocksSigningProposal(
   const current = await repo.require(row.id);
   if (!canRequestCustodyProposalCancellation(current.state, new Date().toISOString()))
     return { attempted: false, acknowledged: false };
-  const canceller = await createOrgTransferProposalCanceller(
+  const observer = await createOrgSigningProposalObserver(
     env,
     current.organization_id,
     current.project_id,
@@ -76,7 +70,7 @@ export async function cancelFireblocksSigningProposal(
   );
   // A credential, binding or KMS failure never sent the POST: it throws here, before the claim
   // consumes an attempt, so the next reconciliation tick can retry immediately.
-  const access = await canceller.prepare();
+  const access = await observer.prepare();
   const claimed = await repo.claimCancellation(row.id);
   if (!claimed) return { attempted: false, acknowledged: false };
   const providerId = claimed.state.providerTransactionId;
@@ -85,7 +79,7 @@ export async function cancelFireblocksSigningProposal(
   try {
     // Only the provider POST can fail here: its result may have been accepted, so it alone
     // records cancel_ambiguous.
-    acknowledged = await canceller.cancel(providerId, access);
+    acknowledged = await observer.cancel(providerId, access);
   } catch (error) {
     await repo.recordCancellation(row.id, claimed.state.cancelAttempt, "cancel_ambiguous");
     getLogger().warn(
