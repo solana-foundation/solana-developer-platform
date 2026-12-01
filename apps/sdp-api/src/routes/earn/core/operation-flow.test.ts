@@ -562,7 +562,7 @@ describe("Earn core operation HTTP flow", () => {
     });
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
 
     await getDb(env).execute("UPDATE earn_strategies SET status = 'deprecated' WHERE id = ?", [
@@ -620,7 +620,7 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect(mocks.broadcast).toHaveBeenCalledOnce();
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(await getDb(env).queryMany("SELECT provider, direction FROM earn_movements")).toEqual([
       { provider: "ondo", direction: "withdrawal" },
     ]);
@@ -679,7 +679,7 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ observation_only: true, signed_transaction: signed });
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(await unfinishedCounts()).toEqual({ movements: 0, positions: 0 });
   });
 
