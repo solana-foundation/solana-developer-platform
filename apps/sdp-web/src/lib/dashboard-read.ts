@@ -13,6 +13,14 @@ export type DashboardRead<Data> =
   | { status: "ready"; data: Data; refreshError: Error | null };
 
 /**
+ * How long a read answers a second reader of its key without asking again. Long enough for the
+ * components of one page to share a request; short enough that a page returned to after a write
+ * elsewhere re-reads on mount. The dashboard's own 10 s window would skip that re-read and leave
+ * the page on what it cached before the write.
+ */
+const REMOUNT_DEDUPE_MS = 2_000;
+
+/**
  * Reads dashboard data the browser owns. Every screen showing the same data passes the same
  * key, so they share one cache entry, one request and one refresh. A page may seed the key from
  * the server with `DashboardReadSeeds`; the cache then takes over.
@@ -27,6 +35,7 @@ export function useDashboardRead<Data>(
 ): DashboardRead<Data> {
   const { data, error } = useSWR<Data, Error>(key, fetcher, {
     keepPreviousData: false,
+    dedupingInterval: REMOUNT_DEDUPE_MS,
     ...config,
   });
   if (data !== undefined) return { status: "ready", data, refreshError: error ?? null };
