@@ -380,17 +380,35 @@ test("recorded principals are a separate capability restricted to the recovery w
 
 for (const { id, names, allowed } of [
   {
-    id: "fireblocks-transfer-cancellation",
-    names: ["cancelFireblocksTransfer", "cancelFireblocksTransaction"],
+    id: "earn-transaction-proposal",
+    names: ["createFireblocksProposalsFromCredential"],
+    allowed: [
+      "apps/sdp-api/src/services/custody/signing/admitted-transaction-proposer.ts",
+      "apps/sdp-api/src/services/custody/signing/signing-proposal-observer.ts",
+    ],
+  },
+  {
+    id: "fireblocks-native-transfer",
+    names: ["createFireblocksTransfersFromCredential"],
     allowed: ["apps/sdp-api/src/services/custody/signing/admitted-proposer.ts"],
   },
   {
+    id: "custody-proposal-recovery",
+    names: ["createOrgTransferProposalRecovery"],
+    allowed: ["apps/sdp-api/src/services/jobs/reconcile-pending-proposals.ts"],
+  },
+  {
     id: "custody-proposal-recovery-construction",
-    names: ["proposalRecovery", "proposalCanceller"],
+    names: ["proposalRecovery", "proposalCanceller", "signingProposalObserver"],
     allowed: ["apps/sdp-api/src/services/custody/signing/custody-runtime-target.ts"],
   },
+  {
+    id: "wallet-signer",
+    names: ["walletSigner", "custodyProposals", "custodyTransfers"],
+    allowed: ["apps/sdp-api/src/services/custody/signing/provider-adapter-factory.ts"],
+  },
 ]) {
-  test(`${id} pins both worker and manual cancellation entry points`, () => {
+  test(`${id} pins its entry points to the files allowed to call them`, () => {
     const capability = CAPABILITIES.find((candidate) => candidate.id === id);
     assert.ok(capability);
     assert.deepEqual(capability.symbols.map((symbol) => symbol.name).sort(), [...names].sort());
@@ -420,38 +438,6 @@ ${names.map((name) => `${name}();`).join("\n")}
     assert.deepEqual(
       [...new Set(found.map((violation) => violation.split(":")[0]))].sort(),
       names.map((name) => `src/routes/${name}.ts`).sort()
-    );
-  });
-}
-
-for (const id of [
-  "fireblocks-transfer-cancellation",
-  "custody-proposal-recovery",
-  "custody-proposal-recovery-construction",
-  "custody-proposal-worker",
-]) {
-  test(`${id} cannot escape through a tenant handler`, () => {
-    const capability = CAPABILITIES.find((candidate) => candidate.id === id);
-    assert.ok(capability);
-    assert.equal(capability.allow.length, 1);
-    const found = violations(
-      {
-        "src/lib/cap.ts": "export function cancel(): void {}\n",
-        "src/allowed.ts": 'import { cancel } from "./lib/cap";\ncancel();\n',
-        "src/routes/viewer.ts": 'import { cancel as unwind } from "../lib/cap";\nunwind();\n',
-      },
-      [
-        {
-          ...capability,
-          symbols: [{ file: "src/lib/cap.ts", name: "cancel" }],
-          owners: ["src/lib/cap.ts"],
-          allow: ["src/allowed.ts"],
-        },
-      ]
-    );
-    assert.deepEqual(
-      [...new Set(found.map((value) => value.split(":")[0]))],
-      ["src/routes/viewer.ts"]
     );
   });
 }

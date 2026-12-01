@@ -202,6 +202,17 @@ describe("fireblocksProvider", () => {
     ).resolves.toBe(null);
   });
 
+  it("reads the status of a signing request recorded under the older RAW operation", async () => {
+    const { proposal } = fireblocksAnswering({
+      status: 200,
+      body: { ...SIGNED_READ, operation: "RAW" },
+    });
+
+    await expect(
+      proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet)
+    ).resolves.toEqual({ providerId: "tx-1", providerStatus: "SIGNED" });
+  });
+
   it("refuses a status answer about another request as a conflict", async () => {
     const { proposal } = fireblocksAnswering({
       status: 200,
@@ -240,6 +251,7 @@ describe("fireblocksProvider", () => {
           treatAsGrossAmount: false,
           note: "Payment pay_1",
         },
+        idempotencyKey: "sdp-transfer-1",
       },
     ]);
   });

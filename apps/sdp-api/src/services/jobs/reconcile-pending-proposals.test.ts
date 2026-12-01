@@ -1,4 +1,4 @@
-import type { FireblocksTransferResult } from "@sdp/custody/providers/fireblocks/transfers";
+import type { Transfer } from "@sdp/custody/outcome";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import {
   CUSTODY_PROPOSAL_ACCEPTED_ACTIVE_PHASES,
@@ -8,6 +8,7 @@ import {
   transitionCustodyProposal,
 } from "@sdp/types/custody-proposals";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
+import { signature } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseExecutor } from "@/db/client";
 import { currentDatabaseIdentity, runWithSystemDatabaseIdentity } from "@/db/identity";
@@ -27,6 +28,7 @@ import {
 import * as ledgerFactory from "@/services/jobs/proposal-recovery-ledger";
 import type { ProposalLedger } from "@/services/payments/custody-proposal-ledger";
 import * as signer from "@/services/solana/signer";
+import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import type { Env } from "@/types/env";
 import { reconcilePendingProposals } from "./reconcile-pending-proposals";
 
@@ -51,6 +53,7 @@ const access: ProposalAccess = {
   accountFingerprint: "account_original",
   assetId: "SOL_TEST",
 };
+const DESTINATION = syntheticAddress(1);
 function transfer(overrides: Partial<PaymentTransferRow> = {}): PaymentTransferRow {
   return {
     id: "xfr_recovery",
@@ -60,7 +63,7 @@ function transfer(overrides: Partial<PaymentTransferRow> = {}): PaymentTransferR
     wallet_id: "fb_0",
     counterparty_id: null,
     source_address: "11111111111111111111111111111111",
-    destination_address: "So11111111111111111111111111111111111111112",
+    destination_address: DESTINATION,
     token: SOL_MINT,
     amount: "1",
     memo: null,
@@ -124,25 +127,32 @@ function proposal(row: PaymentTransferRow): CustodyProposalRow {
   };
 }
 
-function observation(
-  status = "PENDING_AUTHORIZATION",
-  externalTxId = "xfr_recovery"
-): FireblocksTransferResult {
+function observation(phase: "pending" | "executing"): Transfer {
   return {
-    id: "fb_recovery",
-    externalTxId,
-    status,
-    operation: "TRANSFER",
-    assetId: "SOL_TEST",
-    source: { type: "VAULT_ACCOUNT", id: "0" },
-    subStatus: undefined,
-    txHash: undefined,
-    destinationAddress: undefined,
-    amountInfo: undefined,
-    feeCurrency: undefined,
-    feeInfo: undefined,
+    phase,
+    providerId: "fb_recovery",
+    providerStatus: phase === "pending" ? "PENDING_AUTHORIZATION" : "BROADCASTING",
+    providerSubStatus: null,
   };
 }
+
+/** Fireblocks' report that the payment's transfer settled exactly as recorded. */
+const completion: Transfer = {
+  phase: "completed",
+  providerId: "fb_recovery",
+  providerStatus: "COMPLETED",
+  providerSubStatus: null,
+  settlement: {
+    signature: signature(
+      "4hXTCkRzt9WyecNzV1XPgCDfGAZzQKNxLXgynz5QDuWJ5NFkqjAvuA3P73N5MtZ7e8KQLD6tPBm53RsNkUqJZiy"
+    ),
+    destinationAddress: DESTINATION,
+    amount: "1",
+    netAmount: "1",
+    requestedAmount: "1",
+    networkFee: null,
+  },
+};
 
 function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
   const payments = new Map(initialRows.map((row) => [row.id, row]));
@@ -231,7 +241,7 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
   const recovery = {
     read: vi
       .fn<CustodyProposalRecovery["read"]>()
-      .mockImplementation(async (id) => observation("PENDING_AUTHORIZATION", id)),
+      .mockImplementation(async () => observation("pending")),
     admit: vi.fn<CustodyProposalRecovery["admit"]>().mockResolvedValue(undefined),
     prepare: vi.fn<CustodyProposalRecovery["prepare"]>().mockResolvedValue(access),
     cancel: vi.fn<CustodyProposalRecovery["cancel"]>().mockResolvedValue(true),
@@ -758,9 +768,9 @@ describe("reconcilePendingProposals", () => {
     const h = harness();
     h.recovery.read.mockImplementationOnce(async () => {
       observeDuringCancellation(h, "executing");
-      return observation();
+      return observation("pending");
     });
-    h.recovery.read.mockResolvedValueOnce(observation("BROADCASTING"));
+    h.recovery.read.mockResolvedValueOnce(observation("executing"));
     await runRecovery();
     expect(h.recovery.read).toHaveBeenCalledTimes(2);
     expect(h.state().state.providerPhase).toBe("executing");
@@ -777,7 +787,7 @@ describe("reconcilePendingProposals", () => {
         reads += 1;
         if (reads < terminalAt) {
           observeDuringCancellation(h);
-          return observation();
+          return observation("pending");
         }
         const row = h.state();
         h.states.set(row.payment_transfer_id, {
@@ -791,7 +801,7 @@ describe("reconcilePendingProposals", () => {
           },
         });
         h.payments.set(row.payment_transfer_id, { ...h.payment(), status: "confirmed" });
-        return observation();
+        return observation("pending");
       });
       await runRecovery();
       expect(h.recovery.read).toHaveBeenCalledTimes(terminalAt);
@@ -809,7 +819,7 @@ describe("reconcilePendingProposals", () => {
       observeDuringCancellation(h);
       const row = h.state();
       h.states.set(row.payment_transfer_id, { ...row, recheck_requested_at: NOW });
-      return observation();
+      return observation("pending");
     });
     await runRecovery();
     expect(h.warn).toHaveBeenCalledWith(
@@ -839,17 +849,14 @@ describe("reconcilePendingProposals", () => {
     expect(h.recovery.cancel).toHaveBeenCalledOnce();
   });
 
-  it.each(["BROADCASTING", "CONFIRMING", "UNRECOGNIZED_PROVIDER_STATE"])(
-    "only observes %s",
-    async (status) => {
-      const h = harness();
-      h.recovery.read.mockResolvedValue(observation(status));
-      await runRecovery();
-      expect(h.state().state.providerPhase).toBe("executing");
-      expect(h.recovery.admit).not.toHaveBeenCalled();
-      expect(h.recovery.cancel).not.toHaveBeenCalled();
-    }
-  );
+  it("only observes a transfer already past pending", async () => {
+    const h = harness();
+    h.recovery.read.mockResolvedValue(observation("executing"));
+    await runRecovery();
+    expect(h.state().state.providerPhase).toBe("executing");
+    expect(h.recovery.admit).not.toHaveBeenCalled();
+    expect(h.recovery.cancel).not.toHaveBeenCalled();
+  });
 
   it("does not re-admit or cancel when a known provider transaction is unavailable", async () => {
     const h = harness();
@@ -885,13 +892,7 @@ describe("reconcilePendingProposals", () => {
   it("delivers a newly observed completion-after-refusal before the worker returns", async () => {
     const h = harness();
     refuse(h);
-    h.recovery.read.mockResolvedValue({
-      ...observation("COMPLETED"),
-      txHash:
-        "4hXTCkRzt9WyecNzV1XPgCDfGAZzQKNxLXgynz5QDuWJ5NFkqjAvuA3P73N5MtZ7e8KQLD6tPBm53RsNkUqJZiy",
-      destinationAddress: h.payment().destination_address ?? undefined,
-      amountInfo: { amount: "1", netAmount: "1", requestedAmount: "1" },
-    });
+    h.recovery.read.mockResolvedValue(completion);
     await runRecovery();
     expect(h.alert).toHaveBeenCalledOnce();
     expect(h.state().state.alertedAt).toEqual(expect.any(String));
@@ -908,15 +909,7 @@ describe("reconcilePendingProposals", () => {
         throw new Error("Ordinary recovery warnings are unavailable");
       });
       h.recovery.read.mockImplementation(async (id) =>
-        id === "xfr_recovery"
-          ? {
-              ...observation("COMPLETED"),
-              txHash:
-                "4hXTCkRzt9WyecNzV1XPgCDfGAZzQKNxLXgynz5QDuWJ5NFkqjAvuA3P73N5MtZ7e8KQLD6tPBm53RsNkUqJZiy",
-              destinationAddress: h.payment().destination_address ?? undefined,
-              amountInfo: { amount: "1", netAmount: "1", requestedAmount: "1" },
-            }
-          : observation("PENDING_AUTHORIZATION", id)
+        id === "xfr_recovery" ? completion : observation("pending")
       );
       const unavailable = new Error("Alert delivery unavailable");
       if (failure === "emission") {

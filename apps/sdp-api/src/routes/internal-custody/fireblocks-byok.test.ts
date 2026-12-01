@@ -20,9 +20,11 @@ import { z } from "zod";
 import { getDb } from "@/db/client";
 import { runWithTenantDatabaseIdentity } from "@/db/identity";
 import { FireblocksCsrRepository } from "@/db/repositories/fireblocks-csr.repository";
+import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
 import { createCredentialSecretStore } from "@/services/credential-secret-store";
+import { readFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
 import { eraseExpiredFireblocksCsrs } from "@/services/custody/fireblocks-registration.service";
 import { checkDueProviderPolicies } from "@/services/custody/provider-policy";
@@ -1319,6 +1321,30 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     signature: signatureBytes(new Uint8Array(64)),
   };
 
+  const signingProposals = () =>
+    new FireblocksProposalsRepository(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+    });
+  const reconcile = () =>
+    runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
+      reconcileFireblocksProposals(testEnv)
+    );
+  function sent(fetch: ReturnType<typeof providerResponse>) {
+    return fetch.mock.calls.map(([url, init]) => [init?.method, new URL(String(url)).pathname]);
+  }
+  /** Fireblocks' answer about the sign-only request SDP recorded as `id` on vault 0. */
+  function signingAnswer(id: string, status: string) {
+    return {
+      id: "proposal-1",
+      externalTxId: id,
+      operation: "PROGRAM_CALL",
+      assetId: "SOL_TEST",
+      source: { type: "VAULT_ACCOUNT", id: "0" },
+      status,
+    };
+  }
+
   async function tracked() {
     const fetch = providerResponse();
     const connection = await connect();
@@ -1355,14 +1381,7 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
         status = "CANCELLED";
         return Response.json({ success: true });
       }
-      return Response.json({
-        id: "proposal-1",
-        externalTxId: id,
-        operation: "PROGRAM_CALL",
-        assetId: "SOL_TEST",
-        source: { type: "VAULT_ACCOUNT", id: "0" },
-        status,
-      });
+      return Response.json(signingAnswer(id, status));
     });
     return {
       id,
@@ -1404,17 +1423,17 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     expect(fixture.fetch).not.toHaveBeenCalled();
   });
 
-  it("reconciles an expired sign-only request with one read and a durable cancellation", async () => {
+  it("reconciles an expired sign-only request with one read and a cancellation of the provider id it holds", async () => {
     const fixture = await tracked();
     await getDb(env).execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
       new Date(Date.now() - 1).toISOString(),
       fixture.id,
     ]);
-    await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
-      reconcileFireblocksProposals(testEnv)
-    );
-    expect(fixture.fetch.mock.calls.filter(([, init]) => init?.method === "GET")).toHaveLength(1);
-    expect(fixture.fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    await reconcile();
+    expect(sent(fixture.fetch)).toEqual([
+      ["GET", `/v1/transactions/external_tx_id/${fixture.id}`],
+      ["POST", "/v1/transactions/proposal-1/cancel"],
+    ]);
     expect(
       await getDb(env).queryOne(
         "SELECT provider_phase, authorization_state, refusal_reason, payment_transfer_id FROM custody_proposals WHERE id = ?",
@@ -1462,28 +1481,46 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     expect(fixture.fetch).not.toHaveBeenCalled();
   });
 
-  it("reconciles signing status without returning signatures, broadcasting or cancelling", async () => {
+  it("records a signing proposal's status from the provider's answer and hands the reconciler no signature", async () => {
     const fixture = await tracked();
     fixture.fetch.mockResolvedValue(
       Response.json({
-        id: "proposal-1",
-        externalTxId: fixture.id,
-        operation: "PROGRAM_CALL",
-        assetId: "SOL_TEST",
-        source: { type: "VAULT_ACCOUNT", id: "0" },
-        status: "SIGNED",
+        ...signingAnswer(fixture.id, "SIGNED"),
+        signedMessages: [{ signature: { fullSig: "ab".repeat(64) } }],
       })
     );
-    await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
-      reconcileFireblocksProposals(testEnv)
+    const repo = signingProposals();
+    const status = await inSandboxScope(async () =>
+      readFireblocksSigningProposal(testEnv, repo, await repo.require(fixture.id))
     );
-    const listed = await request(`/fireblocks/proposals?walletId=${fixture.walletId}&kind=signing`);
-    expect((await listed.json()).data.proposals).toMatchObject([
-      { id: fixture.id, status: "SIGNED", canCancel: false },
+    expect(status).toStrictEqual({ providerId: "proposal-1", providerStatus: "SIGNED" });
+    expect((await repo.require(fixture.id)).state).toMatchObject({
+      providerPhase: "signed",
+      providerTransactionId: "proposal-1",
+      providerStatus: "SIGNED",
+    });
+    expect(sent(fixture.fetch)).toEqual([["GET", `/v1/transactions/external_tx_id/${fixture.id}`]]);
+  });
+
+  it.each([
+    ["another vault", { source: { type: "VAULT_ACCOUNT", id: "other-vault" } }],
+    ["a transfer", { operation: "TRANSFER" }],
+  ])("records and cancels nothing when Fireblocks answers about %s", async (_case, patch) => {
+    const fixture = await tracked();
+    await getDb(env).execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
+      new Date(Date.now() - 1).toISOString(),
+      fixture.id,
     ]);
-    expect(fixture.fetch).toHaveBeenCalledTimes(1);
-    expect(fixture.fetch.mock.calls[0]?.[1]?.method).toBe("GET");
-    expect(fixture.fetch.mock.calls[0]?.[0]).toContain(`/external_tx_id/${fixture.id}`);
+    const repo = signingProposals();
+    // The elapsed deadline is recorded first, so a matching read would be followed by a cancellation.
+    await repo.expire(fixture.id);
+    const before = (await repo.require(fixture.id)).state;
+    fixture.fetch.mockResolvedValue(
+      Response.json({ ...signingAnswer(fixture.id, "PENDING_AUTHORIZATION"), ...patch })
+    );
+    await expect(reconcile()).rejects.toThrow("Fireblocks proposal reconciliation failed");
+    expect((await repo.require(fixture.id)).state).toEqual(before);
+    expect(sent(fixture.fetch)).toEqual([["GET", `/v1/transactions/external_tx_id/${fixture.id}`]]);
   });
 
   it("keeps cleanup available after connection execution is disabled", async () => {
@@ -1512,12 +1549,8 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     const fixture = await tracked();
     fixture.fetch.mockResolvedValue(
       Response.json({
-        id: "proposal-1",
-        externalTxId: fixture.id,
-        operation: "PROGRAM_CALL",
-        assetId: "SOL_TEST",
+        ...signingAnswer(fixture.id, "PENDING_AUTHORIZATION"),
         source: { type: "VAULT_ACCOUNT", id: "other-vault" },
-        status: "PENDING_AUTHORIZATION",
       })
     );
     expect((await request(`/fireblocks/proposals/signing/${fixture.id}/cancel`, {})).status).toBe(
