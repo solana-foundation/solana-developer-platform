@@ -516,7 +516,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     ).toEqual({ provider_credential_id: connected.providerCredential.id });
   });
 
-  it("resolves only the owned wallet through the keychain Fireblocks signer", async () => {
+  it("resolves only the owned wallet, under its stored address, without calling Fireblocks", async () => {
     const fetch = providerResponse();
     const connected = await connect();
     // The observation follows setup in the background; the periodic queue does the same work.
@@ -526,6 +526,10 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
         "SELECT id FROM custody_wallets WHERE custody_connection_id = ?",
         [connected.connectionId]
       )
+    );
+    fetch.mockClear();
+    fetch.mockImplementation(async () =>
+      Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
     );
     await inSandboxScope(async () => {
       const resolver = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
@@ -539,15 +543,6 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       );
       expect(signer.address).toBe(ADDRESS);
       expect(managedAdapter).not.toHaveBeenCalled();
-      expect(fetch).toHaveBeenCalledTimes(3);
-      await resolver.getTransactionSignerForWalletRecord(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        wallet.id,
-        "payments.transfer",
-        managedAdapter
-      );
-      expect(fetch).toHaveBeenCalledTimes(3);
       await expect(
         resolver.getTransactionSignerForWalletRecord(
           ORGANIZATION_ID,
@@ -557,20 +552,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
           managedAdapter
         )
       ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
-      expect(fetch).toHaveBeenCalledTimes(3);
-      fetch.mockImplementation(async () =>
-        Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
-      );
-      const uncached = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
-      await expect(
-        uncached.getTransactionSignerForWalletRecord(
-          ORGANIZATION_ID,
-          PROJECT_ID,
-          wallet.id,
-          "payments.transfer",
-          managedAdapter
-        )
-      ).rejects.toThrow();
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
   it("recovers the original Earn approval after runtime withdrawal without admitting new proposals", async () => {
