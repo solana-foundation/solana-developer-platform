@@ -7,7 +7,7 @@ import {
   getCustodyProviderEntry,
   isKnownCustodyProvider,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
-import { walletBalanceResponseSchema } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balance-schema";
+import { walletBalancesFromResponseSchema } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balance-schema";
 import { formatWalletPurposeLabel } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { issuance } from "@/flags";
 import { getTranslations } from "@/i18n/server";
@@ -59,7 +59,7 @@ async function readWalletBalances(
     const body = await response.text();
     throw new Error(`SDP API request failed (${response.status}): ${body}`);
   }
-  return walletBalanceResponseSchema.parse(await response.json()).data.walletBalances.balances;
+  return walletBalancesFromResponseSchema.parse(await response.json());
 }
 
 /** Tokens this organization issued, by mint; empty when the lookup fails. */

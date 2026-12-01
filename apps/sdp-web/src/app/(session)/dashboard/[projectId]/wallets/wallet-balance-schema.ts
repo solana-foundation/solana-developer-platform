@@ -12,10 +12,15 @@ export const walletTokenBalanceSchema = z.object({
 });
 
 /** The API's answer for one wallet's balances. */
-export const walletBalanceResponseSchema = z.object({
+const walletBalanceResponseSchema = z.object({
   data: z.object({
     walletBalances: z.object({
       balances: z.array(walletTokenBalanceSchema),
     }),
   }),
 });
+
+/** One wallet's balances from the API's answer, for the server's seed and the browser's read alike. */
+export const walletBalancesFromResponseSchema = walletBalanceResponseSchema.transform(
+  (body) => body.data.walletBalances.balances
+);

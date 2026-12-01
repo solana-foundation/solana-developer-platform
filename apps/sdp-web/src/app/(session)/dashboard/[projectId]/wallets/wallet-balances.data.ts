@@ -1,5 +1,6 @@
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
-import { dashboardRequest } from "@/lib/dashboard-fetch";
+import { dashboardFetch, dashboardRequest } from "@/lib/dashboard-fetch";
+import { walletBalancesFromResponseSchema } from "./wallet-balance-schema";
 
 export const BALANCE_REFRESH_INTERVAL_MS = 30_000;
 
@@ -16,18 +17,6 @@ interface WalletBalancesEnvelope extends ApiErrorEnvelope {
       balances?: CustodyWalletTokenBalance[];
     }>;
   };
-}
-
-interface WalletBalanceEnvelope extends ApiErrorEnvelope {
-  data?:
-    | {
-        walletBalances?: {
-          balances?: CustodyWalletTokenBalance[];
-        };
-      }
-    | {
-        balances?: CustodyWalletTokenBalance[];
-      };
 }
 
 function getApiError(body: ApiErrorEnvelope, fallback: string): string {
@@ -67,28 +56,9 @@ export async function fetchWalletBalances(): Promise<Record<string, CustodyWalle
 }
 
 export async function fetchWalletBalance(walletId: string): Promise<CustodyWalletTokenBalance[]> {
-  const response = await dashboardRequest(
-    `/api/dashboard/payments/wallets/${encodeURIComponent(walletId)}/balances`,
-    {
-      method: "GET",
-      cache: "no-store",
-    }
+  const result = await dashboardFetch<unknown>(
+    `/api/dashboard/payments/wallets/${encodeURIComponent(walletId)}/balances`
   );
-  const body = (await response.json().catch(() => ({}))) as WalletBalanceEnvelope;
-
-  if (!response.ok) {
-    throw new Error(getApiError(body, `Wallet balance request failed (${response.status}).`));
-  }
-
-  let balances: CustodyWalletTokenBalance[] | undefined;
-  if (body.data && "walletBalances" in body.data) {
-    balances = body.data.walletBalances?.balances;
-  } else if (body.data && "balances" in body.data) {
-    balances = body.data.balances;
-  }
-  if (!Array.isArray(balances)) {
-    throw new Error("Wallet balance response did not include balances.");
-  }
-
-  return balances;
+  if (!result.ok) throw new Error(result.error);
+  return walletBalancesFromResponseSchema.parse(result.data);
 }
