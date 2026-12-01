@@ -7,6 +7,7 @@ import { act, cleanup, fireEvent, render, screen } from "@testing-library/react"
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import * as fundingWallets from "./deposit/earn-funding-wallets";
 import { EarnCoreActionModal, EarnOperationReview } from "./earn-core-action-modal";
 
 const mocks = vi.hoisted(() => ({
@@ -24,12 +25,6 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => ({ selectedProjectId: "project" }),
 }));
 vi.mock("@/lib/use-modal-focus", () => ({ useModalFocus: () => ({ current: null }) }));
-vi.mock("./deposit/earn-funding-wallets", () => ({
-  useEarnFundingWallets: () => ({
-    wallets: [{ id: "wallet", isRuntimeExecutionAllowed: true, label: "Treasury" }],
-  }),
-  walletDisplayName: () => "Treasury",
-}));
 vi.mock("@/lib/earn-core-data", () => ({
   earnCoreClient: mocks,
   isEarnOperationTerminal: (operation: Operation) =>
@@ -40,6 +35,20 @@ vi.mock("@/lib/earn-core-data", () => ({
     update: vi.fn(),
   }),
 }));
+
+/** A schema-complete funding wallet: only `id` and `label` matter to these tests. */
+function fundingWallet(id: string, label: string): fundingWallets.EarnFundingWallet {
+  return {
+    id,
+    walletId: `provider-${id}`,
+    publicKey: `Pubkey${id.toUpperCase()}1111111111111111111111111111111111`,
+    label,
+    purpose: null,
+    status: "active",
+    isRuntimeExecutionAllowed: true,
+    balances: [],
+  };
+}
 
 function operation(overrides: Partial<Operation> = {}): Operation {
   return {
@@ -135,6 +144,16 @@ beforeEach(() => {
   vi.resetAllMocks();
   sessionStorage.clear();
   resetIdempotencyKeyStoresForTests();
+  // Wallet inventory enters through the hook's real interface, spied on the
+  // module instance (Tests — Module mocking reserves `vi.mock` for
+  // single-valued ambient inputs); `walletDisplayName` stays the real thing.
+  vi.spyOn(fundingWallets, "useEarnFundingWallets").mockReturnValue({
+    wallets: [fundingWallet("wallet", "Treasury"), fundingWallet("reserve", "Reserve")],
+    error: undefined,
+    isLoading: false,
+    refresh: () => undefined,
+    refreshBalances: async () => undefined,
+  });
 });
 afterEach(() => {
   cleanup();
@@ -142,6 +161,53 @@ afterEach(() => {
 });
 
 describe("Earn operation review", () => {
+  it("visits vault details in the same dialog and keeps the deposit draft when returning", async () => {
+    const user = userEvent.setup();
+    const onClose = vi.fn();
+    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={onClose} />);
+    const dialog = screen.getByRole("dialog", { name: "deposit" });
+    await user.click(screen.getByRole("combobox", { name: "wallet" }));
+    await user.click(screen.getByRole("option", { name: "Reserve" }));
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "123.45" } });
+    fireEvent.change(screen.getByLabelText("slippage"), { target: { value: "75" } });
+    await user.click(screen.getByRole("button", { name: "show" }));
+    expect(screen.getAllByRole("dialog")).toEqual([dialog]);
+    expect(screen.getByRole("tabpanel", { name: "composition" })).toBeTruthy();
+    expect(screen.queryByRole("textbox", { name: "amount" })).toBeNull();
+    await user.click(screen.getByRole("tab", { name: "liquidity" }));
+    await user.click(screen.getByText("backToDeposit"));
+    expect(screen.getByRole("dialog", { name: "deposit" })).toBe(dialog);
+    expect(screen.getByRole("textbox", { name: "amount" }).getAttribute("value")).toBe("123.45");
+    expect(screen.getByRole("textbox", { name: "slippage" }).getAttribute("value")).toBe("75");
+    expect(screen.getByRole("combobox", { name: "wallet" }).textContent).toContain("Reserve");
+    await user.click(screen.getByRole("button", { name: "show" }));
+    expect(screen.getByRole("tabpanel", { name: "liquidity" })).toBeTruthy();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("dialog", { name: "deposit" })).toBe(dialog);
+    expect(onClose).not.toHaveBeenCalled();
+    expect(mocks.deposit).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+    await user.keyboard("{Escape}");
+    expect(onClose).toHaveBeenCalledOnce();
+  });
+
+  it("preserves a prepared deposit and its submission error across a visit to details", async () => {
+    const user = userEvent.setup();
+    mocks.deposit.mockResolvedValue(operation());
+    mocks.submit.mockRejectedValue(new Error("Submission response unknown"));
+    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
+    await user.click(screen.getByRole("button", { name: "review" }));
+    await user.click(await screen.findByRole("button", { name: "submit" }));
+    await screen.findByText("Submission response unknown");
+    await user.click(screen.getByRole("button", { name: "show" }));
+    await user.click(screen.getByText("backToDeposit"));
+    expect(screen.getByText("Submission response unknown")).toBeTruthy();
+    expect(screen.getByRole("button", { name: "submit" })).toBeTruthy();
+    expect(mocks.deposit).toHaveBeenCalledOnce();
+    expect(mocks.submit).toHaveBeenCalledOnce();
+  });
+
   it("keeps an intermediate-All body and key through live balance changes and remounts", async () => {
     mocks.withdraw.mockRejectedValue(new Error("Response outcome unknown"));
     const view = render(
@@ -391,7 +457,28 @@ describe("Earn operation review", () => {
     for (const label of ["wallet", "asset", "amount", "slippage"]) {
       expect(screen.getByLabelText(label).hasAttribute("disabled")).toBe(true);
     }
+    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(true);
     await act(async () => finish?.(operation()));
+    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("keeps the details trigger locked while the prepared action's request is in flight", async () => {
+    mocks.deposit.mockResolvedValue(operation());
+    let finish: ((value: Operation) => void) | undefined;
+    mocks.submit.mockReturnValue(
+      new Promise<Operation>((resolve) => {
+        finish = resolve;
+      })
+    );
+    render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+    fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
+    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(true);
+    await act(async () =>
+      finish?.(operation({ status: "queued", nextAction: { type: "wait", reason: "Queued" } }))
+    );
+    expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(false);
   });
 
   it("locks the withdrawal's unit and All choice while its preparation is in flight", async () => {

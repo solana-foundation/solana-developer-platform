@@ -58,7 +58,7 @@ This map is generated from the module-boundary check. It records the permitted w
 - `@sdp/custody` -> `@sdp/redaction`, `@sdp/rpc`, `@sdp/types`
 - `@sdp/design-tokens` -> None
 - `@sdp/dvp` -> None
-- `@sdp/earn` -> `@sdp/redaction`, `@sdp/types`
+- `@sdp/earn` -> `@sdp/payments`, `@sdp/redaction`, `@sdp/types`
 - `@sdp/env-config` -> None
 - `@sdp/fee-payment` -> `@sdp/metadata-server`, `@sdp/rpc`, `@sdp/types`
 - `@sdp/hastra` -> `@sdp/custody`, `@sdp/earn`, `@sdp/rpc`, `@sdp/solana`, `@sdp/types`

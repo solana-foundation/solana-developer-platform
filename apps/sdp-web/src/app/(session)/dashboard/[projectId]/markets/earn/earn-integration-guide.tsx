@@ -1,6 +1,7 @@
 "use client";
 
 import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { SOLANA_CLUSTER_LABELS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -34,6 +35,10 @@ import {
   type EarnIntegrationSections,
 } from "./earn-integration-snippets";
 import { formatProviderApy } from "./earn-market-presentation";
+import { EarnStrategyDetails } from "./earn-strategy-details";
+import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
+import { StrategyDetailsModal } from "./strategy-details-modal";
+import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 type EarnIntegrationGuideProps = {
   apiBaseUrl?: string | null;
@@ -157,7 +162,7 @@ export function EarnIntegrationGuide({
 
 type StrategyOption = {
   availability: EarnVaultDepositAvailability;
-  strategy: EarnStrategy;
+  strategy: EarnCoreStrategy;
 };
 
 function CatalogueContent({
@@ -224,7 +229,11 @@ function CatalogueContent({
                 )}
               </Callout>
             )}
-            <StrategyDetails locale={locale} strategy={selectedOption.strategy} />
+            <StrategyDetails
+              key={selectedOption.strategy.id}
+              locale={locale}
+              strategy={selectedOption.strategy}
+            />
           </>
         ) : (
           <StrategySelectionEmptyState initialStrategyMissing={initialStrategyMissing} />
@@ -308,7 +317,8 @@ function StrategySelectionEmptyState({
  * numbers, and no APY when it is unknown. Whether the project can fund the strategy is the
  * note above it, so no availability is restated here.
  */
-function StrategyDetails({ locale, strategy }: { locale: string; strategy: EarnStrategy }) {
+function StrategyDetails({ locale, strategy }: { locale: string; strategy: EarnCoreStrategy }) {
+  const { detailsId, isOpen, open, close } = useStrategyDisclosure();
   const t = useTranslations();
   const liquidity = earnStrategyLiquidityLabel(strategy, t);
   const apy = formatProviderApy(strategy.currentApy, locale);
@@ -320,7 +330,15 @@ function StrategyDetails({ locale, strategy }: { locale: string; strategy: EarnS
 
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <p className="text-meta text-secondary tabular-nums">{facts.join(" · ")}</p>
+      <p className="text-meta text-secondary tabular-nums">
+        {facts.join(" · ")}
+        <StrategyDetailsTrigger detailsId={detailsId} name={strategy.name} onOpen={open} />
+      </p>
+      {isOpen ? (
+        <StrategyDetailsModal detailsId={detailsId} name={strategy.name} onClose={close}>
+          <EarnStrategyDetails strategy={strategy} />
+        </StrategyDetailsModal>
+      ) : null}
       <CodeBlock code={strategy.id} title={t("DashboardMarkets.embeddedYield.strategyId")} />
     </div>
   );

@@ -27,10 +27,16 @@ function FocusHarness({ scope, scopeId, panelKey = "form", restoreTiming }: Focu
   return (
     <div role="dialog" aria-label="Earn focus harness">
       <div ref={contentRef} data-testid="content" tabIndex={-1}>
+        <div hidden>
+          <button type="button">Hidden view</button>
+        </div>
         <button type="button" data-modal-focus-target>
           First
         </button>
         <button type="button">Last</button>
+        <div inert>
+          <button type="button">Inactive view</button>
+        </div>
       </div>
     </div>
   );

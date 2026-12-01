@@ -1318,25 +1318,66 @@ Source: https://platform.solana.com/docs/earn/integration-details
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
-## Vault composition
+## Vault composition, liquidity and timing
 
 `GET /v1/earn/discovery` includes an optional `composition` for mainnet Kamino
-vaults after their first successful refresh. It describes how deposited assets
-are allocated across Kamino lending reserves:
+and approved Plume vaults after their first successful refresh. It describes
+how the vault's reported assets are allocated:
 
-- `allocations[].marketName` names the lending market; `reserve` identifies the reserve.
-- `allocations[].actualPct` is that reserve's percentage of all vault assets.
+- `allocations[].marketName` names the lending market or underlying asset;
+  `reserve` is its provider identifier (a reserve address, an asset slug, or
+  `off-chain` for the vault's reported off-chain holdings).
+- `allocations[].actualPct` is that holding's percentage of reported vault assets.
   `"90"` means 90%, not a target weight, utilization rate or APY.
-- `unallocated.pct` is the percentage held idle by the vault.
-- `asOf` is Kamino's observation time; `fetchedAt` is SDP's last successful fetch.
+- `unallocated.pct` is the percentage held as liquid assets. For Kamino this is
+  idle capital; for Plume it spans the vault's chains and does not mean instant
+  redemption liquidity on Solana.
+- `asOf` is the provider observation time, or the start of SDP's read when the
+  provider supplies no observation time (Plume). `fetchedAt` is SDP's last successful fetch.
 
 SDP refreshes the database cache about every five minutes. Discovery reads the
-cache without calling Kamino. The dashboard's mainnet preview in sandbox uses
+cache without calling the provider. The dashboard's mainnet preview in sandbox uses
 the same public snapshot; devnet vaults have no composition from this source. A provider outage
 retains the last successful snapshot and both timestamps, so check `asOf` before
 presenting it as recent. An absent field means no snapshot is available, not
 zero allocation. These figures explain the vault; deposits and withdrawals
 still use their live preparation terms.
+
+### Plume redemption details
+
+Plume's composition includes reported holdings and pending asset transfers,
+with percentages computed from their combined values. A failed or partial
+provider read retains the previous complete snapshot, including its timestamps.
+Single-asset vaults can show one holding at 100%; multi-asset vaults show the
+reported breakdown rather than assuming all exposure is to one RWA.
+
+The optional `composition.liquiditySchedule` lists Plume's cumulative USD
+redemption commitments for the whole vault. Each tier contains `date`,
+`businessDays` and `liquidityUsd`. Use the supplied business-day tier directly;
+do not calculate it from the date. A null `businessDays` denotes a date-based
+deadline. Dates follow US Eastern business-day and holiday rules. Amounts are
+shared across investors, not additive and not a personal withdrawal quote.
+
+The schedule may omit an instant tier or stop before later tiers; do not invent
+zeroes or interpolate missing deadlines. An empty schedule has no published tiers.
+
+The optional `composition.withdrawalMinimumHours` is Plume's minimum waiting
+period for its default USDC standard redemption window; it is absent when that
+window is unavailable. It establishes eligibility,
+not guaranteed settlement. Actual withdrawal completion depends on liquidity
+and cross-chain delivery of USDC to Solana; automatic settlement needs no
+separate claim transaction. SDP's core API and dashboard currently use the
+standard withdrawal route; Plume's instant redemption mode is not exposed
+as a selectable SDP withdrawal option.
+
+SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
+estimate does not apply to this route; there is no published fixed end-to-end
+deposit estimate.
+
+Sources: [Plume liquidity and redemptions](https://app.plume.org/docs/about/liquidity-and-redemptions),
+[liquidity schedule](https://app.plume.org/docs/developers/api/reference/vaults/slug/liquidity-schedule/get),
+[redemption windows](https://app.plume.org/docs/developers/api/reference/vaults/slug/redemption-windows/get),
+and [cross-chain settlement](https://app.plume.org/docs/about/cross-chain).
 
 ## Next actions
 
@@ -35926,27 +35967,51 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`composition`** · `object`
 
-        Cached actual lending reserve composition. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote.
+        Cached actual vault holdings. Available for mainnet Kamino and approved Plume vaults after a successful refresh. Plume also includes a cumulative vault-wide liquiditySchedule and withdrawalMinimumHours for its default standard redemption window; neither guarantees an individual payout or cross-chain delivery time. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote.
 
         - **`asOf`** · `string` · required · format `date-time`
 
-          Provider observation time; use this to assess staleness.
+          Provider observation time, or read start when none is supplied; use this to assess staleness.
 
         - **`allocations`** · `object[]` · required
 
           - **`reserve`** · `string` · required · min length 1
 
+            Provider holding identifier: lending reserve address or underlying asset slug.
+
           - **`marketName`** · `string` · required · min length 1
+
+            Lending market or underlying asset name.
 
           - **`actualPct`** · `string` · required · pattern `^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i`
 
-            Actual percentage of total vault assets allocated to this lending reserve, not its target weight or APY.
+            Actual percentage of reported vault assets allocated to this holding, not its target weight or APY.
 
         - **`unallocated`** · `object` · required
 
           - **`pct`** · `string` · required · pattern `^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i`
 
-            Percentage of vault assets held idle rather than allocated to lending reserves.
+            Percentage of reported vault assets held as liquid assets rather than allocated to yield holdings. Not necessarily available for instant redemption.
+
+        - **`liquiditySchedule`** · `object[]`
+
+          Provider-reported cumulative redemption commitments. Absent means unavailable; an empty schedule means no published tiers.
+
+          - **`date`** · `string` · required · format `date`
+
+            Provider settlement deadline, in US Eastern time for Plume.
+
+          - **`businessDays`** · `integer | null` · required · min 0
+
+            Provider's business-day tier; null means a date-based deadline. Never infer this from the date.
+
+          - **`liquidityUsd`** · `number` · required · min 0
+
+            Cumulative USD redemption liquidity across the whole vault by this deadline. Do not add tiers together.
+
+        - **`withdrawalMinimumHours`** · `number` · min 0
+
+          Minimum waiting period for the default standard redemption window. Eligibility only, not guaranteed settlement or cross-chain delivery.
 
         - **`fetchedAt`** · `string` · required · format `date-time`
 

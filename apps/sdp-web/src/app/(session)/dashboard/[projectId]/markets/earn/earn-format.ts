@@ -1,5 +1,9 @@
 import { isDecimalString } from "@sdp/solana/amount";
 import type { EarnStrategy } from "@sdp/types/earn";
+import {
+  EARN_COMPOSITION_STALE_MINUTES,
+  earnCompositionPercentageSchema,
+} from "@sdp/types/earn-composition";
 import type { OperationIntent, OperationStatus } from "@sdp/types/operations";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import { SOLANA_CLUSTER_LABELS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
@@ -65,6 +69,47 @@ export function formatProviderAmount(
   const amount = formatDecimalString(value, locale, maximumFractionDigits, minimumFractionDigits);
   if (amount === undefined) return "—";
   return symbol ? `${amount} ${symbol}` : amount;
+}
+
+/** A percent-unit weight ("23.94" = 23.94%) as a locale percent string, shared by every
+ * Earn composition disclosure (Kamino's and Plume's modal tabs). A live weight too
+ * small for one decimal would print as "0.0%" and read as nothing, so it is shown as
+ * "<0.1%" instead; a weight that IS nothing never reaches here (see `kaminoDisclosureRows`).
+ */
+export function formatAllocationWeight(pct: string | undefined, locale: string): string {
+  if (!earnCompositionPercentageSchema.safeParse(pct).success) return "—";
+  const value = Number(pct);
+  if (!Number.isFinite(value)) return "—";
+  const formatter = new Intl.NumberFormat(locale, {
+    maximumFractionDigits: 1,
+    minimumFractionDigits: 1,
+    style: "percent",
+  });
+  if (value > 0 && value < 0.05) return `<${formatter.format(0.001)}`;
+  return formatter.format(value / 100);
+}
+
+/**
+ * How current a composition snapshot is, named so its message can be selected
+ * with a switch. Shared by every composition tab so the surfaces judge
+ * staleness alike: `unknown` when there is no snapshot yet or the viewer's
+ * clock has not ticked, `stale` past the shared two-interval threshold,
+ * `fresh` otherwise.
+ */
+export type CompositionFreshness =
+  | { state: "unknown" }
+  | { state: "stale"; ageMinutes: number }
+  | { state: "fresh" };
+
+export function compositionFreshness(
+  fetchedAt: string | undefined,
+  now: number | null
+): CompositionFreshness {
+  if (fetchedAt === undefined || now === null) return { state: "unknown" };
+  const ageMinutes = Math.max(0, Math.ceil((now - Date.parse(fetchedAt)) / 60_000));
+  if (!Number.isFinite(ageMinutes)) return { state: "unknown" };
+  if (ageMinutes > EARN_COMPOSITION_STALE_MINUTES) return { state: "stale", ageMinutes };
+  return { state: "fresh" };
 }
 
 /**
