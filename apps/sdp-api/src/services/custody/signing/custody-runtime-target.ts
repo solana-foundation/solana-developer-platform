@@ -76,7 +76,6 @@ import type { Env } from "@/types/env";
 import {
   admittedTransactionProposer,
   type CustodyTransactionProposer,
-  fireblocksProposals,
 } from "./admitted-transaction-proposer";
 import {
   admittedTransferProposer,
@@ -877,8 +876,7 @@ export class CustodyRuntimeTargets {
           );
         return (await this.admitWalletRecord(current, ids))();
       },
-      { ...ids, address: target.wallet.publicKey },
-      fireblocksProposals
+      { ...ids, address: target.wallet.publicKey }
     );
   }
 
