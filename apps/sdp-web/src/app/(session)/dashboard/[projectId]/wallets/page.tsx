@@ -108,6 +108,12 @@ export default async function WalletsPage() {
       );
     }
 
+    // Started beside the configs read, once the page is known to render, and never awaited: the
+    // seed handles its own failure, so the cards do not wait on the configs.
+    const walletsSeed = seedDashboardRead(
+      custodyQueryKeys.wallets(),
+      readWallets(projectClient.request)
+    );
     const configsResult = await trace.step("fetch_custody_configs", () =>
       settle(getCustodyConfigs(projectClient.request))
     );
@@ -128,12 +134,8 @@ export default async function WalletsPage() {
       connectedProviderCount: connectedProviders.length,
     });
 
-    // Started last and never awaited: nothing above can fail or wait once it is in flight, so
-    // the page's readers are always there to see how it ends.
-    const walletsRead = readWallets(projectClient.request);
-
     return (
-      <DashboardReadSeeds seeds={[seedDashboardRead(custodyQueryKeys.wallets(), walletsRead)]}>
+      <DashboardReadSeeds seeds={[walletsSeed]}>
         <Suspense fallback={<DashboardTabRouteSkeleton overview={<WalletsOverviewSkeleton />} />}>
           <WalletsWorkspace
             apiBaseUrl={apiBaseUrl}
