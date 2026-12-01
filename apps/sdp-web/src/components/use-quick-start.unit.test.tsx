@@ -36,9 +36,24 @@ vi.mock("@/contexts/dashboard-workspace-context", () => ({
 
 const { useQuickStart } = await import("./use-quick-start");
 
+// SWR raises `onError` only once a read's failure is committed to the hook, so
+// waiting on these entries waits for the read and its React updates to finish:
+// a fetch call alone proves the request started, not that the hook answered.
+const readFailures: string[] = [];
+
 function wrapper({ children }: { children: ReactNode }) {
   return (
-    <SWRConfig value={{ provider: () => new Map(), dedupingInterval: 0 }}>{children}</SWRConfig>
+    <SWRConfig
+      value={{
+        provider: () => new Map(),
+        dedupingInterval: 0,
+        onError: (error) => {
+          readFailures.push(error.message);
+        },
+      }}
+    >
+      {children}
+    </SWRConfig>
   );
 }
 
@@ -61,6 +76,7 @@ const statusReads = (spy: ReturnType<typeof answer>) =>
 let orgSequence = 0;
 beforeEach(() => {
   window.localStorage.clear();
+  readFailures.length = 0;
   mocks.workspace.initialQuickStartStatus = { ...STATUS };
   mocks.workspace.sdpEnvironment = "sandbox";
   mocks.workspace.dashboardAccess.capabilities.canManageApiKeys = true;
@@ -151,18 +167,22 @@ describe("useQuickStart", () => {
   });
 
   it("keeps the last known status when a re-read fails", async () => {
-    const spy = answer({ failure: true });
+    answer({ failure: true });
     const { result } = renderHook(() => useQuickStart(), { wrapper });
-    const readsBeforeFailure = statusReads(spy);
     act(() => invalidateQuickStartStatus());
-    // A failing read must actually run before "status kept" means anything.
-    await waitFor(() => expect(statusReads(spy)).toBeGreaterThan(readsBeforeFailure));
+    // "Status kept" means something only once the failed read has finished: the
+    // error is committed to the hook and its React updates have landed. The
+    // status came from the server seed, so it equals STATUS the whole time.
+    await waitFor(() => expect(readFailures).toEqual(["Request failed (500)"]));
     expect(result.current.status).toEqual(STATUS);
 
     answer({ status: null });
-    const readsBeforeUnknown = statusReads(spy);
+    // The next re-read starts only after the failed one is done, so it reads
+    // the unknown answer and not a leftover request.
     act(() => invalidateQuickStartStatus());
-    await waitFor(() => expect(statusReads(spy)).toBeGreaterThan(readsBeforeUnknown));
+    await waitFor(() =>
+      expect(readFailures).toEqual(["Request failed (500)", "Quick start status unknown"])
+    );
     await waitFor(() => expect(result.current.status).toEqual(STATUS));
   });
 
