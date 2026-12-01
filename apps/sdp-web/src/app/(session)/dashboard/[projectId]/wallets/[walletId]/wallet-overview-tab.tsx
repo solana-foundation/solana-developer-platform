@@ -1,5 +1,6 @@
 "use client";
 
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { TableCell } from "@sdp/ui/table";
@@ -40,15 +41,16 @@ import { useTimeZone } from "@/i18n/time-zone";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { FireblocksProposals } from "./fireblocks-proposals";
 import { useWalletActivity } from "./use-wallet-activity";
+import { useWalletBalances } from "./use-wallet-balances";
 import { WalletActivityTable } from "./wallet-activity-table";
 import {
   type IssuedTokensByMint,
   symbolsByMint,
-  type WalletBalancesResult,
   type WalletPageView,
 } from "./wallet-detail.shared";
 
 const RECENT_ACTIVITY = 5;
+const NO_BALANCES: readonly CustodyWalletTokenBalance[] = [];
 
 /** A part with nothing in it yet: what is missing and when it appears. */
 export function EmptyNote({ title, children }: { title: string; children: string }) {
@@ -92,45 +94,58 @@ function WalletStateBand({ wallet }: { wallet: WalletPageView }) {
   );
 }
 
-function BalanceFigure({ balancesPromise }: { balancesPromise: Promise<WalletBalancesResult> }) {
+const balanceFigureSkeleton = (
+  <div className="h-11 w-48 animate-pulse rounded-control bg-fill-subtle" aria-hidden="true" />
+);
+
+function BalanceFigure({ walletId }: { walletId: string }) {
+  const t = useTranslations();
   const locale = useLocale();
-  const { balances, error } = use(balancesPromise);
-  if (error) {
-    return (
-      <div className="flex flex-col gap-1">
-        <p className="text-amount font-medium text-tertiary">—</p>
-        <p className="text-body text-tertiary">{error}</p>
-      </div>
-    );
+  const held = useWalletBalances(walletId);
+  switch (held.status) {
+    case "loading":
+      return balanceFigureSkeleton;
+    case "error":
+      return (
+        <div className="flex flex-col gap-1">
+          <p className="text-amount font-medium text-tertiary">—</p>
+          <p className="text-body text-tertiary">
+            {t("DashboardCustody.trackedBalancesUnavailable")}
+          </p>
+        </div>
+      );
+    case "ready":
+      return (
+        <div className="flex flex-col gap-1">
+          <p
+            className="flex items-center gap-2 text-amount font-medium text-primary tabular-nums"
+            data-wallet-balance
+          >
+            {formatTotalBalance(resolveTotalBalance(held.data), locale)}
+            <UnpricedHoldingsHint balances={held.data} />
+          </p>
+          {/* A refresh that fails keeps the last figure read, and says it may be behind. */}
+          {held.refreshError ? (
+            <p className="text-meta text-tertiary">
+              {t("DashboardCustody.trackedBalancesUnavailable")}
+            </p>
+          ) : null}
+        </div>
+      );
+    default:
+      return held satisfies never;
   }
-  return (
-    <p
-      className="flex items-center gap-2 text-amount font-medium text-primary tabular-nums"
-      data-wallet-balance
-    >
-      {formatTotalBalance(resolveTotalBalance(balances), locale)}
-      <UnpricedHoldingsHint balances={balances} />
-    </p>
-  );
 }
 
-function BalanceBlock({
-  wallet,
-  balancesPromise,
-}: {
-  wallet: WalletPageView;
-  balancesPromise: Promise<WalletBalancesResult>;
-}) {
+function BalanceBlock({ wallet }: { wallet: WalletPageView }) {
   const t = useTranslations();
   const locale = useLocale();
   const timeZone = useTimeZone();
   const { flags } = useDashboardWorkspace();
   return (
     <RecordBlock title={t("DashboardCustody.balance")} quiet>
-      <Suspense
-        fallback={<div className="h-11 w-48 animate-pulse rounded-control bg-fill-subtle" />}
-      >
-        <BalanceFigure balancesPromise={balancesPromise} />
+      <Suspense fallback={balanceFigureSkeleton}>
+        <BalanceFigure walletId={wallet.walletId} />
       </Suspense>
       {/* The design's facts under the figure: three to a row, four when a connection joins
           them, two on a phone, where Created moves to the end. */}
@@ -207,20 +222,26 @@ function isMintAddress(mint: string | undefined): mint is string {
 }
 
 function TokensTable({
-  balancesPromise,
+  walletId,
   issuedTokensPromise,
   issuanceEnabled,
 }: {
-  balancesPromise: Promise<WalletBalancesResult>;
+  walletId: string;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
   issuanceEnabled: boolean;
 }) {
   const t = useTranslations();
   const locale = useLocale();
   const projectHref = useProjectHref();
-  const { balances, error } = use(balancesPromise);
+  const held = useWalletBalances(walletId);
   const issued = use(issuedTokensPromise);
-  if (error) return <p className="text-body text-tertiary">{error}</p>;
+  if (held.status === "loading") return <PartSkeleton />;
+  if (held.status === "error") {
+    return (
+      <p className="text-body text-tertiary">{t("DashboardCustody.trackedBalancesUnavailable")}</p>
+    );
+  }
+  const balances = held.data;
   if (balances.length === 0) {
     return (
       <EmptyNote title={t("DashboardCustody.walletNoTokensTitle")}>
@@ -316,12 +337,10 @@ function TokensTable({
 
 function TokensBlock({
   wallet,
-  balancesPromise,
   issuedTokensPromise,
   issuanceEnabled,
 }: {
   wallet: WalletPageView;
-  balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
   issuanceEnabled: boolean;
 }) {
@@ -350,7 +369,7 @@ function TokensBlock({
     >
       <Suspense fallback={<PartSkeleton />}>
         <TokensTable
-          balancesPromise={balancesPromise}
+          walletId={wallet.walletId}
           issuedTokensPromise={issuedTokensPromise}
           issuanceEnabled={issuanceEnabled}
         />
@@ -361,16 +380,16 @@ function TokensBlock({
 
 function RecentActivityRows({
   walletId,
-  balancesPromise,
   issuedTokensPromise,
 }: {
   walletId: string;
-  balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
 }) {
   const t = useTranslations();
-  const { balances } = use(balancesPromise);
+  const held = useWalletBalances(walletId);
   const issued = use(issuedTokensPromise);
+  // A balance only names an amount's token here; the rows stand without it.
+  const balances = held.status === "ready" ? held.data : NO_BALANCES;
   const { data, error } = useWalletActivity(walletId);
   if (!data && !error) return <PartSkeleton />;
   if (!data || data.activityError) {
@@ -413,13 +432,11 @@ function RecentActivityRows({
  */
 export function WalletOverviewTab({
   wallet,
-  balancesPromise,
   issuedTokensPromise,
   issuanceEnabled,
   onViewAllActivity,
 }: {
   wallet: WalletPageView;
-  balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
   issuanceEnabled: boolean;
   onViewAllActivity: () => void;
@@ -428,13 +445,12 @@ export function WalletOverviewTab({
   return (
     <RecordStack>
       <WalletStateBand wallet={wallet} />
-      <BalanceBlock wallet={wallet} balancesPromise={balancesPromise} />
+      <BalanceBlock wallet={wallet} />
       {wallet.provider === "fireblocks" && wallet.connection && wallet.canManageCustody ? (
         <FireblocksProposals custodyWalletId={wallet.custodyWalletId} />
       ) : null}
       <TokensBlock
         wallet={wallet}
-        balancesPromise={balancesPromise}
         issuedTokensPromise={issuedTokensPromise}
         issuanceEnabled={issuanceEnabled}
       />
@@ -449,7 +465,6 @@ export function WalletOverviewTab({
         <Suspense fallback={<PartSkeleton />}>
           <RecentActivityRows
             walletId={wallet.walletId}
-            balancesPromise={balancesPromise}
             issuedTokensPromise={issuedTokensPromise}
           />
         </Suspense>

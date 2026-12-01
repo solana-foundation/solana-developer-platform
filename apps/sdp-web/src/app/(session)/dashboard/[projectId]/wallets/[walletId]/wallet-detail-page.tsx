@@ -1,6 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
-import type { CustodyWalletMetadataResponse } from "@sdp/types/custody";
+import type { CustodyWalletMetadataResponse, CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { notFound, redirect } from "next/navigation";
+import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import {
   formatCustodyProviderName,
   getCustodyProviderEntry,
@@ -10,21 +11,18 @@ import { formatWalletPurposeLabel } from "@/app/(session)/dashboard/[projectId]/
 import { issuance } from "@/flags";
 import { getTranslations } from "@/i18n/server";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
+import { DashboardReadSeeds, seedDashboardRead } from "@/lib/dashboard-read-seed";
 import { createSdpApiClient, requestMemberRole, type SdpApiClient } from "@/lib/sdp-api";
 import { getWalletMetadataPath } from "@/lib/sdp-api-paths";
 import { resolveWalletConnectionRow } from "./wallet-connection-row";
-import type {
-  IssuedTokensByMint,
-  WalletBalancesResult,
-  WalletPageView,
-} from "./wallet-detail.shared";
+import type { IssuedTokensByMint, WalletPageView } from "./wallet-detail.shared";
 import { WalletDetailView } from "./wallet-detail-view";
 
 interface WalletBalancesResponse {
-  walletBalances?: {
+  walletBalances: {
     walletId: string;
     address: string;
-    balances: WalletBalancesResult["balances"];
+    balances: CustodyWalletTokenBalance[];
   };
 }
 
@@ -57,25 +55,18 @@ async function getWalletDetail(
   return wallet;
 }
 
-async function getWalletTrackedBalances(
+/** The first read of the wallet's balances, resolving to what the browser's own read does. */
+async function readWalletBalances(
   request: SdpApiClient["request"],
-  walletId: string,
-  unavailableMessage: string
-): Promise<WalletBalancesResult> {
-  try {
-    const response = await request(`/v1/payments/wallets/${encodeURIComponent(walletId)}/balances`);
-    if (response.status === 404) {
-      return { balances: [], error: null };
-    }
-    if (!response.ok) {
-      return { balances: [], error: unavailableMessage };
-    }
-
-    const json = (await response.json()) as { data?: WalletBalancesResponse };
-    return { balances: json.data?.walletBalances?.balances ?? [], error: null };
-  } catch {
-    return { balances: [], error: unavailableMessage };
+  walletId: string
+): Promise<CustodyWalletTokenBalance[]> {
+  const response = await request(`/v1/payments/wallets/${encodeURIComponent(walletId)}/balances`);
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(`SDP API request failed (${response.status}): ${body}`);
   }
+  const json = (await response.json()) as { data: WalletBalancesResponse };
+  return json.data.walletBalances.balances;
 }
 
 /** Tokens this organization issued, by mint; empty when the lookup fails. */
@@ -136,7 +127,8 @@ function toWalletPageView(
 
 /**
  * One wallet's page. The wallet itself is read before anything renders (its name heads the
- * page); balances and the issued-token names are handed to the view as promises, so each part streams in on its own instead of holding the page.
+ * page). Its balances are the browser's to read: the page only seeds that read, unawaited, so
+ * the first figure streams in with the page. The issued-token names are handed over as a promise.
  */
 export async function WalletDetailPage({ params }: { params: Promise<{ walletId: string }> }) {
   const [t, { orgId }, { walletId }, issuanceEnabled] = await Promise.all([
@@ -152,19 +144,17 @@ export async function WalletDetailPage({ params }: { params: Promise<{ walletId:
   const resolvedWalletId = decodeURIComponent(walletId);
   const apiClient = await createSdpApiClient();
   const walletPromise = getWalletDetail(apiClient.request, resolvedWalletId);
-  const balancesPromise = getWalletTrackedBalances(
-    apiClient.request,
-    resolvedWalletId,
-    t("DashboardCustody.trackedBalancesUnavailable")
-  );
+  const balancesRead = readWalletBalances(apiClient.request, resolvedWalletId);
+  // Only a rendered page consumes the seed: a wallet that is not found leaves it unobserved,
+  // and an unobserved rejection is a process-level error. The page's readers still see it.
+  balancesRead.catch(() => undefined);
   // Issuance off means the API refuses `/v1/issuance/tokens`; nothing on the page needs them then.
   const issuedTokensPromise = issuanceEnabled
     ? getIssuedTokens(apiClient.request)
     : Promise.resolve<IssuedTokensByMint>({});
-  const wallet = await walletPromise;
+  const [wallet, memberRole] = await Promise.all([walletPromise, requestMemberRole()]);
 
-  const canManageCustody = resolveDashboardAccess(await requestMemberRole()).capabilities
-    .canManageCustody;
+  const canManageCustody = resolveDashboardAccess(memberRole).capabilities.canManageCustody;
   const connection = await resolveWalletConnectionRow({
     client: apiClient,
     connectionId: wallet.custodyConnectionId,
@@ -173,11 +163,19 @@ export async function WalletDetailPage({ params }: { params: Promise<{ walletId:
   const view = toWalletPageView(wallet, connection, canManageCustody, t);
 
   return (
-    <WalletDetailView
-      wallet={view}
-      balancesPromise={balancesPromise}
-      issuedTokensPromise={issuedTokensPromise}
-      issuanceEnabled={issuanceEnabled}
-    />
+    <DashboardReadSeeds
+      seeds={[
+        seedDashboardRead(
+          custodyQueryKeys.walletBalances({ walletId: wallet.walletId }),
+          balancesRead
+        ),
+      ]}
+    >
+      <WalletDetailView
+        wallet={view}
+        issuedTokensPromise={issuedTokensPromise}
+        issuanceEnabled={issuanceEnabled}
+      />
+    </DashboardReadSeeds>
   );
 }

@@ -7,9 +7,8 @@ const WALLET_CARD_BALANCE_FALLBACK_PREFIX = "wallet-card-balance-fallback:";
 
 export const custodyQueryKeys = {
   walletActivity: ({ walletId }: { walletId: string }) => ["wallet-activity", walletId] as const,
-  /** Keyed to the server read so a later visit never starts from an earlier visit's cache. */
-  walletBalances: ({ walletId, readAt }: { walletId: string; readAt: number }) =>
-    ["wallet-balances", walletId, readAt] as const,
+  /** What one wallet holds, as its page shows it. */
+  walletBalances: ({ walletId }: { walletId: string }) => ["wallet-balances", walletId] as const,
   walletCardBalances: () => "wallet-card-balances",
   /** The Project's pending Fireblocks registration; the SWR cache itself is per Project. */
   pendingFireblocksCsr: () => "pending-fireblocks-csr",

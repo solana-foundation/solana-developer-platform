@@ -8,12 +8,7 @@ import { DashboardPageTitle } from "@/components/dashboard-page-title";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { useDashboardTab, useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { WalletActivityTab } from "./wallet-activity-tab";
-import type {
-  IssuedTokensByMint,
-  WalletBalancesResult,
-  WalletPageView,
-  WalletTab,
-} from "./wallet-detail.shared";
+import type { IssuedTokensByMint, WalletPageView, WalletTab } from "./wallet-detail.shared";
 import { WalletOverviewTab } from "./wallet-overview-tab";
 import { WalletSettingsTab } from "./wallet-settings-tab";
 
@@ -32,12 +27,10 @@ function TabSkeleton() {
  */
 export function WalletDetailView({
   wallet,
-  balancesPromise,
   issuedTokensPromise,
   issuanceEnabled,
 }: {
   wallet: WalletPageView;
-  balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
   issuanceEnabled: boolean;
 }) {
@@ -76,7 +69,6 @@ export function WalletDetailView({
         {tab === "overview" ? (
           <WalletOverviewTab
             wallet={wallet}
-            balancesPromise={balancesPromise}
             issuedTokensPromise={issuedTokensPromise}
             issuanceEnabled={issuanceEnabled}
             onViewAllActivity={() => replaceSearchParams({ tab: "activity" })}
@@ -87,7 +79,6 @@ export function WalletDetailView({
             key={wallet.walletId}
             walletId={wallet.walletId}
             custodyWalletId={wallet.custodyWalletId}
-            balancesPromise={balancesPromise}
             issuedTokensPromise={issuedTokensPromise}
           />
         ) : null}

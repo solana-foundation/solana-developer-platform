@@ -1,5 +1,6 @@
 "use client";
 
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { ArrowPagination } from "@sdp/ui/arrow-pagination";
 import { Button } from "@sdp/ui/button";
 import { FilterMenu, FilterMenuOptions } from "@sdp/ui/filter-menu";
@@ -12,15 +13,17 @@ import type { WalletActivityRow } from "@/app/(session)/dashboard/[projectId]/wa
 import { useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useWalletActivityWindow } from "./use-wallet-activity-window";
+import { useWalletBalances } from "./use-wallet-balances";
 import { WalletActivityTable } from "./wallet-activity-table";
 import {
   activityDisplayId,
   type IssuedTokensByMint,
   symbolsByMint,
-  type WalletBalancesResult,
   walletTransactionsHref,
 } from "./wallet-detail.shared";
 import { EmptyNote } from "./wallet-overview-tab";
+
+const NO_BALANCES: readonly CustodyWalletTokenBalance[] = [];
 
 function distinct(values: readonly string[]): string[] {
   return [...new Set(values)].sort((left, right) => left.localeCompare(right));
@@ -151,18 +154,18 @@ function LoadOlderActivity({
 export function WalletActivityTab({
   walletId,
   custodyWalletId,
-  balancesPromise,
   issuedTokensPromise,
 }: {
   walletId: string;
   custodyWalletId: string;
-  balancesPromise: Promise<WalletBalancesResult>;
   issuedTokensPromise: Promise<IssuedTokensByMint>;
 }) {
   const t = useTranslations();
   const projectHref = useProjectHref();
-  const { balances } = use(balancesPromise);
+  const held = useWalletBalances(walletId);
   const issued = use(issuedTokensPromise);
+  // A balance only names an amount's token here; the rows stand without it.
+  const balances = held.status === "ready" ? held.data : NO_BALANCES;
   const symbols = useMemo(() => symbolsByMint(balances, issued), [balances, issued]);
   const activity = useWalletActivityWindow(walletId);
   const { data } = activity;
