@@ -41,25 +41,28 @@ describe("decideEarnJurisdiction", () => {
     });
   });
 
-  it("a provider-wide override admits every route of that provider, only for its country", () => {
-    const overrides: EarnJurisdictionOverride[] = [{ countryCode: "SG", allow: ["jupiter_lend"] }];
-    expect(decideEarnJurisdiction({ ...JUPITER, countryCode: "SG", overrides })).toEqual({
-      available: true,
-      override: true,
-    });
-    // Bound to the country: a re-declared jurisdiction retires it.
-    expect(decideEarnJurisdiction({ ...JUPITER, countryCode: "US", overrides })).toMatchObject({
-      available: false,
-    });
+  it("a provider-wide override admits every route of that provider, whatever the country", () => {
+    const overrides: EarnJurisdictionOverride[] = ["jupiter_lend"];
+    for (const countryCode of ["SG", "US"]) {
+      expect(decideEarnJurisdiction({ ...JUPITER, countryCode, overrides })).toEqual({
+        available: true,
+        override: true,
+      });
+    }
     // Bound to the provider.
-    const kamino = { provider: "kamino", providerReference: "vault" } as const;
     expect(
       decideEarnJurisdiction({
-        ...kamino,
+        provider: "kamino",
+        providerReference: "vault",
         countryCode: "US",
-        overrides: [{ countryCode: "US", allow: ["jupiter_lend"] }],
+        overrides,
       })
-    ).toMatchObject({ available: false });
+    ).toMatchObject({ available: false, reason: "jurisdiction_prohibited" });
+    // Never an undeclared organization.
+    expect(decideEarnJurisdiction({ ...JUPITER, countryCode: null, overrides })).toEqual({
+      available: false,
+      reason: "jurisdiction_undeclared",
+    });
   });
 
   it("a provider that bars a region of a country bars the whole country", () => {
@@ -98,9 +101,7 @@ describe("decideEarnJurisdiction", () => {
   });
 
   it("a route override admits that route only; a set lists several", () => {
-    const overrides: EarnJurisdictionOverride[] = [
-      { countryCode: "US", allow: ["jupiter_lend:usdt", "ondo:usdy"] },
-    ];
+    const overrides: EarnJurisdictionOverride[] = ["jupiter_lend:usdt", "ondo:usdy"];
     expect(decideEarnJurisdiction({ ...JUPITER, countryCode: "US", overrides })).toMatchObject({
       available: true,
     });
@@ -123,7 +124,7 @@ describe("decideEarnJurisdiction", () => {
         decideEarnJurisdiction({
           ...ONDO,
           countryCode,
-          overrides: [{ countryCode, allow: ["ondo"] }],
+          overrides: ["ondo"],
         })
       ).toEqual({ available: false, reason: "jurisdiction_sanctioned" });
     }
@@ -153,7 +154,7 @@ describe("decideEarnJurisdiction", () => {
       decideEarnJurisdiction({
         ...route,
         countryCode: "AE",
-        overrides: [{ countryCode: "AE", allow: ["plume"] }],
+        overrides: ["plume"],
       })
     ).toMatchObject({ available: true, override: true });
   });

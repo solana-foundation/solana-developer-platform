@@ -443,9 +443,10 @@ export function parseProviderOverridesFromClerkMetadata(
 
 /**
  * The Earn jurisdiction overrides an operator set in Clerk
- * (`private_metadata.sdp.earnJurisdictionOverrides`). An entry that does not
- * parse, or an `allow` item that names no registered Earn provider, is dropped
- * (and logged) rather than stored, so a typo grants nothing.
+ * (`private_metadata.sdp.earnJurisdictionOverrides`): a list of provider ids
+ * and `provider:providerReference` routes. An entry that is not a string, or
+ * names no registered Earn provider, is dropped (and logged) rather than
+ * stored, so a typo grants nothing.
  */
 export function parseEarnJurisdictionOverridesFromClerkMetadata(
   source: unknown
@@ -460,14 +461,13 @@ export function parseEarnJurisdictionOverridesFromClerkMetadata(
       dropped = true;
       continue;
     }
-    const allow = result.data.allow.filter((item) => {
-      const separator = item.indexOf(":");
-      const provider = separator === -1 ? item : item.slice(0, separator);
-      const reference = separator === -1 ? null : item.slice(separator + 1);
-      return isEarnProviderId(provider) && reference !== "";
-    });
-    if (allow.length !== result.data.allow.length) dropped = true;
-    if (allow.length > 0) parsed.push({ countryCode: result.data.countryCode, allow });
+    const [provider, ...rest] = result.data.split(":");
+    const reference = rest.length > 0 ? rest.join(":") : null;
+    if (provider === undefined || !isEarnProviderId(provider) || reference === "") {
+      dropped = true;
+      continue;
+    }
+    parsed.push(result.data);
   }
   if (dropped) {
     logEvent("warn", { event: "sdp_api_earn_jurisdiction_override_invalid" });

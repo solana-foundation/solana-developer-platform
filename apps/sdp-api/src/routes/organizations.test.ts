@@ -78,7 +78,7 @@ describe("Organizations routes", () => {
           JSON.stringify({
             defaultEnvironment: "production",
             webhookSecret: "whsec_synthetic",
-            earnJurisdictionOverrides: [{ countryCode: "US", allow: ["kamino"] }],
+            earnJurisdictionOverrides: ["kamino"],
           }),
           TEST_ORG.id
         )
@@ -259,7 +259,7 @@ describe("Organizations routes", () => {
       expect(res.status).toBe(200);
     });
     it("keeps operator Earn jurisdiction overrides through a settings update without returning them", async () => {
-      const overrides = [{ countryCode: "US", allow: ["kamino"] }];
+      const overrides = ["kamino"];
       await getDb(env)
         .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
         .bind(JSON.stringify({ earnJurisdictionOverrides: overrides }), TEST_ORG.id)

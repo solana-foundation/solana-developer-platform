@@ -272,8 +272,8 @@ export type EarnJurisdictionVerdict =
  *
  * Order: a sanctioned jurisdiction refuses whatever the overrides say; a
  * provider that runs its own eligibility is admitted (it decides); an
- * undeclared jurisdiction refuses; then an override bound to the declared
- * country admits the provider or the route; then the provider's rule and the
+ * undeclared jurisdiction refuses; then an organization override that names
+ * the provider or the route admits it; then the provider's rule and the
  * route's rule apply.
  */
 export function decideEarnJurisdiction(input: {
@@ -294,11 +294,7 @@ export function decideEarnJurisdiction(input: {
   if (countryCode === null) return { available: false, reason: "jurisdiction_undeclared" };
 
   const routeKey: `${EarnProviderId}:${string}` = `${provider}:${providerReference}`;
-  const overridden = input.overrides.some(
-    (override) =>
-      override.countryCode === countryCode &&
-      override.allow.some((entry) => entry === provider || entry === routeKey)
-  );
+  const overridden = input.overrides.some((entry) => entry === provider || entry === routeKey);
   if (overridden) return { available: true, override: true };
 
   if (providerRule === null) return { available: false, reason: "terms_unreviewed" };

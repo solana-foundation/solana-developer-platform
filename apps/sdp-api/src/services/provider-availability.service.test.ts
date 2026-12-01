@@ -603,40 +603,35 @@ describe("provider-availability.service", () => {
     }
   });
 
-  it("parseEarnJurisdictionOverridesFromClerkMetadata keeps provider, route and set entries", () => {
+  it("parseEarnJurisdictionOverridesFromClerkMetadata keeps provider and route entries", () => {
     expect(
       parseEarnJurisdictionOverridesFromClerkMetadata([
-        { countryCode: "SG", allow: ["ondo"] },
-        {
-          countryCode: "US",
-          allow: ["kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E", "veda"],
-        },
+        "ondo",
+        "kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E",
+        "veda",
       ])
-    ).toEqual([
-      { countryCode: "SG", allow: ["ondo"] },
-      { countryCode: "US", allow: ["kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E", "veda"] },
-    ]);
+    ).toEqual(["ondo", "kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E", "veda"]);
   });
 
   it("parseEarnJurisdictionOverridesFromClerkMetadata drops what would grant by accident", () => {
     expect(
       parseEarnJurisdictionOverridesFromClerkMetadata([
-        { countryCode: "sg", allow: ["ondo"] },
-        { countryCode: "SG", allow: ["*", "onda", "kamino:", "ondo"] },
-        { allow: ["ondo"] },
-        { countryCode: "GB", allow: [] },
+        "*",
+        "onda",
+        "kamino:",
+        "",
+        { countryCode: "SG", allow: ["ondo"] },
+        "ondo",
       ])
-    ).toEqual([{ countryCode: "SG", allow: ["ondo"] }]);
+    ).toEqual(["ondo"]);
     expect(parseEarnJurisdictionOverridesFromClerkMetadata({ ondo: true })).toBeUndefined();
     expect(parseEarnJurisdictionOverridesFromClerkMetadata(undefined)).toBeUndefined();
     expect(
       parseClerkOrganizationTierMetadata({
         id: "org_parse_test",
-        private_metadata: {
-          sdp: { earnJurisdictionOverrides: [{ countryCode: "SG", allow: ["ondo"] }] },
-        },
+        private_metadata: { sdp: { earnJurisdictionOverrides: ["ondo"] } },
       }).earnJurisdictionOverrides
-    ).toEqual([{ countryCode: "SG", allow: ["ondo"] }]);
+    ).toEqual(["ondo"]);
   });
 
   it("parseProviderOverridesFromClerkMetadata drops a stale rpc family and keeps the families it knows", () => {
@@ -690,7 +685,7 @@ describe("provider-availability.service", () => {
   });
 
   it("refuses a Clerk snapshot older than the one stored, so a late sync cannot restore a revoked override", async () => {
-    const override = [{ countryCode: "US", allow: ["kamino"] }];
+    const override = ["kamino"];
     const sync = (updatedAt: number, earnJurisdictionOverrides?: unknown) =>
       syncProviderAccessFromClerk(getDb(env), {
         productionProjectsAllowed: true,

@@ -71,15 +71,24 @@ Rules record only what published terms say; a region bar blocks its whole
 country; qualified-investor-only countries are admitted (organizations count as
 qualified for now); ambiguous names follow the US government's treatment.
 
-Operators override in Clerk private metadata. Each entry binds one country, so
-correcting the jurisdiction retires it; `allow` takes a provider id
-(provider-wide) or `provider:providerReference` (one route); list several for a
-set. Sanctioned countries (`SANCTIONED_JURISDICTIONS`) cannot be overridden.
+Precedence, in `decideEarnJurisdiction` order: a sanctioned country
+(`SANCTIONED_JURISDICTIONS`) refuses; a `PROVIDER_RUNS_ELIGIBILITY` provider
+admits; an undeclared country refuses; an organization override naming the
+provider or route admits; an unreviewed (`null`) provider refuses; the
+provider's and route's `prohibited` lists refuse; otherwise admit. The
+participation descriptor's `geographicallyRestricted` only describes terms
+and never enters this order.
+
+Operators enable routes per organization in Clerk private metadata. An override
+is not tied to a country: each entry is a provider id (every route it fronts)
+or `provider:providerReference` (one route), and it admits that route whatever
+the organization declared, except a sanctioned or undeclared jurisdiction.
+Removing the entry in Clerk retires it.
 
 ```json
 { "sdp": { "earnJurisdictionOverrides": [
-  { "countryCode": "SG", "allow": ["ondo"] },
-  { "countryCode": "SG", "allow": ["kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E"] }
+  "ondo",
+  "kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E"
 ] } }
 ```
 

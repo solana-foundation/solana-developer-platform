@@ -201,7 +201,7 @@ const KAMINO_PROD_VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
 
 async function declareJurisdiction(
   countryCode: string,
-  earnJurisdictionOverrides?: readonly { countryCode: string; allow: string[] }[]
+  earnJurisdictionOverrides?: readonly string[]
 ): Promise<void> {
   await getDb(env)
     .prepare(
@@ -579,17 +579,17 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     },
     {
       name: "a route override admits it",
-      overrides: [{ countryCode: "US", allow: [`kamino:${KAMINO_PROD_VAULT}`] }],
+      overrides: [`kamino:${KAMINO_PROD_VAULT}`],
       status: 202,
     },
     {
       name: "a provider-wide override admits it",
-      overrides: [{ countryCode: "US", allow: ["kamino"] }],
+      overrides: ["kamino"],
       status: 202,
     },
     {
-      name: "an override for another country does not",
-      overrides: [{ countryCode: "GB", allow: ["kamino"] }],
+      name: "an override for another provider does not",
+      overrides: ["jupiter_lend"],
       status: 403,
     },
   ])("jurisdiction gate: $name", async ({ overrides, status }) => {
@@ -624,7 +624,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
 
   it("rechecks the declaration at submit: a withdrawn override refuses a prepared deposit", async () => {
     await seedAuth();
-    await declareJurisdiction("US", [{ countryCode: "US", allow: ["kamino"] }]);
+    await declareJurisdiction("US", ["kamino"]);
     await seedProductionConnectionWallet({
       connectionId: "cconn_production",
       credentialId: "pcred_production",
