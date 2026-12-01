@@ -7,8 +7,8 @@ import {
   EARN_TRANSACTION_MODULE_STATUSES,
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   UNIFIED_TRANSACTION_MODULES,
+  unifiedTransactionSchema,
 } from "@sdp/types/unified-transactions";
-import { unifiedTransactionSchema } from "./routes/transactions/schemas";
 
 describe("unified transaction contract", () => {
   it("references every canonical status vocabulary", () => {
