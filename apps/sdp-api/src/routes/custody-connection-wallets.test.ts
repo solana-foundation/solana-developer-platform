@@ -1,4 +1,6 @@
+import { generateKeyPairSync } from "node:crypto";
 import { SigningError } from "@sdp/custody/signing";
+import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
 import { hashString } from "@sdp/payments/hash";
 import { afterEach, assert, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -12,6 +14,7 @@ import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { insertTestCustodyConfigRow } from "@/test/helpers/custody";
 import {
   insertTestStoredProviderCredential,
+  seedTestFireblocksConnection,
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
 } from "@/test/helpers/custody-connections";
@@ -526,6 +529,22 @@ describe("Connection-owned wallet control plane", () => {
     orphanRiskLog.mockRestore();
   });
 
+  it("leaves the audit intent open when Fireblocks answers a vault create without its id", async () => {
+    await seedFireblocksConnection();
+    const fetch = stubProviderFetch().mockResolvedValueOnce(Response.json({}));
+
+    const response = await request("", "POST", { connectionId: "cconn_connection_wallets_fb" });
+
+    expect(response.status).toBe(503);
+    expect(fetch).toHaveBeenCalledOnce();
+    expect(
+      await getDb(env).queryMany(
+        "SELECT metadata::jsonb->>'auditPhase' AS phase FROM audit_logs WHERE resource_type = 'custody_wallet'"
+      )
+    ).toEqual([{ phase: "intent" }]);
+    fetch.mockRestore();
+  });
+
   it("maps known Provider success plus persistence failure to 500", async () => {
     provisionPrivyWalletMock.mockResolvedValueOnce({
       walletId: FIRST_WALLET_ID,
@@ -588,4 +607,28 @@ async function setPrivyEntitlement(entitled: boolean): Promise<void> {
     .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
     .bind(JSON.stringify({ providerOverrides: { custody: { privy: entitled } } }), ORGANIZATION_ID)
     .run();
+}
+
+async function seedFireblocksConnection(): Promise<void> {
+  await getDb(env)
+    .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
+    .bind(JSON.stringify({ providerOverrides: { custody: { fireblocks: true } } }), ORGANIZATION_ID)
+    .run();
+  await seedTestFireblocksConnection(env, {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    connectionId: "cconn_connection_wallets_fb",
+    credentialId: "pcred_connection_wallets_fb",
+    createdBy: USER_ID,
+    apiKey: crypto.randomUUID(),
+    apiSecretPem: generateKeyPairSync("rsa", { modulusLength: 2048 })
+      .privateKey.export({ type: "pkcs8", format: "pem" })
+      .toString(),
+    wallet: {
+      id: "cwlt_connection_wallets_fb",
+      vaultAccountId: "42",
+      publicKey: TEST_SOLANA_ADDRESSES.wallet3,
+      purpose: null,
+    },
+  });
 }

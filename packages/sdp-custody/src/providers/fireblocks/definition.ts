@@ -42,9 +42,9 @@ import { fireblocksProposal, fireblocksTransfer } from "./status";
  * Fireblocks vault accounts. It has no Direct Signing: every signature is a sign-only request
  * that is created, read until Fireblocks decides, and cancelled if SDP gives up on it. A transfer
  * is built, signed and broadcast by Fireblocks. The wallet id is the vault account id. The vault
- * handlers throw a `FireblocksApiError` for an error status, which their callers branch on. An
- * empty success to `vaults.create` throws a `ProviderCallError`; a vault `vaults.read` cannot
- * read, or one that is another vault, throws a `SigningError`.
+ * handlers throw a `FireblocksApiError` for an error status, which their callers branch on. A
+ * success to `vaults.create` that SDP cannot read throws a `ProviderCallError`; a vault
+ * `vaults.read` cannot read, or one that is another vault, throws a `SigningError`.
  */
 export const fireblocksProvider = {
   id: "fireblocks",
@@ -124,7 +124,7 @@ export const fireblocksProvider = {
     cancel: cancelTransaction,
   },
   vaults: {
-    async create(send, { name, customerRefId, idempotencyKey }): Promise<string | null> {
+    async create(send, { name, customerRefId, idempotencyKey }): Promise<string> {
       const response = await send({
         method: "POST",
         path: FIREBLOCKS_VAULT_ACCOUNTS_PATH,
@@ -133,9 +133,7 @@ export const fireblocksProvider = {
       });
       if (!isFireblocksSuccess(response)) throw fireblocksApiError(response);
       // A success SDP cannot read may still have created the vault.
-      if (response.body === null) throw new ProviderCallError("unreadable_answer", response.status);
-      const created = fireblocksCreatedVaultSchema.safeParse(response.body);
-      return created.success ? created.data.id : null;
+      return parseAnswer(fireblocksCreatedVaultSchema, response).id;
     },
     async addAsset(send, { vaultId, assetId, idempotencyKey }): Promise<void> {
       const response = await send({

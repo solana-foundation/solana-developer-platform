@@ -165,8 +165,8 @@ export interface CustodyProviderDefinition {
   };
   /** Vault accounts, each holding one wallet per asset. */
   vaults?: {
-    /** The new vault's id, or null when the answer names none. */
-    create(send: Send, request: CreateVaultRequest): Promise<string | null>;
+    /** The new vault's id. An answer that names none throws: the vault may still exist. */
+    create(send: Send, request: CreateVaultRequest): Promise<string>;
     /** A vault that already holds the asset's wallet is not an error. */
     addAsset(send: Send, request: AddVaultAssetRequest): Promise<void>;
     addresses(send: Send, vaultId: string, assetId: string): Promise<VaultAddresses>;

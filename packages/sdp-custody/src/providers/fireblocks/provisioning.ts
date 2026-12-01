@@ -49,17 +49,11 @@ export async function provisionFireblocksVaultAccount(
   let vaultAccountId = options.vaultAccountId;
 
   if (!vaultAccountId) {
-    const createdId = await fireblocksProvider.vaults.create(send, {
+    vaultAccountId = await fireblocksProvider.vaults.create(send, {
       name: `sdp-${options.orgSlug || options.orgId}`.slice(0, 64),
       customerRefId: options.orgId,
       idempotencyKey: options.idempotencyKey ? `${options.idempotencyKey}:vault` : undefined,
     });
-
-    if (!createdId) {
-      throw new SigningError("Fireblocks vault account creation failed", "PROVIDER_NOT_CONFIGURED");
-    }
-
-    vaultAccountId = createdId;
   }
 
   // Ensure the asset wallet exists for this vault account.
