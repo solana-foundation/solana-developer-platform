@@ -5,6 +5,7 @@ import { hashString } from "@sdp/payments/hash";
 import type { CustodyProvider } from "@sdp/types/custody";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow, UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -619,6 +620,66 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       });
       expect(build).not.toHaveBeenCalled();
     }
+  });
+
+  it("rechecks the declaration at submit: a withdrawn override refuses a prepared deposit", async () => {
+    await seedAuth();
+    await declareJurisdiction("US", [{ countryCode: "US", allow: ["kamino"] }]);
+    await seedProductionConnectionWallet({
+      connectionId: "cconn_production",
+      credentialId: "pcred_production",
+      custodyWalletId: "cwlt_production",
+      providerWalletId: "provider_production",
+    });
+    const strategy = await seedStrategy({
+      provider: "kamino",
+      providerReference: KAMINO_PROD_VAULT,
+      hostCluster: "mainnet-beta",
+      environment: "production",
+    });
+    const prepared = await post(
+      "deposit",
+      deposit(strategy.id, "cwlt_production"),
+      crypto.randomUUID(),
+      PROD_API_KEY.raw
+    );
+    expect(prepared.status, await prepared.clone().text()).toBe(202);
+    const { data } = z
+      .object({
+        data: z.object({
+          operation: z.object({ id: z.string(), actionId: z.string(), version: z.number() }),
+        }),
+      })
+      .parse(await prepared.json());
+    await getDb(env)
+      .prepare(
+        `UPDATE organizations
+         SET settings = (settings::jsonb - 'earnJurisdictionOverrides')::text
+         WHERE id = ?`
+      )
+      .bind(TEST_ORG.id)
+      .run();
+
+    const submitted = await app.request(
+      `/v1/operations/${data.operation.id}/submit`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${PROD_API_KEY.raw}`,
+          "Content-Type": "application/json",
+          "Idempotency-Key": crypto.randomUUID(),
+        },
+        body: JSON.stringify({
+          actionId: data.operation.actionId,
+          version: data.operation.version,
+        }),
+      },
+      env
+    );
+    expect(submitted.status, await submitted.clone().text()).toBe(403);
+    expect(await submitted.json()).toMatchObject({
+      error: { code: "FORBIDDEN", details: { reason: "region_unavailable" } },
+    });
   });
 
   it("uses the exact custody row when two wallets share one address", async () => {
