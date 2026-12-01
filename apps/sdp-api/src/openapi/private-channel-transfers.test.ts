@@ -64,22 +64,9 @@ describe("Private Channel transfer OpenAPI", () => {
     const recipients =
       document.paths?.["/v1/private-channels/channels/{channelId}/transfer-recipients"]?.get;
     const create = document.paths?.["/v1/private-channels/channels/{channelId}/transfers"]?.post;
-    const recipientProject = parameterNamed(
-      recipients?.parameters as Array<Record<string, unknown> | { $ref: string }> | undefined,
-      "x-project-id"
-    );
-    const createProject = parameterNamed(
-      create?.parameters as Array<Record<string, unknown> | { $ref: string }> | undefined,
-      "x-project-id"
-    );
 
     expect(recipients?.security).toEqual([{ apiKeyAuth: [] }, { clerkBearerAuth: [] }]);
     expect(create?.security).toEqual([{ apiKeyAuth: [] }, { clerkBearerAuth: [] }]);
-    // Optional: an API key fixes the project itself and the header is ignored.
-    expect(recipientProject).toMatchObject({ in: "header" });
-    expect(recipientProject).not.toMatchObject({ required: true });
-    expect(createProject).toMatchObject({ in: "header" });
-    expect(createProject).not.toMatchObject({ required: true });
     expect(document.paths?.["/v1/private-channels/transfers"]?.get?.security).toEqual([
       { apiKeyAuth: [] },
     ]);

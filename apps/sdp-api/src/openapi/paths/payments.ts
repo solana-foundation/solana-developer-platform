@@ -38,13 +38,7 @@ import {
   updateSubscriptionPlanRequestSchema,
 } from "@/openapi/schemas/payments";
 import { walletBalancesQuerySchema } from "@/routes/payments/wallet-balances/schemas";
-import {
-  DOCS_GROUP,
-  errorResponses,
-  jsonContent,
-  projectScopeHeaders,
-  projectScopeWithDeclaredIdempotencyHeaders,
-} from "./helpers";
+import { DOCS_GROUP, declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
   createdPaymentRequestResponse,
   offrampCurrenciesResponse,
@@ -87,22 +81,22 @@ export const PAYMENT_GROUPS = {
 
 // Each matches the route's `idempotent()` step (ADR 0009); spec.test.ts checks.
 // Transfers and batches store any answer once their row is written.
-const movementKeyHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const movementKeyHeaders = declaredIdempotencyHeaders({
   key: "required",
   serverErrors: "rerun",
   recovery: "record",
   storesAnswerAfterRecord: true,
 });
-const keyRequiredRerunHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const keyRequiredRerunHeaders = declaredIdempotencyHeaders({
   key: "required",
   serverErrors: "rerun",
   recovery: "record",
 });
-const keyAcceptedHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const keyAcceptedHeaders = declaredIdempotencyHeaders({
   key: "accepted",
   serverErrors: "store",
 });
-const keyAcceptedRerunHeaders = projectScopeWithDeclaredIdempotencyHeaders({
+const keyAcceptedRerunHeaders = declaredIdempotencyHeaders({
   key: "accepted",
   serverErrors: "rerun",
 });
@@ -123,7 +117,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Retrieves balances for a custody wallet. If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentWalletIdParamsSchema,
       query: walletBalancesQuerySchema,
     },
@@ -187,7 +180,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Lists persisted payment transfers for the authenticated scope. Set custodyWalletId to select one exact SDP wallet; observed address history is opt-in with includeObserved=true.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: paymentListTransfersQuerySchema,
     },
     responses: {
@@ -209,7 +201,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Retrieves details for a specific transfer.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentTransferIdParamsSchema,
     },
     responses: {
@@ -232,7 +223,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Validates an exact-wallet transfer batch request and estimates transaction chunking and fees. `warnings` lists what would make the batch fail: a native SOL amount below the rent-exempt minimum sent to an address with no account, or a source wallet left below the minimum; execute refuses those with 409 `AMOUNT_BELOW_RENT_MINIMUM`. Returns 503 `ESTIMATE_NOT_AVAILABLE` when Solana RPC cannot price a chunk's fee; the estimate stores nothing, so retry it.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       body: {
         required: true,
         content: jsonContent(estimateTransferBatchRequestSchema),
@@ -312,7 +302,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Lists transfer batches for the authenticated organization or project scope.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: paymentListTransferBatchesQuerySchema,
     },
     responses: {
@@ -334,7 +323,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Retrieves a transfer batch with recipient rows and chunk transfer summaries.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentTransferBatchIdParamsSchema,
     },
     responses: {
@@ -383,7 +371,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Lists outbound recurring payments for the authenticated organization or project scope.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: paymentListRecurringPaymentsQuerySchema,
     },
     responses: {
@@ -515,7 +502,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Lists the caller's project's payment requests, newest first. Requires `payment_requests.read`. An open request past its `expiresAt` reads as `expired`. Records never carry `publicToken`.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: paymentListRequestsQuerySchema,
     },
     responses: {
@@ -538,7 +524,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Retrieves one payment request in the caller's project; another project's request returns 404. Requires `payment_requests.read`. An open request past its `expiresAt` reads as `expired`. The record never carries `publicToken`; use `GET /v1/payments/requests/{paymentRequestId}/link-token`.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentRequestIdParamsSchema,
     },
     responses: {
@@ -561,7 +546,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Returns the token behind a payment request's hosted payment link, `/pay/{publicToken}`. Anyone holding it can build the request's fee-sponsored payment transaction, so this route requires `payment_requests.manage`, not `payment_requests.read`. Another project's request returns 404. The token is returned whatever the request's status.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentRequestIdParamsSchema,
     },
     responses: {
@@ -654,7 +638,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Retrieves an outbound recurring payment record.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentRecurringPaymentIdParamsSchema,
     },
     responses: {
@@ -677,7 +660,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Lists every collection attempt a recurring payment has made over its whole history, newest first: its current subscription and every subscription an edit replaced. A recurring payment that has not been activated has none.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentRecurringPaymentIdParamsSchema,
       query: paymentListSubscriptionCollectionAttemptsQuerySchema,
     },
@@ -726,7 +708,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Lists recurring-payment subscription plans.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: paymentListSubscriptionPlansQuerySchema,
     },
     responses: {
@@ -749,7 +730,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Prepares an unsigned Solana subscriptions program create-plan transaction from an SDP subscription plan. This derives and stores the plan PDA but does not submit the transaction.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentSubscriptionPlanIdParamsSchema,
       body: {
         required: false,
@@ -775,7 +755,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Retrieves a recurring-payment subscription plan record.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentSubscriptionPlanIdParamsSchema,
     },
     responses: {
@@ -849,7 +828,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Lists recurring-payment subscriptions.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: paymentListSubscriptionsQuerySchema,
     },
     responses: {
@@ -872,7 +850,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Prepares the subscriber-signed Solana transaction that initializes the subscription authority and subscribes to the plan. The transaction must still be signed and submitted by the client. A subscriber that is one of the organization's SDP wallets answers 409: pay from an SDP wallet through a recurring payment.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: true,
@@ -899,7 +876,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Prepares the subscriber-signed Solana transaction that cancels a subscription. The transaction must still be signed and submitted by the client.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
@@ -926,7 +902,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Prepares the subscriber-signed Solana transaction that resumes a canceled subscription before revocation. The transaction must still be signed and submitted by the client. A subscription that belongs to a recurring payment answers 409: a recurring payment's cancel is final.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: false,
@@ -953,7 +928,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Prepares the collector-signed Solana subscriptions transfer transaction for an active subscription. The transaction must still be signed and submitted by the collector/fee-payer flow. A subscription that belongs to a recurring payment, or whose subscriber is one of the organization's SDP wallets, answers 409: SDP collects from an SDP wallet only through a recurring payment.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentSubscriptionIdParamsSchema,
       body: {
         required: true,
@@ -979,7 +953,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Retrieves a recurring-payment subscription record.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentSubscriptionIdParamsSchema,
     },
     responses: {
@@ -1001,7 +974,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
     description: "Lists collection attempts for a recurring-payment subscription.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       params: paymentSubscriptionIdParamsSchema,
       query: paymentListSubscriptionCollectionAttemptsQuerySchema,
     },
@@ -1025,7 +997,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Lists generated fiat-to-crypto on-ramp pairs and the providers that support each pair. Supports optional source, destination rail, and provider filters.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: paymentOnrampCurrenciesQuerySchema,
     },
     responses: {
@@ -1048,7 +1019,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "Lists generated crypto-to-fiat off-ramp pairs and the providers that support each pair. Supports optional source rail, destination fiat, and provider filters.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       query: paymentOfframpCurrenciesQuerySchema,
     },
     responses: {
@@ -1097,7 +1067,6 @@ export function registerPaymentsPaths(registry: OpenAPIRegistry) {
       "After the action check (`403`) and body validation (`400`), the checks run in order: a project outside Sandbox gets `403`, an unknown transfer `404`, a transfer that isn't an on-ramp `400`, one that isn't `awaiting_payment` `409`, and one whose provider the project can't use `403` or `503`.",
     security: [{ apiKeyAuth: [] }],
     request: {
-      headers: projectScopeHeaders,
       body: {
         required: true,
         content: jsonContent(simulateSandboxTransferRequestSchema),

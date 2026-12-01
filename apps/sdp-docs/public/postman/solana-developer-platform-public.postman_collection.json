@@ -278,7 +278,7 @@
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/integrations",
-            "description": "Lists the project's integrations and how each reaches the project. A provider is listed only when the project can use it, decided by the same rule that admits its use, so an integration listed here is never refused for availability at its entry point. The project comes from the `x-project-id` header, or from the API key's own project."
+            "description": "Lists the project's integrations and how each reaches the project. A provider is listed only when the project can use it, decided by the same rule that admits its use, so an integration listed here is never refused for availability at its entry point. The project is the one the API key belongs to."
           }
         }
       ]

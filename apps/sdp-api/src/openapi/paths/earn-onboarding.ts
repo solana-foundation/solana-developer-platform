@@ -12,13 +12,7 @@ import {
   onboardingWalletSchema,
 } from "@/routes/earn-onboarding/schemas";
 import { EARN_GROUPS } from "./earn-groups";
-import {
-  DOCS_GROUP,
-  errorResponses,
-  jsonContent,
-  projectScopeHeaders,
-  projectScopeWithRequiredIdempotencyHeaders,
-} from "./helpers";
+import { DOCS_GROUP, errorResponses, jsonContent, requiredIdempotencyHeaders } from "./helpers";
 
 /** Internal only. Earn publication and the Earn shelf remain separately gated. */
 export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
@@ -48,8 +42,8 @@ export function registerEarnOnboardingPaths(registry: OpenAPIRegistry) {
   ) {
     const request: NonNullable<Parameters<OpenAPIRegistry["registerPath"]>[0]["request"]> = {
       params,
-      headers: method === "get" ? projectScopeHeaders : projectScopeWithRequiredIdempotencyHeaders,
     };
+    if (method === "post") request.headers = requiredIdempotencyHeaders;
     if (body !== undefined) request.body = { required: true, content: jsonContent(body) };
     const code = path.endsWith("/documents") ? 201 : 200;
     const responses: NonNullable<Parameters<OpenAPIRegistry["registerPath"]>[0]["responses"]> = {

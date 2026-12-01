@@ -156,7 +156,6 @@ export async function runLive(rawConfig, mode, options = {}) {
   const api = async (path, body, idempotencyKey) => {
     const headers = {
       Authorization: `Bearer ${apiKey}`,
-      "X-Project-ID": config.projectId,
       "Content-Type": "application/json",
     };
     if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
