@@ -11,7 +11,7 @@ import { unified } from "unified";
 import { z } from "zod";
 import generatedExamples from "@/generated/api-examples.json";
 import { apiExampleOf, type GuideApiExamples, renderApiExample } from "./api-example";
-import { layoutOperationFields } from "./api-reference-fields";
+import { classedSpan, layoutOperationFields } from "./api-reference-fields";
 import { FACT_SEPARATOR } from "./api-reference-format";
 import { developmentNoticeMarkdown } from "./development-notice";
 import {
@@ -550,12 +550,7 @@ function spacedFacts(value: string): RootContent[] {
     if (index === 0) return text;
     return [
       { type: "text", value: " " },
-      {
-        type: "mdxJsxTextElement",
-        name: "span",
-        attributes: [{ type: "mdxJsxAttribute", name: "className", value: "launch-api-separator" }],
-        children: [{ type: "text", value: "·" }],
-      },
+      classedSpan("launch-api-separator", [{ type: "text", value: "·" }]),
       { type: "text", value: " " },
       ...text,
     ];
@@ -567,15 +562,9 @@ function spacedFacts(value: string): RootContent[] {
  * its method's colour. The Markdown agents get keeps the code span.
  */
 function methodBadge(method: string): RootContent {
-  return {
-    type: "mdxJsxTextElement",
-    name: "span",
-    attributes: [
-      { type: "mdxJsxAttribute", name: "className", value: "launch-api-method" },
-      { type: "mdxJsxAttribute", name: "data-method", value: method },
-    ],
-    children: [{ type: "text", value: method }],
-  };
+  return classedSpan("launch-api-method", [{ type: "text", value: method }], {
+    "data-method": method,
+  });
 }
 
 /**

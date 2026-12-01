@@ -54,11 +54,22 @@ function markClass(node: List | ListItem | Paragraph, className: string): void {
   node.data = { ...node.data, hProperties: { ...node.data?.hProperties, className: [className] } };
 }
 
-function textElement(className: string, children: PhrasingContent[]): TextElement {
+/**
+ * An inline `<span>` around `children`, its class first and then any other string attributes, for
+ * what a reference page shows apart from its Markdown. `remarkDocsBlocks` builds its fact
+ * separators and method badges with it too.
+ */
+export function classedSpan(
+  className: string,
+  children: PhrasingContent[],
+  attributes: Readonly<Record<string, string>> = {}
+): TextElement {
   return {
     type: "mdxJsxTextElement",
     name: "span",
-    attributes: [attribute("className", className)],
+    attributes: Object.entries({ className, ...attributes }).map(([name, value]) =>
+      attribute(name, value)
+    ),
     children,
   };
 }
@@ -220,21 +231,21 @@ function layoutItem(item: ListItem, parts: ItemParts, where: string): void {
  */
 function headChildren({ name, type, required, facts }: FieldHead): PhrasingContent[] {
   const parts = [
-    textElement("launch-api-field-name", [{ type: "text", value: name }]),
-    textElement("launch-api-field-type", [{ type: "text", value: type }]),
+    classedSpan("launch-api-field-name", [{ type: "text", value: name }]),
+    classedSpan("launch-api-field-type", [{ type: "text", value: type }]),
   ];
   if (required) {
-    parts.push(textElement("launch-api-field-required", [{ type: "text", value: REQUIRED_FACT }]));
+    parts.push(classedSpan("launch-api-field-required", [{ type: "text", value: REQUIRED_FACT }]));
   }
   const values = facts.flatMap((node): PhrasingContent[] =>
     node.type === "text" && node.value === VALUE_SEPARATOR
       ? [
-          textElement("visually-hidden", [{ type: "text", value: "," }]),
+          classedSpan("visually-hidden", [{ type: "text", value: "," }]),
           { type: "text", value: " " },
         ]
       : [node]
   );
-  if (values.length > 0) parts.push(textElement("launch-api-field-facts", values));
+  if (values.length > 0) parts.push(classedSpan("launch-api-field-facts", values));
   return parts.flatMap((part, index): PhrasingContent[] =>
     index === 0 ? [part] : [{ type: "text", value: " " }, part]
   );

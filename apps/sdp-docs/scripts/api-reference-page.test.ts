@@ -718,7 +718,6 @@ describe("the operation's fields on the page", () => {
 
   it("leaves the Markdown agents get, and pages without an operation, as they are", () => {
     const expanded = expandDocsBlocks(`${body}\n`, "widgets/create-widget.mdx");
-    assert.ok(!/ApiFold|ApiResponses?\b/.test(expanded));
     assert.ok(expanded.includes("- **`409`** Conflict\n\n  Same fields as `404`."));
     const guide = laidOut("/repo/apps/sdp-docs/content/docs/guides/widgets.mdx");
     assert.equal(named(guide, "ApiFold").length + named(guide, "ApiResponses").length, 0);

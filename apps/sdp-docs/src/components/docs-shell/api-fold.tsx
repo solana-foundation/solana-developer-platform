@@ -14,8 +14,9 @@ export function ApiFold({ label, children }: { label: string; children: ReactNod
       <summary className="launch-api-fold-toggle">
         <ChevronRight className="launch-api-fold-icon" size={14} aria-hidden="true" />
         <span>
-          <span className="launch-api-fold-show">Show</span>
-          <span className="launch-api-fold-hide">Hide</span> {label}
+          <span className="launch-api-fold-show">Show </span>
+          <span className="launch-api-fold-hide">Hide </span>
+          {label}
         </span>
       </summary>
       <div className="launch-api-fold-body">{children}</div>
