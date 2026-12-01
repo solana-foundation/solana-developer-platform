@@ -1,7 +1,12 @@
+"use client";
+
 import { cn } from "@sdp/ui/cn";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import { useLastDashboardRead } from "@/lib/dashboard-read";
+import { custodyQueryKeys } from "./custody-query-key";
+import type { WalletListEntry } from "./wallet-list-schema";
 
 const TWO_ITEMS = ["one", "two"] as const;
 const THREE_ITEMS = ["one", "two", "three"] as const;
@@ -92,13 +97,22 @@ export function WalletsToolbarRowHold({ loading }: { loading: boolean }) {
   );
 }
 
-/** The Wallets list's cards while the list loads. */
+/** How many cards the list's skeleton draws when the Project's wallets have not been read yet. */
+const UNREAD_WALLET_CARDS = 4;
+
+/**
+ * The Wallets list's cards while the list loads: as many as the list had when it was last read
+ * in this session, so the cards that arrive land on the placeholders that stood for them.
+ */
 export function WalletCardsSkeleton() {
+  const lastRead = useLastDashboardRead<WalletListEntry[]>(custodyQueryKeys.wallets());
+  const count = lastRead === undefined ? UNREAD_WALLET_CARDS : lastRead.length;
   return (
     <LoadingRegion layout="wallets-overview">
       <div className="grid gap-5 sm:grid-cols-2">
-        {FOUR_ITEMS.map((item) => (
-          <WalletCardSkeleton key={item} />
+        {Array.from({ length: count }, (_, index) => (
+          // biome-ignore lint/suspicious/noArrayIndexKey: placeholder cards have no identity.
+          <WalletCardSkeleton key={index} />
         ))}
       </div>
     </LoadingRegion>

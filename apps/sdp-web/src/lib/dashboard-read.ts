@@ -30,6 +30,17 @@ export type DashboardRead<Data> = (
 const REMOUNT_DEDUPE_MS = 2_000;
 
 /**
+ * What the browser last read for a key, without reading it or subscribing to it. For a
+ * placeholder that should take the shape of what is about to appear, such as a skeleton with as
+ * many rows as the list had last time. Undefined when the key has not been read in this session.
+ */
+export function useLastDashboardRead<Data>(key: Key): Data | undefined {
+  const { cache } = useSWRConfig();
+  const value: DashboardReadValue<Data> | undefined = cache.get(unstable_serialize(key))?.data;
+  return value?.data;
+}
+
+/**
  * Reads dashboard data the browser owns. Every screen showing the same data passes the same
  * key, so they share one cache entry, one request and one refresh. A page may seed the key from
  * the server with `DashboardReadSeeds`.
