@@ -327,7 +327,7 @@ function TransactionParties({
             {t(`DashboardPayments.transactions.modules.${transaction.module}` as MessageKey)}
           </RecordRow>
         )}
-        {transaction.module === "payments" ? (
+        {transfer ? (
           <RecordRow label={t("DashboardPayments.transactionDetail.networkFee")}>
             <NetworkFee fee={transfer?.fee} />
           </RecordRow>
@@ -474,7 +474,7 @@ export function TransactionDetailWorkspace({
       <TransactionRecord
         transaction={transaction}
         transfer={null}
-        refreshFailedReadAt={null}
+        transferNotice={null}
         issuedTokensByMint={issuedTokensByMint}
         counterpartyName={counterpartyName}
       />
@@ -504,21 +504,28 @@ function PaymentTransactionRecord({
     case "loading":
       return <PaymentTransactionDetailSkeleton />;
     case "error":
+      // The ledger row is in hand; only the transfer's own details are missing.
       return (
-        <DashboardWorkspaceOverviewPanel>
-          <ReadLoadFailed
-            message={t("DashboardPayments.transactionDetail.loadFailedTitle")}
-            validating={read.validating}
-            onRetry={read.refresh}
-          />
-        </DashboardWorkspaceOverviewPanel>
+        <TransactionRecord
+          transaction={transaction}
+          transfer={null}
+          transferNotice={
+            <ReadLoadFailed
+              message={t("DashboardPayments.transactionDetail.transferLoadFailed")}
+              validating={read.validating}
+              onRetry={read.refresh}
+            />
+          }
+          issuedTokensByMint={issuedTokensByMint}
+          counterpartyName={counterpartyName}
+        />
       );
     case "ready":
       return (
         <TransactionRecord
           transaction={transaction}
           transfer={read.data}
-          refreshFailedReadAt={read.refreshError ? read.readAt : null}
+          transferNotice={read.refreshError ? <ReadRefreshFailed readAt={read.readAt} /> : null}
           issuedTokensByMint={issuedTokensByMint}
           counterpartyName={counterpartyName}
         />
@@ -531,14 +538,15 @@ function PaymentTransactionRecord({
 function TransactionRecord({
   transaction: ledgerTransaction,
   transfer: readTransfer,
-  refreshFailedReadAt,
+  transferNotice,
   issuedTokensByMint,
   counterpartyName,
 }: {
   transaction: UnifiedTransaction;
+  /** Null for a row with no transfer, or a payment whose transfer read failed. */
   transfer: PaymentTransferDetail | null;
-  /** When the transfer shown was read, set only while its latest re-read has failed. */
-  refreshFailedReadAt: number | null;
+  /** Under the state band: why the transfer's details are missing or stale; null when neither. */
+  transferNotice: ReactNode;
   issuedTokensByMint: Record<string, PaymentsIssuedTokenSymbol>;
   /** The contact's name from the project's contacts, when the row carries only its id. */
   counterpartyName: string | null;
@@ -574,11 +582,7 @@ function TransactionRecord({
             ) : undefined
           }
         />
-        {refreshFailedReadAt === null ? null : (
-          <div className="-mt-6">
-            <ReadRefreshFailed readAt={refreshFailedReadAt} />
-          </div>
-        )}
+        {transferNotice === null ? null : <div className="-mt-6">{transferNotice}</div>}
         {transfer ? (
           <RampOpenSale transfer={transfer} walletLabel={walletLabelOf(transaction)} />
         ) : null}

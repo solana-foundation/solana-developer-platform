@@ -1507,6 +1507,7 @@
       "theTokens": "tokens",
       "loadFailedTitle": "Couldn't load this transaction",
       "loadFailedDescription": "The request did not go through. Nothing was changed.",
+      "transferLoadFailed": "Couldn't load this payment's details, such as its fee, addresses and memo. The record below is from the ledger.",
       "why": {
         "pending": "Submitted. Usually settles in under a minute.",
         "processing": "Handed to the network. Not confirmed yet.",
