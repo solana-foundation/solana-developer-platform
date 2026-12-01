@@ -428,14 +428,8 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     providerFetch.mockResolvedValueOnce(
       fireblocksAnswer("BLOCKED", { subStatus: "BLOCKED_BY_POLICY", note: wording })
     );
-    const signer = await byokSigner();
 
-    const refusal = await signer.signTransactions([await sponsoredTransaction("blocked")]).then(
-      () => {
-        throw new Error("The refused transaction was signed");
-      },
-      (error: unknown) => error
-    );
+    const refusal = await refusalOf("blocked by policy");
 
     assert.instanceOf(refusal, AppError);
     expect(refusal).toMatchObject({
@@ -448,22 +442,30 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     expect((await onlyProposal()).state.providerPhase).toBe("failed");
   });
 
+  it("answers a block that is not a policy refusal as 400 SIGNING_BLOCKED without naming the provider, and cancels nothing", async () => {
+    const wording = "Signing is not enabled for this API user";
+    providerFetch.mockResolvedValueOnce(fireblocksAnswer("BLOCKED", { note: wording }));
+
+    const refusal = await refusalOf("blocked");
+
+    assert.instanceOf(refusal, AppError);
+    expect(refusal).toMatchObject({ code: "SIGNING_BLOCKED", statusCode: 400 });
+    const response = JSON.stringify(refusal.toResponse());
+    expect(response).not.toContain(wording);
+    expect(response).not.toMatch(/fireblocks/i);
+    expect(sentRequests()).toEqual([CREATE]);
+    expect((await onlyProposal()).state.providerPhase).toBe("failed");
+  });
+
   it.each([
-    ["BLOCKED", "failed"],
     ["REJECTED", "failed"],
     ["CANCELLED", "cancelled"],
   ] as const)(
     "answers a %s verdict as an unexpected error, and cancels nothing",
     async (status, phase) => {
       providerFetch.mockResolvedValueOnce(fireblocksAnswer(status, {}));
-      const signer = await byokSigner();
 
-      const error = await signer.signTransactions([await sponsoredTransaction("refused")]).then(
-        () => {
-          throw new Error("The refused transaction was signed");
-        },
-        (cause: unknown) => cause
-      );
+      const error = await refusalOf("refused");
 
       expect(error).toBeInstanceOf(Error);
       expect(error).not.toBeInstanceOf(AppError);
@@ -614,6 +616,17 @@ async function byokSigner() {
   );
   assertIsTransactionPartialSigner(signer);
   return signer;
+}
+
+/** What the BYOK signer answers for a transaction Fireblocks does not sign. */
+async function refusalOf(memo: string): Promise<unknown> {
+  const signer = await byokSigner();
+  return signer.signTransactions([await sponsoredTransaction(memo)]).then(
+    () => {
+      throw new Error("The refused transaction was signed");
+    },
+    (error: unknown) => error
+  );
 }
 
 /** A transaction its fee payer has signed, waiting on the custody wallet's signature. */

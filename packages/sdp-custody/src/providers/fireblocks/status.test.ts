@@ -49,9 +49,14 @@ describe("fireblocksProposal", () => {
       { phase: "failed", providerId: "tx-1", providerStatus: "FAILED", reason: "provider" },
     ],
     [
-      "BLOCKED with the policy sub-status in another case as the provider's failure",
+      "BLOCKED without a sub-status as a block that is not a policy refusal",
+      { status: "BLOCKED" },
+      { phase: "failed", providerId: "tx-1", providerStatus: "BLOCKED", reason: "blocked" },
+    ],
+    [
+      "BLOCKED with the policy sub-status in another case as a block that is not a policy refusal",
       { status: "BLOCKED", subStatus: "blocked_by_policy" },
-      { phase: "failed", providerId: "tx-1", providerStatus: "BLOCKED", reason: "provider" },
+      { phase: "failed", providerId: "tx-1", providerStatus: "BLOCKED", reason: "blocked" },
     ],
     [
       "an unrecognised status as pending",
@@ -67,17 +72,18 @@ describe("fireblocksProposal", () => {
     expect(verdictOn(answer)).toEqual(verdict);
   });
 
-  it.each(FIREBLOCKS_FAILED_TRANSACTION_STATUSES.filter((status) => !cancelled.has(status)))(
-    "reads %s without a policy sub-status as the provider's failure",
-    (status) => {
-      expect(verdictOn({ status })).toEqual({
-        phase: "failed",
-        providerId: "tx-1",
-        providerStatus: status,
-        reason: "provider",
-      });
-    }
-  );
+  it.each(
+    FIREBLOCKS_FAILED_TRANSACTION_STATUSES.filter(
+      (status) => !cancelled.has(status) && status !== "BLOCKED"
+    )
+  )("reads %s as the provider's failure", (status) => {
+    expect(verdictOn({ status })).toEqual({
+      phase: "failed",
+      providerId: "tx-1",
+      providerStatus: status,
+      reason: "provider",
+    });
+  });
 
   it.each(FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES)("reads %s as cancelled", (status) => {
     expect(verdictOn({ status })).toEqual({
