@@ -9,6 +9,7 @@ import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
+import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import {
   getAbortablePromise,
   type SignatureDictionary,
@@ -194,11 +195,7 @@ function throwApiError(cause: unknown, signal: AbortSignal): never {
 /** A read that found no verdict yet: the request is still waiting, or the read carries none. */
 function isUndecidedRead(record: ProviderCallRecord & { outcome: "succeeded" }): boolean {
   if (record.operation !== "proposal.read" && record.operation !== "transfer.read") return false;
-  return (
-    record.verdict === null ||
-    record.verdict.phase === "pending" ||
-    record.verdict.phase === "executing"
-  );
+  return record.verdict === null || !isTerminalCustodyProposalPhase(record.verdict.phase);
 }
 
 function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {
