@@ -65,7 +65,8 @@ export function ReadLoadFailed({
 
 /**
  * The control that re-reads a page's live data: a button whose icon turns while the read runs,
- * beside when the data was last read.
+ * beside when the data was last read. Below `sm` only the button shows, so a one-row toolbar
+ * keeps its width for the search field.
  *
  * @param props.validating - Whether any of the reads it refreshes is in flight.
  * @param props.readAt - When the data shown was last read, or null before a first read.
@@ -102,7 +103,9 @@ export function ReadRefreshControl({
         />
       </Button>
       {readAt === null ? null : (
-        <time dateTime={new Date(readAt).toISOString()}>{formatReadAt(readAt)}</time>
+        <time dateTime={new Date(readAt).toISOString()} className="hidden sm:inline">
+          {formatReadAt(readAt)}
+        </time>
       )}
     </span>
   );

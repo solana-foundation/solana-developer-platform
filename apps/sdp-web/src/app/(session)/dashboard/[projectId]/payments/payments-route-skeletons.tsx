@@ -85,7 +85,9 @@ function ListToolbarSkeleton({ refreshControl }: { refreshControl: boolean }) {
     >
       <SkeletonBlock className="h-control-md w-24 shrink-0 rounded-control" />
       <div className="flex min-w-0 flex-1 items-center gap-3 sm:justify-end">
-        {refreshControl ? <SkeletonBlock className="h-5 w-36 shrink-0" /> : null}
+        {refreshControl ? (
+          <SkeletonBlock className="h-7 w-6 shrink-0 rounded-control sm:h-5 sm:w-36 sm:rounded-md" />
+        ) : null}
         <SkeletonBlock className="h-control-md w-24 shrink-0 rounded-control" />
         <SkeletonBlock className="h-control-md min-w-0 flex-1 rounded-control sm:w-56 sm:flex-none" />
       </div>
