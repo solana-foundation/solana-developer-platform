@@ -48,6 +48,10 @@ export type EarnProviderSettlementHold = z.infer<typeof earnProviderSettlementHo
 export const earnProviderSettlementObservationSchema = z.discriminatedUnion("reason", [
   z.strictObject({ reason: z.literal("not_visible"), httpStatus: z.literal([403, 404]) }),
   z.strictObject({ reason: z.literal("unknown_status"), status: z.string().min(1) }),
+  z.strictObject({
+    reason: z.literal("conflicting_report"),
+    field: z.enum(["identity", "destination", "amount"]),
+  }),
 ]);
 export type EarnProviderSettlementObservation = z.infer<
   typeof earnProviderSettlementObservationSchema
@@ -57,8 +61,8 @@ export type EarnProviderSettlementObservation = z.infer<
 export function providerSettlementHoldFromData(
   data: Record<string, unknown>
 ): EarnProviderSettlementHold | null {
-  const result = earnProviderSettlementHoldSchema.safeParse(data.providerSettlementHold);
-  return result.success ? result.data : null;
+  if (!Object.hasOwn(data, "providerSettlementHold")) return null;
+  return earnProviderSettlementHoldSchema.parse(data.providerSettlementHold);
 }
 
 export const EARN_PROVIDER_REDEMPTION_MODES = ["standard", "instant"] as const;

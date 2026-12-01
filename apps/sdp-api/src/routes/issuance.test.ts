@@ -8625,6 +8625,9 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          preTokenBalances: [],
+          postTokenBalances: [],
+          tokenBalancesKnown: false,
           slot: 100n,
           accountKeys: [TEST_SOLANA_ADDRESSES.wallet2],
           executionResultKnown: true,
@@ -8733,6 +8736,9 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          preTokenBalances: [],
+          postTokenBalances: [],
+          tokenBalancesKnown: false,
           slot: 100n,
           accountKeys: [TEST_SOLANA_ADDRESSES.wallet2],
           executionResultKnown: true,
@@ -8809,6 +8815,9 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          preTokenBalances: [],
+          postTokenBalances: [],
+          tokenBalancesKnown: false,
           slot: 100n,
           accountKeys: [TEST_SOLANA_ADDRESSES.wallet2],
           executionResultKnown: true,
@@ -8883,6 +8892,9 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          preTokenBalances: [],
+          postTokenBalances: [],
+          tokenBalancesKnown: false,
           slot: 100n,
           accountKeys: [TEST_SOLANA_ADDRESSES.wallet2],
           executionResultKnown: true,
@@ -9020,6 +9032,9 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          preTokenBalances: [],
+          postTokenBalances: [],
+          tokenBalancesKnown: false,
           slot: 100n,
           accountKeys: [TEST_SOLANA_ADDRESSES.wallet2],
           executionResultKnown: true,
@@ -9120,6 +9135,9 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          preTokenBalances: [],
+          postTokenBalances: [],
+          tokenBalancesKnown: false,
           slot: 100n,
           accountKeys: [TEST_SOLANA_ADDRESSES.wallet2],
           executionResultKnown: true,
@@ -9389,6 +9407,9 @@ describe("Issuance Routes", () => {
           ]);
         const accountExistsSpy = vi.spyOn(SolanaRpc, "accountExists").mockResolvedValueOnce(true);
         const getTransactionSpy = vi.spyOn(SolanaRpc, "getTransaction").mockResolvedValueOnce({
+          preTokenBalances: [],
+          postTokenBalances: [],
+          tokenBalancesKnown: false,
           slot: 100n,
           accountKeys: [TEST_SOLANA_ADDRESSES.wallet2],
           executionResultKnown: true,

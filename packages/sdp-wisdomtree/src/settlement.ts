@@ -1,4 +1,4 @@
-import { ProviderSettlementMismatchError, providerUnavailable } from "@sdp/earn/errors";
+import { providerUnavailable } from "@sdp/earn/errors";
 import {
   getWisdomTreeOrderByHash,
   WISDOMTREE_SOLANA_BLOCKCHAIN_KEY,
@@ -70,10 +70,7 @@ export async function readWisdomTreeSettlement(
     order.settlement_currency_name !== "USDC" ||
     (order.order_type !== undefined && order.order_type.toLowerCase() !== "primary")
   ) {
-    throw new ProviderSettlementMismatchError(
-      "identity_mismatch",
-      "WisdomTree order differs from its recorded settlement identity"
-    );
+    return { ...candidate, observation: { reason: "conflicting_report", field: "identity" } };
   }
 
   if (!WISDOMTREE_ORDER_STATUSES.some((status) => status === order.status))
@@ -88,10 +85,7 @@ export async function readWisdomTreeSettlement(
   const destination = purchase ? order.issuer_order_hash : order.conversion_order_hash;
   if (destination === undefined || destination === null || destination === "") return candidate;
   if (destination === sourceSignature || !isSignature(destination))
-    throw new ProviderSettlementMismatchError(
-      "identity_mismatch",
-      "WisdomTree returned an invalid destination settlement signature"
-    );
+    return { ...candidate, observation: { reason: "conflicting_report", field: "destination" } };
 
   // Cross-check the completed order's reported output; never book this as a receipt.
   // Incompatible or aggregated delivery stays unresolved rather than overstating it.
@@ -104,9 +98,6 @@ export async function readWisdomTreeSettlement(
     return { ...candidate, destinationSignature: destination, expectedAmount: output.canonical };
   } catch (cause) {
     if (!(cause instanceof TokenAmountError)) throw cause;
-    throw new ProviderSettlementMismatchError(
-      "amount_mismatch",
-      "WisdomTree returned an unusable settled output amount"
-    );
+    return { ...candidate, observation: { reason: "conflicting_report", field: "amount" } };
   }
 }

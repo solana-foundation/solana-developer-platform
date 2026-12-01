@@ -220,9 +220,14 @@ describe("WisdomTree shared settlement capability", () => {
     { conversion_order_hash: OTHER, deposit_hash: OTHER },
   ])("refuses mismatched order identity %j", async (mismatch) => {
     connect({ ...order(), ...mismatch });
-    await expect(client().readProviderSettlement(ctx, deposit)).rejects.toMatchObject({
-      code: "CONFLICT",
+    expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+      destinationSignature: null,
+      observation: { reason: "conflicting_report", field: "identity" },
     });
+    connect(order());
+    expect((await client().readProviderSettlement(ctx, deposit)).destinationSignature).toBe(
+      DESTINATION
+    );
   });
 
   it("does not confuse a matching issuer hash with an opening transfer", async () => {
@@ -232,9 +237,14 @@ describe("WisdomTree shared settlement capability", () => {
       deposit_hash: OTHER,
       issuer_order_hash: SOURCE,
     });
-    await expect(client().readProviderSettlement(ctx, deposit)).rejects.toMatchObject({
-      code: "CONFLICT",
+    expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+      destinationSignature: null,
+      observation: { reason: "conflicting_report", field: "identity" },
     });
+    connect(order());
+    expect((await client().readProviderSettlement(ctx, deposit)).destinationSignature).toBe(
+      DESTINATION
+    );
   });
 
   it.each([null, ""])("waits for a missing issuer delivery hash %j", async (issuer_order_hash) => {
@@ -248,9 +258,14 @@ describe("WisdomTree shared settlement capability", () => {
     "refuses an unusable destination hash %s",
     async (issuer_order_hash) => {
       connect({ ...order(), issuer_order_hash });
-      await expect(client().readProviderSettlement(ctx, deposit)).rejects.toMatchObject({
-        code: "CONFLICT",
+      expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+        destinationSignature: null,
+        observation: { reason: "conflicting_report" },
       });
+      connect(order());
+      expect((await client().readProviderSettlement(ctx, deposit)).destinationSignature).toBe(
+        DESTINATION
+      );
     }
   );
 
@@ -265,9 +280,14 @@ describe("WisdomTree shared settlement capability", () => {
     "refuses an unusable settled share quantity %s",
     async (token_amount) => {
       connect({ ...order(), token_amount });
-      await expect(client().readProviderSettlement(ctx, deposit)).rejects.toMatchObject({
-        code: "CONFLICT",
+      expect(await client().readProviderSettlement(ctx, deposit)).toMatchObject({
+        destinationSignature: null,
+        observation: { reason: "conflicting_report" },
       });
+      connect(order());
+      expect((await client().readProviderSettlement(ctx, deposit)).destinationSignature).toBe(
+        DESTINATION
+      );
     }
   );
 

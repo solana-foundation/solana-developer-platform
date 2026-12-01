@@ -65,13 +65,17 @@ Delivery must land in a later slot than the finalized source transaction. A
 missing source history, execution metadata or token-balance ownership keeps
 settlement pending. An unobservable credit stays pending too.
 
-A finalized receipt with the wrong owner, token account or program, an observed
-non-positive owner credit, a conflicting amount, or an earlier or equal slot is
-held. The operation stays `settling` with
-`error.code: PROVIDER_SETTLEMENT_MISMATCH`.
+With complete token metadata, a finalized receipt with no owner credit is held.
+The same applies to a wrong token account or program, an observed non-positive
+credit, or a delivery slot at or before the finalized source slot. The operation
+stays `settling` with `error.code: PROVIDER_SETTLEMENT_MISMATCH`.
 
-Automatic settlement checks pause for investigation. Contact support; do not
-resubmit the original transaction or treat the hold as proof of nonexecution.
+Conflicting issuer reports, including reported output amounts, remain retryable
+and emit diagnostics. A corrected report can settle through the usual verifier.
+
+For a hold based on finalized chain evidence, automatic checks pause for
+investigation. Contact support; do not resubmit the original transaction or
+treat the hold as proof of nonexecution.
 
 ## Refresh and cancel
 

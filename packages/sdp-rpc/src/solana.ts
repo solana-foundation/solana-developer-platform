@@ -799,6 +799,13 @@ export interface ParsedTransaction {
   instructions: ParsedInstruction[];
 }
 
+/** Normalized RPC receipt; missing token metadata remains distinguishable from empty arrays. */
+export interface FetchedTransaction extends ParsedTransaction {
+  preTokenBalances: ParsedTokenBalance[];
+  postTokenBalances: ParsedTokenBalance[];
+  tokenBalancesKnown: boolean;
+}
+
 /**
  * One `jsonParsed` transaction read, typed by kit's `getTransaction` overload.
  *
@@ -895,7 +902,7 @@ export async function getTransaction(
   rpc: SolanaRpc,
   signature: Signature,
   commitment: "confirmed" | "finalized" = "confirmed"
-): Promise<ParsedTransaction | null> {
+): Promise<FetchedTransaction | null> {
   const response = await withTransientRpcRetry(() =>
     fetchJsonParsedTransaction(rpc, signature, commitment)
   );
@@ -920,6 +927,8 @@ export async function getTransaction(
     fee: response.meta?.fee ?? 0n,
     preBalances: response.meta?.preBalances ?? [],
     postBalances: response.meta?.postBalances ?? [],
+    tokenBalancesKnown:
+      response.meta?.preTokenBalances != null && response.meta.postTokenBalances != null,
     preTokenBalances: (response.meta?.preTokenBalances ?? []).map(toParsedTokenBalance),
     postTokenBalances: (response.meta?.postTokenBalances ?? []).map(toParsedTokenBalance),
     instructions: [...topLevel, ...inner].map(toParsedInstruction),

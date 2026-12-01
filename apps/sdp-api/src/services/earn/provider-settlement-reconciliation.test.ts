@@ -12,6 +12,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-movements.repository";
 import { createPostgresEarnWalletTransactionsRepository } from "@/db/repositories/earn-wallet-transactions.repository";
+import { getLogger } from "@/runtime/logger";
 import { parseJsonRpcRequest } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -157,6 +158,10 @@ async function scenario(direction: EarnMovementDirection) {
   let hasProgram = true;
   let sourceVisible = true;
   let ownerVisible = true;
+  let balancesVisible = true;
+  let creditVisible = true;
+  let providerIdentityValid = true;
+  let providerAmount = "2.5";
   const rpcReads: string[] = [];
   const calls: { method: string; path: string }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -167,7 +172,7 @@ async function scenario(direction: EarnMovementDirection) {
       return Response.json({ access_token: "test-wt-settlement", expires_in: 300 });
     if (url.pathname === `/api/orders/hash/${SOURCE}`)
       return Response.json({
-        exchange_code: fund.exchangeCode,
+        exchange_code: providerIdentityValid ? fund.exchangeCode : "OTHER",
         token_contract_address: fund.mint,
         blockchain: "Solana",
         trade_type: purchase ? "Purchase" : "Sale",
@@ -179,7 +184,7 @@ async function scenario(direction: EarnMovementDirection) {
         conversion_order_hash: purchase ? SOURCE : DESTINATION,
         deposit_hash: SOURCE,
         issuer_order_hash: purchase ? DESTINATION : null,
-        token_amount: "2.5",
+        token_amount: providerAmount,
         net_value: "2.49",
       });
     if (url.toString() === `${rpcUrl}/`) {
@@ -238,20 +243,24 @@ async function scenario(direction: EarnMovementDirection) {
                   fee: 5000,
                   preBalances: [0],
                   postBalances: [0],
-                  preTokenBalances: [],
-                  postTokenBalances: [
-                    {
-                      accountIndex: 0,
-                      mint: tokenMint,
-                      owner: ownerVisible ? OWNER : undefined,
-                      uiTokenAmount: {
-                        amount: destinationAtoms,
-                        decimals,
-                        uiAmount: null,
-                        uiAmountString: purchase ? "2.5" : "2.49",
-                      },
-                    },
-                  ],
+                  preTokenBalances: balancesVisible ? [] : undefined,
+                  postTokenBalances: balancesVisible
+                    ? creditVisible
+                      ? [
+                          {
+                            accountIndex: 0,
+                            mint: tokenMint,
+                            owner: ownerVisible ? OWNER : undefined,
+                            uiTokenAmount: {
+                              amount: destinationAtoms,
+                              decimals,
+                              uiAmount: null,
+                              uiAmountString: purchase ? "2.5" : "2.49",
+                            },
+                          },
+                        ]
+                      : []
+                    : undefined,
                   innerInstructions: [],
                 },
               }
@@ -286,13 +295,29 @@ async function scenario(direction: EarnMovementDirection) {
     allowRetry,
     calls,
     rpcReads,
-    invalidate: (mode: "recipient" | "program" | "zero_credit" | "older" | "same_slot") => {
+    invalidate: (
+      mode: "recipient" | "program" | "zero_credit" | "no_credit" | "older" | "same_slot"
+    ) => {
       destinationVisible = true;
       if (mode === "recipient") hasRecipient = false;
       if (mode === "program") hasProgram = false;
       if (mode === "zero_credit") destinationAtoms = "0";
+      if (mode === "no_credit") creditVisible = false;
       if (mode === "older") destinationSlot = 40;
       if (mode === "same_slot") destinationSlot = 41;
+    },
+    withoutBalances: () => {
+      destinationVisible = true;
+      balancesVisible = false;
+    },
+    restoreBalances: () => {
+      balancesVisible = true;
+    },
+    providerIdentity: (valid: boolean) => {
+      providerIdentityValid = valid;
+    },
+    providerOutput: (amount: string) => {
+      providerAmount = amount;
     },
     hideSource: () => {
       sourceVisible = false;
@@ -316,7 +341,7 @@ async function scenario(direction: EarnMovementDirection) {
 }
 
 describe("WisdomTree through shared provider reconciliation", () => {
-  it.each(["recipient", "program", "zero_credit", "older", "same_slot"] as const)(
+  it.each(["recipient", "program", "zero_credit", "no_credit", "older", "same_slot"] as const)(
     "holds an immutable %s mismatch and stops provider and RPC reads",
     async (mode) => {
       const flow = await scenario("deposit");
@@ -349,7 +374,12 @@ describe("WisdomTree through shared provider reconciliation", () => {
     const flow = await scenario("deposit");
     flow.deliver();
     flow.hideSource();
+    const warn = vi.spyOn(getLogger(), "warn");
     await flow.poll();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "source_status_missing", movementId: expect.any(String) }),
+      expect.any(String)
+    );
     expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
     expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
     await flow.allowRetry();
@@ -357,6 +387,34 @@ describe("WisdomTree through shared provider reconciliation", () => {
     await flow.poll();
     expect(await flow.read()).toMatchObject({ status: "finalized" });
   });
+
+  it("retries missing RPC token metadata without holding a complete empty receipt", async () => {
+    const flow = await scenario("deposit");
+    flow.withoutBalances();
+    await flow.poll();
+    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    await flow.allowRetry();
+    flow.restoreBalances();
+    await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "finalized" });
+  });
+  it.each(["identity", "amount"])(
+    "retries a corrected provider %s report without operator release",
+    async (field) => {
+      const flow = await scenario("deposit");
+      flow.deliver();
+      if (field === "identity") flow.providerIdentity(false);
+      else flow.providerOutput("3");
+      await flow.poll();
+      expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+      expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
+      await flow.allowRetry();
+      flow.providerIdentity(true);
+      flow.providerOutput("2.5");
+      await flow.poll();
+      expect(await flow.read()).toMatchObject({ status: "finalized", shares_out: "2.5" });
+    }
+  );
 
   it("keeps a combined credit pending instead of attributing it to one order", async () => {
     const flow = await scenario("deposit");

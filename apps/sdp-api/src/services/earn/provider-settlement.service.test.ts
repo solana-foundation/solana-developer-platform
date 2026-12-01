@@ -2,7 +2,7 @@ import { supportsProviderSettlement } from "@sdp/earn/capabilities";
 import { ProviderSettlementMismatchError } from "@sdp/earn/errors";
 import type { EarnProviderSettlementCandidate } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
-import type { ParsedTransaction } from "@sdp/rpc/solana";
+import type { FetchedTransaction } from "@sdp/rpc/solana";
 import { deriveAssociatedTokenAddress } from "@sdp/solana/address";
 import type { EarnMovementDirection } from "@sdp/types/earn";
 import { EARN_PROVIDER_SETTLEMENT_MISMATCH_REASONS } from "@sdp/types/earn-provider-orders";
@@ -36,10 +36,11 @@ const candidate = {
   requiredAccount: "usdc",
   phase: "processing" as const,
 };
-function transaction(): ParsedTransaction {
+function transaction(): FetchedTransaction {
   return {
     slot: 42n,
     executionResultKnown: true,
+    tokenBalancesKnown: true,
     err: null,
     accountKeys: ["owner-token-account", "usdc"],
     instructions: [{ programId: "bridge", accounts: [], data: null, parsedType: null, info: null }],
@@ -136,9 +137,33 @@ describe("provider delivery evidence", () => {
 });
 
 describe("incomplete provider token balances", () => {
-  it("keeps an unobservable credit pending", () => {
+  it("holds a complete receipt with no credit for the recorded owner and mint", () => {
     const tx = { ...transaction(), preTokenBalances: [], postTokenBalances: [] };
-    expect(verifyProviderDelivery(movement, position, candidate, tx, 41n)).toBeNull();
+    expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow(
+      "no credit"
+    );
+  });
+  it("logs missing token metadata and leaves it retryable", () => {
+    const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => undefined);
+    expect(
+      verifyProviderDelivery(
+        movement,
+        position,
+        candidate,
+        {
+          ...transaction(),
+          tokenBalancesKnown: false,
+          preTokenBalances: [],
+          postTokenBalances: [],
+        },
+        41n
+      )
+    ).toBeNull();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({ reason: "token_metadata_missing" }),
+      expect.any(String)
+    );
+    warn.mockRestore();
   });
   it.each(["pre", "post", "both"])("keeps missing %s balance ownership pending", (side) => {
     const tx = transaction();
@@ -184,9 +209,10 @@ describe("WisdomTree provider delivery evidence", () => {
       requiredAccount: recipient,
       phase: "processing",
     };
-    const tx: ParsedTransaction = {
+    const tx: FetchedTransaction = {
       slot: 42n,
       executionResultKnown: true,
+      tokenBalancesKnown: true,
       err: null,
       // A classic Transfer has no mint account in its instruction.
       accountKeys: purchase ? [recipient, fund.mint] : [recipient],
@@ -219,7 +245,7 @@ describe("WisdomTree provider delivery evidence", () => {
   );
 
   it.each(["0.5", "2"])("refuses a provider amount of %s against a one-token credit", (amount) => {
-    expect(() =>
+    expect(
       verifyProviderDelivery(
         movement,
         position,
@@ -227,7 +253,7 @@ describe("WisdomTree provider delivery evidence", () => {
         transaction(),
         41n
       )
-    ).toThrow("amount differs");
+    ).toBeNull();
   });
 
   it.each(["deposit", "withdrawal"] as const)(
@@ -238,9 +264,7 @@ describe("WisdomTree provider delivery evidence", () => {
         ...balance,
         amount: (BigInt(balance.amount) * 2n).toString(),
       }));
-      expect(() => verifyProviderDelivery(intent, holding, receipt, tx, 41n)).toThrow(
-        "amount differs"
-      );
+      expect(verifyProviderDelivery(intent, holding, receipt, tx, 41n)).toBeNull();
     }
   );
 

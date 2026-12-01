@@ -226,8 +226,11 @@ Keep provider-specific signing or broadcast orchestration out of the adapter.
   separate evidence. Keep unknown amounts unknown and correlate finalized
   receipts with the original owner, instrument and source action. Delivery must
   land in a later slot than the finalized source. Invalid finalized receipts
-  enter a durable hold; missing RPC history, execution metadata, balance ownership
-  or an unobservable token credit stays pending.
+  enter a durable hold only for contradictions visible in finalized chain data.
+  Complete token metadata with no owner credit is a contradiction; omitted token
+  metadata or balance ownership stays retryable. Mutable provider identity,
+  destination and amount reports remain retryable with diagnostics. Health emits
+  persistent held counts separately from provider poll and delivery lag.
   Settlement uses one destination transaction read while delivery is missing,
   then one additional source-status read once a destination is visible (previously
   one read total). Held rows make no further provider or RPC reads. Quote and
