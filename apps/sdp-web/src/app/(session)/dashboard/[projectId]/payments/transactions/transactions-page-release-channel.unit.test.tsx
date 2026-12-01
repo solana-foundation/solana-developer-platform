@@ -1,12 +1,11 @@
-import {
-  UNIFIED_TRANSACTION_MODULES,
-  type UnifiedTransactionModule,
-} from "@sdp/types/unified-transactions";
-import type { ReactElement } from "react";
+import { UNIFIED_TRANSACTION_MODULES } from "@sdp/types/unified-transactions";
+import { type ComponentProps, isValidElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import TransactionsPage from "@/app/(session)/dashboard/[projectId]/payments/transactions/page";
 import { enabledTransactionModules } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transaction-modules";
+import { TransactionsWorkspace } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transactions-workspace";
 import * as dashboardFlags from "@/flags/dashboard";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import * as sdpApi from "@/lib/sdp-api";
 import { dashboardFlagsAt } from "@/test/release-channel-flags";
 
@@ -20,11 +19,8 @@ vi.mock("@/flags", async (importOriginal) => ({
   issuance: async () => false,
 }));
 
-/** What the page hands its workspace that the release channel decides. */
-type WorkspaceProps = {
-  modules: UnifiedTransactionModule[];
-  initialFilters: { module?: UnifiedTransactionModule };
-};
+type SeedsProps = ComponentProps<typeof DashboardReadSeeds>;
+type WorkspaceProps = ComponentProps<typeof TransactionsWorkspace>;
 
 /** The API paths the page read, so a test can see which module it asked for. */
 const requestedPaths: string[] = [];
@@ -66,11 +62,15 @@ function emptyApiClient(): sdpApi.SdpApiClient {
 
 async function renderStablePage(searchParams: Record<string, string>): Promise<WorkspaceProps> {
   vi.spyOn(dashboardFlags, "getDashboardFlags").mockResolvedValue(dashboardFlagsAt("stable"));
-  // SAFETY: the page returns its workspace element, whose props include `WorkspaceProps`.
-  const element = (await TransactionsPage({
-    searchParams: Promise.resolve(searchParams),
-  })) as ReactElement<WorkspaceProps>;
-  return element.props;
+  const page = await TransactionsPage({ searchParams: Promise.resolve(searchParams) });
+  if (!isValidElement<SeedsProps>(page) || page.type !== DashboardReadSeeds) {
+    throw new Error("The page did not seed its list");
+  }
+  const workspace = page.props.children;
+  if (!isValidElement<WorkspaceProps>(workspace) || workspace.type !== TransactionsWorkspace) {
+    throw new Error("The page did not render the transactions workspace");
+  }
+  return workspace.props;
 }
 
 beforeEach(() => {

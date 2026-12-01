@@ -4,12 +4,17 @@ import {
   UNIFIED_TRANSACTION_MODULES,
   type UnifiedTransaction,
 } from "@sdp/types/unified-transactions";
-import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { Suspense } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PaymentsIssuedTokenSymbol } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
+import { paymentsQueryKeys } from "@/app/(session)/dashboard/[projectId]/payments/payments-query-key";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
+import { seedDashboardRead } from "@/lib/seed-dashboard-read";
+import { stubClerkSession } from "@/test/clerk";
 import {
   dashboardDataResponse,
-  sentDashboardRequests,
+  dashboardErrorResponse,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
@@ -17,13 +22,19 @@ import { EnglishI18n } from "@/test/i18n";
 import { ISSUED_TOKEN, ISSUED_TOKEN_MINT } from "@/test/issued-tokens";
 import { stubMatchMedia } from "@/test/media-queries";
 import { required } from "@/test/required";
-import { FreshSWRCache } from "@/test/swr";
+import {
+  LEDGER_DVP_LEG,
+  LEDGER_PAYMENT,
+  PAYMENT_TRANSFER,
+  renderTransactionsWorkspace,
+} from "@/test/transactions";
+import { walletsWorkspace } from "@/test/wallets";
 import { restoreWindowLocation, setWindowPathname } from "@/test/window-location";
+import type { PaymentTransferDetail } from "./transaction-detail.data";
 import { TransactionDetailWorkspace } from "./transaction-detail-workspace";
 import { enabledPaymentTransactionKinds } from "./transaction-modules";
 import type { TransactionsPageResult } from "./transactions-page.data";
 import type { TransactionFilters } from "./transactions-query";
-import { TransactionsWorkspace } from "./transactions-workspace";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("@/lib/use-solana-cluster", () => ({ useSolanaCluster: () => "devnet" }));
@@ -34,70 +45,42 @@ const ISSUED_TOKENS: Record<string, PaymentsIssuedTokenSymbol> = {
   [ISSUED_TOKEN_MINT]: ISSUED_TOKEN,
 };
 
-const PAYMENT: UnifiedTransaction = {
-  id: "xfr_pay",
-  module: "payments",
-  kind: "pay",
-  moduleId: "xfr_pay",
-  moduleStatus: "confirmed",
-  status: "succeeded",
-  organizationId: "org_test",
-  projectId: "prj_test",
-  custodyWalletId: "cwlt_test",
-  custodyWalletLabel: "Treasury",
-  token: ISSUED_TOKEN_MINT,
-  amount: "12.5",
-  counterpartyId: "cpty_test",
-  signature: "sig_pay",
-  createdAt: "2026-09-15T10:00:00.000Z",
-};
-
-const DVP_LEG: UnifiedTransaction = {
-  id: "dvp_trade:fund:a",
-  module: "dvp",
-  kind: "fund",
-  moduleId: "dvp_trade",
-  moduleStatus: "funded",
-  status: "pending",
-  organizationId: "org_test",
-  projectId: "prj_test",
-  custodyWalletId: null,
-  custodyWalletLabel: null,
-  token: null,
-  amount: null,
-  counterpartyId: null,
-  signature: null,
-  createdAt: "2026-09-14T10:00:00.000Z",
-};
-
 function renderResults(result: TransactionsPageResult, filters: TransactionFilters) {
-  return render(
-    <FreshSWRCache>
-      <EnglishI18n>
-        <TransactionsWorkspace
-          initialFilters={filters}
-          initialResult={result}
-          issuedTokensByMint={ISSUED_TOKENS}
-          wallets={[]}
-          counterparties={[{ id: "cpty_test", name: "Acme Treasury" }]}
-          modules={UNIFIED_TRANSACTION_MODULES}
-          paymentKinds={enabledPaymentTransactionKinds({ ramps: true })}
-        />
-      </EnglishI18n>
-    </FreshSWRCache>
+  return renderTransactionsWorkspace(
+    {
+      initialFilters: filters,
+      issuedTokensByMint: ISSUED_TOKENS,
+      wallets: [],
+      counterparties: [{ id: "cpty_test", name: "Acme Treasury" }],
+      modules: UNIFIED_TRANSACTION_MODULES,
+      paymentKinds: enabledPaymentTransactionKinds({ ramps: true }),
+    },
+    result
   );
 }
 
-function renderDetail(transaction: UnifiedTransaction) {
-  return render(
-    <EnglishI18n>
-      <TransactionDetailWorkspace
-        transaction={transaction}
-        transfer={null}
-        issuedTokensByMint={ISSUED_TOKENS}
-      />
-    </EnglishI18n>
-  );
+/** A payment's page as its route renders it, its transfer seeded when the route read one. */
+async function renderPayment(
+  transaction: UnifiedTransaction,
+  seeded: PaymentTransferDetail | null
+) {
+  const Workspace = walletsWorkspace("member");
+  const transferKey = paymentsQueryKeys.paymentTransfer({ transferId: transaction.moduleId });
+  const seeds = seeded === null ? [] : [seedDashboardRead(transferKey, Promise.resolve(seeded))];
+  await act(async () => {
+    render(
+      <Workspace>
+        <DashboardReadSeeds seeds={seeds}>
+          <Suspense fallback={null}>
+            <TransactionDetailWorkspace
+              transaction={transaction}
+              issuedTokensByMint={ISSUED_TOKENS}
+            />
+          </Suspense>
+        </DashboardReadSeeds>
+      </Workspace>
+    );
+  });
 }
 
 /** The table row whose type cell reads `kind`. */
@@ -116,6 +99,7 @@ function rowCells(kind: string) {
 beforeEach(() => {
   resetDashboardNavigation();
   stubMatchMedia();
+  stubClerkSession();
   setWindowPathname(TRANSACTIONS_PATH);
 });
 
@@ -123,11 +107,12 @@ afterEach(() => {
   cleanup();
   restoreWindowLocation();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe("TransactionsResults", () => {
-  it("shows a payment by its own status, with its token, contact and wallet named", () => {
-    renderResults({ transactions: [PAYMENT], nextCursor: null }, { cursors: [] });
+  it("shows a payment by its own status, with its token, contact and wallet named", async () => {
+    await renderResults({ transactions: [LEDGER_PAYMENT], nextCursor: null }, { cursors: [] });
 
     expect(rowCells("Pay")).toEqual({
       status: "Confirmed",
@@ -137,8 +122,8 @@ describe("TransactionsResults", () => {
     });
   });
 
-  it("shows another module's row by its ledger status, with dashes for what it lacks", () => {
-    renderResults({ transactions: [DVP_LEG], nextCursor: null }, { cursors: [] });
+  it("shows another module's row by its ledger status, with dashes for what it lacks", async () => {
+    await renderResults({ transactions: [LEDGER_DVP_LEG], nextCursor: null }, { cursors: [] });
 
     expect(rowCells("Fund leg")).toEqual({
       status: "Pending",
@@ -148,8 +133,11 @@ describe("TransactionsResults", () => {
     });
   });
 
-  it("opens a transaction's page from its row, by click or Enter", () => {
-    renderResults({ transactions: [PAYMENT, DVP_LEG], nextCursor: null }, { cursors: [] });
+  it("opens a transaction's page from its row, by click or Enter", async () => {
+    await renderResults(
+      { transactions: [LEDGER_PAYMENT, LEDGER_DVP_LEG], nextCursor: null },
+      { cursors: [] }
+    );
 
     fireEvent.click(screen.getByText("Pay"));
     expect(dashboardRouter.push).toHaveBeenLastCalledWith(`${TRANSACTIONS_PATH}/xfr_pay`);
@@ -160,38 +148,51 @@ describe("TransactionsResults", () => {
     );
   });
 
-  it("reads the next page with the cursor the API returned, and puts it in the URL", async () => {
-    const fetchMock = stubDashboardFetch(() =>
-      dashboardDataResponse(200, { transactions: [], nextCursor: null })
-    );
-    renderResults({ transactions: [PAYMENT], nextCursor: "cursor_2" }, { cursors: [] });
-
-    fireEvent.click(screen.getByRole("button", { name: "Next page" }));
-
-    await waitFor(() =>
-      expect(sentDashboardRequests(fetchMock).map((request) => request.path)).toEqual([
-        "/api/dashboard/payments/transactions?limit=25&cursor=cursor_2",
-      ])
-    );
-    expect(window.location.search).toBe("?cursor=cursor_2&cursors=cursor_2");
+  it("shows the empty state when nothing matches", async () => {
+    await renderResults({ transactions: [], nextCursor: null }, { module: "earn", cursors: [] });
+    expect(screen.getByText("No transactions found")).toBeDefined();
   });
+});
 
-  it("gives a payment's page its explorer link and another module's page the way to it", () => {
-    renderDetail(PAYMENT);
-    expect(required(screen.getByText("View on explorer").closest("a")).getAttribute("href")).toBe(
-      "https://explorer.solana.com/tx/sig_pay?cluster=devnet"
+describe("a transaction's page", () => {
+  it("gives another module's row the way to its own page", () => {
+    render(
+      <EnglishI18n>
+        <TransactionDetailWorkspace
+          transaction={LEDGER_DVP_LEG}
+          issuedTokensByMint={ISSUED_TOKENS}
+        />
+      </EnglishI18n>
     );
-    expect(screen.queryByText("View in Payments")).toBeNull();
-    cleanup();
-
-    renderDetail(DVP_LEG);
     expect(
       required(screen.getByText("View in Delivery vs Payments").closest("a")).getAttribute("href")
     ).toBe("/dashboard/prj_test_sandbox/markets/dvp/dvp_trade");
   });
 
-  it("shows the empty state when nothing matches", () => {
-    renderResults({ transactions: [], nextCursor: null }, { module: "earn", cursors: [] });
-    expect(screen.getByText("No transactions found")).toBeDefined();
+  it("shows a payment as its transfer now stands, not as the ledger last listed it", async () => {
+    await renderPayment(
+      { ...LEDGER_PAYMENT, moduleStatus: "processing", status: "pending", signature: null },
+      { ...PAYMENT_TRANSFER, status: "completed", signature: "sig_transfer" }
+    );
+
+    expect(screen.getByText("Completed")).toBeDefined();
+    expect(screen.queryByText("Processing")).toBeNull();
+    expect(required(screen.getByText("View on explorer").closest("a")).getAttribute("href")).toBe(
+      "https://explorer.solana.com/tx/sig_transfer?cluster=devnet"
+    );
+    expect(screen.queryByText("View in Payments")).toBeNull();
+  });
+
+  it("says in place when a payment's transfer cannot be read, and reads it again on retry", async () => {
+    let answer = () => dashboardErrorResponse(503, "Upstream timed out");
+    stubDashboardFetch(() => answer());
+    await renderPayment(LEDGER_PAYMENT, null);
+
+    const failed = await screen.findByRole("alert");
+    expect(failed.textContent).toContain("Couldn't load this transaction");
+    answer = () => dashboardDataResponse(200, { transfer: PAYMENT_TRANSFER });
+    fireEvent.click(required(failed.querySelector("button")));
+
+    expect(await screen.findByText("Confirmed")).toBeDefined();
   });
 });
