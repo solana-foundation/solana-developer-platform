@@ -348,8 +348,8 @@ function acceptedProviderTransitions<
   } as const;
 }
 
-/** The terminal provider outcome each kind owns; the other kind's is unreachable. */
-const CUSTODY_PROPOSAL_OUTCOME_PHASES_BY_KIND = {
+/** The terminal provider outcome foreign to each kind; only the other kind can store it. */
+const CUSTODY_PROPOSAL_FOREIGN_OUTCOME_PHASES_BY_KIND = {
   transfer: "signed",
   sign_only: "completed",
 } as const satisfies Record<CustodyProposalKind, CustodyProposalProviderPhase>;
@@ -357,7 +357,10 @@ const CUSTODY_PROPOSAL_OUTCOME_PHASES_BY_KIND = {
 type ProviderPhaseTransitions = Partial<Record<EventType, readonly CustodyProposalProviderPhase[]>>;
 type ProviderTransitionsFor<Kind extends CustodyProposalKind> = Readonly<
   Record<
-    Exclude<CustodyProposalProviderPhase, (typeof CUSTODY_PROPOSAL_OUTCOME_PHASES_BY_KIND)[Kind]>,
+    Exclude<
+      CustodyProposalProviderPhase,
+      (typeof CUSTODY_PROPOSAL_FOREIGN_OUTCOME_PHASES_BY_KIND)[Kind]
+    >,
     ProviderPhaseTransitions
   >
 >;

@@ -139,6 +139,9 @@ async function recoverProposalPass(
   }
   const cancellationAt = new Date().toISOString();
   if (!canRequestCustodyProposalCancellation(current.proposal.state, cancellationAt)) return true;
+  // Access is resolved before the durable claim: a setup failure proves nothing was sent, so it
+  // surfaces here and the next tick retries, instead of consuming an attempt as ambiguous.
+  const access = await recovery.prepare();
   current = await applyProposalEvent(ledger, current.transfer, current.proposal, {
     type: "cancel_requested",
     at: cancellationAt,
@@ -148,7 +151,7 @@ async function recoverProposalPass(
   // does not settle the payment.
   let accepted: boolean;
   try {
-    accepted = await recovery.cancel(current.transfer.id);
+    accepted = await recovery.cancel(current.transfer.id, access);
   } catch (error) {
     try {
       await recordCancellationResult(ledger, current, {

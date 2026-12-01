@@ -1,4 +1,7 @@
-import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
+import {
+  canRequestCustodyProposalCancellation,
+  isTerminalCustodyProposalPhase,
+} from "@sdp/types/custody-proposals";
 import type { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
 import { conflict } from "@/lib/errors";
@@ -47,36 +50,52 @@ export async function readFireblocksSigningProposal(
   return result;
 }
 
-/** Persist the cancellation attempt before I/O; stale results cannot settle a newer attempt. */
+/**
+ * Resolve account-bound access before the claim, so a setup failure surfaces while nothing is
+ * claimed: only the provider POST runs after the claim, and only its result is uncertain enough
+ * to record ambiguous. The claim persists the attempt before I/O; stale results cannot settle a
+ * newer attempt.
+ */
 export async function cancelFireblocksSigningProposal(
   env: Env,
   repo: FireblocksProposalsRepository,
-  id: string
+  row: FireblocksSigningProposalRow
 ): Promise<{ attempted: boolean; acknowledged: boolean }> {
-  const claimed = await repo.claimCancellation(id);
+  // The caller's row predates this tick's writes: expire, the provider read and concurrent
+  // viewers may have moved it, so re-check the cancellation guard on a fresh read. Access is
+  // resolved only when a claim could actually proceed, never once per tick.
+  const current = await repo.require(row.id);
+  if (!canRequestCustodyProposalCancellation(current.state, new Date().toISOString()))
+    return { attempted: false, acknowledged: false };
+  const canceller = await createOrgTransferProposalCanceller(
+    env,
+    current.organization_id,
+    current.project_id,
+    current.custody_wallet_id,
+    current.binding
+  );
+  // A credential, binding or KMS failure never sent the POST: it throws here, before the claim
+  // consumes an attempt, so the next reconciliation tick can retry immediately.
+  const access = await canceller.prepare();
+  const claimed = await repo.claimCancellation(row.id);
   if (!claimed) return { attempted: false, acknowledged: false };
   const providerId = claimed.state.providerTransactionId;
   if (providerId === null) throw conflict("Fireblocks proposal has no provider transaction");
   let acknowledged: boolean;
   try {
-    const canceller = await createOrgTransferProposalCanceller(
-      env,
-      claimed.organization_id,
-      claimed.project_id,
-      claimed.custody_wallet_id,
-      claimed.binding
-    );
-    acknowledged = await canceller.cancel(providerId);
+    // Only the provider POST can fail here: its result may have been accepted, so it alone
+    // records cancel_ambiguous.
+    acknowledged = await canceller.cancel(providerId, access);
   } catch (error) {
-    await repo.recordCancellation(id, claimed.state.cancelAttempt, "cancel_ambiguous");
+    await repo.recordCancellation(row.id, claimed.state.cancelAttempt, "cancel_ambiguous");
     getLogger().warn(
-      { proposalId: id, ...describeError(error) },
+      { proposalId: row.id, ...describeError(error) },
       "fireblocks_proposal_cancellation_unknown"
     );
     return { attempted: true, acknowledged: false };
   }
   await repo.recordCancellation(
-    id,
+    row.id,
     claimed.state.cancelAttempt,
     acknowledged ? "cancel_accepted" : "cancel_declined"
   );
@@ -108,7 +127,10 @@ export async function pollFireblocksSigningProposal(
   // A dashboard viewer's status-read lease only dedups the provider read; cancellation
   // keeps its own claim, so an open page cannot starve a stopped request's cancellation.
   const readRan = await repo.claimPoll(row.id);
-  if (readRan) await readFireblocksSigningProposal(env, repo, row);
-  await cancelFireblocksSigningProposal(env, repo, row.id);
+  try {
+    if (readRan) await readFireblocksSigningProposal(env, repo, row);
+  } finally {
+    await cancelFireblocksSigningProposal(env, repo, row);
+  }
   return { row: await repo.require(row.id), polled: readRan };
 }

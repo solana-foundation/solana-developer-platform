@@ -21,6 +21,7 @@ import { rootLogger } from "@/runtime/logger";
 import type { AuditLogEntry } from "@/services/audit.service";
 import {
   type CustodyProposalRecovery,
+  type ProposalAccess,
   ProposalAdmissionRefusedError,
 } from "@/services/custody/signing/admitted-proposer";
 import * as ledgerFactory from "@/services/jobs/proposal-recovery-ledger";
@@ -40,6 +41,16 @@ const binding = {
   assetId: "SOL_TEST",
 };
 const NOW = "2026-11-12T00:00:00.000Z";
+/** The account-bound access the recovery's prepare resolves before the durable claim. */
+const access: ProposalAccess = {
+  apiKey: "key_access",
+  apiSecretPem: "secret",
+  vaultAccountId: "0",
+  publicKey: "access-public-key",
+  connectionId: "cconn_original",
+  accountFingerprint: "account_original",
+  assetId: "SOL_TEST",
+};
 function transfer(overrides: Partial<PaymentTransferRow> = {}): PaymentTransferRow {
   return {
     id: "xfr_recovery",
@@ -222,6 +233,7 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
       .fn<CustodyProposalRecovery["read"]>()
       .mockImplementation(async (id) => observation("PENDING_AUTHORIZATION", id)),
     admit: vi.fn<CustodyProposalRecovery["admit"]>().mockResolvedValue(undefined),
+    prepare: vi.fn<CustodyProposalRecovery["prepare"]>().mockResolvedValue(access),
     cancel: vi.fn<CustodyProposalRecovery["cancel"]>().mockResolvedValue(true),
   } satisfies CustodyProposalRecovery;
   const factory = vi.spyOn(signer, "createOrgTransferProposalRecovery").mockResolvedValue(recovery);
@@ -703,6 +715,22 @@ describe("reconcilePendingProposals", () => {
     expect(h.recovery.cancel).not.toHaveBeenCalled();
   });
 
+  it("surfaces an access-setup failure before the claim, never as a cancellation attempt", async () => {
+    const h = harness();
+    h.recovery.admit.mockRejectedValue(revoke());
+    h.recovery.prepare.mockRejectedValue(new Error("KMS unavailable"));
+    await runRecovery();
+    expect(h.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "proposal_recovery_unavailable" }),
+      "proposal_recovery_unavailable"
+    );
+    expect(h.recovery.cancel).not.toHaveBeenCalled();
+    expect(
+      h.transition.mock.calls.filter(([input]) => input.event.type === "cancel_requested")
+    ).toHaveLength(0);
+    expect(h.state().state.authorizationState).toBe("refused");
+  });
+
   it.each(["observed", "admission_refused", "cancel_requested"] as const)(
     "restarts with a fresh provider read after losing the %s CAS to a status observation",
     async (eventType) => {
@@ -720,7 +748,7 @@ describe("reconcilePendingProposals", () => {
       await runRecovery();
       expect(conflicted).toBe(true);
       expect(h.recovery.read).toHaveBeenCalledTimes(2);
-      expect(h.recovery.cancel).toHaveBeenCalledExactlyOnceWith("xfr_recovery");
+      expect(h.recovery.cancel).toHaveBeenCalledExactlyOnceWith("xfr_recovery", access);
       expect(h.state().state.authorizationState).toBe("cancel_acknowledged");
       expect(h.recheck).not.toHaveBeenCalled();
     }
@@ -964,7 +992,7 @@ describe("reconcilePendingProposals", () => {
     await runRecovery();
     expect(h.state().state.refusal).toBeNull();
     expect(h.state("xfr_second").state.authorizationState).toBe("cancel_acknowledged");
-    expect(h.recovery.cancel).toHaveBeenCalledExactlyOnceWith("xfr_second");
+    expect(h.recovery.cancel).toHaveBeenCalledExactlyOnceWith("xfr_second", access);
     expect(h.warn).toHaveBeenCalledExactlyOnceWith(
       expect.objectContaining({
         event: "proposal_recovery_unavailable",
