@@ -33,6 +33,19 @@ export interface AdmissionContext {
   } | null;
 }
 
+export function assertWalletMovementAdmitted(
+  decision: MoneyAdmissionDecision,
+  ids: { movement: MovementId; organizationId: string; projectId: string; custodyWalletId: string }
+): void {
+  assertMovementAdmitted(decision, {
+    surface: "signer",
+    movement: ids.movement,
+    organizationId: ids.organizationId,
+    projectId: ids.projectId,
+    subjectId: ids.custodyWalletId,
+  });
+}
+
 function isSameCredential(
   bound: SignerCredentialBinding,
   current: SignerCredentialBinding | null
@@ -92,12 +105,6 @@ export function admissionCheck(
   return async () => {
     // Both reads are by primary key and independent, so they run together.
     const [decision] = await Promise.all([decide(), assertCredentialUnchanged()]);
-    assertMovementAdmitted(decision, {
-      surface: "signer",
-      movement: context.movement,
-      organizationId: context.organizationId,
-      projectId: context.projectId,
-      subjectId: context.custodyWalletId,
-    });
+    assertWalletMovementAdmitted(decision, context);
   };
 }

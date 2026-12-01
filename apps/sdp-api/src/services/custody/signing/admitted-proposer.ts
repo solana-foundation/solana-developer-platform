@@ -1,5 +1,5 @@
 import { custodyClusterConfig } from "@sdp/custody/cluster-config";
-import { ProviderCallError, type Transfer } from "@sdp/custody/outcome";
+import { ProviderCallError, type ProviderCallFailure, type Transfer } from "@sdp/custody/outcome";
 import type { WalletRef } from "@sdp/custody/provider";
 import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import {
@@ -19,12 +19,9 @@ import type { MovementId } from "@sdp/types/movements";
 import { address } from "@solana/kit";
 import { z } from "zod";
 import { AppError, badRequest, conflict, serviceUnavailable } from "@/lib/errors";
-import {
-  assertMovementAdmitted,
-  type MoneyAdmissionDecision,
-  MoneyMovementRefusedError,
-} from "@/lib/money-admission";
+import { type MoneyAdmissionDecision, MoneyMovementRefusedError } from "@/lib/money-admission";
 import { createFireblocksTransfersFromCredential } from "./provider-adapter-factory";
+import { assertWalletMovementAdmitted } from "./signer-admission";
 import type { CustodyTransfers } from "./wallet-signer";
 
 /**
@@ -284,13 +281,7 @@ export function admittedTransferProposer(
         // Both reads are by primary key and independent, so they run together. The credential is
         // read fresh: nothing captured at prepare time is ever submitted.
         const [decision, live] = await Promise.all([decide(), loadAccess.propose()]);
-        assertMovementAdmitted(decision, {
-          surface: "signer",
-          movement: context.movement,
-          organizationId: context.organizationId,
-          projectId: context.projectId,
-          subjectId: context.custodyWalletId,
-        });
+        assertWalletMovementAdmitted(decision, context);
         assertBoundTo(live, request.intent, request.sourceAddress);
         // Built here, so a credential or wallet that cannot be used refuses before anything is sent.
         transfers = await transfersOf(live, admitted);
@@ -333,13 +324,17 @@ export function proposalWallet(access: ProposalAccess): WalletRef {
   };
 }
 
-/** A provider answer about a transfer other than the one recorded for the payment is a conflict. */
-async function answered<T>(call: Promise<T>): Promise<T> {
+/** A provider answer about a request other than the recorded one is a conflict. */
+export async function refuseMismatchedAnswer<T>(
+  call: Promise<T>,
+  mismatch: readonly ProviderCallFailure[],
+  message: string
+): Promise<T> {
   try {
     return await call;
   } catch (error) {
-    if (error instanceof ProviderCallError && error.kind === "conflict")
-      throw conflict("Fireblocks transaction does not match the payment intent");
+    if (error instanceof ProviderCallError && mismatch.includes(error.kind))
+      throw conflict(message);
     throw error;
   }
 }
@@ -352,11 +347,13 @@ async function readRecorded(
   recorded: RecordedTransfer,
   externalId: string
 ): Promise<Transfer | null> {
-  return answered(
+  return refuseMismatchedAnswer(
     (await transfersOf(access, neverCreates)).read(
       { by: "external_id", id: externalId },
       { wallet: proposalWallet(access), assetId: recorded.assetId }
-    )
+    ),
+    ["conflict"],
+    "Fireblocks transaction does not match the payment intent"
   );
 }
 

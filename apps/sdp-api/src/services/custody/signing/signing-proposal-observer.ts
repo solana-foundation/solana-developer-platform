@@ -1,7 +1,10 @@
-import { ProviderCallError } from "@sdp/custody/outcome";
 import type { ProposalStatus } from "@sdp/custody/provider";
-import { conflict } from "@/lib/errors";
-import { neverCreates, type ProposalAccess, proposalWallet } from "./admitted-proposer";
+import {
+  neverCreates,
+  type ProposalAccess,
+  proposalWallet,
+  refuseMismatchedAnswer,
+} from "./admitted-proposer";
 import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
 
 /**
@@ -34,17 +37,14 @@ export function signingProposalObserver(
   return {
     async status(externalId) {
       const access = await loadAccess();
-      try {
-        return await (await proposalsOf(access)).status(
+      return refuseMismatchedAnswer(
+        (await proposalsOf(access)).status(
           { by: "external_id", id: externalId },
           proposalWallet(access)
-        );
-      } catch (error) {
-        // An answer about another request than the one recorded for this wallet.
-        if (error instanceof ProviderCallError && error.kind === "conflict")
-          throw conflict("Fireblocks proposal identity changed");
-        throw error;
-      }
+        ),
+        ["conflict"],
+        "Fireblocks proposal identity changed"
+      );
     },
     prepare: loadAccess,
     async cancel(providerId, access) {

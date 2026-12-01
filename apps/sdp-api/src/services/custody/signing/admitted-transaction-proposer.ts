@@ -1,4 +1,4 @@
-import { type Proposal, ProviderCallError } from "@sdp/custody/outcome";
+import type { Proposal } from "@sdp/custody/outcome";
 import type { SignRequest } from "@sdp/custody/provider";
 import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
@@ -16,13 +16,15 @@ import {
   getTransactionDecoder,
 } from "@solana/kit";
 import { badRequest, conflict } from "@/lib/errors";
-import { assertMovementAdmitted, type MoneyAdmissionDecision } from "@/lib/money-admission";
+import type { MoneyAdmissionDecision } from "@/lib/money-admission";
 import {
   type ProposalAccess,
   ProposalNotSentError,
+  refuseMismatchedAnswer,
   rethrowProposalAdmissionError,
 } from "./admitted-proposer";
 import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
+import { assertWalletMovementAdmitted } from "./signer-admission";
 
 /** Normalized progress for a sign-only transaction proposal; chain settlement is elsewhere. */
 export interface TransactionProposalObservation {
@@ -152,17 +154,12 @@ function observation(proposal: Proposal, { wallet, transaction }: SignRequest) {
  * A provider answer that is not the recorded sign-only request, shows a broadcast, or carries a
  * signature that is not the wallet's one signature over the prepared transaction is a conflict.
  */
-async function answered<T>(call: Promise<T>): Promise<T> {
-  try {
-    return await call;
-  } catch (error) {
-    if (
-      error instanceof ProviderCallError &&
-      (error.kind === "conflict" || error.kind === "invalid_signature")
-    )
-      throw conflict("Provider proposal does not match its recorded transaction");
-    throw error;
-  }
+function answered<T>(call: Promise<T>): Promise<T> {
+  return refuseMismatchedAnswer(
+    call,
+    ["conflict", "invalid_signature"],
+    "Provider proposal does not match its recorded transaction"
+  );
 }
 
 /**
@@ -182,14 +179,7 @@ export function admittedTransactionProposer(
 ): CustodyTransactionProposer {
   const admit = async (binding: OperationProposalBinding): Promise<ProposalAccess> => {
     try {
-      const decision = await decide();
-      assertMovementAdmitted(decision, {
-        surface: "signer",
-        movement: context.movement,
-        organizationId: context.organizationId,
-        projectId: context.projectId,
-        subjectId: context.custodyWalletId,
-      });
+      assertWalletMovementAdmitted(await decide(), context);
       const live = await access.live();
       assertAccount(live, operationProposalBindingSchema.parse(binding));
       if (live.publicKey !== context.address) throw conflict("Custody source wallet changed");
