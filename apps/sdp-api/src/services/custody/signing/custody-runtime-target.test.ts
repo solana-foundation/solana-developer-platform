@@ -137,15 +137,15 @@ describe("CustodyRuntimeTargets", () => {
     const wallet = await seedConfig({ provider: "fireblocks", projectId: PROJECT_ID });
     const read = mockStoredCredentialRead();
     const targets = new CustodyRuntimeTargets(getDb(env), env, new Map());
-    // A Managed wallet signs: the waist resolves no proposer and reads no credential for it.
+    // A Managed wallet signs: the waist names it a signer and reads no credential for it.
     await expect(
-      targets.getTransferProposerForWalletRecord(
+      targets.getTransferHandleForWalletRecord(
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${wallet.id}`,
         "payments.transfer"
       )
-    ).resolves.toBeNull();
+    ).resolves.toEqual({ kind: "signer" });
     expect(read).not.toHaveBeenCalled();
     expect(fetch).not.toHaveBeenCalled();
   });

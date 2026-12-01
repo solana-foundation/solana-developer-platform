@@ -128,7 +128,7 @@ function spyOnCollaborators() {
     committed: vi.spyOn(idempotency, "markIdempotencyCommitted"),
     sign: vi.spyOn(strategyTransactions, "signPreparedStrategyTransaction"),
     sponsor: vi.spyOn(strategyTransactions, "sponsorPreparedStrategyTransaction"),
-    proposer: vi.spyOn(signers, "createOrgTransactionProposerForCustodyWallet"),
+    transactionHandle: vi.spyOn(signers, "createOrgTransactionHandleForCustodyWallet"),
     strategy: vi.mocked(vi.spyOn(strategies, "getStrategyById"), { partial: true }),
     shelf: vi.spyOn(catalogue, "isStrategyRowOnShelf"),
     depositAdmission: vi.spyOn(depositAdmission, "assertRecordedStrategyDepositAdmitted"),
@@ -273,14 +273,17 @@ function useExistingProposal() {
   claim.attempt.proposalBinding = binding;
   claim.attempt.dispatchStartedAt = "2026-11-18T00:00:00.000Z";
   claim.recoveryRequired = true;
-  mocks.proposer.mockResolvedValue({
-    provider: "fireblocks",
-    address: owner,
-    prepare: mocks.prepareProposal,
-    propose: mocks.propose,
-    read: mocks.readProposal,
-    admit: mocks.admitProposal,
-    cancel: mocks.cancelProposal,
+  mocks.transactionHandle.mockResolvedValue({
+    kind: "transaction_proposer",
+    proposer: {
+      provider: "fireblocks",
+      address: owner,
+      prepare: mocks.prepareProposal,
+      propose: mocks.propose,
+      read: mocks.readProposal,
+      admit: mocks.admitProposal,
+      cancel: mocks.cancelProposal,
+    },
   });
   return binding;
 }
@@ -349,7 +352,7 @@ beforeEach(async () => {
   }));
   mocks.release.mockResolvedValue(true);
   mocks.request.mockResolvedValue(undefined);
-  mocks.proposer.mockResolvedValue(null);
+  mocks.transactionHandle.mockResolvedValue({ kind: "signer" });
   mocks.height.mockResolvedValue(50n);
   mocks.signatureStatus.mockResolvedValue(false);
   mocks.unsent.mockResolvedValue("pending");
@@ -408,7 +411,7 @@ describe("asynchronous operation execution", () => {
       mocks.transition.mock.invocationCallOrder[0] ?? 0
     );
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
     expect(mocks.dispatch).not.toHaveBeenCalled();
     expect(mocks.recordSigned).not.toHaveBeenCalled();
@@ -429,7 +432,7 @@ describe("asynchronous operation execution", () => {
       claim,
       expect.objectContaining({ code: "DEPOSIT_REFUSED" })
     );
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
   });
 
@@ -502,7 +505,7 @@ describe("asynchronous operation execution", () => {
     // The acceptance transaction, not an earlier write, owns signed outbox bytes.
     expect(mocks.recordSigned).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 
@@ -1218,7 +1221,7 @@ describe("operation settlement projection", () => {
       result: { signature: "escrow-signature", settledAmount: null, settlementOutcome: null },
     });
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
     expect(mocks.build).not.toHaveBeenCalled();
   });
@@ -1372,7 +1375,7 @@ describe("live operation exit permission", () => {
       claim,
       expect.objectContaining({ code: "SIGNING_REJECTED" })
     );
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
