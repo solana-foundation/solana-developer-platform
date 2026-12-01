@@ -171,6 +171,15 @@ for (const { name, meta, known } of [
     known: true,
   },
   {
+    name: "successful execution without token metadata",
+    meta: {
+      ...jsonParsedTransactionMeta({ err: null, preTokenBalances: [], postTokenBalances: [] }),
+      preTokenBalances: undefined,
+      postTokenBalances: undefined,
+    },
+    known: true,
+  },
+  {
     name: "failed execution",
     meta: jsonParsedTransactionMeta({
       err: "InsufficientFundsForFee",
@@ -191,5 +200,11 @@ for (const { name, meta, known } of [
 
     assert.ok(parsed);
     assert.equal(parsed.executionResultKnown, known);
+    assert.equal(
+      parsed.tokenBalancesKnown,
+      meta?.preTokenBalances != null && meta.postTokenBalances != null
+    );
+    assert.ok(Array.isArray(parsed.preTokenBalances));
+    assert.ok(Array.isArray(parsed.postTokenBalances));
   });
 }

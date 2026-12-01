@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { EarnCachedVaultComposition } from "./earn-composition";
+import type { EarnStrategyParticipation } from "./earn-participation";
 import type { earnBalanceReadContextSchema } from "./earn-wire";
 import type { SolanaCluster, WellKnownTokenSymbol } from "./well-known-tokens";
 import { WELL_KNOWN_TOKENS } from "./well-known-tokens";
@@ -119,7 +120,7 @@ export interface EarnStrategySlippagePolicy {
   defaultToleranceBps: number;
 }
 
-export interface EarnStrategy {
+export interface EarnStrategy extends EarnStrategyParticipation {
   id: string;
   /**
    * Strategy provider ID. Open string on the read model: catalogue rows

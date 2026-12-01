@@ -51,6 +51,32 @@ Signing or broadcasting outside SDP doesn't update the operation. Send the same
 signed transaction to `/submit` even if you already broadcast it yourself, so
 SDP can track it.
 
+## Provider settlement
+
+An opening transfer can be finalized while its operation stays `settling`.
+Completion requires provider-correlated, finalized delivery to the recorded
+owner. Order estimates and unrelated balance changes do not prove delivery.
+
+Keep polling when an order is missing or inaccessible, or its delivery hash is
+not available yet. A provider refusal or refund status alone does not prove a
+payout, a refund, or that the original transaction never executed.
+
+Delivery must land in a later slot than the finalized source transaction. A
+missing source history, execution metadata or token-balance ownership keeps
+settlement pending. An unobservable credit stays pending too.
+
+With complete token metadata, a finalized receipt with no owner credit is held.
+The same applies to a wrong token account or program, an observed non-positive
+credit, or a delivery slot at or before the finalized source slot. The operation
+stays `settling` with `error.code: PROVIDER_SETTLEMENT_MISMATCH`.
+
+Conflicting issuer reports, including reported output amounts, remain retryable
+and emit diagnostics. A corrected report can settle through the usual verifier.
+
+For a hold based on finalized chain evidence, automatic checks pause for
+investigation. Contact support; do not resubmit the original transaction or
+treat the hold as proof of nonexecution.
+
 ## Refresh and cancel
 
 Both work only while an operation waits for a route choice (`select_option`),
@@ -189,6 +215,10 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
+A position can have a known `shares` balance while its `tokenValue` is absent.
+Treat an unavailable conversion rate, including a reset Hastra price, as unknown
+value. Keep the holding visible; never replace its missing value with zero.
+
 | Cost | What you can know |
 | --- | --- |
 | Network fees and rent | The owner pays them, unless you set a separate `feePayer`, which must also sign. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
@@ -226,9 +256,21 @@ jurisdiction, investor qualification or accreditation, KYC/AML, subscriptions
 and redemptions. The rules differ by product, and Earn has no universal
 compliance approval or jurisdiction screen.
 
-When a provider supports an eligibility check, Earn runs it before building the
-deposit. WisdomTree requires a customer mapping in the same project, an approved
-wallet and access to the selected fund. Its onboarding (KYC/KYB, documents and
+Read `requiresKyc`, `requiresKyb`, `geographicallyRestricted` and `termsUrl`
+on each strategy before offering it. `true` confirms a requirement;
+`false` confirms it is not required for that route; `null` means unknown or
+conditional. These fields do not approve a customer, enforce geography or
+record agreement acceptance. The terms link is a starting point; additional
+product agreements can apply.
+
+Where a provider supports an eligibility check, Earn runs it before building the
+deposit and checks again before broadcasting, including after delayed custody
+signing. A refusal stops new broadcasts while Earn keeps observing any exposed
+signed transaction. Provider outages leave the operation retryable. Eligibility
+can still change before issuer delivery.
+
+WisdomTree requires a customer mapping in the same project, an approved wallet
+and access to the selected fund. Its onboarding (KYC/KYB, documents and
 wallet registration) is a separate issuer workflow. Only an active business
 customer can register a wallet. A retail application alone doesn't make a
 wallet eligible.
