@@ -133,6 +133,12 @@ async function signedByProposal(
   }
   switch (result.phase) {
     case "signed":
+      if (signal.aborted) {
+        // The call ended while the signature was being recorded: nobody receives it.
+        await tracking?.stop(externalId);
+        throw signal.reason;
+      }
+      return result;
     case "failed":
       return result;
     case "cancelled":

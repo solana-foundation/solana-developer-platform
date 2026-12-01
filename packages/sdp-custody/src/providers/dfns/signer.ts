@@ -36,7 +36,7 @@ const SignerErrorCode = {
   REMOTE_API_ERROR: "SIGNER_REMOTE_API_ERROR",
   SIGNER_NOT_INITIALIZED: "SIGNER_NOT_INITIALIZED",
   SIGNING_FAILED: "SIGNER_SIGNING_FAILED",
-} as const;
+} as const satisfies Record<string, `SIGNER_${string}`>;
 
 type SignerErrorCode = (typeof SignerErrorCode)[keyof typeof SignerErrorCode];
 
