@@ -32,8 +32,7 @@ export const fireblocksProvider = {
         path: fireblocksVaultAddressesPath(walletId, custodyClusterConfig().fireblocks.nativeAsset),
       })
     );
-    // SAFETY: the schema requires at least one address.
-    return { address: (answer.addresses[0] as (typeof answer.addresses)[number]).address };
+    return { address: answer.addresses[0].address };
   },
   proposal: {
     async create(send, { wallet, transaction, externalId }): Promise<Proposal> {

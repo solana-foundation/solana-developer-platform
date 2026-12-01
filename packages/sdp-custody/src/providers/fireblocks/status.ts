@@ -1,4 +1,5 @@
 import {
+  isFireblocksBroadcastStatus,
   isFireblocksPolicyRefusal,
   isFireblocksTransactionCancelled,
   isFireblocksTransactionFailed,
@@ -28,11 +29,8 @@ export function fireblocksProposal(transaction: FireblocksTransaction): Proposal
         signature: signatureBytes(getBase16Encoder().encode(message.signature.fullSig)),
       };
     }
-    case "BROADCASTING":
-    case "CONFIRMING":
-    case "COMPLETED":
-      throw broadcastConflict();
     default:
+      if (isFireblocksBroadcastStatus(providerStatus)) throw broadcastConflict();
       if (isFireblocksTransactionCancelled(providerStatus)) {
         return { phase: "cancelled", providerId, providerStatus };
       }

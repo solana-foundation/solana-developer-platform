@@ -1,7 +1,7 @@
 import { z } from "zod";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
-import { type FireblocksTransaction, fireblocksTransactionSchema } from "./api";
+import { fireblocksTransactionSchema } from "./api";
 import { FireblocksApiError, fireblocksRequest } from "./http";
 
 export interface FireblocksTransferAccess {
@@ -25,7 +25,7 @@ const optionalText = z
   .max(256)
   .nullish()
   .transform((value) => value ?? undefined);
-export type FireblocksTransferResult = FireblocksTransaction;
+export type FireblocksTransferResult = z.infer<typeof fireblocksTransactionSchema>;
 const assetSchema = z.object({
   id: z.string().min(1).max(256),
   type: z.string(),

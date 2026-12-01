@@ -101,12 +101,17 @@ export function isFireblocksSignatureAccepted(status: string): boolean {
   return signatureAccepted.has(status);
 }
 
+/** Statuses Fireblocks reports once it is broadcasting a transaction itself. */
+export const FIREBLOCKS_BROADCAST_STATUSES = ["BROADCASTING", "CONFIRMING", "COMPLETED"] as const;
+const broadcastStatuses: ReadonlySet<string> = new Set(FIREBLOCKS_BROADCAST_STATUSES);
+export function isFireblocksBroadcastStatus(status: string): boolean {
+  return broadcastStatuses.has(status);
+}
+
 /** Sign-only proposals stop polling once the signature is accepted or the transaction failed. */
 const signingFinished: ReadonlySet<string> = new Set([
   "SIGNED",
-  "BROADCASTING",
-  "CONFIRMING",
-  "COMPLETED",
+  ...FIREBLOCKS_BROADCAST_STATUSES,
   ...FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
 ]);
 export function isFireblocksSigningFinished(status: string): boolean {

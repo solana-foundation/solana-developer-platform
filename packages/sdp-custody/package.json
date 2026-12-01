@@ -199,11 +199,6 @@
       "import": "./src/providers/privy/sender.ts",
       "default": "./src/providers/privy/sender.ts"
     },
-    "./providers/fireblocks/definition": {
-      "types": "./src/providers/fireblocks/definition.ts",
-      "import": "./src/providers/fireblocks/definition.ts",
-      "default": "./src/providers/fireblocks/definition.ts"
-    },
     "./providers/fireblocks/sender": {
       "types": "./src/providers/fireblocks/sender.ts",
       "import": "./src/providers/fireblocks/sender.ts",

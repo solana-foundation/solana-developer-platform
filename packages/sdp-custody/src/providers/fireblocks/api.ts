@@ -69,7 +69,7 @@ const optionalAmount = z
 
 /** One Fireblocks transaction, as its create and read calls answer. */
 export const fireblocksTransactionSchema = z.object({
-  id: z.string().min(1).max(256),
+  id: z.string().regex(/^[a-zA-Z0-9:_-]{1,128}$/),
   status: z.string().regex(/^[A-Z0-9_]{1,100}$/),
   subStatus: optionalText,
   txHash: optionalText,
@@ -105,6 +105,7 @@ export type FireblocksTransaction = z.infer<typeof fireblocksTransactionSchema>;
 
 export const fireblocksCancelAnswerSchema = z.object({ success: z.boolean() });
 
+/** A vault account holds one Solana address; an answer with none or several names no wallet. */
 export const fireblocksVaultAddressesAnswerSchema = z.object({
-  addresses: z.array(z.object({ address: z.string().refine(isAddress) })).min(1),
+  addresses: z.tuple([z.object({ address: z.string().refine(isAddress) })]),
 });
