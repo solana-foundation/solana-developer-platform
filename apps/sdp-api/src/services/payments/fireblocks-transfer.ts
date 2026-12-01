@@ -72,15 +72,17 @@ function providerFailure(transfer: Transfer): string {
   return `Fireblocks ${transfer.providerStatus}${subStatus}.${next}`;
 }
 
+interface FailureRecord {
+  error: string;
+  providerData: { executionFailure?: { code: "CUSTODY_POLICY_REFUSED" } };
+}
+
 /**
  * What a failed native transfer records. A confirmed policy block keeps the custody policy
  * refusal's message and code, so the row, the dashboard and a replay of its key read like a
  * refused signature (HOO-2478); any other failure keeps Fireblocks' status.
  */
-function failureRecord(transfer: Transfer): {
-  error: string;
-  providerData: { executionFailure?: { code: "CUSTODY_POLICY_REFUSED" } };
-} {
+function failureRecord(transfer: Transfer): FailureRecord {
   if (transfer.phase === "failed" && transfer.reason === "policy") {
     return {
       error: custodyPolicyRefusalMessage("fireblocks"),
@@ -147,7 +149,7 @@ async function persistResult(
     }
   }
   let phase: Extract<CustodyProposalEvent, { type: "observed" }>["phase"];
-  let failure: ReturnType<typeof failureRecord> | null = null;
+  let failure: FailureRecord | null = null;
   switch (transfer.phase) {
     case "completed":
       // Completion reported by a create answer settles nothing: the next read does.
