@@ -2086,6 +2086,47 @@ describe("manual native Fireblocks cancellation", () => {
     expect(await recordedProposal(transfer.id)).toMatchObject({ status: "processing" });
   });
 
+  it.each([
+    [503, 502, "CUSTODY_ERROR"],
+    [401, 400, "BAD_REQUEST"],
+  ] as const)(
+    "answers a Fireblocks %i on the pre-cancel read with %i %s and sends no cancellation",
+    async (fireblocksStatus, status, code) => {
+      const mock = await ready();
+      const transfer = (await (await send()).json()).data.transfer;
+      const original = required(mock.getMockImplementation());
+      let failedReads = 0;
+      mock.mockClear().mockImplementation(async (url, init) => {
+        if (init?.method === "GET" && String(url).includes("/external_tx_id/")) {
+          failedReads += 1;
+          return Response.json({ message: "upstream wording" }, { status: fireblocksStatus });
+        }
+        return original(url, init);
+      });
+      // The production app, so the answer is the API error handler's.
+      const response = await paymentApp.request(
+        `/internal/dashboard/custody/fireblocks/proposals/transfer/${transfer.id}/cancel`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "X-Project-ID": PROJECT_ID,
+            "Content-Type": "application/json",
+            "Idempotency-Key": crypto.randomUUID(),
+          },
+          body: "{}",
+        },
+        testEnv
+      );
+      expect(response.status, await response.clone().text()).toBe(status);
+      const answered = z.object({ error: z.object({ code: z.string() }) });
+      expect(answered.parse(await response.json()).error.code).toBe(code);
+      expect(failedReads).toBeGreaterThan(0);
+      expect(mock.mock.calls.filter(([url]) => String(url).endsWith("/cancel"))).toHaveLength(0);
+      expect(await recordedProposal(transfer.id)).toMatchObject({ status: "processing" });
+    }
+  );
+
   it.each(["earlier", "later", "invalid"] as const)(
     "shows the latest valid cancellation time when the manual marker is %s",
     async (ordering) => {

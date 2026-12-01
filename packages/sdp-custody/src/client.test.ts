@@ -294,7 +294,7 @@ describe("createCustodyClient", () => {
 
     const error = await providerCallError(INVOKE[operation](client));
 
-    expect(error).toMatchObject({ kind: "invalid_signature", mayHaveExecuted: true });
+    expect(error).toMatchObject({ kind: "invalid_signature", outcome: "unknown" });
     expect(records).toEqual([record(operation, { outcome: "failed", cause: error })]);
   });
 
@@ -382,7 +382,7 @@ describe("createCustodyClient", () => {
 
     const error = await providerCallError(INVOKE.sign(client));
 
-    expect(error).toMatchObject({ kind: "no_answer", httpStatus: null, mayHaveExecuted: true });
+    expect(error).toMatchObject({ kind: "no_answer", httpStatus: null, outcome: "unknown" });
     expect(error.cause).toBe(transport);
     expect(records).toEqual([record("sign", { outcome: "failed", cause: error })]);
   });
@@ -459,7 +459,7 @@ describe("createCustodyClient", () => {
     await vi.advanceTimersByTimeAsync(1);
     const error = await failure;
 
-    expect(error).toMatchObject({ kind: "no_answer", mayHaveExecuted: true });
+    expect(error).toMatchObject({ kind: "no_answer", outcome: "unknown" });
     expect(signals.map((signal) => signal.reason)).toEqual([error]);
     expect(records).toEqual([
       { ...record("sign", { outcome: "failed", cause: error }), durationMs: 10_000 },

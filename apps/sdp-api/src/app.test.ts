@@ -1,4 +1,9 @@
 import assert from "node:assert/strict";
+import {
+  PROVIDER_CALL_FAILURES,
+  ProviderCallError,
+  type ProviderCallFailure,
+} from "@sdp/custody/outcome";
 import { SigningError, type SigningErrorCode } from "@sdp/custody/signing";
 import { SdpEarnError, type SdpEarnErrorCode } from "@sdp/earn/errors";
 import { FeePaymentError, type FeePaymentErrorCode } from "@sdp/fee-payment/port";
@@ -11,14 +16,15 @@ import {
 } from "@sdp/rpc/errors";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { HTTPException } from "hono/http-exception";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { createApp, type SdpPlugin } from "@/app";
 import { DatabaseUnavailableError } from "@/db/client";
-import { AppError, isErrorCode } from "@/lib/errors";
+import { AppError, type ErrorCode, isErrorCode } from "@/lib/errors";
 import { type ValidatedBodyContext, validateBody } from "@/middleware/validate";
 import { rootLogger } from "@/runtime/logger";
 import { env as baseEnv } from "@/test/helpers/env";
+import { recordLoggedEvents } from "@/test/helpers/log-events";
 import { rpcHttpError } from "@/test/helpers/rpc-errors";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -678,6 +684,46 @@ const HANDLED_ERRORS: HandledError[] = [
 
 const errorCodeBody = z.object({ error: z.object({ code: z.string() }) });
 
+// Each kind with the provider HTTP status it carries here, and what the caller and the log see.
+const PROVIDER_CALL_ANSWERS = {
+  no_answer: { providerStatus: null, status: 502, code: "CUSTODY_ERROR", logged: "no_answer" },
+  provider_fault: {
+    providerStatus: 503,
+    status: 502,
+    code: "CUSTODY_ERROR",
+    logged: "provider_fault_503",
+  },
+  unreadable_answer: {
+    providerStatus: 207,
+    status: 502,
+    code: "CUSTODY_ERROR",
+    logged: "unreadable_answer_207",
+  },
+  invalid_signature: {
+    providerStatus: 201,
+    status: 502,
+    code: "CUSTODY_ERROR",
+    logged: "invalid_signature_201",
+  },
+  conflict: { providerStatus: 409, status: 409, code: "CONFLICT", logged: "conflict_409" },
+  credential: { providerStatus: 401, status: 400, code: "BAD_REQUEST", logged: "credential_401" },
+  rate_limited: {
+    providerStatus: 429,
+    status: 503,
+    code: "PROVIDER_UNAVAILABLE",
+    logged: "rate_limited_429",
+  },
+  rejected: { providerStatus: 422, status: 502, code: "CUSTODY_ERROR", logged: "rejected_422" },
+} as const satisfies Record<
+  ProviderCallFailure,
+  { providerStatus: number | null; status: number; code: ErrorCode; logged: string }
+>;
+
+/** The whole error object, so a field the handler adds (details, provider wording) fails the parse. */
+const providerCallErrorBody = z.object({
+  error: z.strictObject({ code: z.string(), message: z.string() }),
+});
+
 describe("createApp onError error codes", () => {
   beforeEach(async () => {
     // These requests are anonymous, so they share the per-IP anonymous window
@@ -701,6 +747,42 @@ describe("createApp onError error codes", () => {
       if (status === "own") {
         expect(res.status).toBe(new AppError(code).statusCode);
       }
+    }
+  );
+
+  it.each(
+    Object.keys(PROVIDER_CALL_FAILURES).filter((kind): kind is ProviderCallFailure =>
+      Object.hasOwn(PROVIDER_CALL_FAILURES, kind)
+    )
+  )(
+    "answers a %s provider call failure with its code and none of the provider's answer",
+    async (kind) => {
+      const { providerStatus, status, code, logged } = PROVIDER_CALL_ANSWERS[kind];
+      const thrown = new ProviderCallError(kind, providerStatus, {
+        cause: new Error("Fireblocks answered: vault account frozen"),
+      });
+      const vendorErrors = recordLoggedEvents(["sdp_api_vendor_error"]);
+      onTestFinished(() => {
+        vi.restoreAllMocks();
+      });
+      const app = createApp({ rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY });
+      app.all(HANDLED_ERROR_PATH, () => {
+        throw thrown;
+      });
+
+      const res = await app.request(HANDLED_ERROR_PATH, {}, baseEnv);
+
+      expect(res.status).toBe(status);
+      const { error } = providerCallErrorBody.parse(await res.json());
+      expect(error.code).toBe(code);
+      const answered = JSON.stringify(error);
+      expect(answered.toLowerCase()).not.toContain("fireblocks");
+      expect(answered).not.toContain("vault account frozen");
+      expect(answered).not.toContain(thrown.message);
+      if (providerStatus !== null) expect(answered).not.toContain(String(providerStatus));
+      expect(vendorErrors()).toEqual([
+        ["error", expect.objectContaining({ vendor: "custody", code: logged, status })],
+      ]);
     }
   );
 

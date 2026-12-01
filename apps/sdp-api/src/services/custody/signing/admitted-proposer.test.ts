@@ -337,7 +337,7 @@ describe("proposalRecovery", () => {
     );
     await expect(recovery.cancel(request.externalId, access)).rejects.toMatchObject({
       kind: "no_answer",
-      mayHaveExecuted: true,
+      outcome: "unknown",
     });
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET", "POST"]);
   });
