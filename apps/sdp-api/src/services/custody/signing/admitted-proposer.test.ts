@@ -352,7 +352,7 @@ describe("proposalCanceller", () => {
     const canceller = proposalCanceller(async () => access, intent);
     await expect(canceller.cancel(detail.id, access)).rejects.toMatchObject({
       kind: "no_answer",
-      mayHaveExecuted: true,
+      outcome: "unknown",
     });
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["POST"]);
   });
