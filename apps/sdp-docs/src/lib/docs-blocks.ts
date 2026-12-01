@@ -11,6 +11,8 @@ import { unified } from "unified";
 import { z } from "zod";
 import generatedExamples from "@/generated/api-examples.json";
 import { apiExampleOf, type GuideApiExamples, renderApiExample } from "./api-example";
+import { classedSpan, layoutOperationFields } from "./api-reference-fields";
+import { FACT_SEPARATOR } from "./api-reference-format";
 import { developmentNoticeMarkdown } from "./development-notice";
 import {
   type CustodyProviderEntry,
@@ -421,8 +423,9 @@ function embedGuideExample(
 
 /**
  * Remark plugin for the Fumadocs MDX pipeline; source.config.ts runs it first. On a generated
- * reference page it also lays out what the page shows differently from its Markdown
- * (`referenceNodes`).
+ * reference page it also lays out what the page shows differently from its Markdown: an
+ * operation's fields folded and its statuses as tabs (`layoutOperationFields`), and the nodes
+ * `referenceNodes` restyles.
  */
 export function remarkDocsBlocks(
   options: { surface?: PublicSurface; examples?: GuideApiExamples } = {}
@@ -435,6 +438,8 @@ export function remarkDocsBlocks(
     const pagePublished = isPagePublished(pageData, where, surface);
     const earnPage = pageData.module === "earn" || EARN_REFERENCE_PAGE.test(where);
     const referencePage = REFERENCE_PAGE.test(where);
+    // Before the walk, so it reaches the fields inside the folds and tabs this adds.
+    if (referencePage) layoutOperationFields(tree, where);
     const walk = (parent: Parent) => {
       parent.children = parent.children.flatMap((child) => {
         const block = blockOf(child, where);
@@ -531,9 +536,6 @@ function prepareCode(code: Code, searchable: boolean): void {
   };
 }
 
-/** What separates a field's facts on a generated reference page (scripts/lib/api-reference-page.ts). */
-const FACT_SEPARATOR = " · ";
-
 /** The generated API reference's pages. */
 const REFERENCE_PAGE = /[\\/]content[\\/]docs[\\/]reference[\\/]api[\\/]/;
 const EARN_REFERENCE_PAGE = /(?:^|[\\/])reference[\\/]api[\\/]earn[\\/]/;
@@ -548,12 +550,7 @@ function spacedFacts(value: string): RootContent[] {
     if (index === 0) return text;
     return [
       { type: "text", value: " " },
-      {
-        type: "mdxJsxTextElement",
-        name: "span",
-        attributes: [{ type: "mdxJsxAttribute", name: "className", value: "launch-api-separator" }],
-        children: [{ type: "text", value: "·" }],
-      },
+      classedSpan("launch-api-separator", [{ type: "text", value: "·" }]),
       { type: "text", value: " " },
       ...text,
     ];
@@ -565,15 +562,9 @@ function spacedFacts(value: string): RootContent[] {
  * its method's colour. The Markdown agents get keeps the code span.
  */
 function methodBadge(method: string): RootContent {
-  return {
-    type: "mdxJsxTextElement",
-    name: "span",
-    attributes: [
-      { type: "mdxJsxAttribute", name: "className", value: "launch-api-method" },
-      { type: "mdxJsxAttribute", name: "data-method", value: method },
-    ],
-    children: [{ type: "text", value: method }],
-  };
+  return classedSpan("launch-api-method", [{ type: "text", value: method }], {
+    "data-method": method,
+  });
 }
 
 /**
