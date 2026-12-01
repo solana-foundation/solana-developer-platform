@@ -1117,7 +1117,8 @@ describe("TreasurySolutionsWorkspace", () => {
     ).toBeTruthy();
   });
 
-  it("keeps devnet Kamino rows' details free of a snapshot discovery never had", () => {
+  it("keeps devnet Kamino rows' details free of a snapshot discovery never had", async () => {
+    const user = userEvent.setup();
     renderWorkspace();
 
     // The devnet shelf's instant row shares the mainnet mirror's name: pick
@@ -1132,8 +1133,11 @@ describe("TreasurySolutionsWorkspace", () => {
     const strategyCell = within(instantRow).getAllByRole("cell")[0];
     if (!strategyCell) throw new Error("Expected the strategy cell");
     expect(within(strategyCell).getByText("Kamino · Devnet")).toBeTruthy();
-    expect(
+    await user.click(
       within(strategyCell).getByRole("button", { name: "Show details for Steakhouse USDC" })
+    );
+    expect(
+      await screen.findByText("Composition details are not available for this offering yet.")
     ).toBeTruthy();
   });
 

@@ -1075,6 +1075,7 @@ function StrategyTable({
       field,
     }));
   };
+  const canWrite = useCanWrite();
 
   return (
     <div className={EARN_TABLE_FRAME}>
@@ -1127,17 +1128,23 @@ function StrategyTable({
                 ])}
                 identityClassName={cn(PAYMENTS_TABLE_CELL, TREASURY_STRATEGY_COLUMNS.strategy)}
                 details={<EarnStrategyDetails strategy={strategy} />}
-                action={(close) => (
-                  <StrategyAction
-                    environment={environment}
-                    providerAccess={providerAccess}
-                    strategy={strategy}
-                    onDeposit={(value) => {
-                      close();
-                      onDeposit(value);
-                    }}
-                  />
-                )}
+                // A read-only member's modal footer renders nothing: the same
+                // canWrite gate the actions cell applies.
+                action={
+                  canWrite
+                    ? (close) => (
+                        <StrategyAction
+                          environment={environment}
+                          providerAccess={providerAccess}
+                          strategy={strategy}
+                          onDeposit={(value) => {
+                            close();
+                            onDeposit(value);
+                          }}
+                        />
+                      )
+                    : undefined
+                }
               >
                 <TableCell
                   className={cn(

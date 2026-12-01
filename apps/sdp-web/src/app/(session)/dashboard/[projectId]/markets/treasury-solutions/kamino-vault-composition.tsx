@@ -1,11 +1,11 @@
 "use client";
 
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
+import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
 import {
-  EARN_COMPOSITION_REFRESH_MINUTES,
-  EARN_COMPOSITION_STALE_MINUTES,
-} from "@sdp/types/earn-composition";
-import { formatAllocationWeight } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
+  compositionFreshness,
+  formatAllocationWeight,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { useClientNow } from "@/lib/use-client-now";
@@ -14,23 +14,6 @@ import {
   kaminoDisclosureRows,
   kaminoMarketLabel,
 } from "./kamino-allocations-format";
-
-/** How current a composition snapshot is, named so its message can be selected with a switch. */
-type KaminoCompositionFreshness =
-  | { state: "unknown" }
-  | { state: "stale"; ageMinutes: number }
-  | { state: "fresh" };
-
-function kaminoCompositionFreshness(
-  fetchedAt: string,
-  now: number | null
-): KaminoCompositionFreshness {
-  if (now === null) return { state: "unknown" };
-  const ageMinutes = Math.max(0, Math.ceil((now - Date.parse(fetchedAt)) / 60_000));
-  if (!Number.isFinite(ageMinutes)) return { state: "unknown" };
-  if (ageMinutes > EARN_COMPOSITION_STALE_MINUTES) return { state: "stale", ageMinutes };
-  return { state: "fresh" };
-}
 
 /**
  * The composition tab's content for a Kamino strategy, from the snapshot the
@@ -48,7 +31,7 @@ export function KaminoVaultComposition({
   const timeZone = useTimeZone();
   const now = useClientNow(15_000);
   const asOfLabel = formatKaminoAsOf(allocations.asOf, locale, timeZone);
-  const freshness = kaminoCompositionFreshness(allocations.fetchedAt, now);
+  const freshness = compositionFreshness(allocations.fetchedAt, now);
   let freshnessNote: string;
   switch (freshness.state) {
     case "unknown": {
@@ -80,7 +63,7 @@ export function KaminoVaultComposition({
         <sup aria-hidden="true">*</sup>
       </p>
       <p className="mb-3 opacity-80">{t("DashboardMarkets.treasury.allocationsExplanation")}</p>
-      {/* Keep amounts whole and let long market labels wrap inside the expanded row. */}
+      {/* Keep amounts whole and let long market labels wrap inside the modal tab. */}
       <table className="w-full table-fixed border-collapse">
         <caption className="mb-2 caption-top text-left opacity-80">
           {t("DashboardMarkets.treasury.allocationsShares")}

@@ -1,5 +1,7 @@
 // @vitest-environment jsdom
 
+import type { EarnStrategy } from "@sdp/types/earn";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +10,26 @@ import { EarnStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsRow } from "./strategy-details-disclosure";
 
 afterEach(cleanup);
+
+const strategy: EarnStrategy = {
+  ...earnStrategyParticipation("veda"),
+  id: "strategy",
+  name: "Veda",
+  provider: "veda",
+  providerReference: "fund",
+  sourceKind: "defi",
+  depositMints: ["usdc"],
+  apyType: "variable",
+  liquidityTerm: "instant",
+  status: "active",
+  depositSlippage: null,
+  withdrawalSlippage: null,
+  hostCluster: "devnet",
+  fundable: true,
+  feeSponsored: false,
+  createdAt: "2026-11-18T12:00:00Z",
+  updatedAt: "2026-11-18T12:00:00Z",
+};
 
 function catalogue(names: string[], onDeposit = vi.fn()) {
   return (
@@ -20,7 +42,7 @@ function catalogue(names: string[], onDeposit = vi.fn()) {
               name={name}
               detail="Provider"
               identityClassName=""
-              details={<EarnStrategyDetails />}
+              details={<EarnStrategyDetails strategy={strategy} />}
               action={(close) => (
                 <button
                   type="button"
@@ -67,7 +89,6 @@ describe("strategy details modal", () => {
     expect(within(modal).getByRole("tabpanel", { name: "Timing" })).toBeTruthy();
     await user.keyboard("{Escape}");
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(document.activeElement).toBe(row("Plume"));
   });
 
   it("keeps quick Deposit separate and closes the details modal before its Deposit action", async () => {
@@ -83,21 +104,18 @@ describe("strategy details modal", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("opens on keyboard activation, restores focus, and never opens on hover", async () => {
+  it("opens on keyboard activation and restores focus", async () => {
     const user = userEvent.setup();
     render(catalogue(["Kamino"]));
     const trigger = screen.getByRole("button", { name: "Show details for Kamino" });
-    await user.hover(trigger);
-    expect(screen.queryByRole("dialog")).toBeNull();
-    row("Kamino").focus();
+    trigger.focus();
     await user.keyboard("{Enter}");
     expect(screen.getByRole("dialog")).toBeTruthy();
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Kamino" }))
     );
     await user.keyboard("{Escape}");
-    expect(document.activeElement).toBe(row("Kamino"));
-    trigger.focus();
+    expect(document.activeElement).toBe(trigger);
     await user.keyboard(" ");
     await waitFor(() =>
       expect(document.activeElement).toBe(screen.getByRole("heading", { name: "Kamino" }))

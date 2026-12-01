@@ -101,7 +101,7 @@ describe("Plume cached offering details", () => {
     const result = await client.readStrategyComposition(vault.shareMint);
     assert.deepEqual(result.allocations, [
       { reserve: "credit", marketName: "Credit fund", actualPct: "70" },
-      { reserve: "off-chain", marketName: "Off-chain assets", actualPct: "20" },
+      { reserve: "off-chain", marketName: "off-chain", actualPct: "20" },
     ]);
     assert.equal(result.unallocated.pct, "10");
     assert.equal(result.withdrawalMinimumHours, 24);
@@ -114,6 +114,13 @@ describe("Plume cached offering details", () => {
     const paths = serve(fixture());
     await assert.rejects(client.readStrategyComposition("unapproved"), /approved vault/);
     assert.equal(paths.length, 0);
+  });
+
+  it("fails the read when a holding has no published target name", async () => {
+    const data = fixture();
+    data.positions.positions.yieldAssets[0].slug = "unpublished";
+    serve(data);
+    await assert.rejects(client.readStrategyComposition(vault.shareMint), /unknown holding/);
   });
 
   it("does not turn zero assets into 100% RWA or manufacture liquidity tiers", async () => {
@@ -140,7 +147,7 @@ describe("Plume cached offering details", () => {
     const result = await client.readStrategyComposition(vault.shareMint);
     assert.deepEqual(result.allocations, [
       { reserve: "credit", marketName: "Credit fund", actualPct: "70" },
-      { reserve: "off-chain", marketName: "Off-chain assets", actualPct: "20" },
+      { reserve: "off-chain", marketName: "off-chain", actualPct: "20" },
     ]);
     assert.equal(result.unallocated.pct, "10");
   });

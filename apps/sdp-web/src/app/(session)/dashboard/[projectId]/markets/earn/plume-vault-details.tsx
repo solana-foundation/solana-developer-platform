@@ -1,17 +1,15 @@
 "use client";
 
-import {
-  EARN_COMPOSITION_REFRESH_MINUTES,
-  EARN_COMPOSITION_STALE_MINUTES,
-} from "@sdp/types/earn-composition";
+import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { useMemo } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import type { TranslationValues } from "@/i18n/translate";
+import { formatDateTime } from "@/lib/date-format";
 import { useClientNow } from "@/lib/use-client-now";
-import { formatAllocationWeight } from "./earn-format";
+import { compositionFreshness, formatAllocationWeight } from "./earn-format";
 
 type DetailsSection = "composition" | "liquidity" | "timing";
 
@@ -25,7 +23,6 @@ export function PlumeVaultDetails({
   strategy: Strategy;
   section: DetailsSection;
 }) {
-  if (strategy.provider !== "plume" || strategy.hostCluster !== "mainnet-beta") return null;
   return <PlumeDetailsContent strategy={strategy} section={section} />;
 }
 
@@ -41,30 +38,17 @@ function PlumeDetailsContent({
   const timeZone = useTimeZone();
   const now = useClientNow(15_000);
   const snapshot = strategy.composition;
-  const age =
-    snapshot && now !== null
-      ? Math.max(0, Math.ceil((now - Date.parse(snapshot.asOf)) / 60_000))
-      : null;
-  // Kamino's tab shares this headroom: discovery is not polled here, so an
-  // interval-length threshold would flag a healthy worker's snapshot as delayed
-  // before that cycle's save lands.
-  const isStale = age !== null && age > EARN_COMPOSITION_STALE_MINUTES;
-  const readTimestamp = useMemo(
-    () =>
-      new Intl.DateTimeFormat(locale, {
-        dateStyle: "medium",
-        timeStyle: "short",
-        timeZone,
-      }),
-    [locale, timeZone]
-  );
+  // The shared freshness union, judged on `fetchedAt`: the cache's marker only
+  // moves when a refresh SUCCEEDS, and the threshold carries one full interval
+  // of headroom, as on Kamino's tab.
+  const freshness = compositionFreshness(snapshot?.fetchedAt, now);
   const hasHoldings =
     snapshot && (snapshot.allocations.length > 0 || Number(snapshot.unallocated.pct) > 0);
   return (
     <>
-      {isStale ? (
+      {freshness.state === "stale" ? (
         <p className="mb-4 text-secondary" role="status">
-          {t("DashboardMarkets.plumeDetails.stale", { minutes: age })}
+          {t("DashboardMarkets.plumeDetails.stale", { minutes: freshness.ageMinutes })}
         </p>
       ) : null}
       {section === "composition" ? (
@@ -77,10 +61,10 @@ function PlumeDetailsContent({
           <>
             <p>
               {t("DashboardMarkets.plumeDetails.asOf", {
-                date: readTimestamp.format(new Date(snapshot.asOf)),
+                date: formatDateTime(locale, timeZone, snapshot.asOf) ?? snapshot.asOf,
               })}
             </p>
-            {!isStale ? (
+            {freshness.state !== "stale" ? (
               <p>
                 {t("DashboardMarkets.plumeDetails.freshness", {
                   minutes: EARN_COMPOSITION_REFRESH_MINUTES,
@@ -131,7 +115,11 @@ function PlumeCompositionSection({
       <dl className="divide-y divide-border-subtle">
         {snapshot.allocations.map((holding) => (
           <div key={holding.reserve} className="flex justify-between gap-4 py-2">
-            <dt className="min-w-0 break-words">{holding.marketName}</dt>
+            <dt className="min-w-0 break-words">
+              {holding.reserve === "off-chain"
+                ? t("DashboardMarkets.plumeDetails.offChainAssets")
+                : holding.marketName}
+            </dt>
             <dd className="shrink-0 tabular-nums">
               {formatAllocationWeight(holding.actualPct, locale)}
             </dd>
@@ -161,16 +149,42 @@ function plumeTierDeadlineLabel(
   return t("DashboardMarkets.plumeDetails.businessDays", { days: businessDays });
 }
 
+/** The minimum-wait line: a lone hour stays singular, like the business-day label. */
+function plumeMinimumWaitLabel(
+  hours: number,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  if (hours === 1) return t("DashboardMarkets.plumeDetails.minimumWaitOne", { hours: 1 });
+  return t("DashboardMarkets.plumeDetails.minimumWait", { hours });
+}
+
 /** The liquidity tab: the provider's cumulative redemption commitments by deadline. */
 function PlumeLiquiditySection({ snapshot }: { snapshot: Strategy["composition"] | undefined }) {
   const t = useTranslations();
+  return (
+    <section className="min-w-0">
+      <p className="mb-3 text-secondary">
+        {t("DashboardMarkets.plumeDetails.liquidityExplanation")}
+      </p>
+      <PlumeLiquidityTiers snapshot={snapshot} />
+      <p className="mt-3 text-tertiary">{t("DashboardMarkets.plumeDetails.liquidityNote")}</p>
+    </section>
+  );
+}
+
+/** The tiers table, or the copy for a schedule the provider has not published. */
+function PlumeLiquidityTiers({ snapshot }: { snapshot: Strategy["composition"] | undefined }) {
+  const t = useTranslations();
   const locale = useLocale();
+  // Truncation keeps a commitment from rounding UP to the next dollar, the way
+  // every Earn figure stays honest about ceilings.
   const usd = useMemo(
     () =>
       new Intl.NumberFormat(locale, {
         style: "currency",
         currency: "USD",
         maximumFractionDigits: 0,
+        roundingMode: "trunc",
       }),
     [locale]
   );
@@ -185,33 +199,32 @@ function PlumeLiquiditySection({ snapshot }: { snapshot: Strategy["composition"]
       }),
     [locale]
   );
+  const tiers = snapshot?.liquiditySchedule;
+  if (!tiers) {
+    return (
+      <p className="text-secondary">{t("DashboardMarkets.plumeDetails.liquidityUnavailable")}</p>
+    );
+  }
+  if (tiers.length === 0) {
+    return <p className="text-secondary">{t("DashboardMarkets.plumeDetails.liquidityEmpty")}</p>;
+  }
   return (
-    <section className="min-w-0">
-      <p className="mb-3 text-secondary">
-        {t("DashboardMarkets.plumeDetails.liquidityExplanation")}
-      </p>
-      {snapshot?.liquiditySchedule?.length ? (
-        <dl className="divide-y divide-border-subtle">
-          {snapshot.liquiditySchedule.map((tier) => (
-            <div
-              key={`${tier.date}-${tier.businessDays}`}
-              className="flex items-center justify-between gap-4 py-2"
-            >
-              <dt>
-                {plumeTierDeadlineLabel(tier.businessDays, t)}
-                <span className="block text-tertiary">
-                  {deadline.format(new Date(`${tier.date}T12:00:00Z`))}
-                </span>
-              </dt>
-              <dd className="shrink-0 tabular-nums">{usd.format(tier.liquidityUsd)}</dd>
-            </div>
-          ))}
-        </dl>
-      ) : (
-        <p className="text-secondary">{t("DashboardMarkets.plumeDetails.liquidityUnavailable")}</p>
-      )}
-      <p className="mt-3 text-tertiary">{t("DashboardMarkets.plumeDetails.liquidityNote")}</p>
-    </section>
+    <dl className="divide-y divide-border-subtle">
+      {tiers.map((tier) => (
+        <div
+          key={`${tier.date}-${tier.businessDays}`}
+          className="flex items-center justify-between gap-4 py-2"
+        >
+          <dt>
+            {plumeTierDeadlineLabel(tier.businessDays, t)}
+            <span className="block text-tertiary">
+              {deadline.format(new Date(`${tier.date}T12:00:00Z`))}
+            </span>
+          </dt>
+          <dd className="shrink-0 tabular-nums">{usd.format(tier.liquidityUsd)}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 
@@ -232,9 +245,7 @@ function PlumeTimingSection({ snapshot }: { snapshot: Strategy["composition"] | 
           <dd className="mt-1 text-secondary">
             {snapshot?.withdrawalMinimumHours === undefined
               ? t("DashboardMarkets.plumeDetails.waitUnavailable")
-              : t("DashboardMarkets.plumeDetails.minimumWait", {
-                  hours: snapshot.withdrawalMinimumHours,
-                })}
+              : plumeMinimumWaitLabel(snapshot.withdrawalMinimumHours, t)}
           </dd>
           <dd className="mt-1 text-tertiary">
             {t("DashboardMarkets.plumeDetails.standardTiming")}

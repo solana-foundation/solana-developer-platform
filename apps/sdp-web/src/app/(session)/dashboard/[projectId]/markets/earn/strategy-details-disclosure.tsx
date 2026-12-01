@@ -47,40 +47,37 @@ export function StrategyDetailsRow({
   children,
   details,
   action,
+  disabled,
 }: {
   asset?: { mint: string; symbol: string };
   name: string;
-  detail: ReactNode;
+  detail: string;
   identityClassName: string;
   children: ReactNode;
   details: ReactNode;
   action?: (close: () => void) => ReactNode;
+  /** A definition still loading hides the disclosure instead of opening empty. */
+  disabled?: boolean;
 }) {
   const { detailsId, isOpen, open, close } = useStrategyDisclosure();
   const t = useTranslations();
   return (
     <>
       <TableRow
-        tabIndex={0}
-        aria-haspopup="dialog"
         aria-label={t("DashboardMarkets.strategyDetails.show", { name })}
         data-earn-details-id={detailsId}
-        className="cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-strong"
-        onClick={(event) => {
-          if (!isStrategyRowControl(event.target)) {
-            event.currentTarget.focus();
-            open();
-          }
-        }}
-        onKeyDown={(event) => {
-          if (
-            event.target === event.currentTarget &&
-            (event.key === "Enter" || event.key === " ")
-          ) {
-            event.preventDefault();
-            open();
-          }
-        }}
+        className={
+          disabled
+            ? "cursor-default"
+            : "cursor-pointer focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-border-strong"
+        }
+        onClick={
+          disabled
+            ? undefined
+            : (event) => {
+                if (!isStrategyRowControl(event.target)) open();
+              }
+        }
       >
         <TableCell className={identityClassName}>
           <EarnRowIdentity
@@ -89,7 +86,9 @@ export function StrategyDetailsRow({
             detail={
               <span className="inline-flex max-w-full items-center">
                 <span className="truncate">{detail}</span>
-                <StrategyDetailsTrigger detailsId={detailsId} name={name} onOpen={open} />
+                {disabled ? null : (
+                  <StrategyDetailsTrigger detailsId={detailsId} name={name} onOpen={open} />
+                )}
               </span>
             }
           />

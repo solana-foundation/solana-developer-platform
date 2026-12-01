@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
+
+import type { EarnStrategy } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
+import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
+import { EarnStrategyDetails } from "./earn-strategy-details";
 import { PlumeVaultDetails } from "./plume-vault-details";
 
 const now = Date.parse("2026-12-01T18:00:00Z");
@@ -52,6 +56,8 @@ describe("Plume vault details", () => {
     mount(strategy, "liquidity");
     expect(screen.getByText("Within 1 business day")).toBeTruthy();
     expect(screen.getByText("Scheduled deadline")).toBeTruthy();
+    expect(screen.getByText("Dec 2, 2026")).toBeTruthy();
+    expect(screen.getByText("Dec 15, 2026")).toBeTruthy();
     expect(screen.getByText("$4,000,000")).toBeTruthy();
     expect(screen.getByText(/Amounts are cumulative, shared by all investors/)).toBeTruthy();
   });
@@ -68,10 +74,37 @@ describe("Plume vault details", () => {
   it("flags a stale snapshot without replacing its figures", async () => {
     mount({
       ...strategy,
-      composition: { ...strategy.composition, asOf: new Date(now - 20 * 60_000).toISOString() },
+      composition: {
+        ...strategy.composition,
+        // Freshness is judged on the fetch time — the marker that only moves
+        // when a refresh succeeds — not the provider's older observation time.
+        fetchedAt: new Date(now - 20 * 60_000).toISOString(),
+      },
     });
     expect(await screen.findByText(/Last read 20 minutes ago/)).toBeTruthy();
     expect(screen.getByText("98.0%")).toBeTruthy();
+  });
+
+  it("keeps a one-hour minimum wait singular on the timing tab", () => {
+    mount(
+      {
+        ...strategy,
+        composition: { ...strategy.composition, withdrawalMinimumHours: 1 },
+      },
+      "timing"
+    );
+    expect(screen.getByText(/Minimum wait: 1 hour before eligible/)).toBeTruthy();
+  });
+
+  it("says when no redemption tiers are published yet", () => {
+    mount(
+      {
+        ...strategy,
+        composition: { ...strategy.composition, liquiditySchedule: [] },
+      },
+      "liquidity"
+    );
+    expect(screen.getByText("No redemption tiers are published for this vault yet.")).toBeTruthy();
   });
 
   it("never presents missing data as zero liquidity", async () => {
@@ -88,10 +121,41 @@ describe("Plume vault details", () => {
   });
 
   it("adds no Plume disclosure to other providers or devnet", () => {
-    const view = mount({ ...strategy, provider: "kamino" });
-    expect(view.container.innerHTML).toBe("");
+    // The guard lives in the details router, so this mounts the real one: a
+    // Kamino strategy (mainnet or devnet) renders the shared catalogue copy,
+    // never Plume's figures, deadlines or source link.
+    const kamino = {
+      ...earnStrategyParticipation("kamino"),
+      id: "strategy",
+      name: "Kamino JLP Vault",
+      provider: "kamino",
+      providerReference: "vault",
+      sourceKind: "defi",
+      depositMints: ["usdc"],
+      apyType: "variable",
+      liquidityTerm: "instant",
+      status: "active",
+      depositSlippage: null,
+      withdrawalSlippage: null,
+      hostCluster: "mainnet-beta",
+      fundable: true,
+      feeSponsored: false,
+      createdAt: "2026-11-18T12:00:00Z",
+      updatedAt: "2026-11-18T12:00:00Z",
+      composition: strategy.composition,
+    } satisfies EarnStrategy & Pick<EarnCoreStrategy, "composition">;
+    const mountDetails = (value: EarnStrategy & Pick<EarnCoreStrategy, "composition">) =>
+      render(
+        <I18nProvider locale="en" messages={getMessages("en")}>
+          <EarnStrategyDetails strategy={value} />
+        </I18nProvider>
+      );
+    const view = mountDetails(kamino);
+    expect(screen.queryByText(/Plume liquidity and redemption guide/)).toBeNull();
+    expect(screen.queryByText(/Data read/)).toBeNull();
     view.unmount();
-    const devnet = mount({ ...strategy, hostCluster: "devnet" });
-    expect(devnet.container.innerHTML).toBe("");
+    mountDetails({ ...kamino, hostCluster: "devnet" });
+    expect(screen.queryByText(/Plume liquidity and redemption guide/)).toBeNull();
+    expect(screen.queryByText(/Data read/)).toBeNull();
   });
 });

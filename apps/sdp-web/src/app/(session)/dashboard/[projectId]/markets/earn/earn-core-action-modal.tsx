@@ -344,7 +344,6 @@ function EarnCoreActionContent({
   const t = useTranslations();
   const preparation = useEarnPreparation(props);
   const { prepared, setPrepared } = preparation;
-  const [reviewBusy, setReviewBusy] = useState(false);
   const focusRef = useModalFocus({
     focusKey: details.isOpen ? "provider-details" : (prepared?.id ?? "details"),
     initialFocusSelector: details.isOpen ? "[data-details-heading]" : "[data-modal-focus-target]",
@@ -373,7 +372,7 @@ function EarnCoreActionContent({
                 detailsId={details.detailsId}
                 name={strategyName}
                 onOpen={details.open}
-                disabled={preparation.busy || reviewBusy}
+                disabled={preparation.busy}
               />
             ) : null}
           </p>
@@ -386,7 +385,6 @@ function EarnCoreActionContent({
                   props.onUpdated?.(operation);
                 }}
                 onDone={props.onClose}
-                onPendingChange={setReviewBusy}
                 foreground
                 shareMint={
                   props.kind === "deposit" ? props.strategy.shareMint : props.position.shareMint
@@ -638,7 +636,6 @@ export function EarnOperationReview({
   onDone,
   shareMint,
   foreground,
-  onPendingChange,
 }: {
   operation: Operation;
   onUpdated?: (operation: Operation) => void;
@@ -648,8 +645,6 @@ export function EarnOperationReview({
   shareMint?: string;
   /** Set by the dialog the viewer has open: its recent operation joins the shared one-second observation batch. */
   foreground?: boolean;
-  /** Keeps the hosting dialog's navigation disabled while an operation action is in flight. */
-  onPendingChange?: (pending: boolean) => void;
 }) {
   const t = useTranslations();
   const {
@@ -664,13 +659,6 @@ export function EarnOperationReview({
     operation.terms.expiresAt !== null && Date.parse(operation.terms.expiresAt) <= Date.now();
 
   const { busy, error, act } = useEarnOperationActions(operation, onUpdated, update, refresh);
-  // The review's in-flight flag is live state the hosting dialog gates its own
-  // controls on; reporting it keeps the operation actions owned by the review
-  // that runs them, with nothing but the flag leaving the child.
-  useEffect(() => {
-    // react-doctor-disable-next-line no-prop-callback-in-effect, no-pass-live-state-to-parent -- the flag reports an operation in flight, not render state for the parent to derive from
-    onPendingChange?.(busy);
-  }, [busy, onPendingChange]);
 
   const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
   const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];

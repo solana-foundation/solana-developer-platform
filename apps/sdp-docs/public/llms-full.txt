@@ -1325,7 +1325,8 @@ and approved Plume vaults after their first successful refresh. It describes
 how the vault's reported assets are allocated:
 
 - `allocations[].marketName` names the lending market or underlying asset;
-  `reserve` is its provider identifier (a reserve address or asset slug).
+  `reserve` is its provider identifier (a reserve address, an asset slug, or
+  `off-chain` for the vault's reported off-chain holdings).
 - `allocations[].actualPct` is that holding's percentage of reported vault assets.
   `"90"` means 90%, not a target weight, utilization rate or APY.
 - `unallocated.pct` is the percentage held as liquid assets. For Kamino this is
@@ -1360,8 +1361,9 @@ shared across investors, not additive and not a personal withdrawal quote.
 The schedule may omit an instant tier or stop before later tiers; do not invent
 zeroes or interpolate missing deadlines. An empty schedule has no published tiers.
 
-`composition.withdrawalMinimumHours` is the minimum waiting period for the
-default USDC standard redemption window on Plume. It establishes eligibility,
+The optional `composition.withdrawalMinimumHours` is Plume's minimum waiting
+period for its default USDC standard redemption window; it is absent when that
+window is unavailable. It establishes eligibility,
 not guaranteed settlement. Actual withdrawal completion depends on liquidity
 and cross-chain delivery of USDC to Solana; automatic settlement needs no
 separate claim transaction. SDP's core API and dashboard currently use the
@@ -1370,9 +1372,7 @@ as a selectable SDP withdrawal option.
 
 SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
 estimate does not apply to this route; there is no published fixed end-to-end
-deposit estimate. The dashboard's fixed-size vault details modal separates
-composition, liquidity and timing into tabs. Its timing tab describes the
-standard deposit and withdrawal routes available through SDP.
+deposit estimate.
 
 Sources: [Plume liquidity and redemptions](https://app.plume.org/docs/about/liquidity-and-redemptions),
 [liquidity schedule](https://app.plume.org/docs/developers/api/reference/vaults/slug/liquidity-schedule/get),

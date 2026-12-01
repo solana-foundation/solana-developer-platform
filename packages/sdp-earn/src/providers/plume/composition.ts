@@ -1,4 +1,5 @@
 import {
+  compareDecimalAmounts,
   decimalStringFromNumber,
   divideDecimalAmounts,
   multiplyDecimalAmounts,
@@ -141,15 +142,23 @@ export async function readPlumeComposition(
     }
   }
   const names = new Map(info.targetComposition.map((asset) => [asset.slug, asset.name]));
-  const holdings = positions.positions.yieldAssets.map((asset) => ({
-    reserve: asset.slug,
-    marketName: names.get(asset.slug) ?? asset.slug,
-    value: sumDecimalAmounts(asset.tokens.map(yieldPositionValue)),
-  }));
+  const holdings = positions.positions.yieldAssets.map((asset) => {
+    const name = names.get(asset.slug);
+    // A holding the vault no longer publishes a target name for is a body the
+    // schema cannot vouch for: fail the read so the cache keeps its last
+    // complete observation instead of presenting a bare provider slug.
+    if (name === undefined) throw internalError("Plume reported an unknown holding");
+    return {
+      reserve: asset.slug,
+      marketName: name,
+      value: sumDecimalAmounts(asset.tokens.map(yieldPositionValue)),
+    };
+  });
   if (positions.positions.offChainValue)
     holdings.push({
       reserve: "off-chain",
-      marketName: "Off-chain assets",
+      // Not a name the provider publishes: the dashboard labels this reserve.
+      marketName: "off-chain",
       value: decimalStringFromNumber(positions.positions.offChainValue),
     });
   const liquid = sumDecimalAmounts(positions.positions.liquidAssets.map(liquidPositionValue));
@@ -162,7 +171,7 @@ export async function readPlumeComposition(
     asOf,
     allocations: holdings
       .filter((asset) => asset.value !== "0")
-      .sort((left, right) => Number(right.value) - Number(left.value))
+      .sort((left, right) => compareDecimalAmounts(right.value, left.value))
       .map((asset) => ({
         reserve: asset.reserve,
         marketName: asset.marketName,
