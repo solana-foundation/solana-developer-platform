@@ -44,7 +44,7 @@ export const privyWalletRecordSchema = z
   .object({
     id: z.string().nullish(),
     address: z.string().nullish(),
-    archived_at: z.unknown(),
+    archived_at: z.unknown().optional(),
     chain_type: z.string().nullish(),
     external_id: z.string().nullish(),
   })
