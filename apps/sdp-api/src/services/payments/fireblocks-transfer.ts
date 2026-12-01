@@ -23,6 +23,7 @@ import { legacyFireblocksProposalState } from "@/lib/fireblocks-proposal-compati
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import {
+  CancellationNotSentError,
   type CustodyTransferProposer,
   transferProposalIntentSchema as intentSchema,
   ProposalNotSentError,
@@ -494,8 +495,12 @@ export async function cancelPendingFireblocksTransfer(
   try {
     acknowledged = await canceller.cancel(before.id);
   } catch (error) {
+    // A wrapped access failure never sent the POST; log its cause, not the tag.
     getLogger().warn(
-      { transferId: row.id, ...describeError(error) },
+      {
+        transferId: row.id,
+        ...describeError(error instanceof CancellationNotSentError ? error.cause : error),
+      },
       "fireblocks_transfer_cancellation_unknown"
     );
   }

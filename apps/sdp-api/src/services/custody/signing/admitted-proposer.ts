@@ -72,6 +72,18 @@ export class ProposalNotSentError extends Error {
 }
 
 /**
+ * Thrown when account-bound access could not be resolved before the cancellation POST: nothing
+ * reached the provider, so the outcome is certain, never ambiguous. Wraps the credential,
+ * binding or KMS error.
+ */
+export class CancellationNotSentError extends Error {
+  constructor(cause: unknown) {
+    super("Custody cancellation was not sent", { cause });
+    this.name = "CancellationNotSentError";
+  }
+}
+
+/**
  * The custody waist's other half (ADR 0007, PRO-2435 D2). A wallet whose provider builds, signs
  * and broadcasts its own transfers (Fireblocks BYOK today) is resolved here instead of as a
  * `TransactionSigner`, through the same prelude: exact wallet row, runtime availability, wallet
@@ -369,7 +381,14 @@ export function proposalCanceller(
       return readFireblocksTransfer(runtime, await loadAccess(), externalId);
     },
     async cancel(transactionId) {
-      return cancelFireblocksTransaction(runtime, await loadAccess(), transactionId);
+      let access: ProposalAccess;
+      try {
+        access = await loadAccess();
+      } catch (error) {
+        // Setup sent nothing, so its failures are certain; only the POST below is ambiguous.
+        throw new CancellationNotSentError(error);
+      }
+      return cancelFireblocksTransaction(runtime, access, transactionId);
     },
   };
 }

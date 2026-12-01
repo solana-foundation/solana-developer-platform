@@ -4,6 +4,7 @@ import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-
 import { conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
+import { CancellationNotSentError } from "@/services/custody/signing/admitted-proposer";
 import {
   createOrgTransferProposalCanceller,
   createOrgTransferProposalReader,
@@ -48,8 +49,9 @@ export async function readFireblocksSigningProposal(
 }
 
 /**
- * Resolve the canceller before claiming, so only provider POST failures record ambiguous.
- * The claim persists the attempt before I/O; stale results cannot settle a newer attempt.
+ * Only provider POST failures record ambiguous; access-setup failures prove nothing was sent,
+ * so they propagate instead. The claim persists the attempt before I/O; stale results cannot
+ * settle a newer attempt.
  */
 export async function cancelFireblocksSigningProposal(
   env: Env,
@@ -71,6 +73,9 @@ export async function cancelFireblocksSigningProposal(
   try {
     acknowledged = await canceller.cancel(providerId);
   } catch (error) {
+    // A credential, binding or KMS failure never sent the POST: the outcome is certain,
+    // so only the provider's own failures may record cancel_ambiguous.
+    if (error instanceof CancellationNotSentError) throw error.cause;
     await repo.recordCancellation(row.id, claimed.state.cancelAttempt, "cancel_ambiguous");
     getLogger().warn(
       { proposalId: row.id, ...describeError(error) },

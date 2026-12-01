@@ -7,8 +7,10 @@ import type { MoneyAdmissionDecision } from "@/lib/money-admission";
 import { required } from "@/test/helpers/required";
 import {
   admittedTransferProposer,
+  CancellationNotSentError,
   type ProposalAccess,
   ProposalNotSentError,
+  proposalCanceller,
   proposalReader,
   proposalRecovery,
   proposalRuntime,
@@ -367,5 +369,36 @@ describe("proposalRecovery", () => {
       "connection lost after acceptance"
     );
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET", "POST"]);
+  });
+});
+
+describe("proposalCanceller", () => {
+  const detail = { id: "fb-1", status: "PENDING_AUTHORIZATION", externalTxId: "xfr_1" };
+
+  it("tags access-resolution failures so a setup error is provably unsent", async () => {
+    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>();
+    const canceller = proposalCanceller(
+      async () => {
+        throw new Error("Custody Connection is unavailable");
+      },
+      { ...proposalRuntime, fetch }
+    );
+    const error = await canceller.cancel("fb-1").then(
+      () => undefined,
+      (caught) => caught
+    );
+    expect(error).toBeInstanceOf(CancellationNotSentError);
+    expect(required(error.cause).message).toBe("Custody Connection is unavailable");
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("leaves provider POST failures untagged: they may have been accepted", async () => {
+    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) => {
+      if (init?.method === "POST") throw new Error("connection lost after acceptance");
+      return Response.json(detail);
+    });
+    const canceller = proposalCanceller(async () => access, { ...proposalRuntime, fetch });
+    await expect(canceller.cancel("fb-1")).rejects.toThrow("connection lost after acceptance");
+    expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["POST"]);
   });
 });
