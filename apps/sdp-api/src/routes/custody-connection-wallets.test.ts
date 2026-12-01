@@ -466,7 +466,7 @@ describe("Connection-owned wallet control plane", () => {
     expect(await walletCount()).toBe(before);
     expect(
       await getDb(env).queryOne(
-        "SELECT COUNT(*) AS count FROM audit_logs WHERE resource_type = 'custody_wallet'"
+        "SELECT COUNT(*) AS count FROM audit_logs WHERE metadata::jsonb->>'auditPhase' IS NOT NULL"
       )
     ).toEqual({ count: 0 });
   });
@@ -539,9 +539,11 @@ describe("Connection-owned wallet control plane", () => {
     expect(fetch).toHaveBeenCalledOnce();
     expect(
       await getDb(env).queryMany(
-        "SELECT metadata::jsonb->>'auditPhase' AS phase FROM audit_logs WHERE resource_type = 'custody_wallet'"
+        `SELECT metadata::jsonb->>'auditPhase' AS phase,
+                metadata::jsonb->'target'->>'resourceType' AS target
+         FROM audit_logs WHERE metadata::jsonb->>'auditPhase' IS NOT NULL`
       )
-    ).toEqual([{ phase: "intent" }]);
+    ).toEqual([{ phase: "intent", target: "custody_wallet" }]);
     fetch.mockRestore();
   });
 
