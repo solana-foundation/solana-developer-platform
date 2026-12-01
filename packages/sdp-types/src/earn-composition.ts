@@ -12,6 +12,13 @@ export const EARN_COMPOSITION_REFRESH_MINUTES = 5;
  */
 export const EARN_COMPOSITION_STALE_MINUTES = EARN_COMPOSITION_REFRESH_MINUTES * 2;
 
+/**
+ * The `reserve` (and `marketName`) of a holding the provider values off-chain
+ * as one line, with no published name of its own. Producers report it under
+ * this id and the dashboard labels it.
+ */
+export const EARN_COMPOSITION_OFF_CHAIN_RESERVE = "off-chain";
+
 /** Percent units, not a fraction: "90" means 90% of all vault assets. */
 export const earnCompositionPercentageSchema = z
   .string()

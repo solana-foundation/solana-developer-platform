@@ -141,6 +141,17 @@ monospace is only for code. Use `EARN_TRANSACTION_MODAL_FRAME` for action
 modals. Input steps are forms; money execution requires its own button and
 never submits on Enter.
 
+Every strategy, DeFi vault or RWA fund, opens one details view
+(`EarnStrategyDetails` in the `StrategyDetailsModal` frame). Providers differ
+only in data: the composition snapshot discovery attaches, catalogue fields, and
+their entry in `strategy-details-copy.ts` (wording and a source link, never
+figures). Never branch the view on provider and never add a hover popover: the
+info icon opens the modal by click or keyboard. `hasStrategyDetails` is the one
+rule for showing that icon: holdings, a liquidity schedule or published timing,
+never the catalogue term alone, which the row already states. Sections without
+data are hidden and a lone section drops the tab bar; inside a shown section a
+gap is stated, never an invented or zero figure.
+
 An amount in the strategy's own share mint reads as shares
 (`formatShareAmount`); every other mint formats as itself, never as shares.
 Only statuses `isSdpProgressOperationStatus` (`@sdp/types/operations`) names

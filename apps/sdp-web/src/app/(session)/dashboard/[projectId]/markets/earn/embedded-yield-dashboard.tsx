@@ -49,7 +49,6 @@ import {
   sumDecimalStrings,
 } from "./earn-market-presentation";
 import { EarnSummary } from "./earn-page-blocks";
-import { EarnStrategyDetails } from "./earn-strategy-details";
 import { EARN_TABLE, EARN_TABLE_FRAME } from "./earn-table-layout";
 import { earnVaultHoldingValue } from "./earn-vault-holding";
 import {
@@ -344,14 +343,13 @@ function StrategyRows({
 
   return (
     <Fragment>
-      {/* The shared row handlers; the trigger stays hidden until the strategy's definition loads. */}
+      {/* The shared row handlers; no trigger until the definition loads and has details. */}
       <StrategyDetailsRow
         asset={asset}
         name={strategy.label}
         detail={detail}
         identityClassName={cn(PAYMENTS_TABLE_CELL, COLUMNS.strategy)}
-        details={definition ? <EarnStrategyDetails strategy={definition} /> : null}
-        disabled={definition === undefined}
+        strategy={definition}
       >
         <TableCell className={cn(PAYMENTS_TABLE_CELL, COLUMNS.wallets, "tabular-nums")}>
           {strategy.walletCount}

@@ -2,6 +2,7 @@ import { wellKnownMint } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import {
   earnProviderLabel,
+  formatAllocationWeight,
   formatCompactUsd,
   formatDurationSeconds,
   formatEpochSeconds,
@@ -137,5 +138,31 @@ describe("formatCompactUsd", () => {
   it("shows an unknown or unreadable total as a dash, never zero", () => {
     expect(formatCompactUsd(undefined, "en-US")).toBe("—");
     expect(formatCompactUsd("1e+21", "en-US")).toBe("—");
+  });
+});
+
+describe("formatAllocationWeight", () => {
+  it("shows a live sliver as <0.1% instead of a misleading 0.0%", () => {
+    expect(formatAllocationWeight("0.02", "en")).toBe("<0.1%");
+    expect(formatAllocationWeight("1e-7", "en")).toBe("<0.1%");
+    expect(formatAllocationWeight("0.049", "en")).toBe("<0.1%");
+    expect(formatAllocationWeight("0.05", "en")).toBe("0.1%");
+    expect(formatAllocationWeight("0", "en")).toBe("0.0%");
+  });
+
+  it("reads percent-unit wire values as percents", () => {
+    expect(formatAllocationWeight("23.94", "en")).toBe("23.9%");
+    expect(formatAllocationWeight("0.0613", "en")).toBe("0.1%");
+    expect(formatAllocationWeight("100", "en")).toBe("100.0%");
+  });
+
+  it("keeps an unusable weight a placeholder", () => {
+    expect(formatAllocationWeight(undefined, "en")).toBe("—");
+    expect(formatAllocationWeight("abc", "en")).toBe("—");
+  });
+
+  it("formats in the caller's locale", () => {
+    // `Intl` separates the number and % sign with a non-breaking space.
+    expect(formatAllocationWeight("23.94", "de")).toBe("23,9\u00A0%");
   });
 });

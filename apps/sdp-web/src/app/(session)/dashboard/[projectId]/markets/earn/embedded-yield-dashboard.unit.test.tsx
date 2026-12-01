@@ -107,6 +107,16 @@ function summaryCount(words: string): string | undefined {
   return screen.getByText(words).previousElementSibling?.textContent ?? undefined;
 }
 
+/** The strategy table row a strategy's name sits in. */
+function strategyRowNamed(name: string): HTMLTableRowElement {
+  const row = screen
+    .getAllByText(name)
+    .map((element) => element.closest("tr"))
+    .find((candidate): candidate is HTMLTableRowElement => candidate !== null);
+  if (!row) throw new Error(`Expected the ${name} row`);
+  return row;
+}
+
 afterEach(() => {
   cleanup();
   mocks.summary = undefined;
@@ -162,9 +172,7 @@ describe("EmbeddedYieldDashboard", () => {
     expect(summaryCount("customer wallets")).toBe("3");
     expect(summaryCount("live positions")).toBe("4");
     expect(summaryCount("asset earning")).toBe("1");
-    const strategyRow = screen.getByRole("row", {
-      name: "Show details for USDC Core Yield",
-    });
+    const strategyRow = strategyRowNamed("USDC Core Yield");
     expect(within(strategyRow).getByText("USDC Core Yield")).toBeTruthy();
     expect(within(strategyRow).getByText("$1,250.42")).toBeTruthy();
     expect(within(strategyRow).getByText("Kamino · USDC · Instant")).toBeTruthy();
@@ -217,19 +225,16 @@ describe("EmbeddedYieldDashboard", () => {
 
     renderDashboard();
 
-    const strategyRow = screen.getByRole("row", {
-      name: "Show details for USDC Core Yield",
-    });
+    const strategyRow = strategyRowNamed("USDC Core Yield");
     expect(within(strategyRow).getByText("Kamino · USDC · T+3 days")).toBeTruthy();
     expect(screen.queryByText("Pending")).toBeNull();
 
+    // The row already states T+3 days and the vault reports nothing more, so it
+    // offers no details: no info icon, and a click opens nothing.
+    expect(within(strategyRow).queryByRole("button", { name: /Show details/ })).toBeNull();
     fireEvent.click(strategyRow);
-    const modal = screen.getByRole("dialog", { name: "Details for USDC Core Yield" });
-    fireEvent.click(within(modal).getByRole("tab", { name: "Liquidity" }));
-    expect(within(modal).getByText("T+3 days")).toBeTruthy();
-    expect(screen.queryByRole("region", { name: "USDC Core Yield" })).toBeNull();
-    fireEvent.keyDown(document, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("region", { name: "USDC Core Yield" })).toBeNull();
     fireEvent.click(
       within(strategyRow).getByRole("button", { name: "View customer wallets for USDC Core Yield" })
     );
