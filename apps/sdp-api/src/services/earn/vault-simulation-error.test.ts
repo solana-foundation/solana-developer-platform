@@ -51,6 +51,34 @@ describe("describeVaultSimulationError", () => {
     expect(sponsor.fault).toBe("sponsor");
   });
 
+  it("maps InvalidAccountForFee per fee mode without guessing its cause", () => {
+    // solana-core 4.5 (devnet) answers an unfunded fee payer with this variant,
+    // older runtimes a non-system payer: the copy must hold for both.
+    const wallet = describeVaultSimulationError("InvalidAccountForFee", walletPays);
+    expect(wallet.message).toBe(
+      "the wallet cannot pay the network fee. Send SOL to the wallet and retry."
+    );
+    expect(wallet.raw).toBe('"InvalidAccountForFee"');
+    expect(wallet.fault).toBe("caller");
+
+    const sponsor = describeVaultSimulationError("InvalidAccountForFee", sponsored);
+    expect(sponsor.message).toContain("SDP's fee sponsor cannot pay the network fee");
+    expect(sponsor.message).not.toContain("Send SOL to the wallet");
+    expect(sponsor.fault).toBe("sponsor");
+    expect(sponsor.sponsorCause).toBe("balance");
+
+    const partner = describeVaultSimulationError("InvalidAccountForFee", callerProvided);
+    expect(partner.message).toContain(
+      `the provided fee payer (${partnerFeePayer}) cannot pay the network fee`
+    );
+    expect(partner.message).toContain("Fund the fee payer and retry.");
+    expect(partner.fault).toBe("caller");
+
+    const neutral = describeVaultSimulationError("InvalidAccountForFee");
+    expect(neutral.message).toContain("the fee payer cannot pay the network fee");
+    expect(neutral.fault).toBe("caller");
+  });
+
   it("describes an InstructionError with a custom program code", () => {
     const { message, fault, raw } = describeVaultSimulationError(
       { InstructionError: [1, { Custom: 6001 }] },

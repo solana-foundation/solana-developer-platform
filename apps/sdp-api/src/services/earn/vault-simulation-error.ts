@@ -462,6 +462,16 @@ function describeVerdictBody(
           fault: feeFault,
           ...feeCause,
         };
+      // solana-core 4.5 (devnet as of 2026-12-01) reports an UNFUNDED fee payer
+      // with this variant instead of AccountNotFound, while older runtimes use
+      // it for a payer that is not a plain system account. The sentence names
+      // no cause so it holds on both; the remedy still fixes the common one.
+      case "InvalidAccountForFee":
+        return {
+          message: `${feePayerNoun} cannot pay the network fee. ${feeRemedy}`,
+          fault: feeFault,
+          ...feeCause,
+        };
       case "ProgramAccountNotFound":
         return {
           message: `a program this transaction calls does not exist on this cluster`,
