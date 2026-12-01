@@ -1,3 +1,4 @@
+import { SdpEarnError } from "@sdp/earn/errors";
 import type { EarnVaultWithdrawQuote } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -15,6 +16,7 @@ import {
   selectStrategyWithdrawalChoice,
 } from "./strategy-queued-operations.service";
 import { StrategyWithdrawalRecoveryDeferredError } from "./strategy-withdrawal-recovery.service";
+import { VaultDeadlineTimeoutError } from "./vault-deadline";
 import { VaultRouteRefusedError } from "./vault-refusals";
 
 const { resolve, buildQueued, readRecoveries } = vi.hoisted(() => ({
@@ -211,6 +213,25 @@ describe("shared strategy withdrawal options", () => {
       code: "PROVIDER_UNAVAILABLE",
     });
     expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [
+      "Jupiter reports itself unavailable",
+      new SdpEarnError("PROVIDER_UNAVAILABLE", "Jupiter down"),
+    ],
+    [
+      "the quote runs out of its deadline",
+      new VaultDeadlineTimeoutError("Quoting timed out after 20000ms"),
+    ],
+  ])("answers 503 when %s, without trying par redemption", async (_label, error) => {
+    resolve.mockReturnValue(par);
+    direct.quoteVaultWithdrawal.mockRejectedValueOnce(error);
+    await expect(choices({ position, shares: "2" })).rejects.toMatchObject({
+      code: "PROVIDER_UNAVAILABLE",
+    });
+    expect(par.getParRedemptionOptions).not.toHaveBeenCalled();
+    expect(par.quoteParRedemption).not.toHaveBeenCalled();
   });
 
   it("quotes only the reviewed route a refresh keeps", async () => {

@@ -1,6 +1,14 @@
 /** Default ceiling for API-owned vault RPC, provider, and custody calls. */
 const VAULT_EXTERNAL_CALL_TIMEOUT_MS = 20_000;
 
+/** A vault workflow ran out of its absolute budget before an external stage answered. */
+export class VaultDeadlineTimeoutError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "VaultDeadlineTimeoutError";
+  }
+}
+
 /**
  * One absolute budget for a vault workflow.
  *
@@ -55,8 +63,8 @@ export class VaultDeadline {
     }
   }
 
-  private timeoutError(label: string): Error {
-    return new Error(`${label} timed out after ${this.timeoutMs}ms`);
+  private timeoutError(label: string): VaultDeadlineTimeoutError {
+    return new VaultDeadlineTimeoutError(`${label} timed out after ${this.timeoutMs}ms`);
   }
 }
 

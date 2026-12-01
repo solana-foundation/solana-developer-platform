@@ -329,8 +329,9 @@ validation and simulation. Never persist
 that evidence or accept it from a caller; every later preparation or refresh
 reads fresh provider state.
 Offer one recovery choice per review.
-A route whose quote can't be read (an outage, or an unusable swap quote,
-`SWAP_UNAVAILABLE`) answers `503` at once, never the next route or the no-route
+A route whose quote can't be read (an outage, an unusable swap quote
+`SWAP_UNAVAILABLE`, a swap port's own `PROVIDER_UNAVAILABLE`, or an expired
+`VaultDeadline`) answers `503` at once, never the next route or the no-route
 `400`: a retry can still take it. Other failed reads close only their own route. Reads of a recorded
 obligation (expired escrow, pending release) fail closed through
 `rethrowVaultProviderFailure`.

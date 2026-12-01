@@ -1,8 +1,10 @@
+import { SdpEarnError } from "@sdp/earn/errors";
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
 import { isRpcUpstreamUnavailable, isTransientRpcError } from "@sdp/rpc/transient";
 import { AppError, badRequest, conflict, providerUnavailable } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
+import { VaultDeadlineTimeoutError } from "./vault-deadline";
 
 /**
  * How the API answers each shared vault provider code. Exhaustive, so a code
@@ -90,14 +92,19 @@ export function vaultProviderErrorCode(error: unknown): VaultProviderErrorCode |
 }
 
 /**
- * Whether the provider or its RPC could not be read, or its swap answer could
- * not be used, which `rethrowVaultProviderFailure` answers with a retryable 503.
+ * Whether the provider or its RPC could not be read in time, or its swap answer
+ * could not be used, which `rethrowVaultProviderFailure` answers with a
+ * retryable 503. A swap port reporting its own outage (`PROVIDER_UNAVAILABLE`)
+ * and a read that ran out of its vault deadline count too: neither proves the
+ * route is closed.
  */
 export function isVaultProviderUnavailable(error: unknown): boolean {
   return (
     vaultProviderFailure(error)?.answer === "unavailable" ||
     error instanceof RpcUnavailableError ||
-    isRpcUpstreamUnavailable(error)
+    isRpcUpstreamUnavailable(error) ||
+    (error instanceof SdpEarnError && error.code === "PROVIDER_UNAVAILABLE") ||
+    error instanceof VaultDeadlineTimeoutError
   );
 }
 

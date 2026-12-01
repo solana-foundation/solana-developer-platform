@@ -1,3 +1,4 @@
+import { SdpEarnError } from "@sdp/earn/errors";
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import {
   RpcHttpStatusError,
@@ -6,6 +7,7 @@ import {
   SdpRpcError,
 } from "@sdp/rpc/errors";
 import { describe, expect, it } from "vitest";
+import { VaultDeadlineTimeoutError } from "./vault-deadline";
 import { rethrowVaultProviderFailure, VaultRouteRefusedError } from "./vault-refusals";
 
 class TestProviderError extends Error {
@@ -52,6 +54,22 @@ describe("rethrowVaultProviderFailure", () => {
         expect.objectContaining({ statusCode: status })
       );
     }
+  });
+
+  it.each([
+    [
+      "a swap port's own outage",
+      new SdpEarnError("PROVIDER_UNAVAILABLE", "Jupiter is unavailable"),
+    ],
+    ["an expired vault deadline", new VaultDeadlineTimeoutError("Quoting timed out after 20000ms")],
+  ])("answers %s with the sanitized 503", (_label, error) => {
+    expect(() => rethrowVaultProviderFailure(error)).toThrow(
+      expect.objectContaining({
+        code: "PROVIDER_UNAVAILABLE",
+        statusCode: 503,
+        message: "Earn provider is temporarily unavailable. Try again.",
+      })
+    );
   });
 
   it("tags only route refusals for the next withdrawal route", () => {
