@@ -1,4 +1,7 @@
-import type { UnifiedTransactionsListResponse } from "@sdp/types/unified-transactions";
+import {
+  type UnifiedTransactionsListResponse,
+  unifiedTransactionsListResponseSchema,
+} from "@sdp/types/unified-transactions";
 import { z } from "zod";
 import {
   DEFAULT_TRANSACTION_PAGE_SIZE,
@@ -7,7 +10,6 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/transactions/transactions-query";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import type { SdpApiClient } from "@/lib/sdp-api";
-import { unifiedTransactionsListResponseSchema } from "./unified-transactions-schema";
 
 export type TransactionsPageResult = UnifiedTransactionsListResponse;
 

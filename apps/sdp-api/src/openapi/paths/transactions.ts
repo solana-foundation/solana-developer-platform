@@ -1,11 +1,9 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
+import { unifiedTransactionsListResponseSchema } from "@sdp/types/unified-transactions";
 import { z } from "zod";
 import { DESCRIPTION_GATE } from "@/openapi/release-channel-values";
 import { errorResponseSchema } from "@/openapi/schemas/base";
-import {
-  unifiedTransactionsListResponseSchema,
-  unifiedTransactionsQuerySchema,
-} from "@/routes/transactions/schemas";
+import { unifiedTransactionsQuerySchema } from "@/routes/transactions/schemas";
 import { DOCS_GROUP, errorResponses, jsonContent, projectScopeHeaders } from "./helpers";
 import { PAYMENT_GROUPS } from "./payments";
 

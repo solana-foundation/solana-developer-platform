@@ -2,13 +2,13 @@ import type { PaymentTransferSummary } from "@sdp/types/payments";
 import {
   UNIFIED_TRANSACTION_MODULE_CONTRACTS,
   type UnifiedTransaction,
+  unifiedTransactionsListResponseSchema,
 } from "@sdp/types/unified-transactions";
 import { z } from "zod";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import type { SdpApiClient } from "@/lib/sdp-api";
 import { readableApiError } from "@/lib/sdp-api-error";
 import { paymentTransferDataSchema } from "./payment-transfer-schema";
-import { unifiedTransactionsListResponseSchema } from "./unified-transactions-schema";
 
 /** The transfer record as the API returns it, with the network fee the shared type leaves out. */
 export type PaymentTransferDetail = PaymentTransferSummary & {

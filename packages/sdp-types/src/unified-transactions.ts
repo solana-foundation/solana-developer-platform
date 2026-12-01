@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { DVP_TRADE_STATUSES } from "./dvp";
 import { EARN_MOVEMENT_STATUSES } from "./earn";
 import { HELIUS_RINGS_OPERATION_STATUSES, HELIUS_RINGS_OPERATION_TYPES } from "./helius-rings";
@@ -195,3 +196,63 @@ export interface UnifiedTransactionsListResponse {
   transactions: UnifiedTransaction[];
   nextCursor: string | null;
 }
+
+const unifiedTransactionCommonFields = {
+  id: z.string(),
+  moduleId: z.string(),
+  status: z.enum(UNIFIED_TRANSACTION_STATUSES),
+  organizationId: z.string(),
+  projectId: z.string().nullable(),
+  custodyWalletId: z.string().nullable(),
+  custodyWalletLabel: z.string().nullable(),
+  token: z.string().nullable(),
+  amount: z.string().nullable(),
+  counterpartyId: z.string().nullable(),
+  signature: z.string().nullable(),
+  createdAt: z.string(),
+};
+
+function unifiedTransactionSchemaFor<
+  Module extends UnifiedTransactionModule,
+  const Kinds extends readonly string[],
+  const Statuses extends readonly string[],
+>(module: Module, kinds: Kinds, statuses: Statuses) {
+  return z.object({
+    ...unifiedTransactionCommonFields,
+    module: z.literal(module),
+    kind: z.enum(kinds),
+    moduleStatus: z.enum(statuses),
+  });
+}
+
+const { payments, earn, dvp, private_channels, issuance, rings } =
+  UNIFIED_TRANSACTION_MODULE_CONTRACTS;
+
+const unifiedTransactionModuleSchemas = {
+  payments: unifiedTransactionSchemaFor("payments", payments.kinds, payments.moduleStatuses),
+  earn: unifiedTransactionSchemaFor("earn", earn.kinds, earn.moduleStatuses),
+  dvp: unifiedTransactionSchemaFor("dvp", dvp.kinds, dvp.moduleStatuses),
+  private_channels: unifiedTransactionSchemaFor(
+    "private_channels",
+    private_channels.kinds,
+    private_channels.moduleStatuses
+  ),
+  issuance: unifiedTransactionSchemaFor("issuance", issuance.kinds, issuance.moduleStatuses),
+  rings: unifiedTransactionSchemaFor("rings", rings.kinds, rings.moduleStatuses),
+} satisfies Record<UnifiedTransactionModule, z.ZodType>;
+
+/** One ledger row as `GET /v1/transactions` returns it. */
+export const unifiedTransactionSchema = z.discriminatedUnion("module", [
+  unifiedTransactionModuleSchemas.payments,
+  unifiedTransactionModuleSchemas.earn,
+  unifiedTransactionModuleSchemas.dvp,
+  unifiedTransactionModuleSchemas.private_channels,
+  unifiedTransactionModuleSchemas.issuance,
+  unifiedTransactionModuleSchemas.rings,
+]) satisfies z.ZodType<UnifiedTransaction>;
+
+/** The `data` of `GET /v1/transactions`. */
+export const unifiedTransactionsListResponseSchema = z.object({
+  transactions: z.array(unifiedTransactionSchema),
+  nextCursor: z.string().nullable(),
+}) satisfies z.ZodType<UnifiedTransactionsListResponse>;
