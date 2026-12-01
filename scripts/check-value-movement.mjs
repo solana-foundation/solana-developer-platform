@@ -59,7 +59,6 @@ const FEE_PAYMENT_PACKAGE = `${FEE_PAYMENT}/`;
 /** Provider keychain SDKs: each export can hold a provider secret and sign. */
 const KEYCHAIN_SDKS = [
   "@solana/keychain-cdp",
-  "@solana/keychain-fireblocks",
   "@solana/keychain-para",
   "@solana/keychain-turnkey",
   "@solana/keychain-utila",
@@ -163,7 +162,7 @@ export const CAPABILITIES = [
       },
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
-        name: "createFireblocksAdapterFromCredential",
+        name: "createFireblocksSignerFromCredential",
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
@@ -184,11 +183,24 @@ export const CAPABILITIES = [
     allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
+    id: "sign-with-wallet",
+    why: "Obtains a signature through a custody client; only the wallet signer, which admits every signature, may.",
+    symbols: [
+      { file: `${API}/services/custody/signing/sign-with-wallet.ts`, name: "signWithWallet" },
+    ],
+    owners: [`${API}/services/custody/signing/sign-with-wallet.ts`],
+    allow: [`${API}/services/custody/signing/wallet-signer.ts`],
+  },
+  {
     id: "custody-provider-sender",
     why: "Holds a provider credential and carries requests to the provider; only the sender choice may build one.",
     symbols: [
       { file: "packages/sdp-custody/src/providers/local/sender.ts", name: "createLocalSender" },
       { file: "packages/sdp-custody/src/providers/privy/sender.ts", name: "createPrivySender" },
+      {
+        file: "packages/sdp-custody/src/providers/fireblocks/sender.ts",
+        name: "createFireblocksSender",
+      },
     ],
     owners: [CUSTODY_PACKAGE],
     allow: [`${API}/services/custody/signing/custody-sender.ts`],
@@ -214,17 +226,13 @@ export const CAPABILITIES = [
   },
   {
     id: "keychain-signing-adapter",
-    why: "Holds a provider secret and can sign; only the adapter factory and the wallet lifecycle may build one.",
+    why: "Holds a provider secret and can sign; only the adapter factory may build one.",
     symbols: readdirSync(path.join(REPO_ROOT, KEYCHAIN), { recursive: true })
       .filter((file) => file.endsWith(".adapter.ts") && !file.endsWith(".test.ts"))
       .sort()
       .map((file) => ({ file: `${KEYCHAIN}/${file}`, name: "*" })),
     owners: [CUSTODY_PACKAGE],
-    allow: [
-      `${API}/services/custody/signing.service.ts`,
-      `${API}/services/custody/signing/provider-adapter-factory.ts`,
-      `${API}/services/custody/signing/provider-wallet-lifecycle.ts`,
-    ],
+    allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
     id: "provider-signer",

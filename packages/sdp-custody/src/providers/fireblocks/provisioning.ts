@@ -1,5 +1,4 @@
 import { isAddress } from "@solana/addresses";
-import type { VaultAddressesResponse } from "@solana/keychain-fireblocks";
 import { custodyClusterConfig } from "#/cluster-config";
 import { normalizePem } from "#/shared/common";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
@@ -9,6 +8,10 @@ import { fireblocksRequest } from "./http";
 interface FireblocksVaultAccountResponse {
   id: string;
   name: string;
+}
+
+interface FireblocksVaultAddressesResponse {
+  addresses: { address: string }[];
 }
 
 export interface ProvisionFireblocksOptions {
@@ -108,12 +111,12 @@ interface FireblocksAddressesParams {
 async function fetchFireblocksAddressesWithRetry(
   runtime: CustodyProvisioningRuntime,
   params: FireblocksAddressesParams
-): Promise<VaultAddressesResponse> {
+): Promise<FireblocksVaultAddressesResponse> {
   const maxAttempts = 5;
   const delayMs = 1000;
 
   for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
-    const response = await fireblocksRequest<VaultAddressesResponse>(runtime, {
+    const response = await fireblocksRequest<FireblocksVaultAddressesResponse>(runtime, {
       apiKey: params.apiKey,
       apiSecretPem: params.apiSecretPem,
       method: "GET",

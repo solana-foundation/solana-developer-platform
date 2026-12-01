@@ -235,7 +235,6 @@
     "@solana/codecs": "catalog:",
     "@solana/keychain-cdp": "1.4.0",
     "@solana/keychain-core": "1.4.0",
-    "@solana/keychain-fireblocks": "2.0.0",
     "@solana/keychain-para": "1.4.0",
     "@solana/keychain-turnkey": "1.4.0",
     "@solana/keychain-utila": "1.4.0",
