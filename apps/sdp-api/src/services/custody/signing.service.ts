@@ -1319,6 +1319,9 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
     "getTransferProposalReaderForWalletRecord",
     // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
     "getTransferProposalRecoveryForWalletRecord",
+    "getTransferProposalCancellerForWalletRecord",
+    // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
+    "getSigningProposalObserverForWalletRecord",
     "getConfigurations",
   ]);
 
