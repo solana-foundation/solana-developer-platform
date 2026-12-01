@@ -156,6 +156,7 @@ async function scenario(direction: EarnMovementDirection) {
   let hasRecipient = true;
   let hasProgram = true;
   let sourceVisible = true;
+  let ownerVisible = true;
   const rpcReads: string[] = [];
   const calls: { method: string; path: string }[] = [];
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
@@ -242,7 +243,7 @@ async function scenario(direction: EarnMovementDirection) {
                     {
                       accountIndex: 0,
                       mint: tokenMint,
-                      owner: OWNER,
+                      owner: ownerVisible ? OWNER : undefined,
                       uiTokenAmount: {
                         amount: destinationAtoms,
                         decimals,
@@ -299,8 +300,13 @@ async function scenario(direction: EarnMovementDirection) {
     showSource: () => {
       sourceVisible = true;
     },
+    deliverWithoutOwner: () => {
+      destinationVisible = true;
+      ownerVisible = false;
+    },
     deliver: () => {
       destinationVisible = true;
+      ownerVisible = true;
     },
     deliverAggregate: () => {
       destinationVisible = true;
@@ -328,6 +334,17 @@ describe("WisdomTree through shared provider reconciliation", () => {
       expect(flow.rpcReads).toEqual(["destination", "source"]);
     }
   );
+  it("retries missing RPC balance owners and settles once ownership is observable", async () => {
+    const flow = await scenario("deposit");
+    flow.deliverWithoutOwner();
+    await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "confirmed", settled_at: null });
+    expect((await flow.read())?.provider_data.providerSettlementHold).toBeUndefined();
+    await flow.allowRetry();
+    flow.deliver();
+    await flow.poll();
+    expect(await flow.read()).toMatchObject({ status: "finalized", shares_out: "2.5" });
+  });
   it("keeps unavailable source history pending and settles once it is visible", async () => {
     const flow = await scenario("deposit");
     flow.deliver();

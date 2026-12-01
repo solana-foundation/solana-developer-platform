@@ -226,7 +226,8 @@ Keep provider-specific signing or broadcast orchestration out of the adapter.
   separate evidence. Keep unknown amounts unknown and correlate finalized
   receipts with the original owner, instrument and source action. Delivery must
   land in a later slot than the finalized source. Invalid finalized receipts
-  enter a durable hold; missing RPC history or execution metadata stays pending.
+  enter a durable hold; missing RPC history, execution metadata, balance ownership
+  or an unobservable token credit stays pending.
   Settlement uses one destination transaction read while delivery is missing,
   then one additional source-status read once a destination is visible (previously
   one read total). Held rows make no further provider or RPC reads. Quote and

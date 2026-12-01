@@ -126,16 +126,27 @@ describe("provider delivery evidence", () => {
       )
     ).toThrow("after its source");
   });
-  it.each([null, "100", "99"])("holds a missing or non-positive owner credit: %s", (amount) => {
+  it.each(["100", "99"])("holds an observed non-positive owner credit: %s", (amount) => {
     const tx = transaction();
-    tx.postTokenBalances =
-      amount === null
-        ? []
-        : [{ accountIndex: 0, mint: "usdc", owner: "owner", amount, decimals: 6 }];
-    if (amount === null) tx.preTokenBalances = [];
+    tx.postTokenBalances = [{ accountIndex: 0, mint: "usdc", owner: "owner", amount, decimals: 6 }];
     expect(() => verifyProviderDelivery(movement, position, candidate, tx, 41n)).toThrow(
       "positive credit"
     );
+  });
+});
+
+describe("incomplete provider token balances", () => {
+  it("keeps an unobservable credit pending", () => {
+    const tx = { ...transaction(), preTokenBalances: [], postTokenBalances: [] };
+    expect(verifyProviderDelivery(movement, position, candidate, tx, 41n)).toBeNull();
+  });
+  it.each(["pre", "post", "both"])("keeps missing %s balance ownership pending", (side) => {
+    const tx = transaction();
+    if (side !== "post")
+      tx.preTokenBalances = tx.preTokenBalances?.map((balance) => ({ ...balance, owner: null }));
+    if (side !== "pre")
+      tx.postTokenBalances = tx.postTokenBalances?.map((balance) => ({ ...balance, owner: null }));
+    expect(verifyProviderDelivery(movement, position, candidate, tx, 41n)).toBeNull();
   });
 });
 

@@ -62,10 +62,13 @@ not available yet. A provider refusal or refund status alone does not prove a
 payout, a refund, or that the original transaction never executed.
 
 Delivery must land in a later slot than the finalized source transaction. A
-missing source history or execution metadata keeps settlement pending. A
-finalized receipt with the wrong owner, token account or program, no positive
-owner credit, a conflicting amount, or an earlier or equal slot is held. In
-these cases, the operation stays `settling` with `error.code: PROVIDER_SETTLEMENT_MISMATCH`.
+missing source history, execution metadata or token-balance ownership keeps
+settlement pending. An unobservable credit stays pending too.
+
+A finalized receipt with the wrong owner, token account or program, an observed
+non-positive owner credit, a conflicting amount, or an earlier or equal slot is
+held. The operation stays `settling` with
+`error.code: PROVIDER_SETTLEMENT_MISMATCH`.
 
 Automatic settlement checks pause for investigation. Contact support; do not
 resubmit the original transaction or treat the hold as proof of nonexecution.

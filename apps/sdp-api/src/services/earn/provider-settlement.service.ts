@@ -64,11 +64,21 @@ export function verifyProviderDelivery(
       "identity_mismatch",
       "Finalized provider receipt does not prove delivery after its source transaction"
     );
+  // RPC balance ownership is optional. A missing side or unattributed balance
+  // cannot prove a zero/negative credit, even when execution metadata is known.
+  if (tx.preTokenBalances === undefined || tx.postTokenBalances === undefined) return null;
+  if (
+    [...tx.preTokenBalances, ...tx.postTokenBalances].some(
+      (balance) => balance.mint === expectedMint && balance.owner === null
+    )
+  )
+    return null;
   const delta = tokenBalanceDelta(tx, { mint: expectedMint, owner });
-  if (delta === null || delta.baseUnits <= 0n)
+  if (delta === null) return null;
+  if (delta.baseUnits <= 0n)
     throw new ProviderSettlementMismatchError(
       "identity_mismatch",
-      "Finalized provider receipt has no positive credit for the recorded owner and mint"
+      "Finalized provider receipt has an observed non-positive credit for the recorded owner and mint"
     );
   if (
     candidate.expectedAmount !== undefined &&
