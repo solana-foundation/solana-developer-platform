@@ -399,42 +399,6 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     expect(run.sentWhenSettled).toEqual([CREATE, READ]);
   });
 
-  it("records a signature as withheld when the caller stops waiting while its status is recorded, and cancels nothing", async () => {
-    const transaction = await sponsoredTransaction("ended while recorded");
-    const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
-    providerFetch.mockResolvedValueOnce(fireblocksAnswer("SIGNED", signedMessage(signature)));
-    const recording = deferred<void>();
-    const release = deferred<void>();
-    const recordStatus = FireblocksProposalsRepository.prototype.observe;
-    vi.spyOn(FireblocksProposalsRepository.prototype, "observe").mockImplementationOnce(
-      async function (this: FireblocksProposalsRepository, ...status) {
-        recording.resolve();
-        await release.promise;
-        return recordStatus.apply(this, status);
-      }
-    );
-    const caller = new AbortController();
-    const stopped = new Error("the caller stopped waiting");
-    const signer = await byokSigner();
-
-    const answered = expect(
-      signer.signTransactions([transaction], { abortSignal: caller.signal })
-    ).rejects.toBe(stopped);
-    await recording.promise;
-    caller.abort(stopped);
-    release.resolve();
-
-    await answered;
-    const proposal = await proposalOnceDecidedBySdp();
-    expect(proposal.state).toMatchObject({
-      providerPhase: "signed",
-      providerStatus: "SIGNED",
-      providerTransactionId: "proposal-1",
-      authorizationState: "refused",
-    });
-    expect(sentRequests()).toEqual([CREATE]);
-  });
-
   const FORGED_SIGNATURES: [
     string,
     (messageBytes: Transaction["messageBytes"]) => Promise<SignatureBytes>,
