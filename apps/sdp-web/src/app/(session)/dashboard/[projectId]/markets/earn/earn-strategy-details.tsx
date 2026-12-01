@@ -1,13 +1,11 @@
 "use client";
 
 import { Tabs } from "@base-ui/react/tabs";
-import type { EarnStrategy } from "@sdp/types/earn";
 import {
   EARN_COMPOSITION_OFF_CHAIN_RESERVE,
   EARN_COMPOSITION_REFRESH_MINUTES,
   type EarnCachedVaultComposition,
 } from "@sdp/types/earn-composition";
-import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { type ReactNode, useMemo } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -27,15 +25,11 @@ import {
   strategyHoldingName,
 } from "./strategy-composition";
 import { type StrategyDetailsCopy, strategyDetailsCopy } from "./strategy-details-copy";
-
-/**
- * Every strategy a details disclosure can describe: discovery rows carry
- * composition (only discovery populates it), Treasury's rows keep it optional
- * beside the catalogue fields they join.
- */
-export type StrategyForDetails = EarnStrategy & Pick<EarnCoreStrategy, "composition">;
-
-type Strategy = StrategyForDetails;
+import {
+  type StrategyDetailsSection as DetailsSection,
+  type StrategyForDetails as Strategy,
+  strategyDetailsSections,
+} from "./strategy-details-sections";
 
 type Snapshot = EarnCachedVaultComposition | undefined;
 
@@ -43,63 +37,24 @@ type LiquiditySchedule = NonNullable<EarnCachedVaultComposition["liquiditySchedu
 
 type Translate = (key: MessageKey, values?: TranslationValues) => string;
 
-const SECTIONS = ["composition", "liquidity", "timing"] as const;
-
-type DetailsSection = (typeof SECTIONS)[number];
-
 const PANEL_CLASS =
   "min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 text-meta leading-5 text-secondary outline-none";
 
-const TAB_LIST_CLASS =
-  "relative isolate mx-6 mb-5 flex shrink-0 rounded-control bg-fill-subtle p-0.5";
+const TAB_LIST_CLASS = "relative isolate mx-6 mb-5 flex shrink-0 rounded-full bg-fill-subtle p-0.5";
 
 // One weight in every state, so a label never changes width as it activates.
 const TAB_CLASS =
-  "relative z-10 flex-1 cursor-pointer rounded-control-inner px-3 py-1.5 text-meta font-medium text-secondary outline-none transition-colors duration-150 ease-out hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-strong data-[active]:text-primary motion-reduce:transition-none";
+  "relative z-10 flex-1 cursor-pointer rounded-full px-3 py-1.5 text-meta font-medium text-secondary outline-none transition-colors duration-150 ease-out hover:text-primary focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-strong data-[active]:text-primary motion-reduce:transition-none";
 
 // Every tab is one width, so only `translate` animates as the pill slides.
 const TAB_PILL_CLASS =
-  "absolute inset-y-0.5 left-0 z-0 w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)] rounded-control-inner bg-chip shadow-chip transition-[translate] duration-200 ease-out motion-reduce:transition-none";
+  "absolute inset-y-0.5 left-0 z-0 w-[var(--active-tab-width)] translate-x-[var(--active-tab-left)] rounded-full bg-chip shadow-chip transition-[translate] duration-200 ease-out motion-reduce:transition-none";
 
 // A divided figure row. Hovering fades in a soft tile slightly wider than the text column
 // and brightens the row's text; the tile is a pseudo-element behind the row, so neither the
 // layout nor the dividers move, and only its opacity animates.
 const DETAIL_ROW_CLASS =
   "relative isolate flex justify-between gap-4 py-2 transition-colors duration-150 ease-out hover:text-primary motion-reduce:transition-none before:pointer-events-none before:absolute before:-inset-x-2 before:inset-y-0.5 before:-z-10 before:rounded-control-inner before:bg-fill-subtle before:opacity-0 before:transition-opacity before:duration-150 before:ease-out hover:before:opacity-100 motion-reduce:before:transition-none";
-
-/**
- * The sections a strategy has something of its own for, in tab order: holdings,
- * a liquidity schedule, or timing its provider publishes. Empty when it reports
- * nothing beyond its catalogue row, so callers offer no details at all; once
- * there is something, the liquidity term joins to frame it.
- *
- * @param strategy - The strategy, with the snapshot discovery attached, if any.
- * @returns The sections to show; empty means no details.
- */
-export function strategyDetailsSections(strategy: Strategy): DetailsSection[] {
-  const copy = strategyDetailsCopy(strategy.provider);
-  const snapshot = strategy.composition;
-  const reported = {
-    composition: snapshot !== undefined && strategyCompositionRows(snapshot).length > 0,
-    liquidity: (snapshot?.liquiditySchedule?.length ?? 0) > 0,
-    timing:
-      snapshot?.withdrawalMinimumHours !== undefined ||
-      copy.depositTiming !== undefined ||
-      copy.withdrawalTiming !== undefined,
-  } satisfies Record<DetailsSection, boolean>;
-  if (!reported.composition && !reported.liquidity && !reported.timing) return [];
-  return SECTIONS.filter((section) => section === "liquidity" || reported[section]);
-}
-
-/**
- * Whether a strategy has details worth opening; the one rule every info icon follows.
- *
- * @param strategy - The strategy, with the snapshot discovery attached, if any.
- * @returns False when the strategy reports nothing beyond its catalogue row.
- */
-export function hasStrategyDetails(strategy: Strategy): boolean {
-  return strategyDetailsSections(strategy).length > 0;
-}
 
 /**
  * The details every strategy shows, DeFi vault or RWA fund alike: one layout,

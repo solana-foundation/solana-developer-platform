@@ -6,12 +6,9 @@ import { InfoIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { useTranslations } from "@/i18n/provider";
 import { EarnRowIdentity } from "./earn-page-blocks";
-import {
-  EarnStrategyDetails,
-  hasStrategyDetails,
-  type StrategyForDetails,
-} from "./earn-strategy-details";
+import { EarnStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsModal } from "./strategy-details-modal";
+import { hasStrategyDetails, type StrategyForDetails } from "./strategy-details-sections";
 import { isStrategyRowControl, useStrategyDisclosure } from "./use-strategy-disclosure";
 
 export function StrategyDetailsTrigger({

@@ -9,7 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
 import * as fundingWallets from "./deposit/earn-funding-wallets";
 import { EarnCoreActionModal, EarnOperationReview } from "./earn-core-action-modal";
-import type { StrategyForDetails } from "./earn-strategy-details";
+import type { StrategyForDetails } from "./strategy-details-sections";
 
 const mocks = vi.hoisted(() => ({
   deposit: vi.fn(),

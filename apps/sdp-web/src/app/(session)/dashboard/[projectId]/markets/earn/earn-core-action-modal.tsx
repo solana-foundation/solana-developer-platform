@@ -41,9 +41,10 @@ import {
   tokenSymbol,
 } from "./earn-format";
 import { EARN_TRANSACTION_MODAL_FRAME, STRATEGY_DETAILS_MODAL_FRAME } from "./earn-modal";
-import { EarnStrategyDetails, hasStrategyDetails } from "./earn-strategy-details";
+import { EarnStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsContent } from "./strategy-details-modal";
+import { hasStrategyDetails } from "./strategy-details-sections";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 const operationKeys = createIdempotencyKeyStore("sdp:earn:core-actions:v1");

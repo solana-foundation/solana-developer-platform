@@ -5,8 +5,8 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
-import type { StrategyForDetails } from "./earn-strategy-details";
 import { StrategyDetailsRow } from "./strategy-details-disclosure";
+import type { StrategyForDetails } from "./strategy-details-sections";
 
 afterEach(cleanup);
 

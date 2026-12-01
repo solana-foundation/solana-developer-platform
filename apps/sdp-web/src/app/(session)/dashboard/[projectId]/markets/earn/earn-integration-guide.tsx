@@ -35,9 +35,10 @@ import {
   type EarnIntegrationSections,
 } from "./earn-integration-snippets";
 import { formatProviderApy } from "./earn-market-presentation";
-import { EarnStrategyDetails, hasStrategyDetails } from "./earn-strategy-details";
+import { EarnStrategyDetails } from "./earn-strategy-details";
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsModal } from "./strategy-details-modal";
+import { hasStrategyDetails } from "./strategy-details-sections";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 type EarnIntegrationGuideProps = {

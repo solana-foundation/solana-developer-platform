@@ -8,11 +8,8 @@ import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
-import {
-  EarnStrategyDetails,
-  hasStrategyDetails,
-  strategyDetailsSections,
-} from "./earn-strategy-details";
+import { EarnStrategyDetails } from "./earn-strategy-details";
+import { hasStrategyDetails, strategyDetailsSections } from "./strategy-details-sections";
 
 type Strategy = EarnStrategy & Pick<EarnCoreStrategy, "composition">;
 type Section = "Composition" | "Liquidity" | "Timing";
