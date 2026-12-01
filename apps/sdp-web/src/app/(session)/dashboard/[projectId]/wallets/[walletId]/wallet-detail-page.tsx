@@ -7,13 +7,15 @@ import {
   getCustodyProviderEntry,
   isKnownCustodyProvider,
 } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import { walletBalanceResponseSchema } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balance-schema";
 import { formatWalletPurposeLabel } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { issuance } from "@/flags";
 import { getTranslations } from "@/i18n/server";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
-import { DashboardReadSeeds, seedDashboardRead } from "@/lib/dashboard-read-seed";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import { createSdpApiClient, requestMemberRole, type SdpApiClient } from "@/lib/sdp-api";
 import { getWalletMetadataPath } from "@/lib/sdp-api-paths";
+import { seedDashboardRead } from "@/lib/seed-dashboard-read";
 import { resolveWalletConnectionRow } from "./wallet-connection-row";
 import type { IssuedTokensByMint, WalletPageView } from "./wallet-detail.shared";
 import { WalletDetailView } from "./wallet-detail-view";
@@ -57,15 +59,7 @@ async function readWalletBalances(
     const body = await response.text();
     throw new Error(`SDP API request failed (${response.status}): ${body}`);
   }
-  // SAFETY: sdp-api's envelope for this route; the balances array is checked before it is returned.
-  const json = (await response.json()) as {
-    data?: { walletBalances?: { balances?: CustodyWalletTokenBalance[] } };
-  };
-  const balances = json.data?.walletBalances?.balances;
-  if (!Array.isArray(balances)) {
-    throw new Error("Wallet balance response did not include balances.");
-  }
-  return balances;
+  return walletBalanceResponseSchema.parse(await response.json()).data.walletBalances.balances;
 }
 
 /** Tokens this organization issued, by mint; empty when the lookup fails. */
@@ -148,9 +142,6 @@ export async function WalletDetailPage({ params }: { params: Promise<{ walletId:
     ? getIssuedTokens(apiClient.request)
     : Promise.resolve<IssuedTokensByMint>({});
   const [wallet, memberRole] = await Promise.all([walletPromise, requestMemberRole()]);
-  // Started once the wallet is known to exist, and never awaited here: a wallet that is not
-  // found would otherwise leave a rejected read with nothing observing it.
-  const balancesRead = readWalletBalances(apiClient.request, wallet.walletId);
 
   const canManageCustody = resolveDashboardAccess(memberRole).capabilities.canManageCustody;
   const connection = await resolveWalletConnectionRow({
@@ -159,6 +150,9 @@ export async function WalletDetailPage({ params }: { params: Promise<{ walletId:
     canManageCustody,
   });
   const view = toWalletPageView(wallet, connection, canManageCustody, t);
+  // Started last and never awaited: nothing above can fail or wait once it is in flight, so
+  // the page's readers are always there to see how it ends.
+  const balancesRead = readWalletBalances(apiClient.request, wallet.walletId);
 
   return (
     <DashboardReadSeeds

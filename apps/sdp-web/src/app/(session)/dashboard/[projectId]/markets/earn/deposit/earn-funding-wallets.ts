@@ -4,6 +4,7 @@ import { useCallback, useEffect } from "react";
 import useSWR, { type Cache, unstable_serialize, useSWRConfig } from "swr";
 import { z } from "zod";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
+import { walletTokenBalanceSchema } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balance-schema";
 import { dashboardRequest } from "@/lib/dashboard-fetch";
 
 /**
@@ -17,16 +18,6 @@ import { dashboardRequest } from "@/lib/dashboard-fetch";
  * deposit and holds the resulting shares. One live wallet inventory serves
  * both flows; their write contracts remain deliberately separate.
  */
-
-const walletTokenBalanceSchema = z.object({
-  token: z.string(),
-  mint: z.string(),
-  amount: z.string(),
-  uiAmount: z.string(),
-  decimals: z.number(),
-  usdPrice: z.number().optional(),
-  usdValue: z.number().optional(),
-});
 
 /**
  * The wallet fields this seam actually promises its callers, PARSED rather than

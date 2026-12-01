@@ -127,7 +127,7 @@ function BalanceFigure({ walletId }: { walletId: string }) {
           {/* A refresh that fails keeps the last figure read, and says it may be behind. */}
           {held.refreshError ? (
             <p className="text-meta text-tertiary">
-              {t("DashboardCustody.trackedBalancesUnavailable")}
+              {t("DashboardCustody.walletBalanceRefreshFailed")}
             </p>
           ) : null}
         </div>
