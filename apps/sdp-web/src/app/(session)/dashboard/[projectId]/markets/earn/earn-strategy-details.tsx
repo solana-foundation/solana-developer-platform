@@ -16,12 +16,59 @@ import { PlumeVaultDetails } from "./plume-vault-details";
  */
 type Strategy = EarnStrategy & Pick<EarnCoreStrategy, "composition">;
 
+type DetailsSection = "composition" | "liquidity" | "timing";
+
+/**
+ * One tab panel's content. A Plume mainnet row reports its own per-provider
+ * details on every tab; every other strategy renders the shared catalogue
+ * copy, with the Kamino composition snapshot where it has content.
+ */
+function EarnStrategySection({
+  section,
+  strategy,
+}: {
+  section: DetailsSection;
+  strategy?: Strategy;
+}) {
+  const t = useTranslations();
+  const isMainnet = strategy?.hostCluster === "mainnet-beta";
+  if (strategy?.provider === "plume" && isMainnet) {
+    return <PlumeVaultDetails strategy={strategy} section={section} />;
+  }
+  switch (section) {
+    case "composition": {
+      const composition =
+        strategy?.provider === "kamino" && isMainnet ? strategy.composition : undefined;
+      return composition && hasKaminoAllocationContent(composition) ? (
+        <KaminoVaultComposition allocations={composition} />
+      ) : (
+        <p>{t("DashboardMarkets.strategyDetails.compositionUnavailable")}</p>
+      );
+    }
+    case "liquidity":
+      return (
+        <>
+          <p className="font-medium text-primary">
+            {(strategy ? earnStrategyLiquidityLabel(strategy, t) : undefined) ??
+              t("DashboardMarkets.strategyDetails.liquidityUnavailable")}
+          </p>
+          <p className="mt-3 text-tertiary">
+            {t("DashboardMarkets.strategyDetails.liquidityNote")}
+          </p>
+        </>
+      );
+    case "timing":
+      return <p>{t("DashboardMarkets.strategyDetails.timingUnavailable")}</p>;
+    default: {
+      const unhandledSection: never = section;
+      throw new Error(`Unknown strategy details section: ${JSON.stringify(unhandledSection)}`);
+    }
+  }
+}
+
 /** Shared details for every provider; additional data augments the same disclosure. */
 export function EarnStrategyDetails({ strategy }: { strategy?: Strategy }) {
   const t = useTranslations();
-  const isMainnet = strategy?.hostCluster === "mainnet-beta";
-  const composition =
-    strategy?.provider === "kamino" && isMainnet ? strategy.composition : undefined;
   return (
     <Tabs.Root defaultValue="composition" className="flex min-h-0 flex-1 flex-col">
       <Tabs.List
@@ -44,27 +91,7 @@ export function EarnStrategyDetails({ strategy }: { strategy?: Strategy }) {
           value={section}
           className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-6 pb-6 text-meta leading-5 text-secondary outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-border-strong"
         >
-          {strategy?.provider === "plume" && isMainnet ? (
-            <PlumeVaultDetails strategy={strategy} section={section} />
-          ) : section === "composition" ? (
-            composition && hasKaminoAllocationContent(composition) ? (
-              <KaminoVaultComposition allocations={composition} />
-            ) : (
-              <p>{t("DashboardMarkets.strategyDetails.compositionUnavailable")}</p>
-            )
-          ) : section === "liquidity" ? (
-            <>
-              <p className="font-medium text-primary">
-                {(strategy ? earnStrategyLiquidityLabel(strategy, t) : undefined) ??
-                  t("DashboardMarkets.strategyDetails.liquidityUnavailable")}
-              </p>
-              <p className="mt-3 text-tertiary">
-                {t("DashboardMarkets.strategyDetails.liquidityNote")}
-              </p>
-            </>
-          ) : (
-            <p>{t("DashboardMarkets.strategyDetails.timingUnavailable")}</p>
-          )}
+          <EarnStrategySection section={section} strategy={strategy} />
         </Tabs.Panel>
       ))}
     </Tabs.Root>

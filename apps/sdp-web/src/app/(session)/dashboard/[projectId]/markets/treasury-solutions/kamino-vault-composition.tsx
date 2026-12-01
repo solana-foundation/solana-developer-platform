@@ -2,11 +2,11 @@
 
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
+import { formatAllocationWeight } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
 import { useClientNow } from "@/lib/use-client-now";
 import {
-  formatAllocationWeight,
   formatKaminoAsOf,
   kaminoDisclosureRows,
   kaminoMarketLabel,

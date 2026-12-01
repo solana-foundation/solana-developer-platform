@@ -114,6 +114,7 @@
     "lint": "biome check src/"
   },
   "dependencies": {
+    "@sdp/payments": "workspace:*",
     "@sdp/redaction": "workspace:*",
     "@sdp/types": "workspace:*",
     "zod": "4.6.7"

@@ -1,7 +1,7 @@
 import type { EarnVaultComposition } from "@sdp/types/earn-composition";
 import { describe, expect, it } from "vitest";
+import { formatAllocationWeight } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-format";
 import {
-  formatAllocationWeight,
   formatKaminoAsOf,
   hasKaminoAllocationContent,
   kaminoAllocationsByWeight,

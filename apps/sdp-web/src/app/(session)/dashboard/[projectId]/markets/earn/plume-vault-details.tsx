@@ -3,9 +3,12 @@
 import { EARN_COMPOSITION_REFRESH_MINUTES } from "@sdp/types/earn-composition";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { useMemo } from "react";
+import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import type { TranslationValues } from "@/i18n/translate";
 import { useClientNow } from "@/lib/use-client-now";
+import { formatAllocationWeight } from "./earn-format";
 
 type DetailsSection = "composition" | "liquidity" | "timing";
 
@@ -105,15 +108,6 @@ function PlumeCompositionSection({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const percent = useMemo(
-    () =>
-      new Intl.NumberFormat(locale, {
-        style: "percent",
-        maximumFractionDigits: 1,
-        minimumFractionDigits: 1,
-      }),
-    [locale]
-  );
   if (!snapshot || !hasHoldings) {
     return (
       <section className="min-w-0">
@@ -133,7 +127,7 @@ function PlumeCompositionSection({
           <div key={holding.reserve} className="flex justify-between gap-4 py-2">
             <dt className="min-w-0 break-words">{holding.marketName}</dt>
             <dd className="shrink-0 tabular-nums">
-              {percent.format(Number(holding.actualPct) / 100)}
+              {formatAllocationWeight(holding.actualPct, locale)}
             </dd>
           </div>
         ))}
@@ -141,7 +135,7 @@ function PlumeCompositionSection({
           <div className="flex justify-between gap-4 py-2">
             <dt>{t("DashboardMarkets.plumeDetails.liquidAssets")}</dt>
             <dd className="shrink-0 tabular-nums">
-              {percent.format(Number(snapshot.unallocated.pct) / 100)}
+              {formatAllocationWeight(snapshot.unallocated.pct, locale)}
             </dd>
           </div>
         ) : null}
@@ -149,6 +143,16 @@ function PlumeCompositionSection({
       <p className="mt-3 text-tertiary">{t("DashboardMarkets.plumeDetails.compositionNote")}</p>
     </section>
   );
+}
+
+/** One tier's deadline label: `null` business days is a scheduled date, not a wait. */
+function plumeTierDeadlineLabel(
+  businessDays: number | null,
+  t: (key: MessageKey, values?: TranslationValues) => string
+): string {
+  if (businessDays === null) return t("DashboardMarkets.plumeDetails.scheduled");
+  if (businessDays === 1) return t("DashboardMarkets.plumeDetails.businessDayOne", { days: 1 });
+  return t("DashboardMarkets.plumeDetails.businessDays", { days: businessDays });
 }
 
 /** The liquidity tab: the provider's cumulative redemption commitments by deadline. */
@@ -188,14 +192,7 @@ function PlumeLiquiditySection({ snapshot }: { snapshot: Strategy["composition"]
               className="flex items-center justify-between gap-4 py-2"
             >
               <dt>
-                {tier.businessDays === null
-                  ? t("DashboardMarkets.plumeDetails.scheduled")
-                  : t(
-                      tier.businessDays === 1
-                        ? "DashboardMarkets.plumeDetails.businessDayOne"
-                        : "DashboardMarkets.plumeDetails.businessDays",
-                      { days: tier.businessDays }
-                    )}
+                {plumeTierDeadlineLabel(tier.businessDays, t)}
                 <span className="block text-tertiary">
                   {deadline.format(new Date(`${tier.date}T12:00:00Z`))}
                 </span>

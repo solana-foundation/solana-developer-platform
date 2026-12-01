@@ -1,4 +1,10 @@
 import {
+  decimalStringFromNumber,
+  divideDecimalAmounts,
+  multiplyDecimalAmounts,
+  sumDecimalAmounts,
+} from "@sdp/payments/decimal";
+import {
   type EarnVaultComposition,
   earnLiquidityScheduleSchema,
   earnVaultCompositionSchema,
@@ -49,12 +55,13 @@ const windowsSchema = z.object({
   ),
 });
 
-function positionValue(position: z.infer<typeof positionSchema>): number {
+/** The vault position's USD value: held tokens plus unsettled transactions, in decimal space. */
+function positionValue(position: z.infer<typeof positionSchema>): string {
   // Plume reports unsettled deposits/withdrawals separately from held tokens.
-  return (
-    position.position.value +
-    position.pendingTransactions.reduce((sum, pending) => sum + pending.value, 0)
-  );
+  return sumDecimalAmounts([
+    decimalStringFromNumber(position.position.value),
+    ...position.pendingTransactions.map((pending) => decimalStringFromNumber(pending.value)),
+  ]);
 }
 
 /** Four public HTTP reads per admitted vault per five-minute cache slot; zero RPC.
@@ -114,30 +121,31 @@ export async function readPlumeComposition(
   const holdings = positions.positions.yieldAssets.map((asset) => ({
     reserve: asset.slug,
     marketName: names.get(asset.slug) ?? asset.slug,
-    value: asset.tokens.reduce((sum, token) => sum + positionValue(token), 0),
+    value: sumDecimalAmounts(asset.tokens.map(positionValue)),
   }));
   if (positions.positions.offChainValue)
     holdings.push({
       reserve: "off-chain",
       marketName: "Off-chain assets",
-      value: positions.positions.offChainValue,
+      value: decimalStringFromNumber(positions.positions.offChainValue),
     });
-  const liquid = positions.positions.liquidAssets.reduce(
-    (sum, asset) => sum + positionValue(asset),
-    0
-  );
-  const total = liquid + holdings.reduce((sum, asset) => sum + asset.value, 0);
+  const liquid = sumDecimalAmounts(positions.positions.liquidAssets.map(positionValue));
+  const total = sumDecimalAmounts([liquid, ...holdings.map((asset) => asset.value)]);
+  // Shares of the whole vault: the ratio times 100, kept in decimal space so no
+  // float artifact reaches the published percentages.
+  const shareOfVault = (value: string): string =>
+    multiplyDecimalAmounts(divideDecimalAmounts(value, total), "100");
   return earnVaultCompositionSchema.parse({
     asOf,
     allocations: holdings
-      .filter((asset) => asset.value > 0)
-      .sort((a, b) => b.value - a.value)
+      .filter((asset) => asset.value !== "0")
+      .sort((left, right) => Number(right.value) - Number(left.value))
       .map((asset) => ({
         reserve: asset.reserve,
         marketName: asset.marketName,
-        actualPct: String((asset.value / total) * 100),
+        actualPct: shareOfVault(asset.value),
       })),
-    unallocated: { pct: total === 0 ? "0" : String((liquid / total) * 100) },
+    unallocated: { pct: total === "0" ? "0" : shareOfVault(liquid) },
     liquiditySchedule,
     withdrawalMinimumHours: window.fulfillmentTimeHours,
   });

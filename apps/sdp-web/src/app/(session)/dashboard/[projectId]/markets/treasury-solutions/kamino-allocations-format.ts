@@ -1,8 +1,5 @@
 import { decimalScale, isDecimalString, parseDecimalAmount } from "@sdp/solana/amount";
-import {
-  type EarnVaultComposition,
-  earnCompositionPercentageSchema,
-} from "@sdp/types/earn-composition";
+import type { EarnVaultComposition } from "@sdp/types/earn-composition";
 import { BASE58_ADDRESS_PATTERN } from "@/app/(session)/dashboard/[projectId]/markets/base58-address";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
 
@@ -17,25 +14,6 @@ import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/tr
 
 /** One allocation row of the composition, as discovery returns it. */
 type KaminoVaultAllocation = EarnVaultComposition["allocations"][number];
-
-/**
- * A percent-unit weight ("23.94" = 23.94%) as a locale percent string. A live
- * weight too small for one decimal would print as "0.0%" and read as nothing,
- * so it is shown as "<0.1%" instead; a weight that IS nothing never reaches
- * here (see `kaminoDisclosureRows`).
- */
-export function formatAllocationWeight(pct: string | undefined, locale: string): string {
-  if (!earnCompositionPercentageSchema.safeParse(pct).success) return "—";
-  const value = Number(pct);
-  if (!Number.isFinite(value)) return "—";
-  const formatter = new Intl.NumberFormat(locale, {
-    maximumFractionDigits: 1,
-    minimumFractionDigits: 1,
-    style: "percent",
-  });
-  if (value > 0 && value < 0.05) return `<${formatter.format(0.001)}`;
-  return formatter.format(value / 100);
-}
 
 /** Exactly zero, decided on the decimal string: "0", "0.00" and "0.000" all qualify. */
 function isZeroWeight(pct: string): boolean {
