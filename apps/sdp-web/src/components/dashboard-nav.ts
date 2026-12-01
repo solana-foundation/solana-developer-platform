@@ -113,7 +113,6 @@ export function getPaymentsActions(
     {
       label: t("Shared.dashboardShell.transactions"),
       href: DASHBOARD_PAYMENTS_SUBNAV_HREFS.transactions,
-      fullPrefetch: true,
     },
     {
       label: t("Shared.dashboardShell.contacts"),
