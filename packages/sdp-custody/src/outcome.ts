@@ -120,9 +120,9 @@ export class ProviderCallError extends Error {
 
 /** Whether a call failed because the provider refused the request, so nothing was started. */
 export function isProviderRefusal(
-  error: unknown
+  error: ProviderCallError
 ): error is ProviderCallError & { kind: ProviderRefusal } {
-  return error instanceof ProviderCallError && !error.mayHaveExecuted;
+  return !error.mayHaveExecuted;
 }
 
 function failureForStatus(status: number): ProviderCallFailure {

@@ -1,6 +1,7 @@
 import { CUSTODY_CLUSTER_CONFIG } from "@sdp/custody/cluster-config";
 import {
   isProviderRefusal,
+  ProviderCallError,
   type ProviderRefusal,
   type Transfer,
   type TransferSettlement,
@@ -271,7 +272,7 @@ export async function submitProposedTransfer(
     }
     // Anything but a refusal may follow acceptance: keep the claim and recover by the payment's
     // id. Uncertainty is never permission to resend.
-    if (isProviderRefusal(error)) {
+    if (error instanceof ProviderCallError && isProviderRefusal(error)) {
       const refused = CREATE_REFUSAL_MESSAGES[error.kind];
       return (
         await recordSubmissionRefusal(
