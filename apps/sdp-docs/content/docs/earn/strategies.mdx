@@ -45,7 +45,14 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
   Discovery lists only your cluster's strategies, so it's always `true` there.
 - When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
   `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
-  deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).
+  deposits), `adapter_unavailable` (Earn can't build deposits for this provider)
+  or `region_unavailable` (the provider's terms don't cover the jurisdiction your
+  organization declared when it requested mainnet access).
+
+On production projects, a deposit into a `region_unavailable` strategy returns
+`403 FORBIDDEN` with `details.reason` set to `region_unavailable`. Withdrawals
+are never blocked by region. If you think a strategy is unavailable in error,
+contact SDP to request a review.
 
 A listed strategy can still refuse a deposit. SDP checks provider limits,
 issuer rules and liquidity live when you prepare it.

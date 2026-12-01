@@ -192,6 +192,33 @@ async function seedConnectionWallet(): Promise<void> {
   });
 }
 
+/**
+ * The organization's mainnet request as the request route records it: the
+ * jurisdiction, accepted terms and requester together (the row constraint).
+ */
+const KAMINO_PROD_VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
+
+async function declareJurisdiction(
+  countryCode: string,
+  earnJurisdictionOverrides?: readonly { countryCode: string; allow: string[] }[]
+): Promise<void> {
+  await getDb(env)
+    .prepare(
+      `UPDATE organizations
+       SET jurisdiction_country_code = ?, terms_accepted_version = 'test',
+           mainnet_requested_at = sdp_datetime_now(), mainnet_requested_by_user_id = ?,
+           settings = (COALESCE(settings, '{}')::jsonb || ?::jsonb)::text
+       WHERE id = ?`
+    )
+    .bind(
+      countryCode,
+      TEST_USER.id,
+      JSON.stringify(earnJurisdictionOverrides ? { earnJurisdictionOverrides } : {}),
+      TEST_ORG.id
+    )
+    .run();
+}
+
 async function seedAuth(): Promise<void> {
   const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
   await seedApiKeyRow(env, keyHash, TEST_SEEDED_API_KEY);
@@ -495,6 +522,7 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
     "prepares %s from production with server-derived review terms",
     async (provider) => {
       await seedAuth();
+      await declareJurisdiction("AE");
       await seedProductionConnectionWallet({
         connectionId: "cconn_production",
         credentialId: "pcred_production",
@@ -541,6 +569,57 @@ describe("POST /v1/earn/deposit custody preparation admission", () => {
       expect(scopes).toEqual([expect.objectContaining({ environment: "production" })]);
     }
   );
+
+  it.each([
+    {
+      name: "refuses a deposit the declared jurisdiction does not admit",
+      overrides: undefined,
+      status: 403,
+    },
+    {
+      name: "a route override admits it",
+      overrides: [{ countryCode: "US", allow: [`kamino:${KAMINO_PROD_VAULT}`] }],
+      status: 202,
+    },
+    {
+      name: "a provider-wide override admits it",
+      overrides: [{ countryCode: "US", allow: ["kamino"] }],
+      status: 202,
+    },
+    {
+      name: "an override for another country does not",
+      overrides: [{ countryCode: "GB", allow: ["kamino"] }],
+      status: 403,
+    },
+  ])("jurisdiction gate: $name", async ({ overrides, status }) => {
+    await seedAuth();
+    await declareJurisdiction("US", overrides);
+    await seedProductionConnectionWallet({
+      connectionId: "cconn_production",
+      credentialId: "pcred_production",
+      custodyWalletId: "cwlt_production",
+      providerWalletId: "provider_production",
+    });
+    const strategy = await seedStrategy({
+      provider: "kamino",
+      providerReference: KAMINO_PROD_VAULT,
+      hostCluster: "mainnet-beta",
+      environment: "production",
+    });
+    const res = await post(
+      "deposit",
+      deposit(strategy.id, "cwlt_production"),
+      crypto.randomUUID(),
+      PROD_API_KEY.raw
+    );
+    expect(res.status, await res.clone().text()).toBe(status);
+    if (status === 403) {
+      expect(await res.json()).toMatchObject({
+        error: { code: "FORBIDDEN", details: { reason: "region_unavailable" } },
+      });
+      expect(build).not.toHaveBeenCalled();
+    }
+  });
 
   it("uses the exact custody row when two wallets share one address", async () => {
     await seedAuth();

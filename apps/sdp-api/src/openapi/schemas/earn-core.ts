@@ -31,7 +31,13 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
             deposit: z.boolean(),
             withdraw: z.boolean(),
             admission: z.literal("evaluated_on_prepare"),
-            depositUnavailableReason: z.enum(["catalogue_only", "adapter_unavailable"]).optional(),
+            depositUnavailableReason: z
+              .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
+              .optional()
+              .openapi({
+                description:
+                  "Why deposit is false. catalogue_only: listed for discovery only. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.",
+              }),
           }),
         })
       ),

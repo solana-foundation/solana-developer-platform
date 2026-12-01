@@ -916,7 +916,14 @@ and pass its `id` as `strategyId` when you [prepare a deposit](/docs/earn/deposi
   Discovery lists only your cluster's strategies, so it's always `true` there.
 - When `capabilities.deposit` is `false`, `depositUnavailableReason` says why:
   `catalogue_only` (returned only with `includeCatalogueOnly=true`, not open to
-  deposits) or `adapter_unavailable` (Earn can't build deposits for this provider).
+  deposits), `adapter_unavailable` (Earn can't build deposits for this provider)
+  or `region_unavailable` (the provider's terms don't cover the jurisdiction your
+  organization declared when it requested mainnet access).
+
+On production projects, a deposit into a `region_unavailable` strategy returns
+`403 FORBIDDEN` with `details.reason` set to `region_unavailable`. Withdrawals
+are never blocked by region. If you think a strategy is unavailable in error,
+contact SDP to request a review.
 
 A listed strategy can still refuse a deposit. SDP checks provider limits,
 issuer rules and liquidity live when you prepare it.
@@ -36346,7 +36353,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/discover-earn-strate
 
 `GET /v1/earn/discovery`
 
-Hidden providers are excluded even when their catalogue rows remain indexed. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. Preparing a deposit still checks each wallet's admission live.
+Hidden providers are excluded even when their catalogue rows remain indexed. Catalogue ingestion normally runs hourly. Visibility changes to indexed rows apply without waiting for ingestion; responses permit 30 seconds of private caching. Hiding a provider does not restrict existing-position withdrawals. rate.value is the provider-reported APY as a decimal fraction. A null rate is unknown, so don't show it as 0%. includeCatalogueOnly=true also lists indexed strategies that take no new deposits, with capabilities.deposit false and depositUnavailableReason catalogue_only. On production projects, a strategy whose provider terms don't cover the organization's declared jurisdiction has depositUnavailableReason region_unavailable, and a deposit into it returns 403. Preparing a deposit still checks each wallet's admission live.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
@@ -36562,7 +36569,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`admission`** · `string` · required · always `evaluated_on_prepare`
 
-        - **`depositUnavailableReason`** · `string` · one of `catalogue_only`, `adapter_unavailable`
+        - **`depositUnavailableReason`** · `string` · one of `catalogue_only`, `adapter_unavailable`, `region_unavailable`
+
+          Why deposit is false. catalogue_only: listed for discovery only. adapter_unavailable: SDP cannot build deposits for this provider. region_unavailable: the provider's terms don't admit your organization's declared jurisdiction, so a deposit returns 403 FORBIDDEN.
 
     - **`total`** · `integer` · required · example `6`
 

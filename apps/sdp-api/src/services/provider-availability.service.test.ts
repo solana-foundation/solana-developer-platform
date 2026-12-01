@@ -20,6 +20,7 @@ import {
   getProjectProviderAvailability,
   getProviderAvailability,
   parseClerkOrganizationTierMetadata,
+  parseEarnJurisdictionOverridesFromClerkMetadata,
   parseProviderOverridesFromClerkMetadata,
   syncProviderAccessFromClerk,
 } from "@/services/provider-availability.service";
@@ -600,6 +601,42 @@ describe("provider-availability.service", () => {
         }).enableProductionProject
       ).toBe(expected);
     }
+  });
+
+  it("parseEarnJurisdictionOverridesFromClerkMetadata keeps provider, route and set entries", () => {
+    expect(
+      parseEarnJurisdictionOverridesFromClerkMetadata([
+        { countryCode: "SG", allow: ["ondo"] },
+        {
+          countryCode: "US",
+          allow: ["kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E", "veda"],
+        },
+      ])
+    ).toEqual([
+      { countryCode: "SG", allow: ["ondo"] },
+      { countryCode: "US", allow: ["kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E", "veda"] },
+    ]);
+  });
+
+  it("parseEarnJurisdictionOverridesFromClerkMetadata drops what would grant by accident", () => {
+    expect(
+      parseEarnJurisdictionOverridesFromClerkMetadata([
+        { countryCode: "sg", allow: ["ondo"] },
+        { countryCode: "SG", allow: ["*", "onda", "kamino:", "ondo"] },
+        { allow: ["ondo"] },
+        { countryCode: "GB", allow: [] },
+      ])
+    ).toEqual([{ countryCode: "SG", allow: ["ondo"] }]);
+    expect(parseEarnJurisdictionOverridesFromClerkMetadata({ ondo: true })).toBeUndefined();
+    expect(parseEarnJurisdictionOverridesFromClerkMetadata(undefined)).toBeUndefined();
+    expect(
+      parseClerkOrganizationTierMetadata({
+        id: "org_parse_test",
+        private_metadata: {
+          sdp: { earnJurisdictionOverrides: [{ countryCode: "SG", allow: ["ondo"] }] },
+        },
+      }).earnJurisdictionOverrides
+    ).toEqual([{ countryCode: "SG", allow: ["ondo"] }]);
   });
 
   it("parseProviderOverridesFromClerkMetadata drops a stale rpc family and keeps the families it knows", () => {

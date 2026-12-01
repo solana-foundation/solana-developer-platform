@@ -10,9 +10,11 @@ import {
 } from "@sdp/types/provider-access";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
+import { getAuth, requireProjectId } from "@/lib/auth";
 import { badRequest, forbidden } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
 import { isStrategyRowOnShelf } from "@/routes/earn/strategy-catalogue";
+import { assertEarnJurisdictionAdmits } from "@/services/earn/jurisdiction-gate";
 import { assertVaultExposureWithinCap } from "@/services/earn/vault-exposure";
 import {
   assertProjectProviderAdmitted,
@@ -82,6 +84,10 @@ export async function assertRecordedStrategyDepositAdmitted(
     provider: strategy.provider,
   });
   assertStrategyDepositable(strategy, environment);
+  await assertEarnJurisdictionAdmits(getDb(env), scope, environment, {
+    ...strategy,
+    provider: strategy.provider,
+  });
 }
 
 /**
@@ -117,7 +123,7 @@ export function assertVaultDirectDepositStyle(provider: string): void {
 /**
  * Shared money-in admission for strategy preparation and execution adapters.
  * Runs in order: the Earn shelf, deposit-style shape, provider registration, environment capability,
- * the project provider rule, catalogue admission,
+ * the project provider rule, catalogue admission, the organization's jurisdiction,
  * and LAST, when the caller passes the deposit `amount`, the SDP-wide vault
  * exposure cap (ADR 0004 layer 1, `services/earn/vault-exposure.ts`). Keep it shared: a second copy
  * is a second thing that can drift toward permissive.
@@ -158,6 +164,13 @@ export async function assertVaultDepositAdmissible(
   assertVaultDepositEnvironmentOpen(environment, provider);
   await assertProviderAvailable(c, { family: "earn", provider });
   assertStrategyDepositable(strategy, environment);
+  const auth = getAuth(c);
+  await assertEarnJurisdictionAdmits(
+    getDb(c.env),
+    { organizationId: auth.organizationId, projectId: requireProjectId(c) },
+    environment,
+    { ...strategy, provider }
+  );
 
   if (amount !== undefined) {
     // Deposits only. The withdrawal handlers never call this function, and

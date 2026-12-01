@@ -56,6 +56,33 @@ the API reference assembles field examples into a state the API can't return,
 such as `closedAt` before `createdAt`. `openapi/earn-examples.test.ts` checks
 each curated example against its schema and the business rules.
 
+## Jurisdiction gate
+
+Production money-in refuses a route its provider's terms do not admit for the
+organization's declared jurisdiction (`organizations.jurisdiction_country_code`).
+Rules live in `handlers/jurisdictions.ts` (one per provider, exhaustive; `null`
+means unreviewed and refuses; `PROVIDER_RUNS_ELIGIBILITY` means the provider's
+own KYC/KYB decides, as WisdomTree's does, and SDP refuses only sanctioned
+countries). `services/earn/jurisdiction-gate.ts` reads the
+country and overrides fresh at both admissions (`assertVaultDepositAdmissible`
+and the worker's `assertRecordedStrategyDepositAdmitted`); discovery reports
+the same verdict as `region_unavailable`. Exits never read it (ADR 0002).
+Rules record only what published terms say; a region bar blocks its whole
+country; qualified-investor-only countries are admitted (organizations count as
+qualified for now); ambiguous names follow the US government's treatment.
+
+Operators override in Clerk private metadata. Each entry binds one country, so
+correcting the jurisdiction retires it; `allow` takes a provider id
+(provider-wide) or `provider:providerReference` (one route); list several for a
+set. Sanctioned countries (`SANCTIONED_JURISDICTIONS`) cannot be overridden.
+
+```json
+{ "sdp": { "earnJurisdictionOverrides": [
+  { "countryCode": "SG", "allow": ["ondo"] },
+  { "countryCode": "SG", "allow": ["kamino:HDsayqAsDWy3QvANGqh2yNraqcD8Fnjgh73Mhb3WRS5E"] }
+] } }
+```
+
 ## Preparation and authority
 
 `core/prepare.ts` resolves source ownership and the position's authoritative

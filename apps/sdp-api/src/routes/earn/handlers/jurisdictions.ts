@@ -1,0 +1,313 @@
+import type { EarnJurisdictionOverride } from "@sdp/types/organization-entitlements";
+import type { EarnProviderId } from "@sdp/types/provider-access";
+
+/**
+ * ── EARN JURISDICTION RULES ────────────────────────────────────────────────
+ * What each Earn route's provider terms say about where its users may be.
+ * The deposit gate (`services/earn/jurisdiction-gate.ts`) reads these against
+ * the jurisdiction an organization declared with its mainnet request
+ * (`organizations.jurisdiction_country_code`, ISO 3166-1 alpha-2), and discovery
+ * reports the same answer as `depositUnavailableReason: region_unavailable`.
+ *
+ * Money-in only (ADR 0002): positions, withdrawals and exits never read these.
+ *
+ * Policy (decided 2026-11-30):
+ * - Rules record only what each provider's published terms say. Where terms
+ *   are silent or unpublished (a curator's, a vault's), nothing is assumed.
+ * - The declared jurisdiction is one country, so a provider that bars a region
+ *   of a country bars the whole country here: Crimea, Sevastopol, Donetsk,
+ *   Luhansk, Kherson or Zaporizhzhia put UA on that provider's list.
+ * - Kamino is matched to its website terms, although they say they cover the
+ *   site rather than the kvault program.
+ * - Where a list turns on which state a name means, SDP follows the US
+ *   government's treatment of that jurisdiction.
+ * - `qualifiedOnly` records countries a provider opens only to qualified,
+ *   professional or accredited investors. SDP treats its organizations as
+ *   qualified investors for now, so these are admitted; the list stays so
+ *   that changing the policy is a one-line edit in `decideEarnJurisdiction`.
+ * - A provider that runs its own KYC/KYB decides who is eligible, where they
+ *   are included (`PROVIDER_RUNS_ELIGIBILITY`). SDP makes no jurisdiction
+ *   decision for it beyond the sanctioned floor, and an undeclared
+ *   jurisdiction does not refuse it.
+ *
+ * Keep this at the API policy boundary, like the Earn shelf
+ * (`@sdp/types/earn-shelf`): it is a reviewed
+ * product decision, edited by deploy, not provider-reported state.
+ */
+
+export type CountryCode = string;
+
+export interface EarnJurisdictionRule {
+  readonly prohibited: readonly CountryCode[];
+  /** Open to qualified investors only; recorded, and admitted under today's policy. */
+  readonly qualifiedOnly: readonly CountryCode[];
+  /** The documents the lists were read from, and when. */
+  readonly sources: readonly { readonly url: string; readonly reviewedAt: string }[];
+}
+
+/**
+ * Comprehensively sanctioned jurisdictions (US, UK and EU embargoes). Refused on
+ * every route, and no Clerk override admits them.
+ */
+export const SANCTIONED_JURISDICTIONS: readonly CountryCode[] = ["CU", "IR", "KP", "SY"];
+
+/**
+ * The provider screens every owner itself (KYC/KYB, jurisdiction included)
+ * before it accepts money, so SDP defers to it rather than reading its terms.
+ */
+export const PROVIDER_RUNS_ELIGIBILITY = "provider_runs_eligibility";
+
+export type EarnProviderJurisdictionPolicy =
+  | EarnJurisdictionRule
+  | typeof PROVIDER_RUNS_ELIGIBILITY
+  | null;
+
+/** The EEA: the 27 EU members plus Iceland, Liechtenstein and Norway. */
+const EEA: readonly CountryCode[] = [
+  "AT",
+  "BE",
+  "BG",
+  "HR",
+  "CY",
+  "CZ",
+  "DK",
+  "EE",
+  "FI",
+  "FR",
+  "DE",
+  "GR",
+  "HU",
+  "IE",
+  "IT",
+  "LV",
+  "LT",
+  "LU",
+  "MT",
+  "NL",
+  "PL",
+  "PT",
+  "RO",
+  "SK",
+  "SI",
+  "ES",
+  "SE",
+  "IS",
+  "LI",
+  "NO",
+];
+
+/** The US and its inhabited territories, which US-person bars reach. */
+const US_AND_TERRITORIES: readonly CountryCode[] = ["US", "PR", "GU", "VI", "AS", "MP", "UM"];
+
+/**
+ * One policy per provider: a rule read from its terms, `PROVIDER_RUNS_ELIGIBILITY`
+ * when its own onboarding decides, or `null` when nobody has reviewed it yet,
+ * which refuses production deposits through it until someone does. The
+ * record is exhaustive over `EarnProviderId`, so registering a provider forces
+ * the decision, and `jurisdictions.test.ts` fails a mainnet shelf provider left `null`.
+ */
+export const EARN_PROVIDER_JURISDICTION_RULES: Record<
+  EarnProviderId,
+  EarnProviderJurisdictionPolicy
+> = {
+  ondo: {
+    // USDY eligibility: individuals located or resident in, and entities
+    // organized in or principally doing business in, these countries may not
+    // subscribe for, acquire or redeem USDY.
+    prohibited: [
+      ...US_AND_TERRITORIES,
+      "AF",
+      "BY",
+      "CA",
+      "CU",
+      "KP",
+      "IR",
+      "LY",
+      "MM",
+      "RU",
+      "SO",
+      "SS",
+      "SD",
+      "SY",
+      "VE",
+      // Crimea, Sevastopol, Donetsk, Luhansk, Kherson and Zaporizhzhia.
+      "UA",
+    ],
+    // Qualified/professional investors only, with evidence at onboarding.
+    // Switzerland admits entities only, which every SDP organization is.
+    qualifiedOnly: [...EEA, "BR", "GB", "HK", "MY", "SG", "CH"],
+    sources: [
+      {
+        url: "https://docs.ondo.finance/general-access-products/usdy/eligibility",
+        reviewedAt: "2026-11-30",
+      },
+      { url: "https://docs.ondo.finance/legal/terms-of-service", reviewedAt: "2026-11-30" },
+    ],
+  },
+  jupiter_lend: {
+    // Jupiter Terms of Use "Prohibited Localities" (located in, established
+    // in, or resident of), plus its US/UK/EU sanctions catch-all (RU, BY,
+    // VE). The terms name "the Republic of China", Taiwan's official name;
+    // US law (the Taiwan Relations Act) treats Taiwan as a jurisdiction apart
+    // from the PRC, so that entry is TW and CN is not listed.
+    prohibited: [
+      "US",
+      "SG",
+      "MM",
+      "CI",
+      "CU",
+      "CD",
+      "IR",
+      "IQ",
+      "LY",
+      "ML",
+      "NI",
+      "KP",
+      "SO",
+      "SD",
+      "SY",
+      "YE",
+      "ZW",
+      "TW",
+      "RU",
+      "BY",
+      "VE",
+      // Crimea and Sevastopol, plus Donetsk and Luhansk under the sanctions catch-all.
+      "UA",
+    ],
+    qualifiedOnly: [],
+    sources: [
+      { url: "https://developers.jup.ag/docs/legal/terms-of-use", reviewedAt: "2026-11-30" },
+      {
+        url: "https://developers.jup.ag/docs/legal/sdk-api-license-agreement",
+        reviewedAt: "2026-11-30",
+      },
+    ],
+  },
+  kamino: {
+    // Kamino Terms of Service "Sanctioned Person" and "Prohibited Person"
+    // (US, UK and Panama persons: citizens, residents, people located there
+    // and entities organised there), matched as Kamino's website applies them.
+    // Curators (Steakhouse, Sentora) carry their vaults' risk and name no
+    // countries beyond sanctions catch-alls, so they add no route rule.
+    prohibited: [
+      ...US_AND_TERRITORIES,
+      "GB",
+      "PA",
+      "BY",
+      "CI",
+      "CU",
+      "CD",
+      "IR",
+      "IQ",
+      "LY",
+      "ML",
+      "MM",
+      "NI",
+      "KP",
+      "RU",
+      "SO",
+      "SD",
+      "SY",
+      "YE",
+      "ZW",
+      // Crimea, Sevastopol, Donetsk and Luhansk.
+      "UA",
+    ],
+    qualifiedOnly: [],
+    sources: [
+      { url: "https://kamino.com/terms", reviewedAt: "2026-11-30" },
+      { url: "https://kamino.com/docs/products/institutional-yield", reviewedAt: "2026-11-30" },
+      {
+        url: "https://steakhouse.financial/docs/documents/disclaimers/vaults",
+        reviewedAt: "2026-11-30",
+      },
+      { url: "https://sentora.com/legal/terms-of-use", reviewedAt: "2026-11-30" },
+    ],
+  },
+  veda: {
+    // Veda Terms of Service "Restricted Territories", which cover direct
+    // protocol use. Veda publishes no vault-specific terms for USDC PRIME or
+    // OUSD PRIME (rechecked 2026-11-30); OUSD's issuer (Bridge) sets no
+    // holder geography. UA: Crimea, Donetsk and Luhansk.
+    prohibited: ["CU", "IR", "KP", "RU", "SY", "VE", "YE", "UA"],
+    qualifiedOnly: [],
+    sources: [
+      { url: "https://veda.tech/terms", reviewedAt: "2026-11-30" },
+      {
+        url: "https://bridge.xyz/legal/bridge-stablecoin-terms/bridge-building-inc",
+        reviewedAt: "2026-11-30",
+      },
+    ],
+  },
+  upshift: null,
+  perena: null,
+  hastra: null,
+  // WisdomTree Connect onboarding (`/onboarding/wisdomtree`) runs KYC/KYB on
+  // every owner, and deposits move only from an eligibility-checked wallet.
+  wisdomtree: PROVIDER_RUNS_ELIGIBILITY,
+  plume: null,
+};
+
+/**
+ * Extra rules for one route (`provider:providerReference`), such as a vault
+ * curator's own terms. They add to the provider's rule; they never relax it.
+ */
+export const EARN_STRATEGY_JURISDICTION_RULES: Partial<
+  Record<`${EarnProviderId}:${string}`, EarnJurisdictionRule>
+> = {};
+
+export type EarnJurisdictionRefusal =
+  | "jurisdiction_undeclared"
+  | "jurisdiction_sanctioned"
+  | "jurisdiction_prohibited"
+  | "terms_unreviewed";
+
+export type EarnJurisdictionVerdict =
+  | { available: true; override: boolean }
+  | { available: false; reason: EarnJurisdictionRefusal };
+
+/**
+ * Pure. Whether an organization declaring `countryCode` may deposit into the
+ * route `provider:providerReference`, given its Clerk overrides.
+ *
+ * Order: a sanctioned jurisdiction refuses whatever the overrides say; a
+ * provider that runs its own eligibility is admitted (it decides); an
+ * undeclared jurisdiction refuses; then an override bound to the declared
+ * country admits the provider or the route; then the provider's rule and the
+ * route's rule apply.
+ */
+export function decideEarnJurisdiction(input: {
+  provider: EarnProviderId;
+  providerReference: string;
+  countryCode: string | null;
+  overrides: readonly EarnJurisdictionOverride[];
+}): EarnJurisdictionVerdict {
+  const { provider, providerReference, countryCode } = input;
+  if (countryCode !== null && SANCTIONED_JURISDICTIONS.includes(countryCode)) {
+    return { available: false, reason: "jurisdiction_sanctioned" };
+  }
+  const providerRule = EARN_PROVIDER_JURISDICTION_RULES[provider];
+  if (providerRule === PROVIDER_RUNS_ELIGIBILITY) return { available: true, override: false };
+  if (countryCode === null) return { available: false, reason: "jurisdiction_undeclared" };
+
+  const routeKey = `${provider}:${providerReference}`;
+  const overridden = input.overrides.some(
+    (override) =>
+      override.countryCode === countryCode &&
+      override.allow.some((entry) => entry === provider || entry === routeKey)
+  );
+  if (overridden) return { available: true, override: true };
+
+  if (providerRule === null) return { available: false, reason: "terms_unreviewed" };
+  const rules = [
+    providerRule,
+    EARN_STRATEGY_JURISDICTION_RULES[routeKey as `${EarnProviderId}:${string}`],
+  ];
+  if (rules.some((rule) => rule?.prohibited.includes(countryCode))) {
+    return { available: false, reason: "jurisdiction_prohibited" };
+  }
+  // `qualifiedOnly` countries are admitted: organizations count as qualified
+  // investors under today's policy (see the header).
+  return { available: true, override: false };
+}

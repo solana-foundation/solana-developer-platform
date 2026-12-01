@@ -85,6 +85,7 @@ const UNAVAILABLE_DESCRIPTIONS = {
   cluster_unavailable: "DashboardMarkets.embeddedYield.unavailableClusterDescription",
   strategy_unavailable: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",
   environment_unavailable: "DashboardMarkets.embeddedYield.unavailableEnvironmentDescription",
+  region_unavailable: "DashboardMarkets.embeddedYield.unavailableRegionDescription",
   access_unavailable: "DashboardMarkets.embeddedYield.unavailableAccessDescription",
   provider_not_configured: "DashboardMarkets.embeddedYield.unavailableNotConfiguredDescription",
   provider_disabled: "DashboardMarkets.embeddedYield.unavailableStrategyDescription",

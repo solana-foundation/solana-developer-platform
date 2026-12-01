@@ -148,6 +148,7 @@ const TREASURY_AVAILABILITY_LABELS = {
   cluster_unavailable: "DashboardMarkets.treasury.clusterUnavailable",
   strategy_unavailable: "DashboardMarkets.treasury.depositUnavailable",
   environment_unavailable: "DashboardMarkets.treasury.productionUnavailable",
+  region_unavailable: "DashboardMarkets.treasury.regionUnavailable",
   access_unavailable: "DashboardMarkets.treasury.accessUnavailable",
   provider_not_configured: "DashboardMarkets.treasury.depositUnavailable",
   provider_disabled: "DashboardMarkets.treasury.depositUnavailable",

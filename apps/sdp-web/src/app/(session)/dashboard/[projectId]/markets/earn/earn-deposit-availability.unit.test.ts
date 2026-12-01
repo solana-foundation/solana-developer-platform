@@ -71,6 +71,25 @@ describe("earnVaultDepositAvailability", () => {
     ).toBe("cluster_unavailable");
   });
 
+  it("names the region when the API reports the jurisdiction refuses the route", () => {
+    expect(
+      earnVaultDepositAvailability(
+        {
+          ...strategy,
+          hostCluster: "mainnet-beta",
+          capabilities: {
+            deposit: false,
+            withdraw: true,
+            admission: "evaluated_on_prepare",
+            depositUnavailableReason: "region_unavailable",
+          },
+        },
+        "production",
+        { kamino: { entitled: true, configured: true, enabled: true } }
+      )
+    ).toBe("region_unavailable");
+  });
+
   it("answers the cluster reason first — the one fact that cannot change under the row", () => {
     // A mirrored mainnet row (PRO-1742) that is ALSO paused still names the
     // cluster: the pause is transient, the instrument's home cluster is not.

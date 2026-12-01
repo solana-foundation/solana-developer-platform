@@ -3,6 +3,7 @@
  */
 
 import type { CustodyProvider } from "./custody";
+import type { EarnJurisdictionOverride } from "./organization-entitlements";
 import type { OrganizationProviderOverrides } from "./provider-access";
 import type { OrganizationRole } from "./roles";
 
@@ -136,6 +137,12 @@ export interface OrganizationSettings {
    * list hides them.
    */
   enableProductionProject?: boolean;
+  /**
+   * Set from Clerk org `private_metadata.sdp.earnJurisdictionOverrides` by the
+   * Clerk webhook sync: Earn routes admitted despite the declared jurisdiction.
+   * See `earnJurisdictionOverrideSchema`.
+   */
+  earnJurisdictionOverrides?: EarnJurisdictionOverride[];
   /**
    * `false` stops the alert emails admins get when money moves or the organization's
    * configuration changes (HOO-2299); unset or `true` sends them. Turning it off is itself emailed.

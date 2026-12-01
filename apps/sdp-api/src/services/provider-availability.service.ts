@@ -10,6 +10,10 @@ import {
 } from "@sdp/types/custody";
 import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import {
+  type EarnJurisdictionOverride,
+  earnJurisdictionOverrideSchema,
+} from "@sdp/types/organization-entitlements";
+import {
   normalizeOrganizationTier,
   type OrganizationSettings,
   type OrganizationTier,
@@ -435,10 +439,45 @@ export function parseProviderOverridesFromClerkMetadata(
   return hasOwnEntries(next as Record<string, unknown>) ? next : undefined;
 }
 
+/**
+ * The Earn jurisdiction overrides an operator set in Clerk
+ * (`private_metadata.sdp.earnJurisdictionOverrides`). An entry that does not
+ * parse, or an `allow` item that names no registered Earn provider, is dropped
+ * (and logged) rather than stored, so a typo grants nothing.
+ */
+export function parseEarnJurisdictionOverridesFromClerkMetadata(
+  source: unknown
+): EarnJurisdictionOverride[] | undefined {
+  if (source === undefined) return undefined;
+  const entries = Array.isArray(source) ? source : [];
+  const parsed: EarnJurisdictionOverride[] = [];
+  let dropped = !Array.isArray(source);
+  for (const entry of entries) {
+    const result = earnJurisdictionOverrideSchema.safeParse(entry);
+    if (!result.success) {
+      dropped = true;
+      continue;
+    }
+    const allow = result.data.allow.filter((item) => {
+      const separator = item.indexOf(":");
+      const provider = separator === -1 ? item : item.slice(0, separator);
+      const reference = separator === -1 ? null : item.slice(separator + 1);
+      return (EARN_PROVIDERS as readonly string[]).includes(provider) && reference !== "";
+    });
+    if (allow.length !== result.data.allow.length) dropped = true;
+    if (allow.length > 0) parsed.push({ countryCode: result.data.countryCode, allow });
+  }
+  if (dropped) {
+    logEvent("warn", { event: "sdp_api_earn_jurisdiction_override_invalid" });
+  }
+  return parsed.length > 0 ? parsed : undefined;
+}
+
 export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizationWithMetadata): {
   tier: OrganizationTier;
   providerOverrides?: OrganizationProviderOverrides;
   enableProductionProject: boolean;
+  earnJurisdictionOverrides?: EarnJurisdictionOverride[];
 } {
   const privateMetadata = asRecord(organization.private_metadata);
   const sdp = asRecord(privateMetadata?.sdp);
@@ -447,6 +486,9 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
     tier: normalizeOrganizationTier(typeof sdp?.tier === "string" ? sdp.tier : undefined),
     providerOverrides: parseProviderOverridesFromClerkMetadata(sdp?.providerOverrides),
     enableProductionProject: sdp?.enableProductionProject === true,
+    earnJurisdictionOverrides: parseEarnJurisdictionOverridesFromClerkMetadata(
+      sdp?.earnJurisdictionOverrides
+    ),
   };
 }
 
@@ -1602,6 +1644,7 @@ export async function syncProviderAccessFromClerk(
     const {
       providerOverrides: _staleOverrides,
       enableProductionProject: _staleEnableProduction,
+      earnJurisdictionOverrides: _staleEarnJurisdictionOverrides,
       ...retainedSettings
     } = existing ?? {};
     const nextSettings: OrganizationSettings = {
@@ -1610,6 +1653,9 @@ export async function syncProviderAccessFromClerk(
         ? { providerOverrides: clerkMetadata.providerOverrides }
         : {}),
       ...(enableProductionProject ? { enableProductionProject: true } : {}),
+      ...(clerkMetadata.earnJurisdictionOverrides
+        ? { earnJurisdictionOverrides: clerkMetadata.earnJurisdictionOverrides }
+        : {}),
     };
 
     const persisted = hasOwnEntries(nextSettings as Record<string, unknown>) ? nextSettings : null;

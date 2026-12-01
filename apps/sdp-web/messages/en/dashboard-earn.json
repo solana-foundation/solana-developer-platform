@@ -112,6 +112,7 @@
       "productionUnavailable": "Sandbox only",
       "sandboxUnavailable": "Production only",
       "clusterUnavailable": "{cluster} only",
+      "regionUnavailable": "Not available in your region",
       "mainnetDepositUnavailable": "Mainnet vaults are view-only in Sandbox.",
       "devnetStrategiesLoading": "Loading Devnet strategies.",
       "devnetStrategiesUnavailable": "Devnet strategies could not be loaded.",
@@ -260,6 +261,7 @@
       "unavailableEnvironmentProductionDescription": "{provider} takes deposits in Production only.",
       "unavailableAccessDescription": "Couldn't check provider access, so deposits are off. Reload to try again.",
       "unavailableNotConfiguredDescription": "{provider} credentials aren't configured here, so deposits are off.",
+      "unavailableRegionDescription": "This strategy's provider terms don't cover your organization's declared jurisdiction, so deposits are off. Contact SDP to request a review.",
       "returnToEarn": "Return to Embedded Yield"
     },
     "dvp": {
