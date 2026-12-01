@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import CounterpartyLoading from "./counterparty/loading";
+import PaymentsLoading from "./loading";
 import PaymentRequestsLoading from "./requests/loading";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
@@ -40,6 +41,14 @@ describe("Payments route loading boundaries", () => {
     const { default: Loading } = loadingModuleSchema.parse(await import(loadingFile));
 
     expect(renderToStaticMarkup(<Loading />)).toContain('aria-busy="true"');
+  });
+
+  it("loads Payments on its Playground tab as the Playground", () => {
+    setDashboardUrl("/dashboard/prj_test_sandbox/payments?tab=playground", {});
+
+    expect(renderToStaticMarkup(<PaymentsLoading />)).toContain(
+      'data-loading-layout="api-playground"'
+    );
   });
 
   it("loads Contacts and Requests as lists, whatever tab the URL carries", () => {

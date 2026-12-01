@@ -12,15 +12,18 @@ describe("dashboard workspace tab URL state", () => {
     ).toBe(false);
   });
 
-  it("preserves the issuance playground destination", () => {
-    expect(
-      shouldClearDashboardTabAfterPathnameChange({
-        previousPathname: "/dashboard",
-        pathname: "/dashboard/issuance",
-        tab: "playground",
-      })
-    ).toBe(false);
-  });
+  it.each(["/dashboard/issuance", "/dashboard/wallets"])(
+    "preserves the playground destination on %s",
+    (pathname) => {
+      expect(
+        shouldClearDashboardTabAfterPathnameChange({
+          previousPathname: "/dashboard",
+          pathname,
+          tab: "playground",
+        })
+      ).toBe(false);
+    }
+  );
 
   // Contacts and Requests lost their playground tabs; their endpoints live in the Payments one.
   it.each([
