@@ -1,18 +1,16 @@
 # 0004. Earn volume caps
 
 Date: 2026-09-11
-Status: Accepted. The platform-wide vault exposure cap (layer 1, PRO-1934) and
-the reusable policy velocity rule (layer 2, PRO-1933) are implemented. Tier
-defaults, per-org override workflow, and the partner-key tripwire remain
-follow-up work pending measured thresholds (PRO-1870; threat model P4.2 / P4.6
-/ E4.2, §9 item 4).
+Status: Accepted for the platform-wide vault exposure cap (PRO-1934).
+The partner project tripwire has no configured limits. Its launch decision is
+pending in [PRO-2393].
 
-The context and decision sections below preserve the pre-implementation
-problem statement. Current code evaluates the layer-1 cap on every deposit
-admission and rechecks durable writes under a per-vault lock; the
-`EARN_VOLUME_CAPS_ENFORCED` flag controls refusal versus shadow-only telemetry.
-The velocity rule is available to explicit policies, but the platform tier
-defaults described below are not yet synthesized.
+The vault cap checks deposit preparation and rechecks durable writes under a
+per-vault lock. `EARN_VOLUME_CAPS_ENFORCED` controls refusal versus shadow
+telemetry for the vault cap.
+[ADR 0006](0006-allowed-operations-replace-wallet-policies.md) retired the
+policy engine behind org velocity (PRO-1933). The original problem statement
+and design are preserved below.
 
 ## Context
 
@@ -149,18 +147,41 @@ Reuses the policy engine rather than adding a parallel limits system.
 
 ### Layer 2, embedded surface: partner volume tripwire
 
-SDP cannot sensibly refuse an end-user's own money, and per-user limits are the
-partner's KYC-tier problem. So on the wallet path layer 2 becomes a
-**per-partner-key volume tripwire**, sized from the expected volume the partner
-declares at STRIDE onboarding (PRD §4.4) times a generous multiple.
+Caller-signed deposits use `POST /v1/earn/deposit`. Its request quota counts
+calls, and the vault exposure cap measures platform-wide exposure to one vault.
+[PRO-1936] tracks a rolling amount cap shared by all API keys in a partner project.
 
-- Soft threshold: alert.
-- Hard threshold: deposit builds return a `blockingIssues` entry naming the
-  cap and "contact SDP". No 4xx after a customer signed.
-- Wallet withdrawal builds are never gated: SDP holds no key, and
-  refusing the build only breaks the user's exit.
+Product and Security must sign off before any limit is configured. Record the
+approved thresholds, counting rules, refusal and telemetry behavior in
+[PRO-2393]. A deferral requires written risk acceptance there. The
+[limit registry](../../apps/sdp-api/src/services/earn/partner-deposit-limits.ts)
+stays empty until sign-off. Each entry sets `mode`, `windowSeconds`, `hardLimit`
+and an optional `softLimit` for one project ID and funding mint.
+Thresholds use decimal token units of the requested mint, including when a swap
+funds the deposit.
 
-### Cross-cutting rules
+Add approved entries in a reviewed API release. Key rotation preserves the
+project's usage. Enforcement takes effect across the deployment once every
+serving revision uses the same configuration.
+
+Every committed API-key preparation for an owner-address deposit counts once
+in the rolling window, including rows created before configuration. The
+operation's later status has no effect on usage. The operations service
+checks capacity after idempotent replay and again before insertion under a
+repository lock scoped to the project, environment and mint.
+Withdrawals, submit and settlement do not consume additional volume. SDP
+continues observing signed transactions and recording on-chain effects.
+
+Both checks emit `sdp_api_earn_volume_cap_evaluated` with
+`cap: "partner_deposit"`, the scope, mode and verdict. The stages are
+`preparation` and `durable_admission`. A soft
+threshold matches at or above its limit. A hard threshold matches only above
+its limit. Shadow mode emits the verdict. Enforcement also returns
+`409 PARTNER_DEPOSIT_LIMIT` without usage or limit amounts. Both modes log a
+usage lookup failure. Enforcement returns `503`. Shadow mode continues the
+preparation and rolls back a failed transactional read to a savepoint.
+
+### Original cross-cutting rules
 
 - **Previews are the contract.** Every cap surfaces in the deposit preview and
   honors `Dry-Run: true`, so the dashboard and partner integrations see the
@@ -182,7 +203,6 @@ declares at STRIDE onboarding (PRD §4.4) times a generous multiple.
 | Org daily deposit volume                | by tier, to be set                          | Approval, not deny.                |
 | Org large single deposit                | by tier, to be set                          | Approval, not deny.                |
 | Program withdrawal to a new destination | above the large-deposit line                | Approval; org can disable.         |
-| Partner key daily volume                | declared onboarding volume × 3              | Soft at ×2.                        |
 
 ## Consequences
 
@@ -191,8 +211,6 @@ declares at STRIDE onboarding (PRD §4.4) times a generous multiple.
 - Treasury operators see a 202 and an approval in the dashboard on outlier
   deposits instead of a refusal. The dashboard must handle a 202 on an earn
   deposit; that is verified in the implementation ticket, not assumed.
-- Partners see caps as preview blocking issues, the same channel that already
-  carries slippage and liquidity issues.
 - One vault's failure costs ledgered SDP customers at most a known number.
 - Caps add two ledger aggregates per ledgered deposit (admission and the ledger
   write), indexed for the aggregate. Admissions read the ledger fresh so an
@@ -225,6 +243,9 @@ declares at STRIDE onboarding (PRD §4.4) times a generous multiple.
 
 - Tier default numbers, once shadow data exists.
 - Whether tier defaults are a launch requirement or may trail mainnet by one
-  release. Layer 1 and the partner tripwire are launch requirements.
+  release.
 - Whether the Treasury dashboard gets a caps-and-usage view in V1 or only the
   blocking-issue text.
+
+[PRO-1936]: https://linear.app/solana-fndn/issue/PRO-1936/resolve-partner-key-deposit-volume-controls-for-core-earn
+[PRO-2393]: https://linear.app/solana-fndn/issue/PRO-2393/close-earn-launch-security-findings-and-record-sign-off

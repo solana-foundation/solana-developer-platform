@@ -10,7 +10,7 @@ import {
   submitOperationSchema,
 } from "@sdp/types/operations";
 import { z } from "zod";
-import { getDb } from "@/db/client";
+import { type DatabaseExecutor, getDb } from "@/db/client";
 import {
   createOperationsRepository,
   type OperationClaim,
@@ -21,10 +21,20 @@ import {
   type OperationUpdate,
   type PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
-import { badRequest, conflict, internalError, notFound } from "@/lib/errors";
+import {
+  badRequest,
+  conflict,
+  internalError,
+  notFound,
+  partnerDepositLimitExceeded,
+} from "@/lib/errors";
 import { decodeKeysetCursor, encodeKeysetCursor } from "@/lib/keyset-cursor";
 import { currentMoneyPrincipal } from "@/lib/money-principal";
 import type { Env } from "@/types/env";
+import {
+  evaluatePartnerDepositAdmission,
+  partnerDepositAdmission,
+} from "./earn/partner-deposit-admission";
 
 const requestKeySchema = z.string().trim().min(1).max(256);
 const signedAttemptSchema = z.strictObject({
@@ -82,6 +92,17 @@ export class OperationsService {
     return record.operation;
   }
 
+  /** Check the configured deposit cap before building with the current principal. */
+  async partnerDepositWouldBlock(scope: OperationScope, intent: OperationIntent): Promise<boolean> {
+    const admission = partnerDepositAdmission(scope, currentMoneyPrincipal(), intent);
+    return (
+      admission !== null &&
+      evaluatePartnerDepositAdmission(admission, "preparation", (volume) =>
+        this.repository.readProjectedPartnerDepositVolume(volume)
+      )
+    );
+  }
+
   /** Create or replay the immutable request after a side-effect-free build. */
   async prepare(
     scope: OperationScope,
@@ -98,15 +119,34 @@ export class OperationsService {
     if (principal === null)
       throw internalError("Operation preparation requires an authenticated money principal");
     const fingerprint = createHash("sha256").update(JSON.stringify(intent)).digest("hex");
-    const created = await this.repository.createOrReplay({
-      ...scope,
-      intent,
-      source: input.source,
-      principal,
-      requestKey,
-      fingerprint,
-      prepared: input.prepared,
-    });
+    const admission = partnerDepositAdmission(scope, principal, intent);
+    const admit =
+      admission === null
+        ? undefined
+        : async (executor: DatabaseExecutor) => {
+            const blocked = await evaluatePartnerDepositAdmission(
+              admission,
+              "durable_admission",
+              (volume) =>
+                this.repository.readProjectedPartnerDepositVolume(volume, {
+                  executor,
+                  recoverReadFailure: admission.limit.mode === "shadow",
+                })
+            );
+            if (blocked) throw partnerDepositLimitExceeded();
+          };
+    const created = await this.repository.createOrReplay(
+      {
+        ...scope,
+        intent,
+        source: input.source,
+        principal,
+        requestKey,
+        fingerprint,
+        prepared: input.prepared,
+      },
+      admit
+    );
     return { operation: created.record.operation, replayed: created.replayed };
   }
 

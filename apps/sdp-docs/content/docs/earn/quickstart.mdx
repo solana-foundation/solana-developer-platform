@@ -39,6 +39,7 @@ const prepared = await fetch(`${api}/v1/earn/deposit`, {
   headers: { ...headers, "Idempotency-Key": prepareKey },
   body: JSON.stringify(deposit),
 });
+if (!prepared.ok) throw new Error(await prepared.text());
 const { operation } = (await prepared.json()).data;
 ```
 </Tab>
@@ -53,7 +54,9 @@ curl -sS https://sdp-api-devnet.solana.com/v1/earn/deposit \
 </Tab>
 </Tabs>
 
-SDP returns `202` with an operation that holds the unsigned transaction:
+A successful preparation returns `202` with an operation that holds the
+unsigned transaction. See [deposit limits](/docs/earn/deposits#prepare) for
+refusals when SDP configures a limit for your project.
 
 ```json title="202 response (trimmed)"
 {

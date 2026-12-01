@@ -61,6 +61,7 @@ export type ErrorCode =
   | "UNSUPPORTED_CORRIDOR"
   // Earn volume caps (ADR 0004)
   | "VAULT_EXPOSURE_CAP"
+  | "PARTNER_DEPOSIT_LIMIT"
   // Native SOL sent to an account that does not exist (HOO-2375)
   | "AMOUNT_BELOW_RENT_MINIMUM"
   // A batch's externalId names a payout run another batch already sent (HOO-2335)
@@ -143,6 +144,7 @@ const ERROR_STATUS_CODES: Record<ErrorCode, number> = {
   UNSUPPORTED_CORRIDOR: 400,
   // Earn volume caps (ADR 0004)
   VAULT_EXPOSURE_CAP: 409,
+  PARTNER_DEPOSIT_LIMIT: 409,
   // 409, never stored under an Idempotency-Key: the request is well-formed, and
   // the same request is admissible once the address is funded.
   AMOUNT_BELOW_RENT_MINIMUM: 409,
@@ -217,6 +219,7 @@ const DEFAULT_ERROR_MESSAGES: Record<ErrorCode, string> = {
   // Earn volume caps (ADR 0004)
   VAULT_EXPOSURE_CAP:
     "This deposit would take SDP's total holdings in the vault past its exposure cap",
+  PARTNER_DEPOSIT_LIMIT: "This deposit exceeds the project's rolling allowance",
   AMOUNT_BELOW_RENT_MINIMUM:
     "A SOL amount sent to an address with no account must be at least the rent-exempt minimum",
   TRANSFER_BATCH_RUN_EXISTS:
@@ -408,6 +411,11 @@ export function vaultExposureCapExceeded(
   details?: Record<string, unknown>
 ): AppError {
   return new AppError("VAULT_EXPOSURE_CAP", message, details);
+}
+
+/** The project has insufficient rolling capacity for this caller-signed deposit. */
+export function partnerDepositLimitExceeded(): AppError {
+  return new AppError("PARTNER_DEPOSIT_LIMIT");
 }
 
 /**

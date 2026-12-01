@@ -28,9 +28,9 @@ Read. Each endpoint links to its full reference.
 
 Every response puts its payload in `data`, next to a `meta` object with the
 `requestId`. Errors return `{ "error": { "code", "message" } }` with a matching
-HTTP status, plus `details` when there's more to say. The Earn-specific `409`
-reasons are in
-[integration details](/docs/earn/integration-details#refresh-and-cancel).
+HTTP status, plus `details` when there's more to say. See the `409` reasons
+for [a configured deposit limit](/docs/earn/deposits#prepare) and
+[refresh or cancellation](/docs/earn/integration-details#refresh-and-cancel).
 
 ## How the calls fit together
 

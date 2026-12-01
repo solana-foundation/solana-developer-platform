@@ -2,9 +2,11 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import { AppError } from "@/lib/errors";
+import { EARN_VOLUME_CAP_EVALUATED_EVENT } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
 
 const logEvent = vi.hoisted(() => vi.fn());
+
 vi.mock("@/runtime/money-path-events", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/runtime/money-path-events")>()),
   logEvent,
@@ -34,7 +36,6 @@ vi.mock("@/services/earn/vault-exposure-caps", async (importOriginal) => {
 
 const { DEFAULT_VAULT_EXPOSURE_CAP } = await import("@/services/earn/vault-exposure-caps");
 const {
-  EARN_VOLUME_CAP_EVALUATED_EVENT,
   assessVaultExposure,
   createVaultExposureReader,
   evaluateVaultExposure,
