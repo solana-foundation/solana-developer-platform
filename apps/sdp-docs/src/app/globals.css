@@ -1851,7 +1851,7 @@ body {
 }
 
 .launch-api-fold {
-  margin-top: 10px;
+  margin: 10px 0 0;
 }
 
 /* A flex box sized to its label, not inline: no line box, so no descender gap under it. */
@@ -1864,24 +1864,26 @@ body {
   padding: 0 12px 0 9px;
   border-radius: 999px;
   box-shadow: inset 0 0 0 1px var(--rule);
-  color: var(--ink-secondary);
+  color: var(--ink);
   font-size: var(--font-size-meta);
+  font-weight: 500;
   line-height: var(--line-height-meta);
+  white-space: nowrap;
   list-style: none;
   cursor: pointer;
   user-select: none;
-  transition:
-    background-color var(--motion-duration-fast) var(--motion-ease-out),
-    color var(--motion-duration-fast) var(--motion-ease-out);
+  transition: background-color var(--motion-duration-fast) var(--motion-ease-out);
 }
 
 .launch-api-fold-toggle::-webkit-details-marker {
   display: none;
 }
 
-.launch-api-fold-toggle:hover {
-  background: var(--wash);
-  color: var(--ink);
+/* Only where a pointer hovers: after a tap the wash would stay on until the next tap elsewhere. */
+@media (hover: hover) {
+  .launch-api-fold-toggle:hover {
+    background: var(--wash);
+  }
 }
 
 .launch-api-fold-toggle:focus-visible {
@@ -1916,8 +1918,16 @@ body {
   transform: rotate(90deg);
 }
 
+/* On a phone each level gives up less of the width, so a field eight folds deep keeps room for
+   its line; the fields line up with the chevron. */
 .launch-api-fold-body {
-  padding: 0 14px;
+  padding: 0 8px;
+}
+
+@media (min-width: 768px) {
+  .launch-api-fold-body {
+    padding: 0 14px;
+  }
 }
 
 .is-api-reference .launch-api-fold-body > .launch-api-fields:last-child {
@@ -1925,28 +1935,26 @@ body {
 }
 
 /* An operation's statuses (`<ApiResponses>`): a tab per status, which from 768px stays at the top
-   of the window while a long status scrolls under it. The rule under the tabs and the active
-   tab's mark are inset shadows, so nothing overflows the list and it never scrolls vertically. */
+   of the window while a long status scrolls under it. Tabs that do not fit wrap to a second row
+   instead of running off a narrow column; the rule under them and the active tab's mark are inset
+   shadows. Below 768px a status picked with the list half off the top scrolls it to 68px, clear of
+   the fixed menu button, and tighter tabs fit eight statuses on a row from 360px. */
 .launch-api-responses {
   margin: 4px 0 20px;
+  scroll-margin-top: 68px;
 }
 
 .launch-api-responses-list {
   display: flex;
-  gap: 4px;
-  overflow-x: auto;
+  flex-wrap: wrap;
+  gap: 0 4px;
   box-shadow: inset 0 -1px 0 var(--rule);
   background: var(--paper);
-  scrollbar-width: none;
-}
-
-.launch-api-responses-list::-webkit-scrollbar {
-  display: none;
 }
 
 .launch-api-responses-tab {
   flex: none;
-  padding: 10px 8px 11px;
+  padding: 10px 5px 11px;
   border: 0;
   background: none;
   color: var(--ink-tertiary);
@@ -1988,10 +1996,18 @@ body {
 }
 
 @media (min-width: 768px) {
+  .launch-api-responses {
+    scroll-margin-top: 0;
+  }
+
   .launch-api-responses-list {
     position: sticky;
     top: 0;
     z-index: 2;
+  }
+
+  .launch-api-responses-tab {
+    padding-inline: 8px;
   }
 }
 
@@ -2505,18 +2521,19 @@ a.rounded-lg.border.p-4 > p.truncate {
   --padding-right: var(--padding-left);
 }
 
-.launch-docs-body details {
+/* A guide's disclosure. An API reference fold (`ApiFold`) styles its own spacing and label. */
+.launch-docs-body details:not(.launch-api-fold) {
   margin: 16px 0;
 }
 
-.launch-docs-body details > summary {
+.launch-docs-body details:not(.launch-api-fold) > summary {
   width: fit-content;
   color: var(--ink);
   font-weight: 500;
   cursor: pointer;
 }
 
-.launch-docs-body details > summary:focus-visible {
+.launch-docs-body details:not(.launch-api-fold) > summary:focus-visible {
   outline: 2px solid var(--ink);
   outline-offset: 4px;
 }
