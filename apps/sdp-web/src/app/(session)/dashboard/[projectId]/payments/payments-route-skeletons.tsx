@@ -1,4 +1,5 @@
 import { cn } from "@sdp/ui/cn";
+import { ListToolbar } from "@sdp/ui/list-toolbar";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
 import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
@@ -80,7 +81,7 @@ type ListToolbarSkeletonBlock = "refresh" | "rows-per-page" | "search";
 
 interface ListToolbarSkeletonSpec {
   blocks: readonly ListToolbarSkeletonBlock[];
-  className: string | null;
+  className: string | undefined;
 }
 
 /**
@@ -88,8 +89,8 @@ interface ListToolbarSkeletonSpec {
  * takes, so every block sits where its control will.
  */
 const LIST_TOOLBAR_SKELETONS = {
-  "payments-transactions": { blocks: ["refresh", "rows-per-page", "search"], className: null },
-  "counterparty-directory": { blocks: ["rows-per-page", "search"], className: null },
+  "payments-transactions": { blocks: ["refresh", "rows-per-page", "search"], className: undefined },
+  "counterparty-directory": { blocks: ["rows-per-page", "search"], className: undefined },
   "payment-requests": { blocks: ["search"], className: "[--input-height-lg:1.875rem]" },
   "recurring-payments": { blocks: ["search"], className: "[--input-height-lg:1.875rem]" },
 } as const satisfies Record<ListSkeletonVariant, ListToolbarSkeletonSpec>;
@@ -115,16 +116,15 @@ function ListToolbarSkeletonBlockView({ block }: { block: ListToolbarSkeletonBlo
 function ListToolbarSkeleton({ variant }: { variant: ListSkeletonVariant }) {
   const toolbar: ListToolbarSkeletonSpec = LIST_TOOLBAR_SKELETONS[variant];
   return (
-    <div
-      className={cn("flex items-center gap-3 sm:flex-wrap sm:justify-between", toolbar.className)}
-      data-loading-list-toolbar
-    >
-      <SkeletonBlock className="h-control-sm w-[5.0625rem] shrink-0 rounded-control" />
-      <div className="flex min-w-0 flex-1 items-center gap-3 sm:justify-end">
+    <div data-loading-list-toolbar>
+      <ListToolbar
+        className={toolbar.className}
+        filters={<SkeletonBlock className="h-control-sm w-[5.0625rem] shrink-0 rounded-control" />}
+      >
         {toolbar.blocks.map((block) => (
           <ListToolbarSkeletonBlockView key={block} block={block} />
         ))}
-      </div>
+      </ListToolbar>
     </div>
   );
 }
