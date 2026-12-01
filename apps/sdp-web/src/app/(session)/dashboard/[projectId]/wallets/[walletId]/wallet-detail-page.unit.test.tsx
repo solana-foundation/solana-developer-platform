@@ -335,6 +335,9 @@ describe("WalletDetailPage", () => {
 
     expect(wallet.name).toBe("Fast wallet");
     resolve(Response.json({ data: { walletBalances: { balances: [solBalance] } } }));
-    await expect(required(seeds.get(BALANCES_KEY))).resolves.toEqual([solBalance]);
+    await expect(required(seeds.get(BALANCES_KEY))).resolves.toEqual({
+      data: [solBalance],
+      readAt: expect.any(Number),
+    });
   });
 });

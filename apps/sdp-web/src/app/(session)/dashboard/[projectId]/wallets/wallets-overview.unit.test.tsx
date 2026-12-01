@@ -196,16 +196,12 @@ describe("wallet cards", () => {
 
   it("re-reads the list and the card balances from the tab row, without reloading the page", async () => {
     await renderListed(WALLETS, "admin");
-    await waitFor(() =>
-      expect(sentPaths()).toEqual(expect.arrayContaining([LIST_PATH, BALANCES_PATH]))
-    );
-    const sentBefore = sentPaths().length;
+    // The list is seeded, so the page itself reads only the cards' balances.
+    await waitFor(() => expect(sentPaths()).toEqual([BALANCES_PATH]));
 
     fireEvent.click(within(slot).getByRole("button", { name: "Refresh wallets and balances" }));
 
-    await waitFor(() =>
-      expect(sentPaths().slice(sentBefore).sort()).toEqual([LIST_PATH, BALANCES_PATH])
-    );
+    await waitFor(() => expect(sentPaths().slice(1).sort()).toEqual([LIST_PATH, BALANCES_PATH]));
     expect(dashboardRouter.refresh).not.toHaveBeenCalled();
   });
 
@@ -299,6 +295,7 @@ describe("empty and failed lists", () => {
     serve(WALLETS);
     answerList = () => dashboardErrorResponse(503, "Upstream timed out");
     await mount(WALLETS, "admin");
+    fireEvent.click(within(slot).getByRole("button", { name: "Refresh wallets and balances" }));
     expect(
       await screen.findByText(
         "The wallets could not be refreshed. Showing the last list read, which may be out of date."

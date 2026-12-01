@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 import { act, cleanup, renderHook, waitFor } from "@testing-library/react";
-import { useSWRConfig } from "swr";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { DashboardSWRCache } from "@/test/swr";
@@ -10,6 +9,7 @@ const WALLET_ONE = custodyQueryKeys.walletBalances({ walletId: "wallet_one" });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
 });
 
 describe("useDashboardRead", () => {
@@ -19,10 +19,10 @@ describe("useDashboardRead", () => {
       wrapper: DashboardSWRCache,
     });
 
-    expect(result.current).toEqual({ status: "loading" });
+    expect(result.current).toMatchObject({ status: "loading" });
     answer.resolve("held");
     await waitFor(() =>
-      expect(result.current).toEqual({ status: "ready", data: "held", refreshError: null })
+      expect(result.current).toMatchObject({ status: "ready", data: "held", refreshError: null })
     );
   });
 
@@ -33,23 +33,64 @@ describe("useDashboardRead", () => {
       { wrapper: DashboardSWRCache }
     );
 
-    await waitFor(() => expect(result.current).toEqual({ status: "error", error: failure }));
+    await waitFor(() => expect(result.current).toMatchObject({ status: "error", error: failure }));
   });
 
-  it("keeps the last data through a failed refresh and reports the failure beside it", async () => {
+  it("reads again on refresh after a read that never answered, and says a read is in flight", async () => {
+    const retry = Promise.withResolvers<string>();
+    const read = vi
+      .fn<() => Promise<string>>()
+      .mockRejectedValueOnce(new Error("unavailable"))
+      .mockReturnValueOnce(retry.promise);
+    const { result } = renderHook(() => useDashboardRead(WALLET_ONE, read, {}), {
+      wrapper: DashboardSWRCache,
+    });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ status: "error", validating: false })
+    );
+
+    act(() => result.current.refresh());
+
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(result.current).toMatchObject({ status: "error", validating: true });
+    retry.resolve("held");
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ status: "ready", data: "held", validating: false })
+    );
+  });
+
+  it("dates every read that answers, and keeps the data and its date through a failed refresh", async () => {
+    const now = vi.spyOn(Date, "now").mockReturnValue(1_000);
     const failure = new Error("refresh failed");
     const read = vi
-      .fn<() => Promise<string>>(() => Promise.reject(failure))
-      .mockResolvedValueOnce("held");
-    const { result } = renderHook(
-      () => ({ read: useDashboardRead(WALLET_ONE, read, {}), swr: useSWRConfig() }),
-      { wrapper: DashboardSWRCache }
+      .fn<() => Promise<string>>()
+      .mockResolvedValueOnce("first")
+      .mockResolvedValueOnce("second")
+      .mockRejectedValueOnce(failure);
+    const { result } = renderHook(() => useDashboardRead(WALLET_ONE, read, {}), {
+      wrapper: DashboardSWRCache,
+    });
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ status: "ready", data: "first", readAt: 1_000 })
     );
-    await waitFor(() => expect(result.current.read.status).toBe("ready"));
 
-    await act(() => result.current.swr.mutate(WALLET_ONE));
+    now.mockReturnValue(2_000);
+    act(() => result.current.refresh());
+    await waitFor(() =>
+      expect(result.current).toMatchObject({ data: "second", readAt: 2_000, refreshError: null })
+    );
 
-    expect(result.current.read).toEqual({ status: "ready", data: "held", refreshError: failure });
+    now.mockReturnValue(3_000);
+    act(() => result.current.refresh());
+    await waitFor(() =>
+      expect(result.current).toMatchObject({
+        status: "ready",
+        data: "second",
+        readAt: 2_000,
+        refreshError: failure,
+        validating: false,
+      })
+    );
   });
 
   // The dashboard's SWR defaults keep previous data; another wallet's figure must never show.
@@ -64,12 +105,10 @@ describe("useDashboardRead", () => {
         ),
       { wrapper: DashboardSWRCache, initialProps: { walletId: "wallet_one" } }
     );
-    await waitFor(() =>
-      expect(result.current).toEqual({ status: "ready", data: "held", refreshError: null })
-    );
+    await waitFor(() => expect(result.current).toMatchObject({ status: "ready", data: "held" }));
 
     rerender({ walletId: "wallet_two" });
 
-    expect(result.current).toEqual({ status: "loading" });
+    expect(result.current).toMatchObject({ status: "loading" });
   });
 });

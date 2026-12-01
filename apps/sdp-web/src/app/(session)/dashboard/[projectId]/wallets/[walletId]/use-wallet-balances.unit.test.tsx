@@ -3,9 +3,10 @@ import { act, cleanup, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import * as activityData from "@/app/(session)/dashboard/[projectId]/wallets/wallet-activity.data";
 import * as balancesData from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balances.data";
+import { MONEY_REFRESH_MS } from "@/lib/dashboard-read-cadence";
 import { DashboardSWRCache } from "@/test/swr";
 import { useWalletActivity } from "./use-wallet-activity";
-import { useWalletBalances, WALLET_LIVE_REFRESH_MS } from "./use-wallet-balances";
+import { useWalletBalances } from "./use-wallet-balances";
 
 afterEach(() => {
   cleanup();
@@ -33,9 +34,9 @@ it("reads the balance and the activity again together at the wallet page's caden
   await act(() => vi.advanceTimersByTimeAsync(0));
   expect(reads()).toEqual([1, 1]);
 
-  await act(() => vi.advanceTimersByTimeAsync(WALLET_LIVE_REFRESH_MS));
+  await act(() => vi.advanceTimersByTimeAsync(MONEY_REFRESH_MS));
   expect(reads()).toEqual([2, 2]);
 
-  await act(() => vi.advanceTimersByTimeAsync(WALLET_LIVE_REFRESH_MS));
+  await act(() => vi.advanceTimersByTimeAsync(MONEY_REFRESH_MS));
   expect(reads()).toEqual([3, 3]);
 });

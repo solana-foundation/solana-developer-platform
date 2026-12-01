@@ -49,21 +49,31 @@ const wallet: WalletPageView = {
   canManageCustody: true,
 };
 
-/** Mounts the tab, awaiting the promises its parts suspend on. */
+/**
+ * Mounts the tab, awaiting the promises its parts suspend on. The returned `revisit` leaves the
+ * tab and comes back to it, as switching tabs does.
+ */
 async function renderOverview(seeds: readonly DashboardReadSeed[]) {
-  await act(async () => {
-    render(
-      <DashboardReadSeeds seeds={seeds}>
+  const issuedTokens = Promise.resolve({});
+  const tab = (shown: boolean) => (
+    <DashboardReadSeeds seeds={seeds}>
+      {shown ? (
         <WalletOverviewTab
           wallet={wallet}
-          issuedTokensPromise={Promise.resolve({})}
+          issuedTokensPromise={issuedTokens}
           issuanceEnabled
           onViewAllActivity={() => {}}
         />
-      </DashboardReadSeeds>,
-      { wrapper: walletsWorkspace("admin") }
-    );
-  });
+      ) : null}
+    </DashboardReadSeeds>
+  );
+  const { rerender } = await act(async () =>
+    render(tab(true), { wrapper: walletsWorkspace("admin") })
+  );
+  return async () => {
+    rerender(tab(false));
+    await act(async () => rerender(tab(true)));
+  };
 }
 
 /** The Balance block, under its heading. */
@@ -101,12 +111,13 @@ describe("WalletOverviewTab balance", () => {
   });
 
   it("keeps the last figure when a refresh fails, and says it may be behind", async () => {
-    await renderOverview([
+    const revisit = await renderOverview([
       seedDashboardRead(
         custodyQueryKeys.walletBalances({ walletId: "wallet_one" }),
         Promise.resolve([USDC_BALANCE])
       ),
     ]);
+    await revisit();
 
     expect(await within(balanceBlock()).findByText(REFRESH_FAILED)).toBeTruthy();
     expect(required(balanceBlock().querySelector("[data-wallet-balance]")).textContent).toBe(

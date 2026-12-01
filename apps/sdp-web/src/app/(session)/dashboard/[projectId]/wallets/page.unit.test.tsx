@@ -78,7 +78,10 @@ describe("WalletsPage", () => {
     const seeds = await renderPage();
 
     resolve(Response.json({ data: { wallets: [LISTED_WALLET] } }));
-    await expect(required(seeds.get(LIST_KEY))).resolves.toEqual([LISTED_WALLET]);
+    await expect(required(seeds.get(LIST_KEY))).resolves.toEqual({
+      data: [LISTED_WALLET],
+      readAt: expect.any(Number),
+    });
   });
 
   it("seeds nothing for the list when the API cannot list the wallets, leaving it to the browser", async () => {
