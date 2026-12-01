@@ -10,8 +10,21 @@ const docsProxyOrigin = (
     : "https://docs.platform.solana.com")
 ).replace(/\/$/, "");
 
+/** How long the router keeps a visited dashboard page, in seconds. */
+const KEPT_PAGE_SECONDS = 30;
+
 const nextConfig: NextConfig = {
   distDir: process.env.PLAYWRIGHT_NEXT_DIST_DIR?.trim() || ".next",
+  experimental: {
+    // Every dashboard page renders per request, and the router keeps such a page for 0 s by
+    // default, so each visit, even back to a page left a moment ago, starts from its skeleton.
+    // Kept for this long, a page returned to appears at once; only a first visit shows the
+    // skeleton. A page whose data the browser reads (`useDashboardRead`) re-reads on mount, so
+    // what it shows stays current. A page that renders server data as props shows it as it was
+    // when kept, until this runs out or `router.refresh()` or a server action drops the kept
+    // pages.
+    staleTimes: { dynamic: KEPT_PAGE_SECONDS },
+  },
   async rewrites() {
     return [
       {
