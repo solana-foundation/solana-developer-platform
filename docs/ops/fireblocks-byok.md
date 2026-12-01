@@ -226,17 +226,19 @@ This is a **bounded signing operation**, not a durable asynchronous proposal API
 - A wait that ends without Fireblocks' verdict (the bound, an abort, a failed read, or a
   proposal Fireblocks no longer holds) withdraws the proposal, using a separate 10-second
   provider signal. If the create never returned an ID, withdrawal first attempts one GET by
-  external ID: no proposal there is recorded as never accepted, and one already decided is
-  recorded without a cancel. Otherwise it sends one best-effort cancel POST. It never
-  resubmits the proposal. A withdrawal that overruns does not delay the request's answer;
+  external ID. A proposal already decided is recorded without a cancel, and a signature it
+  carries is recorded as withheld. A proposal Fireblocks does not show is recorded as never
+  accepted only when Fireblocks refused the create; otherwise the row is stopped and stays
+  open for reconciliation. A pending proposal gets one best-effort cancel POST. Withdrawal
+  never resubmits the proposal. A withdrawal that overruns does not delay the request's answer;
   process termination can interrupt it.
 - Every PROGRAM_CALL proposal has a unique caller-supplied `externalTxId`.
   BYOK IDs are the `fbp_` proposal row ID, minted per request before the provider POST;
   the row records its request ID, project, exact wallet, connection, account and vault.
   Every withdrawal emits `sdp_custody_signing_withdrawn` with `proposal_id` (the external
-  ID), `provider_proposal_id` (the Fireblocks ID when known) and `outcome`: `absent`,
-  `decided`, `cancel_accepted` or `cancel_ambiguous`. A withdrawal step that throws also
-  emits `sdp_custody_signing_withdrawal_failed`. Request log context and the durable
+  ID) and `outcome`: `cancel_accepted`, `cancel_ambiguous`, `decided`, `never_accepted`,
+  `not_found` or `unknown`. A withdrawal whose record cannot be written emits
+  `sdp_custody_signing_withdrawal_failed` instead. Request log context and the durable
   proposal row link it to the SDP request.
 - A successful cancel response only acknowledges the request. It does not prove
   `CANCELLED`; failures and unknown results remain ambiguous. Operators must inspect

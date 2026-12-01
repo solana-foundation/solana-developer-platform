@@ -150,7 +150,7 @@ function observation(proposal: Proposal, { wallet, transaction }: SignRequest) {
 
 /**
  * A provider answer that is not the recorded sign-only request, shows a broadcast, or carries a
- * signature that is not the wallet's over the prepared transaction is a conflict, as before.
+ * signature that is not the wallet's one signature over the prepared transaction is a conflict.
  */
 async function answered<T>(call: Promise<T>): Promise<T> {
   try {

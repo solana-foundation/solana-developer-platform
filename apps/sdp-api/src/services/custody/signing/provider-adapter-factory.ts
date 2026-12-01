@@ -406,15 +406,9 @@ export async function createPrivySignerFromCredential(
 }
 
 /**
- * Builds what signs for a BYOK Fireblocks Connection's stored credential. The one function every
- * BYOK Fireblocks signing path passes through, so it refuses the (fireblocks, byok) pair when the
- * release channel leaves it out, before reading the input.
- *
- * @param env - Process environment naming the release channel.
- * @param input - The connection's decrypted Fireblocks credential, its wallet and where its
- *   signing proposals are recorded.
- * @returns What makes the Connection's signer for one wallet.
- * @throws 403 when the (fireblocks, byok) pair is outside the release channel.
+ * Builds what signs, inside a request, for a BYOK Fireblocks Connection's stored credential. It
+ * refuses the (fireblocks, byok) pair when the release channel leaves it out, before reading the
+ * input.
  */
 export async function createFireblocksSignerFromCredential(
   env: Env,

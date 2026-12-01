@@ -1,6 +1,11 @@
 import { randomUUID } from "node:crypto";
 import type { CustodyClient } from "@sdp/custody/client";
-import type { Failed, Proposal, SignResult } from "@sdp/custody/outcome";
+import {
+  type Failed,
+  type Proposal,
+  ProviderCallError,
+  type SignResult,
+} from "@sdp/custody/outcome";
 import type { SignRequest } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
 import type { CustodyProvider } from "@sdp/types/custody";
@@ -34,9 +39,14 @@ export interface ProposalTracking {
   create(): Promise<string>;
   /** Records a status. False when SDP has stopped this request: its signature is then withheld. */
   observe(externalId: string, proposal: Proposal): Promise<boolean>;
-  /** Records that the provider holds no proposal under this id. */
+  /** Records that SDP stopped waiting, so a signature that still arrives is recorded as withheld. */
+  stop(externalId: string): Promise<void>;
+  /** Records that the provider refused the create and holds no proposal under this id. */
   failUnaccepted(externalId: string): Promise<void>;
-  /** Records that SDP gave up on the proposal and what the provider answered to its cancellation. */
+  /**
+   * Records that SDP gave up on the proposal and what the provider answered to its cancellation.
+   * Without a provider id nothing was cancelled: the proposal stays open for reconciliation.
+   */
   settleWithdrawal(
     externalId: string,
     providerId: string | undefined,
@@ -46,6 +56,8 @@ export interface ProposalTracking {
 
 export interface SignWithWalletOptions {
   provider: CustodyProvider;
+  /** Runs before a proposal is recorded and throws to refuse it; the client asks again before the create. */
+  admit: () => Promise<void>;
   /** Ends the call early: the caller's abort, or another signature of the same batch failing. */
   signal: AbortSignal;
   /** The signing call's bound and when it started. A proposal's wait ends before the bound. */
@@ -87,8 +99,11 @@ type WaitResult = Decided | { phase: "withheld" };
 async function signedByProposal(
   proposals: Proposals,
   request: SignRequest,
-  { signal, startedAt, timeoutMs, tracking }: SignWithWalletOptions
+  { admit, signal, startedAt, timeoutMs, tracking }: SignWithWalletOptions
 ): Promise<SignResult> {
+  // Refused or already ended: nothing is recorded and nothing is sent.
+  signal.throwIfAborted();
+  await admit();
   const externalId = tracking ? await tracking.create() : untrackedProposalId();
   const wait = new AbortController();
   const timer = setTimeout(
@@ -102,8 +117,17 @@ async function signedByProposal(
   try {
     result = await waitForVerdict(proposals, request, externalId, tracking, waitSignal, known);
   } catch (error) {
-    await withdraw(proposals, request, externalId, known.providerId, tracking);
-    throw waitSignal.aborted ? waitSignal.reason : error;
+    // Decided before the withdrawal runs: the wait's deadline passing during it changes nothing.
+    const failure: unknown = waitSignal.aborted ? waitSignal.reason : error;
+    clearTimeout(timer);
+    await withdraw(proposals, request, externalId, tracking, {
+      providerId: known.providerId,
+      createRefused:
+        known.providerId === undefined &&
+        error instanceof ProviderCallError &&
+        !error.mayHaveExecuted,
+    });
+    throw failure;
   } finally {
     clearTimeout(timer);
   }
@@ -168,44 +192,87 @@ async function waitForVerdict(
   }
 }
 
+/** Where a proposal the request gave up on stands at the provider. */
+type Standing =
+  | { at: "pending"; providerId: string }
+  | { at: "decided"; proposal: Decided }
+  /** The provider answered that it holds none. */
+  | { at: "absent" }
+  /** The provider could not be asked. */
+  | { at: "unknown" };
+
+async function standingOf(
+  proposals: Proposals,
+  request: SignRequest,
+  externalId: string,
+  providerId: string | undefined,
+  signal: AbortSignal
+): Promise<Standing> {
+  // The wait last saw it pending under this id.
+  if (providerId !== undefined) return { at: "pending", providerId };
+  let found: Proposal | null;
+  try {
+    found = await proposals.read({ by: "external_id", id: externalId }, request, signal);
+  } catch {
+    return { at: "unknown" };
+  }
+  if (found === null) return { at: "absent" };
+  return found.phase === "pending"
+    ? { at: "pending", providerId: found.providerId }
+    : { at: "decided", proposal: found };
+}
+
 /**
  * Gives up on a proposal the request no longer waits for: finds it when the create went
  * unanswered, asks the provider to cancel it while it can still be approved, and records what
- * happened. It never throws; the request fails with the error that ended the wait.
+ * happened. A proposal the provider does not show is closed only when the provider refused its
+ * create; otherwise it stays open for reconciliation. It never throws: the request fails with
+ * the error that ended the wait.
  */
 async function withdraw(
   proposals: Proposals,
   request: SignRequest,
   externalId: string,
-  knownProviderId: string | undefined,
-  tracking: ProposalTracking | null
+  tracking: ProposalTracking | null,
+  wait: { providerId: string | undefined; createRefused: boolean }
 ): Promise<void> {
   const signal = AbortSignal.timeout(WITHDRAWAL_PROVIDER_TIMEOUT_MS);
-  let providerId = knownProviderId;
-  let outcome: "absent" | "decided" | "cancel_accepted" | "cancel_ambiguous" = "cancel_ambiguous";
+  const standing = await standingOf(proposals, request, externalId, wait.providerId, signal);
+  let outcome: string;
   try {
-    let cancellable = true;
-    if (providerId === undefined) {
-      const found = await proposals.read({ by: "external_id", id: externalId }, request, signal);
-      if (found === null) {
-        outcome = "absent";
-        await tracking?.failUnaccepted(externalId);
-      } else {
-        providerId = found.providerId;
-        if (found.phase !== "pending") {
-          cancellable = false;
-          outcome = "decided";
-          await tracking?.observe(externalId, found);
-        }
-      }
-    }
-    if (providerId !== undefined && cancellable) {
-      let accepted = false;
-      try {
-        accepted = await proposals.cancel(providerId, signal);
-      } finally {
+    switch (standing.at) {
+      case "pending": {
+        const accepted = await proposals.cancel(standing.providerId, signal).catch(() => false);
         outcome = accepted ? "cancel_accepted" : "cancel_ambiguous";
-        await tracking?.settleWithdrawal(externalId, providerId, outcome);
+        await tracking?.settleWithdrawal(
+          externalId,
+          standing.providerId,
+          accepted ? "cancel_accepted" : "cancel_ambiguous"
+        );
+        break;
+      }
+      case "decided":
+        outcome = "decided";
+        // Stopped first, so a signature the provider already holds is recorded as withheld.
+        await tracking?.stop(externalId);
+        await tracking?.observe(externalId, standing.proposal);
+        break;
+      case "absent":
+        if (wait.createRefused) {
+          outcome = "never_accepted";
+          await tracking?.failUnaccepted(externalId);
+        } else {
+          outcome = "not_found";
+          await tracking?.settleWithdrawal(externalId, undefined, "cancel_ambiguous");
+        }
+        break;
+      case "unknown":
+        outcome = "unknown";
+        await tracking?.settleWithdrawal(externalId, undefined, "cancel_ambiguous");
+        break;
+      default: {
+        const unhandled: never = standing;
+        throw new Error(`Unhandled proposal standing: ${JSON.stringify(unhandled)}`);
       }
     }
   } catch (error) {
@@ -213,18 +280,15 @@ async function withdraw(
       {
         event: "sdp_custody_signing_withdrawal_failed",
         proposal_id: externalId,
+        standing: standing.at,
         ...describeError(error),
       },
-      "Withdrawing a custody signing proposal did not complete"
+      "Recording a withdrawn custody signing proposal did not complete"
     );
+    return;
   }
   getLogger().warn(
-    {
-      event: "sdp_custody_signing_withdrawn",
-      proposal_id: externalId,
-      provider_proposal_id: providerId,
-      outcome,
-    },
+    { event: "sdp_custody_signing_withdrawn", proposal_id: externalId, outcome },
     "Custody signing did not finish; inspect the proposal's cancellation status"
   );
 }

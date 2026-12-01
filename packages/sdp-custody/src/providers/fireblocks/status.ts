@@ -19,9 +19,8 @@ export function fireblocksProposal(transaction: FireblocksTransaction): Proposal
   switch (providerStatus) {
     case "SIGNED": {
       const [message, ...others] = transaction.signedMessages ?? [];
-      if (message === undefined || others.length > 0) {
-        throw new ProviderCallError("unreadable_answer", null);
-      }
+      // Signed, but not with the one signature a sign-only request yields: not a verdict to trust.
+      if (message === undefined || others.length > 0) throw new ProviderCallError("conflict", null);
       return {
         phase: "signed",
         providerId,

@@ -32,8 +32,10 @@ export function trackFireblocksProposals(
       }),
     observe: (externalId, proposal) =>
       proposals.observe(externalId, proposal.providerId, proposal.providerStatus),
+    stop: async (externalId) => {
+      await proposals.requestCancellation(externalId, "request_ended");
+    },
     failUnaccepted: async (externalId) => {
-      // An accepted proposal stays with reconciliation even though the request itself failed.
       const closed = await proposals.failUnaccepted(externalId);
       if (closed)
         getLogger().warn(

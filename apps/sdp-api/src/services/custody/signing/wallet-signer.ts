@@ -128,7 +128,7 @@ export function walletSigner({
           signWithWallet(
             client,
             { wallet, transaction },
-            { provider, signal, startedAt, timeoutMs, tracking }
+            { provider, admit, signal, startedAt, timeoutMs, tracking }
           ),
           signal
         ),
@@ -188,7 +188,8 @@ function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails)
       `Custody provider verdict: failed (${record.verdict.providerStatus})`
     );
     logVendorCallFailure(record.provider, record.operation, refusal, startedAt, details);
-  } else {
+  } else if (record.operation !== "proposal.read" || record.verdict?.phase !== "pending") {
+    // A proposal is read every second while it waits; only a read that decides it is logged.
     logVendorCallSuccess(record.provider, record.operation, startedAt, details);
   }
 }
