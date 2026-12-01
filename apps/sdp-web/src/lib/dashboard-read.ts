@@ -1,7 +1,13 @@
 "use client";
 
 import { useEffect } from "react";
-import useSWR, { type Key, type SWRConfiguration, unstable_serialize, useSWRConfig } from "swr";
+import useSWR, {
+  type Arguments,
+  type Cache,
+  type SWRConfiguration,
+  unstable_serialize,
+  useSWRConfig,
+} from "swr";
 
 /** What a dashboard key holds: the data, and when it was last read successfully. */
 export interface DashboardReadValue<Data> {
@@ -37,19 +43,44 @@ const REMOUNT_DEDUPE_MS = 2_000;
  */
 const SEED_FRESH_MS = 10_000;
 
+/** How long a write is remembered: longer than the router keeps any page and its seed. */
+const WRITE_REMEMBERED_MS = 10 * 60_000;
+
+interface DroppedReads {
+  matches: (key: Arguments) => boolean;
+  at: number;
+}
+
+const droppedReads = new WeakMap<Cache, DroppedReads[]>();
+
 /**
- * Seeds a key has already taken as its first read. A kept or restored page hands over the very
- * seed it rendered with, so one seen here again was read before whatever emptied the cache
- * since (a write elsewhere dropping the key): it is shown, and the key is read again.
+ * Records that a write in this session changed the reads `matches` names. A seed rendered
+ * before the write no longer stands for those keys: the router can hand over a page it
+ * prefetched or kept from before the write, and its seed would show what the write replaced.
  */
-const takenSeeds = new WeakSet<object>();
+export function noteDroppedReads(cache: Cache, matches: (key: Arguments) => boolean): void {
+  const now = Date.now();
+  const earlier = droppedReads.get(cache);
+  const remembered =
+    earlier === undefined
+      ? []
+      : earlier.filter((dropped) => now - dropped.at < WRITE_REMEMBERED_MS);
+  droppedReads.set(cache, [...remembered, { matches, at: now }]);
+}
+
+/** Whether a write since `readAt` changed `key`. A seed's `readAt` is the server's clock. */
+function writtenSince(cache: Cache, key: Arguments, readAt: number): boolean {
+  const dropped = droppedReads.get(cache);
+  if (dropped === undefined) return false;
+  return dropped.some((write) => write.at + SEED_FRESH_MS > readAt && write.matches(key));
+}
 
 /**
  * What the browser last read for a key, without reading it or subscribing to it. For a
  * placeholder that should take the shape of what is about to appear, such as a skeleton with as
  * many rows as the list had last time. Undefined when the key has not been read in this session.
  */
-export function useLastDashboardRead<Data>(key: Key): Data | undefined {
+export function useLastDashboardRead<Data>(key: Arguments): Data | undefined {
   const { cache } = useSWRConfig();
   const value: DashboardReadValue<Data> | undefined = cache.get(unstable_serialize(key))?.data;
   return value?.data;
@@ -62,24 +93,25 @@ export function useLastDashboardRead<Data>(key: Key): Data | undefined {
  *
  * A seed is the first read: the mount that takes it does not ask again, and keeps it in the
  * browser's cache so every later mount starts from it and re-reads. A seed that failed on the
- * server arrives empty, and the browser reads the key itself; so does a mount handed a seed
- * from a page the router kept, once that seed is no longer fresh.
+ * server arrives empty, and the browser reads the key itself. A seed no longer fresh is shown
+ * and read again. A seed rendered before a write to its key in this session is not shown at
+ * all: the read is `loading` until the browser's own answer.
  *
  * A changed key starts from `loading`, never from the previous key's data: pass
  * `keepPreviousData: true` only where the next key continues the same list (paging). Options
  * that receive the key's value (`refreshInterval` as a function) receive a `DashboardReadValue`.
  */
 export function useDashboardRead<Data>(
-  key: Key,
+  key: Arguments,
   fetcher: () => Promise<Data>,
   config: SWRConfiguration<DashboardReadValue<Data>, Error>
 ): DashboardRead<Data> {
   const { cache, fallback } = useSWRConfig();
   const serializedKey = unstable_serialize(key);
-  // Every seed in the dashboard is the promise `seedDashboardRead` made; nothing else sets one.
-  const seed: object | undefined = fallback[serializedKey];
   const seeded =
-    serializedKey !== "" && cache.get(serializedKey)?.data === undefined && seed !== undefined;
+    serializedKey !== "" &&
+    cache.get(serializedKey)?.data === undefined &&
+    fallback[serializedKey] !== undefined;
   const options: SWRConfiguration<DashboardReadValue<Data>, Error> = {
     keepPreviousData: false,
     dedupingInterval: REMOUNT_DEDUPE_MS,
@@ -92,21 +124,20 @@ export function useDashboardRead<Data>(
     options
   );
 
+  const overwritten = seeded && data !== undefined && writtenSince(cache, key, data.readAt);
+
   // SWR never stores a seed, so a later mount with nothing cached would take the same seed
-  // again, however old. Storing it makes it the key's first read; an empty one is read now.
+  // again, however old. Storing it makes it the key's first read; an empty or overwritten one
+  // is read now.
   useEffect(() => {
     // Another reader of the key in the same commit may already have stored the seed.
     if (!seeded || cache.get(serializedKey)?.data !== undefined) return;
-    if (data === undefined) {
+    if (data === undefined || overwritten) {
       void mutate();
       return;
     }
-    const takenBefore = seed !== undefined && takenSeeds.has(seed);
-    if (seed !== undefined) takenSeeds.add(seed);
-    void mutate(data, {
-      revalidate: takenBefore || Date.now() - data.readAt > SEED_FRESH_MS,
-    });
-  }, [seeded, seed, data, mutate, cache, serializedKey]);
+    void mutate(data, { revalidate: Date.now() - data.readAt > SEED_FRESH_MS });
+  }, [seeded, overwritten, data, mutate, cache, serializedKey]);
 
   const control = {
     validating: isValidating,
@@ -114,7 +145,7 @@ export function useDashboardRead<Data>(
       void mutate();
     },
   };
-  if (data !== undefined) {
+  if (data !== undefined && !overwritten) {
     return {
       status: "ready",
       data: data.data,
