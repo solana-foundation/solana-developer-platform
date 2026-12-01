@@ -6,15 +6,14 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
 import { toast } from "sonner";
-import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
-import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { stubMatchMedia } from "@/test/media-queries";
 import { testPaymentRequest } from "@/test/payment-requests";
+import { DashboardSWRCache } from "@/test/swr";
 import { forgetCreatedRequestLink, noteCreatedRequestLink } from "./created-request-link";
 import { PaymentRequestDetailWorkspace } from "./payment-request-detail-workspace";
 import * as requestsData from "./payment-requests-page.data";
@@ -41,11 +40,11 @@ function renderDetail(
   function wrapper({ children }: { children: ReactNode }) {
     return (
       // The dashboard's own SWR defaults, which keep a key's last read once it goes null.
-      <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+      <DashboardSWRCache>
         <I18nProvider locale="en" messages={getMessages("en")}>
           {children}
         </I18nProvider>
-      </SWRConfig>
+      </DashboardSWRCache>
     );
   }
   return render(

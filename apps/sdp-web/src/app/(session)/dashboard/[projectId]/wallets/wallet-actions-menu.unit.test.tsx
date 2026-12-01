@@ -43,7 +43,7 @@ function renderMenu(reads: { card: BalancesRead; page: BalancesRead }) {
       />
       <Balances swrKey={custodyQueryKeys.walletCardBalances()} read={reads.card} />
       <Balances
-        swrKey={custodyQueryKeys.walletBalances({ walletId: "wallet_1", readAt: 1 })}
+        swrKey={custodyQueryKeys.walletBalances({ walletId: "wallet_1" })}
         read={reads.page}
       />
     </>,

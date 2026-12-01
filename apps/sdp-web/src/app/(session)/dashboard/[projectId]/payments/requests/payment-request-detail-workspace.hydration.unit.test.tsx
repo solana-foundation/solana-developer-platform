@@ -3,15 +3,14 @@
 import { act } from "@testing-library/react";
 import { hydrateRoot, type Root } from "react-dom/client";
 import { renderToString } from "react-dom/server";
-import { SWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import * as dashboardWorkspace from "@/contexts/dashboard-workspace-context";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
-import { DASHBOARD_SWR_CONFIG } from "@/lib/dashboard-swr-config";
 import { resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { testPaymentRequest } from "@/test/payment-requests";
+import { DashboardSWRCache } from "@/test/swr";
 import { PaymentRequestDetailWorkspace } from "./payment-request-detail-workspace";
 import * as requestsData from "./payment-requests-page.data";
 
@@ -29,11 +28,11 @@ let root: Root | null = null;
 
 function page() {
   return (
-    <SWRConfig value={{ ...DASHBOARD_SWR_CONFIG, provider: () => new Map() }}>
+    <DashboardSWRCache>
       <I18nProvider locale="en" messages={getMessages("en")}>
         <PaymentRequestDetailWorkspace request={request} publicToken={null} walletName={null} />
       </I18nProvider>
-    </SWRConfig>
+    </DashboardSWRCache>
   );
 }
 

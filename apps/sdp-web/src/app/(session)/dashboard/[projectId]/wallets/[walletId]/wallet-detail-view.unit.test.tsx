@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 
+import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { type State, SWRConfig, unstable_serialize } from "swr";
@@ -9,6 +10,7 @@ import type {
   WalletActivityPayload,
   WalletActivityRow,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-activity.data";
+import * as balancesData from "@/app/(session)/dashboard/[projectId]/wallets/wallet-balances.data";
 import { stubClerkSession } from "@/test/clerk";
 import {
   dashboardDataResponse,
@@ -38,6 +40,14 @@ const USDC = WELL_KNOWN_TOKENS.USDC;
 const USDC_MINT = requiredWellKnownMint("USDC", "devnet");
 const WALLET_PATH = `/dashboard/${SANDBOX_PROJECT.id}/wallets/wallet_one`;
 const ACTIVITY_PATH = "/api/dashboard/wallets/wallet_one/activity";
+
+const USDC_BALANCE: CustodyWalletTokenBalance = {
+  token: USDC.symbol,
+  mint: USDC_MINT,
+  amount: "4000000000",
+  uiAmount: "4000",
+  decimals: USDC.mints.devnet.decimals,
+};
 
 const OUTGOING_ROW = {
   id: "payment-xfr_7c1c0000c1c7",
@@ -135,18 +145,6 @@ async function renderView(
         >
           <WalletDetailView
             wallet={view}
-            balancesPromise={Promise.resolve({
-              balances: [
-                {
-                  token: USDC.symbol,
-                  mint: USDC_MINT,
-                  amount: "4000000000",
-                  uiAmount: "4000",
-                  decimals: USDC.mints.devnet.decimals,
-                },
-              ],
-              error: null,
-            })}
             issuedTokensPromise={Promise.resolve({})}
             issuanceEnabled
           />
@@ -181,6 +179,7 @@ beforeEach(() => {
   resetDashboardNavigation();
   stubClerkSession();
   stubMatchMedia();
+  vi.spyOn(balancesData, "fetchWalletBalance").mockResolvedValue([USDC_BALANCE]);
 });
 
 afterEach(() => {

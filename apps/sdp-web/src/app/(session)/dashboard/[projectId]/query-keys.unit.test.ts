@@ -41,7 +41,7 @@ const parameterizedKeys: [key: readonly unknown[], params: unknown[]][] = [
     ["wal_4", "signing", 20],
   ],
   [membersQueryKeys.memberApiKeys({ memberId: "mem_1" }), ["mem_1"]],
-  [custodyQueryKeys.walletBalances({ walletId: "wal_3", readAt: 1 }), ["wal_3", 1]],
+  [custodyQueryKeys.walletBalances({ walletId: "wal_3" }), ["wal_3"]],
   [issuanceQueryKeys.tokens({ query: DEFAULT_ISSUANCE_LIST_QUERY }), [DEFAULT_ISSUANCE_LIST_QUERY]],
   [issuanceQueryKeys.authorityWallets({ tokenId: "token_1" }), ["token_1"]],
   [earnQueryKeys.strategies({ cluster: "devnet" }), ["devnet"]],
@@ -56,7 +56,7 @@ describe("dashboard query-key factories", () => {
 
   it("matches every wallet live-data key and nothing else", () => {
     const matches = [
-      custodyQueryKeys.walletBalances({ walletId: "wal_1", readAt: 1 }),
+      custodyQueryKeys.walletBalances({ walletId: "wal_1" }),
       custodyQueryKeys.walletActivity({ walletId: "wal_1" }),
       custodyQueryKeys.walletCardBalances(),
       custodyQueryKeys.walletCardBalanceFallback({ walletId: "wal_1" }),

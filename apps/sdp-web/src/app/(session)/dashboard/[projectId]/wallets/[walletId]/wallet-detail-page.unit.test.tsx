@@ -1,7 +1,10 @@
 import type { CustodyWalletTokenBalance } from "@sdp/types/custody";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { type ComponentProps, isValidElement } from "react";
+import { unstable_serialize } from "swr";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
+import { DashboardReadSeeds } from "@/lib/dashboard-read-seed";
 import * as providerAvailability from "@/lib/provider-availability.server";
 import * as sdpApi from "@/lib/sdp-api";
 import { translateServerMessagesToKeys } from "@/test/i18n-server";
@@ -9,6 +12,7 @@ import { ISSUED_TOKEN, ISSUED_TOKEN_MINT } from "@/test/issued-tokens";
 import { PRODUCTION_PROJECT } from "@/test/projects";
 import { projectProviderAvailability } from "@/test/provider-availability";
 import { setPageRequest } from "@/test/request-project";
+import { required } from "@/test/required";
 import { syntheticWalletAddress } from "@/test/wallets";
 
 const { mockIssuanceFlag } = vi.hoisted(() => ({ mockIssuanceFlag: vi.fn() }));
@@ -25,6 +29,7 @@ import { WalletDetailPage } from "./wallet-detail-page";
 import { WalletDetailView } from "./wallet-detail-view";
 
 type ViewProps = ComponentProps<typeof WalletDetailView>;
+type SeedsProps = ComponentProps<typeof DashboardReadSeeds>;
 
 const solBalance: CustodyWalletTokenBalance = {
   token: WELL_KNOWN_TOKENS.SOL.symbol,
@@ -36,6 +41,11 @@ const solBalance: CustodyWalletTokenBalance = {
 
 const CONNECTION_PATH = "/internal/dashboard/custody/connections/connection_one";
 const ISSUED_TOKENS_PATH = "/v1/issuance/tokens?page=1&pageSize=100";
+const BALANCES_PATH = "/v1/payments/wallets/wallet%2Fone/balances";
+// The key the wallet page's browser reads its balances by.
+const BALANCES_KEY = unstable_serialize(
+  custodyQueryKeys.walletBalances({ walletId: "wallet/one" })
+);
 
 const request = vi.fn<(path: string) => Promise<Response>>();
 const fetchAvailability = vi.fn<typeof providerAvailability.fetchProjectProviderAvailability>();
@@ -62,7 +72,7 @@ async function defaultApiResponse(path: string): Promise<Response> {
       },
     });
   }
-  if (path === "/v1/payments/wallets/wallet%2Fone/balances") {
+  if (path === BALANCES_PATH) {
     return Response.json({ data: { walletBalances: { balances: [solBalance] } } });
   }
   if (path === ISSUED_TOKENS_PATH) {
@@ -109,13 +119,17 @@ beforeEach(() => {
   );
 });
 
-/** The view the page hands its wallet to, with what it read. */
-async function renderPage(): Promise<ViewProps> {
+/** The view the page hands its wallet to, and the reads it seeds for the browser, by key. */
+async function renderPage(): Promise<ViewProps & { seeds: ReadonlyMap<string, Promise<unknown>> }> {
   const page = await WalletDetailPage({ params: Promise.resolve({ walletId: "wallet%2Fone" }) });
-  if (!isValidElement<ViewProps>(page) || page.type !== WalletDetailView) {
+  if (!isValidElement<SeedsProps>(page) || page.type !== DashboardReadSeeds) {
+    throw new Error("The page did not seed its reads");
+  }
+  const view = page.props.children;
+  if (!isValidElement<ViewProps>(view) || view.type !== WalletDetailView) {
     throw new Error("The page did not render the wallet's view");
   }
-  return page.props;
+  return { ...view.props, seeds: new Map(page.props.seeds) };
 }
 
 function requestedPaths(): string[] {
@@ -152,12 +166,13 @@ describe("WalletDetailPage", () => {
     expect(wallet.label).toBeNull();
   });
 
-  it("renders the project's not-found page for a wallet the API does not find", async () => {
+  it("renders the project's not-found page for a wallet the API does not find, reading no balances", async () => {
     answering("/v1/wallets/wallet%2Fone?includeBalance=false", async () =>
       Response.json({ error: { message: "Wallet not found" } }, { status: 404 })
     );
 
     await expect(renderPage()).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(requestedPaths()).not.toContain(BALANCES_PATH);
   });
 
   it("does not request admin-only connection data for a member", async () => {
@@ -251,31 +266,28 @@ describe("WalletDetailPage", () => {
     }
   );
 
-  it("hands the balances and the Project's issued tokens, by mint, over as promises", async () => {
+  it("hands the Project's issued tokens, by mint, over as a promise", async () => {
     answering(ISSUED_TOKENS_PATH, async () =>
       Response.json({ data: [{ ...ISSUED_TOKEN, name: "Acme Dollar" }] })
     );
 
     const props = await renderPage();
 
-    await expect(props.balancesPromise).resolves.toEqual({ balances: [solBalance], error: null });
     await expect(props.issuedTokensPromise).resolves.toEqual({
       [ISSUED_TOKEN_MINT]: { id: "tok_issued", name: "Acme Dollar", symbol: "ACME" },
     });
     expect(requestedPaths()).toContain(ISSUED_TOKENS_PATH);
   });
 
-  it("reports the balances as unavailable when their read fails", async () => {
-    answering("/v1/payments/wallets/wallet%2Fone/balances", async () =>
-      Response.json({ error: { message: "upstream" } }, { status: 502 })
-    );
+  it.each([
+    ["an error", () => Response.json({ error: { message: "upstream" } }, { status: 502 })],
+    ["no balances", () => Response.json({ data: {} })],
+  ])("fails the seeded balances read when the API answers with %s", async (_answer, answer) => {
+    answering(BALANCES_PATH, async () => answer());
 
-    const props = await renderPage();
+    const { seeds } = await renderPage();
 
-    await expect(props.balancesPromise).resolves.toEqual({
-      balances: [],
-      error: "DashboardCustody.trackedBalancesUnavailable",
-    });
+    await expect(required(seeds.get(BALANCES_KEY))).rejects.toBeInstanceOf(Error);
   });
 
   it("never reads issued tokens where Issuance is off", async () => {
@@ -287,14 +299,14 @@ describe("WalletDetailPage", () => {
     expect(requestedPaths()).not.toContain(ISSUED_TOKENS_PATH);
   });
 
-  it("renders the page while the balances are still on their way", async () => {
+  it("seeds the wallet's balances under the key its browser reads, without waiting for them", async () => {
     const { promise: balances, resolve } = Promise.withResolvers<Response>();
-    answering("/v1/payments/wallets/wallet%2Fone/balances", () => balances);
+    answering(BALANCES_PATH, () => balances);
 
-    const props = await renderPage();
+    const { wallet, seeds } = await renderPage();
 
-    expect(props.wallet.name).toBe("Fast wallet");
-    resolve(Response.json({ data: { walletBalances: { balances: [] } } }));
-    await expect(props.balancesPromise).resolves.toEqual({ balances: [], error: null });
+    expect(wallet.name).toBe("Fast wallet");
+    resolve(Response.json({ data: { walletBalances: { balances: [solBalance] } } }));
+    await expect(required(seeds.get(BALANCES_KEY))).resolves.toEqual([solBalance]);
   });
 });
