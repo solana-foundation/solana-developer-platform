@@ -115,9 +115,15 @@ async function signedByProposal(
   let providerId: string | undefined;
   let result: WaitResult;
   try {
-    result = await waitForVerdict(proposals, request, externalId, tracking, waitSignal, (id) => {
-      providerId = id;
-    });
+    result = await waitForVerdict(
+      proposals,
+      request,
+      { externalId, tracking, requestSignal: signal },
+      waitSignal,
+      (id) => {
+        providerId = id;
+      }
+    );
   } catch (error) {
     // Decided before the withdrawal runs: the wait's deadline passing during it changes nothing.
     const failure: unknown = waitSignal.aborted ? waitSignal.reason : error;
@@ -149,8 +155,11 @@ async function signedByProposal(
 async function waitForVerdict(
   proposals: Proposals,
   request: SignRequest,
-  externalId: string,
-  tracking: ProposalTracking | null,
+  {
+    externalId,
+    tracking,
+    requestSignal,
+  }: { externalId: string; tracking: ProposalTracking | null; requestSignal: AbortSignal },
   signal: AbortSignal,
   onProviderId: (providerId: string) => void
 ): Promise<WaitResult> {
@@ -161,6 +170,9 @@ async function waitForVerdict(
   for (;;) {
     onProviderId(proposal.providerId);
     if (proposal.providerStatus !== recordedStatus) {
+      // A request that already ended records its signature as withheld, never as handed out.
+      if (tracking && proposal.phase === "signed" && requestSignal.aborted)
+        await tracking.stop(externalId);
       // Recorded before a signature is returned: this is where a stopped request is noticed.
       if (tracking) authorized = await tracking.observe(externalId, proposal);
       recordedStatus = proposal.providerStatus;
@@ -242,6 +254,8 @@ async function withdraw(
   try {
     switch (standing.at) {
       case "pending": {
+        // Stopped first, so a signature recorded while the cancel is in flight counts as withheld.
+        await tracking?.stop(externalId);
         const accepted = await proposals.cancel(standing.providerId, signal).catch(() => false);
         outcome = accepted ? "cancel_accepted" : "cancel_ambiguous";
         await tracking?.settleWithdrawal(

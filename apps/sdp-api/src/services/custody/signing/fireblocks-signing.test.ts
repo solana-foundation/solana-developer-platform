@@ -30,6 +30,8 @@ import { getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
 import { AppError, custodyPolicyRefusalMessage } from "@/lib/errors";
+import { getLogger } from "@/runtime/logger";
+import { VENDOR_CALL_EVENT } from "@/runtime/vendor-calls";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
@@ -262,7 +264,9 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
 
       await expect(run.signing).rejects.toThrow();
       // A caller that stopped waiting is answered at once; the withdrawal finishes after.
-      const proposal = await proposalOnceDecidedBySdp();
+      const proposal = await proposalOnce(
+        (row) => row.state.authorizationState === "cancel_acknowledged"
+      );
       expect(sentRequests().at(-1)).toBe(CANCEL);
       expect(proposal.state).toMatchObject({
         providerTransactionId: "proposal-1",
@@ -397,6 +401,66 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
 
     await expect(run.signing).rejects.toBeInstanceOf(SigningError);
     expect(run.sentWhenSettled).toEqual([CREATE, READ]);
+  });
+
+  it("records a signature as withheld when the caller stopped waiting before its status was recorded", async () => {
+    const caller = new AbortController();
+    const transaction = await sponsoredTransaction("signed after stop");
+    const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
+    providerFetch.mockResolvedValueOnce(fireblocksAnswer("SIGNED", signedMessage(signature)));
+    const signer = await byokSigner();
+    // The caller stops once the create's answer is in hand, before its status is recorded.
+    const createAnswered = z.object({
+      event: z.literal(VENDOR_CALL_EVENT),
+      operation: z.literal("proposal.create"),
+    });
+    vi.spyOn(getLogger(), "info").mockImplementation((payload: unknown) => {
+      if (createAnswered.safeParse(payload).success) caller.abort(new Error("the caller stopped"));
+    });
+
+    await expect(
+      signer.signTransactions([transaction], { abortSignal: caller.signal })
+    ).rejects.toThrow("the caller stopped");
+
+    const proposal = await proposalOnce((row) => row.state.providerPhase === "signed");
+    expect(sentRequests()).toEqual([CREATE]);
+    expect(proposal.state).toMatchObject({
+      providerPhase: "signed",
+      providerStatus: "SIGNED",
+      authorizationState: "refused",
+    });
+  });
+
+  it("withholds a signature recorded elsewhere while the withdrawal's cancellation is in flight", async () => {
+    const caller = new AbortController();
+    const recorded = deferred<void>();
+    providerFetch
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+      .mockImplementationOnce(async () => {
+        caller.abort(new Error("the caller stopped"));
+        return fireblocksAnswer("PENDING_AUTHORIZATION", {});
+      })
+      .mockImplementationOnce(async () => {
+        // A status refresh outside the request records the signature before the cancel answers.
+        await proposalsRepository().observe((await onlyProposal()).id, "proposal-1", "SIGNED");
+        recorded.resolve();
+        return Response.json({ success: true });
+      });
+    const transaction = await sponsoredTransaction("signed during withdrawal");
+    const signer = await byokSigner();
+
+    const run = await onFakedClock(() =>
+      signer.signTransactions([transaction], { abortSignal: caller.signal })
+    );
+
+    await expect(run.signing).rejects.toThrow("the caller stopped");
+    await recorded.promise;
+    expect(sentRequests()).toEqual([CREATE, READ, CANCEL]);
+    expect((await onlyProposal()).state).toMatchObject({
+      providerPhase: "signed",
+      providerStatus: "SIGNED",
+      authorizationState: "refused",
+    });
   });
 
   const FORGED_SIGNATURES: [
@@ -672,13 +736,12 @@ async function onlyProposal() {
   return required(proposals[0]);
 }
 
-/** The BYOK wallet's proposal once SDP has stopped authorizing it, or after five seconds. */
-async function proposalOnceDecidedBySdp() {
+/** The BYOK wallet's proposal once `settled` holds for it, or after five seconds. */
+async function proposalOnce(settled: (proposal: FireblocksSigningProposalRow) => boolean) {
   const until = performance.now() + 5_000;
   for (;;) {
     const proposal = await onlyProposal();
-    if (proposal.state.authorizationState !== "authorized" || performance.now() > until)
-      return proposal;
+    if (settled(proposal) || performance.now() > until) return proposal;
     await nextTurn();
   }
 }
