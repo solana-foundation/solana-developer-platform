@@ -61,6 +61,11 @@ transaction with an unknown outcome also keeps it false. Route permissions
 remain separate.
 Provider cleanup for permission loss or expiry does not reopen this capability.
 
+`createOrReplay` locks the configured partner deposit bucket before inserting
+an operation. It reads rolling usage from retained preparations in the same
+transaction and rolls back an insert if enforcement refuses it. A replay
+returns the stored row without consuming capacity.
+
 Deposit acceptance commits verified owner-signed bytes, `audit_intent_id`
 and `execution_requested_at` together (0236). No audit admission means no queued
 deposit. Exits retain their durable execution request if auditing is unavailable.

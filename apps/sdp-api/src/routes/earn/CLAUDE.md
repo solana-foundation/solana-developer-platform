@@ -79,6 +79,12 @@ route read. Past the key's 24 hours a same-key preparation is answered from its
 operation row: return `projectEarnOperation`'s view, as `GET` does, because
 the row alone carries no result and can trail its movement.
 
+`services/earn/partner-deposit-admission.ts` checks configured API key limits
+after replay and before building an owner-address deposit. The operation write
+rechecks capacity before returning a transaction to sign. Withdrawals bypass
+both checks. The activation gate is documented in
+[ADR 0004](../../../../../docs/decisions/0004-earn-volume-caps.md).
+
 Preparation records immutable intent and a versioned action, and returns `202`.
 It quotes, derives protection floors and simulates without signing, opening a
 custody proposal or broadcasting. Token quantities carry a mint and decimal
