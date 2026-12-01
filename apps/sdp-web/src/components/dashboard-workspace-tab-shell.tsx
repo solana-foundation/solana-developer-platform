@@ -11,11 +11,12 @@ export interface DashboardWorkspaceTabShellPanel {
   content: ReactNode;
   /** The panel element's full class list — the shell adds nothing, so position, padding, and scroll behavior stay the caller's. */
   className: string;
-  /** Skip the enter animation whenever this panel becomes active (the wallets overview uses this to avoid re-animating server-painted content). */
-  disableInitialAnimation?: boolean;
 }
 
-const tabTransition = { duration: 0.2, ease: "easeOut" } as const;
+// The leaving panel clears quickly so the next one is never kept waiting; the arriving one
+// eases in over a short rise.
+const panelEnter = { duration: 0.18, ease: "easeOut" } as const;
+const panelExit = { duration: 0.1, ease: "easeIn" } as const;
 
 /**
  * Switches among route-configured workspace panels using the shared shallow
@@ -34,13 +35,14 @@ export function DashboardWorkspaceTabShell({
   return (
     <div className="flex h-full min-h-0 w-full flex-col">
       <div className="relative min-h-0 flex-1">
-        <AnimatePresence mode="wait">
+        {/* `initial={false}` skips the entrance only for the panel the page arrives on, which
+            the server already painted; every switch after that animates, in both directions. */}
+        <AnimatePresence mode="wait" initial={false}>
           <motion.div
             key={activePanel.id}
-            initial={activePanel.disableInitialAnimation ? false : { opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -8 }}
-            transition={tabTransition}
+            initial={{ opacity: 0, y: 6 }}
+            animate={{ opacity: 1, y: 0, transition: panelEnter }}
+            exit={{ opacity: 0, transition: panelExit }}
             className={activePanel.className}
           >
             {activePanel.content}

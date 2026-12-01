@@ -36,6 +36,7 @@ import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useDashboardTab, useDashboardUrlState } from "@/lib/dashboard-url-state";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useDebounce } from "@/lib/use-debounce";
+import { useFullTurnSpin } from "@/lib/use-full-turn-spin";
 import { syncWalletFavorites, type WalletFavorite } from "@/lib/wallet-favorites";
 import { useWalletFavoriteToggle } from "./use-wallet-favorite-toggle";
 import { WalletActionsMenu } from "./wallet-actions-menu";
@@ -360,7 +361,9 @@ function WalletsToolbar({
     wasValidatingRef.current = isValidating;
   }, [data, error, isValidating]);
 
+  const spin = useFullTurnSpin(isValidating);
   const refresh = () => {
+    spin.start();
     router.refresh();
     void mutate();
   };
@@ -377,7 +380,8 @@ function WalletsToolbar({
           className="-mr-1"
         >
           <RotateCwIcon
-            className={cn("size-4", isValidating && "animate-spin motion-reduce:animate-none")}
+            className={cn("size-4", spin.turning && "motion-safe:animate-spin")}
+            onAnimationIteration={spin.onAnimationIteration}
           />
         </Button>
         {refreshedAt ? (

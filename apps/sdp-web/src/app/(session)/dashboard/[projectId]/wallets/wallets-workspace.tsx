@@ -69,7 +69,6 @@ export function WalletsWorkspace({
           {
             id: "overview",
             className: cn(dashboardWorkspaceOverviewPanelClassName, "space-y-6"),
-            disableInitialAnimation: true,
             content: (
               <div className="contents">
                 <WalletsOverview
