@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { ApiFamily, ApiOperation, ApiSchema } from "@sdp/api-catalog/reference";
 import { structure } from "fumadocs-core/mdx-plugins/remark-structure";
-import type { Nodes, Root } from "mdast";
+import type { List, Nodes, Root } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkMdx from "remark-mdx";
 import remarkParse from "remark-parse";
@@ -507,7 +507,13 @@ describe("the operation's fields on the page", () => {
               name: "data",
               required: true,
               schema: object([
-                { name: "id", required: true, schema: schema({}) },
+                {
+                  name: "id",
+                  required: true,
+                  schema: schema({
+                    description: "Its ID.\n\n- starts with `wdg_`\n- never reused",
+                  }),
+                },
                 {
                   name: "owner",
                   required: true,
@@ -645,8 +651,48 @@ describe("the operation's fields on the page", () => {
   it("fails a page with a field line it cannot read", () => {
     assert.throws(
       () => laidOut(REFERENCE_PATH, body.replace("- **`kind`**", "- kind")),
-      /create-widget\.mdx: a field list item is neither a field nor a variant/
+      /create-widget\.mdx: a field list holds an item that is not a field/
     );
+  });
+
+  it("leaves a description's own bullets as prose, neither counted nor folded", () => {
+    const [ok] = panels;
+    assert.ok(ok);
+    const [bullets, ...more] = everyNode(ok).filter(
+      (node): node is List => node.type === "list" && !classesOf(node).includes("launch-api-fields")
+    );
+    assert.ok(bullets && more.length === 0);
+    assert.ok(classesOf(bullets).includes("launch-api-field-description"));
+    assert.deepEqual(bullets.children.map(textOf), ["starts with wdg_", "never reused"]);
+  });
+
+  it("reads a variant titled with code", () => {
+    const coded = renderOperation({
+      ...operation,
+      requestBody: {
+        required: true,
+        description: null,
+        contentType: "application/json",
+        schema: object([
+          {
+            name: "size",
+            required: false,
+            schema: schema({
+              type: null,
+              variantMode: "oneOf",
+              variants: [
+                { title: "`small`", schema: schema({}) },
+                { title: "a `large` one", schema: schema({ type: "integer" }) },
+              ],
+            }),
+          },
+        ]),
+      },
+    });
+    const variants = everyNode(laidOut(REFERENCE_PATH, coded)).filter((node) =>
+      classesOf(node).includes("launch-api-variant")
+    );
+    assert.deepEqual(variants.map(textOf), ["small", "a large one"]);
   });
 
   it("keeps search to the Markdown's text, each field once", () => {

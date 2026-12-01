@@ -15,6 +15,7 @@ import {
  * - A field with fields or variants of its own folds them behind `<ApiFold>`, a native
  *   `<details>`, closed until the reader opens it.
  * - Variants are not folded themselves: they are the alternatives the field's fold lists.
+ * - A list whose items are not fields, such as a description's own bullets, stays prose.
  * - `## Responses` becomes `<ApiResponses>`, a tab per status. A status whose Markdown points at
  *   an earlier one (`Same fields as \`400\`.`) gets a copy of those fields, so each tab stands on
  *   its own; the copies carry no source position, so search indexes the fields once.
@@ -39,14 +40,10 @@ export function layoutOperationFields(tree: Root, where: string): void {
   if (operation === undefined) return;
   let inResponses = false;
   operation.children = operation.children.map((child) => {
-    if (child.type === "heading") {
-      inResponses = plainTextOf(child.children) === RESPONSES_HEADING;
-      return child;
-    }
-    if (inResponses && child.type === "list") return responseTabs(child, where);
-    layoutBlock(child, where);
-    return child;
+    if (child.type === "heading") inResponses = plainTextOf(child.children) === RESPONSES_HEADING;
+    return inResponses && child.type === "list" ? responseTabs(child, where) : child;
   });
+  layoutBlocks(operation.children, where);
 }
 
 function attribute(name: string, value: string): Attribute {
@@ -106,10 +103,27 @@ function fieldHeadOf(head: Paragraph): FieldHead | undefined {
   return { name: name.value, type: type.value, required, facts };
 }
 
-/** A variant's first line: `**title** · facts…`, its title plain text. */
+/** A variant's first line: `**title** · facts…`, its title text and code (`**\`small\`**`). */
 function isVariantHead(head: Paragraph): boolean {
   const [label] = head.children;
-  return label?.type === "strong" && label.children.every((child) => child.type === "text");
+  return (
+    label?.type === "strong" &&
+    label.children.every((child) => child.type === "text" || child.type === "inlineCode")
+  );
+}
+
+/** A list of fields: some item leads with a field's first line. Any other list is prose. */
+function isFieldList(list: List): boolean {
+  return list.children.some((item) => {
+    const [head] = item.children;
+    return head?.type === "paragraph" && fieldHeadOf(head) !== undefined;
+  });
+}
+
+/** Whether `nodes[index]` is a list of variants: the list right after their lead (`One of:`). */
+function isVariantList(nodes: BlockNode[], index: number): boolean {
+  const previous = nodes[index - 1];
+  return nodes[index]?.type === "list" && previous !== undefined && isVariantLead(previous);
 }
 
 /**
@@ -124,12 +138,19 @@ type ItemParts = {
   nested: BlockNode[];
 };
 
-function partsOf(item: ListItem): ItemParts | undefined {
+/** What a list holds: fields, or the variants after their lead. */
+type ListKind = "field" | "variant";
+
+function partsOf(item: ListItem, kind: ListKind): ItemParts | undefined {
   const [head, ...rest] = item.children;
   if (head?.type !== "paragraph") return undefined;
-  const field = fieldHeadOf(head);
-  if (field === undefined && !isVariantHead(head)) return undefined;
-  const start = rest.findIndex((node) => node.type === "list" || isVariantLead(node));
+  const field = kind === "field" ? fieldHeadOf(head) : undefined;
+  const readable = kind === "field" ? field !== undefined : isVariantHead(head);
+  if (!readable) return undefined;
+  // What nests starts at the first field list or variant lead; a list before it is description.
+  const start = rest.findIndex(
+    (node) => isVariantLead(node) || (node.type === "list" && isFieldList(node))
+  );
   return {
     head,
     field,
@@ -138,21 +159,28 @@ function partsOf(item: ListItem): ItemParts | undefined {
   };
 }
 
-/** A list of fields or variants, or the line before variants (`One of:`); else nothing. */
-function layoutBlock(node: BlockNode, where: string): void {
-  if (node.type === "list") layoutFieldList(node, where);
-  else if (isVariantLead(node)) markClass(node, "launch-api-variant-lead");
+/**
+ * Lays out sibling nodes: a field list, and a list of variants after its lead (`One of:`). Any
+ * other list, such as a description's own bullets, stays prose.
+ */
+function layoutBlocks(nodes: BlockNode[], where: string): void {
+  nodes.forEach((node, index) => {
+    if (isVariantLead(node)) markClass(node, "launch-api-variant-lead");
+    if (node.type !== "list") return;
+    if (isVariantList(nodes, index)) layoutList(node, "variant", where);
+    else if (isFieldList(node)) layoutList(node, "field", where);
+  });
 }
 
-function layoutFieldList(list: List, where: string): void {
+function layoutList(list: List, kind: ListKind, where: string): void {
   markClass(list, "launch-api-fields");
   // A loose list keeps each first line in its own <p>; a tight one (a lone field with no
   // description) would drop it, and the line's class with it.
   list.spread = true;
   for (const item of list.children) {
-    const parts = partsOf(item);
+    const parts = partsOf(item, kind);
     if (parts === undefined) {
-      throw new Error(`${where}: a field list item is neither a field nor a variant`);
+      throw new Error(`${where}: a ${kind} list holds an item that is not a ${kind}`);
     }
     layoutItem(item, parts, where);
   }
@@ -164,7 +192,9 @@ function layoutFieldList(list: List, where: string): void {
  */
 function layoutItem(item: ListItem, parts: ItemParts, where: string): void {
   const { head, field, description, nested } = parts;
-  for (const node of nested) layoutBlock(node, where);
+  // Counted before the layout below rewrites the first lines it reads fields by.
+  const label = foldLabel(nested);
+  layoutBlocks(nested, where);
   if (field === undefined) {
     markClass(item, "launch-api-variant");
     markClass(head, "launch-api-variant-head");
@@ -174,10 +204,12 @@ function layoutItem(item: ListItem, parts: ItemParts, where: string): void {
   markClass(head, "launch-api-field-head");
   head.children = headChildren(field);
   for (const node of description) {
-    if (node.type === "paragraph") markClass(node, "launch-api-field-description");
+    if (node.type === "paragraph" || node.type === "list") {
+      markClass(node, "launch-api-field-description");
+    }
   }
   item.children = [head, ...description];
-  if (nested.length > 0) item.children.push(fold(nested));
+  if (nested.length > 0) item.children.push(fold(nested, label));
 }
 
 /**
@@ -218,9 +250,8 @@ function foldLabel(nested: BlockNode[]): string {
   let variants = 0;
   nested.forEach((node, index) => {
     if (node.type !== "list") return;
-    const previous = nested[index - 1];
-    if (previous !== undefined && isVariantLead(previous)) variants += node.children.length;
-    else fields += node.children.length;
+    if (isVariantList(nested, index)) variants += node.children.length;
+    else if (isFieldList(node)) fields += node.children.length;
   });
   const parts = [];
   if (fields > 0) parts.push(countLabel(fields, "field"));
@@ -228,11 +259,11 @@ function foldLabel(nested: BlockNode[]): string {
   return parts.join(", ");
 }
 
-function fold(nested: BlockNode[]): FlowElement {
+function fold(nested: BlockNode[], label: string): FlowElement {
   return {
     type: "mdxJsxFlowElement",
     name: "ApiFold",
-    attributes: [attribute("label", foldLabel(nested))],
+    attributes: [attribute("label", label)],
     children: nested,
   };
 }
@@ -292,7 +323,7 @@ function responseTabs(list: List, where: string): FlowElement {
     return { ...entry, nodes: unpositioned(source) };
   });
   const panels = shown.map(({ status, description, nodes }): FlowElement => {
-    for (const node of nodes) layoutBlock(node, where);
+    layoutBlocks(nodes, where);
     return {
       type: "mdxJsxFlowElement",
       name: "ApiResponse",
