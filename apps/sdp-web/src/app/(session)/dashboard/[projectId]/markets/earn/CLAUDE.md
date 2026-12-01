@@ -118,7 +118,7 @@ These fields do not establish a wallet's approval or replace live admission;
 never use them to block existing-position withdrawals.
 
 Hiding a provider removes discovery and new deposits, not its tracked holdings
-or exits. Do not apply provider surfacing or new-deposit entitlement to those
+or exits. Do not apply the Earn shelf or new-deposit entitlement to those
 withdrawals. Discovery currently has no polling or focus refresh; an open list
 needs Refresh/reload after a visibility change. Server admission still refuses
 disabled deposits even while a loaded list is stale.

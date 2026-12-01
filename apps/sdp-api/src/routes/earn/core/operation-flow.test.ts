@@ -604,6 +604,29 @@ describe("Earn core operation HTTP flow", () => {
     ]);
   });
 
+  it("refuses to submit a deposit whose strategy left the shelf, before any attempt", async () => {
+    const operation = await prepare();
+    vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
+    vi.mocked(catalogue.isStrategyRowOnShelf).mockReturnValue(false);
+    const refused = await request(
+      `operations/${operation.id}/submit`,
+      "POST",
+      action(operation),
+      "off-shelf-submit"
+    );
+    expect(refused.status, await refused.clone().text()).toBe(400);
+    expect(await refused.json()).toMatchObject({
+      error: { code: "BAD_REQUEST", details: { reason: "catalogue_only" } },
+    });
+    expect(
+      await getDb(env).queryOne<{ attempts: number }>(
+        "SELECT count(*)::int AS attempts FROM operation_attempts WHERE operation_id=?",
+        [operation.id]
+      )
+    ).toEqual({ attempts: 0 });
+    expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
   it("refuses a queued deposit after its provider is hidden without broadcasting exposed bytes", async () => {
     const operation = await prepare();
     const accepted = await request(
@@ -615,8 +638,8 @@ describe("Earn core operation HTTP flow", () => {
     expect(accepted.status, await accepted.clone().text()).toBe(202);
     expect((await readOperation(accepted)).status).toBe("queued");
     expect(mocks.broadcast).not.toHaveBeenCalled();
-    // Run the real shared admission the worker re-checks before signing.
-    vi.mocked(catalogue.isStrategyRowOnShelf).mockRestore();
+    // The fixture vault stays on the shelf, so the provider gate alone refuses
+    // in the real shared admission the worker re-checks before signing.
     vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
     vi.spyOn(earnShelf, "isEarnProviderOnShelf").mockReturnValue(false);
     await runWithSystemDatabaseIdentity("cron:reconcile-operations", () =>

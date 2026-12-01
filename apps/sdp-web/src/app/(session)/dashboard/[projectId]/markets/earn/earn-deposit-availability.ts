@@ -42,7 +42,7 @@ export type EarnVaultDepositAvailability =
  * must not be guessed in the browser.
  */
 export function earnVaultDepositAvailability(
-  strategy: EarnStrategy & Partial<Pick<EarnCoreStrategy, "capabilities">>,
+  strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities">,
   environment: SdpEnvironment,
   providerAccess: EarnProviderAccess | null
 ): EarnVaultDepositAvailability {
@@ -59,9 +59,9 @@ export function earnVaultDepositAvailability(
   if (
     strategy.status !== "active" ||
     earnDepositStyle(strategy.provider) !== "vault_direct" ||
-    // Discovery's own answer: the API marks a row off the Earn shelf
-    // `catalogue_only`, so the browser never carries a copy of the shelf.
-    strategy.capabilities?.depositUnavailableReason === "catalogue_only"
+    // Discovery's own answer, which covers the Earn shelf, so the browser
+    // never carries a copy of it.
+    !strategy.capabilities.deposit
   ) {
     return "strategy_unavailable";
   }
@@ -72,9 +72,9 @@ export function earnVaultDepositAvailability(
     return "access_unavailable";
   }
 
-  // SAFETY: `strategy.provider` is an open read-model string. The shelf check
-  // above proves it is a registered provider before this cast; an unknown value
-  // already failed closed as `strategy_unavailable`.
+  // SAFETY: `strategy.provider` is an open read-model string.
+  // `isVaultDirectDepositEnabled` above fails an unknown provider closed, so a
+  // value that reaches this cast is a registered provider.
   const entry = providerAccess[strategy.provider as EarnProviderId];
   if (entry === undefined) {
     return "access_unavailable";

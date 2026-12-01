@@ -579,7 +579,7 @@ export async function buildWalletWithdrawalTransaction(
 ): Promise<WalletBuiltTransaction> {
   const deadline = createVaultDeadline();
   // Capability is the ONLY provider-shaped refusal on this path (ADR 0002 exit
-  // safety): no surfacing, no entitlement, no availability, no catalogue.
+  // safety): no Earn shelf, no entitlement, no availability, no catalogue.
   const client = resolveVaultWithdrawClient(env, input.provider, deadline);
   if (!client) {
     throw notImplemented(input.provider, "vault withdrawals");

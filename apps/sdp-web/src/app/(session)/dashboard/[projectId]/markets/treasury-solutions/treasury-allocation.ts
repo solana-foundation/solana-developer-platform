@@ -77,7 +77,7 @@ export interface TreasuryAllocationPosition {
  *
  * `complete` certifies the CLIENT's copy is whole: the read succeeded, is not
  * stale, and every row named its share mint. It cannot certify the SERVER's.
- * `/strategies` applies surfacing filters and delisting hard-deletes the row,
+ * Discovery applies the Earn shelf and delisting hard-deletes the row,
  * so a vault can hold money the catalogue never mentions. That residual is
  * PRO-1741, which is why `complete` is a floor on trust rather than a proof.
  */

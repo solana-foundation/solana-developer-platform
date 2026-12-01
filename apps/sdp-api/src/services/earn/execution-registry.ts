@@ -83,7 +83,7 @@ export function resolveVaultDirectClient(
  * route), never that the caller lacks permission to withdraw. Most providers
  * narrow on capability alone. Hastra additionally applies its dedicated DEX
  * rollout gate while the independent par-redemption escape hatch remains on.
- * No money-in availability, surfacing, or entitlement gate reaches this path.
+ * No money-in availability, Earn shelf, or entitlement gate reaches this path.
  */
 export function resolveVaultWithdrawClient(
   env: Env,

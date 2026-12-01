@@ -68,3 +68,22 @@ export function admitToTestEarnShelf(row: {
   references.push(row.provider_reference);
   testShelf[row.host_cluster][provider] = references;
 }
+
+/** A provider a test offers on top of the shipped shelf; reset it to `null` in `beforeEach`. */
+export const extraShelfProvider: { value: EarnProviderId | null } = { value: null };
+
+/**
+ * The real `@sdp/types/earn-shelf` module, plus `extraShelfProvider.value`
+ * offered at the provider level, for availability tests that need a provider
+ * the shipped shelf leaves off.
+ *
+ * @param original - The real module, from the factory's `importOriginal`.
+ * @returns The module with one more provider offered.
+ */
+export function withExtraShelfProvider(original: ShelfModule): ShelfModule {
+  return {
+    ...original,
+    isEarnProviderOnShelf: (provider) =>
+      provider === extraShelfProvider.value || original.isEarnProviderOnShelf(provider),
+  };
+}

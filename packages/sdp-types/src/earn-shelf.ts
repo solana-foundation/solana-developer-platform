@@ -44,7 +44,7 @@ export type EarnShelf = {
   };
 };
 
-export const EARN_SHELF = {
+const EARN_SHELF = {
   "mainnet-beta": {
     // The V1 Kamino shelf (BD, 2026-08-25, PRO-1727): short on purpose, each
     // a recognizable curator. AUM is the 2026-08-31 census in
@@ -99,14 +99,12 @@ export const EARN_SHELF = {
   },
 } as const satisfies EarnShelf;
 
-/** The fields the shelf reads from a strategy, in the read model's spelling. */
 export interface EarnShelfStrategy {
   readonly hostCluster: SolanaCluster;
   readonly provider: string;
   readonly providerReference: string;
 }
 
-/** One strategy on one cluster's shelf. */
 export interface EarnShelfEntry {
   readonly provider: EarnProviderId;
   readonly providerReference: string;

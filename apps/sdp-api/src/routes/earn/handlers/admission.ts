@@ -116,7 +116,7 @@ export function assertVaultDirectDepositStyle(provider: string): void {
 
 /**
  * Shared money-in admission for strategy preparation and execution adapters.
- * Runs in order: deposit-style shape, provider registration, environment capability,
+ * Runs in order: the Earn shelf, deposit-style shape, provider registration, environment capability,
  * the project provider rule, catalogue admission,
  * and LAST, when the caller passes the deposit `amount`, the SDP-wide vault
  * exposure cap (ADR 0004 layer 1, `services/earn/vault-exposure.ts`). Keep it shared: a second copy

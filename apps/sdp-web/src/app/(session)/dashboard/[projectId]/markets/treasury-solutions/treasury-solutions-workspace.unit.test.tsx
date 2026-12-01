@@ -1,9 +1,12 @@
-import { EARN_PROVIDERS, earnDepositStyle } from "@sdp/types/provider-access";
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
-import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import {
+  EARN_PROVIDERS,
+  earnDepositStyle,
+  earnStrategyParticipation,
+} from "@sdp/types/provider-access";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useEffectEvent } from "react";
@@ -26,6 +29,19 @@ import {
   EarnTransactionModalLoading,
   TreasurySolutionsWorkspace,
 } from "./treasury-solutions-workspace";
+
+/** Discovery always returns `capabilities`; fixture rows get its open answer unless they set one. */
+function withDiscoveryCapabilities<Result extends { strategies: readonly object[] | undefined }>(
+  result: Result
+) {
+  return {
+    ...result,
+    strategies: result.strategies?.map((row) => ({
+      capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" as const },
+      ...row,
+    })),
+  };
+}
 
 const VAULT_DIRECT_EARN_PROVIDERS = EARN_PROVIDERS.filter(
   (provider) => earnDepositStyle(provider) === "vault_direct"
@@ -173,200 +189,205 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data", async (i
   ...(await importOriginal<
     typeof import("@/app/(session)/dashboard/[projectId]/markets/earn/earn-data")
   >()),
-  useEarnStrategies: (options?: { cluster?: "devnet" | "mainnet-beta" }) => {
-    mocks.strategiesClusterRequests.push(options?.cluster);
-    // The Treasury preview's mainnet shelf. Rows arrive `fundable: false`,
-    // exactly as the API derives them for a sandbox project.
-    if (options?.cluster === "mainnet-beta") {
-      const mainnetUnavailable =
-        mocks.mainnetStrategiesUnavailable || mocks.mainnetStrategiesLoading;
-      return {
-        error: mocks.mainnetStrategiesUnavailable
-          ? new Error("mainnet catalogue unavailable")
-          : undefined,
-        isLoading: mocks.mainnetStrategiesLoading,
-        refresh: mocks.refreshStrategies,
-        strategies: mainnetUnavailable
-          ? undefined
-          : [
-              {
-                ...earnStrategyParticipation("kamino"),
-                id: "earn_strategy_mainnet_mirror",
-                provider: "kamino",
-                providerReference: "KvaultMainnet111111111111111111111111111111",
-                name: "Kamino JLP Vault",
-                sourceKind: "defi",
-                depositMints: [USDC_MINT],
-                shareMint: "ShareMainnet111111111111111111111111111111",
-                apyType: "variable",
-                currentApy: "0.081",
-                riskMetadata: { tvlUsd: 32_000_000 },
-                liquidityTerm: "instant",
-                status: "active",
-                hostCluster: "mainnet-beta",
-                fundable: false,
-                createdAt: "2026-08-18T00:00:00.000Z",
-                updatedAt: "2026-08-18T00:00:00.000Z",
-              },
-              // Mainnet rows that share a name with devnet rows, so tests must
-              // pick a row by its network.
-              {
-                ...earnStrategyParticipation("kamino"),
-                id: "earn_strategy_mainnet_steakhouse",
-                provider: "kamino",
-                providerReference: "KvaultMainnetSteakhouse1111111111111111111",
-                name: "Steakhouse USDC",
-                sourceKind: "defi",
-                depositMints: [USDC_MINT],
-                shareMint: "ShareMainnetSteakhouse111111111111111111111",
-                apyType: "variable",
-                currentApy: "0.058",
-                riskMetadata: { tvlUsd: 40_000_000 },
-                liquidityTerm: "instant",
-                status: "active",
-                hostCluster: "mainnet-beta",
-                fundable: false,
-                createdAt: "2026-08-18T00:00:00.000Z",
-                updatedAt: "2026-08-18T00:00:00.000Z",
-              },
-              {
-                ...earnStrategyParticipation("kamino"),
-                id: "earn_strategy_mainnet_allez",
-                provider: "kamino",
-                providerReference: "KvaultMainnetAllez1111111111111111111111",
-                name: "Allez USDC",
-                sourceKind: "defi",
-                depositMints: [USDC_MINT],
-                shareMint: "ShareMainnetAllez111111111111111111111111",
-                apyType: "variable",
-                currentApy: "0.045",
-                riskMetadata: { tvlUsd: 18_000_000 },
-                liquidityTerm: "instant",
-                status: "active",
-                hostCluster: "mainnet-beta",
-                fundable: false,
-                createdAt: "2026-08-18T00:00:00.000Z",
-                updatedAt: "2026-08-18T00:00:00.000Z",
-              },
-            ],
-      };
-    }
-    const strategiesUnavailable = mocks.strategiesUnavailable || mocks.strategiesLoading;
-    return {
-      error:
-        mocks.strategiesUnavailable || mocks.strategiesStaleError
-          ? new Error("catalogue unavailable")
-          : undefined,
-      isLoading: mocks.strategiesLoading,
-      refresh: mocks.refreshStrategies,
-      strategies: strategiesUnavailable
-        ? undefined
-        : [
-            {
-              ...earnStrategyParticipation("kamino"),
-              id: "earn_strategy_live",
-              provider: "kamino",
-              providerReference: "Kvault11111111111111111111111111111111111",
-              name: "Steakhouse USDC",
-              sourceKind: "defi",
-              depositMints: [USDC_MINT],
-              shareMint: SHARE_MINT,
-              apyType: "variable",
-              currentApy: "0.062",
-              riskMetadata: { tvlUsd: 12_345_678.9 },
-              liquidityTerm: "instant",
-              status: "active",
-              hostCluster: "devnet",
-              fundable: true,
-              createdAt: "2026-08-18T00:00:00.000Z",
-              updatedAt: "2026-08-18T00:00:00.000Z",
-            },
-            {
-              ...earnStrategyParticipation("kamino"),
-              id: "earn_strategy_catalogue_only",
-              provider: "kamino",
-              providerReference: "KvaultCatalogue1111111111111111111111111111",
-              name: "Allez USDC",
-              sourceKind: "defi",
-              depositMints: [USDC_MINT],
-              ...(mocks.strategyMissingShareMint
-                ? {}
-                : { shareMint: mocks.corruptStableShareMint ? USDC_MINT : CATALOGUE_SHARE_MINT }),
-              apyType: "variable",
-              currentApy: "0.041",
-              riskMetadata: { tvlUsd: 25_000_000 },
-              liquidityTerm: "instant",
-              status: "active",
-              hostCluster: "devnet",
-              fundable: true,
-              createdAt: "2026-08-18T00:00:00.000Z",
-              updatedAt: "2026-08-18T00:00:00.000Z",
-            },
-            // A devnet vault with no mainnet namesake still shows: curation
-            // decides the shelf, not a name match.
-            {
-              ...earnStrategyParticipation("kamino"),
-              id: "earn_strategy_devnet_only",
-              provider: "kamino",
-              providerReference: "KvaultDevnetOnly11111111111111111111111111",
-              name: "Kamino Vault USDC",
-              sourceKind: "defi",
-              depositMints: [USDC_MINT],
-              shareMint: "ShareDevnetOnly111111111111111111111111111",
-              apyType: "variable",
-              currentApy: "0.055",
-              riskMetadata: { tvlUsd: 5_000_000 },
-              liquidityTerm: "instant",
-              status: "active",
-              hostCluster: "devnet",
-              fundable: true,
-              createdAt: "2026-08-18T00:00:00.000Z",
-              updatedAt: "2026-08-18T00:00:00.000Z",
-            },
-            // Its mainnet namesake is off the mainnet shelf; the devnet row shows anyway.
-            {
-              ...earnStrategyParticipation("kamino"),
-              id: "earn_strategy_rockaway_devnet",
-              provider: "kamino",
-              providerReference: "KvaultRockaway11111111111111111111111111",
-              name: "RockawayX RWA USDC",
-              sourceKind: "defi",
-              depositMints: [USDC_MINT],
-              shareMint: "ShareRockaway111111111111111111111111111111",
-              apyType: "variable",
-              currentApy: "0.048",
-              riskMetadata: { tvlUsd: 8_000_000 },
-              liquidityTerm: "instant",
-              status: "active",
-              hostCluster: "devnet",
-              fundable: true,
-              createdAt: "2026-08-18T00:00:00.000Z",
-              updatedAt: "2026-08-18T00:00:00.000Z",
-            },
-            // A delayed-liquidity fund with no observed APY yet: liquidity must
-            // name its redemption delay and the APY cell must stay a
-            // placeholder, never a fabricated rate.
-            {
-              ...earnStrategyParticipation("veda"),
-              id: "earn_strategy_delayed_fund",
-              provider: "veda",
-              providerReference: "VedaFund1111111111111111111111111111111111",
-              name: "Veda Treasury Fund",
-              sourceKind: "rwa",
-              depositMints: [USDC_MINT],
-              shareMint: "ShareDelayed11111111111111111111111111111111",
-              apyType: "fixed",
-              liquidityTerm: "delayed",
-              redemptionDelayDays: 7,
-              status: "active",
-              hostCluster: "devnet",
-              fundable: true,
-              createdAt: "2026-08-18T00:00:00.000Z",
-              updatedAt: "2026-08-18T00:00:00.000Z",
-            },
-          ],
-    };
-  },
+  useEarnStrategies: (options?: { cluster?: "devnet" | "mainnet-beta" }) =>
+    withDiscoveryCapabilities(
+      (() => {
+        mocks.strategiesClusterRequests.push(options?.cluster);
+        // The Treasury preview's mainnet shelf. Rows arrive `fundable: false`,
+        // exactly as the API derives them for a sandbox project.
+        if (options?.cluster === "mainnet-beta") {
+          const mainnetUnavailable =
+            mocks.mainnetStrategiesUnavailable || mocks.mainnetStrategiesLoading;
+          return {
+            error: mocks.mainnetStrategiesUnavailable
+              ? new Error("mainnet catalogue unavailable")
+              : undefined,
+            isLoading: mocks.mainnetStrategiesLoading,
+            refresh: mocks.refreshStrategies,
+            strategies: mainnetUnavailable
+              ? undefined
+              : [
+                  {
+                    ...earnStrategyParticipation("kamino"),
+                    id: "earn_strategy_mainnet_mirror",
+                    provider: "kamino",
+                    providerReference: "KvaultMainnet111111111111111111111111111111",
+                    name: "Kamino JLP Vault",
+                    sourceKind: "defi",
+                    depositMints: [USDC_MINT],
+                    shareMint: "ShareMainnet111111111111111111111111111111",
+                    apyType: "variable",
+                    currentApy: "0.081",
+                    riskMetadata: { tvlUsd: 32_000_000 },
+                    liquidityTerm: "instant",
+                    status: "active",
+                    hostCluster: "mainnet-beta",
+                    fundable: false,
+                    createdAt: "2026-08-18T00:00:00.000Z",
+                    updatedAt: "2026-08-18T00:00:00.000Z",
+                  },
+                  // Mainnet rows that share a name with devnet rows, so tests must
+                  // pick a row by its network.
+                  {
+                    ...earnStrategyParticipation("kamino"),
+                    id: "earn_strategy_mainnet_steakhouse",
+                    provider: "kamino",
+                    providerReference: "KvaultMainnetSteakhouse1111111111111111111",
+                    name: "Steakhouse USDC",
+                    sourceKind: "defi",
+                    depositMints: [USDC_MINT],
+                    shareMint: "ShareMainnetSteakhouse111111111111111111111",
+                    apyType: "variable",
+                    currentApy: "0.058",
+                    riskMetadata: { tvlUsd: 40_000_000 },
+                    liquidityTerm: "instant",
+                    status: "active",
+                    hostCluster: "mainnet-beta",
+                    fundable: false,
+                    createdAt: "2026-08-18T00:00:00.000Z",
+                    updatedAt: "2026-08-18T00:00:00.000Z",
+                  },
+                  {
+                    ...earnStrategyParticipation("kamino"),
+                    id: "earn_strategy_mainnet_allez",
+                    provider: "kamino",
+                    providerReference: "KvaultMainnetAllez1111111111111111111111",
+                    name: "Allez USDC",
+                    sourceKind: "defi",
+                    depositMints: [USDC_MINT],
+                    shareMint: "ShareMainnetAllez111111111111111111111111",
+                    apyType: "variable",
+                    currentApy: "0.045",
+                    riskMetadata: { tvlUsd: 18_000_000 },
+                    liquidityTerm: "instant",
+                    status: "active",
+                    hostCluster: "mainnet-beta",
+                    fundable: false,
+                    createdAt: "2026-08-18T00:00:00.000Z",
+                    updatedAt: "2026-08-18T00:00:00.000Z",
+                  },
+                ],
+          };
+        }
+        const strategiesUnavailable = mocks.strategiesUnavailable || mocks.strategiesLoading;
+        return {
+          error:
+            mocks.strategiesUnavailable || mocks.strategiesStaleError
+              ? new Error("catalogue unavailable")
+              : undefined,
+          isLoading: mocks.strategiesLoading,
+          refresh: mocks.refreshStrategies,
+          strategies: strategiesUnavailable
+            ? undefined
+            : [
+                {
+                  ...earnStrategyParticipation("kamino"),
+                  id: "earn_strategy_live",
+                  provider: "kamino",
+                  providerReference: "Kvault11111111111111111111111111111111111",
+                  name: "Steakhouse USDC",
+                  sourceKind: "defi",
+                  depositMints: [USDC_MINT],
+                  shareMint: SHARE_MINT,
+                  apyType: "variable",
+                  currentApy: "0.062",
+                  riskMetadata: { tvlUsd: 12_345_678.9 },
+                  liquidityTerm: "instant",
+                  status: "active",
+                  hostCluster: "devnet",
+                  fundable: true,
+                  createdAt: "2026-08-18T00:00:00.000Z",
+                  updatedAt: "2026-08-18T00:00:00.000Z",
+                },
+                {
+                  ...earnStrategyParticipation("kamino"),
+                  id: "earn_strategy_catalogue_only",
+                  provider: "kamino",
+                  providerReference: "KvaultCatalogue1111111111111111111111111111",
+                  name: "Allez USDC",
+                  sourceKind: "defi",
+                  depositMints: [USDC_MINT],
+                  ...(mocks.strategyMissingShareMint
+                    ? {}
+                    : {
+                        shareMint: mocks.corruptStableShareMint ? USDC_MINT : CATALOGUE_SHARE_MINT,
+                      }),
+                  apyType: "variable",
+                  currentApy: "0.041",
+                  riskMetadata: { tvlUsd: 25_000_000 },
+                  liquidityTerm: "instant",
+                  status: "active",
+                  hostCluster: "devnet",
+                  fundable: true,
+                  createdAt: "2026-08-18T00:00:00.000Z",
+                  updatedAt: "2026-08-18T00:00:00.000Z",
+                },
+                // A devnet vault with no mainnet namesake still shows: curation
+                // decides the shelf, not a name match.
+                {
+                  ...earnStrategyParticipation("kamino"),
+                  id: "earn_strategy_devnet_only",
+                  provider: "kamino",
+                  providerReference: "KvaultDevnetOnly11111111111111111111111111",
+                  name: "Kamino Vault USDC",
+                  sourceKind: "defi",
+                  depositMints: [USDC_MINT],
+                  shareMint: "ShareDevnetOnly111111111111111111111111111",
+                  apyType: "variable",
+                  currentApy: "0.055",
+                  riskMetadata: { tvlUsd: 5_000_000 },
+                  liquidityTerm: "instant",
+                  status: "active",
+                  hostCluster: "devnet",
+                  fundable: true,
+                  createdAt: "2026-08-18T00:00:00.000Z",
+                  updatedAt: "2026-08-18T00:00:00.000Z",
+                },
+                // Its mainnet namesake is off the mainnet shelf; the devnet row shows anyway.
+                {
+                  ...earnStrategyParticipation("kamino"),
+                  id: "earn_strategy_rockaway_devnet",
+                  provider: "kamino",
+                  providerReference: "KvaultRockaway11111111111111111111111111",
+                  name: "RockawayX RWA USDC",
+                  sourceKind: "defi",
+                  depositMints: [USDC_MINT],
+                  shareMint: "ShareRockaway111111111111111111111111111111",
+                  apyType: "variable",
+                  currentApy: "0.048",
+                  riskMetadata: { tvlUsd: 8_000_000 },
+                  liquidityTerm: "instant",
+                  status: "active",
+                  hostCluster: "devnet",
+                  fundable: true,
+                  createdAt: "2026-08-18T00:00:00.000Z",
+                  updatedAt: "2026-08-18T00:00:00.000Z",
+                },
+                // A delayed-liquidity fund with no observed APY yet: liquidity must
+                // name its redemption delay and the APY cell must stay a
+                // placeholder, never a fabricated rate.
+                {
+                  ...earnStrategyParticipation("veda"),
+                  id: "earn_strategy_delayed_fund",
+                  provider: "veda",
+                  providerReference: "VedaFund1111111111111111111111111111111111",
+                  name: "Veda Treasury Fund",
+                  sourceKind: "rwa",
+                  depositMints: [USDC_MINT],
+                  shareMint: "ShareDelayed11111111111111111111111111111111",
+                  apyType: "fixed",
+                  liquidityTerm: "delayed",
+                  redemptionDelayDays: 7,
+                  status: "active",
+                  hostCluster: "devnet",
+                  fundable: true,
+                  createdAt: "2026-08-18T00:00:00.000Z",
+                  updatedAt: "2026-08-18T00:00:00.000Z",
+                },
+              ],
+        };
+      })()
+    ),
   useEarnVaultPositions: () => {
     const exited = {
       id: "earn_vault_position_exited",
@@ -1810,5 +1831,25 @@ describe("TreasurySolutionsWorkspace: provider access", () => {
     const row = devnetStrategyRow("Steakhouse USDC");
     if (!row) throw new Error("Expected the devnet Steakhouse row");
     expect(within(row).getByText("Couldn't check access")).toBeTruthy();
+  });
+
+  it("judges the deposits hint by the project's own shelf, never the mainnet preview", () => {
+    const closed = /No provider takes deposits here yet/;
+    renderWithAccess(everyProvider);
+    expect(screen.queryByLabelText(closed)).toBeNull();
+    expect(screen.getByLabelText(/Rates are provider-reported and can change/)).toBeTruthy();
+    cleanup();
+
+    // No own-shelf row can open a deposit, so the hint says so, while the
+    // mirrored mainnet rows (never fundable from sandbox) cannot reopen it.
+    renderWithAccess(
+      Object.fromEntries(
+        VAULT_DIRECT_EARN_PROVIDERS.map((provider) => [
+          provider,
+          { entitled: true, configured: false, enabled: false },
+        ])
+      )
+    );
+    expect(screen.getByLabelText(closed)).toBeTruthy();
   });
 });

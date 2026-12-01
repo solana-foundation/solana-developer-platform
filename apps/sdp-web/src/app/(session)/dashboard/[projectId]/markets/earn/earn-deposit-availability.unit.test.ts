@@ -1,9 +1,10 @@
 import type { EarnStrategy } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { describe, expect, it } from "vitest";
 import { earnVaultDepositAvailability } from "./earn-deposit-availability";
 
-const strategy: EarnStrategy = {
+const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   ...earnStrategyParticipation("kamino"),
   id: "earn_strategy_live",
   provider: "kamino",
@@ -21,6 +22,7 @@ const strategy: EarnStrategy = {
   feeSponsored: false,
   createdAt: "2026-08-18T00:00:00.000Z",
   updatedAt: "2026-08-18T00:00:00.000Z",
+  capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
 };
 
 describe("earnVaultDepositAvailability", () => {
@@ -46,7 +48,7 @@ describe("earnVaultDepositAvailability", () => {
       )
     ).toBe("environment_unavailable");
     expect(earnVaultDepositAvailability(strategy, "sandbox", null)).toBe("access_unavailable");
-    // Discovery marks a row off the Earn shelf `catalogue_only`.
+    // Discovery's own answer: the row takes no deposits.
     expect(
       earnVaultDepositAvailability(
         {

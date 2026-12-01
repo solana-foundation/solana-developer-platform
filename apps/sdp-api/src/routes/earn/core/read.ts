@@ -72,10 +72,10 @@ import {
 
 /** Why a catalogue row takes no new deposits: it is off the shelf, or no adapter can build one. */
 function depositUnavailableReason(
-  row: Parameters<typeof isStrategyRowOnShelf>[0],
+  onShelf: boolean,
   capability: Pick<EarnCoreStrategy["capabilities"], "deposit">
 ): EarnCoreStrategy["capabilities"]["depositUnavailableReason"] {
-  if (!isStrategyRowOnShelf(row)) return "catalogue_only";
+  if (!onShelf) return "catalogue_only";
   if (!capability.deposit) return "adapter_unavailable";
   return undefined;
 }
@@ -122,6 +122,7 @@ export async function readEarnDiscovery(
         };
         capabilities.set(row.provider, capability);
       }
+      const onShelf = isStrategyRowOnShelf(row);
       return {
         ...mapToEarnStrategy(row, environment, c.env),
         composition: compositions.get(row.id),
@@ -134,8 +135,8 @@ export async function readEarnDiscovery(
         },
         capabilities: {
           ...capability,
-          deposit: capability.deposit && isStrategyRowOnShelf(row),
-          depositUnavailableReason: depositUnavailableReason(row, capability),
+          deposit: capability.deposit && onShelf,
+          depositUnavailableReason: depositUnavailableReason(onShelf, capability),
         },
       };
     }),

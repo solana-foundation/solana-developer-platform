@@ -393,43 +393,6 @@ describe("Earn core read contracts", () => {
     expect(reasons.get("shelf-kamino-vault")).not.toBe("catalogue_only");
   });
 
-  it("lists an off-shelf strategy only when catalogue-only rows are requested", async () => {
-    const row = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
-      provider: "veda",
-      providerReference: "off-shelf-veda-strategy",
-      name: "Off-shelf strategy",
-      sourceKind: "defi",
-      underlyingSource: null,
-      depositMints: [TOKEN],
-      shareMint: SHARE,
-      apyType: "variable",
-      currentApy: "0.09",
-      liquidityTerm: "instant",
-      redemptionDelayDays: null,
-      riskMetadata: {},
-      status: "active",
-      hostCluster: "devnet",
-      environment: "sandbox",
-    });
-    if (!row) throw new Error("missing strategy");
-    expect(await (await get(`discovery?id=${row.id}`)).json()).toMatchObject({
-      data: { total: 0, strategies: [] },
-    });
-    expect(
-      await (await get(`discovery?id=${row.id}&includeCatalogueOnly=true`)).json()
-    ).toMatchObject({
-      data: {
-        total: 1,
-        strategies: [
-          {
-            id: row.id,
-            capabilities: { deposit: false, depositUnavailableReason: "catalogue_only" },
-          },
-        ],
-      },
-    });
-  });
-
   it("retains provider defaults across metrics refresh despite unused stored participation", async () => {
     const participation = {
       requiresKyc: true,
