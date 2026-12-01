@@ -66,6 +66,7 @@ import {
   earnVaultPositionStatusLabels,
   earnVaultWithdrawalUiState,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-ui-state";
+import { PlumeVaultDetails } from "@/app/(session)/dashboard/[projectId]/markets/earn/plume-vault-details";
 import {
   EarnSummarySkeleton,
   EarnTableSkeleton,
@@ -1129,6 +1130,7 @@ function StrategyTable({
                             : []),
                         ])}
                         <StrategyAllocations strategy={strategy} />
+                        <PlumeVaultDetails strategy={strategy} />
                       </>
                     }
                     name={strategy.name}

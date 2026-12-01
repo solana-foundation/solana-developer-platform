@@ -10,7 +10,7 @@ import type { EarnCachedVaultComposition } from "./earn-composition";
 
 /** A strategy with explicit rate provenance and adapter capabilities. */
 export interface EarnCoreStrategy extends EarnStrategy {
-  /** Cached public reserve composition; only discovery populates it, absent before a successful observation. */
+  /** Cached public holdings and optional redemption details; only discovery populates it, absent before a successful observation. */
   composition?: EarnCachedVaultComposition;
   rate: {
     /** Decimal fraction, for example 0.062 means 6.2 percent APY. */

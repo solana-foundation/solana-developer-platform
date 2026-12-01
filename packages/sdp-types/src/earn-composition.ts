@@ -8,23 +8,65 @@ export const earnCompositionPercentageSchema = z
   .regex(/^\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i)
   .refine((value) => Number.isFinite(Number(value)) && Number(value) <= 100);
 
-/** Actual lending reserve allocation, including capital held idle by the vault. */
+/** Cumulative vault-wide commitments, never a quote for one investor. */
+export const earnLiquidityScheduleSchema = z.array(
+  z.object({
+    date: z.iso.date().describe("Provider settlement deadline, in US Eastern time for Plume."),
+    businessDays: z
+      .number()
+      .int()
+      .nonnegative()
+      .nullable()
+      .describe(
+        "Provider's business-day tier; null means a date-based deadline. Never infer this from the date."
+      ),
+    liquidityUsd: z
+      .number()
+      .finite()
+      .nonnegative()
+      .describe(
+        "Cumulative USD redemption liquidity across the whole vault by this deadline. Do not add tiers together."
+      ),
+  })
+);
+
+/** Actual underlying allocations, including liquid capital held by the vault. */
 export const earnVaultCompositionSchema = z.object({
-  asOf: z.iso.datetime().describe("Provider observation time; use this to assess staleness."),
+  asOf: z.iso
+    .datetime()
+    .describe(
+      "Provider observation time, or read start when none is supplied; use this to assess staleness."
+    ),
   allocations: z.array(
     z.object({
-      reserve: z.string().min(1),
-      marketName: z.string().min(1),
+      reserve: z
+        .string()
+        .min(1)
+        .describe("Provider holding identifier: lending reserve address or underlying asset slug."),
+      marketName: z.string().min(1).describe("Lending market or underlying asset name."),
       actualPct: earnCompositionPercentageSchema.describe(
-        "Actual percentage of total vault assets allocated to this lending reserve, not its target weight or APY."
+        "Actual percentage of reported vault assets allocated to this holding, not its target weight or APY."
       ),
     })
   ),
   unallocated: z.object({
     pct: earnCompositionPercentageSchema.describe(
-      "Percentage of vault assets held idle rather than allocated to lending reserves."
+      "Percentage of reported vault assets held as liquid assets rather than allocated to yield holdings. Not necessarily available for instant redemption."
     ),
   }),
+  liquiditySchedule: earnLiquidityScheduleSchema
+    .optional()
+    .describe(
+      "Provider-reported cumulative redemption commitments. Absent means unavailable; an empty schedule means no published tiers."
+    ),
+  withdrawalMinimumHours: z
+    .number()
+    .finite()
+    .nonnegative()
+    .optional()
+    .describe(
+      "Minimum waiting period for the default standard redemption window. Eligibility only, not guaranteed settlement or cross-chain delivery."
+    ),
 });
 
 export const earnCachedVaultCompositionSchema = earnVaultCompositionSchema.extend({

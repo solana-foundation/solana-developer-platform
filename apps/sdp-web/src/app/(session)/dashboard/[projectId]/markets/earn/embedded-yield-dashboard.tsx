@@ -1,11 +1,11 @@
 "use client";
 
 import type {
-  EarnStrategy,
   EarnWalletPosition,
   EarnWalletPositionSummary,
   EarnWalletStrategyTotal,
 } from "@sdp/types/earn";
+import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { type SolanaCluster, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -55,6 +55,7 @@ import {
   EMBEDDED_YIELD_STRATEGY_COLUMNS as COLUMNS,
   EMBEDDED_YIELD_WALLET_GRID,
 } from "./embedded-yield-layout";
+import { PlumeVaultDetails } from "./plume-vault-details";
 
 /** Each count in the summary's stat line, worded for one and for several, as Payments words its census. */
 const SUMMARY_COUNT_WORDS = {
@@ -316,7 +317,7 @@ function StrategyRows({
   strategy,
 }: {
   cluster: SolanaCluster;
-  definition?: EarnStrategy;
+  definition?: EarnCoreStrategy;
   isOpen: boolean;
   onToggle: () => void;
   strategy: EarnWalletStrategyTotal;
@@ -359,7 +360,16 @@ function StrategyRows({
         tabIndex={0}
       >
         <TableCell className={cn(PAYMENTS_TABLE_CELL, COLUMNS.strategy)}>
-          <EarnRowIdentity asset={asset} detail={detail} name={strategy.label} />
+          <EarnRowIdentity
+            asset={asset}
+            detail={
+              <>
+                {detail}
+                {definition ? <PlumeVaultDetails strategy={definition} /> : null}
+              </>
+            }
+            name={strategy.label}
+          />
         </TableCell>
         <TableCell className={cn(PAYMENTS_TABLE_CELL, COLUMNS.wallets, "tabular-nums")}>
           {strategy.walletCount}
@@ -426,7 +436,7 @@ function PortfolioByStrategy({
   notices: ReactNode;
   onStrategyToggle: (strategyId: string) => void;
   selectedStrategyId: string | null;
-  strategies?: EarnStrategy[];
+  strategies?: EarnCoreStrategy[];
   summary: EarnWalletPositionSummary;
 }) {
   const t = useTranslations();
