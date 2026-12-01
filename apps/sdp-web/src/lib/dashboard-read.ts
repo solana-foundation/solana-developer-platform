@@ -1,16 +1,25 @@
 "use client";
 
-import useSWR, { type Key, type SWRConfiguration } from "swr";
+import { useEffect } from "react";
+import useSWR, { type Key, type SWRConfiguration, unstable_serialize, useSWRConfig } from "swr";
+
+/** What a dashboard key holds: the data, and when it was last read successfully. */
+export interface DashboardReadValue<Data> {
+  data: Data;
+  readAt: number;
+}
 
 /**
  * One dashboard read, as the single value a component branches on. `ready` keeps the last good
- * data through a failed refresh and says so in `refreshError`; `error` is a read that has never
- * answered.
+ * data through a failed refresh, says so in `refreshError`, and carries when that data was read;
+ * `error` is a read that has never answered. Every status can be re-read with `refresh`, and
+ * `validating` is true while a read is in flight.
  */
-export type DashboardRead<Data> =
+export type DashboardRead<Data> = (
   | { status: "loading" }
   | { status: "error"; error: Error }
-  | { status: "ready"; data: Data; refreshError: Error | null };
+  | { status: "ready"; data: Data; readAt: number; refreshError: Error | null }
+) & { validating: boolean; refresh: () => void };
 
 /**
  * How long a read answers a second reader of its key without asking again. Long enough for the
@@ -23,22 +32,62 @@ const REMOUNT_DEDUPE_MS = 2_000;
 /**
  * Reads dashboard data the browser owns. Every screen showing the same data passes the same
  * key, so they share one cache entry, one request and one refresh. A page may seed the key from
- * the server with `DashboardReadSeeds`; the cache then takes over.
+ * the server with `DashboardReadSeeds`.
+ *
+ * A seed is the first read: the mount that takes it does not ask again, and keeps it in the
+ * browser's cache so every later mount starts from it and re-reads. A seed that failed on the
+ * server arrives empty, and the browser reads the key itself.
  *
  * A changed key starts from `loading`, never from the previous key's data: pass
- * `keepPreviousData: true` only where the next key continues the same list (paging).
+ * `keepPreviousData: true` only where the next key continues the same list (paging). Options
+ * that receive the key's value (`refreshInterval` as a function) receive a `DashboardReadValue`.
  */
 export function useDashboardRead<Data>(
   key: Key,
   fetcher: () => Promise<Data>,
-  config: SWRConfiguration<Data, Error>
+  config: SWRConfiguration<DashboardReadValue<Data>, Error>
 ): DashboardRead<Data> {
-  const { data, error } = useSWR<Data, Error>(key, fetcher, {
+  const { cache, fallback } = useSWRConfig();
+  const serializedKey = unstable_serialize(key);
+  const seeded =
+    serializedKey !== "" &&
+    cache.get(serializedKey)?.data === undefined &&
+    fallback[serializedKey] !== undefined;
+  const options: SWRConfiguration<DashboardReadValue<Data>, Error> = {
     keepPreviousData: false,
     dedupingInterval: REMOUNT_DEDUPE_MS,
     ...config,
-  });
-  if (data !== undefined) return { status: "ready", data, refreshError: error ?? null };
-  if (error) return { status: "error", error };
-  return { status: "loading" };
+  };
+  if (seeded) options.revalidateOnMount = false;
+  const { data, error, isValidating, mutate } = useSWR<DashboardReadValue<Data>, Error>(
+    key,
+    async () => ({ data: await fetcher(), readAt: Date.now() }),
+    options
+  );
+
+  // SWR never stores a seed, so a later mount with nothing cached would take the same seed
+  // again, however old. Storing it makes it the key's first read; an empty one is read now.
+  useEffect(() => {
+    if (!seeded) return;
+    if (data === undefined) void mutate();
+    else void mutate(data, { revalidate: false });
+  }, [seeded, data, mutate]);
+
+  const control = {
+    validating: isValidating,
+    refresh: () => {
+      void mutate();
+    },
+  };
+  if (data !== undefined) {
+    return {
+      status: "ready",
+      data: data.data,
+      readAt: data.readAt,
+      refreshError: error ?? null,
+      ...control,
+    };
+  }
+  if (error) return { status: "error", error, ...control };
+  return { status: "loading", ...control };
 }

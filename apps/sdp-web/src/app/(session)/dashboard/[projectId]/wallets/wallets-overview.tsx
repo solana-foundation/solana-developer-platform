@@ -41,7 +41,7 @@ import { useDebounce } from "@/lib/use-debounce";
 import { useFullTurnSpin } from "@/lib/use-full-turn-spin";
 import { syncWalletFavorites, type WalletFavorite } from "@/lib/wallet-favorites";
 import { useWalletFavoriteToggle } from "./use-wallet-favorite-toggle";
-import { useWallets, useWalletsRevalidation } from "./use-wallets";
+import { useWallets } from "./use-wallets";
 import { WalletActionsMenu } from "./wallet-actions-menu";
 import { WalletFavoriteButton } from "./wallet-favorite-button";
 import type { WalletListEntry } from "./wallet-list-schema";
@@ -343,7 +343,7 @@ function WalletsToolbar({
   const t = useTranslations();
   const locale = useLocale();
   const { data, error, isValidating, mutate } = useWalletCardBalances();
-  const list = useWalletsRevalidation();
+  const list = useWallets();
   const [refreshedAt, setRefreshedAt] = useState<Date | null>(null);
   const refreshedAtFormat = useMemo(
     () => new Intl.DateTimeFormat(locale, REFRESHED_AT_FORMAT),
@@ -362,10 +362,10 @@ function WalletsToolbar({
     wasValidatingRef.current = isValidating;
   }, [data, error, isValidating]);
 
-  const spin = useFullTurnSpin(isValidating || list.isValidating);
+  const spin = useFullTurnSpin(isValidating || list.validating);
   const refresh = () => {
     spin.start();
-    void list.revalidate();
+    list.refresh();
     void mutate();
   };
 

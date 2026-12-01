@@ -7,7 +7,7 @@ import {
   WALLET_ACTIVITY_LIMIT,
   type WalletActivityPayload,
 } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-activity.data";
-import { WALLET_LIVE_REFRESH_MS } from "./use-wallet-balances";
+import { MONEY_REFRESH_MS } from "@/lib/dashboard-read-cadence";
 
 /**
  * The wallet's latest `limit` activity rows (payments and issuance, newest first), read again
@@ -26,7 +26,7 @@ export function useWalletActivity(
       ? custodyQueryKeys.walletActivity({ walletId })
       : ([...custodyQueryKeys.walletActivity({ walletId }), limit] as const);
   return useSWR(key, () => fetchWalletActivity(walletId, { limit }), {
-    refreshInterval: WALLET_LIVE_REFRESH_MS,
+    refreshInterval: MONEY_REFRESH_MS,
     refreshWhenHidden: false,
     ...callbacks,
   });

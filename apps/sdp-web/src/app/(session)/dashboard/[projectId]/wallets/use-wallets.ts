@@ -1,6 +1,5 @@
 "use client";
 
-import useSWR from "swr";
 import { dashboardFetch } from "@/lib/dashboard-fetch";
 import { type DashboardRead, useDashboardRead } from "@/lib/dashboard-read";
 import { custodyQueryKeys } from "./custody-query-key";
@@ -18,12 +17,4 @@ async function fetchWallets(): Promise<WalletListEntry[]> {
  */
 export function useWallets(): DashboardRead<WalletListEntry[]> {
   return useDashboardRead(custodyQueryKeys.wallets(), fetchWallets, {});
-}
-
-/** The same read as {@link useWallets}, for a control that re-reads it and shows it running. */
-export function useWalletsRevalidation() {
-  const { isValidating, mutate } = useSWR(custodyQueryKeys.wallets(), fetchWallets, {
-    keepPreviousData: false,
-  });
-  return { isValidating, revalidate: () => mutate() };
 }
