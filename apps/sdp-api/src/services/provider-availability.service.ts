@@ -67,6 +67,7 @@ type OrganizationProviderRow = {
 type ClerkOrganizationWithMetadata = {
   id: string;
   private_metadata?: unknown;
+  updated_at?: number;
 };
 
 type ProviderAvailabilityDefinition = {
@@ -1631,21 +1632,30 @@ export async function syncProviderAccessFromClerk(
   // Settings are one JSON column patched by read-merge-write; the row lock keeps
   // this sync from clobbering a concurrent dashboard settings update (and vice
   // versa), matching the updateOrganization handler.
-  const { existingSettings, persistedSettings } = await db.transaction(async (tx) => {
+  const snapshotAt = params.clerkOrganization.updated_at;
+  const outcome = await db.transaction(async (tx) => {
     const row = await tx
-      .prepare("SELECT settings FROM organizations WHERE id = ? FOR UPDATE")
+      .prepare("SELECT tier, settings FROM organizations WHERE id = ? FOR UPDATE")
       .bind(params.organizationId)
-      .first<{ settings: string | null }>();
+      .first<{ tier: string; settings: string | null }>();
 
     if (!row) {
       throw new AppError("NOT_FOUND", "Organization not found");
     }
 
     const existing = parseOrganizationSettings(row.settings);
+    // Two syncs can read Clerk in one order and take this lock in the other.
+    // The row remembers the snapshot it holds, so the older read loses instead
+    // of restoring what a newer edit revoked.
+    const storedAt = existing?.clerkSyncedAt;
+    if (snapshotAt !== undefined && storedAt !== undefined && snapshotAt < storedAt) {
+      return { stale: true as const, tier: normalizeOrganizationTier(row.tier), existing };
+    }
     const {
       providerOverrides: _staleOverrides,
       enableProductionProject: _staleEnableProduction,
       earnJurisdictionOverrides: _staleEarnJurisdictionOverrides,
+      clerkSyncedAt: _staleClerkSyncedAt,
       ...retainedSettings
     } = existing ?? {};
     const nextSettings: OrganizationSettings = {
@@ -1658,6 +1668,7 @@ export async function syncProviderAccessFromClerk(
     if (clerkMetadata.earnJurisdictionOverrides) {
       nextSettings.earnJurisdictionOverrides = clerkMetadata.earnJurisdictionOverrides;
     }
+    if (snapshotAt !== undefined) nextSettings.clerkSyncedAt = snapshotAt;
 
     const persisted = hasOwnEntries(nextSettings as Record<string, unknown>) ? nextSettings : null;
 
@@ -1670,8 +1681,17 @@ export async function syncProviderAccessFromClerk(
       .bind(clerkMetadata.tier, toStoredOrganizationSettings(persisted), params.organizationId)
       .run();
 
-    return { existingSettings: existing, persistedSettings: persisted };
+    return { stale: false as const, existingSettings: existing, persistedSettings: persisted };
   });
+
+  if (outcome.stale) {
+    logEvent("info", {
+      event: "sdp_api_clerk_sync_stale_snapshot",
+      organization_id: params.organizationId,
+    });
+    return { tier: outcome.tier, settings: outcome.existing, productionEntitlementChanged: false };
+  }
+  const { existingSettings, persistedSettings } = outcome;
 
   const wasProductionEnabled = existingSettings?.enableProductionProject === true;
   const productionEntitlementChanged = wasProductionEnabled !== enableProductionProject;

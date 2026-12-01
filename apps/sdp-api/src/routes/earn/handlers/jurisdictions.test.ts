@@ -75,13 +75,13 @@ describe("decideEarnJurisdiction", () => {
     }
   });
 
-  it("Jupiter's 'Republic of China' is Taiwan, as US law treats it; CN is not listed", () => {
-    expect(decideEarnJurisdiction({ ...JUPITER, countryCode: "TW", overrides: [] })).toMatchObject({
-      available: false,
-    });
-    expect(decideEarnJurisdiction({ ...JUPITER, countryCode: "CN", overrides: [] })).toMatchObject({
-      available: true,
-    });
+  it("Jupiter refuses TW (its Terms' 'Republic of China') and CN (Lend's Restricted Territory)", () => {
+    for (const countryCode of ["TW", "CN"]) {
+      expect(decideEarnJurisdiction({ ...JUPITER, countryCode, overrides: [] })).toMatchObject({
+        available: false,
+        reason: "jurisdiction_prohibited",
+      });
+    }
   });
 
   it("Kamino matches its website: US, UK and Panama persons are refused", () => {

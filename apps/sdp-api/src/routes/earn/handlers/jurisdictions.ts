@@ -143,9 +143,10 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
   jupiter_lend: {
     // Jupiter Terms of Use "Prohibited Localities" (located in, established
     // in, or resident of), plus its US/UK/EU sanctions catch-all (RU, BY,
-    // VE). The terms name "the Republic of China", Taiwan's official name;
-    // US law (the Taiwan Relations Act) treats Taiwan as a jurisdiction apart
-    // from the PRC, so that entry is TW and CN is not listed.
+    // VE). Those terms name "the Republic of China", Taiwan's official name,
+    // which US law (the Taiwan Relations Act) treats apart from the PRC: TW.
+    // Jupiter Lend's own terms add a "Restricted Territory" of the US, China
+    // and US/EU-sanctioned places: CN.
     prohibited: [
       "US",
       "SG",
@@ -165,6 +166,7 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
       "YE",
       "ZW",
       "TW",
+      "CN",
       "RU",
       "BY",
       "VE",
@@ -174,6 +176,7 @@ export const EARN_PROVIDER_JURISDICTION_RULES = {
     qualifiedOnly: [],
     sources: [
       { url: "https://developers.jup.ag/docs/legal/terms-of-use", reviewedAt: "2026-11-30" },
+      { url: "https://jup.ag/lend/transparency", reviewedAt: "2026-12-01" },
       {
         url: "https://developers.jup.ag/docs/legal/sdk-api-license-agreement",
         reviewedAt: "2026-11-30",

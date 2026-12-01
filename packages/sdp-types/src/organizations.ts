@@ -144,6 +144,13 @@ export interface OrganizationSettings {
    */
   earnJurisdictionOverrides?: EarnJurisdictionOverride[];
   /**
+   * Clerk's `updated_at` for the organization snapshot the last Clerk sync
+   * stored. A sync whose snapshot is older (read before a newer edit, but
+   * committed after it) is refused, so it cannot restore a revoked entitlement.
+   * Never returned in a response.
+   */
+  clerkSyncedAt?: number;
+  /**
    * `false` stops the alert emails admins get when money moves or the organization's
    * configuration changes (HOO-2299); unset or `true` sends them. Turning it off is itself emailed.
    */

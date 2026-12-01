@@ -31,6 +31,8 @@ export interface ClerkOrganization {
   name?: string;
   slug?: string | null;
   private_metadata?: Record<string, unknown> | null;
+  /** Clerk's last-edit time (ms since epoch); the sync refuses a snapshot older than the stored one. */
+  updated_at?: number;
 }
 
 /** The SDP invitation id `createOrganizationInvitation` stores on each Clerk invitation. */
@@ -46,6 +48,7 @@ const clerkOrganizationSchema = z.object({
   name: z.string(),
   slug: z.string().nullable(),
   private_metadata: z.record(z.string(), z.unknown()).nullable(),
+  updated_at: z.number().optional(),
 });
 
 /**

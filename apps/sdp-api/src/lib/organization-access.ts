@@ -299,8 +299,25 @@ export function projectOrganizationSettings(settings: OrganizationSettings): Org
     legacyAllowedIpAddresses: settings.legacyAllowedIpAddresses,
     providerOverrides: settings.providerOverrides,
     enableProductionProject: settings.enableProductionProject,
-    earnJurisdictionOverrides: settings.earnJurisdictionOverrides,
     customRateLimits: settings.customRateLimits,
     alertEmails: settings.alertEmails,
   };
+}
+
+/**
+ * The settings a write carries forward: the response fields plus what an
+ * operator set in Clerk that no response shows (`earnJurisdictionOverrides`,
+ * `clerkSyncedAt`),
+ * so a settings update never drops a grant the Clerk sync stored.
+ *
+ * @param settings - Settings as stored.
+ * @returns The defined fields, operator-only ones included.
+ */
+export function retainedOrganizationSettings(settings: OrganizationSettings): OrganizationSettings {
+  const retained = projectOrganizationSettings(settings);
+  if (settings.earnJurisdictionOverrides) {
+    retained.earnJurisdictionOverrides = settings.earnJurisdictionOverrides;
+  }
+  if (settings.clerkSyncedAt !== undefined) retained.clerkSyncedAt = settings.clerkSyncedAt;
+  return retained;
 }

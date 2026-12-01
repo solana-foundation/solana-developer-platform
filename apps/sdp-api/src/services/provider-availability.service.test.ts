@@ -689,6 +689,41 @@ describe("provider-availability.service", () => {
     });
   });
 
+  it("refuses a Clerk snapshot older than the one stored, so a late sync cannot restore a revoked override", async () => {
+    const override = [{ countryCode: "US", allow: ["kamino"] }];
+    const sync = (updatedAt: number, earnJurisdictionOverrides?: unknown) =>
+      syncProviderAccessFromClerk(getDb(env), {
+        productionProjectsAllowed: true,
+        organizationId: TEST_ORG_ID,
+        clerkOrganization: {
+          id: "org_clerk_stale_test",
+          updated_at: updatedAt,
+          private_metadata: { sdp: { enableProductionProject: true, earnJurisdictionOverrides } },
+        },
+      });
+    const stored = async () => {
+      const row = await getDb(env)
+        .prepare("SELECT settings FROM organizations WHERE id = ?")
+        .bind(TEST_ORG_ID)
+        .first<{ settings: string | null }>();
+      return row?.settings ? JSON.parse(row.settings) : null;
+    };
+
+    // Clerk holds the override at t=1 and an operator revokes it at t=2. The
+    // t=2 sync commits first; the t=1 read commits after it and must lose.
+    await sync(2);
+    expect(await stored()).toEqual({ enableProductionProject: true, clerkSyncedAt: 2 });
+    const late = await sync(1, override);
+    expect(late.productionEntitlementChanged).toBe(false);
+    expect(await stored()).toEqual({ enableProductionProject: true, clerkSyncedAt: 2 });
+
+    // A newer snapshot still applies, and an equal one replays idempotently.
+    await sync(3, override);
+    expect(await stored()).toMatchObject({ earnJurisdictionOverrides: override, clerkSyncedAt: 3 });
+    await sync(3, override);
+    expect(await stored()).toMatchObject({ earnJurisdictionOverrides: override, clerkSyncedAt: 3 });
+  });
+
   it("syncs enableProductionProject and collapses settings to null when nothing remains", async () => {
     await getDb(env)
       .prepare("UPDATE organizations SET settings = ? WHERE id = ?")

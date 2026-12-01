@@ -25,6 +25,12 @@ swap and the deposit in one transaction, so a deposit can't half-execute. If
 they don't fit in one transaction, preparation fails before anything is
 signed. Fund with the deposit token instead.
 
+On a production project, SDP checks the jurisdiction your organization
+declared when it requested mainnet access, at prepare and again at submit. A
+deposit it doesn't admit returns `403 FORBIDDEN` with `details.reason` set to
+`region_unavailable`; see [deposit availability](/docs/earn/strategies#pick-one-that-accepts-deposits) for the
+`details.jurisdictionReason` values.
+
 ## Review
 
 Preparation returns `202` with an [operation](/docs/earn/api-overview#operation),
