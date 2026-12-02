@@ -580,6 +580,43 @@ function readSource(relativePath: string): string {
   return readFileSync(path.join(repositoryRoot, relativePath), "utf8");
 }
 
+/**
+ * The string literals of every `it`/`test` call in a test file's source — its
+ * title, and for an `it.each` the case labels beside it. Replay evidence must
+ * sit inside one of these calls: a phrase that survives only in a comment names
+ * no test, which is exactly what this check exists to catch.
+ */
+function testCallStrings(source: string): string[] {
+  // Line comments first (only ones opening a line, so a URL inside a literal
+  // survives), then walk each call's paren groups — `it.each([...])("title")`
+  // has two — collecting their string literals.
+  const code = source.replace(/^[ \t]*\/\/.*$/gm, "");
+  const strings: string[] = [];
+  for (const token of code.matchAll(/(^|[^\w.])(?:it|test)(\s*\.\s*\w+)*/g)) {
+    let cursor = (token.index ?? 0) + token[0].length;
+    for (;;) {
+      cursor += /^\s*/.exec(code.slice(cursor))?.[0].length ?? 0;
+      if (code[cursor] !== "(") break;
+      let depth = 1;
+      cursor += 1;
+      while (cursor < code.length && depth > 0) {
+        const char = code[cursor];
+        if (char === '"' || char === "'" || char === "`") {
+          let end = cursor + 1;
+          while (end < code.length && code[end] !== char) end += code[end] === "\\" ? 2 : 1;
+          strings.push(code.slice(cursor + 1, end));
+          cursor = end + 1;
+          continue;
+        }
+        if (char === "(") depth += 1;
+        if (char === ")") depth -= 1;
+        cursor += 1;
+      }
+    }
+  }
+  return strings;
+}
+
 function sourceFiles(directory: string): string[] {
   // A root may name a single module: the owned sponsorship submission helper
   // lives beside the sponsorship services rather than in a directory of its own.
@@ -690,9 +727,11 @@ describe("value-moving authorization and replay conformance", () => {
   it.each(contracts)("keeps explicit replay evidence for $family", (contract) => {
     expect(contract.replay.length).toBeGreaterThan(0);
     for (const replay of contract.replay) {
-      expect(readSource(replay.file), `${contract.family}: ${replay.mode}`).toContain(
-        replay.evidence
-      );
+      const strings = testCallStrings(readSource(replay.file));
+      expect(
+        strings.some((title) => title.includes(replay.evidence)),
+        `${contract.family}: ${replay.mode} must name a real test in ${replay.file}`
+      ).toBe(true);
     }
   });
 
