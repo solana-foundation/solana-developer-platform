@@ -1,6 +1,7 @@
 import {
   EARN_WITHDRAWAL_EXIT_ROUTE_IDS,
   EARN_WITHDRAWAL_ROUTES,
+  type EarnWithdrawalRoute,
   earnWithdrawalRouteOf,
   earnWithdrawalRouteRank,
 } from "@sdp/types/earn-withdrawal-routes";
@@ -13,13 +14,25 @@ import { describe, expect, it } from "vitest";
 import { EARN_OPERATION_EXAMPLES } from "@/openapi/schemas/earn-operation-examples";
 import { prepareEarnWithdrawalSchema } from "@/routes/earn/core/schemas";
 
-const option = (id: string, mechanism?: string): OperationOption => ({
-  id,
-  label: id,
-  settlement: "instant",
-  estimatedSeconds: null,
-  ...(mechanism === undefined ? {} : { mechanism }),
-});
+function option(id: string, mechanism?: string): OperationOption {
+  const built: OperationOption = { id, label: id, settlement: "instant", estimatedSeconds: null };
+  if (mechanism !== undefined) built.mechanism = mechanism;
+  return built;
+}
+
+/** Where a route may sit: instant exits, then delayed exits, then recoveries. */
+function tier(route: EarnWithdrawalRoute): number {
+  switch (route.purpose) {
+    case "exit":
+      return route.settlement === "instant" ? 0 : 1;
+    case "recovery":
+      return 2;
+    default: {
+      const unknown: never = route;
+      throw new Error(`Unknown route purpose: ${JSON.stringify(unknown)}`);
+    }
+  }
+}
 
 describe("the withdrawal route table", () => {
   it("lets a request name every exit, in SDP's order, and no recovery", () => {
@@ -29,10 +42,8 @@ describe("the withdrawal route table", () => {
   });
 
   it("ranks every instant exit before any delayed one, and recoveries last", () => {
-    const purposes = EARN_WITHDRAWAL_ROUTES.map(({ purpose, settlement }) =>
-      purpose === "recovery" ? 2 : settlement === "instant" ? 0 : 1
-    );
-    expect(purposes).toEqual([...purposes].sort());
+    const tiers = EARN_WITHDRAWAL_ROUTES.map(tier);
+    expect(tiers).toEqual([...tiers].sort());
     expect(new Set(EARN_WITHDRAWAL_ROUTES.map((route) => route.id)).size).toBe(
       EARN_WITHDRAWAL_ROUTES.length
     );

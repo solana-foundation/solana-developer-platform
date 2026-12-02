@@ -125,12 +125,33 @@ export async function authorizeEarnDeposit(
   return { actor, intent: { kind: "earn.deposit", ...body }, source, strategy, position: null };
 }
 
+type StoredWithdrawalIntent = Extract<OperationIntent, { kind: "earn.withdraw" }>;
+
 /** A position owns its strategy reference and source; withdrawals cannot swap either. */
 export async function authorizeEarnWithdrawal(
   c: AppContext,
   input: AuthorizeInput
 ): Promise<AuthorizedEarnPreparation> {
-  const body = prepareEarnWithdrawalSchema.parse(input.body);
+  return authorizeWithdrawalBody(c, prepareEarnWithdrawalSchema.parse(input.body));
+}
+
+/**
+ * Refresh re-authorizes the withdrawal SDP stored. A later revision may store keys a request
+ * can't send yet, so the stored intent, already validated when it was written, is not parsed
+ * again as a new request.
+ */
+export async function authorizeStoredEarnWithdrawal(
+  c: AppContext,
+  intent: StoredWithdrawalIntent
+): Promise<AuthorizedEarnPreparation> {
+  const { kind: _, ...body } = intent;
+  return authorizeWithdrawalBody(c, body);
+}
+
+async function authorizeWithdrawalBody(
+  c: AppContext,
+  body: Omit<StoredWithdrawalIntent, "kind">
+): Promise<AuthorizedEarnPreparation> {
   const actor = earnOperationActor(c);
   let position: EarnPositionRow | null;
   let source: EarnStrategySource;
