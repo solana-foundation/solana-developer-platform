@@ -17,6 +17,7 @@ import {
   roundsToZero,
   shortAddress,
 } from "@/lib/format";
+import { canDeposit } from "@/lib/strategy";
 import { cn } from "@/lib/utils";
 import type { DashboardData, WithdrawalIntent } from "@/types";
 import { OperationActivity } from "./operation-activity";
@@ -106,7 +107,7 @@ export function OverviewDashboard({
             strategy={strategy}
             busy={busy}
             disabledReason={depositDisabledReason(
-              strategy.fundable && strategy.status === "active",
+              canDeposit(strategy),
               checking.balance
             )}
             onSubmit={(input) => onDeposit(input.amount)}

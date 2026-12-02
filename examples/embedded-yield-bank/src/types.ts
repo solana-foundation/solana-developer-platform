@@ -19,6 +19,7 @@ export interface YieldStrategy {
   status: "active" | "paused" | "deprecated";
   hostCluster: "devnet" | "mainnet-beta";
   fundable: boolean;
+  capabilities: { deposit: boolean };
   depositSlippage: SlippagePolicy | null;
   withdrawalSlippage: SlippagePolicy | null;
 }

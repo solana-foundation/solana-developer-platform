@@ -25,6 +25,7 @@ const strategy: YieldStrategy = {
   status: "active",
   hostCluster: "devnet",
   fundable: true,
+  capabilities: { deposit: true },
   depositSlippage: null,
   withdrawalSlippage: null,
 };

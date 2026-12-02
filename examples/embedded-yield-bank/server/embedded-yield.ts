@@ -2,6 +2,7 @@ import "server-only";
 
 import type { KeyPairSigner } from "@solana/kit";
 import { isPositiveDecimal } from "../src/lib/decimal";
+import { canDeposit } from "../src/lib/strategy";
 import type {
   DashboardData,
   SlippagePolicy,
@@ -15,7 +16,6 @@ import {
 } from "./operation-savings";
 import {
   belongsToStrategy,
-  canDeposit,
   isOpenPosition,
   pickSavingsStrategy,
   requireDepositMint,
