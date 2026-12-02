@@ -1,9 +1,12 @@
 import { generateKeyPairSync } from "node:crypto";
 import { generateKeyPairSigner } from "@solana/kit";
-import { aroundEach, describe, expect, it } from "vitest";
+import { aroundEach, describe, expect, it, vi } from "vitest";
+import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { inClusterScope } from "#/test/cluster-scope";
+import { stubProviderFetch } from "#/test/provider-fetch";
 import { testRuntime } from "#/test/runtime";
 import { readFireblocksAddressBook } from "./address-book";
+import { FireblocksApiError } from "./http";
 import { isFireblocksNativeAsset } from "./native-asset";
 import { provisionFireblocksVaultAccount } from "./provisioning";
 import { type FireblocksTransferAccess, resolveFireblocksTransferAsset } from "./transfers";
@@ -16,6 +19,25 @@ function access(): FireblocksTransferAccess {
     apiKey: crypto.randomUUID(),
     apiSecretPem: privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
   };
+}
+const noSleep: CustodyProvisioningRuntime["sleep"] = async () => {};
+function provision(sleep: CustodyProvisioningRuntime["sleep"]) {
+  return provisionFireblocksVaultAccount({ sleep }, access(), {
+    orgId: "org",
+    orgSlug: "project",
+    idempotencyKey: "create-wallet",
+  });
+}
+function requestsSent(fetch: ReturnType<typeof stubProviderFetch>) {
+  return fetch.mock.calls.map((call) => {
+    const request = new Request(...call);
+    const url = new URL(request.url);
+    return {
+      method: request.method,
+      path: url.pathname + url.search,
+      key: request.headers.get("Idempotency-Key"),
+    };
+  });
 }
 describe("Fireblocks cluster boundaries", () => {
   it.each([
@@ -30,33 +52,76 @@ describe("Fireblocks cluster boundaries", () => {
     ["devnet", "SOL_TEST"],
     ["mainnet-beta", "SOL"],
   ] as const)(
-    "creates the %s vault and %s asset wallet under distinct stable idempotency keys",
+    "creates the %s vault and %s asset wallet, then reads its address, under stable idempotency keys",
     async (cluster, asset) => {
-      const writes: Array<{ uri: string; key: string | null }> = [];
-      const rt = testRuntime(async (url, init) => {
-        const uri = new URL(String(url)).pathname;
-        if (init?.method === "POST") {
-          writes.push({ uri, key: new Headers(init.headers).get("Idempotency-Key") });
-          return Response.json({ id: "0" });
-        }
-        return Response.json({ addresses: [{ address: VAULT_ADDRESS }] });
-      });
+      const fetch = stubProviderFetch();
       for (let attempt = 0; attempt < 2; attempt++)
-        await inClusterScope(cluster, () =>
-          provisionFireblocksVaultAccount(rt, access(), {
-            orgId: "org",
-            orgSlug: "project",
-            idempotencyKey: "create-wallet",
-          })
-        );
-      expect(writes).toEqual([
-        { uri: "/v1/vault/accounts", key: "create-wallet:vault" },
-        { uri: `/v1/vault/accounts/0/${asset}`, key: "create-wallet:asset" },
-        { uri: "/v1/vault/accounts", key: "create-wallet:vault" },
-        { uri: `/v1/vault/accounts/0/${asset}`, key: "create-wallet:asset" },
-      ]);
+        fetch
+          .mockResolvedValueOnce(Response.json({ id: "0" }))
+          .mockResolvedValueOnce(Response.json({}))
+          .mockResolvedValueOnce(Response.json({ addresses: [{ address: VAULT_ADDRESS }] }));
+      for (let attempt = 0; attempt < 2; attempt++)
+        await expect(inClusterScope(cluster, () => provision(noSleep))).resolves.toEqual({
+          vaultAccountId: "0",
+          publicKey: VAULT_ADDRESS,
+        });
+      const attempt = [
+        { method: "POST", path: "/v1/vault/accounts", key: "create-wallet:vault" },
+        { method: "POST", path: `/v1/vault/accounts/0/${asset}`, key: "create-wallet:asset" },
+        {
+          method: "GET",
+          path: `/v1/vault/accounts/0/${asset}/addresses_paginated?limit=1`,
+          key: null,
+        },
+      ];
+      expect(requestsSent(fetch)).toEqual([...attempt, ...attempt]);
     }
   );
+});
+
+describe("Fireblocks vault provisioning", () => {
+  aroundEach((runTest) => inClusterScope("devnet", runTest));
+
+  it("provisions a vault that already holds its Solana wallet", async () => {
+    stubProviderFetch()
+      .mockResolvedValueOnce(Response.json({ id: "0" }))
+      .mockResolvedValueOnce(Response.json({ code: 1027 }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ addresses: [{ address: VAULT_ADDRESS }] }));
+
+    await expect(provision(noSleep)).resolves.toEqual({
+      vaultAccountId: "0",
+      publicKey: VAULT_ADDRESS,
+    });
+  });
+
+  it("reads the new wallet's address five times, a second apart, before giving up", async () => {
+    const sleep = vi.fn<CustodyProvisioningRuntime["sleep"]>(async () => {});
+    const fetch = stubProviderFetch()
+      .mockResolvedValueOnce(Response.json({ id: "0" }))
+      .mockResolvedValueOnce(Response.json({}));
+    for (let read = 0; read < 5; read++)
+      fetch.mockResolvedValueOnce(Response.json({ addresses: [] }));
+
+    await expect(provision(sleep)).rejects.toMatchObject({
+      code: "PROVIDER_NOT_CONFIGURED",
+      message: "Fireblocks vault wallet created, but no addresses are available",
+    });
+    expect(fetch).toHaveBeenCalledTimes(7);
+    expect(sleep.mock.calls).toEqual([[1000], [1000], [1000], [1000]]);
+  });
+
+  it.each([
+    [401, "PROVIDER_CREDENTIAL_INVALID"],
+    [409, "PROVIDER_NOT_CONFIGURED"],
+    [503, "PROVIDER_NOT_CONFIGURED"],
+  ] as const)("answers a vault create refused with HTTP %i as %s", async (status, code) => {
+    stubProviderFetch().mockResolvedValueOnce(Response.json({ code: 1234 }, { status }));
+
+    const provisioning = provision(noSleep);
+
+    await expect(provisioning).rejects.toBeInstanceOf(FireblocksApiError);
+    await expect(provisioning).rejects.toMatchObject({ status, code, providerCode: 1234 });
+  });
 });
 
 describe("Fireblocks provider boundaries", () => {

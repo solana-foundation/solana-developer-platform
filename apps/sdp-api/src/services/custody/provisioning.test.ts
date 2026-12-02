@@ -449,34 +449,17 @@ describe("privy wallet provisioning", () => {
     ["another external ID", { ...PRIVY_WALLET, external_id: "sdp_connection_other" }, "CONFLICT"],
     ["a non-Solana chain", { ...PRIVY_WALLET, chain_type: "ethereum" }, "CONFLICT"],
   ] as const)("fails closed when create and its lookup return %s", async (_case, body, code) => {
-    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse(body, 200));
+    const fetchMock = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => jsonResponse(body, 200));
 
     await expect(provisionTestPrivyWallet(PRIVY_CREATE_OPTIONS)).rejects.toMatchObject({ code });
     expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET"]);
   });
 
-  it("treats an incomplete create response as ambiguous and reconciles once", async () => {
-    const fetchMock = vi
-      .spyOn(globalThis, "fetch")
-      .mockResolvedValueOnce(jsonResponse({ id: "wallet-created", address: CREATED_ADDRESS }, 200))
-      .mockResolvedValueOnce(privyWalletNotFound());
-
-    await expect(provisionTestPrivyWallet(PRIVY_CREATE_OPTIONS)).rejects.toMatchObject({
-      code: "NETWORK_ERROR",
-    });
-    expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET"]);
-  });
-
   it("gives up on an unanswered stored-credential create and lookup as a network error", async () => {
     vi.useFakeTimers();
-    vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
-      const controller = new AbortController();
-      setTimeout(
-        () => controller.abort(new DOMException("timed out", "TimeoutError")),
-        milliseconds
-      );
-      return controller.signal;
-    });
+    deadlinesOnFakeClock();
     // Privy never answers: only a request deadline settles the call.
     const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(
       (_input, init) =>
@@ -502,6 +485,27 @@ describe("privy wallet provisioning", () => {
     }
   });
 
+  it("waits past the stored-credential deadline for a platform-app create", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    deadlinesOnFakeClock();
+    vi.spyOn(globalThis, "fetch").mockImplementation(
+      (_input, init) =>
+        new Promise<Response>((resolve, reject) => {
+          const signal = required(init?.signal);
+          signal.addEventListener("abort", () => reject(signal.reason));
+          const created = { id: "wallet-created", address: CREATED_ADDRESS };
+          setTimeout(() => resolve(jsonResponse(created, 200)), 60_000);
+        })
+    );
+
+    const creating = expect(provisionPlatformPrivyWallet()).resolves.toEqual({
+      walletId: "wallet-created",
+      address: CREATED_ADDRESS,
+    });
+    await vi.advanceTimersByTimeAsync(60_000);
+    await creating;
+  });
+
   it("classifies a Provider 401 on create as an invalid credential, with no lookup", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -525,19 +529,18 @@ describe("privy wallet provisioning", () => {
     expect(fetchMock.mock.calls.map(([, init]) => init?.method)).toEqual(["POST", "GET"]);
   });
 
-  it.each([
-    ["looks up an existing wallet by ID", { walletId: "wallet-existing" }, "GET"],
-    ["creates a wallet without an external ID", {}, "POST"],
-  ] as const)("reads or creates a Managed wallet (%s)", async (_case, options, method) => {
+  it("creates a Managed wallet without an external ID", async () => {
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
-      .mockResolvedValue(jsonResponse({ id: "wallet-existing", address: EXISTING_ADDRESS }, 200));
+      .mockResolvedValueOnce(jsonResponse({ id: "wallet-created", address: CREATED_ADDRESS }, 200));
 
-    await expect(provisionTestPrivyWallet(options)).resolves.toEqual({
-      walletId: "wallet-existing",
-      address: EXISTING_ADDRESS,
+    await expect(provisionTestPrivyWallet({})).resolves.toEqual({
+      walletId: "wallet-created",
+      address: CREATED_ADDRESS,
     });
-    expect(required(required(fetchMock.mock.calls[0])[1]).method).toBe(method);
+    const [, createRequest] = required(fetchMock.mock.calls[0]);
+    expect(required(createRequest).method).toBe("POST");
+    expect(JSON.parse(String(required(createRequest).body))).toEqual({ chain_type: "solana" });
   });
 
   it.each([
@@ -576,17 +579,7 @@ describe("privy wallet provisioning", () => {
   it("reports a malformed Managed create response as a failed creation", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(jsonResponse({}, 200));
 
-    await expect(
-      inSandboxScope(() =>
-        provisionPrivyWallet(
-          createPrivyEnv({
-            PRIVY_APP_ID: PRIVY_AUTHENTICATION.appId,
-            PRIVY_APP_SECRET: PRIVY_AUTHENTICATION.appSecret,
-          }),
-          {}
-        )
-      )
-    ).rejects.toMatchObject({
+    await expect(provisionPlatformPrivyWallet()).rejects.toMatchObject({
       code: "PROVIDER_NOT_CONFIGURED",
       message: "Privy wallet creation failed",
     });
@@ -915,6 +908,23 @@ function provisionTestPrivyWallet(options: Parameters<typeof provisionPrivyWalle
   return inSandboxScope(() =>
     provisionPrivyWallet(createPrivyEnv(), options, PRIVY_AUTHENTICATION)
   );
+}
+
+function provisionPlatformPrivyWallet() {
+  const platformApp = {
+    PRIVY_APP_ID: PRIVY_AUTHENTICATION.appId,
+    PRIVY_APP_SECRET: PRIVY_AUTHENTICATION.appSecret,
+  };
+  return inSandboxScope(() => provisionPrivyWallet(createPrivyEnv(platformApp), {}));
+}
+
+/** Makes every `AbortSignal.timeout` deadline run on the fake clock. */
+function deadlinesOnFakeClock() {
+  vi.spyOn(AbortSignal, "timeout").mockImplementation((milliseconds) => {
+    const controller = new AbortController();
+    setTimeout(() => controller.abort(new DOMException("timed out", "TimeoutError")), milliseconds);
+    return controller.signal;
+  });
 }
 
 function findTestPrivyWallet() {

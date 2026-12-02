@@ -155,21 +155,3 @@ export function trimTrailingHyphens(value: string): string {
   }
   return value.slice(0, end);
 }
-
-export function encodeBasicAuth(value: string): string {
-  if (typeof btoa === "function") {
-    return btoa(value);
-  }
-
-  const globalWithBuffer = globalThis as {
-    Buffer?: {
-      from: (input: string, encoding: "utf-8") => { toString: (encoding: "base64") => string };
-    };
-  };
-
-  if (globalWithBuffer.Buffer) {
-    return globalWithBuffer.Buffer.from(value, "utf-8").toString("base64");
-  }
-
-  throw new SigningError("Unable to encode Basic auth header", "PROVIDER_NOT_CONFIGURED");
-}

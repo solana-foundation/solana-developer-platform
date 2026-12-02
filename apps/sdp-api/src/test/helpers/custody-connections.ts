@@ -5,7 +5,7 @@ import type {
   CustodyProvider,
   ProviderCredentialStatus,
 } from "@sdp/types/custody";
-import type { DatabaseExecutor } from "@/db/client";
+import { type DatabaseExecutor, getDb } from "@/db/client";
 import {
   createCredentialSecretStore,
   type StoredCredentialSecret,
@@ -267,6 +267,62 @@ export async function writeTestFireblocksCredentialSecret(
     providerCredentialId: credentialId,
     payload,
   });
+}
+
+export interface TestFireblocksConnectionSeed {
+  organizationId: string;
+  projectId: string;
+  connectionId: string;
+  credentialId: string;
+  createdBy: string;
+  apiKey: string;
+  apiSecretPem: string;
+  wallet: Pick<TestCustodyWalletRow, "id" | "publicKey" | "purpose"> & { vaultAccountId: string };
+}
+
+/**
+ * Seed an active project BYOK Fireblocks connection on devnet whose stored credential names
+ * `wallet`'s vault, with that vault as its one default wallet. Needs `CUSTODY_ENCRYPTION_KEY`
+ * on `env`.
+ * @param env - Test environment bindings.
+ * @param seed - The connection, its credential and its wallet.
+ * @returns Resolves once the connection is active.
+ */
+export async function seedTestFireblocksConnection(
+  env: Env,
+  seed: TestFireblocksConnectionSeed
+): Promise<void> {
+  const stored = await writeTestFireblocksCredentialSecret(env, {
+    organizationId: seed.organizationId,
+    credentialId: seed.credentialId,
+    apiKey: seed.apiKey,
+    apiSecretPem: seed.apiSecretPem,
+    vaultAccountId: seed.wallet.vaultAccountId,
+    assetId: "SOL_TEST",
+  });
+  await getDb(env).transaction((tx) =>
+    seedTestByokConnection(tx, "fireblocks", {
+      organizationId: seed.organizationId,
+      projectId: seed.projectId,
+      connectionId: seed.connectionId,
+      credentialId: seed.credentialId,
+      createdBy: seed.createdBy,
+      stored,
+      providerAccountFingerprint: `sha256:${seed.credentialId}`,
+      wallets: [
+        {
+          id: seed.wallet.id,
+          walletId: `fb_${seed.wallet.vaultAccountId}`,
+          publicKey: seed.wallet.publicKey,
+          label: null,
+          purpose: seed.wallet.purpose,
+          status: "active",
+        },
+      ],
+      lastCheckStatus: "success",
+      defaultCustodyWalletId: seed.wallet.id,
+    })
+  );
 }
 
 const BYOK_CREDENTIAL_LABELS = {
