@@ -210,6 +210,7 @@ export const custodyProposalEventSchema = z.discriminatedUnion("type", [
     reason: z.string().min(1),
     message: z.string().min(1),
   }),
+  z.strictObject({ type: z.literal("signature_withheld"), at: timestampSchema }),
   z.strictObject({ type: z.literal("cancel_requested"), at: timestampSchema }),
   z.strictObject({ type: z.literal("cancel_accepted"), at: timestampSchema }),
   z.strictObject({ type: z.literal("cancel_ambiguous"), at: timestampSchema }),
@@ -296,6 +297,7 @@ export const CUSTODY_PROPOSAL_AUTHORIZATION_TRANSITIONS = {
     observed: ["authorized"],
     observed_absent: ["authorized"],
     admission_refused: ["refused"],
+    signature_withheld: ["refused"],
   },
   refused: {
     ...continuingAuthorization("refused"),
@@ -446,7 +448,7 @@ export const CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND = {
       admission_refused: ["executing"],
     },
     // A request that ends while its signature is being recorded still withholds it.
-    signed: { observed: ["signed"], admission_refused: ["signed"] },
+    signed: { observed: ["signed"], signature_withheld: ["signed"] },
     failed: { observed: ["failed"] },
     cancelled: { observed: ["cancelled"] },
     not_sent: {},
@@ -839,6 +841,19 @@ function reduceCustodyProposal(
           ...state,
           authorizationState: "refused",
           refusal: { at: event.at, reason: event.reason, message: event.message },
+        },
+        effects: [{ type: "audit", event: "proposal_refused" }],
+      };
+    case "signature_withheld":
+      return {
+        next: {
+          ...state,
+          authorizationState: "refused",
+          refusal: {
+            at: event.at,
+            reason: "request_ended",
+            message: "The signing request ended before its signature was returned",
+          },
         },
         effects: [{ type: "audit", event: "proposal_refused" }],
       };

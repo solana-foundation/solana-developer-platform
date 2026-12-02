@@ -41,6 +41,8 @@ export interface ProposalTracking {
   observe(externalId: string, proposal: Proposal): Promise<boolean>;
   /** Records that SDP stopped waiting, so a signature that still arrives is recorded as withheld. */
   stop(externalId: string): Promise<void>;
+  /** Records that a signature already recorded as signed was never returned to the request. */
+  withhold(externalId: string): Promise<void>;
   /** Records that the provider refused the create and holds no proposal under this id. */
   failUnaccepted(externalId: string): Promise<void>;
   /**
@@ -178,7 +180,7 @@ async function waitForVerdict(
       // The request can end during that write. Checked again after it, with nothing awaited
       // between this check and the caller receiving the signature.
       if (tracking && authorized && proposal.phase === "signed" && requestSignal.aborted) {
-        await tracking.stop(externalId);
+        await tracking.withhold(externalId);
         authorized = false;
       }
       recordedStatus = proposal.providerStatus;

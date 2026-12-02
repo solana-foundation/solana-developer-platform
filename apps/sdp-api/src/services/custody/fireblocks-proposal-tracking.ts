@@ -35,6 +35,7 @@ export function trackFireblocksProposals(
     stop: async (externalId) => {
       await proposals.requestCancellation(externalId, "request_ended");
     },
+    withhold: (externalId) => proposals.withholdSignature(externalId),
     failUnaccepted: async (externalId) => {
       const closed = await proposals.failUnaccepted(externalId);
       if (closed)

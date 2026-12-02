@@ -266,6 +266,16 @@ export class FireblocksProposalsRepository {
     });
   }
 
+  withholdSignature(id: string): Promise<void> {
+    return this.change(id, async (tx, current) => ({
+      row: await this.apply(tx, current, {
+        type: "signature_withheld",
+        at: new Date().toISOString(),
+      }),
+      result: undefined,
+    }));
+  }
+
   expire(id: string): Promise<void> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();

@@ -233,6 +233,7 @@ function assertPendingDecision(current: PaymentTransferRow, event: CustodyPropos
     case "cancel_declined":
     case "cancel_ambiguous":
     case "alert_delivered":
+    case "signature_withheld":
       break;
     default: {
       const exhaustive: never = event;
