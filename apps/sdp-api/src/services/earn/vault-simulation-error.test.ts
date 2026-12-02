@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { describeVaultSimulationError, rawSimulationDetails } from "./vault-simulation-error";
+import {
+  describeVaultSimulationError,
+  rawSimulationDetails,
+  withdrawalSimulationMessage,
+} from "./vault-simulation-error";
 
 const walletPays = { kind: "wallet-pays" } as const;
 const sponsored = { kind: "sponsored" } as const;
@@ -114,6 +118,25 @@ describe("describeVaultSimulationError", () => {
         ]
       );
       expect(shortfall.programRefusal).toBe(true);
+    });
+
+    it("words a withdrawal's shortfall inside the vault as the vault's, nothing else", () => {
+      const insideVault = [
+        `Program ${VAULT} invoke [1]`,
+        `Program ${TOKEN} invoke [2]`,
+        "Program log: Error: insufficient funds",
+        `Program ${TOKEN} failed: custom program error: 0x1`,
+        `Program ${VAULT} failed: custom program error: 0x1`,
+      ];
+      expect(withdrawalSimulationMessage("check the wallet", insideVault)).toBe(
+        "the vault can't pay this withdrawal out right now. Try again later or withdraw less."
+      );
+      const standalone = [
+        `Program ${TOKEN} invoke [1]`,
+        "Program log: Error: insufficient funds",
+        `Program ${TOKEN} failed: custom program error: 0x1`,
+      ];
+      expect(withdrawalSimulationMessage("check the wallet", standalone)).toBe("check the wallet");
     });
 
     it("leaves account, compute and log-less failures to the caller", () => {

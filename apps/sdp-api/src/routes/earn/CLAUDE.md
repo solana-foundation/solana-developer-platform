@@ -141,7 +141,11 @@ cannot fit. Never return a standalone funding swap or a deposit continuation.
 Every vault withdraws through one flow (ADR 0013); a provider's exit joins
 through "Add a withdrawal exit" in `packages/sdp-earn/src/providers/AGENTS.md`.
 `planStrategyWithdrawal` lists exit routes instant before delayed and quotes
-each only when it is reached. Preparation builds the first that quotes.
+each only when it is reached. Preparation builds the first that quotes. Every
+exit it moves past logs `sdp_api_earn_withdrawal_exit_passed_over` (provider,
+route, stage, reason), and when none is left the first refusal answers. A
+`shares` amount is checked against the live holding before planning, so a token
+shortfall inside a route's own program is the vault's.
 `classifyWithdrawalRouteFailure` (`vault-refusals.ts`) decides every quote, read
 and build failure, and its table test lists each case: a refusal (a provider
 refusal code, a program's own rejection in simulation, a swap with no route, a

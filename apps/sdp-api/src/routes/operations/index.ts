@@ -55,10 +55,10 @@ function refreshedWithdrawalRoute(
   record: OperationRecord,
   optionId: string | undefined
 ): WithdrawalRouteSelection | undefined {
-  if (optionId !== undefined) return { optionId, chosen: true };
+  if (optionId !== undefined) return { kind: "chosen", optionId };
   if (record.operation.intent.kind !== "earn.withdraw") return undefined;
   const kept = preparedWithdrawalRoute(record.operation.terms);
-  return kept === null ? undefined : { optionId: kept.id, chosen: false };
+  return kept === null ? undefined : { kind: "kept", optionId: kept.id };
 }
 
 /** The custody wallet that signs a stored operation, or null for an owner address. */

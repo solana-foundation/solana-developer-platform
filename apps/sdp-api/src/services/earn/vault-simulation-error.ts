@@ -169,6 +169,29 @@ function failsInRouteProgram(logs: readonly string[]): boolean {
   return failing !== undefined && !ACCOUNT_PROGRAMS.has(failing);
 }
 
+/**
+ * Whether a token transfer ran short inside the route's own program. Preparation
+ * checks a withdrawal's shares against the live holding first, so on a withdrawal
+ * the short account is the vault's: it can't pay out right now.
+ */
+function isRouteShortfall(logs: readonly string[]): boolean {
+  return logs.some((line) => line.includes(INSUFFICIENT_TOKENS_LOG)) && failsInRouteProgram(logs);
+}
+
+/**
+ * The sentence a withdrawal's simulation refusal carries. A deposit keeps the
+ * verdict's own wording, since there the short account is usually the wallet's.
+ *
+ * @param message - The verdict's customer-facing sentence.
+ * @param logs - The simulation's program logs.
+ * @return A vault-can't-pay sentence for a shortfall inside the route's program, else `message`.
+ */
+export function withdrawalSimulationMessage(message: string, logs: readonly string[]): string {
+  return isRouteShortfall(logs)
+    ? "the vault can't pay this withdrawal out right now. Try again later or withdraw less."
+    : message;
+}
+
 /** A program's own error code, as the chain reports an instruction it rejected. */
 const customProgramError = z.object({ Custom: z.union([z.number(), z.bigint(), z.string()]) });
 
@@ -326,9 +349,9 @@ function describeInstructionFailureFromLogs(
         `Check the wallet's token balance and retry.`,
       fault: "caller",
     };
-    // Inside the route's own program the short account is the vault's: this route
-    // can't pay the withdrawal now, which is not the wallet's to fix.
-    if (failsInRouteProgram(logs)) verdict.programRefusal = true;
+    // Inside the route's own program the shortfall is the route's: on a withdrawal
+    // the vault can't pay now (`withdrawalSimulationMessage`), not the wallet's to fix.
+    if (isRouteShortfall(logs)) verdict.programRefusal = true;
     return verdict;
   }
   return undefined;

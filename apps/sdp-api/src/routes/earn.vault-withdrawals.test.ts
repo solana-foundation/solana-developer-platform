@@ -1,4 +1,5 @@
 import { hashString } from "@sdp/payments/hash";
+import { currentClusterScope } from "@sdp/rpc/scope";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
@@ -246,7 +247,19 @@ beforeEach(async () => {
     provider: "kamino",
     buildVaultDeposit: vi.fn(),
     buildVaultWithdrawal: vi.fn(),
-    readVaultPositions: vi.fn(),
+    // The live read reports the holding every withdrawal here names.
+    readVaultPositions: vi.fn(
+      async (_runtime: unknown, input: { owner: string; providerReferences?: readonly string[] }) =>
+        (input.providerReferences ?? []).map((providerReference) => ({
+          providerReference,
+          owner: input.owner,
+          cluster: currentClusterScope().cluster,
+          shares: "1000",
+          withdrawableShares: "1000",
+          tokenMint: USDC_MINT,
+          shareMint: SHARE_MINT,
+        }))
+    ),
     sponsoredPrograms: () => [],
     quoteVaultWithdrawal: vi.fn().mockResolvedValue({
       assetsOut: "9.9",
@@ -618,7 +631,8 @@ describe("POST /v1/earn/withdraw exit safety (ADR 0002)", () => {
     coreClientOverride.current = null;
     const positionId = await seedPosition({ provider: "upshift" });
     const res = await postVaultWithdrawal({ positionId, shares: "10" });
-    expect(res.status).toBe(400);
+    // The live holding read is first, so every amount kind answers 501 alike.
+    expect(res.status).toBe(501);
     expect(buildWithdrawal).not.toHaveBeenCalled();
   });
 });

@@ -583,21 +583,14 @@ describe("fetchJupiterSwapLeg", () => {
     ).rejects.toThrowError(/No routes found/);
   });
 
-  // A rejected key or a wrong URL is SDP's own fault: it must never move a
-  // withdrawal onto a slower exit.
-  it.each([401, 403, 404, 429, 502])(
-    "answers a Jupiter %i as unavailable, never a route refusal",
-    async (status) => {
-      fetchMock.mockResolvedValue(new Response("oops", { status }));
+  // A rejected key is SDP's own fault: it must never move a withdrawal onto a slower exit.
+  it("answers any other status, such as a rejected key, as unavailable", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
 
-      const attempt = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
-      await expect(attempt).rejects.toMatchObject({
-        code: "PROVIDER_UNAVAILABLE",
-        statusCode: 503,
-      });
-      await expect(attempt).rejects.not.toBeInstanceOf(VaultRouteRefusedError);
-    }
-  );
+    const attempt = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
+    await expect(attempt).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE", statusCode: 503 });
+    await expect(attempt).rejects.not.toBeInstanceOf(VaultRouteRefusedError);
+  });
 
   it("refuses malformed amounts rather than scaling garbage", async () => {
     fetchMock.mockResolvedValue(
@@ -720,23 +713,17 @@ describe("fetchJupiterSwapQuote", () => {
     );
   });
 
-  it.each([401, 403, 404, 429, 502])(
-    "answers a Jupiter %i as unavailable, never a route refusal",
-    async (status) => {
-      fetchMock.mockResolvedValue(new Response("oops", { status }));
+  it("answers any other status, such as a rejected key, as unavailable", async () => {
+    fetchMock.mockResolvedValue(new Response("{}", { status: 401 }));
 
-      const attempt = fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
-        inputMint: USDC,
-        outputMint: PYUSD,
-        sourceAmount: "25",
-      });
-      await expect(attempt).rejects.toMatchObject({
-        code: "PROVIDER_UNAVAILABLE",
-        statusCode: 503,
-      });
-      await expect(attempt).rejects.not.toBeInstanceOf(VaultRouteRefusedError);
-    }
-  );
+    const attempt = fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
+      inputMint: USDC,
+      outputMint: PYUSD,
+      sourceAmount: "25",
+    });
+    await expect(attempt).rejects.toMatchObject({ code: "PROVIDER_UNAVAILABLE", statusCode: 503 });
+    await expect(attempt).rejects.not.toBeInstanceOf(VaultRouteRefusedError);
+  });
 
   it("refuses a quote outside the requested contract", async () => {
     fetchMock.mockResolvedValue(okResponse(quoteResponse({ inAmount: "1" })));

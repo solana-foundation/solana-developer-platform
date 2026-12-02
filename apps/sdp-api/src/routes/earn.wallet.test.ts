@@ -1,5 +1,6 @@
 import { JupiterLendVaultDirectClient } from "@sdp/jupiter-lend/client";
 import { hashString } from "@sdp/payments/hash";
+import { currentClusterScope } from "@sdp/rpc/scope";
 import * as earnShelf from "@sdp/types/earn-shelf";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
@@ -32,6 +33,19 @@ function spyOnCollaborators() {
     async () => {
       throw new Error("Unexpected provider execution");
     }
+  );
+  // The live read reports the holding every withdrawal here names.
+  vi.spyOn(client, "readVaultPositions").mockImplementation(
+    async (_runtime: unknown, input: { owner: string; providerReferences?: readonly string[] }) =>
+      (input.providerReferences ?? []).map((providerReference) => ({
+        providerReference,
+        owner: input.owner,
+        cluster: currentClusterScope().cluster,
+        shares: "1000",
+        withdrawableShares: "1000",
+        tokenMint: USDC_MINT,
+        shareMint: SHARE_MINT,
+      }))
   );
   vi.spyOn(executionRegistry, "resolveVaultWithdrawClient").mockReturnValue(client);
   vi.spyOn(executionRegistry, "resolveEarnExecutionClient").mockReturnValue(client);

@@ -37,6 +37,7 @@ import { projectEarnOperation } from "@/services/earn/strategy-operations.servic
 import {
   isConsentWithdrawalOption,
   listStrategyWithdrawalChoices,
+  logPassedOverWithdrawalExit,
   type PreparedStrategyWithdrawalChoice,
   planStrategyWithdrawal,
   prepareCurrentRedemptionRelease,
@@ -384,30 +385,30 @@ async function withdrawalAmounts(
   const { amount } = intent;
   const discovered = parseDiscoveredEarnPositionLocator(position.id) !== null;
   const amounts: WithdrawalAmounts = { discovered };
-  if (amount.kind === "shares" && !discovered) {
+  const allowMissing = amount.kind === "all" && !discovered;
+  const holding = await readWithdrawalHolding(c, source, position, allowMissing);
+  // A tracked position may hold only escrow. Its recorded request and
+  // live provider state, rather than a wallet balance, must prove recovery.
+  if (holding === null) return amounts;
+  if (amount.kind === "intermediate") {
+    requireHeldIntermediate(holding, amount);
+    amounts.intermediate = { mint: amount.mint, value: amount.value };
+  } else if (amount.kind === "shares") {
+    // No route is ever asked for more shares than the owner holds, so a token
+    // shortfall inside a route's own program is the vault's, never the wallet's.
+    if (compareDecimalAmounts(amount.value, holding.shares) > 0)
+      throw badRequest("Withdrawal exceeds the live strategy shares");
     amounts.shares = amount.value;
-  } else {
-    const allowMissing = amount.kind === "all" && !discovered;
-    const holding = await readWithdrawalHolding(c, source, position, allowMissing);
-    // A tracked position may hold only escrow. Its recorded request and
-    // live provider state, rather than a wallet balance, must prove recovery.
-    if (holding === null) return amounts;
-    if (amount.kind === "intermediate") {
-      requireHeldIntermediate(holding, amount);
-      amounts.intermediate = { mint: amount.mint, value: amount.value };
-    } else if (amount.kind === "shares") {
-      amounts.shares = amount.value;
-    } else if (amount.kind === "token") {
-      amounts.shares = await sharesForTokenWithdrawal(holding, position, amount);
-    } else if (compareDecimalAmounts(holding.shares, "0") > 0) {
-      amounts.shares = holding.shares;
-    } else if (
-      holding.parIntermediate !== undefined &&
-      compareDecimalAmounts(holding.parIntermediate.withdrawableAmount, "0") > 0
-    ) {
-      const { mint, withdrawableAmount } = holding.parIntermediate;
-      amounts.intermediate = { mint, value: withdrawableAmount };
-    }
+  } else if (amount.kind === "token") {
+    amounts.shares = await sharesForTokenWithdrawal(holding, position, amount);
+  } else if (compareDecimalAmounts(holding.shares, "0") > 0) {
+    amounts.shares = holding.shares;
+  } else if (
+    holding.parIntermediate !== undefined &&
+    compareDecimalAmounts(holding.parIntermediate.withdrawableAmount, "0") > 0
+  ) {
+    const { mint, withdrawableAmount } = holding.parIntermediate;
+    amounts.intermediate = { mint, value: withdrawableAmount };
   }
   if (amount.kind === "all") return amounts;
   const redeemable = amounts.shares ?? amounts.intermediate?.value;
@@ -428,12 +429,13 @@ function withdrawalAdapterPosition(position: WithdrawalPosition, source: EarnStr
   };
 }
 
-/** The route a withdrawal refresh names: an option just chosen, or the route it already holds. */
-export interface WithdrawalRouteSelection {
-  optionId: string;
-  /** Chosen from `select_option` in this refresh, rather than kept from an earlier review. */
-  chosen: boolean;
-}
+/**
+ * The route a withdrawal refresh names: `chosen` from `select_option` in this refresh, or
+ * `kept` from an earlier review, which is prepared exactly or fails.
+ */
+export type WithdrawalRouteSelection =
+  | { kind: "chosen"; optionId: string }
+  | { kind: "kept"; optionId: string };
 
 async function prepareWithdrawalAction(
   c: AppContext,
@@ -468,18 +470,33 @@ async function prepareWithdrawalAction(
     terms.options = [selected.option];
     return buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
   };
-  // The exit offered beside a recovery or release is SDP's exit, so choosing it gets the
-  // same fallback as SDP's own pick. A consent route is never recovered here.
-  if (selection?.chosen === true && !isConsentWithdrawalOption(selection.optionId)) {
-    const exits = await planStrategyWithdrawal(c.env, { ...planning, recovery: undefined });
-    return preparePreferredExit(exits, prepareRoute);
-  }
-  const plan = await planStrategyWithdrawal(c.env, { ...planning, optionId: selection?.optionId });
-  // A refresh keeps its reviewed route and a chosen recovery names one: the plan holds it alone.
+  // A named route comes from a plan that holds it alone, so it never falls back.
+  const prepareNamedRoute = async (optionId: string) => {
+    const choices = await listStrategyWithdrawalChoices(
+      await planStrategyWithdrawal(c.env, { ...planning, optionId })
+    );
+    return prepareRoute(selectStrategyWithdrawalChoice(choices, optionId));
+  };
   if (selection !== undefined) {
-    const choices = await listStrategyWithdrawalChoices(plan);
-    return prepareRoute(selectStrategyWithdrawalChoice(choices, selection.optionId));
+    switch (selection.kind) {
+      case "chosen":
+        // The exit offered beside a recovery or release is SDP's exit, so choosing it
+        // gets the same fallback as SDP's own pick. A consent route is never recovered here.
+        if (isConsentWithdrawalOption(selection.optionId))
+          return prepareNamedRoute(selection.optionId);
+        return preparePreferredExit(
+          await planStrategyWithdrawal(c.env, { ...planning, recovery: undefined }),
+          prepareRoute
+        );
+      case "kept":
+        return prepareNamedRoute(selection.optionId);
+      default: {
+        const unknownSelection: never = selection;
+        throw internalError(`Unknown withdrawal route selection: ${unknownSelection}`);
+      }
+    }
   }
+  const plan = await planStrategyWithdrawal(c.env, planning);
   if (plan.consent.length === 0) return preparePreferredExit(plan, prepareRoute);
   // Recovery and release change what the owner gets back, so the caller chooses.
   const choices = await listStrategyWithdrawalChoices(plan);
@@ -507,13 +524,17 @@ async function preparePreferredExit(
   const refusals: VaultRouteRefusedError[] = [];
   for (const exit of plan.exits) {
     // Sequential on purpose: a delayed route is quoted only after the instant one fails.
-    const selected = await exit.quote();
-    if (selected === null) continue;
+    const quoted = await exit.quote();
+    if ("refusal" in quoted) {
+      refusals.push(quoted.refusal);
+      continue;
+    }
     try {
-      return await prepareRoute(selected);
+      return await prepareRoute(quoted.choice);
     } catch (cause) {
       const failure = classifyWithdrawalRouteFailure(cause);
       if (failure.outcome !== "next") throw cause;
+      logPassedOverWithdrawalExit(exit, "build", failure.refusal);
       refusals.push(failure.refusal);
     }
   }

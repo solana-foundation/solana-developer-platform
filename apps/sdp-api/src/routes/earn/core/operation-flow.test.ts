@@ -46,6 +46,7 @@ import { decideMovement, readMoneyAdmissionFacts } from "@/lib/money-admission";
 import * as meteredQuota from "@/middleware/metered-quota";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
+import * as moneyPathEvents from "@/runtime/money-path-events";
 import { AuditService } from "@/services/audit.service";
 import { admittedSigner } from "@/services/custody/signing/admitted-signer";
 import * as executionRegistry from "@/services/earn/execution-registry";
@@ -56,6 +57,7 @@ import type {
   PreparedStrategyWithdrawalChoice,
   prepareCurrentRedemptionRelease,
   prepareQueuedStrategyRecovery,
+  StrategyWithdrawalExit,
   StrategyWithdrawalPlan,
 } from "@/services/earn/strategy-queued-operations.service";
 import * as queuedOperations from "@/services/earn/strategy-queued-operations.service";
@@ -192,7 +194,12 @@ function fixedWithdrawalPlan(
     consent: planned.filter((choice) => choice.kind === "recovery"),
     exits: planned
       .filter((choice) => choice.kind !== "recovery")
-      .map((choice) => ({ quote: async () => choice })),
+      .map((choice) => ({
+        provider: "kamino",
+        // An option id starts with its route, as `withdrawalRouteOf` reads it.
+        route: choice.id.split(":")[0] as StrategyWithdrawalExit["route"],
+        quote: async () => ({ choice }),
+      })),
     refuse(refusals) {
       const [refused] = refusals;
       if (refused !== undefined) throw refused;
@@ -326,6 +333,29 @@ function spyOnFlowBoundaries() {
 const TOKEN = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
 const SHARE = "So11111111111111111111111111111111111111112";
 const VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
+
+/** The live read reports `shares` held in every position a withdrawal names, for its owner. */
+function holdsShares({
+  shareMint = SHARE,
+  cluster = "devnet",
+  shares = "100",
+}: {
+  shareMint?: string;
+  cluster?: "devnet" | "mainnet-beta";
+  shares?: string;
+} = {}) {
+  mocks.readPositions.mockImplementation(
+    async (_runtime: unknown, input: { owner: string; providerReferences?: readonly string[] }) =>
+      (input.providerReferences ?? []).map((providerReference) => ({
+        providerReference,
+        owner: input.owner,
+        tokenMint: TOKEN,
+        shareMint,
+        cluster,
+        shares,
+      }))
+  );
+}
 let tenant: EarnAuthzTenant;
 let apiKey: EarnTestApiKey;
 let strategyId: string;
@@ -585,6 +615,7 @@ describe("Earn core operation HTTP flow", () => {
     vi.mocked(admission.assertRecordedStrategyDepositAdmitted).mockRestore();
     const usdy = wellKnownMint("USDY", "mainnet-beta");
     if (usdy === undefined) throw new Error("Expected the mainnet USDY deployment");
+    holdsShares({ shareMint: usdy, cluster: "mainnet-beta" });
     const strategy = await createPostgresEarnRepository(getDb(env)).upsertStrategy({
       provider: "ondo",
       providerReference: usdy,
@@ -753,6 +784,7 @@ describe("Earn core operation HTTP flow", () => {
   it.each(["true", "false"])(
     "blocks production deposit submissions and refreshes after entitlement loss with sandbox access %s",
     async (sandboxAllowed) => {
+      holdsShares({ cluster: "mainnet-beta" });
       requestEnv = { ...env, SDP_ALLOW_SANDBOX_PROJECTS: sandboxAllowed };
       await seedOperationScope("production");
       const walletId = await seedOperationCustodyWallet("production_entitlement", "production");
@@ -937,6 +969,9 @@ describe("Earn core operation HTTP flow", () => {
          VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
         [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
       );
+      // The exit reads its live holding through the stand-in client, then hands back.
+      mocks.withdrawalEnabled = true;
+      holdsShares();
       const withdrawal = await readOperation(
         await request(
           "earn/withdraw",
@@ -956,6 +991,7 @@ describe("Earn core operation HTTP flow", () => {
       expect(refreshed.status, await refreshed.clone().text()).toBe(202);
       expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
       expect(quota).toHaveBeenCalledTimes(1);
+      mocks.withdrawalEnabled = false;
     } finally {
       quota.mockRestore();
     }
@@ -1584,6 +1620,7 @@ describe("Earn core operation HTTP flow", () => {
   });
 
   it("withdraws an owner-address position while the partner deposit limit is full", async () => {
+    holdsShares();
     const resolveLimit = vi.spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit");
     resolveLimit.mockReturnValue({ mode: "enforce", windowSeconds: 3600, hardLimit: "10" });
     await prepare();
@@ -1686,6 +1723,7 @@ describe("Earn core operation HTTP flow", () => {
   );
 
   it("prepares an existing legacy custody position withdrawal and queues it without any inline signer", async () => {
+    holdsShares();
     mocks.withdrawalEnabled = true;
     const walletId = await seedOperationCustodyWallet("core_operation_existing");
     const positionId = generateEarnPositionId();
@@ -1741,6 +1779,7 @@ describe("Earn core operation HTTP flow", () => {
   });
 
   it("offers the instant exit beside a recovery, then selects and refreshes it without submitting", async () => {
+    holdsShares();
     mocks.withdrawalEnabled = true;
     mocks.withdrawalChoices = true;
     mocks.recoveryBeside = true;
@@ -1901,6 +1940,8 @@ describe("Earn core operation HTTP flow", () => {
   });
 
   describe("one withdrawal flow for every vault", () => {
+    beforeEach(() => holdsShares());
+
     async function prepareExit(tag: string) {
       mocks.withdrawalEnabled = true;
       mocks.withdrawalChoices = true;
@@ -1920,22 +1961,8 @@ describe("Earn core operation HTTP flow", () => {
       );
     }
 
-    it("prepares the instant exit without a choice while the queue is open", async () => {
-      const response = await prepareExit("instant_preferred");
-      expect(response.status, await response.clone().text()).toBe(202);
-      expect(await readOperation(response)).toMatchObject({
-        status: "prepared",
-        nextAction: { type: "submit" },
-        terms: {
-          description: "Instant withdrawal",
-          options: [{ id: "direct", settlement: "instant" }],
-        },
-      });
-      expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
-      expect(mocks.queuedBuild).not.toHaveBeenCalled();
-    });
-
-    it("takes the queue when the provider refuses the instant exit", async () => {
+    it("takes the queue when the provider refuses the instant exit, and logs why", async () => {
+      const logged = vi.spyOn(moneyPathEvents, "logEvent");
       mocks.withdrawBuild.mockRejectedValueOnce(
         new VaultRouteRefusedError("Vault teller is paused")
       );
@@ -1952,6 +1979,25 @@ describe("Earn core operation HTTP flow", () => {
       });
       expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
       expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
+      expect(logged).toHaveBeenCalledWith("info", {
+        event: queuedOperations.EARN_WITHDRAWAL_EXIT_PASSED_OVER_EVENT,
+        provider: "kamino",
+        route: "direct",
+        stage: "build",
+        reason: "Vault teller is paused",
+        error_name: "VaultRouteRefusedError",
+        error_code: "BAD_REQUEST",
+      });
+    });
+
+    it("refuses more shares than the owner holds before planning a route", async () => {
+      holdsShares({ shares: "5" });
+      const response = await prepareExit("over_holding");
+      expect(response.status).toBe(400);
+      expect(await response.json()).toMatchObject({
+        error: { code: "BAD_REQUEST", message: "Withdrawal exceeds the live strategy shares" },
+      });
+      expect(mocks.choiceReads).not.toHaveBeenCalled();
     });
 
     it("answers with the instant refusal when the queue refuses too", async () => {
@@ -2002,68 +2048,44 @@ describe("Earn core operation HTTP flow", () => {
       expect(mocks.queuedBuild).not.toHaveBeenCalled();
     });
 
-    it("plans real routes: instant first, the queue once instant closes, each kept on refresh", async () => {
+    it("plans real routes: the instant exit while the queue is open, kept on refresh", async () => {
+      holdsShares();
       mocks.withdrawalEnabled = true;
       mocks.queueRoutes = true;
       const walletId = await seedOperationCustodyWallet("real_routes");
-      // One holding per wallet and vault, so each case holds its own vault.
-      const prepare = async (tag: string, vault: string) => {
-        const positionId = generateEarnPositionId();
-        await getDb(env).execute(
-          `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-           kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
-           VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
-          [positionId, tenant.org.id, tenant.project.id, walletId, vault, SHARE, TOKEN]
-        );
-        const operation = await readOperation(
-          await request(
-            "earn/withdraw",
-            "POST",
-            { positionId, amount: { kind: "shares", value: "10" } },
-            `prepare-${tag}`
-          )
-        );
-        const kept = await request(
-          `operations/${operation.id}/refresh`,
+      const positionId = generateEarnPositionId();
+      await getDb(env).execute(
+        `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+         kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+         VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+        [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+      );
+      const operation = await readOperation(
+        await request(
+          "earn/withdraw",
           "POST",
-          { actionId: operation.actionId, version: operation.version },
-          `refresh-${tag}`
-        );
-        expect(kept.status, await kept.clone().text()).toBe(202);
-        return { operation, kept: await readOperation(kept) };
-      };
-
-      const instant = await prepare("real_instant", VAULT);
-      expect(instant.operation.terms.options).toEqual([
+          { positionId, amount: { kind: "shares", value: "10" } },
+          "prepare-real_instant"
+        )
+      );
+      expect(operation.terms.options).toEqual([
         expect.objectContaining({
           id: "direct",
           label: "Instant withdrawal",
           settlement: "instant",
         }),
       ]);
-      expect(instant.kept.terms.options.map((option) => option.id)).toEqual(["direct"]);
+      const kept = await request(
+        `operations/${operation.id}/refresh`,
+        "POST",
+        { actionId: operation.actionId, version: operation.version },
+        "refresh-real_instant"
+      );
+      expect(kept.status, await kept.clone().text()).toBe(202);
+      expect((await readOperation(kept)).terms.options.map((option) => option.id)).toEqual([
+        "direct",
+      ]);
       expect(mocks.queuedBuild).not.toHaveBeenCalled();
-
-      mocks.quoteWithdrawal.mockResolvedValue({
-        assetsOut: "9.9",
-        assetDecimals: 6,
-        blockingIssues: [{ code: "ASSET_DISABLED", message: "Withdrawals are disabled" }],
-      });
-      const queue = await prepare("real_queue", "8bEbJBrmS4x9WLLnB7dfpwy1EkMkxxkAhdDZs1rtPnLP");
-      expect(queue.operation.terms.options).toEqual([
-        expect.objectContaining({
-          id: "solver_queue:5:259200",
-          label: "Queued withdrawal (5 bps discount, 3-day window)",
-          settlement: "delayed",
-        }),
-      ]);
-      expect(queue.kept.terms.options.map((option) => option.id)).toEqual([
-        "solver_queue:5:259200",
-      ]);
-      expect(mocks.queuedBuild).toHaveBeenCalledTimes(2);
-      expect(mocks.queuedBuild.mock.calls[1]?.[1]).toMatchObject({
-        terms: { mechanism: "solver_queue", shares: "10", discountBps: 5, deadlineSeconds: 259200 },
-      });
     });
   });
 

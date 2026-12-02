@@ -53,5 +53,5 @@ branch for every caller to handle.
   decision now.
 - The planner quotes each exit only when it reaches it, under its own deadline,
   so an instant withdrawal never quotes the queue and a slow exit can't starve
-  the next one. A both-open Veda prepare dropped from 6 to 4 RPC requests.
+  the next one. A both-open Veda prepare makes 4 RPC requests.
 - ADR 0002's exit safety is unchanged: no exit gains a money-in gate.

@@ -75,6 +75,7 @@ describe("classifyWithdrawalRouteFailure", () => {
       "retry",
     ],
     ["a code wrapping an RPC 429", rateLimited, "retry"],
+    ["a fan-out failing on RPC", new AggregateError([rateLimited, rateLimited], "reads"), "retry"],
     ["a caller's amount", new TestProviderError("INVALID_AMOUNT", "too fine"), "stop"],
     ["a slippage miss", new TestProviderError("SLIPPAGE_EXCEEDED", "price moved"), "stop"],
     ["a closed request", new TestProviderError("WITHDRAWAL_REQUEST_NOT_FOUND", "gone"), "stop"],

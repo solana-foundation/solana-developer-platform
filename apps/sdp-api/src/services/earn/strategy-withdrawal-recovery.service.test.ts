@@ -9,9 +9,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { EarnVaultWithdrawalRequestRow } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import * as withdrawalRepositories from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import * as moneyPathEvents from "@/runtime/money-path-events";
 import { env } from "@/test/helpers/env";
 import * as executionRegistry from "./execution-registry";
 import {
+  EARN_WITHDRAWAL_EXIT_PASSED_OVER_EVENT,
   listStrategyWithdrawalChoices,
   planStrategyWithdrawal,
   prepareQueuedStrategyRecovery,
@@ -434,7 +436,8 @@ describe("expired strategy escrow recovery", () => {
     expect(mocks.advanceRequest).not.toHaveBeenCalled();
   });
 
-  it("keeps the recovery on offer when SDP's exit fails for an unexplained reason", async () => {
+  it("keeps the recovery on offer when SDP's exit fails for an unexplained reason, and warns", async () => {
+    const logged = vi.spyOn(moneyPathEvents, "logEvent");
     configureShareWithdrawal(true);
     mocks.quoteWithdrawal.mockRejectedValueOnce(new Error("unexpected provider failure"));
     const quoteFailed = await inScope(() =>
@@ -450,6 +453,16 @@ describe("expired strategy escrow recovery", () => {
     expect(readFailed.options.map((option) => option.mechanism)).toEqual([
       "recover_expired_escrow",
     ]);
+    for (const route of ["direct", "solver_queue"])
+      expect(logged).toHaveBeenCalledWith("warn", {
+        event: EARN_WITHDRAWAL_EXIT_PASSED_OVER_EVENT,
+        provider: "veda",
+        route,
+        stage: "beside_consent",
+        reason: undefined,
+        error_name: "Error",
+        error_code: undefined,
+      });
   });
 
   it("answers 503 beside a recovery when the vault can't be read, so a retry offers the exit", async () => {
