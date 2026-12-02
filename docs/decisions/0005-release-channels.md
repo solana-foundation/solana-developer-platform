@@ -60,12 +60,11 @@ private preview: only to organizations an operator allowlisted, following
 Google Cloud's Private Preview and Chrome's origin trials. Maturity keeps one
 meaning per level:
 
-| Maturity       | On a `stable` deployment                             | Public surfaces |
-| -------------- | ---------------------------------------------------- | --------------- |
-| `stable`       | every organization                                   | documented      |
-| `beta`         | allowlisted organizations only (private preview)     | none            |
-| `experimental` | nobody                                               | none            |
-
+| Maturity       | On a `stable` deployment                         | Public surfaces |
+| -------------- | ------------------------------------------------ | --------------- |
+| `stable`       | every organization                               | documented      |
+| `beta`         | allowlisted organizations only (private preview) | none            |
+| `experimental` | nobody                                           | none            |
 - The allowlist is Clerk organization `private_metadata.sdp.previewModules`
   (module names), synced into `organizations.settings` by the Clerk webhook
   like the mainnet entitlement. Each change writes an audit entry
