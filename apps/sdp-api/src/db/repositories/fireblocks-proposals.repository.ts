@@ -311,19 +311,15 @@ export class FireblocksProposalsRepository {
     });
   }
 
-  /** Cleanup records the identity it found, stops the request and settles the
-   * acknowledgement in one CAS, so a lost create response cannot drop its outcome. */
-  settleCleanup(
-    id: string,
-    providerTransactionId: string | undefined,
-    outcome: "cancel_accepted" | "cancel_ambiguous"
-  ): Promise<void> {
+  /** A withdrawal records the identity it found, stops the request and claims the cancellation
+   * attempt in one CAS, before anything is sent: only the claimant of an attempt cancels it. */
+  claimWithdrawal(id: string, providerTransactionId: string | undefined): Promise<number | null> {
     return this.change(id, async (tx, current) => {
       const at = new Date().toISOString();
       // A create response lost before its status arrives leaves the proposal in
       // submitting although the provider accepted it. Record the status the
       // create would have reported, with the identity the withdrawal found by
-      // external id, so the cancellation below keeps its acknowledgement instead
+      // external id, so the withdrawal can claim the cancellation below instead
       // of reconciliation sending the same cancellation again.
       const stopped =
         providerTransactionId !== undefined && current.state.providerTransactionId === null
@@ -344,11 +340,12 @@ export class FireblocksProposalsRepository {
           : "request_ended",
         at
       );
-      if (!canRequestCustodyProposalCancellation(row.state, at)) return { row, result: undefined };
+      if (!canRequestCustodyProposalCancellation(row.state, at)) return { row, result: null };
       const claimed = await this.apply(tx, row, { type: "cancel_requested", at });
-      if (claimed.version !== row.version)
-        await this.apply(tx, claimed, { type: outcome, at: new Date().toISOString() });
-      return { row: claimed, result: undefined };
+      return {
+        row: claimed,
+        result: claimed.version === row.version ? null : claimed.state.cancelAttempt,
+      };
     });
   }
 

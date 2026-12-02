@@ -44,7 +44,8 @@ export function trackFireblocksProposals(
           "Fireblocks signing proposal failed before acceptance"
         );
     },
-    settleWithdrawal: (externalId, providerId, cancellation) =>
-      proposals.settleCleanup(externalId, providerId, cancellation),
+    claimWithdrawal: (externalId, providerId) => proposals.claimWithdrawal(externalId, providerId),
+    recordWithdrawal: (externalId, attempt, cancellation) =>
+      proposals.recordCancellation(externalId, attempt, cancellation),
   };
 }

@@ -46,12 +46,15 @@ export interface ProposalTracking {
   /** Records that the provider refused the create and holds no proposal under this id. */
   failUnaccepted(externalId: string): Promise<void>;
   /**
-   * Records that SDP gave up on the proposal and what the provider answered to its cancellation.
-   * Without a provider id nothing was cancelled: the proposal stays open for reconciliation.
+   * Records that SDP gave up on the proposal and claims its cancellation attempt, before anything
+   * is sent. Null when no attempt can be claimed: reconciliation already owns it, or the proposal
+   * can no longer be cancelled. Then nothing is sent.
    */
-  settleWithdrawal(
+  claimWithdrawal(externalId: string, providerId: string | undefined): Promise<number | null>;
+  /** Records what the provider answered to the claimed attempt's cancellation. */
+  recordWithdrawal(
     externalId: string,
-    providerId: string | undefined,
+    attempt: number,
     cancellation: "cancel_accepted" | "cancel_ambiguous"
   ): Promise<void>;
 }
@@ -267,15 +270,20 @@ async function withdraw(
   try {
     switch (standing.at) {
       case "pending": {
-        // Stopped first, so a signature recorded while the cancel is in flight counts as withheld.
-        await tracking?.stop(externalId);
-        const accepted = await proposals.cancel(standing.providerId, signal).catch(() => false);
-        outcome = accepted ? "cancel_accepted" : "cancel_ambiguous";
-        await tracking?.settleWithdrawal(
-          externalId,
-          standing.providerId,
-          accepted ? "cancel_accepted" : "cancel_ambiguous"
-        );
+        if (tracking === null) {
+          outcome = await cancelProposal(proposals, standing.providerId, signal);
+          break;
+        }
+        // Claimed before the cancel is sent, so one cancellation goes out per attempt. The claim
+        // also stops the request: a signature recorded while the cancel is in flight is withheld.
+        const attempt = await tracking.claimWithdrawal(externalId, standing.providerId);
+        if (attempt === null) {
+          outcome = "not_claimed";
+          break;
+        }
+        const cancellation = await cancelProposal(proposals, standing.providerId, signal);
+        outcome = cancellation;
+        await tracking.recordWithdrawal(externalId, attempt, cancellation);
         break;
       }
       case "decided":
@@ -290,12 +298,12 @@ async function withdraw(
           await tracking?.failUnaccepted(externalId);
         } else {
           outcome = "not_found";
-          await tracking?.settleWithdrawal(externalId, undefined, "cancel_ambiguous");
+          await settleUnsentWithdrawal(tracking, externalId);
         }
         break;
       case "unknown":
         outcome = "unknown";
-        await tracking?.settleWithdrawal(externalId, undefined, "cancel_ambiguous");
+        await settleUnsentWithdrawal(tracking, externalId);
         break;
       default: {
         const unhandled: never = standing;
@@ -318,6 +326,25 @@ async function withdraw(
     { event: "sdp_custody_signing_withdrawn", proposal_id: externalId, outcome },
     "Custody signing did not finish; inspect the proposal's cancellation status"
   );
+}
+
+async function cancelProposal(
+  proposals: Proposals,
+  providerId: string,
+  signal: AbortSignal
+): Promise<"cancel_accepted" | "cancel_ambiguous"> {
+  const accepted = await proposals.cancel(providerId, signal).catch(() => false);
+  return accepted ? "cancel_accepted" : "cancel_ambiguous";
+}
+
+/** Nothing was sent: the attempt is recorded as ambiguous, and reconciliation cancels later. */
+async function settleUnsentWithdrawal(
+  tracking: ProposalTracking | null,
+  externalId: string
+): Promise<void> {
+  if (tracking === null) return;
+  const attempt = await tracking.claimWithdrawal(externalId, undefined);
+  if (attempt !== null) await tracking.recordWithdrawal(externalId, attempt, "cancel_ambiguous");
 }
 
 function untrackedProposalId(): string {
