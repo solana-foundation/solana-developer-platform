@@ -2028,9 +2028,9 @@ period for its default USDC standard redemption window; it is absent when that
 window is unavailable. It establishes eligibility,
 not guaranteed settlement. Actual withdrawal completion depends on liquidity
 and cross-chain delivery of USDC to Solana; automatic settlement needs no
-separate claim transaction. SDP withdraws through Plume's standard redemption;
-[routes by strategy](/docs/earn/withdrawals#routes-by-strategy) says why its
-faster redemption isn't offered.
+separate claim transaction. SDP's core API and dashboard currently use the
+standard withdrawal route; Plume's instant redemption mode is not exposed
+as a selectable SDP withdrawal option.
 
 SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
 estimate does not apply to this route; there is no published fixed end-to-end
