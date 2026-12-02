@@ -70,7 +70,11 @@ vi.mock("@/runtime/kv-redis", () => ({
 
 import { createEarnRepository } from "@/db/repositories/repository-factory";
 
-const env = { DATABASE_URL: "postgres://unit", REDIS_URL: "redis://unit" } as Env;
+const env = {
+  DATABASE_URL: "postgres://unit",
+  REDIS_URL: "redis://unit",
+  SDP_RELEASE_CHANNEL: "experimental",
+} as Env;
 
 // Matches makeSlotToken's `<expiresAtEpochMs>:<uuid>` wire format.
 const TOKEN_PATTERN = /^\d+:[0-9a-f-]{36}$/;
