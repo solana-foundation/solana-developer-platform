@@ -1064,14 +1064,15 @@ Send the signed transaction, base64-encoded, to
 
 ```ts
 let current = operation;
-if (operation.nextAction?.type === "sign_transaction") {
+const action = operation.nextAction?.type;
+if (action === "sign_transaction" || action === "submit") {
   const submitted = await fetch(`${api}/v1/operations/${operation.id}/submit`, {
     method: "POST",
     headers: { ...headers, "Idempotency-Key": submitKey },
     body: JSON.stringify({
       actionId: operation.actionId,
       version: operation.version,
-      signedTransaction,
+      ...(action === "sign_transaction" && { signedTransaction }),
     }),
   });
   if (!submitted.ok) throw new Error(await submitted.text());
@@ -1089,9 +1090,9 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" 
   --data-binary @submission.json
 ```
 
-A `202` means SDP accepted the signed transaction for processing. Save the
-signed bytes so you can resend the exact body with the same key if the
-response is lost.
+A `202` means SDP accepted the operation for processing. If the wallet
+signed, save the signed bytes so you can resend the exact body with the same
+key if the response is lost.
 
 ## 3. Poll
 
@@ -1129,9 +1130,9 @@ was deposited. Keep polling while `nextAction.type` is `wait`. See
 **Note**
 
 **Using an [SDP custody wallet](/docs/wallet-operations)?** Send
-`source: { "walletId": "<wallet-id>" }` instead of `ownerAddress`, and submit
-without `signedTransaction`. SDP gets the signature from the wallet's custody
-provider.
+`source: { "walletId": "<wallet-id>" }` instead of `ownerAddress`. When
+`nextAction.type` is `submit`, omit `signedTransaction` so SDP can request
+the signature from the custody provider.
 
 ---
 

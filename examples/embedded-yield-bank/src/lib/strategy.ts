@@ -1,4 +1,4 @@
-import type { YieldStrategy } from "../types";
+import type { YieldStrategy } from "@/types";
 
 /** Discovery reports deposit availability separately from cluster and strategy status. */
 export function canDeposit(strategy: YieldStrategy): boolean {

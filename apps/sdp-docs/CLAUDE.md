@@ -372,8 +372,8 @@ second hidden core contract.
 
 Guides walk the `source.ownerAddress` flow only: the owner's wallet signs, and
 SDP never needs it registered. An SDP custody wallet (`source.walletId`) gets
-one note, at the end of the quickstart, and rows for its next actions (`submit`,
-`sign_in_provider`) in Integration details' table, which lists every
+one note at the end of the quickstart. The shared submit snippet supports its
+`submit` action by omitting signed bytes. Integration details' table lists every
 `nextAction.type` the operation schema allows. A claim that holds only for one
 source (who pays fees, when refresh and cancel work) names that source in a
 clause instead of walking the custody flow. Guides document the Earn API and

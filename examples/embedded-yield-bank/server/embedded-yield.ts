@@ -1,14 +1,14 @@
 import "server-only";
 
 import type { KeyPairSigner } from "@solana/kit";
-import { isPositiveDecimal } from "../src/lib/decimal";
-import { canDeposit } from "../src/lib/strategy";
+import { isPositiveDecimal } from "@/lib/decimal";
+import { canDeposit } from "@/lib/strategy";
 import type {
   DashboardData,
   SlippagePolicy,
   WithdrawalIntent,
   YieldStrategy,
-} from "../src/types";
+} from "@/types";
 import { getConfig, getDemoSigner, getFeePayerSigner } from "./env";
 import {
   operationsForSavingsStrategy,

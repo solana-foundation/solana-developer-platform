@@ -1,8 +1,8 @@
 import "server-only";
 
-import { addDecimals, isPositiveDecimal } from "../src/lib/decimal";
-import { canDeposit } from "../src/lib/strategy";
-import type { TokenBalance, YieldPosition, YieldStrategy } from "../src/types";
+import { addDecimals, isPositiveDecimal } from "@/lib/decimal";
+import { canDeposit } from "@/lib/strategy";
+import type { TokenBalance, YieldPosition, YieldStrategy } from "@/types";
 import { type SolanaCluster, USDC_MINTS } from "./solana";
 
 /**
