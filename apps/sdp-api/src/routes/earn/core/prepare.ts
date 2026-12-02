@@ -29,7 +29,7 @@ import type {
 } from "@/db/repositories/operations.repository";
 import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
 import {
-  AppError,
+  type AppError,
   badRequest,
   internalError,
   notFound,
@@ -75,6 +75,7 @@ import { resolveVaultSponsorship, type VaultFeeMode } from "@/services/earn/vaul
 import {
   buildWalletDepositTransaction,
   buildWalletWithdrawalTransaction,
+  WithdrawalTokenShortfall,
 } from "@/services/earn/vault-wallet.service";
 import { createOperationsService } from "@/services/operations.service";
 import {
@@ -519,18 +520,25 @@ async function prepareWithdrawalAction(
   try {
     return await buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
   } catch (cause) {
-    if (!(cause instanceof AppError) || cause.details?.reason !== EARN_WITHDRAWAL_ROUTE_UNAVAILABLE)
+    // A shortfall is the instant route's vault only once the owner's shares were read live; an
+    // owner who asked for more shares than they hold, or a delayed order, keeps its balance error.
+    const sharesHeld = intent.amount.kind !== "shares";
+    if (
+      !(cause instanceof WithdrawalTokenShortfall) ||
+      selected.option.settlement !== "instant" ||
+      !sharesHeld
+    )
       throw cause;
-    throw withOtherRoutes(cause, selected.id, selection.options);
+    throw instantRouteShort(cause, selected.id, selection.options);
   }
 }
 
 /**
- * The route's build found it can't pay right now (a vault short of instant liquidity). Name it
- * and the other open routes, so the caller can take one; SDP never switches by itself.
+ * The instant route's build found the vault can't pay right now. Name it and the other open
+ * routes, so the caller can take one; SDP never switches by itself.
  */
-function withOtherRoutes(
-  refusal: AppError,
+function instantRouteShort(
+  shortfall: WithdrawalTokenShortfall,
   route: string,
   options: readonly OperationOption[]
 ): AppError {
@@ -539,7 +547,10 @@ function withOtherRoutes(
     route,
     routes: options.map((option) => option.id).filter((id) => id !== route),
   };
-  return badRequest(refusal.message, { ...refusal.details, ...details });
+  return badRequest(
+    "The instant route can't pay this withdrawal right now: a token account in the transaction holds too few tokens.",
+    { ...shortfall.details, ...details }
+  );
 }
 
 async function buildRecoveryAction(

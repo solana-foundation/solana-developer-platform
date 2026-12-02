@@ -148,11 +148,12 @@ unreadable route stops with its 503. A swap Jupiter won't route is a refusal
 (`SWAP_REFUSED`); its outage is unreadable. `terms.selectedOptionId` names the
 prepared option and `terms.options` lists it first, then the other open exits;
 `intent.route` keeps what the request named. A recovery on record answers
-`nextAction: select_option` and is reviewed alone. A direct build whose
-simulation runs a token account short (a vault without instant liquidity)
-refuses with `details.reason: withdrawal_route_unavailable`, and preparation
-adds `route` and `routes` (`earnWithdrawalRouteUnavailableSchema`); no other
-400 gets them, and there is no build-time fall-through. Refresh takes
+`nextAction: select_option` and is reviewed alone. A build whose simulation
+runs a token account short throws `WithdrawalTokenShortfall` in its balance
+words. Preparation answers `details.reason: withdrawal_route_unavailable` with
+`route` and `routes` (`earnWithdrawalRouteUnavailableSchema`) only for an
+instant exit whose shares it read live (any `amount.kind` but `shares`); any
+other shortfall or 400 keeps its error, and there is no build-time fall-through. Refresh takes
 the current `actionId` and `version`, plus an advertised `optionId` to switch;
 it prepares a new review without authorizing execution. Later refreshes retain
 the route and fail if it is unavailable.

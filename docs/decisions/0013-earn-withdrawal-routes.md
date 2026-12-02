@@ -65,8 +65,9 @@ fund holder could no longer redeem at par while a market swap was open.
 - A route that quotes but can't pay as it builds (a Veda vault short of instant
   liquidity runs a token account short only in simulation) answers 400 with
   `details.reason` `withdrawal_route_unavailable`, `details.route` and
-  `details.routes` (`earnWithdrawalRouteUnavailableSchema` in `@sdp/types`).
-  No other build error gets them. There is no build-time fall-through: the
+  `details.routes` (`earnWithdrawalRouteUnavailableSchema` in `@sdp/types`),
+  once SDP read the owner's shares live. An owner who asked for more shares
+  than they hold, a delayed order, or any other build error keeps its error. There is no build-time fall-through: the
   caller, or a route button in the Treasury dialog, names another route.
 - A swap Jupiter won't route (`SWAP_REFUSED`, its 4xx) closes that exit, so
   Hastra's redemption at par stays reachable. Jupiter's outage, a rejected key

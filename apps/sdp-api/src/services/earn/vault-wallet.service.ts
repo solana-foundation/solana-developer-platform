@@ -2,7 +2,6 @@ import { supportsProviderRedemptionModes, supportsVaultDepositQuote } from "@sdp
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import { EARN_WITHDRAWAL_ROUTE_UNAVAILABLE } from "@sdp/types/earn-withdrawal-routes";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
 import {
@@ -20,7 +19,7 @@ import {
   type EarnWalletTransactionRow,
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
-import { badRequest, internalError } from "@/lib/errors";
+import { AppError, badRequest, internalError } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
@@ -209,6 +208,18 @@ export type WalletDepositBuildInput = WalletBuildContext & {
     slippageBps: number;
   };
 };
+
+/**
+ * A withdrawal whose simulation moved more tokens than an account held, in the build's own
+ * balance words. Only preparation knows whether the owner's shares were read live, so it
+ * decides whether this is the instant route's vault coming up short.
+ */
+export class WithdrawalTokenShortfall extends AppError {
+  constructor(message: string, details: Record<string, unknown> | undefined) {
+    super("BAD_REQUEST", message, details);
+    this.name = "WithdrawalTokenShortfall";
+  }
+}
 
 /**
  * Normalize a provider build failure, shared by both directions: a refused
@@ -667,12 +678,10 @@ export async function buildWalletWithdrawalTransaction(
         { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
         "wallet withdrawal: simulation failed"
       );
-      // An instant exit that runs a token account short (most often a vault without enough of
-      // its asset) can't pay right now, though another open route may.
       if (simulation.fault === "caller" && ranTokenAccountShort(simulation.logs))
-        throw badRequest(
-          "The instant route can't pay this withdrawal right now: a token account in the transaction holds too few tokens.",
-          { ...rawSimulationDetails(simulation.raw), reason: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE }
+        throw new WithdrawalTokenShortfall(
+          `Vault withdrawal simulation failed: ${simulation.error}`,
+          rawSimulationDetails(simulation.raw)
         );
       throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
     }

@@ -1812,34 +1812,42 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual(before);
   });
 
-  it("names the other open routes when a route's build finds the vault short", async () => {
+  it("names the other open routes only when the instant route's vault comes up short", async () => {
     mocks.withdrawalEnabled = true;
     mocks.withdrawalChoices = true;
-    const walletId = await seedOperationCustodyWallet("refused_pick");
     const positionId = generateEarnPositionId();
     await getDb(env).execute(
       `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
-       kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+       kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
        VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
-      [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+      [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
     );
-    const amount = { kind: "shares", value: "10" };
-    // A vault short of instant liquidity refuses only in simulation, and says so.
-    const short = () =>
-      new AppError("BAD_REQUEST", "The vault doesn't hold enough of its asset right now.", {
-        simulation: "InsufficientFunds",
-        reason: "withdrawal_route_unavailable",
-      });
+    mocks.readPositions.mockResolvedValue([
+      {
+        providerReference: VAULT,
+        owner,
+        tokenMint: TOKEN,
+        shareMint: SHARE,
+        cluster: "devnet",
+        shares: "10",
+      },
+    ]);
+    const balanceWords =
+      "Vault withdrawal simulation failed: a token account does not hold enough tokens for this transaction.";
+    const shortfall = () =>
+      new vaultWallet.WithdrawalTokenShortfall(balanceWords, { simulation: "InsufficientFunds" });
+    // All reads the owner's shares live, so a shortfall left is the vault's.
     for (const [tag, body] of [
-      ["pick", { positionId, amount }],
-      ["named", { positionId, amount, route: "direct" }],
+      ["pick", { positionId, amount: { kind: "all" } }],
+      ["named", { positionId, amount: { kind: "all" }, route: "direct" }],
     ] as const) {
-      mocks.withdrawBuild.mockRejectedValueOnce(short());
+      mocks.withdrawBuild.mockRejectedValueOnce(shortfall());
       const refused = await request("earn/withdraw", "POST", body, `prepare-short-${tag}`);
       expect(refused.status, await refused.clone().text()).toBe(400);
       expect(await refused.json()).toMatchObject({
         error: {
-          message: "The vault doesn't hold enough of its asset right now.",
+          message:
+            "The instant route can't pay this withdrawal right now: a token account in the transaction holds too few tokens.",
           details: {
             reason: "withdrawal_route_unavailable",
             route: "direct",
@@ -1851,8 +1859,10 @@ describe("Earn core operation HTTP flow", () => {
     }
     expect(mocks.queuedBuild).not.toHaveBeenCalled();
 
-    // Any other refusal answers as it is: its own reason, or none.
+    // Shares nobody read may be more than the owner holds: that keeps the balance error, as
+    // does any other refusal.
     for (const [tag, refusal] of [
+      ["shares", shortfall()],
       [
         "slippage",
         new AppError("BAD_REQUEST", "Raise the slippage", { reason: "slippage_exceeded" }),
@@ -1860,9 +1870,16 @@ describe("Earn core operation HTTP flow", () => {
       ["unrelated", new AppError("BAD_REQUEST", "Withdrawal simulation failed")],
     ] as const) {
       mocks.withdrawBuild.mockRejectedValueOnce(refusal);
-      const answered = await request("earn/withdraw", "POST", { positionId, amount }, tag);
+      const answered = await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount: { kind: "shares", value: "10" } },
+        `prepare-${tag}`
+      );
       expect(answered.status).toBe(400);
-      expect((await answered.json()).error.details?.routes).toBeUndefined();
+      const { error } = await answered.json();
+      expect(error.message).toBe(refusal.message);
+      expect(error.details?.routes).toBeUndefined();
     }
   });
 
