@@ -18,16 +18,17 @@ import type { Adapter } from "flags";
  * building the app needs no `SDP_RELEASE_CHANNEL`; a running server without it fails
  * at start (`instrumentation.ts`).
  *
- * @param inReleaseChannel - Whether the flag's module (or ramp provider) is in the release channel.
+ * @param inReleaseChannel - Whether the flag's module (or ramp provider) is in the release channel,
+ *   or, for a private preview module, open to the signed-in organization.
  * @param adapter - The adapter that decides the flag inside the release channel.
  */
 export function capAdapterToReleaseChannel<EntitiesType>(
-  inReleaseChannel: () => boolean,
+  inReleaseChannel: () => boolean | Promise<boolean>,
   adapter: Adapter<boolean, EntitiesType>
 ): Adapter<boolean, EntitiesType> {
   return {
     ...adapter,
-    decide: (params) => (inReleaseChannel() ? adapter.decide(params) : false),
+    decide: async (params) => ((await inReleaseChannel()) ? adapter.decide(params) : false),
   };
 }
 
