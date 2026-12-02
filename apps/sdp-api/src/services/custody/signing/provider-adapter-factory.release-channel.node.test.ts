@@ -123,7 +123,8 @@ describe("custody adapter factories and the release channel", () => {
       stop: vi.fn<ProposalTracking["stop"]>(),
       withhold: vi.fn<ProposalTracking["withhold"]>(),
       failUnaccepted: vi.fn<ProposalTracking["failUnaccepted"]>(),
-      settleWithdrawal: vi.fn<ProposalTracking["settleWithdrawal"]>(),
+      claimWithdrawal: vi.fn<ProposalTracking["claimWithdrawal"]>(),
+      recordWithdrawal: vi.fn<ProposalTracking["recordWithdrawal"]>(),
     };
     const input = {
       get apiKey() {

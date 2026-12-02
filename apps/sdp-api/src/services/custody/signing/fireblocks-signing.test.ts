@@ -32,6 +32,7 @@ import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-
 import { AppError, custodyPolicyRefusalMessage } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { VENDOR_CALL_EVENT } from "@/runtime/vendor-calls";
+import { cancelFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
@@ -521,7 +522,57 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     expect((await onlyProposal()).state).toMatchObject({
       providerPhase: "signed",
       providerStatus: "SIGNED",
-      authorizationState: "refused",
+      authorizationState: "cancel_requested",
+    });
+  });
+
+  it("sends one cancellation when reconciliation runs while the withdrawal's is in flight", async () => {
+    const reconciled = deferred<{ attempted: boolean; acknowledged: boolean }>();
+    providerFetch
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+      .mockResolvedValueOnce(Response.json({}, { status: 503 }))
+      .mockImplementationOnce(async () => {
+        const proposal = await onlyProposal();
+        reconciled.resolve(
+          cancelFireblocksSigningProposal(testEnv, proposalsRepository(), proposal)
+        );
+        await reconciled.promise;
+        return Response.json({ success: true });
+      });
+    const transaction = await sponsoredTransaction("reconciled during withdrawal");
+    const signer = await byokSigner();
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).rejects.toBeInstanceOf(ProviderCallError);
+    await expect(reconciled.promise).resolves.toEqual({ attempted: false, acknowledged: false });
+    expect(run.sentWhenSettled).toEqual([CREATE, READ, CANCEL]);
+    expect((await onlyProposal()).state).toMatchObject({
+      authorizationState: "cancel_acknowledged",
+      cancelAttempt: 1,
+    });
+  });
+
+  it("sends no cancellation of its own for an attempt reconciliation already claimed", async () => {
+    providerFetch
+      .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+      .mockImplementationOnce(async () => {
+        // An operator stops the request and reconciliation claims its cancellation first.
+        const { id } = await onlyProposal();
+        await proposalsRepository().requestCancellation(id, "operator_cancelled");
+        required(await proposalsRepository().claimCancellation(id));
+        return Response.json({}, { status: 503 });
+      });
+    const transaction = await sponsoredTransaction("claimed by reconciliation");
+    const signer = await byokSigner();
+
+    const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+    await expect(run.signing).rejects.toBeInstanceOf(ProviderCallError);
+    expect(run.sentWhenSettled).toEqual([CREATE, READ]);
+    expect((await onlyProposal()).state).toMatchObject({
+      authorizationState: "cancel_requested",
+      cancelAttempt: 1,
     });
   });
 
