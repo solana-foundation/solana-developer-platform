@@ -285,6 +285,23 @@ function parRedemptionTerms(
 
 const NO_ADAPTER = "This strategy has no supported withdrawal adapter";
 
+/** How long solvers get to fill a queued request once it matures: days, so one can find it. */
+const QUEUE_FILL_WINDOW_SECONDS = 3 * 24 * 60 * 60;
+
+/**
+ * The queued request's window after maturity: three days, inside what the vault's queue accepts.
+ * Its minimum (often a minute) would let the request expire before any solver could fill it.
+ */
+function queueFillWindowSeconds(terms: {
+  minimumSecondsToDeadline: number;
+  maximumSecondsToDeadline: number;
+}): number {
+  return Math.min(
+    Math.max(QUEUE_FILL_WINDOW_SECONDS, terms.minimumSecondsToDeadline),
+    terms.maximumSecondsToDeadline
+  );
+}
+
 /**
  * Read the strategy's independent route state once, then quote each eligible exit once, in
  * parallel. Nothing is selected or built here; `selectStrategyWithdrawal` decides.
@@ -394,7 +411,7 @@ export async function planStrategyWithdrawal(
         mechanism: "solver_queue",
         shares,
         discountBps: queueAsset.minimumDiscountBps,
-        deadlineSeconds: queueAsset.minimumSecondsToDeadline,
+        deadlineSeconds: queueFillWindowSeconds(queueAsset),
       };
       const quote = await queueClient.quoteQueuedWithdrawal(runtime, {
         ...reference,
