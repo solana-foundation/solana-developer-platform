@@ -445,7 +445,8 @@ export const CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND = {
       ...acceptedProviderTransitions("executing", "sign_only"),
       admission_refused: ["executing"],
     },
-    signed: { observed: ["signed"] },
+    // A request that ends while its signature is being recorded still withholds it.
+    signed: { observed: ["signed"], admission_refused: ["signed"] },
     failed: { observed: ["failed"] },
     cancelled: { observed: ["cancelled"] },
     not_sent: {},

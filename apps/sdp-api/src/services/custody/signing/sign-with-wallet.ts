@@ -175,6 +175,12 @@ async function waitForVerdict(
         await tracking.stop(externalId);
       // Recorded before a signature is returned: this is where a stopped request is noticed.
       if (tracking) authorized = await tracking.observe(externalId, proposal);
+      // The request can end during that write. Checked again after it, with nothing awaited
+      // between this check and the caller receiving the signature.
+      if (tracking && authorized && proposal.phase === "signed" && requestSignal.aborted) {
+        await tracking.stop(externalId);
+        authorized = false;
+      }
       recordedStatus = proposal.providerStatus;
     }
     switch (proposal.phase) {
