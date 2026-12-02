@@ -127,7 +127,7 @@ function proposal(row: PaymentTransferRow): CustodyProposalRow {
   };
 }
 
-function observation(phase: "pending" | "executing"): Transfer {
+function observation(phase: (typeof CUSTODY_PROPOSAL_ACCEPTED_ACTIVE_PHASES)[number]): Transfer {
   return {
     phase,
     providerId: "fb_recovery",
@@ -364,12 +364,11 @@ describe("reconcilePendingProposals", () => {
     expect(h.payment().status).toBe("processing");
   });
 
-  it.each([
-    { accepted: true, phase: "pending" },
-    { accepted: false, phase: "pending" },
-    { accepted: true, phase: "executing" },
-    { accepted: false, phase: "executing" },
-  ] as const)(
+  it.each(
+    CUSTODY_PROPOSAL_ACCEPTED_ACTIVE_PHASES.flatMap((phase) =>
+      [true, false].map((accepted) => ({ accepted, phase }))
+    )
+  )(
     "persists cancellation accepted=$accepted when a $phase observation wins during provider I/O",
     async ({ accepted, phase }) => {
       const h = harness();
