@@ -1,7 +1,5 @@
 import type { RampProviderId } from "@sdp/types/provider-access";
 import {
-  isModuleInPrivatePreview,
-  isModuleInReleaseChannel,
   isModuleOpenToOrganization,
   isRampProviderInReleaseChannel,
   type SdpModule,
@@ -11,7 +9,7 @@ import {
 } from "@sdp/types/release-channels";
 import type { Adapter, Identify } from "flags";
 import { flag } from "flags/next";
-import { capAdapterToReleaseChannel } from "./release-channel";
+import { capAdapterToReleaseChannel, previewAllowlistIfNeeded } from "./release-channel";
 
 export type DashboardFlagEntities = {
   user?: {
@@ -68,12 +66,10 @@ export function defineDashboardFlags({
    */
   async function isModuleOpen(module: Exclude<SdpModule, "ramps">): Promise<boolean> {
     const channel = releaseChannel();
-    if (isModuleInReleaseChannel(channel, module, rampProviderMaturity)) return true;
-    if (!isModuleInPrivatePreview(channel, module)) return false;
     return isModuleOpenToOrganization(
       channel,
       module,
-      await previewModules(),
+      await previewAllowlistIfNeeded(channel, [module], previewModules),
       rampProviderMaturity
     );
   }

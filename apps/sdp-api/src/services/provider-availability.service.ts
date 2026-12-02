@@ -483,7 +483,8 @@ export function parseEarnJurisdictionOverridesFromClerkMetadata(
  * so a typo grants nothing. Duplicates collapse; the order is canonical.
  */
 export function parsePreviewModulesFromClerkMetadata(
-  source: unknown
+  source: unknown,
+  organizationId?: string
 ): SdpPreviewableModule[] | undefined {
   if (source === undefined) return undefined;
   const entries = clerkPreviewModulesSchema.safeParse(source);
@@ -498,7 +499,10 @@ export function parsePreviewModulesFromClerkMetadata(
     }
   }
   if (dropped) {
-    logEvent("warn", { event: "sdp_api_preview_modules_invalid" });
+    logEvent("warn", {
+      event: "sdp_api_preview_modules_invalid",
+      clerk_organization_id: organizationId,
+    });
   }
   const parsed = SDP_PREVIEWABLE_MODULES.filter((module) => named.has(module));
   return parsed.length > 0 ? parsed : undefined;
@@ -525,7 +529,7 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
     earnJurisdictionOverrides: parseEarnJurisdictionOverridesFromClerkMetadata(
       sdp?.earnJurisdictionOverrides
     ),
-    previewModules: parsePreviewModulesFromClerkMetadata(sdp?.previewModules),
+    previewModules: parsePreviewModulesFromClerkMetadata(sdp?.previewModules, organization.id),
   };
 }
 

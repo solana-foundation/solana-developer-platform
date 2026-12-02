@@ -219,11 +219,23 @@ describe("decideMovement: private preview (ADR 0005)", () => {
     expect(decideMovement(movement, stable(), NO_WALLET)).toEqual({
       admitted: false,
       reason: "module_not_available",
+      module: "earn",
     });
     expect(decideMovement(movement, stable(["dvp"]), NO_WALLET)).toEqual({
       admitted: false,
       reason: "module_not_available",
+      module: "earn",
     });
+  });
+
+  it("names the module in the refusal, as the edge does", () => {
+    const [movement] = earnMovements;
+    if (!movement) throw new Error("expected an Earn movement");
+    const decision = decideMovement(movement, stable(), NO_WALLET);
+    if (decision.admitted) throw new Error("expected a refusal");
+    const error = MoneyMovementRefusedError.of(decision);
+    expect(error.message).toBe("The earn module is not available in this release channel.");
+    expect(error.reason).toBe("module_not_available");
   });
 
   it.each(earnMovements)("admits %s on stable to an allowlisted organization", (movement) => {

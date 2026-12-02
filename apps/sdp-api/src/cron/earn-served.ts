@@ -1,34 +1,27 @@
+import { ORGANIZATION_STATUSES_THAT_MAY_AUTHENTICATE } from "@sdp/types/organizations";
 import { getDb } from "@/db/client";
 import { isEarnEnabled } from "@/lib/feature-flags";
-import { isModuleInPrivatePreviewOn } from "@/lib/private-preview";
 import { logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
 
-/**
- * Earn's background reads (catalogue, metrics, compositions) register wherever the deployment
- * serves Earn to anyone: its release channel runs it, or it is a private preview there (ADR
- * 0005). On a preview deployment each run first asks whether any active organization is
- * allowlisted, so no Earn provider is called until one is.
- */
-export function isEarnServed(env: Pick<Env, "SDP_RELEASE_CHANNEL">): boolean {
-  return isEarnEnabled(env) || isModuleInPrivatePreviewOn(env, "earn");
-}
+const STATUS_PLACEHOLDERS = ORGANIZATION_STATUSES_THAT_MAY_AUTHENTICATE.map(() => "?").join(", ");
 
 /**
- * Whether an active organization is allowlisted for Earn's private preview: one unindexed
- * read, at most once per cron run, and only on a deployment where Earn is a preview.
+ * Whether an organization that may authenticate is allowlisted for Earn's private preview: one
+ * unindexed read, at most once per cron run, and only on a deployment where Earn is a preview.
+ * Earn's crons register wherever `isEarnServed` holds and wrap their run in {@link whileEarnServed}.
  */
 export async function anyOrganizationInEarnPreview(env: Env): Promise<boolean> {
   const row = await getDb(env)
     .prepare(
       `SELECT 1 AS allowlisted
          FROM organizations
-        WHERE status = 'active'
+        WHERE status IN (${STATUS_PLACEHOLDERS})
           AND NULLIF(settings, '') IS NOT NULL
           AND (settings::jsonb -> 'previewModules') @> jsonb_build_array(?::text)
         LIMIT 1`
     )
-    .bind("earn")
+    .bind(...ORGANIZATION_STATUSES_THAT_MAY_AUTHENTICATE, "earn")
     .first<{ allowlisted: number }>();
   return row !== null;
 }

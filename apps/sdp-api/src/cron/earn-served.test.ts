@@ -1,12 +1,13 @@
 import { describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
+import { isEarnServed } from "@/lib/private-preview";
 import { env as baseEnv } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 import { earnCatalogueSyncCron } from "./earn-catalogue-sync";
 import { earnCompositionsRefreshCron } from "./earn-compositions-refresh";
 import { earnMetricsRefreshCron } from "./earn-metrics-refresh";
-import { anyOrganizationInEarnPreview, isEarnServed, whileEarnServed } from "./earn-served";
+import { anyOrganizationInEarnPreview, whileEarnServed } from "./earn-served";
 
 const stable: Env = { ...baseEnv, SDP_RELEASE_CHANNEL: "stable" };
 

@@ -19,6 +19,7 @@ import {
   isModuleOpenToOrganization,
   resolveSdpReleaseChannel,
   SDP_RAMP_PROVIDER_MATURITY,
+  type SdpModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
@@ -167,8 +168,12 @@ export type OrganizationAdmissionFacts = Pick<
  * its error reads like the route's own refusal.
  */
 export type MoneyAdmissionRefused =
-  | { admitted: false; reason: Exclude<MoneyAdmissionRefusal, "action_not_held"> }
-  | { admitted: false; reason: "action_not_held"; action: Action };
+  | { admitted: false; reason: PlainRefusal }
+  | { admitted: false; reason: "action_not_held"; action: Action }
+  | { admitted: false; reason: "module_not_available"; module: SdpModule };
+
+/** The refusals whose message names nothing beyond the reason. */
+type PlainRefusal = Exclude<MoneyAdmissionRefusal, "action_not_held" | "module_not_available">;
 
 export type MoneyAdmissionDecision = { admitted: true } | MoneyAdmissionRefused;
 
@@ -193,7 +198,7 @@ export interface MoneyStartContext {
   requiredAction?: Action;
 }
 
-const REFUSAL_MESSAGES: Record<Exclude<MoneyAdmissionRefusal, "action_not_held">, string> = {
+const REFUSAL_MESSAGES: Record<PlainRefusal, string> = {
   project_not_found: "Project not found",
   movement_disabled: "This movement is disabled for the project",
   organization_inactive: "Organization is not active",
@@ -201,8 +206,6 @@ const REFUSAL_MESSAGES: Record<Exclude<MoneyAdmissionRefusal, "action_not_held">
   production_not_enabled: "Production is not enabled for this organization",
   // Matches `sandboxNotAvailable()`, the edge refusal for the same reason.
   sandbox_not_available: "Sandbox projects are not available on this deployment",
-  // A private preview the organization is not allowlisted for (ADR 0005), as at the edge.
-  module_not_available: "This module is not available in this release channel.",
   principal_missing: "No authenticated principal may move money here",
   principal_not_live: "The credential moving money is no longer active",
   wallet_out_of_scope: "The credential may not sign with this wallet",
@@ -210,13 +213,23 @@ const REFUSAL_MESSAGES: Record<Exclude<MoneyAdmissionRefusal, "action_not_held">
 };
 
 type RefusalArguments =
-  | [reason: Exclude<MoneyAdmissionRefusal, "action_not_held">]
-  | [reason: "action_not_held", action: Action];
+  | [reason: PlainRefusal]
+  | [reason: "action_not_held", action: Action]
+  | [reason: "module_not_available", module: SdpModule];
 
 function refusalErrorArguments(refusal: RefusalArguments): ConstructorParameters<typeof AppError> {
   if (refusal[0] === "action_not_held") {
     const action = refusal[1];
     return ["INSUFFICIENT_PERMISSIONS", `Missing action: ${action}`, { action }];
+  }
+  if (refusal[0] === "module_not_available") {
+    // A private preview the organization is not allowlisted for (ADR 0005): the edge's words.
+    const module = refusal[1];
+    return [
+      "FORBIDDEN",
+      `The ${module} module is not available in this release channel.`,
+      { reason: refusal[0] },
+    ];
   }
   return ["FORBIDDEN", REFUSAL_MESSAGES[refusal[0]], { reason: refusal[0] }];
 }
@@ -237,9 +250,14 @@ export class MoneyMovementRefusedError extends AppError {
 
   /** The error for a refused decision. */
   static of(decision: MoneyAdmissionRefused): MoneyMovementRefusedError {
-    return decision.reason === "action_not_held"
-      ? new MoneyMovementRefusedError(decision.reason, decision.action)
-      : new MoneyMovementRefusedError(decision.reason);
+    switch (decision.reason) {
+      case "action_not_held":
+        return new MoneyMovementRefusedError(decision.reason, decision.action);
+      case "module_not_available":
+        return new MoneyMovementRefusedError(decision.reason, decision.module);
+      default:
+        return new MoneyMovementRefusedError(decision.reason);
+    }
   }
 }
 
@@ -368,7 +386,7 @@ export function decideMoneyStart(facts: OrganizationAdmissionFacts | null): Mone
 
 const ADMITTED: MoneyAdmissionDecision = { admitted: true };
 
-function refuse(reason: Exclude<MoneyAdmissionRefusal, "action_not_held">): MoneyAdmissionDecision {
+function refuse(reason: PlainRefusal): MoneyAdmissionDecision {
   return { admitted: false, reason };
 }
 
@@ -542,7 +560,7 @@ export function decideMovement(
   requiredAction?: Action
 ): MoneyAdmissionDecision {
   if (facts && !decideModuleOpen(movement, facts)) {
-    return refuse("module_not_available");
+    return { admitted: false, reason: "module_not_available", module: MOVEMENTS[movement].module };
   }
   if (MOVEMENTS[movement].kind === "exit") {
     if (facts) return decidePrincipal(movement, facts, subject, requiredAction);

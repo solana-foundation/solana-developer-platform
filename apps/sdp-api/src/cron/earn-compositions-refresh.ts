@@ -9,11 +9,12 @@ import {
   createEarnCompositionsRepository,
   type EarnCompositionsRepository,
 } from "@/db/repositories/earn-compositions.repository";
+import { isEarnServed } from "@/lib/private-preview";
 import { getLogger } from "@/runtime/logger";
 import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import type { Env } from "@/types/env";
 import { defineCron } from "./define-cron";
-import { isEarnServed, whileEarnServed } from "./earn-served";
+import { whileEarnServed } from "./earn-served";
 
 /** At most six concurrent HTTP reads; only admitted vaults, never the full provider registry. */
 export async function refreshProviderCompositions(

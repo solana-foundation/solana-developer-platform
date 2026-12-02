@@ -383,7 +383,8 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   v1.route("/transactions", transactions);
   v1.use("/operations/*", requireModule("earn"));
   v1.route("/operations", operations);
-  // The release channel alone decides Earn and DvP; a module outside it gets the shared refusal.
+  // The release channel decides Earn and DvP, and on `stable` the organization's private preview
+  // allowlist also decides Earn (ADR 0005); a module closed to the caller gets the shared refusal.
   v1.use("/earn/*", requireModule("earn"));
   v1.route("/earn", earn);
   v1.use("/dvp/*", requireModule("dvp"));

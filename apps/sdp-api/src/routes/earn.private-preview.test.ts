@@ -137,8 +137,12 @@ describe("Earn private preview on a stable deployment", () => {
 
   it("lets an allowlisted organization past the gate on every Earn route", async () => {
     await setPreviewModules(tenant.org.id, ["earn"]);
-    expect((await refused(asKey)).refused).toEqual([]);
-    expect((await refused(asSession)).refused).toEqual([]);
+    for (const send of [asKey, asSession]) {
+      const result = await refused(send);
+      expect(result.refused).toEqual([]);
+      // Past the gate means authenticated too: a 401 would hide a refusal behind auth.
+      expect(result.served.filter((line) => line.endsWith("-> 401"))).toEqual([]);
+    }
   });
 
   it("applies a revocation on the very next request", async () => {

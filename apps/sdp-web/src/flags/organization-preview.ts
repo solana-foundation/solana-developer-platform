@@ -1,5 +1,4 @@
 import {
-  isModuleInPrivatePreview,
   isModuleOpenToOrganization,
   isSdpPreviewableModule,
   SDP_MODULES,
@@ -9,9 +8,9 @@ import {
 } from "@sdp/types/release-channels";
 import { dedupe } from "flags/next";
 import { z } from "zod";
-import { createOrgSdpApiClient } from "@/lib/sdp-api";
+import { requestOnboardingStatus } from "@/lib/sdp-api";
 import { getSdpAuth } from "@/lib/sdp-auth";
-import { deploymentReleaseChannel } from "./release-channel";
+import { deploymentReleaseChannel, previewAllowlistIfNeeded } from "./release-channel";
 
 const onboardingPreviewSchema = z.object({
   organization: z
@@ -32,22 +31,20 @@ const onboardingPreviewSchema = z.object({
 });
 
 /**
- * The signed-in organization's private preview allowlist (ADR 0005), read once per request from
- * the API, which is the authority: the dashboard only hides or shows, the API refuses. A
- * signed-out session, an organization not yet linked, or a failed read is an empty allowlist,
- * so a preview module stays hidden.
+ * The signed-in organization's private preview allowlist (ADR 0005), from the request's one
+ * onboarding status read (shared with the layout, with its timeout). The API is the authority:
+ * the dashboard only hides or shows, the API refuses. A signed-out session, an organization not
+ * yet linked, or a failed read is an empty allowlist, so a preview module stays hidden.
  */
 export const organizationPreviewModules = dedupe(
   async (): Promise<readonly SdpPreviewableModule[]> => {
     const { userId, orgId } = await getSdpAuth();
     if (!userId || !orgId) return [];
     try {
-      const client = await createOrgSdpApiClient();
-      const status = onboardingPreviewSchema.parse(
-        await client.fetch<unknown>("/v1/onboarding/status")
-      );
+      const status = onboardingPreviewSchema.parse(await requestOnboardingStatus());
       return status.organization?.settings?.previewModules ?? [];
-    } catch {
+    } catch (error) {
+      console.warn("Could not read the organization's private preview allowlist", error);
       return [];
     }
   }
@@ -60,8 +57,11 @@ export const organizationPreviewModules = dedupe(
  */
 export async function organizationModulePredicate(): Promise<(module: SdpModule) => boolean> {
   const channel = deploymentReleaseChannel();
-  const hasPreview = SDP_MODULES.some((module) => isModuleInPrivatePreview(channel, module));
-  const previewModules = hasPreview ? await organizationPreviewModules() : [];
+  const previewModules = await previewAllowlistIfNeeded(
+    channel,
+    SDP_MODULES,
+    organizationPreviewModules
+  );
   return (module) =>
     isModuleOpenToOrganization(channel, module, previewModules, SDP_RAMP_PROVIDER_MATURITY);
 }

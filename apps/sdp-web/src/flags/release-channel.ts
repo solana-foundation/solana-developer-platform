@@ -1,10 +1,12 @@
 import { RAMP_PROVIDERS, type RampProviderId } from "@sdp/types/provider-access";
 import {
+  isModuleInPrivatePreview,
   isModuleInReleaseChannel,
   isRampProviderInReleaseChannel,
   resolveSdpReleaseChannel,
   SDP_RAMP_PROVIDER_MATURITY,
   type SdpModule,
+  type SdpPreviewableModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import type { Adapter } from "flags";
@@ -30,6 +32,22 @@ export function capAdapterToReleaseChannel<EntitiesType>(
     ...adapter,
     decide: async (params) => ((await inReleaseChannel()) ? adapter.decide(params) : false),
   };
+}
+
+/**
+ * The signed-in organization's private preview allowlist, read only when one of `modules` is a
+ * private preview on `channel` (ADR 0005); otherwise empty, and nothing is asked of the API.
+ *
+ * @param channel - The deployment's release channel.
+ * @param modules - The modules about to be decided.
+ * @param read - Reads the allowlist from the API.
+ */
+export async function previewAllowlistIfNeeded(
+  channel: SdpReleaseChannel,
+  modules: readonly SdpModule[],
+  read: () => Promise<readonly SdpPreviewableModule[]>
+): Promise<readonly SdpPreviewableModule[]> {
+  return modules.some((module) => isModuleInPrivatePreview(channel, module)) ? read() : [];
 }
 
 /** This deployment's release channel, from `SDP_RELEASE_CHANNEL` (required; throws when unset). */

@@ -38,8 +38,7 @@ import {
 } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { z } from "zod";
-import { isEarnEnabled } from "@/lib/feature-flags";
-import { isModuleInPrivatePreviewOn } from "@/lib/private-preview";
+import { isEarnServed } from "@/lib/private-preview";
 import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
@@ -232,7 +231,7 @@ export function detectMintDrift(
  */
 function skipLevel(env: Env): "error" | "info" {
   try {
-    return isEarnEnabled(env) || isModuleInPrivatePreviewOn(env, "earn") ? "error" : "info";
+    return isEarnServed(env) ? "error" : "info";
   } catch {
     return "error";
   }

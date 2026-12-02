@@ -8,6 +8,7 @@ import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import {
   isModuleOpenToOrganization,
   resolveSdpReleaseChannel,
+  type SdpPreviewableModule,
   type SdpRampProviderMaturity,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
@@ -50,7 +51,7 @@ export interface ApiKeyGrantChannel {
   releaseChannel: SdpReleaseChannel;
   rampProviderMaturity: SdpRampProviderMaturity;
   /** The organization's private preview allowlist (ADR 0005), from authentication. */
-  previewModules: readonly string[] | undefined;
+  previewModules: readonly SdpPreviewableModule[] | undefined;
 }
 
 /** The request's deployment channel and organization allowlist, read where the grants are decided. */

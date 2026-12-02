@@ -286,7 +286,7 @@ export function isModuleInPrivatePreview(
 export function isModuleOpenToOrganization(
   releaseChannel: SdpReleaseChannel,
   module: SdpModule,
-  previewModules: readonly string[] | undefined,
+  previewModules: readonly SdpPreviewableModule[] | undefined,
   rampProviderMaturity: SdpRampProviderMaturity
 ): boolean {
   if (isModuleInReleaseChannel(releaseChannel, module, rampProviderMaturity)) return true;
@@ -297,7 +297,11 @@ export function isModuleOpenToOrganization(
       isModuleOpenToOrganization(releaseChannel, "dvp", previewModules, rampProviderMaturity)
     );
   }
-  return isModuleInPrivatePreview(releaseChannel, module) && previewModules.includes(module);
+  return (
+    isModuleInPrivatePreview(releaseChannel, module) &&
+    isSdpPreviewableModule(module) &&
+    previewModules.includes(module)
+  );
 }
 
 function modulesInReleaseChannel(releaseChannel: SdpReleaseChannel): readonly SdpModule[] {

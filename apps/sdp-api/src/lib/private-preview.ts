@@ -13,6 +13,7 @@ import {
 } from "@sdp/types/release-channels";
 import type { Context, Next } from "hono";
 import { forbidden } from "@/lib/errors";
+import { isEarnEnabled } from "@/lib/feature-flags";
 import type { Env } from "@/types/env";
 
 type PreviewContext = Context<{ Bindings: Env }>;
@@ -28,6 +29,14 @@ export function isModuleInPrivatePreviewOn(
   module: SdpModule
 ): boolean {
   return isModuleInPrivatePreview(resolveSdpReleaseChannel(env.SDP_RELEASE_CHANNEL), module);
+}
+
+/**
+ * Whether this deployment serves Earn to anyone: its release channel runs it, or it is a private
+ * preview there. Earn's crons and its deposit guard key off this one answer.
+ */
+export function isEarnServed(env: Pick<Env, "SDP_RELEASE_CHANNEL">): boolean {
+  return isEarnEnabled(env) || isModuleInPrivatePreviewOn(env, "earn");
 }
 
 /**
