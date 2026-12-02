@@ -9,11 +9,11 @@ import {
   createEarnCompositionsRepository,
   type EarnCompositionsRepository,
 } from "@/db/repositories/earn-compositions.repository";
-import { isEarnEnabled } from "@/lib/feature-flags";
 import { getLogger } from "@/runtime/logger";
 import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import type { Env } from "@/types/env";
 import { defineCron } from "./define-cron";
+import { isEarnServed, whileEarnServed } from "./earn-served";
 
 /** At most six concurrent HTTP reads; only admitted vaults, never the full provider registry. */
 export async function refreshProviderCompositions(
@@ -65,6 +65,6 @@ export const earnCompositionsRefreshCron = defineCron({
   schedule: `*/${EARN_COMPOSITION_REFRESH_MINUTES} * * * *`,
   scope: "cluster",
   effect: "observes",
-  enabled: isEarnEnabled,
-  run: refreshEarnCompositions,
+  enabled: isEarnServed,
+  run: whileEarnServed("refresh-earn-compositions", refreshEarnCompositions),
 });

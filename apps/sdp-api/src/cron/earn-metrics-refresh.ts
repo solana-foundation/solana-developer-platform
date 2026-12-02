@@ -43,13 +43,13 @@ import type {
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { EarnRepository } from "@/db/repositories/earn.repository";
 import { createEarnRepository } from "@/db/repositories/repository-factory";
-import { isEarnEnabled } from "@/lib/feature-flags";
 import { getLogger } from "@/runtime/logger";
 import { logVendorCallFailure } from "@/runtime/vendor-calls";
 import { reportFigureAnomalies } from "@/services/earn/catalogue-anomaly";
 import { guardDepositMints } from "@/services/earn/deposit-mint-guard";
 import type { Env } from "@/types/env";
 import { defineCron } from "./define-cron";
+import { isEarnServed, whileEarnServed } from "./earn-served";
 
 /**
  * Five minutes: the shortest cadence that is
@@ -292,6 +292,6 @@ export const earnMetricsRefreshCron = defineCron({
   schedule: EARN_METRICS_REFRESH_CRON,
   scope: "cluster",
   effect: "observes",
-  enabled: isEarnEnabled,
-  run: refreshEarnStrategyMetrics,
+  enabled: isEarnServed,
+  run: whileEarnServed("refresh-earn-metrics", refreshEarnStrategyMetrics),
 });

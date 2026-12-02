@@ -14,6 +14,11 @@ import {
   organizationStatusMayStartMoney,
 } from "@sdp/types/organizations";
 import type { ProjectEnvironment } from "@sdp/types/projects";
+import {
+  isModuleInPrivatePreview,
+  resolveSdpReleaseChannel,
+  type SdpReleaseChannel,
+} from "@sdp/types/release-channels";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
@@ -79,6 +84,7 @@ export type MoneyAdmissionRefusal =
   | "organization_inactive"
   | "production_not_enabled"
   | "sandbox_not_available"
+  | "module_not_available"
   | "principal_missing"
   | "principal_not_live"
   | "action_not_held"
@@ -129,6 +135,8 @@ export interface MoneyAdmissionFacts {
   productionProjectsAllowed: boolean;
   /** Whether this deployment admits sandbox projects at all (`SDP_ALLOW_SANDBOX_PROJECTS`). */
   sandboxProjectsAllowed: boolean;
+  /** The deployment's release channel, which decides whether the movement's module is a private preview. */
+  releaseChannel: SdpReleaseChannel;
   /** Operator-only project controls, read live for starts. */
   disabledMovements: readonly MovementId[];
   principal: MoneyPrincipalFacts;
@@ -137,7 +145,10 @@ export interface MoneyAdmissionFacts {
 }
 
 /** What the admission read takes from the process environment. */
-type AdmissionEnv = Pick<Env, "SDP_ALLOW_PRODUCTION_PROJECTS" | "SDP_ALLOW_SANDBOX_PROJECTS">;
+type AdmissionEnv = Pick<
+  Env,
+  "SDP_ALLOW_PRODUCTION_PROJECTS" | "SDP_ALLOW_SANDBOX_PROJECTS" | "SDP_RELEASE_CHANNEL"
+>;
 
 /** The organization half of {@link MoneyAdmissionFacts}. */
 export type OrganizationAdmissionFacts = Pick<
@@ -188,6 +199,8 @@ const REFUSAL_MESSAGES: Record<Exclude<MoneyAdmissionRefusal, "action_not_held">
   production_not_enabled: "Production is not enabled for this organization",
   // Matches `sandboxNotAvailable()`, the edge refusal for the same reason.
   sandbox_not_available: "Sandbox projects are not available on this deployment",
+  // A private preview the organization is not allowlisted for (ADR 0005), as at the edge.
+  module_not_available: "This module is not available in this release channel.",
   principal_missing: "No authenticated principal may move money here",
   principal_not_live: "The credential moving money is no longer active",
   wallet_out_of_scope: "The credential may not sign with this wallet",
@@ -526,6 +539,9 @@ export function decideMovement(
   subject: MoneyAdmissionSubject,
   requiredAction?: Action
 ): MoneyAdmissionDecision {
+  if (facts && !decideModuleOpen(movement, facts)) {
+    return refuse("module_not_available");
+  }
   if (MOVEMENTS[movement].kind === "exit") {
     if (facts) return decidePrincipal(movement, facts, subject, requiredAction);
     return requiredAction === undefined ? ADMITTED : refuse("principal_missing");
@@ -537,6 +553,25 @@ export function decideMovement(
   const principal = decidePrincipal(movement, facts, subject, requiredAction);
   if (!principal.admitted) return principal;
   return facts.disabledMovements.includes(movement) ? refuse("movement_disabled") : ADMITTED;
+}
+
+/**
+ * Pure. Whether the movement's module is open to the organization: anything but a private
+ * preview (ADR 0005) is, and a preview only when the organization's allowlist, read live with
+ * the rest of the facts, names it. Starts and exits alike: a revoked preview closes the
+ * module's signing, so revocation stops a queued worker as well as a route. An exit with no
+ * principal reads no facts and is not decided here (a reconciler finishing what was signed).
+ */
+function decideModuleOpen(
+  movement: MovementId,
+  facts: Pick<MoneyAdmissionFacts, "releaseChannel" | "rawSettings" | "productionProjectsAllowed">
+): boolean {
+  const module = MOVEMENTS[movement].module;
+  if (!isModuleInPrivatePreview(facts.releaseChannel, module)) return true;
+  const allowlist =
+    parseOrganizationEntitlements(facts.rawSettings, facts.productionProjectsAllowed)
+      .previewModules ?? [];
+  return (allowlist as readonly string[]).includes(module);
 }
 
 /**
@@ -797,6 +832,7 @@ async function readMoneyAdmissionFactsWith(
         rawSettings: row.settings,
         productionProjectsAllowed: productionProjectsAllowed(env),
         sandboxProjectsAllowed: sandboxProjectsAllowed(env),
+        releaseChannel: resolveSdpReleaseChannel(env.SDP_RELEASE_CHANNEL),
         // A malformed control fails starts closed. Exits never consult it,
         // including when their credential still requires a live read.
         disabledMovements:

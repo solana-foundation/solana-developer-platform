@@ -6,7 +6,7 @@ import {
 } from "@sdp/types/actions";
 import type { ApiKeyWalletScope } from "@sdp/types/api-keys";
 import {
-  isModuleInReleaseChannel,
+  isModuleOpenToOrganization,
   resolveSdpReleaseChannel,
   type SdpRampProviderMaturity,
   type SdpReleaseChannel,
@@ -49,19 +49,22 @@ export function assertGrantableApiKeyGrants(
 export interface ApiKeyGrantChannel {
   releaseChannel: SdpReleaseChannel;
   rampProviderMaturity: SdpRampProviderMaturity;
+  /** The organization's private preview allowlist (ADR 0005), from authentication. */
+  previewModules: readonly string[] | undefined;
 }
 
-/** The request's deployment channel, read where the grants are decided. */
+/** The request's deployment channel and organization allowlist, read where the grants are decided. */
 export function requestApiKeyGrantChannel(c: Context<{ Bindings: Env }>): ApiKeyGrantChannel {
   return {
     releaseChannel: resolveSdpReleaseChannel(c.env.SDP_RELEASE_CHANNEL),
     rampProviderMaturity: c.get("rampProviderMaturity"),
+    previewModules: c.get("organizationEntitlements")?.previewModules,
   };
 }
 
 /**
  * A key may be given only actions whose module this deployment's release
- * channel runs, the same set the dashboard offers and the public OpenAPI
+ * channel runs (or, for a private preview, runs for this allowlisted organization), the same set the dashboard offers and the public OpenAPI
  * document's grant enum lists. Create and update refuse the rest with a 400
  * naming them; a key that already stores one (granted before a channel
  * change) keeps it through rotation.
@@ -73,7 +76,12 @@ export function assertApiKeyGrantsInReleaseChannel(
   const outside = requestedGrants.filter(
     (grant) =>
       !isActionInReleaseChannel(grant, (module) =>
-        isModuleInReleaseChannel(channel.releaseChannel, module, channel.rampProviderMaturity)
+        isModuleOpenToOrganization(
+          channel.releaseChannel,
+          module,
+          channel.previewModules,
+          channel.rampProviderMaturity
+        )
       )
   );
   if (outside.length > 0) {

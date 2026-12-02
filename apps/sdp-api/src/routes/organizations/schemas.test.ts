@@ -11,6 +11,16 @@ describe("updateOrgSchema settings", () => {
     });
   });
 
+  it("never lets an organization write the operator-only entitlements Clerk syncs", () => {
+    for (const settings of [
+      { previewModules: ["earn"] },
+      { enableProductionProject: true },
+      { earnJurisdictionOverrides: ["ondo"] },
+    ]) {
+      expect(updateOrgSchema.safeParse({ settings }).success, JSON.stringify(settings)).toBe(false);
+    }
+  });
+
   it("accepts the default environment", () => {
     const input = { settings: { defaultEnvironment: "sandbox" } };
 

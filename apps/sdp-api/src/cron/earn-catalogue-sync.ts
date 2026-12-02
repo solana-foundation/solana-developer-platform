@@ -44,7 +44,6 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { CLUSTER_BY_SDP_ENVIRONMENT, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import type { EarnRepository } from "@/db/repositories/earn.repository";
 import { createEarnRepository } from "@/db/repositories/repository-factory";
-import { isEarnEnabled } from "@/lib/feature-flags";
 import { productionProjectsAllowed, sandboxProjectsAllowed } from "@/lib/production-entitlement";
 import { runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import type { KVStore } from "@/runtime/kv";
@@ -61,6 +60,7 @@ import { earnProviderEndpointUrls } from "@/services/earn/cluster-rpc";
 import { EARN_CREDENTIAL_ENV_KEYS } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
 import { defineCron } from "./define-cron";
+import { isEarnServed, whileEarnServed } from "./earn-served";
 
 // Every run claims this Redis slot first, so exactly one run per hourly window
 // syncs (a Worker boot run, the scheduled run, two Workers overlapping during a
@@ -771,8 +771,8 @@ export const earnCatalogueSyncCron = defineCron({
   schedule: "*/5 * * * *",
   scope: "global",
   effect: "observes",
-  enabled: isEarnEnabled,
-  run: syncEarnCatalogueIfDue,
+  enabled: isEarnServed,
+  run: whileEarnServed("sync-earn-catalogue", syncEarnCatalogueIfDue),
   runOnStart: true,
 });
 

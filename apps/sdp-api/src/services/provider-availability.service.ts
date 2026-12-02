@@ -57,6 +57,7 @@ import {
   isModuleAvailable,
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
+import { isModuleInPrivatePreviewOn } from "@/lib/private-preview";
 import { isSelfHostedDeployment } from "@/lib/runtime-env";
 import { logEvent } from "@/runtime/money-path-events";
 import { isManagedRampConfigured } from "@/services/ramps/runtime";
@@ -620,7 +621,30 @@ export async function getProviderAvailability(
   organizationId: string,
   options: ProviderAvailabilityOptions
 ): Promise<OrganizationProviderAvailabilityResponse> {
-  const organization = await getOrganizationTierState(db, organizationId);
+  return buildProviderAvailability(
+    env,
+    await getOrganizationTierState(db, organizationId),
+    options
+  );
+}
+
+/**
+ * Whether Earn is open to the organization on this deployment: the release channel runs it, or
+ * it is a private preview the organization's allowlist names (ADR 0005).
+ */
+function isEarnOpenToOrganization(env: Env, settings: OrganizationSettings | null): boolean {
+  return (
+    isEarnEnabled(env) ||
+    (isModuleInPrivatePreviewOn(env, "earn") && (settings?.previewModules ?? []).includes("earn"))
+  );
+}
+
+function buildProviderAvailability(
+  env: Env,
+  organization: { tier: OrganizationTier; settings: OrganizationSettings | null },
+  options: ProviderAvailabilityOptions
+): OrganizationProviderAvailabilityResponse {
+  const earnOpen = isEarnOpenToOrganization(env, organization.settings);
   const entitlements = resolveOrganizationProviderEntitlements(
     organization.settings?.providerOverrides
   );
@@ -638,7 +662,7 @@ export async function getProviderAvailability(
       ramps: buildAvailabilityEntries(entitlements.ramps, configured.ramps, (provider) =>
         isRampProviderAvailable(env, provider, options.rampProviderMaturity)
       ),
-      earn: buildAvailabilityEntries(entitlements.earn, configured.earn, () => isEarnEnabled(env)),
+      earn: buildAvailabilityEntries(entitlements.earn, configured.earn, () => earnOpen),
     },
   };
 }
@@ -796,6 +820,8 @@ interface ProjectProviderFacts {
   scope: ProjectProviderScope;
   environment: SdpEnvironment;
   availability: OrganizationProviderAvailabilityResponse;
+  /** Whether Earn is open to the organization: in channel, or an allowlisted private preview. */
+  earnOpen: boolean;
 }
 
 const CUSTODY_MODE_LABELS = {
@@ -867,15 +893,13 @@ async function loadProjectProviderFacts(
   db: DatabaseExecutor,
   scope: ProjectProviderScope
 ): Promise<ProjectProviderFacts> {
+  const environment = await loadActiveProjectEnvironment(db, scope);
+  const organization = await getOrganizationTierState(db, scope.organizationId);
   return {
     scope: { organizationId: scope.organizationId, projectId: scope.projectId },
-    environment: await loadActiveProjectEnvironment(db, scope),
-    availability: await getProviderAvailability(
-      env,
-      db,
-      scope.organizationId,
-      MANIFEST_RAMP_MATURITY
-    ),
+    environment,
+    availability: buildProviderAvailability(env, organization, MANIFEST_RAMP_MATURITY),
+    earnOpen: isEarnOpenToOrganization(env, organization.settings),
   };
 }
 
@@ -1151,7 +1175,7 @@ function decideProjectProvider(
       });
     case "earn":
       return decideStagedProvider(facts, request, {
-        inReleaseChannel: isEarnEnabled(env),
+        inReleaseChannel: facts.earnOpen,
         offered: isEarnRequestOffered(request),
         entry: facts.availability.providers.earn[request.provider],
         configured: isProviderConfiguredForProject(env, facts, request.family, request.provider),

@@ -39,6 +39,7 @@ import {
 import { address } from "@solana/kit";
 import { z } from "zod";
 import { isEarnEnabled } from "@/lib/feature-flags";
+import { isModuleInPrivatePreviewOn } from "@/lib/private-preview";
 import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
@@ -226,12 +227,12 @@ export function detectMintDrift(
 }
 
 /**
- * Error wherever Earn is enabled, and wherever that cannot be read either, so
- * the skip can never pass for routine where the guard was supposed to run.
+ * Error wherever Earn is served (its channel, or a private preview), and wherever that cannot
+ * be read either, so the skip can never pass for routine where the guard was supposed to run.
  */
 function skipLevel(env: Env): "error" | "info" {
   try {
-    return isEarnEnabled(env) ? "error" : "info";
+    return isEarnEnabled(env) || isModuleInPrivatePreviewOn(env, "earn") ? "error" : "info";
   } catch {
     return "error";
   }
