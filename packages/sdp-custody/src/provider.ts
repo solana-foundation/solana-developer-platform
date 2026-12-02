@@ -1,6 +1,6 @@
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { Address, Transaction } from "@solana/kit";
-import type { Proposal, SignResult } from "#/outcome";
+import type { Proposal, SignResult, Transfer } from "#/outcome";
 
 /** One request in a provider's own vocabulary. It carries no auth and no host: the sender adds both. */
 export interface ProviderRequest {
@@ -41,6 +41,30 @@ export interface CreateProposalRequest extends SignRequest {
   externalId: string;
 }
 
+export interface CreateTransferRequest {
+  /** SDP's own id for the transfer, sent so an unanswered create can be found again. */
+  externalId: string;
+  wallet: WalletRef;
+  /** The provider's id for the asset to move. */
+  assetId: string;
+  destinationAddress: string;
+  /** A decimal amount of the asset. */
+  amount: string;
+  note: string;
+}
+
+/** What a transfer was created for: an answer about any other request is not a verdict. */
+export interface TransferExpectation {
+  wallet: WalletRef;
+  assetId: string;
+}
+
+/** A Custody Proposal as the provider names it, with no verdict and never a signature. */
+export interface ProposalStatus {
+  providerId: string;
+  providerStatus: string;
+}
+
 export interface ProposalRef {
   by: "provider_id" | "external_id";
   id: string;
@@ -68,7 +92,20 @@ export interface CustodyProviderDefinition {
      * proposal was created for: an answer about any other request is not a verdict.
      */
     read(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<Proposal | null>;
+    /**
+     * The proposal's id and status in the provider's own words, for a caller that only records
+     * them. Null when the provider holds none; an answer about another request throws.
+     */
+    status(send: Send, ref: ProposalRef, wallet: WalletRef): Promise<ProposalStatus | null>;
     /** Whether the provider took the cancellation request. That is not proof the proposal is cancelled. */
+    cancel(send: Send, providerId: string): Promise<boolean>;
+  };
+  /** A transfer the provider builds, signs and broadcasts itself. */
+  transfer?: {
+    create(send: Send, request: CreateTransferRequest): Promise<Transfer>;
+    /** Null when the provider holds no transfer under that reference. */
+    read(send: Send, ref: ProposalRef, expected: TransferExpectation): Promise<Transfer | null>;
+    /** Whether the provider took the cancellation request. That is not proof the transfer is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
   };
 }

@@ -9,6 +9,7 @@ import type {
   TransferProposalIntent,
 } from "@/services/custody/signing/admitted-proposer";
 import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
+import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import { createSigningService } from "@/services/custody/signing.service";
 import type { Env } from "@/types/env";
 
@@ -119,6 +120,22 @@ export async function createOrgTransferProposalCanceller(
   binding: TransferProposalIntent & { sourceAddress: string | null }
 ): Promise<CustodyProposalCanceller> {
   return createSigningService(env).getTransferProposalCancellerForWalletRecord(
+    orgId,
+    projectId,
+    custodyWalletId,
+    binding
+  );
+}
+
+/** Read-and-cancel recovery for a recorded signing proposal. It never creates one or returns a signature. */
+export async function createOrgSigningProposalObserver(
+  env: Env,
+  orgId: string,
+  projectId: string,
+  custodyWalletId: string,
+  binding: TransferProposalIntent & { sourceAddress: string | null }
+): Promise<SigningProposalObserver> {
+  return createSigningService(env).getSigningProposalObserverForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,

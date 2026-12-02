@@ -79,7 +79,7 @@ const KEYCHAIN_SDKS = [
 export const CAPABILITIES = [
   {
     id: "earn-transaction-proposal",
-    why: "Creates sign-only Earn transaction proposals; the implemented admission waist owns account and authority checks.",
+    why: "Creates, reads and cancels sign-only proposals; only Earn's admitted proposer and the signing proposal recovery may.",
     symbols: [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
@@ -87,34 +87,21 @@ export const CAPABILITIES = [
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
-    allow: [`${API}/services/custody/signing/admitted-transaction-proposer.ts`],
+    allow: [
+      `${API}/services/custody/signing/admitted-transaction-proposer.ts`,
+      `${API}/services/custody/signing/signing-proposal-observer.ts`,
+    ],
   },
   {
     id: "fireblocks-native-transfer",
-    why: "Creates a provider-signed payment; only the custody waist's proposer may (PRO-2435 D2).",
+    why: "Creates and cancels provider-signed payments; only the custody waist's proposer and its recovery may (PRO-2435 D2, D4).",
     symbols: [
       {
-        file: "packages/sdp-custody/src/providers/fireblocks/transfers.ts",
-        name: "createFireblocksTransfer",
+        file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
+        name: "createFireblocksTransfersFromCredential",
       },
     ],
-    owners: [CUSTODY_PACKAGE],
-    allow: [`${API}/services/custody/signing/admitted-proposer.ts`],
-  },
-  {
-    id: "fireblocks-transfer-cancellation",
-    why: "Cancels a provider transaction; only the account-bound custody waist may (PRO-2435 D4).",
-    symbols: [
-      {
-        file: "packages/sdp-custody/src/providers/fireblocks/transfers.ts",
-        name: "cancelFireblocksTransfer",
-      },
-      {
-        file: "packages/sdp-custody/src/providers/fireblocks/transfers.ts",
-        name: "cancelFireblocksTransaction",
-      },
-    ],
-    owners: [CUSTODY_PACKAGE],
+    owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
     allow: [`${API}/services/custody/signing/admitted-proposer.ts`],
   },
   {
@@ -132,8 +119,15 @@ export const CAPABILITIES = [
     symbols: [
       { file: `${API}/services/custody/signing/admitted-proposer.ts`, name: "proposalRecovery" },
       { file: `${API}/services/custody/signing/admitted-proposer.ts`, name: "proposalCanceller" },
+      {
+        file: `${API}/services/custody/signing/signing-proposal-observer.ts`,
+        name: "signingProposalObserver",
+      },
     ],
-    owners: [`${API}/services/custody/signing/admitted-proposer.ts`],
+    owners: [
+      `${API}/services/custody/signing/admitted-proposer.ts`,
+      `${API}/services/custody/signing/signing-proposal-observer.ts`,
+    ],
     allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
   },
   {
@@ -178,6 +172,7 @@ export const CAPABILITIES = [
     symbols: [
       { file: `${API}/services/custody/signing/wallet-signer.ts`, name: "walletSigner" },
       { file: `${API}/services/custody/signing/wallet-signer.ts`, name: "custodyProposals" },
+      { file: `${API}/services/custody/signing/wallet-signer.ts`, name: "custodyTransfers" },
     ],
     owners: [`${API}/services/custody/signing/wallet-signer.ts`],
     allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],

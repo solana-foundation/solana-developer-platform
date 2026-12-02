@@ -35,7 +35,9 @@ import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config"
 import type { ProposalTracking } from "./sign-with-wallet";
 import {
   type CustodyProposals,
+  type CustodyTransfers,
   custodyProposals,
+  custodyTransfers,
   type DefinedCustodyProvider,
   hasCustodyDefinition,
   type WalletSignerFactory,
@@ -444,6 +446,22 @@ export async function createFireblocksProposalsFromCredential(
   admit: () => Promise<void>
 ): Promise<CustodyProposals> {
   return custodyProposals({
+    provider: "fireblocks",
+    custodyMode: "byok",
+    sender: await createCustodySender({ provider: "fireblocks", ...credential }),
+    admit,
+  });
+}
+
+/**
+ * The transfer handlers of a BYOK Fireblocks Connection's credential, for the admitted proposer
+ * and its recovery. `admit` runs before every create.
+ */
+export async function createFireblocksTransfersFromCredential(
+  credential: { apiKey: string; apiSecretPem: string },
+  admit: () => Promise<void>
+): Promise<CustodyTransfers> {
+  return custodyTransfers({
     provider: "fireblocks",
     custodyMode: "byok",
     sender: await createCustodySender({ provider: "fireblocks", ...credential }),

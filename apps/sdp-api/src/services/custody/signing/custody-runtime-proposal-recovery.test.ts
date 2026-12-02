@@ -389,9 +389,11 @@ describe("retained proposal recovery waist", () => {
             }
       )
     );
-    await expect(controller.read("xfr_original")).resolves.toMatchObject({
-      id: "provider-transaction",
-      status: "PENDING_SIGNATURE",
+    await expect(controller.read("xfr_original")).resolves.toEqual({
+      phase: "pending",
+      providerId: "provider-transaction",
+      providerStatus: "PENDING_SIGNATURE",
+      providerSubStatus: null,
     });
     const access = await controller.prepare();
     await expect(controller.cancel("xfr_original", access)).resolves.toBe(true);

@@ -3860,6 +3860,10 @@ walletId is the Provider wallet ID to check, required. Ambiguous Provider IDs ar
 
   Same fields as `400`.
 
+- **`503`** Service Unavailable
+
+  Same fields as `400`.
+
 ## Example request
 
 ```bash tab="cURL"

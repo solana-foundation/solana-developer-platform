@@ -9,6 +9,7 @@ import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
+import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import {
   getAbortablePromise,
   type SignatureDictionary,
@@ -70,17 +71,29 @@ function boundClient(
 }
 
 export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;
+export type CustodyTransfers = NonNullable<CustodyClient["transfer"]>;
+
+interface HandlerSetup {
+  provider: DefinedCustodyProvider;
+  custodyMode: CustodyMode;
+  sender: Sender;
+  admit: () => Promise<void>;
+}
+
+/** A provider's transfer handlers, for a transfer the provider builds and sends itself. `admit` runs before every create. */
+export function custodyTransfers(setup: HandlerSetup): CustodyTransfers {
+  const { transfer } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
+  if (!transfer) {
+    throw new SigningError("Custody provider offers no transfers", "PROVIDER_NOT_CONFIGURED");
+  }
+  return transfer;
+}
 
 /**
  * A provider's Custody Proposal handlers, for a flow that keeps a proposal across requests
  * instead of waiting for its signature inside one. `admit` runs before every create.
  */
-export function custodyProposals(setup: {
-  provider: DefinedCustodyProvider;
-  custodyMode: CustodyMode;
-  sender: Sender;
-  admit: () => Promise<void>;
-}): CustodyProposals {
+export function custodyProposals(setup: HandlerSetup): CustodyProposals {
   const { proposal } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
   if (!proposal) {
     throw new SigningError("Custody provider offers no proposals", "PROVIDER_NOT_CONFIGURED");
@@ -179,6 +192,12 @@ function throwApiError(cause: unknown, signal: AbortSignal): never {
   throw cause;
 }
 
+/** A read that found no verdict yet: the request is still waiting, or the read carries none. */
+function isUndecidedRead(record: ProviderCallRecord & { outcome: "succeeded" }): boolean {
+  if (record.operation !== "proposal.read" && record.operation !== "transfer.read") return false;
+  return record.verdict === null || !isTerminalCustodyProposalPhase(record.verdict.phase);
+}
+
 function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {
   const startedAt = Date.now() - record.durationMs;
   if (record.outcome === "failed") {
@@ -188,8 +207,8 @@ function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails)
       `Custody provider verdict: failed (${record.verdict.providerStatus})`
     );
     logVendorCallFailure(record.provider, record.operation, refusal, startedAt, details);
-  } else if (record.operation !== "proposal.read" || record.verdict?.phase !== "pending") {
-    // A proposal is read every second while it waits; only a read that decides it is logged.
+  } else if (!isUndecidedRead(record)) {
+    // A proposal or transfer is read many times while it waits; only a read that decides it is logged.
     logVendorCallSuccess(record.provider, record.operation, startedAt, details);
   }
 }

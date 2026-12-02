@@ -1,5 +1,11 @@
-import { FireblocksApiError } from "@sdp/custody/providers/fireblocks/http";
-import type { FireblocksTransferResult } from "@sdp/custody/providers/fireblocks/transfers";
+import { CUSTODY_CLUSTER_CONFIG } from "@sdp/custody/cluster-config";
+import {
+  isProviderRefusal,
+  ProviderCallError,
+  type ProviderRefusal,
+  type Transfer,
+  type TransferSettlement,
+} from "@sdp/custody/outcome";
 import { compareDecimalAmounts, parseDecimalAmount } from "@sdp/solana/amount";
 import {
   type CustodyProposalEvent,
@@ -7,10 +13,6 @@ import {
   isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
 import {
-  fireblocksPaymentStatus,
-  isFireblocksPolicyRefusal,
-  isFireblocksProposalCancellable,
-  isFireblocksTransactionCancellable,
   isFireblocksTransactionCancelled,
   isFireblocksTransactionFailed,
 } from "@sdp/types/fireblocks";
@@ -67,14 +69,25 @@ export function isFireblocksTransfer(row: PaymentTransferRow): boolean {
   return row.provider_data.fireblocksTransfer !== undefined;
 }
 
-function providerFailure(result: FireblocksTransferResult): string {
-  const subStatus =
-    result.subStatus && /^[A-Z0-9_]{1,100}$/.test(result.subStatus) ? ` (${result.subStatus})` : "";
+function providerFailure(transfer: Transfer): string {
+  const subStatus = transfer.providerSubStatus === null ? "" : ` (${transfer.providerSubStatus})`;
   const next =
-    result.status === "BLOCKED"
+    transfer.providerStatus === "BLOCKED"
       ? " Check this transfer's approval and destination rules in Fireblocks."
       : " Review this transaction in Fireblocks.";
-  return `Fireblocks ${result.status}${subStatus}.${next}`;
+  return `Fireblocks ${transfer.providerStatus}${subStatus}.${next}`;
+}
+
+/** Whether a fee was charged in SOL, under either cluster's name for it. */
+function isSolFeeAsset(asset: string): boolean {
+  return Object.values(CUSTODY_CLUSTER_CONFIG).some(
+    (cluster) => cluster.fireblocks.nativeAsset === asset
+  );
+}
+
+interface FailureRecord {
+  error: string;
+  providerData: { executionFailure?: { code: "CUSTODY_POLICY_REFUSED" } };
 }
 
 /**
@@ -82,87 +95,84 @@ function providerFailure(result: FireblocksTransferResult): string {
  * refusal's message and code, so the row, the dashboard and a replay of its key read like a
  * refused signature (HOO-2478); any other failure keeps Fireblocks' status.
  */
-function failureRecord(result: FireblocksTransferResult): {
-  error: string;
-  providerData: { executionFailure?: { code: "CUSTODY_POLICY_REFUSED" } };
-} {
-  if (isFireblocksPolicyRefusal(result)) {
+function failureRecord(transfer: Transfer): FailureRecord {
+  if (transfer.phase === "failed" && transfer.reason === "policy") {
     return {
       error: custodyPolicyRefusalMessage("fireblocks"),
       providerData: { executionFailure: { code: "CUSTODY_POLICY_REFUSED" } },
     };
   }
-  return { error: providerFailure(result), providerData: {} };
+  return { error: providerFailure(transfer), providerData: {} };
 }
 
+/**
+ * What a payment records when the provider refused to create its transfer. Every other failed
+ * create may have been accepted and leaves the payment for recovery, which finds the transfer
+ * by the payment's id.
+ */
+const CREATE_REFUSAL_MESSAGES = {
+  credential:
+    "Fireblocks refused this API user. Check the API user's permissions for this vault and transfer.",
+  rate_limited:
+    "Fireblocks is limiting requests for this workspace. Try the payment again shortly.",
+  rejected:
+    "Fireblocks rejected this transfer request. Check the destination and the workspace's transfer policy.",
+} as const satisfies Record<ProviderRefusal, string>;
+
+/**
+ * Records a provider verdict on the payment. `detail` is false for the answer to a create, which
+ * carries no settlement: only a read can settle a payment. A read already refused any
+ * transaction that is not this payment's transfer.
+ */
 async function persistResult(
   ledger: ProposalLedger,
   row: PaymentTransferRow,
-  result: FireblocksTransferResult,
+  transfer: Transfer,
   detail: boolean,
   now: number,
   proposal: CustodyProposalRow
 ): Promise<ProposalEventResult> {
-  const intent = fireblocksProposalBindingSchema.parse(proposal.binding);
-  if (row.provider_reference && row.provider_reference !== result.id)
+  if (row.provider_reference && row.provider_reference !== transfer.providerId)
     throw conflict("Fireblocks transaction identity changed");
-  if (
-    detail &&
-    (result.externalTxId !== row.id ||
-      result.operation !== "TRANSFER" ||
-      result.assetId !== intent.assetId ||
-      result.source?.type !== "VAULT_ACCOUNT" ||
-      result.source.id !== intent.vaultAccountId)
-  )
-    throw conflict("Fireblocks transaction does not match the payment intent");
-  let signature: string | undefined;
-  if (result.txHash) {
-    assertIsSignature(result.txHash);
-    signature = result.txHash;
-  }
-  // A hash during approval/broadcast can still be replaced. Only COMPLETED is a chain verdict.
-  const completed = detail && result.status === "COMPLETED" && signature !== undefined;
-  if (completed) {
-    if (row.signature !== null && row.signature !== signature)
+  const settlement = detail && transfer.phase === "completed" ? transfer.settlement : null;
+  if (settlement) {
+    if (row.signature !== null && row.signature !== settlement.signature)
       throw conflict("Fireblocks settlement signature changed");
-    assertSettlement(row, result);
+    assertSettlement(row, settlement);
   }
   let fee: number | undefined;
-  if (
-    completed &&
-    (result.feeCurrency === "SOL" || result.feeCurrency === "SOL_TEST") &&
-    typeof result.feeInfo?.networkFee === "string"
-  ) {
+  if (settlement?.networkFee && isSolFeeAsset(settlement.networkFee.asset)) {
     try {
-      const lamports = parseDecimalAmount(result.feeInfo.networkFee, 9);
+      const lamports = parseDecimalAmount(settlement.networkFee.amount, 9);
       if (lamports <= BigInt(Number.MAX_SAFE_INTEGER)) fee = Number(lamports);
     } catch {
       /* An unavailable fee must not prevent recording a confirmed payment. */
     }
   }
-  const status = fireblocksPaymentStatus(result.status, completed);
-  const refusal = proposal.state.refusal;
-  const failure = status === "failed" ? failureRecord(result) : null;
-  // A terminal provider cancellation closes the refusal. Its acknowledgment alone never does.
-  if (failure && refusal && isFireblocksTransactionCancelled(result.status)) {
-    failure.error = refusal.message;
-  }
   let phase: Extract<CustodyProposalEvent, { type: "observed" }>["phase"];
-  switch (status) {
-    case "confirmed":
-      phase = "completed";
+  let failure: FailureRecord | null = null;
+  switch (transfer.phase) {
+    case "completed":
+      // Completion reported by a create answer settles nothing: the next read does.
+      phase = settlement ? "completed" : "executing";
       break;
     case "failed":
-      phase = isFireblocksTransactionCancelled(result.status) ? "cancelled" : "failed";
+    case "cancelled":
+      phase = transfer.phase;
+      failure = failureRecord(transfer);
       break;
-    case "processing":
-      phase = isFireblocksTransactionCancellable(result.status) ? "pending" : "executing";
+    case "pending":
+    case "executing":
+      phase = transfer.phase;
       break;
     default: {
-      const exhaustive: never = status;
+      const exhaustive: never = transfer;
       return exhaustive;
     }
   }
+  // A terminal provider cancellation closes the refusal. Its acknowledgment alone never does.
+  const refusal = proposal.state.refusal;
+  if (failure && refusal && transfer.phase === "cancelled") failure.error = refusal.message;
   return applyProposalEvent(
     ledger,
     row,
@@ -171,13 +181,12 @@ async function persistResult(
       type: "observed",
       at: new Date(now).toISOString(),
       phase,
-      providerTransactionId: result.id,
-      providerStatus: result.status,
-      providerSubStatus:
-        result.subStatus && /^[A-Z0-9_]{1,100}$/.test(result.subStatus) ? result.subStatus : null,
+      providerTransactionId: transfer.providerId,
+      providerStatus: transfer.providerStatus,
+      providerSubStatus: transfer.providerSubStatus,
     },
     {
-      signature: completed ? signature : undefined,
+      signature: settlement?.signature,
       fee,
       error: failure?.error ?? null,
       providerData: failure?.providerData,
@@ -261,10 +270,10 @@ export async function submitProposedTransfer(
       );
       throw refusal;
     }
-    // A timeout, duplicate-ID conflict, invalid response, or DB failure may follow acceptance.
-    // Keep the claim and recover by externalTxId; never turn uncertainty into permission to resend.
-    if (error instanceof FireblocksApiError && [400, 401, 403, 422, 429].includes(error.status)) {
-      const message = `${error.message}. Check the API user's permissions and Fireblocks destination policy.`;
+    // Anything but a refusal may follow acceptance: keep the claim and recover by the payment's
+    // id. Uncertainty is never permission to resend.
+    if (error instanceof ProviderCallError && isProviderRefusal(error)) {
+      const refused = CREATE_REFUSAL_MESSAGES[error.kind];
       return (
         await recordSubmissionRefusal(
           ledger,
@@ -273,9 +282,9 @@ export async function submitProposedTransfer(
           {
             type: "submission_refused",
             at: new Date().toISOString(),
-            error: message,
+            error: refused,
           },
-          { error: message }
+          { error: refused }
         )
       ).transfer;
     }
@@ -287,11 +296,11 @@ export async function submitProposedTransfer(
   }
 }
 
-/** Validates provider binding and exact settlement before the shared transition. */
+/** Validates exact settlement before the shared transition; the read already refused any other transaction. */
 export async function applyProposalObservation(
   ledger: ProposalLedger,
   row: PaymentTransferRow,
-  result: FireblocksTransferResult | null,
+  result: Transfer | null,
   now: number,
   proposal: CustodyProposalRow
 ): Promise<ProposalEventResult> {
@@ -375,7 +384,7 @@ export async function reconcileRecordedProposalOutcome(
 export async function recordProposalObservation(
   ledger: ProposalLedger,
   row: PaymentTransferRow,
-  result: FireblocksTransferResult | null,
+  result: Transfer | null,
   now: number,
   proposal: CustodyProposalRow
 ): Promise<PaymentTransferRow> {
@@ -477,11 +486,7 @@ export async function cancelPendingFireblocksTransfer(
   const { before, current } = await observeManualCancellation(ledger, row, proposal, (externalId) =>
     canceller.read(externalId)
   );
-  if (
-    !current.written ||
-    current.transfer.status !== "processing" ||
-    !isFireblocksProposalCancellable(before.status)
-  )
+  if (!current.written || current.transfer.status !== "processing" || before.phase !== "pending")
     return { acknowledged: false, row: current.transfer };
   const requestedAt = new Date().toISOString();
   const requested = await ledger.repo.updateTransfer({
@@ -495,7 +500,7 @@ export async function cancelPendingFireblocksTransfer(
   if (requested === null) return { acknowledged: false, row: await currentRow(ledger.repo, row) };
   let acknowledged = false;
   try {
-    acknowledged = await canceller.cancel(before.id, access);
+    acknowledged = await canceller.cancel(before.providerId, access);
   } catch (error) {
     getLogger().warn(
       { transferId: row.id, ...describeError(error) },
@@ -531,8 +536,8 @@ async function observeManualCancellation(
   ledger: ProposalLedger,
   row: PaymentTransferRow,
   proposal: CustodyProposalRow,
-  read: (externalId: string) => Promise<FireblocksTransferResult | null>
-): Promise<{ before: FireblocksTransferResult; current: ProposalEventResult }> {
+  read: (externalId: string) => Promise<Transfer | null>
+): Promise<{ before: Transfer; current: ProposalEventResult }> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const before = await read(row.id);
     if (before === null)
@@ -551,20 +556,17 @@ async function observeManualCancellation(
 }
 
 /** A provider completion must prove the exact net recipient and decimal amount. */
-function assertSettlement(row: PaymentTransferRow, result: FireblocksTransferResult): void {
-  // Fireblocks may omit destinationAddress before confirmation. A completed
-  // transfer must prove the exact destination and net payment, using decimal
-  // strings rather than the deprecated floating-point amount fields.
-  const amounts = result.amountInfo;
+function assertSettlement(row: PaymentTransferRow, settlement: TransferSettlement): void {
+  const { amount, netAmount, requestedAmount } = settlement;
   if (
-    result.destinationAddress !== row.destination_address ||
+    settlement.destinationAddress === null ||
+    settlement.destinationAddress !== row.destination_address ||
     !row.amount ||
-    !amounts?.amount ||
-    !amounts.netAmount ||
-    compareDecimalAmounts(amounts.amount, row.amount) !== 0 ||
-    compareDecimalAmounts(amounts.netAmount, row.amount) !== 0 ||
-    (amounts.requestedAmount != null &&
-      compareDecimalAmounts(amounts.requestedAmount, row.amount) !== 0)
+    !amount ||
+    !netAmount ||
+    compareDecimalAmounts(amount, row.amount) !== 0 ||
+    compareDecimalAmounts(netAmount, row.amount) !== 0 ||
+    (requestedAmount !== null && compareDecimalAmounts(requestedAmount, row.amount) !== 0)
   )
     throw conflict("Fireblocks settlement does not match the payment destination and amount");
 }

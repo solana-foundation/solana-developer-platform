@@ -4,20 +4,20 @@ import { parseAnswer, unexpectedAnswer } from "#/outcome";
 
 describe("unexpectedAnswer", () => {
   it.each([
-    [401, "credential", false],
-    [403, "credential", false],
-    [429, "rate_limited", false],
-    [408, "provider_fault", true],
-    [500, "provider_fault", true],
-    [409, "conflict", true],
-    [400, "rejected", false],
-    [404, "rejected", false],
-    [204, "unreadable_answer", true],
-  ] as const)("classifies HTTP %i as %s", (status, kind, mayHaveExecuted) => {
+    [401, "credential", "refused"],
+    [403, "credential", "refused"],
+    [429, "rate_limited", "refused"],
+    [408, "provider_fault", "unknown"],
+    [500, "provider_fault", "unknown"],
+    [409, "conflict", "unknown"],
+    [400, "rejected", "refused"],
+    [404, "rejected", "refused"],
+    [204, "unreadable_answer", "unknown"],
+  ] as const)("classifies HTTP %i as %s, outcome %s", (status, kind, outcome) => {
     expect(unexpectedAnswer({ status, body: null })).toMatchObject({
       kind,
       httpStatus: status,
-      mayHaveExecuted,
+      outcome,
     });
   });
 });
@@ -30,7 +30,7 @@ describe("parseAnswer", () => {
       expect.objectContaining({
         kind: "unreadable_answer",
         httpStatus: 200,
-        mayHaveExecuted: true,
+        outcome: "unknown",
       })
     );
   });

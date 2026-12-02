@@ -1,8 +1,7 @@
 import { generateKeyPairSync } from "node:crypto";
-import type { CustodyProvisioningRuntime } from "@sdp/custody/shared/runtime";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { generateKeyPairSigner } from "@solana/kit";
-import { aroundEach, describe, expect, it, vi } from "vitest";
+import { afterEach, aroundEach, describe, expect, it, vi } from "vitest";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
 import { required } from "@/test/helpers/required";
 import {
@@ -12,7 +11,6 @@ import {
   proposalCanceller,
   proposalReader,
   proposalRecovery,
-  proposalRuntime,
 } from "./admitted-proposer";
 
 const FIREBLOCKS_API = "https://sandbox-api.fireblocks.io";
@@ -53,83 +51,100 @@ const context = {
 };
 const admitted: MoneyAdmissionDecision = { admitted: true };
 const refused: MoneyAdmissionDecision = { admitted: false, reason: "movement_disabled" };
+/** Fireblocks' answer about the transfer SDP created as xfr_1 from vault 0. */
+const detail = {
+  id: "provider-transaction",
+  externalTxId: request.externalId,
+  status: "PENDING_SIGNATURE",
+  operation: "TRANSFER",
+  assetId: intent.assetId,
+  source: { type: "VAULT_ACCOUNT", id: intent.vaultAccountId },
+};
 
-function runtime() {
-  const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) =>
-    Response.json(
-      init?.method === "POST"
-        ? { id: "fb-1", status: "SUBMITTED" }
-        : { id: "fb-1", status: "PENDING_AUTHORIZATION", externalTxId: "xfr_1" }
-    )
-  );
-  return {
-    fetch,
-    runtime: {
-      ...proposalRuntime,
-      fetch,
-      sleep: async () => {},
-    },
-  };
+/** Fireblocks answering a create, a read of `read`, and a cancellation. */
+function fireblocks(read: Record<string, unknown>) {
+  return vi.spyOn(globalThis, "fetch").mockImplementation(async (url, init) => {
+    if (init?.method !== "POST") return Response.json(read);
+    return Response.json(
+      String(url).endsWith("/cancel") ? { success: true } : { id: "fb-1", status: "SUBMITTED" }
+    );
+  });
+}
+
+function sent(fetch: ReturnType<typeof fireblocks>) {
+  return fetch.mock.calls.map(([url, init]) => [String(url), required(init).method]);
 }
 
 aroundEach((runTest) => runInClusterScope({ projectId: "prj_1", environment: "sandbox" }, runTest));
+afterEach(() => vi.restoreAllMocks());
 
 describe("admittedTransferProposer", () => {
   it("refuses before any provider request when the waist's live decision refuses", async () => {
-    const { fetch, runtime: rt } = runtime();
-    const loadPropose = vi.fn(async () => access);
+    const fetch = fireblocks(detail);
     const proposer = admittedTransferProposer(
-      { prepare: async () => access, propose: loadPropose },
+      { prepare: async () => access, propose: async () => access },
       async () => refused,
-      context,
-      rt
+      context
     );
-    const error = await proposer.propose(request).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ProposalNotSentError);
+    await expect(proposer.propose(request)).rejects.toBeInstanceOf(ProposalNotSentError);
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("refuses before any provider request when the live Connection no longer matches the intent", async () => {
-    const { fetch, runtime: rt } = runtime();
+    const fetch = fireblocks(detail);
     const proposer = admittedTransferProposer(
       {
         prepare: async () => access,
         propose: async () => ({ ...access, accountFingerprint: "another-account" }),
       },
       async () => admitted,
-      context,
-      rt
+      context
     );
-    const error = await proposer.propose(request).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(ProposalNotSentError);
+    await expect(proposer.propose(request)).rejects.toBeInstanceOf(ProposalNotSentError);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it("refuses before any provider request when the live credential cannot be used", async () => {
+    const fetch = fireblocks(detail);
+    const proposer = admittedTransferProposer(
+      {
+        prepare: async () => access,
+        propose: async () => ({ ...access, apiSecretPem: "not a private key" }),
+      },
+      async () => admitted,
+      context
+    );
+    await expect(proposer.propose(request)).rejects.toBeInstanceOf(ProposalNotSentError);
     expect(fetch).not.toHaveBeenCalled();
   });
 
   it("decides admission once per proposal and POSTs exactly once with the SDP id as externalTxId", async () => {
-    const { fetch, runtime: rt } = runtime();
+    const fetch = fireblocks(detail);
     const decide = vi.fn(async () => admitted);
     const loadPrepare = vi.fn(async () => access);
     const loadPropose = vi.fn(async () => access);
     const proposer = admittedTransferProposer(
       { prepare: loadPrepare, propose: loadPropose },
       decide,
-      context,
-      rt
+      context
     );
-    await expect(proposer.propose(request)).resolves.toMatchObject({
-      id: "fb-1",
-      status: "SUBMITTED",
+    await expect(proposer.propose(request)).resolves.toEqual({
+      phase: "pending",
+      providerId: "fb-1",
+      providerStatus: "SUBMITTED",
+      providerSubStatus: null,
     });
     expect(decide).toHaveBeenCalledTimes(1);
     // Proposing reads the credential fresh; nothing captured at prepare time is submitted.
     expect(loadPropose).toHaveBeenCalledTimes(1);
     expect(loadPrepare).not.toHaveBeenCalled();
-    const posts = fetch.mock.calls.filter(([, init]) => required(init).method === "POST");
-    expect(posts).toHaveLength(1);
-    const [url, init] = required(posts[0]);
-    expect(String(url)).toBe(`${FIREBLOCKS_API}/v1/transactions`);
-    expect(new Headers(required(init).headers).get("X-API-Key")).toBe("tenant-key");
-    expect(JSON.parse(String(required(init).body))).toEqual({
+    expect(sent(fetch)).toEqual([[`${FIREBLOCKS_API}/v1/transactions`, "POST"]]);
+    const init = required(required(fetch.mock.calls[0])[1]);
+    const headers = new Headers(init.headers);
+    expect(headers.get("X-API-Key")).toBe("tenant-key");
+    // A retried create carries the same key, so Fireblocks answers it with the first transfer.
+    expect(headers.get("Idempotency-Key")).toBe("xfr_1");
+    expect(JSON.parse(String(init.body))).toEqual({
       operation: "TRANSFER",
       externalTxId: "xfr_1",
       assetId: "SOL_TEST",
@@ -142,13 +157,12 @@ describe("admittedTransferProposer", () => {
   });
 
   it("prepares without deciding admission or sending anything", async () => {
-    const { fetch, runtime: rt } = runtime();
+    const fetch = fireblocks(detail);
     const decide = vi.fn(async () => admitted);
     const proposer = admittedTransferProposer(
       { prepare: async () => access, propose: async () => access },
       decide,
-      context,
-      rt
+      context
     );
     const prepared = await proposer.prepare({ token: "SOL", amount: "0.01", native: true });
     expect(decide).not.toHaveBeenCalled();
@@ -158,13 +172,12 @@ describe("admittedTransferProposer", () => {
   });
 
   it("refuses to prepare when the Connection's wallet is not the wallet the payment names", async () => {
-    const { fetch, runtime: rt } = runtime();
+    const fetch = fireblocks(detail);
     const { address: otherWallet } = await generateKeyPairSigner();
     const proposer = admittedTransferProposer(
       { prepare: async () => ({ ...access, publicKey: otherWallet }), propose: async () => access },
       async () => admitted,
-      context,
-      rt
+      context
     );
     await expect(
       proposer.prepare({ token: "SOL", amount: "0.01", native: true })
@@ -173,43 +186,27 @@ describe("admittedTransferProposer", () => {
   });
 
   it("gives recovery only a reader: it can GET a proposal but never create one", async () => {
-    const { fetch, runtime: rt } = runtime();
-    const reader = proposalReader(async () => access, rt);
+    const fetch = fireblocks(detail);
+    const reader = proposalReader(async () => access, intent);
     expect(Object.keys(reader)).toEqual(["read"]);
-    const result = await reader.read("xfr_1");
-    expect(result).toMatchObject({
-      id: "fb-1",
-      status: "PENDING_AUTHORIZATION",
-      externalTxId: "xfr_1",
+    await expect(reader.read(request.externalId)).resolves.toEqual({
+      phase: "pending",
+      providerId: "provider-transaction",
+      providerStatus: "PENDING_SIGNATURE",
+      providerSubStatus: null,
     });
-    expect(fetch.mock.calls.map(([url, init]) => [String(url), required(init).method])).toEqual([
+    expect(sent(fetch)).toEqual([
       [`${FIREBLOCKS_API}/v1/transactions/external_tx_id/xfr_1`, "GET"],
     ]);
   });
 });
 
 describe("proposalRecovery", () => {
-  const detail = {
-    id: "provider-transaction",
-    externalTxId: request.externalId,
-    status: "PENDING_SIGNATURE",
-    operation: "TRANSFER",
-    assetId: intent.assetId,
-    source: { type: "VAULT_ACCOUNT", id: intent.vaultAccountId },
-  };
-
-  function recoveryRuntime(patch: Record<string, unknown> = {}) {
-    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) =>
-      Response.json(init?.method === "POST" ? { success: true } : { ...detail, ...patch })
-    );
-    return { fetch, runtime: { ...proposalRuntime, fetch } };
-  }
-
   it("separates admission from read and cancellation without exposing a submission method", async () => {
-    const { fetch, runtime: rt } = recoveryRuntime();
+    const fetch = fireblocks(detail);
     const admit = vi.fn(async () => {});
     const loadAccess = vi.fn(async () => access);
-    const recovery = proposalRecovery(loadAccess, intent, admit, rt);
+    const recovery = proposalRecovery(loadAccess, intent, admit);
     expect(Object.keys(recovery).sort()).toEqual(["admit", "cancel", "prepare", "read"]);
     expect(admit).not.toHaveBeenCalled();
     expect(loadAccess).not.toHaveBeenCalled();
@@ -223,15 +220,15 @@ describe("proposalRecovery", () => {
   });
 
   it("resolves and verifies the external id before cancelling with retained tenant credentials", async () => {
-    const { fetch, runtime: rt } = recoveryRuntime();
+    const fetch = fireblocks(detail);
     const admit = vi.fn(async () => {
       throw new Error("principal revoked");
     });
-    const recovery = proposalRecovery(async () => access, intent, admit, rt);
+    const recovery = proposalRecovery(async () => access, intent, admit);
     await expect(recovery.admit()).rejects.toThrow("principal revoked");
     await expect(recovery.cancel(request.externalId, access)).resolves.toBe(true);
     expect(admit).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls.map(([url, init]) => [String(url), required(init).method])).toEqual([
+    expect(sent(fetch)).toEqual([
       [`${FIREBLOCKS_API}/v1/transactions/external_tx_id/${request.externalId}`, "GET"],
       [`${FIREBLOCKS_API}/v1/transactions/${detail.id}/cancel`, "POST"],
     ]);
@@ -240,15 +237,15 @@ describe("proposalRecovery", () => {
   });
 
   it("resolves access only through prepare: a claimed cancellation reuses it without setup I/O", async () => {
-    const { fetch, runtime: rt } = recoveryRuntime();
+    const fetch = fireblocks(detail);
     const loadAccess = vi.fn(async () => access);
-    const recovery = proposalRecovery(loadAccess, intent, async () => {}, rt);
+    const recovery = proposalRecovery(loadAccess, intent, async () => {});
     const prepared = await recovery.prepare();
     expect(prepared).toEqual(access);
     expect(loadAccess).toHaveBeenCalledTimes(1);
     await expect(recovery.cancel(request.externalId, prepared)).resolves.toBe(true);
     expect(loadAccess).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls.map(([url, init]) => [String(url), required(init).method])).toEqual([
+    expect(sent(fetch)).toEqual([
       [`${FIREBLOCKS_API}/v1/transactions/external_tx_id/${request.externalId}`, "GET"],
       [`${FIREBLOCKS_API}/v1/transactions/${detail.id}/cancel`, "POST"],
     ]);
@@ -256,62 +253,46 @@ describe("proposalRecovery", () => {
 
   it("rechecks provider progress across the durable claim before cancelling", async () => {
     const fetch = vi
-      .fn<CustodyProvisioningRuntime["fetch"]>()
+      .spyOn(globalThis, "fetch")
       .mockResolvedValueOnce(Response.json(detail))
       .mockResolvedValueOnce(Response.json({ ...detail, status: "COMPLETED" }));
     const loadAccess = vi.fn(async () => access);
-    const recovery = proposalRecovery(loadAccess, intent, async () => {}, {
-      ...proposalRuntime,
-      fetch,
-    });
-    expect(required(await recovery.read(request.externalId)).status).toBe("PENDING_SIGNATURE");
+    const recovery = proposalRecovery(loadAccess, intent, async () => {});
+    expect(required(await recovery.read(request.externalId)).phase).toBe("pending");
     await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
     expect(loadAccess).toHaveBeenCalledTimes(1);
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET", "GET"]);
   });
 
-  it.each([
-    { externalTxId: "another-payment" },
-    { operation: "RAW" },
-    { assetId: "another-asset" },
-    { source: { type: "EXCHANGE_ACCOUNT", id: intent.vaultAccountId } },
-    { source: { type: "VAULT_ACCOUNT", id: "another-vault" } },
-    { source: null },
-  ])(
-    "never cancels transaction detail that conflicts with its recorded intent: %j",
-    async (patch) => {
-      const { fetch, runtime: rt } = recoveryRuntime(patch);
-      const recovery = proposalRecovery(
-        async () => access,
-        intent,
-        async () => {},
-        rt
-      );
-      await expect(recovery.cancel(request.externalId, access)).rejects.toThrow(
-        "does not match the payment intent"
-      );
-      expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET"]);
-    }
-  );
+  it("never cancels a transaction other than the recorded transfer, answering a 409 conflict", async () => {
+    const fetch = fireblocks({ ...detail, source: { type: "VAULT_ACCOUNT", id: "another-vault" } });
+    const recovery = proposalRecovery(
+      async () => access,
+      intent,
+      async () => {}
+    );
+    await expect(recovery.cancel(request.externalId, access)).rejects.toMatchObject({
+      code: "CONFLICT",
+      message: "Fireblocks transaction does not match the payment intent",
+    });
+    expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET"]);
+  });
 
-  it.each(["BROADCASTING", "CONFIRMING", "COMPLETED", "CANCELLING", "CANCELLED", "NEW_STATE"])(
-    "observes %s without a cancellation POST",
-    async (status) => {
-      const { fetch, runtime: rt } = recoveryRuntime({ status });
-      const recovery = proposalRecovery(
-        async () => access,
-        intent,
-        async () => {},
-        rt
-      );
-      await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
-      expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET"]);
-    }
-  );
+  it("sends no cancellation for a transfer already past pending", async () => {
+    const fetch = fireblocks({ ...detail, status: "BROADCASTING" });
+    const recovery = proposalRecovery(
+      async () => access,
+      intent,
+      async () => {}
+    );
+    expect(required(await recovery.read(request.externalId)).phase).toBe("executing");
+    await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
+    expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET", "GET"]);
+  });
 
   it("re-reads the bound transaction before retrying a negative cancellation acknowledgment", async () => {
     let cancellationAttempts = 0;
-    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method !== "POST") return Response.json(detail);
       cancellationAttempts += 1;
       return Response.json({ success: cancellationAttempts > 1 });
@@ -319,11 +300,7 @@ describe("proposalRecovery", () => {
     const recovery = proposalRecovery(
       async () => access,
       intent,
-      async () => {},
-      {
-        ...proposalRuntime,
-        fetch,
-      }
+      async () => {}
     );
     await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
     await expect(recovery.cancel(request.externalId, access)).resolves.toBe(true);
@@ -336,80 +313,68 @@ describe("proposalRecovery", () => {
   });
 
   it("does not cancel an external id missing from the provider", async () => {
-    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async () =>
-      Response.json({}, { status: 404 })
-    );
+    const fetch = vi
+      .spyOn(globalThis, "fetch")
+      .mockImplementation(async () => Response.json({}, { status: 404 }));
     const recovery = proposalRecovery(
       async () => access,
       intent,
-      async () => {},
-      {
-        ...proposalRuntime,
-        fetch,
-      }
+      async () => {}
     );
     await expect(recovery.cancel(request.externalId, access)).resolves.toBe(false);
     expect(fetch).toHaveBeenCalledTimes(1);
   });
 
-  it("propagates an ambiguous cancellation failure without retrying or claiming a terminal result", async () => {
-    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) => {
+  it("reports an unanswered cancellation as possibly executed, without retrying it", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "POST") throw new Error("connection lost after acceptance");
       return Response.json(detail);
     });
     const recovery = proposalRecovery(
       async () => access,
       intent,
-      async () => {},
-      {
-        ...proposalRuntime,
-        fetch,
-      }
+      async () => {}
     );
-    await expect(recovery.cancel(request.externalId, access)).rejects.toThrow(
-      "connection lost after acceptance"
-    );
+    await expect(recovery.cancel(request.externalId, access)).rejects.toMatchObject({
+      kind: "no_answer",
+      outcome: "unknown",
+    });
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["GET", "POST"]);
   });
 });
 
 describe("proposalCanceller", () => {
-  const detail = { id: "fb-1", status: "PENDING_AUTHORIZATION", externalTxId: "xfr_1" };
-
   it("leaves provider POST failures untagged: they may have been accepted", async () => {
-    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (_url, init) => {
       if (init?.method === "POST") throw new Error("connection lost after acceptance");
       return Response.json(detail);
     });
-    const canceller = proposalCanceller(async () => access, { ...proposalRuntime, fetch });
-    await expect(canceller.cancel("fb-1", access)).rejects.toThrow(
-      "connection lost after acceptance"
-    );
+    const canceller = proposalCanceller(async () => access, intent);
+    await expect(canceller.cancel(detail.id, access)).rejects.toMatchObject({
+      kind: "no_answer",
+      outcome: "unknown",
+    });
     expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["POST"]);
   });
 
   it("reuses access resolved by prepare, so only the POST runs after the caller's claim", async () => {
-    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (_url, init) => {
-      if (init?.method === "POST") return Response.json({ success: true });
-      return Response.json(detail);
-    });
+    const fetch = fireblocks(detail);
     const loadAccess = vi.fn(async () => access);
-    const canceller = proposalCanceller(loadAccess, { ...proposalRuntime, fetch });
+    const canceller = proposalCanceller(loadAccess, intent);
     expect(await canceller.prepare()).toEqual(access);
     expect(loadAccess).toHaveBeenCalledTimes(1);
-    await expect(canceller.cancel("fb-1", access)).resolves.toBe(true);
+    await expect(canceller.cancel(detail.id, access)).resolves.toBe(true);
     expect(loadAccess).toHaveBeenCalledTimes(1);
-    expect(fetch.mock.calls.map(([, init]) => required(init).method)).toEqual(["POST"]);
+    expect(sent(fetch)).toEqual([
+      [`${FIREBLOCKS_API}/v1/transactions/${detail.id}/cancel`, "POST"],
+    ]);
   });
 
   it("surfaces prepare failures untagged: nothing was claimed and nothing was sent", async () => {
-    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>();
-    const canceller = proposalCanceller(
-      async () => {
-        throw new Error("KMS unavailable");
-      },
-      { ...proposalRuntime, fetch }
-    );
+    const fetch = vi.spyOn(globalThis, "fetch");
+    const canceller = proposalCanceller(async () => {
+      throw new Error("KMS unavailable");
+    }, intent);
     await expect(canceller.prepare()).rejects.toThrow("KMS unavailable");
     expect(fetch).not.toHaveBeenCalled();
   });

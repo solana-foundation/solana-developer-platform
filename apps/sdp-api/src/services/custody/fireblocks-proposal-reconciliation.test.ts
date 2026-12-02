@@ -6,10 +6,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseClient } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
-import type {
-  CustodyProposalCanceller,
-  ProposalAccess,
-} from "@/services/custody/signing/admitted-proposer";
+import type { ProposalAccess } from "@/services/custody/signing/admitted-proposer";
+import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import * as signer from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 import { cancelFireblocksSigningProposal } from "./fireblocks-proposal-reconciliation";
@@ -109,11 +107,11 @@ function cancelRepo(methods: {
 }
 
 describe("cancelFireblocksSigningProposal", () => {
-  const prepare = vi.fn<() => Promise<ProposalAccess>>().mockResolvedValue(access);
-  const cancel = vi.fn<CustodyProposalCanceller["cancel"]>().mockResolvedValue(true);
+  const prepare = vi.fn<SigningProposalObserver["prepare"]>().mockResolvedValue(access);
+  const cancel = vi.fn<SigningProposalObserver["cancel"]>().mockResolvedValue(true);
   const factory = vi
-    .spyOn(signer, "createOrgTransferProposalCanceller")
-    .mockResolvedValue({ read: vi.fn(async () => null), prepare, cancel });
+    .spyOn(signer, "createOrgSigningProposalObserver")
+    .mockResolvedValue({ status: vi.fn(async () => null), prepare, cancel });
 
   afterEach(() => {
     prepare.mockClear();

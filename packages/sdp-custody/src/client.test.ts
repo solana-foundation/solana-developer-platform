@@ -22,8 +22,8 @@ import {
   createCustodyClient,
   type ProviderCallRecord,
 } from "#/client";
-import { type Proposal, ProviderCallError, type SignResult } from "#/outcome";
-import type { CustodyProviderDefinition, Sender, SignRequest } from "#/provider";
+import { type Proposal, ProviderCallError, type SignResult, type Transfer } from "#/outcome";
+import type { CustodyProviderDefinition, ProposalStatus, Sender, SignRequest } from "#/provider";
 import { localProvider } from "#/providers/local/definition";
 import { createLocalSender } from "#/providers/local/sender";
 import { recordingSender } from "#/test/recording-sender";
@@ -79,6 +79,19 @@ const SIGNED_READING: Proposal = {
   providerId: "p-1",
 };
 
+const TRANSFER_SUBMITTED: Transfer = {
+  phase: "pending",
+  providerId: "t-1",
+  providerStatus: "SUBMITTED",
+  providerSubStatus: null,
+};
+const TRANSFER_EXECUTING: Transfer = {
+  phase: "executing",
+  providerId: "t-1",
+  providerStatus: "BROADCASTING",
+  providerSubStatus: null,
+};
+
 interface ProviderAnswers {
   sign: SignResult;
   read: Proposal | null;
@@ -107,8 +120,26 @@ function fakeProvider(answers: ProviderAnswers): CustodyProviderDefinition {
         await send({ method: "GET", path: `/proposals/${ref.id}` });
         return answers.read;
       },
+      async status(send, ref) {
+        await send({ method: "GET", path: `/proposals/${ref.id}` });
+        return { providerId: "p-1", providerStatus: "BROADCASTING" };
+      },
       async cancel(send, providerId) {
         await send({ method: "POST", path: `/proposals/${providerId}/cancel` });
+        return true;
+      },
+    },
+    transfer: {
+      async create(send, { externalId }) {
+        await send({ method: "POST", path: "/transfers", body: { externalId } });
+        return TRANSFER_SUBMITTED;
+      },
+      async read(send, ref) {
+        await send({ method: "GET", path: `/transfers/${ref.id}` });
+        return TRANSFER_EXECUTING;
+      },
+      async cancel(send, providerId) {
+        await send({ method: "POST", path: `/transfers/${providerId}/cancel` });
         return true;
       },
     },
@@ -136,7 +167,22 @@ function record(
   return { provider: "fireblocks", operation, durationMs: expect.any(Number), ...end };
 }
 
-type ClientAnswer = { address: Address } | SignResult | Proposal | null | boolean;
+type ClientAnswer =
+  | { address: Address }
+  | SignResult
+  | Proposal
+  | Transfer
+  | ProposalStatus
+  | null
+  | boolean;
+const TRANSFER_REQUEST = {
+  externalId: "sdp-transfer-1",
+  wallet: SIGN_REQUEST.wallet,
+  assetId: "USDC_SOL_TEST",
+  destinationAddress: walletAddress,
+  amount: "1.5",
+  note: "Payment pay_1",
+};
 
 const INVOKE = {
   get_wallet: (client, signal?) => client.getWallet("wallet-1", signal),
@@ -155,6 +201,22 @@ const INVOKE = {
   "proposal.cancel": (client, signal?) => {
     assert.isDefined(client.proposal);
     return client.proposal.cancel("p-1", signal);
+  },
+  "transfer.create": (client, signal?) => {
+    assert.isDefined(client.transfer);
+    return client.transfer.create(TRANSFER_REQUEST, signal);
+  },
+  "transfer.read": (client, signal?) => {
+    assert.isDefined(client.transfer);
+    return client.transfer.read(
+      { by: "external_id", id: "sdp-transfer-1" },
+      { wallet: SIGN_REQUEST.wallet, assetId: "USDC_SOL_TEST" },
+      signal
+    );
+  },
+  "transfer.cancel": (client, signal?) => {
+    assert.isDefined(client.transfer);
+    return client.transfer.cancel("t-1", signal);
   },
 } as const satisfies Record<
   CustodyOperation,
@@ -232,11 +294,11 @@ describe("createCustodyClient", () => {
 
     const error = await providerCallError(INVOKE[operation](client));
 
-    expect(error).toMatchObject({ kind: "invalid_signature", mayHaveExecuted: true });
+    expect(error).toMatchObject({ kind: "invalid_signature", outcome: "unknown" });
     expect(records).toEqual([record(operation, { outcome: "failed", cause: error })]);
   });
 
-  it.each(["sign", "proposal.create"] as const)(
+  it.each(["sign", "proposal.create", "transfer.create"] as const)(
     "stops a refused %s before anything reaches the provider",
     async (operation) => {
       const refusal = new Error("Not admitted");
@@ -256,6 +318,8 @@ describe("createCustodyClient", () => {
     ["get_wallet", { address: walletAddress }],
     ["proposal.read", SIGNED_READING],
     ["proposal.cancel", true],
+    ["transfer.read", TRANSFER_EXECUTING],
+    ["transfer.cancel", true],
   ] as const)("runs %s without asking for admission", async (operation, answer) => {
     const admit = vi.fn(async () => {
       throw new Error("Not admitted");
@@ -275,6 +339,9 @@ describe("createCustodyClient", () => {
     ["proposal.read", { phase: "signed", providerStatus: "COMPLETED" }, ANSWERS],
     ["proposal.read", null, { ...ANSWERS, read: null }],
     ["proposal.cancel", null, ANSWERS],
+    ["transfer.create", { phase: "pending", providerStatus: "SUBMITTED" }, ANSWERS],
+    ["transfer.read", { phase: "executing", providerStatus: "BROADCASTING" }, ANSWERS],
+    ["transfer.cancel", null, ANSWERS],
   ] as const)(
     "records one succeeded %s call with verdict %j",
     async (operation, verdict, answers) => {
@@ -286,6 +353,21 @@ describe("createCustodyClient", () => {
       expect(records).toEqual([record(operation, { outcome: "succeeded", verdict })]);
     }
   );
+
+  it("records a proposal status read as a proposal.read without a verdict or admission", async () => {
+    const admit = vi.fn(async () => {
+      throw new Error("Not admitted");
+    });
+    const { records, hooks } = recorder(admit);
+    const client = createCustodyClient(fakeProvider(ANSWERS), answering, hooks);
+    assert.isDefined(client.proposal);
+
+    await expect(
+      client.proposal.status({ by: "provider_id", id: "p-1" }, SIGN_REQUEST.wallet)
+    ).resolves.toEqual({ providerId: "p-1", providerStatus: "BROADCASTING" });
+    expect(admit).not.toHaveBeenCalled();
+    expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
+  });
 
   it("ends a call whose sender throws as one the provider may have executed", async () => {
     const transport = new TypeError("fetch failed");
@@ -300,7 +382,7 @@ describe("createCustodyClient", () => {
 
     const error = await providerCallError(INVOKE.sign(client));
 
-    expect(error).toMatchObject({ kind: "no_answer", httpStatus: null, mayHaveExecuted: true });
+    expect(error).toMatchObject({ kind: "no_answer", httpStatus: null, outcome: "unknown" });
     expect(error.cause).toBe(transport);
     expect(records).toEqual([record("sign", { outcome: "failed", cause: error })]);
   });
@@ -377,7 +459,7 @@ describe("createCustodyClient", () => {
     await vi.advanceTimersByTimeAsync(1);
     const error = await failure;
 
-    expect(error).toMatchObject({ kind: "no_answer", mayHaveExecuted: true });
+    expect(error).toMatchObject({ kind: "no_answer", outcome: "unknown" });
     expect(signals.map((signal) => signal.reason)).toEqual([error]);
     expect(records).toEqual([
       { ...record("sign", { outcome: "failed", cause: error }), durationMs: 10_000 },
@@ -412,7 +494,7 @@ describe("createCustodyClient", () => {
     expect(records).toHaveLength(1);
   });
 
-  it("offers no sign or proposal for a provider without those handlers", () => {
+  it("offers no sign, proposal or transfer for a provider without those handlers", () => {
     const { hooks } = recorder(ADMITTED);
     const bare = createCustodyClient(
       { id: "privy", walletIdPrefix: null, getWallet: fakeProvider(ANSWERS).getWallet },
@@ -422,6 +504,7 @@ describe("createCustodyClient", () => {
 
     expect(bare.sign).toBeUndefined();
     expect(bare.proposal).toBeUndefined();
+    expect(bare.transfer).toBeUndefined();
     expect(createCustodyClient(localProvider, localSender, hooks).proposal).toBeUndefined();
   });
 });

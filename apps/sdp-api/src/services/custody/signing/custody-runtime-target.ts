@@ -92,6 +92,7 @@ import {
   type CustodyTransactionProposer,
 } from "./admitted-transaction-proposer";
 import { privyWalletExternalId } from "./provider-wallet-lifecycle";
+import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
 
 type ConfigSignerResolver = (
@@ -899,7 +900,7 @@ export class CustodyRuntimeTargets {
     if (!target) throw notFound("Custody wallet");
     if (!isProposingTarget(target))
       throw conflict("Fireblocks connection does not match the payment intent");
-    return proposalReader(() => this.loadProposalAccess(target, binding));
+    return proposalReader(() => this.loadProposalAccess(target, binding), binding);
   }
 
   /**
@@ -1015,7 +1016,29 @@ export class CustodyRuntimeTargets {
     if (!target) throw notFound("Custody wallet");
     if (!isProposingTarget(target))
       throw conflict("Fireblocks connection does not match the payment intent");
-    return proposalCanceller(() => this.loadProposalAccess(target, binding));
+    return proposalCanceller(() => this.loadProposalAccess(target, binding), binding);
+  }
+
+  /**
+   * Recovery for a recorded signing proposal. Like the transfer reader and canceller it skips
+   * admission and runtime availability on purpose, and the live Connection must still match the
+   * recorded binding before any credential is decrypted.
+   */
+  async getSigningProposalObserverForWalletRecord(
+    organizationId: string,
+    projectId: string,
+    custodyWalletId: string,
+    binding: TransferProposalIntent & { sourceAddress: string | null }
+  ): Promise<SigningProposalObserver> {
+    const target = await this.resolveRetainedWalletRecord(
+      organizationId,
+      projectId,
+      custodyWalletId
+    );
+    if (!target) throw notFound("Custody wallet");
+    if (!isProposingTarget(target))
+      throw conflict("Fireblocks connection does not match the signing proposal");
+    return signingProposalObserver(() => this.loadProposalAccess(target, binding));
   }
 
   /** The exact custody-wallet row a money flow names, or the waist's not-found refusal. */

@@ -59,6 +59,7 @@ import {
   createProviderWallet,
   deleteProviderWallet,
 } from "@/services/custody/signing/provider-wallet-lifecycle";
+import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import type { WalletSignerFactory } from "@/services/custody/signing/wallet-signer";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import {
@@ -1247,6 +1248,20 @@ export class SigningService {
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<CustodyProposalCanceller> {
     return this.runtimeTargets.getTransferProposalCancellerForWalletRecord(
+      orgId,
+      projectId,
+      custodyWalletId,
+      binding
+    );
+  }
+
+  async getSigningProposalObserverForWalletRecord(
+    orgId: string,
+    projectId: string,
+    custodyWalletId: string,
+    binding: TransferProposalIntent & { sourceAddress: string | null }
+  ): Promise<SigningProposalObserver> {
+    return this.runtimeTargets.getSigningProposalObserverForWalletRecord(
       orgId,
       projectId,
       custodyWalletId,

@@ -1,23 +1,22 @@
 import { custodyClusterConfig } from "@sdp/custody/cluster-config";
+import { ProviderCallError, type Transfer } from "@sdp/custody/outcome";
+import type { WalletRef } from "@sdp/custody/provider";
+import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import {
   type FireblocksAddressEntry,
   readFireblocksAddressBook,
 } from "@sdp/custody/providers/fireblocks/address-book";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
 import {
-  cancelFireblocksTransaction,
-  cancelFireblocksTransfer,
-  createFireblocksTransfer,
   type FireblocksTransferAccess,
-  type FireblocksTransferResult,
-  readFireblocksTransfer,
   resolveFireblocksTransferAsset,
 } from "@sdp/custody/providers/fireblocks/transfers";
 import type { CustodyProvisioningRuntime } from "@sdp/custody/shared/runtime";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { parseDecimalAmount } from "@sdp/solana/amount";
-import { isFireblocksPaymentMint, isFireblocksTransactionCancellable } from "@sdp/types/fireblocks";
+import { isFireblocksPaymentMint } from "@sdp/types/fireblocks";
 import type { MovementId } from "@sdp/types/movements";
+import { address } from "@solana/kit";
 import { z } from "zod";
 import { AppError, badRequest, conflict, serviceUnavailable } from "@/lib/errors";
 import {
@@ -25,6 +24,8 @@ import {
   type MoneyAdmissionDecision,
   MoneyMovementRefusedError,
 } from "@/lib/money-admission";
+import { createFireblocksTransfersFromCredential } from "./provider-adapter-factory";
+import type { CustodyTransfers } from "./wallet-signer";
 
 /**
  * What a provider-built transfer is bound to when SDP records it: the exact Connection, provider
@@ -86,7 +87,7 @@ export interface CustodyTransferProposer {
     intent: TransferProposalIntent;
   }>;
   /** Admits, re-checks the binding, then creates the provider transfer once. */
-  propose(request: TransferProposalRequest): Promise<FireblocksTransferResult>;
+  propose(request: TransferProposalRequest): Promise<Transfer>;
   /**
    * Pay's destination advisory: whether the provider would already accept this exact address for
    * this token (its whitelist), read-only. It shares `prepare`'s network, token and asset rules,
@@ -129,7 +130,7 @@ export function destinationState(
 
 /** Read-only recovery for a recorded proposal. It can never create or resubmit a transfer. */
 export interface CustodyProposalReader {
-  read(externalId: string): Promise<FireblocksTransferResult | null>;
+  read(externalId: string): Promise<Transfer | null>;
 }
 
 /** A known live-policy refusal, distinct from a temporarily unavailable admission read. */
@@ -277,7 +278,8 @@ export function admittedTransferProposer(
       return { state: destinationState(entries, asset.id, destination.address), assetId: asset.id };
     },
     async propose(request) {
-      let access: ProposalAccess;
+      let transfers: CustodyTransfers;
+      let wallet: WalletRef;
       try {
         // Both reads are by primary key and independent, so they run together. The credential is
         // read fresh: nothing captured at prepare time is ever submitted.
@@ -290,21 +292,18 @@ export function admittedTransferProposer(
           subjectId: context.custodyWalletId,
         });
         assertBoundTo(live, request.intent, request.sourceAddress);
-        access = live;
+        // Built here, so a credential or wallet that cannot be used refuses before anything is sent.
+        transfers = await transfersOf(live, admitted);
+        wallet = proposalWallet(live);
       } catch (error) {
         throw new ProposalNotSentError(error);
       }
-      return createFireblocksTransfer(runtime, access, {
-        operation: "TRANSFER",
-        externalTxId: request.externalId,
+      return transfers.create({
+        externalId: request.externalId,
+        wallet,
         assetId: request.intent.assetId,
-        source: { type: "VAULT_ACCOUNT", id: request.intent.vaultAccountId },
-        destination: {
-          type: "ONE_TIME_ADDRESS",
-          oneTimeAddress: { address: request.destination },
-        },
+        destinationAddress: request.destination,
         amount: request.amount,
-        treatAsGrossAmount: false,
         // SDP's memo is a payment note, not an instruction added to the chain.
         note: `SDP ${request.externalId}${request.memo ? `: ${request.memo}` : ""}`,
       });
@@ -312,55 +311,94 @@ export function admittedTransferProposer(
   };
 }
 
+/** The proposer decides admission from live rows immediately before it creates a transfer. */
+const admitted = async (): Promise<void> => {};
+
+/** Recovery reads and cancels: a handle built for it can never create. */
+export async function neverCreates(): Promise<void> {
+  throw new Error("This custody handle cannot create at the provider");
+}
+
+function transfersOf(access: ProposalAccess, admit: () => Promise<void>) {
+  return createFireblocksTransfersFromCredential(
+    { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
+    admit
+  );
+}
+
+export function proposalWallet(access: ProposalAccess): WalletRef {
+  return {
+    walletId: normalizeFireblocksWalletId(access.vaultAccountId),
+    address: address(access.publicKey),
+  };
+}
+
+/** A provider answer about a transfer other than the one recorded for the payment is a conflict. */
+async function answered<T>(call: Promise<T>): Promise<T> {
+  try {
+    return await call;
+  } catch (error) {
+    if (error instanceof ProviderCallError && error.kind === "conflict")
+      throw conflict("Fireblocks transaction does not match the payment intent");
+    throw error;
+  }
+}
+
+/** The provider asset a recorded transfer moves: its reads refuse a transaction for any other. */
+type RecordedTransfer = Pick<TransferProposalIntent, "assetId">;
+
+async function readRecorded(
+  access: ProposalAccess,
+  recorded: RecordedTransfer,
+  externalId: string
+): Promise<Transfer | null> {
+  return answered(
+    (await transfersOf(access, neverCreates)).read(
+      { by: "external_id", id: externalId },
+      { wallet: proposalWallet(access), assetId: recorded.assetId }
+    )
+  );
+}
+
 /** Status reads for a recorded proposal, bound to the access the waist resolved for its intent. */
 export function proposalReader(
   loadAccess: () => Promise<ProposalAccess>,
-  runtime: CustodyProvisioningRuntime = proposalRuntime
+  recorded: RecordedTransfer
 ): CustodyProposalReader {
   return {
     async read(externalId) {
-      return readFireblocksTransfer(runtime, await loadAccess(), externalId);
+      return readRecorded(await loadAccess(), recorded, externalId);
     },
   };
 }
 
 /**
  * Recovery uses retained account-bound access, independently of new-execution admission.
- * Cancellation resolves the provider id itself and verifies the exact recorded intent before
- * its only mutation; an arbitrary provider transaction id is never accepted from the caller.
+ * Cancellation resolves the provider id itself from the recorded transfer before its only
+ * mutation; an arbitrary provider transaction id is never accepted from the caller.
  */
 export function proposalRecovery(
   loadAccess: () => Promise<ProposalAccess>,
   binding: TransferProposalIntent,
-  admit: () => Promise<void>,
-  runtime: CustodyProvisioningRuntime = proposalRuntime
+  admit: () => Promise<void>
 ): CustodyProposalRecovery {
   return {
-    ...proposalReader(loadAccess, runtime),
+    ...proposalReader(loadAccess, binding),
     admit,
     prepare: loadAccess,
     async cancel(externalId, access) {
       // The caller prepared this access before its durable claim; the provider's own detail is
       // still verified against the recorded intent before the only mutation this can make.
-      const transaction = await readFireblocksTransfer(runtime, access, externalId);
-      if (transaction === null) return false;
-      if (
-        transaction.externalTxId !== externalId ||
-        transaction.operation !== "TRANSFER" ||
-        transaction.assetId !== binding.assetId ||
-        transaction.source?.type !== "VAULT_ACCOUNT" ||
-        transaction.source.id !== binding.vaultAccountId
-      )
-        throw conflict("Fireblocks transaction does not match the payment intent");
-      if (!isFireblocksTransactionCancellable(transaction.status)) return false;
-      return cancelFireblocksTransfer(runtime, access, transaction.id);
+      const transfer = await readRecorded(access, binding, externalId);
+      if (transfer === null || transfer.phase !== "pending") return false;
+      return (await transfersOf(access, neverCreates)).cancel(transfer.providerId);
     },
   };
 }
 
 /** Read-and-cancel recovery for a recorded proposal. It can never create or resubmit a transfer. */
 export interface CustodyProposalCanceller {
-  read(externalId: string): Promise<FireblocksTransferResult | null>;
+  read(externalId: string): Promise<Transfer | null>;
   /**
    * Resolves account-bound access before the caller claims the attempt: a setup failure proves
    * nothing was sent, so it surfaces while nothing is claimed instead of consuming one.
@@ -380,15 +418,15 @@ export interface CustodyProposalCanceller {
  */
 export function proposalCanceller(
   loadAccess: () => Promise<ProposalAccess>,
-  runtime: CustodyProvisioningRuntime = proposalRuntime
+  recorded: RecordedTransfer
 ): CustodyProposalCanceller {
   return {
     async read(externalId) {
-      return readFireblocksTransfer(runtime, await loadAccess(), externalId);
+      return readRecorded(await loadAccess(), recorded, externalId);
     },
     prepare: loadAccess,
     async cancel(transactionId, access) {
-      return cancelFireblocksTransaction(runtime, access, transactionId);
+      return (await transfersOf(access, neverCreates)).cancel(transactionId);
     },
   };
 }

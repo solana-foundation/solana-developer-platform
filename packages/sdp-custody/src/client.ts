@@ -1,14 +1,24 @@
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
 import { type Address, getAbortablePromise } from "@solana/kit";
-import { type Proposal, ProviderCallError, type SignResult } from "#/outcome";
+import {
+  type CustodyTransferPhase,
+  type Proposal,
+  ProviderCallError,
+  type SignResult,
+  type Transfer,
+} from "#/outcome";
 import type {
   CreateProposalRequest,
+  CreateTransferRequest,
   CustodyProviderDefinition,
   ProposalRef,
+  ProposalStatus,
   Send,
   Sender,
   SignRequest,
+  TransferExpectation,
+  WalletRef,
 } from "#/provider";
 import { isSignatureOver } from "#/solana";
 
@@ -21,6 +31,9 @@ export const CUSTODY_OPERATIONS = [
   "proposal.create",
   "proposal.read",
   "proposal.cancel",
+  "transfer.create",
+  "transfer.read",
+  "transfer.cancel",
 ] as const;
 export type CustodyOperation = (typeof CUSTODY_OPERATIONS)[number];
 
@@ -31,10 +44,13 @@ const STARTS_AT_PROVIDER = {
   "proposal.create": true,
   "proposal.read": false,
   "proposal.cancel": false,
+  "transfer.create": true,
+  "transfer.read": false,
+  "transfer.cancel": false,
 } as const satisfies Record<CustodyOperation, boolean>;
 
 interface Verdict {
-  phase: CustodySigningPhase;
+  phase: CustodySigningPhase | CustodyTransferPhase;
   providerStatus: string;
 }
 
@@ -47,8 +63,8 @@ export type ProviderCallRecord = {
 
 export interface CustodyClientHooks {
   /**
-   * Runs before every call that starts something at the provider (`sign`, `proposal.create`) and
-   * throws to refuse it. Reads and cancellations never ask.
+   * Runs before every call that starts something at the provider (`sign`, `proposal.create`,
+   * `transfer.create`) and throws to refuse it. Reads and cancellations never ask.
    */
   admit(): Promise<void>;
   /** Synchronous and must not throw: it runs after the provider has answered. */
@@ -65,12 +81,29 @@ export interface CustodyClient {
         create(request: CreateProposalRequest, signal?: AbortSignal): Promise<Proposal>;
         /** `signed` names the wallet and transaction the proposal was created for. */
         read(ref: ProposalRef, signed: SignRequest, signal?: AbortSignal): Promise<Proposal | null>;
+        /** The proposal's id and status in the provider's words: no verdict, never a signature. */
+        status(
+          ref: ProposalRef,
+          wallet: WalletRef,
+          signal?: AbortSignal
+        ): Promise<ProposalStatus | null>;
+        cancel(providerId: string, signal?: AbortSignal): Promise<boolean>;
+      }
+    | undefined;
+  transfer:
+    | {
+        create(request: CreateTransferRequest, signal?: AbortSignal): Promise<Transfer>;
+        read(
+          ref: ProposalRef,
+          expected: TransferExpectation,
+          signal?: AbortSignal
+        ): Promise<Transfer | null>;
         cancel(providerId: string, signal?: AbortSignal): Promise<boolean>;
       }
     | undefined;
 }
 
-function verdictOf(result: SignResult | Proposal): Verdict {
+function verdictOf(result: SignResult | Proposal | Transfer): Verdict {
   return { phase: result.phase, providerStatus: result.providerStatus };
 }
 
@@ -171,12 +204,16 @@ export function createCustodyClient(
     provider.walletIdPrefix !== null && walletId.startsWith(provider.walletIdPrefix)
       ? walletId.slice(provider.walletIdPrefix.length)
       : walletId;
-  const forProvider = <T extends SignRequest>(request: T): T => ({
+  const forProviderWallet = (wallet: WalletRef): WalletRef => ({
+    ...wallet,
+    walletId: providerWalletId(wallet.walletId),
+  });
+  const forProvider = <T extends { wallet: WalletRef }>(request: T): T => ({
     ...request,
-    wallet: { ...request.wallet, walletId: providerWalletId(request.wallet.walletId) },
+    wallet: forProviderWallet(request.wallet),
   });
 
-  const { sign, proposal } = provider;
+  const { sign, proposal, transfer } = provider;
   return {
     getWallet: (walletId, signal) =>
       call(
@@ -215,11 +252,43 @@ export function createCustodyClient(
                 ),
               (proposal) => (proposal ? verdictOf(proposal) : null)
             ),
+          status: (ref, wallet, signal) =>
+            call(
+              "proposal.read",
+              signal,
+              (send) => proposal.status(send, ref, forProviderWallet(wallet)),
+              () => null
+            ),
           cancel: (providerId, signal) =>
             call(
               "proposal.cancel",
               signal,
               (send) => proposal.cancel(send, providerId),
+              () => null
+            ),
+        }
+      : undefined,
+    transfer: transfer
+      ? {
+          create: (request, signal) =>
+            call(
+              "transfer.create",
+              signal,
+              (send) => transfer.create(send, forProvider(request)),
+              verdictOf
+            ),
+          read: (ref, expected, signal) =>
+            call(
+              "transfer.read",
+              signal,
+              (send) => transfer.read(send, ref, forProvider(expected)),
+              (read) => (read ? verdictOf(read) : null)
+            ),
+          cancel: (providerId, signal) =>
+            call(
+              "transfer.cancel",
+              signal,
+              (send) => transfer.cancel(send, providerId),
               () => null
             ),
         }
