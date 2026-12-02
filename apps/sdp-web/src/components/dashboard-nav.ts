@@ -15,6 +15,7 @@ import {
   DASHBOARD_MARKETS_SUBNAV_HREFS,
   DASHBOARD_PAYMENTS_SUBNAV_HREFS,
   DASHBOARD_SIDE_NAV_HREFS,
+  isDashboardNavItemActive,
 } from "@/lib/dashboard-navigation-loading";
 import { resolveDocsUrl } from "@/lib/docs-url";
 
@@ -90,6 +91,32 @@ export function withSubnavToggled(
   key: DashboardSubnavKey
 ): DashboardSubnavState {
   return { ...current, [key]: !current[key] };
+}
+
+/**
+ * The row of a sidebar item that marks the screen you are on, so the rail marks one row. A
+ * section stays plain while the row for its open page shows under it, and takes the mark while
+ * its rows are hidden: folded, or with the rail at its icon width. A locked row never takes it.
+ *
+ * @param location - The dashboard path, with its query string when it has one.
+ * @param item - The sidebar item.
+ * @param childrenShown - Whether the item's sub-items are on screen.
+ * @returns The item, one of its sub-items, or `undefined` when the screen is elsewhere.
+ */
+export function findCurrentNavRow(
+  location: string,
+  item: NavItem,
+  childrenShown: boolean
+): NavItem | SubNavItem | undefined {
+  const currentChild = childrenShown
+    ? item.children?.find(
+        (child) => !child.disabled && isDashboardNavItemActive(location, child.href)
+      )
+    : undefined;
+  if (currentChild) {
+    return currentChild;
+  }
+  return isDashboardNavItemActive(location, item.href) ? item : undefined;
 }
 
 /**
