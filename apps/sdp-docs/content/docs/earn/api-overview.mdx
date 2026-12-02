@@ -37,7 +37,7 @@ for [a configured deposit limit](/docs/earn/deposits#prepare) and
 1. Find a strategy with `GET /v1/earn/discovery`.
 2. Prepare with `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. You get an
    operation back. A withdrawal takes the instant exit whenever the vault offers
-   one. Its `terms.options` says whether the payout is `instant` or `delayed`.
+   one. Its `terms.route` says whether the payout is `instant` or `delayed`.
 3. If its `nextAction.type` is `select_option`, choose with `/refresh`: a
    recovery or release, or SDP's exit beside it.
 4. Sign `nextAction.transaction` with the owner's wallet, then `/submit` it.
@@ -137,7 +137,8 @@ and every call after that returns its new state:
     "estimate": { "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs", "value": "98.41" },
     "minimum": null,
     "fees": null,
-    "options": []
+    "options": [],
+    "route": null
   },
   "canCancel": false,
   "resourceRef": null,
@@ -152,7 +153,7 @@ and every call after that returns its new state:
 | `status` | Where it is, in the table below. |
 | `nextAction` | What to do next: sign, wait, or choose between a recovery and SDP's exit. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
-| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and a withdrawal's route in `options`, with its `settlement`. |
+| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and a withdrawal's `route`, with its `settlement`. `options` lists the choices when `nextAction.type` is `select_option`. |
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |

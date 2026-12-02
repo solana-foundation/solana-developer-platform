@@ -10,6 +10,7 @@ import {
   type OperationNextAction,
   type OperationProposalBinding,
   type OperationReference,
+  type OperationRoute,
   type OperationSource,
   type OperationStatus,
   type OperationStatusFilter,
@@ -22,6 +23,7 @@ import {
   operationSourceSchema,
   operationTermsSchema,
   operationTransitionRequiresResourceReference,
+  preparedWithdrawalRoute,
   SDP_PROGRESS_OPERATION_STATUSES,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
@@ -255,6 +257,23 @@ async function readProjectedPartnerDepositVolume(
   return projectedVolume.parse(row).projected;
 }
 
+/**
+ * The route a stored withdrawal reports: its stored `route`, else the single `options` entry
+ * every prepared route also writes. Derived on read so no stored row carries a key the
+ * previous revision can't parse. A deposit, and a withdrawal offering choices for
+ * `select_option` (cancelled ones included), report none.
+ */
+function reportedRoute(row: z.infer<typeof rowSchema>): OperationRoute | null {
+  if (row.kind !== "earn.withdraw" || row.build_ref?.kind === "earn.withdrawal_options")
+    return null;
+  const route = preparedWithdrawalRoute(row.terms);
+  if (route === null) return null;
+  const { id, settlement, estimatedSeconds, mechanism } = route;
+  return mechanism === undefined
+    ? { id, settlement, estimatedSeconds }
+    : { id, settlement, estimatedSeconds, mechanism };
+}
+
 function parseRecord(value: unknown): OperationRecord {
   const row = rowSchema.parse(value);
   const operation = operationSchema.parse({
@@ -266,7 +285,7 @@ function parseRecord(value: unknown): OperationRecord {
     actionId: row.action_id,
     version: row.action_version,
     nextAction: row.next_action,
-    terms: row.terms,
+    terms: { ...row.terms, route: reportedRoute(row) },
     buildRef: row.build_ref,
     resourceRef: row.resource_ref,
     canCancel:

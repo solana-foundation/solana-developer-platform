@@ -161,7 +161,7 @@ export async function prepareEarnWithdrawal(input: {
 }
 
 // SDP picks the route for every vault: the instant exit when it's open, the vault's
-// queue or provider order only when it isn't. terms.options[0].settlement says which
+// queue or provider order only when it isn't. terms.route.settlement says which
 // ("instant" or "delayed"), so tell the owner before they sign.
 // Sign/submit the current action as in the deposit flow, then poll until completed.
 // Once submitted, a delayed exit stays settling until the provider pays out. A solver

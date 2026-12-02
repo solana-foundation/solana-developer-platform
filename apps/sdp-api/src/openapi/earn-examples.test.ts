@@ -1,5 +1,6 @@
 import type { EarnCorePosition, EarnPositionsResponse } from "@sdp/types/earn-core";
 import {
+  type Operation,
   operationResponseSchema,
   operationsPageSchema,
   refreshOperationSchema,
@@ -22,6 +23,16 @@ import {
 import { createOpenApiDocument } from "./spec";
 
 const meta = { requestId: "req_example", timestamp: "2026-11-06T18:00:00.000Z" };
+
+/** The route the API reports: a prepared withdrawal's single option, else none. */
+function reportedRoute(operation: Operation) {
+  if (operation.kind !== "earn.withdraw" || operation.buildRef?.kind === "earn.withdrawal_options")
+    return null;
+  const [option] = operation.terms.options;
+  if (option === undefined) return null;
+  const { id, settlement, estimatedSeconds, mechanism } = option;
+  return { id, settlement, estimatedSeconds, mechanism };
+}
 
 describe("Earn core contract examples", () => {
   const document = createOpenApiDocument();
@@ -154,6 +165,14 @@ describe("Earn core contract examples", () => {
       if (nextAction !== undefined && "operation" in parsed) {
         expect(parsed.operation.nextAction?.type ?? null).toBe(nextAction);
       }
+      const operations =
+        "operation" in parsed
+          ? [parsed.operation]
+          : "operations" in parsed
+            ? parsed.operations
+            : [];
+      for (const operation of operations)
+        expect(operation.terms.route).toEqual(reportedRoute(operation));
     }
   );
 });

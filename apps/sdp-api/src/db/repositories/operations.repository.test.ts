@@ -1042,6 +1042,53 @@ describe("durable operations repository", () => {
     ).rejects.toThrow("must be reconciled");
   });
 
+  it("reports a withdrawal's route on read without storing it", async () => {
+    const option = {
+      id: "solver_queue:5:259200",
+      label: "Queued withdrawal",
+      settlement: "delayed",
+      estimatedSeconds: null,
+      mechanism: "solver_queue",
+    } as const;
+    const withdrawal = {
+      kind: "earn.withdraw",
+      positionId: "position_1",
+      amount: { kind: "all" },
+    } as const;
+    const terms = { ...input().prepared.terms, options: [option] };
+    const deposit = await repository().createOrReplay(input());
+    const routed = await repository().createOrReplay(
+      input({ requestKey: "routed", intent: withdrawal, prepared: { ...input().prepared, terms } })
+    );
+    // A lone choice is still a choice, not a route.
+    const choices = await repository().createOrReplay(
+      input({
+        requestKey: "choices",
+        intent: withdrawal,
+        prepared: {
+          nextAction: { type: "select_option" },
+          buildRef: { kind: "earn.withdrawal_options", id: "choices_1" },
+          terms,
+        },
+      })
+    );
+    const cancelled = await repository().cancelPreparation(scope, choices.record.operation.id);
+
+    const { label: _label, ...route } = option;
+    expect(deposit.record.operation.terms.route).toBeNull();
+    expect(routed.record.operation.terms.route).toEqual(route);
+    expect((await repository().get(scope, routed.record.operation.id))?.operation.terms).toEqual({
+      ...terms,
+      route,
+    });
+    expect(choices.record.operation.terms.route).toBeNull();
+    expect(cancelled).toMatchObject({ status: "cancelled", terms: { route: null } });
+    const stored = await getDb(env).queryMany<{ stored: boolean }>(
+      "SELECT (terms -> 'route') IS NOT NULL AS stored FROM operations"
+    );
+    expect(stored).toEqual([{ stored: false }, { stored: false }, { stored: false }]);
+  });
+
   it("allows one concurrent route preparation without creating an execution attempt", async () => {
     const { record } = await repository().createOrReplay(
       input({

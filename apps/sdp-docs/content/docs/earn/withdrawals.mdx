@@ -38,8 +38,8 @@ SDP takes the vault's instant exit when it's open. It uses a delayed exit, such
 as a withdrawal queue, only when the instant one is closed or refuses the
 withdrawal. Your request and every step after it stay the same.
 
-`terms.options` holds the one route SDP prepared. Its `settlement` says when
-the payout arrives:
+`terms.route` is the route SDP prepared. Its `settlement` says when the payout
+arrives:
 
 | `settlement` | Payout |
 | --- | --- |
@@ -63,7 +63,8 @@ or
 [release a pending Hastra redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption).
 Both give back held assets instead of paying out. SDP never picks one for you,
 even when it's the only option. If the position holds other shares too, SDP's
-exit for them is offered beside it.
+exit for them is offered beside it. `terms.options` lists the choices, and
+`terms.route` stays `null` until you choose.
 
 To choose, call `POST /v1/operations/{operationId}/refresh` with an `id` from
 `terms.options` as `optionId`, plus the current `actionId` and `version`. SDP

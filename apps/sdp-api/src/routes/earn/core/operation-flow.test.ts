@@ -512,6 +512,16 @@ async function readOperation(response: Response): Promise<Operation> {
   return z.object({ data: operationResponseSchema }).parse(body).data.operation;
 }
 
+/** Whether an operation's stored terms carry `route`; reads derive it instead. */
+async function storesRoute(operationId: string): Promise<boolean> {
+  const row = await getDb(env).queryOne<{ stored: boolean }>(
+    "SELECT (terms -> 'route') IS NOT NULL AS stored FROM operations WHERE id = ?",
+    [operationId]
+  );
+  if (row === null) throw new Error(`Operation ${operationId} is missing`);
+  return row.stored;
+}
+
 async function prepare() {
   const response = await request(
     "earn/deposit",
@@ -989,7 +999,12 @@ describe("Earn core operation HTTP flow", () => {
       )
     );
     expect(withdrawal.terms.options.map((option) => option.id)).toEqual(["queued"]);
-    expect(withdrawal.terms).not.toHaveProperty("route");
+    expect(withdrawal.terms.route).toEqual({
+      id: "queued",
+      settlement: "delayed",
+      estimatedSeconds: null,
+    });
+    expect(await storesRoute(withdrawal.id)).toBe(false);
     // The route alone, as a later revision may store it: with no options entry to fall back
     // on, only terms.route can name the queued route the refresh keeps.
     const route = { id: "queued", settlement: "delayed", estimatedSeconds: null } as const;
@@ -1013,6 +1028,8 @@ describe("Earn core operation HTTP flow", () => {
     expect(refreshed.status, await refreshed.clone().text()).toBe(202);
     const kept = await readOperation(refreshed);
     expect(kept.terms.options.map((option) => option.id)).toEqual(["queued"]);
+    expect(kept.terms.route).toMatchObject({ id: "queued" });
+    expect(await storesRoute(withdrawal.id)).toBe(false);
     expect(mocks.queuedBuild).toHaveBeenCalledTimes(2);
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
   });
@@ -1452,6 +1469,7 @@ describe("Earn core operation HTTP flow", () => {
     const operation = await prepare();
     expect(operation.status).toBe("prepared");
     expect(operation.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
+    expect(operation.terms.route).toBeNull();
     const replay = await request(
       "earn/deposit",
       "POST",
@@ -1762,6 +1780,7 @@ describe("Earn core operation HTTP flow", () => {
     const operation = await readOperation(initial);
     expect(operation.nextAction).toEqual({ type: "select_option" });
     expect(operation.terms.options.map((option) => option.id)).toEqual(["direct", RECOVERY_BESIDE]);
+    expect(operation.terms.route).toBeNull();
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
     const reviewed = { actionId: operation.actionId, version: operation.version };
     const refreshPath = `operations/${operation.id}/refresh`;
@@ -1812,6 +1831,12 @@ describe("Earn core operation HTTP flow", () => {
       terms: { options: [{ id: "direct" }] },
     });
     expect(prepared.actionId).not.toBe(operation.actionId);
+    expect(prepared.terms.route).toEqual({
+      id: "direct",
+      settlement: "instant",
+      estimatedSeconds: null,
+    });
+    expect(await storesRoute(operation.id)).toBe(false);
     expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
     const replay = await request(
       refreshPath,

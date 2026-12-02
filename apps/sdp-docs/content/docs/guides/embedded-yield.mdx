@@ -42,8 +42,8 @@ API keys in the project share the allowance.
 
 Withdrawals follow the same steps with a `positionId`. SDP takes the vault's
 instant exit when it's open, and a delayed one, such as a queue, only when it's
-closed or refuses. Check `terms.options` to tell the customer when the payout
-arrives. Before you handle
+closed or refuses. Check `terms.route.settlement` to tell the customer when the
+payout arrives. Before you handle
 retries, refresh or cancellation, read
 [integration details](/docs/earn/integration-details). To
 scope reads to each customer, see

@@ -157,8 +157,9 @@ deadline. `POST /v1/operations/{operationId}/refresh` requires the current
 a new review without authorizing execution. Later refreshes retain the prepared
 route and fail if it is unavailable. Read that route through
 `preparedWithdrawalRoute` (`@sdp/types/operations`): `terms.route`, else the
-single `terms.options` entry. The schema accepts `terms.route`, but nothing
-stores or returns it yet; keep writing the single entry until nothing reads it.
+single `terms.options` entry. Reads report `terms.route` from that entry
+(`parseRecord`); nothing stores the key yet, so keep writing the single entry
+until nothing reads it.
 Refresh is preparation-only: reject it after any accepted submit in the
 operation's history. Pre-submit replacement still requires proof it is safe;
 an exposed owner transaction with unknown outcome cannot be refreshed.

@@ -198,13 +198,16 @@ export const operationTermsSchema = z.strictObject({
         minimum: operationAmountSchema.nullable().optional(),
       })
     )
-    .max(32),
-  // Optional: rows stored before it, and responses from older API revisions, carry no route.
+    .max(32)
+    .describe(
+      "When nextAction is select_option, the choices to pick from with refresh. A prepared withdrawal also repeats its route here as the single entry; read terms.route instead."
+    ),
+  // Optional: stored rows, and responses from older API revisions, carry no route.
   route: operationRouteSchema
     .nullable()
     .optional()
     .describe(
-      "The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option."
+      "The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit, and for a withdrawal that lists choices for select_option."
     ),
 });
 

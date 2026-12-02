@@ -1,4 +1,8 @@
-import { type Operation, operationResponseSchema } from "@sdp/types/operations";
+import {
+  type Operation,
+  type OperationRoute,
+  operationResponseSchema,
+} from "@sdp/types/operations";
 import { VEDA_MAINNET_VAULTS } from "@sdp/types/veda-programs";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
@@ -12,6 +16,11 @@ import {
 const USDC = EARN_DEVNET_USDC_MINT;
 const SHARES = EARN_EXAMPLE_VAULT.shareMint;
 const OWNER = { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE };
+
+/** The route a withdrawal reports for the option it prepared. */
+function routeOf({ id, settlement, estimatedSeconds, mechanism }: OperationRoute): OperationRoute {
+  return { id, settlement, estimatedSeconds, mechanism };
+}
 
 /** An unsigned v0 transaction whose fee payer and signer is the example owner. */
 const UNSIGNED_TRANSACTION =
@@ -46,6 +55,7 @@ const DEPOSIT_PREPARED: Operation = {
     minimum: null,
     fees: null,
     options: [],
+    route: null,
   },
   buildRef: {
     kind: "earn.strategy_transaction",
@@ -120,6 +130,7 @@ const WITHDRAWAL_PREPARED: Operation = {
     minimum: DIRECT_EXIT.minimum,
     fees: null,
     options: [DIRECT_EXIT],
+    route: routeOf(DIRECT_EXIT),
   },
   buildRef: {
     kind: "earn.strategy_transaction",
@@ -171,6 +182,7 @@ const QUEUED_WITHDRAWAL_SETTLING: Operation = {
     minimum: null,
     fees: null,
     options: [QUEUED_EXIT],
+    route: routeOf(QUEUED_EXIT),
   },
   buildRef: {
     kind: "earn.queued_transaction",
@@ -220,6 +232,7 @@ const RECOVERY_CHOICE: Operation = {
     minimum: null,
     fees: null,
     options: [RECOVERY_OPTION],
+    route: null,
   },
   buildRef: { kind: "earn.withdrawal_options", id: "choices_2b4d6f8a-1c3e-4a5b-9d7f-8e0a2c4e6a35" },
   resourceRef: null,
@@ -248,6 +261,7 @@ const RECOVERY_SELECTED: Operation = {
     estimate: RECOVERY_OPTION.amount,
     minimum: RECOVERY_OPTION.minimum,
     options: [RECOVERY_OPTION],
+    route: routeOf(RECOVERY_OPTION),
   },
   buildRef: {
     kind: "earn.queued_transaction",

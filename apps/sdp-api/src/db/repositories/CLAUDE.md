@@ -50,6 +50,7 @@ refreshes preserve that route or fail if it is unavailable. No separate selectio
 submission is needed. `rowSchema` parses stored terms strictly, so a new terms
 key (such as `route`) is stored only once the previous revision's schema accepts
 it; otherwise that revision, and a rollback to it, can't read the row.
+`parseRecord` derives `terms.route` on read for that reason.
 
 Refresh and public cancellation are preparation-only. Both serialize against
 submit acceptance and permanently refuse after any accepted submit in the
