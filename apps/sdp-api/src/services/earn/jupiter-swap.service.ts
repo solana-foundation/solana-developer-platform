@@ -926,11 +926,13 @@ const JUPITER_FAILURE_COPY = {
 
 /**
  * The error a failed Jupiter call answers with. Only a 400 is about the swap
- * itself (no route for the pair, an untradable mint such as a devnet one, an
- * amount below route minimums), so only it refuses the route and lets a
- * withdrawal try its next exit. A rejected key (401, 403), a wrong URL (404), a
- * rate limit (429) or an outage says nothing about this withdrawal: it answers
- * 503 and logs, so SDP's own credentials never move anyone onto a slower exit.
+ * itself, so only it refuses the route and lets a withdrawal try its next exit.
+ * Measured 2026-12-02 against the keyless API: a mint Jupiter can't trade, a
+ * devnet one included, answers 400 on `/order` ("not a valid token mint") and
+ * on `/build` ("No routes found"), and an invalid key answers 401. A rejected
+ * key (401, 403), a wrong URL (404), a rate limit (429) or an outage says
+ * nothing about this withdrawal: it answers 503 and logs, so SDP's own
+ * credentials never move anyone onto a slower exit.
  */
 async function jupiterFailure(
   response: Response,

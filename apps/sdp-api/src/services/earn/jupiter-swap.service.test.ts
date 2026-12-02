@@ -573,15 +573,14 @@ describe("fetchJupiterSwapLeg", () => {
 
   it("refuses the route on a Jupiter 400, carrying Jupiter's own reason", async () => {
     fetchMock.mockImplementation(
-      async () =>
-        new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 400 })
+      async () => new Response(JSON.stringify({ error: "No routes found" }), { status: 400 })
     );
 
     const attempt = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
     await expect(attempt).rejects.toBeInstanceOf(VaultRouteRefusedError);
     await expect(
       fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
-    ).rejects.toThrowError(/No route found for this pair/);
+    ).rejects.toThrowError(/No routes found/);
   });
 
   // A rejected key or a wrong URL is SDP's own fault: it must never move a
@@ -704,7 +703,9 @@ describe("fetchJupiterSwapQuote", () => {
 
   it("refuses the route on a Jupiter 400, carrying Jupiter's own reason", async () => {
     fetchMock.mockResolvedValue(
-      new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 400 })
+      new Response(JSON.stringify({ error: "inputMint or outputMint is not a valid token mint" }), {
+        status: 400,
+      })
     );
     await expect(
       fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
@@ -714,7 +715,8 @@ describe("fetchJupiterSwapQuote", () => {
       })
     ).rejects.toSatisfy(
       (error: unknown) =>
-        error instanceof VaultRouteRefusedError && String(error.message).includes("No route found")
+        error instanceof VaultRouteRefusedError &&
+        String(error.message).includes("not a valid token mint")
     );
   });
 
