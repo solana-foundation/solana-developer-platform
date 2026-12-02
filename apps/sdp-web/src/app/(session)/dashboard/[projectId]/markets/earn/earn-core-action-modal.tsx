@@ -37,6 +37,7 @@ import {
   formatIntentAmount,
   formatProviderAmount,
   formatShareAmount,
+  formatTokenQuantity,
   formatTokenValue,
   tokenSymbol,
 } from "./earn-format";
@@ -687,6 +688,9 @@ export function EarnOperationReview({
         <p className="text-body text-secondary">{operation.terms.description}</p>
       ) : null}
       <EarnOperationTerms operation={operation} shareMint={shareMint} />
+      {operation.status === "prepared" && operation.terms.swap ? (
+        <p className="text-caption text-secondary">{t("DashboardEarn.core.swapRemainder")}</p>
+      ) : null}
       {operation.status === "prepared" && operation.nextAction?.type === "select_option" ? (
         <div className="space-y-2">
           <Label htmlFor={`earn-option-${operation.id}`}>{t("DashboardEarn.core.route")}</Label>
@@ -794,6 +798,7 @@ function EarnOperationTerms({
 }) {
   const t = useTranslations();
   const locale = useLocale();
+  const { swap } = operation.terms;
   const requestedAmount = requestedOperationAmount(operation, shareMint, locale, t);
   return (
     <DetailList variant="summary">
@@ -806,6 +811,16 @@ function EarnOperationTerms({
       >
         {requestedAmount}
       </DetailRow>
+      {swap ? (
+        <>
+          <DetailRow label={t("DashboardEarn.core.quotedSwapOutput")} fit="figure">
+            {formatReviewTokenQuantity(swap.quotedOutput, locale)}
+          </DetailRow>
+          <DetailRow label={t("DashboardEarn.core.vaultDepositAmount")} fit="figure">
+            {formatReviewTokenQuantity(swap.depositAmount, locale)}
+          </DetailRow>
+        </>
+      ) : null}
       {operation.terms.estimate ? (
         <DetailRow label={t("DashboardEarn.core.estimate")}>
           {formatOperationAmount(operation.terms.estimate, shareMint, locale, t)}
@@ -922,6 +937,13 @@ function formatOperationAmount(
     : formatTokenValue(amount.value, amount.mint, locale);
 }
 
+function formatReviewTokenQuantity(
+  amount: { mint: string; value: string },
+  locale: string
+): string {
+  return formatTokenQuantity(amount.value, locale, tokenSymbol(amount.mint));
+}
+
 function requestedOperationAmount(
   operation: Operation,
   shareMint: string | undefined,
@@ -929,7 +951,11 @@ function requestedOperationAmount(
   t: ReturnType<typeof useTranslations>
 ): string {
   const input = operation.terms.inputAmount;
-  if (input) return formatOperationAmount(input, shareMint, locale, t);
+  if (input) {
+    return operation.terms.swap
+      ? formatReviewTokenQuantity(input, locale)
+      : formatOperationAmount(input, shareMint, locale, t);
+  }
   return formatIntentAmount(operation.intent, locale, t);
 }
 

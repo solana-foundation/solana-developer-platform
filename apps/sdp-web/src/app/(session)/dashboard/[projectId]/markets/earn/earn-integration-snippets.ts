@@ -109,6 +109,7 @@ export async function submitEarnOperation(input: {
 // Submit without signedTransaction; SDP requests signing from its provider.
 // Submission returns 202 once durable work is accepted; signing and broadcast run asynchronously.
 // A funding swap and deposit share one atomic transaction, or preparation refuses the route.
+// Show terms.swap.quotedOutput and terms.swap.depositAmount when present.
 // If nextAction.type is sign_in_provider, show its instructions and keep polling.`;
 
   const portfolio = `export async function getEarnOperation(operationId: string) {

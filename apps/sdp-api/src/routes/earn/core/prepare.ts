@@ -261,7 +261,7 @@ async function prepareDepositAction(
   if (source.wallet !== null && !source.wallet.isRuntimeExecutionAllowed) {
     throw badRequest("The custody wallet is unavailable for new strategy deposits");
   }
-  const provider = await assertVaultDepositAdmissible(c, strategy, intent.amount.value);
+  const provider = await assertVaultDepositAdmissible(c, strategy);
   const tokenMint = strategy.deposit_mints[0];
   if (tokenMint === undefined || strategy.share_mint === null)
     throw internalError("Strategy has no deposit asset identity");
@@ -275,6 +275,7 @@ async function prepareDepositAction(
     provider,
     strategyId: strategy.id,
     providerReference: strategy.provider_reference,
+    riskMetadata: strategy.risk_metadata,
     ownerAddress: source.ownerAddress,
     tokenMint,
     shareMint: strategy.share_mint,
@@ -282,13 +283,19 @@ async function prepareDepositAction(
     amount: intent.amount.value,
     slippageBps: intent.slippageBps ?? policy?.defaultToleranceBps ?? DEFAULT_DEPOSIT_SLIPPAGE_BPS,
     feePayer: intent.feePayer,
-    // A swap-funded deposit always pays its own fees.
+    // Swap-funded deposits use the caller's fee payer or the owner.
     ...(await custodySigning(c, resolved, "earn.deposit", swap === null)),
     swap: swap ?? undefined,
   });
   const terms = emptyTerms();
   terms.inputAmount = intent.amount;
   terms.description = "Deposit into the strategy";
+  if (result.swap !== undefined) {
+    terms.swap = {
+      quotedOutput: { mint: tokenMint, value: result.swap.quotedAmount },
+      depositAmount: { mint: tokenMint, value: result.built.amount_requested },
+    };
+  }
   if (result.quote !== undefined)
     terms.estimate = { mint: strategy.share_mint, value: result.quote.sharesOut };
   if (result.built.min_shares_out !== null)

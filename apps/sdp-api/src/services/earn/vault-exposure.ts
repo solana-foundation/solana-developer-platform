@@ -8,7 +8,6 @@ import {
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
-import type { Context } from "hono";
 import {
   type DatabaseClient as AppDb,
   asTransactionalClient,
@@ -43,10 +42,8 @@ import type { Env } from "@/types/env";
  *
  * The cap is decided TWICE per ledgered deposit, on purpose:
  *
- * 1. **Admission** (`assertVaultExposureWithinCap`), the LAST step of the single
- *    money-in predicate (`assertVaultDepositAdmissible`), before anything is
- *    built or signed. Reads the ledger. This is the refusal a caller hears
- *    early.
+ * 1. **Admission** (`assertVaultExposureWithinCap`), after sizing any funding
+ *    swap and before building the vault instructions. Reads the ledger.
  * 2. **Ledger write** (`ledgerVaultExposureGate`), inside the transaction that
  *    records the deposit's `requested` row, under the ledger's per-vault
  *    transaction advisory lock (`earnVaultDepositWriteLockKey`). Two deposits
@@ -304,8 +301,6 @@ export async function assessVaultExposure(input: {
   return { evaluation, enforced, key };
 }
 
-type ExposureContext = Context<{ Bindings: Env }>;
-
 /**
  * The one refusal: a blocking verdict under enforcement is the typed 409;
  * anything else is admitted. Shared by the admission gate and the ledger gate
@@ -328,22 +323,22 @@ function admitOrRefuse(verdict: VaultExposureVerdict): VaultExposureVerdict {
  * typed 409 when the verdict blocks AND caps are enforced. In shadow mode this
  * only ever emits. Never call it on a withdrawal.
  *
- * This is the EARLY half. It runs before the build, so a refused caller pays
- * for no simulation or signing, but it cannot see a deposit admitted a moment
+ * This is the EARLY half. It runs before the vault instruction build, so a
+ * refused caller pays for no simulation or signing. It cannot see a deposit admitted a moment
  * earlier whose row has not landed. The ledger write repeats the decision
  * under a lock (`ledgerVaultExposureGate`).
  */
 export async function assertVaultExposureWithinCap(
-  c: ExposureContext,
-  strategy: EarnStrategyRow,
+  env: Env,
+  strategy: Pick<EarnStrategyRow, "provider" | "provider_reference" | "risk_metadata">,
   amount: string
 ): Promise<VaultExposureVerdict> {
   const verdict = await assessVaultExposure({
-    env: c.env,
+    env,
     strategy,
     amount,
     stage: "admission",
-    readExposure: (key) => readVaultExposure(getDb(c.env), key),
+    readExposure: (key) => readVaultExposure(getDb(env), key),
   });
   return admitOrRefuse(verdict);
 }
@@ -380,9 +375,8 @@ export async function assertVaultExposureWithinCap(
  *    send. Failing closed there is the ADR's direction; the alternative is a
  *    deposit that lands over the cap.
  *
- * `amount` is what the ledger row records, in the deposit token: for a
- * swap-funded custody deposit that is the derived floor rather than the source
- * amount the admission gate saw, which is the figure the aggregate will sum.
+ * Both checks use the amount recorded in the ledger, in the deposit token.
+ * For swap-funded deposits, that amount is the swap's guaranteed output.
  */
 export function ledgerVaultExposureGate(
   env: Env,

@@ -36,7 +36,8 @@ API keys in the project share the allowance.
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
 2. Prepare the deposit with the customer's wallet as `source.ownerAddress`.
-3. Show `terms`, have the wallet sign `nextAction.transaction`, and submit it.
+3. Show the [deposit terms](/docs/earn/deposits#review), including `terms.swap`
+   when present. Have the wallet sign `nextAction.transaction` and submit it.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
    it's `completed`, show the customer's positions from
    `GET /v1/earn/positions?ownerAddress=...`.

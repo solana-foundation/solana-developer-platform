@@ -20,6 +20,7 @@ import {
   operationReferenceSchema,
   operationSchema,
   operationSourceSchema,
+  operationSwapTermsSchema,
   operationTermsSchema,
   operationTransitionRequiresResourceReference,
   SDP_PROGRESS_OPERATION_STATUSES,
@@ -170,6 +171,7 @@ const rowSchema = z.object({
   action_purpose: z.enum(["execute", "cancel"]),
   next_action: operationNextActionSchema.nullable(),
   terms: operationTermsSchema,
+  swap_terms: z.strictObject({ actionId: z.string(), swap: operationSwapTermsSchema }).nullable(),
   build_ref: operationReferenceSchema.nullable(),
   resource_ref: operationReferenceSchema.nullable(),
   error: operationSchema.shape.error,
@@ -266,7 +268,11 @@ function parseRecord(value: unknown): OperationRecord {
     actionId: row.action_id,
     version: row.action_version,
     nextAction: row.next_action,
-    terms: row.terms,
+    terms: {
+      ...row.terms,
+      // A rollback image can refresh an action without writing the new column.
+      swap: row.swap_terms?.actionId === row.action_id ? row.swap_terms.swap : undefined,
+    },
     buildRef: row.build_ref,
     resourceRef: row.resource_ref,
     canCancel:
@@ -550,7 +556,7 @@ export function createOperationsRepository(db: DatabaseClient) {
         throw conflict("Deposit source does not match its authorized operation source");
       const principal = moneyPrincipalSchema.parse(input.principal);
       const nextAction = operationNextActionSchema.parse(input.prepared.nextAction);
-      const terms = operationTermsSchema.parse(input.prepared.terms);
+      const { swap, ...terms } = operationTermsSchema.parse(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
       // The caller checks the fingerprint (`answerFromRecord`).
       function replay(record: OperationRecord) {
@@ -570,10 +576,11 @@ export function createOperationsRepository(db: DatabaseClient) {
         }
         // Use the insert statement's clock so lock wait time never consumes the window.
         const insertedAt = `to_char(timezone('UTC', statement_timestamp()), 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"')`;
+        const actionId = `opa_${randomUUID()}`;
         const row = await tx.queryOne(
           `INSERT INTO operations (id, organization_id, project_id, environment, kind, status,
-             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, build_ref, created_at, updated_at)
-           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb,
+             intent, source, principal, action_principal, request_key, fingerprint, action_id, next_action, terms, swap_terms, build_ref, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, 'prepared', ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb, ?, ?, ?, ?::jsonb, ?::jsonb, ?::jsonb, ?::jsonb,
              ${insertedAt}, ${insertedAt})
            ON CONFLICT ON CONSTRAINT operations_request_unique DO NOTHING RETURNING ${OPERATION_COLUMNS}`,
           [
@@ -586,9 +593,10 @@ export function createOperationsRepository(db: DatabaseClient) {
             JSON.stringify(principal),
             input.requestKey,
             input.fingerprint,
-            `opa_${randomUUID()}`,
+            actionId,
             JSON.stringify(nextAction),
             JSON.stringify(terms),
+            sqlJson(swap === undefined ? null : { actionId, swap }),
             sqlJson(buildRef),
           ]
         );
@@ -1098,7 +1106,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       actionPrincipal?: MoneyPrincipal
     ): Promise<Operation> {
       const nextAction = operationNextActionSchema.parse(prepared.nextAction);
-      const terms = operationTermsSchema.parse(prepared.terms);
+      const { swap, ...terms } = operationTermsSchema.parse(prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(prepared.buildRef);
       return db.transaction(async (tx) => {
         const row = await requireRecord(tx, scope, id, true);
@@ -1120,17 +1128,20 @@ export function createOperationsRepository(db: DatabaseClient) {
         assertReplacementEvidence(attempt, evidence);
         if (row.operation.version >= 2_147_483_647)
           throw conflict("Operation action version is exhausted");
+        const actionId = `opa_${randomUUID()}`;
         const updated = await tx.queryOne(
           `UPDATE operations SET action_id = ?, action_version = action_version + 1, action_purpose = ?,
-             status = 'prepared', next_action = ?::jsonb, terms = ?::jsonb, build_ref = ?::jsonb,
+             status = 'prepared', next_action = ?::jsonb, terms = ?::jsonb, swap_terms = ?::jsonb,
+             build_ref = ?::jsonb,
              action_principal = ?::jsonb, resource_ref = NULL, error = NULL,
              claim_token = NULL, claim_until = NULL, updated_at = sdp_iso_now()
            WHERE id = ? AND ${scopeSql} AND action_id = ? AND action_version = ? RETURNING ${OPERATION_COLUMNS}`,
           [
-            `opa_${randomUUID()}`,
+            actionId,
             purpose,
             JSON.stringify(nextAction),
             JSON.stringify(terms),
+            sqlJson(swap === undefined ? null : { actionId, swap }),
             sqlJson(buildRef),
             JSON.stringify(principal),
             id,

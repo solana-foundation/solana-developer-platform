@@ -3,6 +3,7 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -669,6 +670,26 @@ describe("Earn operation review", () => {
     expect(screen.getByText("stepInput")).toBeDefined();
     expect(screen.getByText("$24.80")).toBeDefined();
     expect(screen.getByText("Review the atomic swap and deposit.")).toBeDefined();
+    expect(screen.queryByText("swapRemainder")).toBeNull();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
+  it("shows the amounts and token symbols for the swap and deposit before submission", () => {
+    const step = operation();
+    const usdc = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const pyusd = WELL_KNOWN_TOKENS.PYUSD.mints["mainnet-beta"].address;
+    step.terms.inputAmount = { mint: usdc, value: "100" };
+    step.terms.swap = {
+      quotedOutput: { mint: pyusd, value: "99.874531" },
+      depositAmount: { mint: pyusd, value: "99.854556" },
+    };
+    render(<EarnOperationReview operation={step} />);
+    expect(screen.getByText("100 USDC")).toBeDefined();
+    expect(screen.getByText("quotedSwapOutput")).toBeDefined();
+    expect(screen.getByText("99.874531 PYUSD")).toBeDefined();
+    expect(screen.getByText("vaultDepositAmount")).toBeDefined();
+    expect(screen.getByText("99.854556 PYUSD")).toBeDefined();
+    expect(screen.getByText("swapRemainder")).toBeDefined();
     expect(mocks.submit).not.toHaveBeenCalled();
   });
 

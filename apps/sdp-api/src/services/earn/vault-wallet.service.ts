@@ -2,8 +2,11 @@ import { supportsProviderRedemptionModes, supportsVaultDepositQuote } from "@sdp
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type { EarnProviderId } from "@sdp/types/provider-access";
-import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
+import {
+  type EarnProviderId,
+  earnDepositSlippagePolicy,
+  earnProviderDepositSettlement,
+} from "@sdp/types/provider-access";
 import {
   address,
   bytesEqual,
@@ -14,6 +17,7 @@ import {
   verifySignature,
 } from "@solana/kit";
 import { getDb } from "@/db/client";
+import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   type EarnWalletTransactionRow,
@@ -26,11 +30,12 @@ import { assertVaultDepositEligible } from "./deposit-eligibility";
 import { resolveVaultDirectClient, resolveVaultWithdrawClient } from "./execution-registry";
 import {
   bufferedComputeUnitLimit,
+  COMPACT_SWAP_ROUTE,
   fetchJupiterSwapLeg,
+  JupiterIntermediateAtaRequiredError,
   type JupiterSwapLeg,
   MAX_COMPUTE_UNIT_LIMIT,
   prependSwapLegToVaultPlan,
-  RETRY_SWAP_MAX_ACCOUNTS,
   withComputeUnitLimit,
 } from "./jupiter-swap.service";
 import { earnRuntime } from "./runtime";
@@ -44,6 +49,7 @@ import {
   type UnsignedVaultTransaction,
   VaultTransactionTooLargeError,
 } from "./vault-execution.service";
+import { assertVaultExposureWithinCap } from "./vault-exposure";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
 import { rethrowVaultProviderFailure } from "./vault-refusals";
 import { rawSimulationDetails } from "./vault-simulation-error";
@@ -171,6 +177,8 @@ export type WalletDepositBuildInput = WalletBuildContext & {
   strategyId: string;
   /** Vault address — the strategy's providerReference. */
   providerReference: string;
+  /** Catalogue TVL used with the vault's exposure cap. */
+  riskMetadata: EarnStrategyRow["risk_metadata"];
   /** The wallet that will sign and own the shares. */
   ownerAddress: string;
   /**
@@ -221,28 +229,40 @@ function rethrowProviderBuildFailure(error: unknown, operation: string): never {
  * and surfaces as a 5xx so a client never treats it as a permanent request
  * error to stop retrying differently.
  */
+type VaultSimulationFailure = Extract<Awaited<ReturnType<typeof simulateVaultPlan>>, { ok: false }>;
+
 function throwSimulationRefusal(
   prefix: string,
-  simulation: {
-    error: string;
-    fault: "caller" | "sponsor";
-    logs: readonly string[];
-    /** The chain's raw `TransactionError` variant; travels in `details`, never in prose. */
-    raw?: string;
-  }
+  simulation: VaultSimulationFailure,
+  swapFunded = false
 ): never {
-  const message = `${prefix}: ${simulation.error}`;
+  const suffix = swapFunded ? " No funds were swapped or deposited." : "";
+  const detail = `${prefix}: ${simulation.error}`;
+  const message = swapFunded ? `No funds were swapped or deposited. ${detail}` : detail;
   if (simulation.fault === "sponsor") throw internalError(message);
   if (isSlippageSimulationFailure(simulation.error, simulation.logs)) {
-    throw badRequest(
-      `${prefix}: the vault would return less than the request's slippage floor allows. ` +
-        "Raise the slippage tolerance (or lower the floor) and try again.",
-      { reason: "slippage_exceeded" }
-    );
+    const explanation = swapFunded
+      ? "The swap or deposit would return less than your minimum. Request a fresh quote and try again."
+      : "The vault would return less than the request's slippage floor allows. Raise the slippage tolerance (or lower the floor) and try again.";
+    throw badRequest(`${prefix}. ${explanation}${suffix}`, { reason: "slippage_exceeded" });
   }
   // The message is what a customer reads in the modal; the variant the chain
   // answered with rides in `details` so an operator can still grep for it.
   throw badRequest(message, rawSimulationDetails(simulation.raw));
+}
+
+function throwDepositSimulationRefusal(
+  simulation: VaultSimulationFailure,
+  swapFunded: boolean
+): never {
+  getLogger().error(
+    { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
+    "wallet deposit: simulation failed"
+  );
+  const prefix = swapFunded
+    ? "Swap-funded deposit simulation failed"
+    : "Vault deposit simulation failed";
+  throwSimulationRefusal(prefix, simulation, swapFunded);
 }
 
 /** Every successful preparation contains the complete atomic deposit transaction. */
@@ -254,33 +274,48 @@ export interface WalletDepositBuildResult {
   quote?: EarnVaultDepositQuote;
 }
 
-type WalletDepositAttempt =
-  | {
-      fit: true;
-      unsigned: UnsignedVaultTransaction;
-      plan: EarnVaultTransactionPlan;
-      depositAmount: string;
-      minSharesOut: string | null;
-      swapLeg?: JupiterSwapLeg;
-      quote?: EarnVaultDepositQuote;
-    }
-  | { fit: false };
+interface WalletDepositAttempt {
+  unsigned: UnsignedVaultTransaction;
+  plan: EarnVaultTransactionPlan;
+  depositAmount: string;
+  minSharesOut: string | null;
+  swapLeg?: JupiterSwapLeg;
+  quote?: EarnVaultDepositQuote;
+}
 
-async function firstWalletDepositAttempt(
-  attemptBuild: (maxAccounts?: number, compactMemo?: boolean) => Promise<WalletDepositAttempt>,
-  swapFunded: boolean,
-  fee: VaultFeeMode
+async function buildDepositWithCompactRetry(
+  attemptBuild: (compact?: boolean) => Promise<WalletDepositAttempt>,
+  fee: VaultFeeMode,
+  swapDepositMint: string | undefined
 ): Promise<WalletDepositAttempt> {
   try {
     return await attemptBuild();
   } catch (error) {
-    if (swapFunded || !(error instanceof VaultTransactionTooLargeError)) throw error;
+    if (
+      !(error instanceof VaultTransactionTooLargeError) &&
+      !(swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError)
+    ) {
+      throw error;
+    }
   }
 
   try {
-    return await attemptBuild(undefined, true);
+    return await attemptBuild(true);
   } catch (error) {
+    if (swapDepositMint !== undefined && error instanceof JupiterIntermediateAtaRequiredError) {
+      throw badRequest(
+        "No supported swap route can fund this deposit. Choose a different funding token or use the strategy's deposit token.",
+        { reason: "atomic_swap_route_unavailable", depositTokenMint: swapDepositMint }
+      );
+    }
     if (!(error instanceof VaultTransactionTooLargeError)) throw error;
+    if (swapDepositMint !== undefined) {
+      throw badRequest(
+        "This swap and strategy deposit cannot fit in one Solana transaction. " +
+          "Fund the wallet with the strategy's deposit token and retry.",
+        { reason: "atomic_swap_deposit_too_large", depositTokenMint: swapDepositMint }
+      );
+    }
     throw badRequest(
       fee.kind === "caller-provided"
         ? "This vault deposit cannot fit in one Solana transaction with a separate fee payer. Retry without feePayer so the owner pays the network fee."
@@ -293,6 +328,12 @@ export async function buildWalletDepositTransaction(
   env: Env,
   input: WalletDepositBuildInput
 ): Promise<WalletDepositBuildResult> {
+  if (input.swap !== undefined && earnProviderDepositSettlement(input.provider) !== "atomic") {
+    throw badRequest("This strategy requires funding in its deposit token", {
+      reason: "swap_requires_atomic_deposit",
+      depositTokenMint: input.tokenMint,
+    });
+  }
   const deadline = createVaultDeadline();
   const client = resolveVaultDirectClient(env, input.provider, deadline);
   if (!client) {
@@ -338,14 +379,10 @@ export async function buildWalletDepositTransaction(
   /**
    * One build attempt at a given swap route width. Swap-funded builds may run
    * it twice: the composed transaction's size is only knowable after
-   * lookup-table compression, and the honest response to an overflow is a
-   * more compact route, which is a fresh Jupiter quote and therefore a fresh
-   * provider plan (the guaranteed output moves with the route).
+   * lookup-table compression. A compact route can also replace a route that
+   * needs an intermediate token account. Each route has its own output floor.
    */
-  const attemptBuild = async (
-    maxAccounts?: number,
-    compactMemo = false
-  ): Promise<WalletDepositAttempt> => {
+  const attemptBuild = async (compact = false): Promise<WalletDepositAttempt> => {
     let swapLeg: JupiterSwapLeg | undefined;
     let depositAmount = input.amount;
     if (input.swap) {
@@ -356,13 +393,23 @@ export async function buildWalletDepositTransaction(
         owner: input.ownerAddress,
         payer: rentPayer,
         slippageBps: input.swap.slippageBps,
-        maxAccounts,
+        ...(compact ? COMPACT_SWAP_ROUTE : undefined),
       });
       // Sized to the swap's guaranteed floor, never its quote: the deposit
       // instruction encodes a static amount, and an ExactIn swap only promises
       // the threshold. Output above it stays in the owner's token account.
       depositAmount = swapLeg.minOutAmount;
     }
+
+    await assertVaultExposureWithinCap(
+      env,
+      {
+        provider: input.provider,
+        provider_reference: input.providerReference,
+        risk_metadata: input.riskMetadata,
+      },
+      depositAmount
+    );
 
     const { quote, minSharesOut } = await quotePreparedStrategyDeposit(
       client,
@@ -387,7 +434,7 @@ export async function buildWalletDepositTransaction(
         swapLeg ? prependSwapLegToVaultPlan(built, swapLeg) : built,
         "strategy-deposit",
         transactionId,
-        { compact: compactMemo }
+        { compact }
       );
     } catch (error) {
       rethrowProviderBuildFailure(error, "wallet deposit");
@@ -400,84 +447,61 @@ export async function buildWalletDepositTransaction(
     }
     const accepted = requireAcceptedPlan(plan, { ...input, amount: depositAmount, minSharesOut });
 
-    try {
-      // Swap-funded plans carry a LOCALLY derived compute-unit limit (see the
-      // sizing note in jupiter-swap.service.ts): probe-simulate at the maximum,
-      // then pin the buffered, capped consumption as the plan's first
-      // instruction. Without it, a high-CU route under the 1.4M ceiling would
-      // die on Solana's per-instruction default budget despite being valid.
-      if (swapLeg) {
-        plan = await pinProbedComputeUnitLimit({
-          deadline,
-          expectedAssetIdentity,
-          plan,
-          ownerAddress: input.ownerAddress,
-          fee,
-        });
-      }
-
-      // Simulate with the resolved fee payer, using the exact shape that will be
-      // signed. This is also the funds check: it asks the FEE PAYER's lamports
-      // (the partner's wallet on a feePayer build). The zero-SOL owners this
-      // exists for must not fail here) and the owner's tokens, surfacing both as
-      // readable errors at build time, before anyone signs anything.
-      // On a swap-funded build the swap leg executes inside this simulation, so
-      // "the owner holds enough of the SOURCE token" is checked by the chain
-      // itself rather than re-derived here.
-      const simulation = await simulateVaultPlan({
+    // Swap-funded plans carry a LOCALLY derived compute-unit limit (see the
+    // sizing note in jupiter-swap.service.ts): probe-simulate at the maximum,
+    // then pin the buffered, capped consumption as the plan's first
+    // instruction. Without it, a high-CU route under the 1.4M ceiling would
+    // die on Solana's per-instruction default budget despite being valid.
+    if (swapLeg) {
+      plan = await pinProbedComputeUnitLimit({
         deadline,
         expectedAssetIdentity,
         plan,
-        owner: address(input.ownerAddress),
+        ownerAddress: input.ownerAddress,
         fee,
       });
-      if (!simulation.ok) {
-        getLogger().error(
-          { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
-          "wallet deposit: simulation failed"
-        );
-        throwSimulationRefusal("Vault deposit simulation failed", simulation);
-      }
-
-      const unsigned = compileUnsignedVaultTransaction({
-        deadline,
-        expectedAssetIdentity,
-        plan,
-        owner: address(input.ownerAddress),
-        feePayer: preparedFeePayer(fee),
-        prepared: simulation.prepared,
-      });
-      return {
-        fit: true,
-        unsigned,
-        plan,
-        depositAmount,
-        minSharesOut: accepted.minSharesOut,
-        swapLeg,
-        quote,
-      };
-    } catch (error) {
-      // Retry oversized swap routes with fewer accounts. Every successful
-      // build must still contain both the swap and the strategy deposit.
-      if (swapLeg && error instanceof VaultTransactionTooLargeError) {
-        return { fit: false };
-      }
-      throw error;
     }
+
+    // Simulate with the resolved fee payer, using the exact shape that will be
+    // signed. This is also the funds check: it asks the FEE PAYER's lamports
+    // (the partner's wallet on a feePayer build). The zero-SOL owners this
+    // exists for must not fail here) and the owner's tokens, surfacing both as
+    // readable errors at build time, before anyone signs anything.
+    // On a swap-funded build the swap leg executes inside this simulation, so
+    // "the owner holds enough of the SOURCE token" is checked by the chain
+    // itself rather than re-derived here.
+    const simulation = await simulateVaultPlan({
+      deadline,
+      expectedAssetIdentity,
+      plan,
+      owner: address(input.ownerAddress),
+      fee,
+    });
+    if (!simulation.ok) throwDepositSimulationRefusal(simulation, swapLeg !== undefined);
+
+    const unsigned = compileUnsignedVaultTransaction({
+      deadline,
+      expectedAssetIdentity,
+      plan,
+      owner: address(input.ownerAddress),
+      feePayer: preparedFeePayer(fee),
+      prepared: simulation.prepared,
+    });
+    return {
+      unsigned,
+      plan,
+      depositAmount,
+      minSharesOut: accepted.minSharesOut,
+      swapLeg,
+      quote,
+    };
   };
 
-  let attempt = await firstWalletDepositAttempt(attemptBuild, input.swap !== undefined, fee);
-  if (!attempt.fit) {
-    attempt = await attemptBuild(RETRY_SWAP_MAX_ACCOUNTS, true);
-  }
-  if (!attempt.fit) {
-    throw badRequest(
-      "This swap and strategy deposit cannot fit in one Solana transaction. " +
-        "Fund the wallet with the strategy's deposit token and retry.",
-      { reason: "atomic_swap_deposit_too_large", depositTokenMint: input.tokenMint }
-    );
-  }
-
+  const attempt = await buildDepositWithCompactRetry(
+    attemptBuild,
+    fee,
+    input.swap === undefined ? undefined : input.tokenMint
+  );
   const { unsigned, plan, depositAmount, minSharesOut, swapLeg, quote } = attempt;
   const built = await createPostgresEarnWalletTransactionsRepository(getDb(env)).create({
     id: transactionId,
@@ -537,13 +561,7 @@ async function pinProbedComputeUnitLimit(input: {
     owner: address(input.ownerAddress),
     fee: input.fee,
   });
-  if (!probe.ok) {
-    getLogger().error(
-      { error: probe.error, raw: probe.raw, logs: probe.logs.slice(-5) },
-      "wallet deposit: compute-unit probe simulation failed"
-    );
-    throwSimulationRefusal("Vault deposit simulation failed", probe);
-  }
+  if (!probe.ok) throwDepositSimulationRefusal(probe, true);
   return withComputeUnitLimit(input.plan, bufferedComputeUnitLimit(probe.unitsConsumed));
 }
 

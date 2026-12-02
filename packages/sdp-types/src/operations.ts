@@ -166,6 +166,16 @@ export const operationProposalBindingSchema = z.strictObject({
 });
 export type OperationProposalBinding = z.infer<typeof operationProposalBindingSchema>;
 
+/** Reviewed amounts for the funding swap in an atomic Earn deposit. */
+export const operationSwapTermsSchema = z.strictObject({
+  quotedOutput: operationAmountSchema.describe(
+    "Quoted swap output in the strategy's deposit token."
+  ),
+  depositAmount: operationAmountSchema.describe(
+    "Amount encoded in the deposit instruction, backed by the swap's minimum output."
+  ),
+});
+
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({
   inputAmount: operationAmountSchema.nullable().optional(),
@@ -173,6 +183,7 @@ export const operationTermsSchema = z.strictObject({
   expiresAt: z.string().datetime().nullable(),
   estimate: operationAmountSchema.nullable(),
   minimum: operationAmountSchema.nullable(),
+  swap: operationSwapTermsSchema.optional(),
   fees: z
     .array(operationAmountSchema.extend({ kind: identifier.optional() }))
     .max(32)

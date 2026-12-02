@@ -107,6 +107,27 @@ describe("durable operations repository", () => {
     await seedDefaultProjects(db, { organizationId: ORG, createdBy: USER, members: [USER] });
   });
 
+  it("omits stale swap terms after a previous image replaces the reviewed action", async () => {
+    const deposit = input();
+    const swap = {
+      quotedOutput: { mint: "deposit-token", value: "0.999" },
+      depositAmount: { mint: "deposit-token", value: "0.998" },
+    };
+    deposit.prepared.terms.swap = swap;
+    const repo = repository();
+    const { record } = await repo.createOrReplay(deposit);
+    expect(record.operation.terms.swap).toEqual(swap);
+
+    await getDb(env).execute(
+      "UPDATE operations SET action_id = ?, action_version = action_version + 1 WHERE id = ?",
+      ["opa_from_previous_image", record.operation.id]
+    );
+
+    const updated = await repo.findByRequest(scope, "earn.deposit", deposit.requestKey);
+    expect(updated?.operation.actionId).toBe("opa_from_previous_image");
+    expect(updated?.operation.terms.swap).toBeUndefined();
+  });
+
   it("health watches accepted due actions, excluding unsigned, leased and future work", async () => {
     const age = async () =>
       (await readEarnRecoveryHealth(getDb(env), "sandbox")).find(

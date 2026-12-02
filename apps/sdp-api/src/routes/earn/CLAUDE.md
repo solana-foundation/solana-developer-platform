@@ -138,6 +138,9 @@ bytes stay immutable until a definitive outcome is known; it cannot be refreshed
 Swap-funded deposits return one atomic swap-and-deposit transaction. Retry an
 oversized composition once with a compact route; refuse if both legs still
 cannot fit. Never return a standalone funding swap or a deposit continuation.
+Only providers that deliver the position asset in the deposit transaction
+support swap funding. The vault cap checks the exact deposit amount after
+sizing the swap, including when a compact route changes the minimum output.
 
 `nextAction: select_option` advertises withdrawal choices in `terms.options`.
 `POST /v1/operations/{operationId}/refresh` requires the current `actionId` and

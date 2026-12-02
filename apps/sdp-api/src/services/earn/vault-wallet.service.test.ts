@@ -1,10 +1,13 @@
+import type { EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { runInClusterScope } from "@sdp/rpc/scope";
+import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { SdpVedaError } from "@sdp/veda/errors";
 import type { Blockhash } from "@solana/kit";
 import {
   AccountRole,
   generateKeyPair,
   getAddressFromPublicKey,
+  getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
   getTransactionEncoder,
@@ -27,6 +30,7 @@ import {
 } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
+import { JupiterIntermediateAtaRequiredError } from "./jupiter-swap.service";
 import { submitPreparedStrategyTransaction } from "./strategy-transactions.service";
 import * as exposure from "./vault-exposure";
 import type {
@@ -158,6 +162,7 @@ function depositInput(overrides: Partial<WalletDepositBuildInput> = {}): WalletD
     provider: "kamino",
     strategyId: "strategy_ext_test",
     providerReference: VAULT,
+    riskMetadata: {},
     ownerAddress,
     tokenMint: TOKEN_MINT,
     shareMint: SHARE_MINT,
@@ -165,6 +170,14 @@ function depositInput(overrides: Partial<WalletDepositBuildInput> = {}): WalletD
     amount: "25",
     userId: USER,
     ...overrides,
+  };
+}
+
+function simulatedPlan(plan: EarnVaultTransactionPlan, unitsConsumed?: bigint) {
+  return {
+    ok: true as const,
+    prepared: { plan, lookupTables: {}, blockhash: BLOCKHASH, lastValidBlockHeight: 361n },
+    unitsConsumed,
   };
 }
 
@@ -443,6 +456,8 @@ beforeEach(async () => {
   await seedTestDatabase(env);
   await seedTenancy();
   vi.clearAllMocks();
+  fetchJupiterSwapLeg.mockReset();
+  simulateVaultPlan.mockReset();
   ownerKeyPair = await generateKeyPair();
   ownerAddress = await getAddressFromPublicKey(ownerKeyPair.publicKey);
 
@@ -450,15 +465,7 @@ beforeEach(async () => {
   resolveVaultWithdrawClient.mockReturnValue({ buildVaultWithdrawal });
   buildVaultDeposit.mockResolvedValue(depositPlan());
   buildVaultWithdrawal.mockResolvedValue(withdrawalPlan());
-  simulateVaultPlan.mockImplementation(async (input) => ({
-    ok: true,
-    prepared: {
-      plan: input.plan,
-      lookupTables: {},
-      blockhash: BLOCKHASH,
-      lastValidBlockHeight: 361n,
-    },
-  }));
+  simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan));
   broadcastVaultTransaction.mockResolvedValue(undefined);
   // Well inside the stubbed build window (lastValidBlockHeight 361).
   clusterRpc.answer("getBlockHeight", 100);
@@ -544,9 +551,7 @@ describe("buildWalletDepositTransaction", () => {
 });
 
 describe("buildWalletDepositTransaction (swap-funded)", () => {
-  // Devnet USDG — any pinned mint works; the route validates membership, the
-  // service only carries it to the (stubbed) Jupiter boundary.
-  const SOURCE_MINT = "4F6PM96JJxngmHnZLBh9n58RH4aTVNWvDs2nuwrT5BP7";
+  const SOURCE_MINT = WELL_KNOWN_TOKENS.USDG.mints.devnet.address;
 
   function swapLeg(overrides: Record<string, unknown> = {}) {
     return {
@@ -568,28 +573,125 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     };
   }
 
-  function swapDepositInput() {
+  const enforcedCapEnv = { ...env, EARN_VOLUME_CAPS_ENFORCED: "true" };
+  const riskMetadata = { tvlUsd: 248.01 };
+  const compactSwapLimits = { maxAccounts: 24, maxBytes: 700 };
+
+  function swapDepositInput(overrides: Partial<WalletDepositBuildInput> = {}) {
     return depositInput({
-      amount: "25",
       swap: { sourceTokenMint: SOURCE_MINT, slippageBps: 50 },
+      ...overrides,
     });
   }
+
+  it.each(["wisdomtree", "plume"] as const)(
+    "refuses swap funding for %s before starting provider work",
+    async (provider) => {
+      await expect(
+        buildWalletDepositTransaction(env, swapDepositInput({ provider }))
+      ).rejects.toMatchObject({
+        code: "BAD_REQUEST",
+        details: { reason: "swap_requires_atomic_deposit", depositTokenMint: TOKEN_MINT },
+      });
+
+      expect(resolveVaultDirectClient).not.toHaveBeenCalled();
+      expect(fetchJupiterSwapLeg).not.toHaveBeenCalled();
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    }
+  );
+
+  it("refuses a swap floor over the vault cap before building or simulating the deposit", async () => {
+    fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+
+    await expect(
+      buildWalletDepositTransaction(
+        enforcedCapEnv,
+        swapDepositInput({ riskMetadata: { tvlUsd: 247 } })
+      )
+    ).rejects.toMatchObject({ code: "VAULT_EXPOSURE_CAP", details: { vaultAddress: VAULT } });
+
+    expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(1);
+    expect(buildVaultDeposit).not.toHaveBeenCalled();
+    expect(simulateVaultPlan).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(0);
+  });
+
+  it("retries a route requiring an intermediate token account with compact limits", async () => {
+    fetchJupiterSwapLeg
+      .mockRejectedValueOnce(new JupiterIntermediateAtaRequiredError())
+      .mockResolvedValueOnce(swapLeg());
+    buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
+
+    const result = await buildWalletDepositTransaction(env, swapDepositInput());
+
+    expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
+    expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
+    expect(buildVaultDeposit).toHaveBeenCalledTimes(1);
+    expect(simulateVaultPlan).toHaveBeenCalledTimes(2);
+    expect(result.built.amount_requested).toBe("24.8");
+    expect(await countRows("earn_wallet_transactions")).toBe(1);
+  });
+
+  it("refuses to prepare when both routes require an intermediate token account", async () => {
+    fetchJupiterSwapLeg.mockRejectedValue(new JupiterIntermediateAtaRequiredError());
+
+    await expect(buildWalletDepositTransaction(env, swapDepositInput())).rejects.toMatchObject({
+      statusCode: 400,
+      code: "BAD_REQUEST",
+      details: { reason: "atomic_swap_route_unavailable", depositTokenMint: TOKEN_MINT },
+      message: expect.stringContaining("Choose a different funding token"),
+    });
+
+    expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
+    expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
+    expect(buildVaultDeposit).not.toHaveBeenCalled();
+    expect(simulateVaultPlan).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(0);
+  });
+
+  it.each([
+    ["swap", "SlippageToleranceExceeded", 1],
+    ["swap", "SlippageToleranceExceeded", 2],
+    ["vault", "SharesOutBelowMinimum", 1],
+    ["vault", "SharesOutBelowMinimum", 2],
+  ] as const)(
+    "returns an actionable %s slippage refusal (%s) at simulation %s",
+    async (_leg, marker, simulationNumber) => {
+      fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
+      buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
+      if (simulationNumber === 2) {
+        simulateVaultPlan.mockImplementationOnce(async ({ plan }) => simulatedPlan(plan, 400_000n));
+      }
+      simulateVaultPlan.mockResolvedValueOnce({
+        ok: false,
+        fault: "caller",
+        error: "custom program error: 0x1771",
+        logs: [`Program log: AnchorError. Error Code: ${marker}.`],
+      });
+
+      await expect(buildWalletDepositTransaction(env, swapDepositInput())).rejects.toMatchObject({
+        statusCode: 400,
+        code: "BAD_REQUEST",
+        details: { reason: "slippage_exceeded" },
+        message: expect.stringContaining("Request a fresh quote and try again"),
+      });
+
+      expect(simulateVaultPlan).toHaveBeenCalledTimes(simulationNumber);
+      expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(1);
+      expect(await countRows("earn_wallet_transactions")).toBe(0);
+    }
+  );
 
   it("prepends the swap, sizes the deposit to the floor, and pins a probed CU limit", async () => {
     fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
     buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
-    simulateVaultPlan.mockImplementation(async (input) => ({
-      ok: true,
-      prepared: {
-        plan: input.plan,
-        lookupTables: {},
-        blockhash: BLOCKHASH,
-        lastValidBlockHeight: 361n,
-      },
-      unitsConsumed: 400_000n,
-    }));
+    simulateVaultPlan.mockImplementation(async ({ plan }) => simulatedPlan(plan, 400_000n));
 
-    const result = await buildWalletDepositTransaction(env, swapDepositInput());
+    // At 10% of TVL the floor fits exactly, while the funding amount would exceed the cap.
+    const result = await buildWalletDepositTransaction(
+      enforcedCapEnv,
+      swapDepositInput({ riskMetadata })
+    );
 
     // The provider built for the FLOOR, not the request's source amount.
     expect(buildVaultDeposit).toHaveBeenCalledWith(
@@ -597,7 +699,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
       expect.objectContaining({ amount: "24.8" })
     );
     expect(fetchJupiterSwapLeg).toHaveBeenCalledWith(
-      env,
+      enforcedCapEnv,
       expect.anything(),
       expect.objectContaining({
         inputMint: SOURCE_MINT,
@@ -613,6 +715,10 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(result.built.amount_requested).toBe("24.8");
     expect(result.built.denomination).toBe(TOKEN_MINT);
     expect(result.swap?.minOutAmount).toBe("24.8");
+    const unsigned = getTransactionDecoder().decode(
+      new Uint8Array(Buffer.from(result.built.unsigned_transaction, "base64"))
+    );
+    expect(getCompiledTransactionMessageDecoder().decode(unsigned.messageBytes).version).toBe(0);
 
     // TWO simulations: a probe under the MAXIMUM compute-unit limit, then the
     // final plan under the buffered consumption — Jupiter's /build carries no
@@ -685,7 +791,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     const result = await buildWalletDepositTransaction(env, swapDepositInput());
 
     expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
-    expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject({ maxAccounts: 24 });
+    expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
     expect(buildVaultDeposit.mock.calls.map(([, input]) => input.amount)).toEqual(["24.8", "24.6"]);
     expect(result.built.amount_requested).toBe("24.6");
     expect(result.swap?.minOutAmount).toBe("24.6");
@@ -697,6 +803,26 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(instructionData.at(-1)).toMatch(/^sdp:e:sd:[A-Za-z0-9_-]{22}$/);
     expect(await countRows("earn_wallet_transactions")).toBe(1);
     expect(await countRows("earn_movements")).toBe(0);
+  });
+
+  it("checks the compact route's new swap floor against the vault cap", async () => {
+    fetchJupiterSwapLeg
+      .mockResolvedValueOnce(swapLeg())
+      .mockResolvedValueOnce(swapLeg({ minOutAmount: "24.9" }));
+    buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
+    simulateVaultPlan.mockImplementationOnce(async () => {
+      throw new VaultTransactionTooLargeError(1_300, false);
+    });
+
+    await expect(
+      buildWalletDepositTransaction(enforcedCapEnv, swapDepositInput({ riskMetadata }))
+    ).rejects.toMatchObject({ code: "VAULT_EXPOSURE_CAP", details: { vaultAddress: VAULT } });
+
+    expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
+    expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
+    expect(buildVaultDeposit).toHaveBeenCalledTimes(1);
+    expect(simulateVaultPlan).toHaveBeenCalledTimes(1);
+    expect(await countRows("earn_wallet_transactions")).toBe(0);
   });
 
   it("refuses an oversized composed transaction without persisting or exposing a standalone swap", async () => {
@@ -729,7 +855,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
 
     // Both attempts include the swap and deposit; there is no standalone build.
     expect(fetchJupiterSwapLeg).toHaveBeenCalledTimes(2);
-    expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject({ maxAccounts: 24 });
+    expect(fetchJupiterSwapLeg.mock.calls[1]?.[2]).toMatchObject(compactSwapLimits);
     const usedCompactMemo = simulateVaultPlan.mock.calls.some(([input]) =>
       input.plan.instructions.some((instruction: { data: string }) =>
         /^sdp:e:sd:[A-Za-z0-9_-]{22}$/.test(
