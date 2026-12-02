@@ -1,7 +1,7 @@
 // A bunker as a member of a Squads v4 multisig on a surfnet that forks mainnet, through the service:
 // the owner signs the text of a proposal, an approval, and an execution of a SOL transfer from the
 // multisig's vault, and a local wallet pays. The proposal states the transfer as an intent. The vote
-// and the execution send no witness: the service reads the stated intent from the proposal. A text
+// and the execution send no witness: the service reads it from the stored transaction's check. A text
 // names the vault `the multisig's vault 0`, and the bunker's vault by its address. Then the
 // bunker proposes, approves, and executes a release of a program whose upgrade authority is the
 // vault: a static flow that upgrades the program and sets its IDL. Last, a keypair authority
@@ -152,10 +152,10 @@ const proposed = await send(
 );
 console.log(`  text: ${proposed.text}`);
 const VAULT_LABEL = "the multisig's vault 0";
-expect(proposed.text.startsWith(`propose Squads transaction ${index} of ${multisig} as ${bunker.vault}: `), "the text names the bunker's vault by its address");
-expect(proposed.text.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address} || `), "the text shows the transfer, with the vault by its label");
+expect(proposed.text.includes(`propose Squads transaction ${index} of ${multisig} as ${bunker.vault}: `), "the text names the bunker's vault by its address");
+expect(proposed.text.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address}\n\n`), "the text shows the transfer, with the vault by its label");
 
-/// A vote names the stored transaction only. The service finds the stored intent from the proposal.
+/// A vote names the stored transaction only. The service reads the stored intent from its check.
 const vote = (verb, inputs = member) => ({
   interface: `solana.org/multisig.${verb}@^1`,
   implementation: `solana.org/squads.v4.${verb}@^1`,
@@ -164,14 +164,14 @@ const vote = (verb, inputs = member) => ({
 
 const previewed = await call(SERVICE, "/v1/prepare", plan(vote("approve")));
 const [found] = previewed.intents[0].foundWitnesses ?? [];
-expect(found?.implementation === "solana.org/system.token.transfer@1.0.0" && found?.inputs.to === bob.address, "the service finds the transfer from the proposal");
+expect(found?.implementation === "solana.org/system.token.transfer@1.0.0" && found?.inputs.to === bob.address, "the service finds the transfer in the stored check");
 expect(found?.rentPayer === vault, "the multisig's vault pays the witness's rent");
 expect(previewed.message.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address}`), "the vote's message shows the transfer");
 
 console.log("the bunker approves it");
 const approved = await send(plan(vote("approve")));
 console.log(`  text: ${approved.text}`);
-expect(approved.text.startsWith(`approve Squads transaction ${index} of ${multisig}`), "the text names the transaction");
+expect(approved.text.includes(`approve Squads transaction ${index} of ${multisig}`), "the text names the transaction");
 
 console.log("the bunker executes it");
 const bobBefore = await lamports(bob.address);

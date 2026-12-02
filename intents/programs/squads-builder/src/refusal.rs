@@ -22,6 +22,9 @@ pub enum Refusal {
     NotVaultSigner,
     UnsupportedAction,
     NotTheVault,
+    NotBindable,
+    Uncovered,
+    ReentersBuilder,
 }
 
 impl sdp_intents_builder::refusal::Refusal for Refusal {
@@ -46,6 +49,9 @@ impl sdp_intents_builder::refusal::Refusal for Refusal {
             Self::NotVaultSigner => "notVaultSigner",
             Self::UnsupportedAction => "unsupportedAction",
             Self::NotTheVault => "notTheVault",
+            Self::NotBindable => "notBindable",
+            Self::Uncovered => "uncovered",
+            Self::ReentersBuilder => "reentersBuilder",
         }
     }
 
@@ -72,6 +78,9 @@ impl sdp_intents_builder::refusal::Refusal for Refusal {
                 "the config transaction changes a spending limit, which the builder does not support"
             }
             Self::NotTheVault => "the stated payer is not the multisig's first vault",
+            Self::NotBindable => "the stored transaction has no ephemeral signer to bind its checks to",
+            Self::Uncovered => "an instruction of the stored transaction is outside every checked segment",
+            Self::ReentersBuilder => "the stated intent's builder is the Squads builder, which its check cannot call",
         }
     }
 }

@@ -63,6 +63,8 @@ mod private;
 mod recipe;
 mod resolve;
 #[cfg(any(feature = "alloc", test))]
+mod squads_check;
+#[cfg(any(feature = "alloc", test))]
 mod squads_message;
 mod stated;
 pub mod token;
@@ -83,8 +85,10 @@ pub use pda::{associated_token_account, find_program_address, program_address, A
 pub use private::{blank_flow_intent, blank_private_inputs};
 pub use recipe::{Bumps, Missing, NamedAta, Recipe, Resolution, StatedIntent};
 #[cfg(any(feature = "alloc", test))]
+pub use squads_check::{BadStoredCheck, ExpandedCheck, StoredCheck, StoredSegment, VERIFY_STORED_INTENT};
+#[cfg(any(feature = "alloc", test))]
 pub use squads_message::{
     squads_message, MessageKey, MissingTableKey, ResolvedKeys, SquadsMessage, SquadsMessageError, TableLookup,
 };
-pub use stated::{version_address, StatedVersions};
+pub use stated::{index_address, version_address, StatedVersions};
 pub use value::Bytes;

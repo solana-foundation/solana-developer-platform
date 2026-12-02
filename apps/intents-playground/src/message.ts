@@ -1,7 +1,4 @@
-// A step's message as a wallet shows it. The service prints the signer's own labels in the text,
-// and an address that no label names stays in full. The page keeps the text as it is, and shows the
-// name that the playground knows for such an address beside it. `||` separates the message's
-// sections, and `|` the parts of a section.
+// The console preserves the canonical message sections and lines.
 
 import type { Wallet } from "@/api";
 import { ADDRESS_IN_TEXT } from "@/encoding";
@@ -30,8 +27,7 @@ export function tokens(text: string, wallets: Wallet[]): Token[] {
     );
 }
 
-/// The message's sections, each as its parts: what the intent does first, then the cluster, the
-/// expiry and the payer, then each intent's ids and checks.
+/// Blank lines separate sections. Single line breaks separate fields within a section.
 export function sections(message: string): string[][] {
-  return message.split(" || ").map((section) => section.split(" | "));
+  return message.split("\n\n").map((section) => section.split("\n"));
 }

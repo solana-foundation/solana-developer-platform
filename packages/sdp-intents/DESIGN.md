@@ -320,7 +320,7 @@ content a plan.
   "land": "inOrder",
   "steps": [{
     "signs": "transaction",
-    "message": "transfer 100 of 2b1kV6… from 7xKX… to 9aBc… || intents on mainnet | expires 2026-11-15T11:42:10Z | paid by KoRa… | priority fee 0.000005 SOL || solana.org/token2022.transfer@1.0.0 | checked onchain: instructions and guarantees | rent up to 0.00203928 SOL",
+    "message": "solana.org/token2022.transfer@1.0.0\n\ntransfer 100 of 2b1kV6… from 7xKX… to 9aBc…\n\nChecked: guarantees, instructions\nRent: up to 0.00203928 SOL\nFee: 0.000015 SOL\nNetwork: Mainnet",
     "intents": [{ "display": "Send 100 PYUSD to 9aBc…", "digests": { "…": "…" }, "builder": { "program": "2gMF…" }, "verify": 0, "span": { "start": 2, "end": 4 } }],
     "signers": [{ "address": "KoRa…", "role": "payer:fee" }, { "address": "7xKX…", "role": "input:from" }],
     "priorityFeeLamports": "5000",
@@ -332,29 +332,30 @@ content a plan.
 }
 ```
 
-1. `message` is what the signer reads and the transaction proves. `||` separates three parts:
-   - Each intent's outcome, from its implementation's template.
-   - The cluster, the expiry, the payers, the priority fee when not zero, and a bundle's tip.
-   - Each intent's details: the implementation's id, who built the instructions when the registry
-     did not, what the chain checks, and the most rent that the rent payer spends, in SOL.
+1. `message` is what the signer reads and the transaction proves. Blank lines separate sections.
+   The first line names the implementation and exact version, without a field prefix.
+   Each implementation belongs to one interface, so the text omits the interface.
+   The organization name comes from its registry account. The outcome follows the implementation line.
+   Each intent retains its own implementation line when a transaction contains several intents.
+   `Checked:` lists guarantees before instructions. An external builder permits program checks instead of instruction reconstruction.
+   `Builder:` names an external builder. `Rent:` states a nonzero rent cap.
+   `Fee:` states the total transaction fee, including the signature fees and priority fee.
+   `Network:` names the network, such as `Mainnet`, or its genesis hash when unknown.
+   Relay approvals use `Relay: <amount> to <recipient>` for the exact reimbursement.
+   A Bunker authorization adds its nonce and validity window after the network.
 
-   With more than one intent, each outcome and each detail starts with `<n>: `. What the chain
-   checks reads `checked onchain: instructions and guarantees`, with `programs` in place of
-   `instructions` when an endpoint or the spender built them, or `not checked onchain, only
-   simulated` with both checks off. The message never says "tier", and omits the interface, which
-   the implementation's id fixes.
-
-   A flow's step starts `step <i> of <n>: <the step's outcome> || flow <id>: <the flow's outcome> |
-   <n> approvals`, then `| if it stops after step <i>: recover with <id>` for each step that names a
-   recovery. A recovery starts `recover after step <i> of <n>`.
-2. `expires` is a UTC time: the planner's read of the Clock sysvar plus `validForSeconds`, which
-   defaults to 60. Every `verify_intent` states it and refuses to run after it. A plan without
-   `verify_intent` states no expiry.
+   A flow adds its `Step:`, `Steps:`, or `Recovery after step:` position after the intent blocks.
+   The `Flow:` field names its implementation. The outcome, approval count, and recovery instructions follow on separate lines.
+   Template text and input values cannot contain line breaks. Only the canonical renderer adds them.
+2. Each `verify_intent` still enforces its transaction expiry.
+   The planner reads Clock and adds `validForSeconds`, which defaults to 60.
+   Ordinary transaction messages omit a separate text authorization window.
+   Bunker messages name their `Valid from:` and `Expires:` times because the owner signs reusable text.
 3. An id, `organization/name@version`, names one document (4.10, rule 6), so the message holds no
    digest and no guarantees.
 4. A Ledger signs an offchain message of at most 1,212 bytes, and a wallet of 4.7 signs the
-   message, so `prepare` refuses a longer one. The largest e2e message is 897 bytes, a Hastra par
-   redemption of two intents. Three or more long intents can exceed the limit.
+   message, so `prepare` refuses a longer one. Multiple long intents can exceed the limit.
+   Long implementation IDs and outcome text share the same message limit.
 5. `instructions` is the `EarnVaultInstruction` shape: base58 addresses, numeric `AccountRole`
    values, and base64 data. `transaction.messageBytes` is Solana's wire form.
 6. `verify` is the position of the intent's `verify_intent`, and `span` the positions of its built
@@ -775,7 +776,8 @@ with no data, holds the funds, and anyone sends and pays.
    The bunker supplies the owner from its state and the reconstructed rent, relay fee, and bunker suffix.
    The registry verifies the concatenated text directly. It returns no text and needs no return account.
    A message can exceed the 1,024-byte CPI return-data limit.
-3. The suffix ends with ` || bunker on <cluster> | nonce <n> | valid from <UTC time> | expires <UTC time>`.
+3. The suffix names `Network: <cluster>`, then a blank line.
+   `Nonce:`, `Valid from:`, and `Expires:` follow on separate lines.
    The bunker reads the nonce from its state. The nonce increases after authorization, so the text runs once.
 4. Clock must be at or after the signed start and strictly before expiry. The duration must not exceed the wallet policy.
    The default maximum is 300 seconds. The owner can set another positive duration, including 86,400 seconds.
@@ -1001,22 +1003,31 @@ the flow's outcome, then each step's:
 propose Squads transaction 2 of <multisig> as <bunker vault>: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; the verify record of the multisig's vault 0 names <repository> at commit <commit>; the buffer's lamports return to the multisig's vault 0, then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, from metadata buffer <buffer>
 ```
 
-An approval or an execution names a stored transaction. Its one `intent` output is the SHA-256 of
+An approval or an execution names a stored transaction. Its `intent` output is the SHA-256 of
 that transaction's instructions in message form, where each account takes the union of its roles.
+The stored checks of 4.7.1 change nothing, so the hash leaves them out. Its `checks` output says
+what checks the transaction when it runs: the registry, through those checks, or nothing.
 The transaction carries a witness: the intent that builds those instructions, and its accounts.
 `verify_intent` and `check_intent_message` build the witness as `check_intent` builds any intent,
 compare its message form with the output, and render its outcome where the message names the
 output. A stated flow's witness holds each step as a part, and the parts' instructions together
 must hash to the output.
 
-For a transaction that an intent proposed, the service finds the witness. It takes the propose
-intent from the `verify_intent` or the bunker check of the oldest transaction of the stored
-transaction's account, and uses the stated intent as the witness, with the vault as the rent payer.
-Any other transaction needs the caller's witness. A member, or a bunker's owner, reads what the vote
-is for:
+For a transaction that an intent proposed, the service reads the witness from the first stored
+check, with the vault as the rent payer. Any other transaction needs the caller's witness. A member,
+or a bunker's owner, reads what the vote is for:
 
 ```
-approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from the multisig's vault 0 to <recipient> || solana.org/squads.v4.approve@1.0.0 | checked onchain: instructions and guarantees || bunker on mainnet | nonce 0 | valid from <UTC time> | expires <UTC time>
+solana.org/squads.v4.approve@1.0.0
+
+approve Squads transaction 1 of <multisig> as <bunker vault>: transfer 1 SOL from the multisig's vault 0 to <recipient>; the registry checks it again when it runs
+
+Checked: guarantees, instructions
+Network: Mainnet
+
+Nonce: 0
+Valid from: <UTC time>
+Expires: <UTC time>
 ```
 
 A config transaction changes the multisig itself. `multisig.proposeAddMember`,
@@ -1031,9 +1042,9 @@ when the members fit, and no payer for other changes.
 `squads-builder`. Another multisig version is another builder, with no change to the bunker or the
 registry.
 
-1. A stored transaction holds the inner intent's instructions bare, with no guards, which made most
-   of a proposal's size. Nothing checks the inner postconditions when it runs, so a nested message
-   states its outcome only, and the members review the stored transaction.
+1. A stored transaction holds a check before each intent's instructions (4.7.1), and no guards.
+   Nothing checks the inner postconditions when it runs, so a nested message states its outcome
+   only, and the members review the stored transaction.
 2. A witness or a stated intent has a static or a program recipe, or is a static flow of them. It
    holds no intent, and its builder names no signer. A stated intent's message names no account
    and no payer.
@@ -1043,9 +1054,9 @@ registry.
    readonly. `ResolvedKeys` (`sdp-intents-engine`) owns both orders. The builder refuses a proposal that does not fit one Squads transaction. Batches wait for
    a design of approvals across transactions.
 4. An approval with its witness is about 1,560 bytes, so it needs a v1 transaction.
-5. A proposal of `bpf.program.release` is 2,760 bytes. A bunker's proposal, with its text and 43
-   accounts, is 3,967 bytes with its `open` and 3,920 without. Both fit a v1 transaction's 4,096
-   bytes. The tests refuse to send a larger transaction, because LiteSVM runs one of any size.
+5. A proposal of `bpf.program.release` is 3,877 bytes, and a bunker's proposal 2,921. Both fit a v1
+   transaction's 4,096 bytes. The tests refuse to send a larger transaction, because LiteSVM runs
+   one of any size.
 
 **Program administration.** `program.upgrade` runs the upgradeable loader's `Upgrade` from a buffer
 (`bpf.program.upgrade`). `program.setIdl` runs the program metadata program's `SetData` on the canonical
@@ -1057,6 +1068,79 @@ is the authority's claim, which a verified build service checks by a rebuild. Ha
 executable costs about one compute unit for every two bytes. The loader sends the buffer's lamports
 to `spill`, so the builder refuses a spill other than the authority (`spillNotAuthority`), and the
 message says where the lamports go.
+
+#### 4.7.1 Verification stored in the Squads transaction
+
+Status: stage 1 built. The change is Critical under SDLC §2, because it changes authorization and
+onchain logic, and needs a security review before production.
+
+A proposal stores a check before each intent's instructions, so Squads checks the intent whenever it
+executes the transaction, from any client:
+
+```
+squads-builder.verify_intent_v1   the intent, its outputs, and the builder's roles
+[built × N]
+squads-builder.assert_intent      stage 2 only
+```
+
+**Execution.** Squads runs `verify_intent_v1` as a sibling of its segment. The check:
+
+1. Authenticates the vault transaction account: its owner, discriminator, and address from the
+   stored bump. It reads the stored message with `ResolvedKeys`.
+2. Requires the transaction's ephemeral signer 0 as a signer. Squads derives that signer from the
+   transaction's address and signs for it only while it executes that transaction. So a check that
+   another transaction of the vault stores cannot read this one.
+3. Requires that every instruction of the message is a check at the position that its data names,
+   or an instruction of the segment after a check. No instruction of a segment calls
+   `squads-builder` or names the binding signer.
+4. Requires each role in the message to hold the builder's role. A raised write holds, and a raised
+   signature fails, except the vault's, which pays as a fee payer does.
+5. Calls `registry.check_intent` with the segment's instructions as data, as the bunker does.
+
+The registry stays the only verifier, and `squads-builder` holds no copy of its code. The registry
+trusts `squads-builder` to read the stored message faithfully. Bunker → Squads → `squads-builder` →
+registry → builder is five frames, the limit. A top-level execute is four. A stated intent whose
+builder is `squads-builder` reenters it, so the propose builder refuses it (`reentersBuilder`).
+
+**Wire.** The check's argument is its position and its segment's length, then a body in the form of
+`sdp-intents-bunker-wire`, which references the check's accounts (`StoredCheck`,
+`sdp-intents-engine`). A stored intent has no expiry. A stated flow verifies each step as its own
+segment. The first check holds the flow's intent, each check holds its step as the flow's build
+holds it, and the check derives the step's intent from the flow's implementation version. A vote
+checks the steps' binding to the flow through its witness.
+
+**Approval.** A vote checks the coverage of rule 3, and its `checks` output says that the registry
+checks the transaction again when it runs. A transaction without checks, such as one from the Squads
+app, keeps the caller's witness, and the text says that nothing checks it when it runs.
+
+**Stage 2: guarantees.** Stage 1 checks instructions and outputs, not postconditions. In stage 2,
+`verify_intent_v1` creates the snapshot account at ephemeral signer 0 with a transfer, an allocate,
+and an assign, so lamports that someone sent there first do not stop it. The vault pays the rent.
+The check derives the guarded accounts from the segment and writes their state. `assert_intent`
+requires the same signer, calls `check_intent_after` with that state, and closes the account to the
+vault. Held guards used `["guards", payer]`, which any later transaction of that payer could reach.
+This account belongs to one vault transaction.
+
+**Not built.**
+
+1. Stable builds. Execution builds a program recipe again, so a build that reads state that changes,
+   such as a Kamino deposit, fails at execution. The implementation does not yet state whether its
+   build is stable, and the propose builder does not refuse an unstable one.
+2. A proposer's expiry, and stored messages that load keys from lookup tables.
+3. The document IDs of a stored intent take 140 bytes, which the version accounts could supply.
+
+| Dependency | Fails, lies, or disappears |
+| :-- | :-- |
+| A definition | Absent, changed, or unapproved: verification fails. |
+| A builder | A changed build fails execution. A compromised builder keeps its existing trust. |
+| `squads-builder` | Its upgrade authority can make the registry check other instructions. |
+| Squads | The vault cannot execute. A compromised Squads can use the vault's authority. |
+| RPC or the service | Proposal or approval can fail. The onchain checks decide authorization. |
+
+The tests (`squads/checked.rs`) execute directly through Squads, and refuse a stored instruction
+that the intent does not build, a check that reads another transaction of the vault, a check at
+another position, and roles that differ from the builder's. A release runs five frames deep under a
+bunker, in LiteSVM and on a mainnet fork (`e2e/squads.mjs`).
 
 ### 4.8 Versions and compatibility
 
@@ -2209,6 +2293,21 @@ Malformed compression, stale approvals, changed labels, and incorrect signatures
 The added registry dependency uses the existing exact `brine-ed25519` version. It requires no external service or freshness source.
 A verification failure stops execution. A verification defect can compromise authorization and requires security review before production.
 
+**Canonical message layout.** This Critical change modifies the bytes that authorize Bunker execution.
+The implementation ID starts the message. Its immutable definition binds its interface.
+The registry-owned organization account supplies the publisher name. The text does not need the interface publisher account.
+The registry, planner, and verifier use the same renderer. Only the renderer inserts line breaks.
+Templates, labels, and input values retain their single-line restrictions. They cannot inject another field.
+A signature for the old layout does not authorize the new layout. Clients and programs must update together.
+A changed implementation, check description, rent cap, relay amount, network, or validity field fails signature verification.
+Network names retain the same cluster identity. The layout capitalizes known network names for display.
+Ordinary transaction fees include signature fees and priority fees. Computing this field requires no additional RPC request.
+Transaction signatures bind these fees. A Bunker relay signature binds the separate vault reimbursement.
+Message size limits remain unchanged. Nested outcomes retain their existing rendering.
+The layout adds no dependency. Existing RPC and registry failure behavior remains unchanged.
+Removing the interface publisher can remove one account read when the publishers differ.
+The implementation line alone does not provide an interface or organization allowlist.
+
 **Flows.** A flow adds no trust to a step. It adds two risks: a stop between steps can leave funds
 with SDP's ring program, and a step planned twice can land twice. 4.19 rules 1 and 2 control them.
 
@@ -2310,10 +2409,11 @@ Production is a separate project with its own design document.
 | Every transaction version | v0 with lookup tables and v1 land through the CLI, and legacy through the provider. A guarded SPL transfer is 1,276 bytes, over legacy's 1,232. |
 | Flows: spec 1.1, static flows, the loop, `progress`, the in-flight rule, the worst step tier, the `exists` and `spent` conditions, the guarantee check, step binding, the flow part of the message, and stopping with a recovery | `privacyRings.token.transfer.shieldFirst` runs to done in the e2e and the playground |
 | The shielded statement, circuit documents, and proofs | Shield, transfer, and unshield of SOL and USDC land with both onchain checks on |
-| The outcome-first message, its expiry, decimal amounts, and deprecation | `verify_intent` refuses an expired intent |
+| The implementation-first message, its expiry, decimal amounts, and deprecation | `verify_intent` refuses an expired intent |
 | SDP's ring program with share notes and a float, `check_intent`, `check_intent_after`, and projected state | Private Kamino and Jupiter Lend positions enter and exit on a mainnet fork (4.17). The float refuses a lower balance, a new buffer token account above its bound, a closed one, and a new delegate (`programs/private-earn/src/buffer.rs`). |
 | The bunker and `check_intent_message` | A USDC and a SOL transfer land from a text signature. Other text, a replay, and another key fail (`e2e/bunker.mjs`). |
 | Squads v4 propose, approve, and execute, for a keypair member and a bunker | Each lands in LiteSVM with the mainnet Squads v4 program. A witness, a stated intent, a stored transaction, or a bunker text that differs fails (`programs/registry/tests/registry/squads`). |
+| The stored check of 4.7.1 | A direct Squads execution runs it. A changed instruction, a check that reads another transaction, a moved check, and changed roles fail (`squads/checked.rs`). |
 | Program upgrades and IDLs as intents | Both land in LiteSVM with their hashes in the message. The builder refuses an IDL buffer that another key controls (`programs/registry/tests/registry/upgrade.rs`). |
 | The registry's administration as intents (4.10) | Each change lands in LiteSVM and on a mainnet fork, one through a Squads proposal. A buffer that changes after the plan fails (`programs/registry/tests/registry/administration.rs`). |
 | Reads (4.20) | On a mainnet fork, `token.balance` takes 2 RPC calls, and `kamino.vault.position` 6 |

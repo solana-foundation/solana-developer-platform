@@ -4284,6 +4284,7 @@ name = "sdp-intents-engine"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "sdp-intents-bunker-wire",
  "sdp-intents-compiler",
  "sdp-intents-spec",
  "solana-address 2.7.0",

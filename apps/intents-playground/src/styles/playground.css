@@ -909,9 +909,8 @@
   color: var(--emph-m);
 }
 
-.approval-part + .approval-part::before {
-  content: " · ";
-  color: var(--emph-xl);
+.approval-part {
+  display: block;
 }
 
 .name-chip {
@@ -948,6 +947,7 @@
 }
 
 .approval-exact code {
+  white-space: pre-wrap;
   display: block;
   margin-top: 6px;
   font-size: 11px;

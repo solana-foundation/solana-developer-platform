@@ -37,7 +37,6 @@ struct TransactionReview<'t> {
     transaction: &'t Transaction,
     verifies: Vec<DecodedVerify<'t>>,
     rent_payer: Address,
-    expires_at: Option<u64>,
 }
 
 impl<'t> TransactionReview<'t> {
@@ -57,7 +56,7 @@ impl<'t> TransactionReview<'t> {
 
         let rent_payer = rent_payer.unwrap_or(transaction.fee_payer);
 
-        Ok(Self { transaction, verifies, rent_payer, expires_at })
+        Ok(Self { transaction, verifies, rent_payer })
     }
 
     fn verify<C: Chain>(self, chain: &C, known: &[&[u8]], book: Option<&Address>) -> Result<VerifyStep, VerifyError> {
@@ -108,7 +107,6 @@ impl<'t> TransactionReview<'t> {
     }
 
     fn finish(&self, rendered: Vec<Rendered>, flow: FlowResolved) -> Result<VerifyStep, VerifyError> {
-        let payers = Payers { fee: &self.transaction.fee_payer, rent: &self.rent_payer };
         let cluster = rendered.first().map(|part| part.cluster);
 
         if rendered.iter().any(|part| Some(part.cluster) != cluster) {
@@ -131,9 +129,7 @@ impl<'t> TransactionReview<'t> {
         let parts: Vec<MessagePart> = rendered.iter().map(|rendered| rendered.part.clone()).collect();
         let header = MessageHeader {
             cluster: cluster.as_ref(),
-            expires_at: self.expires_at,
-            payers,
-            priority_fee_lamports: self.transaction.priority_fee_lamports,
+            fee_lamports: self.transaction.fee(),
             flow: if let FlowResolved::Part(part) = &flow { Some(part) } else { None },
         };
 

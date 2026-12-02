@@ -266,10 +266,6 @@ async function typescriptProves(message, plan) {
   return verified.message === plan.message && verified.unverified.length === 0;
 }
 
-function withoutExpiry(message) {
-  return message.replace(/ \| expires \S+Z/, "");
-}
-
 /// Prepares a plan request with the service and with the CLI, verifies it with each verifier, then
 /// signs and sends it. The service signs with its wallets, and the CLI with `signers`.
 async function run(name, request, signers) {
@@ -281,11 +277,9 @@ async function run(name, request, signers) {
   writeFileSync(planPath, JSON.stringify(plan, null, 2));
   console.log(`    the service's RPC calls: ${JSON.stringify(plan.rpcCalls)}`);
 
-  // Each planner reads the clock when it plans, so the two expiries can differ by a second.
   const local = JSON.parse(cli("prepare", requestPath, "--rpc", RPC));
   expect(
-    withoutExpiry(local.message) === withoutExpiry(plan.message) &&
-      (!plan.message.includes("verify_intent") || / \| expires \S+Z \| /.test(plan.message)),
+    local.message === plan.message,
     `${name}: the CLI and the service plan the same message`
   );
 
@@ -520,12 +514,12 @@ try {
   ];
   const labeled = await run("labeled-transfer", { ...plan(payer, labeledTransfer), labels: book.address });
   expect(
-    labeled.message.startsWith(`transfer 1 of USDC from ${sender.address} to Receiver || `),
+    labeled.message.includes(`transfer 1 of USDC from ${sender.address} to Receiver\n\n`),
     "a request that names the sender's book prints its labels, and every verifier renders the same",
   );
   const unlabeled = await service("/v1/prepare", plan(payer, labeledTransfer));
   expect(
-    unlabeled.message.startsWith(`transfer 1 of ${USDC} from ${sender.address} to ${receiver.address} || `),
+    unlabeled.message.includes(`transfer 1 of ${USDC} from ${sender.address} to ${receiver.address}\n\n`),
     "a request that names no book prints each address in full: a publisher's list never labels a message",
   );
 
@@ -650,7 +644,7 @@ try {
     [payer, sender],
   );
   expect(
-    deposit.message.includes("| built by http://127.0.0.1:8791/jupiter, checked onchain: programs and guarantees"),
+    deposit.message.includes("Checked: guarantees, programs\nBuilder: http://127.0.0.1:8791/jupiter"),
     "the message names who built the instructions and what the chain checks",
   );
   const usdyGained = (await tokenAmount(rpc, sender.address, USDY)) - usdyBefore;
@@ -704,7 +698,7 @@ try {
     ),
     [payer, sender],
   );
-  expect(requested.message.includes(" | settles later ||"), "the message says the request settles later");
+  expect(requested.message.includes("\nSettlement: later\n\n"), "the message says the request settles later");
   const wylds = await rpc("getTokenAccountsByOwner", [sender.address, { mint: WYLDS }, { encoding: "jsonParsed" }]);
   const delegated = wylds.value[0].account.data.parsed.info;
   expect(delegated.delegatedAmount?.amount === "50000000", `Hastra may take 50 wYLDS (${delegated.delegate})`);
@@ -799,7 +793,7 @@ try {
     "starting a request with a deprecated implementation warns the caller",
   );
   const provided = await run("provider-deposit", providerRequest, [payer, sender]);
-  expect(provided.message.includes(", not checked onchain, only simulated"), "the message says nothing onchain checks it");
+  expect(provided.message.includes("Checked: none (simulation only)"), "the message says nothing onchain checks it");
   expect(provided.transaction.presigned.length === 1, "the provider signed for its order account");
   expect((await tokenAmount(rpc, PROVIDER_WALLET, USDC)) - walletBefore === 10_000_000n, "the provider's wallet received 10 USDC");
 
@@ -872,7 +866,7 @@ try {
   const signing = await service("/v1/intents/continue", { progress: transferStarted.progress, built });
   const shielded = signing.next.steps[0];
   expect(
-    shielded.message.includes("| a private spend, checked onchain: programs and guarantees"),
+    shielded.message.includes("Checked: guarantees, programs\nBuilder: private spend"),
     "the shielded spend runs with verify_intent and the assertions",
   );
   expect(await typescriptProves(shielded.transaction.messageBytes, shielded), "the verifier proves the spend's message");
@@ -950,9 +944,9 @@ try {
   expect(shieldSigning.next.then === "continue", "the shield's sign says the caller continues after it lands");
   const shieldMessage = shieldSigning.next.steps[0].message;
   expect(
-    shieldMessage.startsWith("step 1 of 2: ") &&
-      shieldMessage.includes(" || flow solana.org/privacyRings.token.transfer.shieldFirst@1.0.0: privately send ") &&
-      shieldMessage.includes(" | 2 approvals | if it stops after step 1: recover with solana.org/privacyRings.private.unshield@^1 || intents on "),
+    shieldMessage.includes("Step: 1 of 2") &&
+      shieldMessage.includes("Flow: solana.org/privacyRings.token.transfer.shieldFirst@1.0.0\nprivately send ") &&
+      shieldMessage.includes("Approvals: 2\nIf it stops after step 1: recover with solana.org/privacyRings.private.unshield@^1\nFee: "),
     `the shield's message names its place in the flow: ${shieldMessage.slice(0, 160)}`,
   );
   expect(
@@ -1008,7 +1002,7 @@ try {
     "/v1/intents/continue", { progress: stopStarted.progress, built: await build(stopStarted.next.spend) },
   );
   expect(
-    stopShieldSigning.next.steps[0].message.includes(" | if it stops after step 1: recover with solana.org/privacyRings.private.unshield@^1"),
+    stopShieldSigning.next.steps[0].message.includes("\nIf it stops after step 1: recover with solana.org/privacyRings.private.unshield@^1"),
     "the shield's message names its recovery",
   );
   const shieldStep = stopShieldSigning.next.steps[0];

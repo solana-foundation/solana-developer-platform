@@ -8,7 +8,7 @@
   "applies": [
     { "account": "{inputs.multisig}", "owner": "SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf", "discriminator": "e07479ba44a14fec" }
   ],
-  "message": "approve Squads transaction {inputs.transactionIndex} of {inputs.multisig} as {inputs.member}: {outputs.transaction}",
+  "message": "approve Squads transaction {inputs.transactionIndex} of {inputs.multisig} as {inputs.member}: {outputs.transaction}; {outputs.checks}",
   "recipe": {
     "kind": "program",
     "program": "Fyd2Z6C4cPo2MehvavrEVwfn5tAEmRHrbvv7mc8LmoWC",

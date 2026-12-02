@@ -15,7 +15,7 @@ use alloc::format;
 use alloc::string::{String, ToString};
 use core::num::NonZeroU64;
 
-use sdp_intents_render::{base58, utc_time, with_decimals};
+use sdp_intents_render::{base58, network_name, utc_time, with_decimals};
 use sdp_intents_spec::Address;
 
 /// `CED9qi4E1YkNpozk6bLnBiVYVNtwwJfXLqD7rN2EGTfe`, the bunker program (`programs/bunker`).
@@ -89,7 +89,7 @@ pub fn relay_fee_text(fee: &RelayFee) -> String {
         format!("{} base units of token {}", fee.amount, base58(&fee.mint))
     };
 
-    format!(" | paying transaction fee of {amount} to relay {}", base58(&fee.recipient))
+    format!("\nRelay: {amount} to {}", base58(&fee.recipient))
 }
 
 pub struct BunkerRent {
@@ -98,12 +98,12 @@ pub struct BunkerRent {
 }
 
 pub fn bunker_rent_text(rent: &BunkerRent) -> String {
-    format!(" | rent up to {} SOL from {}", with_decimals(rent.max_lamports.to_string(), Some(9)), base58(&rent.payer))
+    format!("\nRent: up to {} SOL from {}", with_decimals(rent.max_lamports.to_string(), Some(9)), base58(&rent.payer))
 }
 
-/// ` | expires <UTC time> | after slot <slot> <hash>`, which ends each bunker suffix.
+/// Private messages name their expiry and recent slot on separate lines.
 fn expiry_text(expires_at: u64, recent: &RecentSlot) -> String {
-    format!(" | expires {} | after slot {}", utc_time(expires_at), recent_text(recent))
+    format!("\nExpires: {}\nAfter slot: {}", utc_time(expires_at), recent_text(recent))
 }
 
 /// `<slot> <the first characters of its hash>`.
@@ -113,11 +113,9 @@ fn recent_text(recent: &RecentSlot) -> String {
     format!("{} {}", recent.slot, hash.get(..RECENT_HASH_CHARS).unwrap_or(&hash))
 }
 
-/// What a private spend of a bunker adds after its text: ` || bunker private on <cluster> |
-/// expires <UTC time> | after slot <slot> <hash>`. The spend's nullifiers make it run once, so it
-/// names no nonce.
+/// Private messages use nullifiers instead of a nonce.
 pub fn bunker_private_suffix(cluster: &str, expires_at: u64, recent: &RecentSlot) -> String {
-    format!(" || bunker private on {cluster}{}", expiry_text(expires_at, recent))
+    format!("\nNetwork: {}\n\nBunker: private{}", network_name(cluster), expiry_text(expires_at, recent))
 }
 
 /// A transfer's private values: the amount in base units, and the mint.
@@ -152,7 +150,7 @@ pub fn bunker_transfer_text(
 
 /// What a private call of a bunker owner through the ring program's float adds after the intent's
 /// text. The float keeps what the wallet's rounding leaves, at most one grid step of each token.
-pub const BUNKER_FLOAT_NOTE: &str = " || rounding leaves at most 0.01 of each token to the float";
+pub const BUNKER_FLOAT_NOTE: &str = "\n\nRounding: leaves at most 0.01 of each token to the float";
 
 /// What a private call through the ring program's float adds after the intent's text: the float's
 /// note, then the private suffix.

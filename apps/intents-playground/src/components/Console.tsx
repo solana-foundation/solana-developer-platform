@@ -751,9 +751,7 @@ function SignView(props: { step: SignStep; check: Check | undefined; wallets: Wa
   );
 }
 
-/// The message as a wallet shows it, closed to one line of what the intent does. Open, it shows the
-/// cluster, the expiry, the payer, and what the chain checks. In bunker mode each address takes a
-/// label in the bunker's book.
+/// The approval starts with the implementation. Expanded sections preserve the signed line breaks.
 function Approval({ message, wallets }: { message: string; wallets: Wallet[] }) {
   const [what = [], ...rest] = sections(message);
   const [labeling, setLabeling] = useState<string | null>(null);

@@ -1,10 +1,10 @@
 use core::ops::Range;
 
-use sdp_intents_engine::{Chain, Payers, Recipe};
+use sdp_intents_engine::{Chain, Recipe};
 use sdp_intents_spec::builder::Ready;
 use sdp_intents_spec::{Address, ValueRef, ValueSource};
 
-use sdp_intents_render::{base58, sol, utc_time, MessagePart, Table, Values};
+use sdp_intents_render::{base58, network_name, sol, MessagePart, Table, Values};
 
 use crate::flow_step::FlowPart;
 use crate::{FrozenTransaction, Instruction, PlanError, RequiredSignature, SignerRole, Transaction};
@@ -12,8 +12,7 @@ use crate::{FrozenTransaction, Instruction, PlanError, RequiredSignature, Signer
 /// The plan of one or more intents: what the signers read, and the transaction they sign.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    /// What a signer reads and signs once for the whole transaction: each intent's implementation message,
-    /// documents, and onchain checks, then the payers and the priority fee.
+    /// Each intent's implementation, outcome, and checks, followed by the total fee and network.
     pub message: String,
     /// Each intent, in the order of its segment in the transaction.
     pub intents: Vec<PlannedIntent>,
@@ -36,10 +35,10 @@ pub struct PlannedIntent {
     /// The whole intent document. A private intent goes onchain with its private inputs blanked,
     /// so a signer's verifier reads its message from this.
     pub intent: Vec<u8>,
-    /// The intent's part of the message with no rent, `<outcome> || <details>`, as the registry's
+    /// The intent's canonical text without rent, as the registry's
     /// `check_intent_message` renders it.
     pub text: String,
-    /// The mints and the organization that the message names, which a renderer reads.
+    /// The amount mints and document publishers that the renderer reads.
     pub message_accounts: Vec<Address>,
     pub input_accounts: Vec<Address>,
     /// The interface's display, for people.
@@ -77,54 +76,34 @@ pub(crate) fn builder_program(recipe: &Recipe<'_>) -> Option<Address> {
 /// The parts of the plan message that no intent holds.
 pub(crate) struct MessageHeader<'h> {
     pub(crate) cluster: Option<&'h Address>,
-    pub(crate) expires_at: Option<u64>,
-    pub(crate) payers: Payers<'h>,
-    pub(crate) priority_fee_lamports: u64,
+    pub(crate) fee_lamports: u64,
     /// The flow that the plan is a step of.
     pub(crate) flow: Option<&'h FlowPart>,
 }
 
-/// The plan message, outcome first: `<outcomes> || intents on <cluster> | expires <UTC time> |
-/// paid by <payer> | priority fee <SOL> SOL || <details>`. A zero priority fee is left out. A flow's
-/// step starts `step <i> of <n>: <outcome> || flow <id>: <the flow's outcome> | <n> approvals`,
-/// then each stopping point, and its recovery starts `recover after step <i> of <n>: …`. A plan of
-/// several steps starts `steps <i>-<j> of <n>`, with an outcome for each step. With more than one intent, each
-/// outcome and each detail starts with `<number>: `, and `||` separates them.
+/// Each intent starts with its implementation. The total fee and network follow the intent blocks.
 pub(crate) fn plan_message(header: &MessageHeader<'_>, parts: &[MessagePart]) -> String {
-    let numbered = |texts: Vec<&str>| match texts.as_slice() {
-        [one] => (*one).to_owned(),
-        _ => (1usize..).zip(texts).map(|(number, text)| format!("{number}: {text}")).collect::<Vec<_>>().join(" || "),
-    };
-    let outcomes = numbered(parts.iter().map(|part| part.outcome.as_str()).collect());
-    let outcomes = match header.flow {
-        Some(flow) => {
-            let [first, last] = [flow.step, flow.last].map(|step| u16::from(step).saturating_add(1));
-            let place = match (flow.recovery, first == last) {
-                (true, _) => format!("recover after step {first}"),
-                (false, true) => format!("step {first}"),
-                (false, false) => format!("steps {first}-{last}"),
-            };
+    let intents = parts.iter().map(MessagePart::text).collect::<Vec<_>>().join("\n\n");
+    let flow = header.flow.map_or_else(String::new, |flow| {
+        let [first, last] = [flow.step, flow.last].map(|step| u16::from(step).saturating_add(1));
+        let place = match (flow.recovery, first == last) {
+            (true, _) => format!("Recovery after step: {first}"),
+            (false, true) => format!("Step: {first}"),
+            (false, false) => format!("Steps: {first}-{last}"),
+        };
 
-            format!("{place} of {}: {outcomes} || {}", flow.steps, flow.text())
-        }
-        None => outcomes,
-    };
-    let details = numbered(parts.iter().map(|part| part.details.as_str()).collect());
-
-    let cluster = header.cluster.map_or_else(String::new, |cluster| {
-        format!(" on {}", sdp_intents_spec::cluster::name(cluster).map_or_else(|| base58(cluster), str::to_owned))
+        format!("\n\n{place} of {}\n{}", flow.steps, flow.text())
     });
-    let expires = header.expires_at.map_or_else(String::new, |time| format!(" | expires {}", utc_time(time)));
-    let payers = match header.payers.fee == header.payers.rent {
-        true => format!("paid by {}", base58(header.payers.fee)),
-        false => format!("fee paid by {} | rent paid by {}", base58(header.payers.fee), base58(header.payers.rent)),
-    };
-    let priority_fee = match header.priority_fee_lamports {
-        0 => String::new(),
-        lamports => format!(" | priority fee {} SOL", sol(lamports)),
-    };
+    let cluster = header.cluster.map_or_else(
+        || "Unknown".to_owned(),
+        |cluster| {
+            sdp_intents_spec::cluster::name(cluster)
+                .map_or_else(|| base58(cluster), |name| network_name(name).to_owned())
+        },
+    );
+    let fee = sol(header.fee_lamports);
 
-    format!("{outcomes} || intents{cluster}{expires} | {payers}{priority_fee} || {details}")
+    format!("{intents}{flow}\nFee: {fee} SOL\nNetwork: {cluster}")
 }
 
 /// What the recipe built: the instructions, the new accounts a builder signs for, and the outputs.

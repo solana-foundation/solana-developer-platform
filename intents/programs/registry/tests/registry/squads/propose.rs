@@ -56,10 +56,10 @@ fn a_bunker_proposes_a_transaction_that_its_owner_read() {
     let plan = propose_plan(&setup, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let read = format!(
-        "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {} || ",
+        "propose Squads transaction 2 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {}\n\n",
         setup.multisig, setup.voter, setup.to
     );
-    assert!(call.text.starts_with(&read), "{}", call.text);
+    assert!(call.text.contains(&read), "{}", call.text);
 
     send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
     assert_eq!(proposal_status(&setup, NEXT_INDEX), Some(ACTIVE));

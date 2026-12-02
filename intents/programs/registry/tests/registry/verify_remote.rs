@@ -82,7 +82,7 @@ fn lands_an_endpoints_transfer_and_names_its_tier() {
 
     assert_eq!(setup.svm.get_balance(&setup.to.pubkey()), Some(SOL));
     assert!(
-        plan.message.contains(" | built by https://example.invalid/transfer, checked onchain: "),
+        plan.message.contains("Checked: guarantees, programs\nBuilder: https://example.invalid/transfer"),
         "{}",
         plan.message
     );
@@ -289,7 +289,7 @@ mod frozen {
         assert_eq!(plan.frozen.map(|frozen| frozen.message), Some(vec![1]));
         assert!(
             plan.message.contains(
-                "| built and signed by https://example.invalid/transfer, not checked onchain, only simulated"
+                "Checked: none (simulation only)\nBuilder: https://example.invalid/transfer (signed transaction)"
             ),
             "{}",
             plan.message

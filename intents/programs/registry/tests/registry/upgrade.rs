@@ -333,13 +333,13 @@ fn one_transaction_runs_both_steps_of_a_release() {
     };
 
     let plan = sdp_intents_program_testing::prepare_flow_steps(&setup.svm, &[&steps[0], &steps[1]], flow).unwrap();
+    assert!(plan.message.contains(&setup.release.upgrade_text()), "{}", plan.message);
+    assert!(plan.message.contains(&setup.release.idl_text()), "{}", plan.message);
     assert!(
-        plan.message.starts_with(&format!("steps 1-2 of 2: 1: {}", setup.release.upgrade_text())),
+        plan.message.contains("Steps: 1-2 of 2\nFlow: solana.org/bpf.program.release@1.0.0\nrelease\nApprovals: "),
         "{}",
         plan.message
     );
-    assert!(plan.message.contains(&format!(" || 2: {}", setup.release.idl_text())), "{}", plan.message);
-    assert!(plan.message.contains(" || flow solana.org/bpf.program.release@1.0.0: release | "), "{}", plan.message);
     assert_eq!(plan.intents.iter().filter(|intent| intent.verify.is_some()).count(), 2);
 
     let known = [release.intent.as_slice()];

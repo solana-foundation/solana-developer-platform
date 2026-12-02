@@ -57,7 +57,7 @@ fn a_member_approves_and_executes_a_transaction_that_loads_keys_from_a_table() {
     let proposer = spec_address(&setup.proposer.pubkey());
     let stored = VaultTransaction { multisig: &multisig, index: NEXT_INDEX, proposer: &proposer, instructions: &[] };
     let proposer_keypair = setup.proposer.insecure_clone();
-    let create = stored.create_encoded(&message_with_table(&setup, &table)).unwrap();
+    let create = stored.create_encoded(&message_with_table(&setup, &table), 0).unwrap();
     send(&mut setup.svm, &proposer_keypair, &create, &[&proposer_keypair]).unwrap();
 
     let approve = vote_plan(&setup, Vote::Approve, NEXT_INDEX, &member.pubkey()).unwrap();

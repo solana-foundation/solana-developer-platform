@@ -1,6 +1,8 @@
 //! A vote on a stored transaction: an approval or an execution. A vault transaction's vote outputs
 //! the transaction as an intent output: the SHA-256 of its instructions in message form, which the
-//! registry checks the witness against. A config transaction's vote outputs the change in words.
+//! registry checks the witness against, and what checks it when it runs. A transaction with stored
+//! checks hashes only its segments' instructions, because the checks change nothing. A config
+//! transaction's vote outputs the change in words.
 //! A stored transaction that loads keys from lookup tables takes a `MoreAccounts` round for them.
 
 use anchor_lang::prelude::*;
@@ -8,14 +10,20 @@ use pinocchio::account::Ref;
 use sdp_intents_builder::payer::{payer_for, SquadsV4};
 use sdp_intents_builder::programs::SYSTEM;
 use sdp_intents_builder::{Build, Meta};
+use sdp_intents_spec::Address as SpecAddress;
 
 use crate::config::{ConfigTransaction, MembersChange};
 use crate::message::{LoadedMessage, StoredMessage};
 use crate::refusal::{finish, Refusal, Stop};
+use crate::segments::{coverage, Coverage};
 use crate::squads::{
     multisig_len, Multisig, Proposal, VaultTransaction, ACTIVE, APPROVED, CONFIG_TRANSACTION_EXECUTE, EXECUTE,
     PROPOSAL_APPROVE, SQUADS, VAULT_TRANSACTION_EXECUTE, VOTE,
 };
+
+/// What checks a vault transaction when it runs: its stored checks, or nothing.
+const CHECKED: &str = "the registry checks it again when it runs";
+const NOT_CHECKED: &str = "nothing checks it when it runs";
 
 /// The accounts of an approval and an execution.
 #[derive(Accounts)]
@@ -76,8 +84,22 @@ impl Vote {
             Self::ApproveTransaction | Self::ExecuteTransaction => {
                 let stored = VaultTransaction::read(&data.transaction)?;
                 require_ours(ours(stored.multisig) && stored.index == transaction_index)?;
+                let transaction = SpecAddress(accounts.transaction.address().to_bytes());
+                let binding = stored.binding_signer(&transaction).ok();
                 let Some(message) = loaded(build, StoredMessage::read(stored.message)?)? else { return Ok(()) };
-                build.output(&message.instructions_hash()?);
+                let instructions = message.instructions()?;
+
+                match coverage(&instructions, binding.as_ref())? {
+                    Coverage::Bare => {
+                        build.output(&message.instructions_hash(0..instructions.len())?);
+                        build.output_bytes(NOT_CHECKED.as_bytes())?;
+                    }
+                    Coverage::Checked(segments) => {
+                        let spans = segments.into_iter().flat_map(|segment| segment.span);
+                        build.output(&message.instructions_hash(spans)?);
+                        build.output_bytes(CHECKED.as_bytes())?;
+                    }
+                }
 
                 self.emit(build, accounts, &message.execute_metas())
             }

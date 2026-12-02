@@ -48,19 +48,19 @@ pub(crate) struct StoppingPoint {
 }
 
 impl FlowPart {
-    /// `flow <id>: <outcome> | <n> approvals | if it stops after step <i>: recover with <id>`.
+    /// The flow identity, outcome, approval count, and recovery instructions occupy separate lines.
     pub(crate) fn text(&self) -> String {
         let approvals = match self.approvals {
-            1 => " | 1 approval".to_owned(),
-            count => format!(" | {count} approvals"),
+            1 => "\nApprovals: 1".to_owned(),
+            count => format!("\nApprovals: {count}"),
         };
         let stops: String = self
             .stops
             .iter()
-            .map(|stop| format!(" | if it stops after step {}: recover with {}", stop.after, stop.recover))
+            .map(|stop| format!("\nIf it stops after step {}: recover with {}", stop.after, stop.recover))
             .collect();
 
-        format!("flow {}: {}{approvals}{stops}", self.id, self.outcome)
+        format!("Flow: {}\n{}{approvals}{stops}", self.id, self.outcome)
     }
 }
 

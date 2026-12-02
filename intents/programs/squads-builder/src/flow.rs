@@ -3,10 +3,15 @@
 //! step must be the flow's step at its position, with the inputs that the flow binds and the flow's
 //! options, so the steps are the flow that the signer states. A step that waits for a condition
 //! cannot run in the same transaction as the steps before it, so the builder refuses such a flow.
+//!
+//! Each step is its own segment, which the registry checks as an intent when the transaction runs.
+//! The first check holds the flow's intent, and each check its step as the build holds it, so the
+//! check derives the step's intent from the flow's. A vote checks the steps' binding to the flow
+//! through its witness, the flow's intent.
 
 use alloc::vec::Vec;
 
-use sdp_intents_spec::builder::StatedSteps;
+use sdp_intents_spec::builder::{StatedSteps, StepIntent, CARRIED, DERIVED};
 use sdp_intents_spec::wire::DocumentKind;
 use sdp_intents_spec::wire::NO_CONDITION;
 use sdp_intents_spec::{check_step_binding, Address, Implementation, Intent, StepBinding};
@@ -14,7 +19,7 @@ use sdp_intents_spec::{check_step_binding, Address, Implementation, Intent, Step
 use sdp_intents_render::stated_step_intent;
 
 use crate::refusal::{Refusal, Stop};
-use crate::stated_intent::{build_one, Resolved};
+use crate::stated_intent::{build_one, Built, Resolved, Versions};
 use crate::view_chain::ViewChain;
 
 pub fn build_flow(
@@ -68,16 +73,22 @@ pub fn build_flow(
         return Ok(Resolved::MoreAccounts(missing));
     }
 
-    let mut instructions = Vec::new();
+    let mut segments = Vec::new();
     let mut more = Vec::new();
 
     for ((step, step_intent), [interface, implementation]) in steps.iter().zip(&intents).zip(&versions) {
         let version = |address: &Address| chain.version(&pinocchio::address::Address::new_from_array(address.0));
-        let documents = [version(interface)?, version(implementation)?];
+        let versions = Versions {
+            documents: [version(interface)?, version(implementation)?],
+            addresses: [*interface, *implementation],
+        };
 
-        match build_one(chain, documents, step_intent, vault, &step.build)? {
-            Resolved::Built(built) => instructions.extend(built),
-            Resolved::MoreAccounts(addresses) => {
+        match build_one(chain, versions, step_intent, vault, &step.build)? {
+            Built::Segment(mut segment) => {
+                segment.intent = tagged(step.intent);
+                segments.push(*segment);
+            }
+            Built::MoreAccounts(addresses) => {
                 for address in addresses {
                     if !more.contains(&address) {
                         more.push(address);
@@ -88,8 +99,17 @@ pub fn build_flow(
     }
 
     match more.is_empty() {
-        true => Ok(Resolved::Built(instructions)),
+        true => Ok(Resolved::Built(segments)),
         false => Ok(Resolved::MoreAccounts(more)),
+    }
+}
+
+/// The step's intent as its check stores it: tagged, as a stated flow holds it, so a step that the
+/// flow binds whole costs 13 bytes.
+fn tagged(step: StepIntent<'_>) -> Vec<u8> {
+    match step {
+        StepIntent::Derived(versions) => [&[DERIVED][..], &versions.to_bytes()].concat(),
+        StepIntent::Carried(intent) => [&[CARRIED][..], intent].concat(),
     }
 }
 

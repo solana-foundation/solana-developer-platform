@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 use sdp_intents_spec::wire::{DocumentHeaderV1, DocumentIdV1, IntentDocV1};
 use sdp_intents_spec::{Address, Intent, SpecError};
 
-use crate::accounts::{encode, Chunks};
+use crate::accounts::encode;
 use crate::{WireResult, MAX_EXPANDED_CHECK};
 
 pub const VERSION_DOCUMENT_OFFSET: usize = 22;
@@ -45,11 +45,7 @@ pub struct Invocation {
 
 impl Invocation {
     pub fn decode(bytes: &[u8], accounts: &[Address]) -> WireResult<Self> {
-        let bytes = Chunks::parse(bytes, accounts)?.try_fold(Vec::new(), |mut bytes, chunk| {
-            bytes.extend_from_slice(chunk?);
-
-            Ok::<_, SpecError>(bytes)
-        })?;
+        let bytes = crate::expand_references(bytes, accounts)?;
         let [a, b] = *bytes.first_chunk::<2>().ok_or(SpecError::Truncated)?;
         let tail_len = usize::from(u16::from_le_bytes([a, b]));
         let decoded = Self { bytes, tail_len };

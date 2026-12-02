@@ -37,8 +37,9 @@ pub struct SquadsMessage {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SquadsMessageError {
-    /// A key other than the vault is a signer. The multisig signs only for its vault.
-    NotVaultSigner,
+    /// A key other than the vault or an ephemeral signer is a signer. The multisig signs only for
+    /// those.
+    NotMultisigSigner,
     /// A count or an index of keys does not fit a byte.
     TooManyAccounts,
     TooManyInstructions,
@@ -139,15 +140,16 @@ fn loaded<'l>(
     })
 }
 
-/// The compact message of `instructions`. Every signer must be `vault`.
+/// The compact message of `instructions`. Every signer must be one of `signers`: the vault and the
+/// transaction's ephemeral signers.
 pub fn squads_message<I: MessageInstruction>(
     instructions: &[I],
-    vault: &Address,
+    signers: &[Address],
 ) -> Result<SquadsMessage, SquadsMessageError> {
     let keys = message_keys(instructions);
 
-    if keys.iter().any(|key| key.role.signer() && key.address != *vault) {
-        return Err(SquadsMessageError::NotVaultSigner);
+    if keys.iter().any(|key| key.role.signer() && !signers.contains(&key.address)) {
+        return Err(SquadsMessageError::NotMultisigSigner);
     }
 
     let bytes = encode(&keys, instructions)?;
@@ -262,7 +264,7 @@ mod tests {
             data: vec![7, 8],
         };
 
-        let message = squads_message(&[call], &vault).unwrap();
+        let message = squads_message(&[call], &[vault]).unwrap();
         let addresses: Vec<Address> = message.keys.iter().map(|key| key.address).collect();
         let keys: Vec<u8> = addresses.iter().flat_map(|address| address.0).collect();
         let tail = [1, 3, 3, 2, 0, 1, 2, 0, 7, 8, 0];
@@ -309,6 +311,6 @@ mod tests {
         let call =
             Call { program: Address([9; 32]), accounts: vec![(other, AccountRole::ReadonlySigner)], data: Vec::new() };
 
-        assert_eq!(squads_message(&[call], &vault), Err(SquadsMessageError::NotVaultSigner));
+        assert_eq!(squads_message(&[call], &[vault]), Err(SquadsMessageError::NotMultisigSigner));
     }
 }

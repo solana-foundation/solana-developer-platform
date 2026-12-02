@@ -63,7 +63,7 @@ fn a_member_executes_a_transaction_whose_first_table_loads_only_a_readonly_key()
         proposer: &proposer,
         instructions: &[],
     };
-    let create = stored.create_encoded(&message(&squad.vault, [&first_table, &second_table])).unwrap();
+    let create = stored.create_encoded(&message(&squad.vault, [&first_table, &second_table]), 0).unwrap();
     send(&mut squad.svm, &member, &create, &[&member]).unwrap();
     let approve = squads::approve(&squad.multisig, TRANSACTION_INDEX, &proposer).unwrap();
     send(&mut squad.svm, &member, &[approve], &[&member]).unwrap();

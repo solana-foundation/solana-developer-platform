@@ -64,8 +64,8 @@ export function StepRows({ step, recipe }: { step: SignStep; recipe: Recipe | nu
   );
 }
 
-/// The intent of each stored transaction that the step votes on, which the service found from the
-/// transaction that proposed it. The signer's message shows what it does.
+/// The intent of each stored transaction that the step votes on, which the service read from the
+/// transaction's first stored check. The signer's message shows what it does.
 export function ProposedAs({ step }: { step: SignStep }) {
   const found = step.intents.flatMap((planned) => planned.foundWitnesses ?? []);
 

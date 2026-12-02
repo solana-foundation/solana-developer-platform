@@ -33,10 +33,10 @@ fn a_bunker_executes_a_transaction_that_its_owner_read() {
     let plan = vote_plan(&setup, Vote::Execute, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
     let read = format!(
-        "execute Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {} || ",
+        "execute Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {}; {NOT_CHECKED}\n\n",
         setup.multisig, setup.voter, setup.to
     );
-    assert!(call.text.starts_with(&read), "{}", call.text);
+    assert!(call.text.contains(&read), "{}", call.text);
 
     send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
     assert_eq!(lamports(&setup.svm, &setup.to), SOL);

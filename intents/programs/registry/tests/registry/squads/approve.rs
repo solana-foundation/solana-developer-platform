@@ -81,11 +81,11 @@ fn a_bunker_approves_a_transaction_that_its_owner_read() {
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
 
     let read = format!(
-        "approve Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {} || ",
+        "approve Squads transaction 1 of {} as {}: transfer 1 SOL from {VAULT_LABEL} to {}; {NOT_CHECKED}\n\n",
         setup.multisig, setup.voter, setup.to
     );
-    assert!(call.text.starts_with(&read), "{}", call.text);
-    assert!(call.text.contains(" || bunker on mainnet | nonce 0 | valid from "), "{}", call.text);
+    assert!(call.text.contains(&read), "{}", call.text);
+    assert!(call.text.contains("\nNetwork: Mainnet\n\nNonce: 0\nValid from: "), "{}", call.text);
 
     send_signed(&mut setup, &owner, &relayer, &call, &call.text.clone()).unwrap();
     assert_eq!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
@@ -98,7 +98,7 @@ fn a_bunker_refuses_an_expired_message() {
     let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
-    assert!(call.text.contains(" | valid from "), "{}", call.text);
+    assert!(call.text.contains("\nValid from: "), "{}", call.text);
     let mut clock = setup.svm.get_sysvar::<solana_clock::Clock>();
     clock.unix_timestamp = i64::try_from(call.expires_at).unwrap();
     setup.svm.set_sysvar(&clock);
@@ -115,7 +115,7 @@ fn a_bunker_refuses_a_changed_valid_from_time() {
     let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
     let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
     let call = bunker_call(&mut setup, &plan, &owner).unwrap();
-    let other = call.text.replacen("valid from 1970-01-01T00:00:00Z", "valid from 1970-01-01T00:00:01Z", 1);
+    let other = call.text.replacen("Valid from: 1970-01-01T00:00:00Z", "Valid from: 1970-01-01T00:00:01Z", 1);
     assert_ne!(other, call.text);
 
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &other).unwrap_err();
@@ -165,4 +165,21 @@ fn a_bunker_refuses_a_text_that_names_another_transaction() {
     let failed = send_signed(&mut setup, &owner, &relayer, &call, &other).unwrap_err();
     assert!(failed.is(RegistryError::WrongAuthorization), "{failed}");
     assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
+}
+
+#[test]
+fn a_bunker_signature_binds_the_implementation_checks_and_network() {
+    let owner = Keypair::new();
+    let (mut setup, relayer) = bunker_setup(&owner, VOTE).unwrap();
+    let plan = vote_plan(&setup, Vote::Approve, TRANSACTION_INDEX, &relayer.pubkey()).unwrap();
+    let call = bunker_call(&mut setup, &plan, &owner).unwrap();
+    assert!(call.text.starts_with("solana.org/squads.v4.approve@1.0.0\n\n"));
+
+    for original in ["solana.org/squads.v4.approve@1.0.0", "Checked: guarantees, instructions", "Network: Mainnet"] {
+        let other = call.text.replacen(original, &format!("{original} altered"), 1);
+        assert_ne!(other, call.text);
+        let failed = send_signed(&mut setup, &owner, &relayer, &call, &other).unwrap_err();
+        assert!(failed.is(RegistryError::WrongAuthorization), "{failed}");
+        assert_ne!(proposal_status(&setup, TRANSACTION_INDEX), Some(APPROVED));
+    }
 }

@@ -210,7 +210,8 @@ export interface Plan {
     verify: number | null;
     span: { start: number; end: number };
     builderSimulations: number;
-    /// The witnesses that the request did not hold, which the service found from the proposal.
+    /// The witnesses that the request did not hold, which the service read from the stored
+    /// transaction's first check.
     foundWitnesses?: FoundWitness[];
   }[];
   /// The flow's whole intent, base64, when the plan is a step of a flow. `verify_intent` holds it

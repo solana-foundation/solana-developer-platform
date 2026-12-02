@@ -2957,6 +2957,7 @@ name = "sdp-intents-engine"
 version = "0.1.0"
 dependencies = [
  "bytemuck",
+ "sdp-intents-bunker-wire",
  "sdp-intents-spec",
  "solana-address 2.7.0",
  "solana-sha256-hasher 3.1.0",
@@ -5166,6 +5167,7 @@ dependencies = [
  "pinocchio",
  "sdp-intents-builder",
  "sdp-intents-engine",
+ "sdp-intents-lighthouse",
  "sdp-intents-planner",
  "sdp-intents-program-testing",
  "sdp-intents-render",

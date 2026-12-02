@@ -60,10 +60,8 @@ pub fn check_intent(accounts: &CheckIntent, passed: &[AccountView], args: CheckA
     witnesses.check(&recipe, args.outputs, &[]).map(drop)
 }
 
-/// `check_intent`, then the intent's part of the message that a signer reads,
-/// `<outcome> || <details>`, as the return data. A program that acts for a signed message compares
-/// it with the message. The accounts after the instructions' must hold the mint of each amount
-/// and the implementation's organization.
+/// The return data contains the checked intent text with its implementation identity.
+/// Message accounts include the amount mints and the implementation publisher.
 pub fn check_intent_message(accounts: &CheckIntent, passed: &[AccountView], args: CheckArgs<'_>) -> Result<()> {
     set_return_data(checked_part(accounts, passed, args)?.as_bytes());
 

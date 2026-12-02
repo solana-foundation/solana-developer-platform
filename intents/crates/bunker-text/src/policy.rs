@@ -1,7 +1,7 @@
 use alloc::format;
 use alloc::string::String;
 use core::num::NonZeroU32;
-use sdp_intents_render::{base58, utc_time};
+use sdp_intents_render::{base58, network_name, utc_time};
 use sdp_intents_spec::{Address, SpecError};
 
 pub const WALLET_LOOKUP_DISCRIMINATOR: [u8; 8] = [125, 129, 197, 58, 215, 43, 36, 153];
@@ -54,12 +54,12 @@ impl MessageWindow {
     }
 
     fn text(self) -> String {
-        format!(" | valid from {} | expires {}", utc_time(self.issued_at), utc_time(self.expires_at))
+        format!("\nValid from: {}\nExpires: {}", utc_time(self.issued_at), utc_time(self.expires_at))
     }
 }
 
 pub fn bunker_message_suffix(cluster: &str, nonce: u64, window: MessageWindow) -> String {
-    format!(" || bunker on {cluster} | nonce {nonce}{}", window.text())
+    format!("\nNetwork: {}\n\nNonce: {nonce}{}", network_name(cluster), window.text())
 }
 
 pub fn bunker_settings_text(
@@ -69,8 +69,13 @@ pub fn bunker_settings_text(
     maximum: MessageAge,
     window: MessageWindow,
 ) -> String {
-    format!("set maximum message lifetime to {} seconds for bunker vault {} || bunker settings on {cluster} | nonce {nonce}{}",
-        maximum.seconds(), base58(vault), window.text())
+    format!(
+        "set maximum message lifetime to {} seconds for bunker vault {}\n\nNetwork: {}\n\nNonce: {nonce}{}",
+        maximum.seconds(),
+        base58(vault),
+        network_name(cluster),
+        window.text()
+    )
 }
 
 pub struct WalletPolicy<'a> {

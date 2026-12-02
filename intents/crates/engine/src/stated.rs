@@ -3,6 +3,7 @@
 //! interface and the implementation that the document names are values that a recipe can pass to
 //! its builder (`{inputs.<name>.interface}` and `{inputs.<name>.implementation}`).
 
+use sdp_intents_spec::registry::INDEX_SEED;
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
 use sdp_intents_spec::{version_seeds, Address, BaseType, Intent, REGISTRY_PROGRAM};
 
@@ -40,6 +41,13 @@ pub(crate) fn stated_versions(documents: &Documents<'_>) -> Result<Option<Stated
 /// The registry's version account of `id`.
 pub fn version_address(kind: DocumentKind, id: &DocumentIdV1) -> Option<Address> {
     find(&version_seeds(kind, id)?, &REGISTRY_PROGRAM).map(|derived| derived.address)
+}
+
+/// The registry's index account of `id`'s organization and name, which holds its approvals.
+pub fn index_address(kind: DocumentKind, id: &DocumentIdV1) -> Option<Address> {
+    let kind = [kind.code()];
+
+    find(&[INDEX_SEED, &kind, &id.publisher.0, &id.name_hash], &REGISTRY_PROGRAM).map(|derived| derived.address)
 }
 
 /// The document of the stated intent at `input`, without its length.

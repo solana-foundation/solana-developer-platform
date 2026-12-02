@@ -390,13 +390,7 @@ impl<'a> Planner<'a> {
         let messages = core::mem::take(&mut self.messages);
         let header = MessageHeader {
             cluster: Some(&self.cluster),
-            // Only a `verify_intent` enforces the expiry, so a plan without one states none.
-            expires_at: match self.intents.iter().any(|intent| intent.verify.is_some()) {
-                true => Some(self.expires_at.ok_or(PlanError::OutOfOrder)?),
-                false => None,
-            },
-            payers: self.payers,
-            priority_fee_lamports: transaction.priority_fee_lamports,
+            fee_lamports: transaction.fee(),
             flow: self.flow_part.as_ref(),
         };
         let message = plan_message(&header, &messages);
@@ -516,7 +510,7 @@ mod tests {
         assert_eq!(
             plan.message,
             format!(
-                "transfer 100 of {USDC} from {FROM} to {TO} || intents on mainnet | paid by {FEE_PAYER} | priority fee 0.000005 SOL || solana.org/splToken.transfer@1.0.0 | not checked onchain, only simulated | rent up to 0.00203928 SOL"
+                "solana.org/splToken.transfer@1.0.0\n\ntransfer 100 of {USDC} from {FROM} to {TO}\n\nChecked: none (simulation only)\nRent: up to 0.00203928 SOL\nFee: 0.000015 SOL\nNetwork: Mainnet"
             )
         );
         assert_eq!(plan.intents[0].display, format!("Send 100 {USDC} to 9WzD…AWWM"));
@@ -554,7 +548,7 @@ mod tests {
         planner.simulated(spl_result(400_000_000, SOL - 15_000)).unwrap();
         let Ok(Step::Done(plan)) = planner.next(&accounts) else { panic!("the plan is done") };
 
-        assert!(plan.message.ends_with(" | not checked onchain, only simulated"), "{}", plan.message);
+        assert!(plan.message.contains("Checked: none (simulation only)\nFee:"), "{}", plan.message);
     }
 
     #[test]
@@ -617,7 +611,7 @@ mod tests {
 
         assert_eq!(plan.intents[0].span, 1..3);
         assert_eq!(plan.transaction.instructions.len(), 10);
-        assert!(plan.message.ends_with(" | checked onchain: guarantees | rent up to 0.00203928 SOL"));
+        assert!(plan.message.contains("Checked: guarantees\nRent: up to 0.00203928 SOL"));
     }
 
     fn builder_planner(documents: &Compiled) -> (Planner<'_>, AccountMap) {
@@ -814,12 +808,12 @@ mod tests {
         let Ok(Step::Done(plan)) = planner.next(&accounts) else { panic!("the plan is done") };
         let transfer = format!("transfer 0.25 SOL from {FROM} to {TO}");
 
-        let header = format!("intents on mainnet | paid by {FEE_PAYER}");
-        let details = "solana.org/system.token.transfer@1.0.0 | not checked onchain, only simulated";
-
-        assert!(plan.message.starts_with(&format!("1: {transfer} || 2: {transfer} || {header} || 1: {details}")));
-        assert!(plan.message.contains(&format!(" || 2: {details}")));
-        assert_eq!(plan.message.matches(" || ").count(), 4);
+        let identity = "solana.org/system.token.transfer@1.0.0";
+        assert!(plan.message.starts_with(&format!("{identity}\n\n{transfer}")));
+        assert!(plan.message.contains(&format!("\n\n{identity}\n\n{transfer}")));
+        assert_eq!(plan.message.matches(identity).count(), 2);
+        assert_eq!(plan.message.matches("Network:").count(), 1);
+        assert!(!plan.message.contains("||"));
     }
 
     #[test]

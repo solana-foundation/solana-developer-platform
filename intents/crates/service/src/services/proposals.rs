@@ -1,26 +1,24 @@
-//! The witness of a Squads vote, found from the transaction that proposed the stored transaction
-//! (`DESIGN.md`, 4.7). A proposal through the registry holds the propose intent in its
-//! `verify_intent` or in a bunker's check, and the propose intent states the stored transaction's
-//! intent. The service reads that intent back, so a vote needs no witness from its caller.
+//! The witness of a Squads vote, read from the stored transaction (`DESIGN.md`, 4.7.1). A proposal
+//! through the registry stores a check before the intent's instructions, and the first check holds
+//! the stated intent. The service reads that intent back, so a vote needs no witness from its
+//! caller. A transaction that holds no check needs the caller's witness.
 //!
-//! Anyone can send a transaction that names the account, so a found witness is only a candidate.
-//! The planner checks that it builds the stored instructions, and the service keeps it only after
-//! a plan accepts it. A search costs one `getSignaturesForAddress`, one `getTransaction` for each
-//! transaction that it reads, and at most one `getMultipleAccounts` for the stated intent's
-//! documents and organizations. A kept witness costs no call.
+//! Anyone can propose a transaction with a check, so a found witness is only a candidate. The
+//! planner checks that it builds the stored instructions, and the service keeps it only after a
+//! plan accepts it. A read costs one `getMultipleAccounts` for the transaction, and at most one for
+//! the stated intent's documents and organizations. A kept witness costs no call.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
 
-use sdp_intents_chain::{CachedRpc, Freshness, SearchLimit};
+use sdp_intents_chain::{CachedRpc, Freshness};
 use sdp_intents_client::json::{base58, from_base58};
-use sdp_intents_client::landed::{called_intents, ProgramCall};
-use sdp_intents_client::message::read_transaction;
 use sdp_intents_compiler::{decompile_intent, IdRange, IntentDocumentBytes, Organizations};
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
 use sdp_intents_spec::{Address, Intent};
+use sdp_intents_squads::NoStoredIntent;
 
 use crate::error::ServiceError;
 use crate::registry::VersionChoice;
@@ -30,10 +28,6 @@ use crate::Service;
 const SQUADS_VOTES: [&str; 2] = ["solana.org/squads.v4.approve", "solana.org/squads.v4.execute"];
 /// The witnesses that the service keeps. It forgets them all when it holds more.
 const MAX_KEPT: usize = 4096;
-/// The oldest 4 transactions of the account that a search reads, in order, until one proposes it,
-/// from at most 2 pages of its history. A transaction that names the account before its proposal
-/// moves the proposal back.
-const HISTORY: SearchLimit = SearchLimit { pages: 2, signatures: 4 };
 
 /// The witnesses that plans accepted, by the stored transaction's account. The transaction that
 /// created an account never changes, so an entry never goes stale.
@@ -145,97 +139,21 @@ pub async fn add_found_witnesses(
     Ok(found)
 }
 
-/// Reads the oldest transactions of the stored transaction's account until one proposes it. Anyone
-/// can name the account in a transaction, so the search reads at most [`HISTORY`], and a longer
-/// history needs the caller's witness.
+/// The intent that the stored transaction's first check holds. Squads never changes a vault
+/// transaction after it creates it, so any cached copy of the account serves.
 async fn proposed_witness(chain: &CachedRpc, stored: &StoredTransaction) -> Result<Value, ServiceError> {
-    let found = chain.oldest_signatures(&stored.account, HISTORY).await?;
-
-    if !found.complete {
-        return Err(stored.needs_witness("its history is longer than the service reads"));
-    }
-
-    if found.signatures.is_empty() {
-        return Err(stored.needs_witness("the cluster holds no transaction that names it"));
-    }
-
-    for signature in &found.signatures {
-        let wire = chain.landed_transaction(signature).await?;
-
-        if let Some(stated) = wire.as_deref().and_then(|wire| stated_intent(wire, stored)) {
-            return witness_json(chain, &stated, &stored.vault).await;
-        }
-    }
-
-    Err(stored.needs_witness("no intent proposed it"))
-}
-
-/// The intent that the proposal in `wire` states for `stored`, when `wire` holds one.
-fn stated_intent(wire: &[u8], stored: &StoredTransaction) -> Option<Vec<u8>> {
-    let message = read_transaction(wire).ok()?.message;
-    let keys = message.solana().static_account_keys();
-
-    for instruction in message.solana().instructions() {
-        let program = keys.get(usize::from(instruction.program_id_index))?;
-        if program.to_bytes() != sdp_intents_client::bunker::BUNKER_PROGRAM.0 {
-            continue;
-        }
-
-        let accounts = instruction
-            .accounts
-            .iter()
-            .map(|index| keys.get(usize::from(*index)).map(|address| Address(address.to_bytes())))
-            .collect::<Option<Vec<_>>>()?;
-        let invocation = sdp_intents_client::bunker::compact_invocation(&instruction.data, &accounts).ok().flatten();
-        if let Some(invocation) = invocation {
-            let inputs = (0..invocation.num_inputs().ok()?)
-                .map(|index| invocation.input(index))
-                .collect::<Result<Vec<_>, _>>()
-                .ok()?;
-
-            if let Some(stated) = proposed_inputs(&inputs, stored) {
-                return Some(stated.to_vec());
-            }
-        }
-    }
-
-    let calls: Vec<ProgramCall<'_>> = message
-        .solana()
-        .instructions()
-        .iter()
-        .filter_map(|instruction| {
-            let program = keys.get(usize::from(instruction.program_id_index))?;
-
-            Some(ProgramCall { program: Address(program.to_bytes()), data: &instruction.data })
+    let account = chain.accounts(&[stored.account], Freshness::Published).await?.into_iter().next().flatten();
+    let account = account.ok_or_else(|| stored.needs_witness("the cluster holds no such transaction"))?;
+    let stated = sdp_intents_squads::stored_intent(&account.data).map_err(|reason| {
+        stored.needs_witness(match reason {
+            NoStoredIntent::NotVaultTransaction => "the account is not a Squads vault transaction",
+            NoStoredIntent::LoadsTables => "it loads keys from lookup tables",
+            NoStoredIntent::Unchecked => "no intent proposed it",
+            NoStoredIntent::BadCheck => "its check does not parse",
         })
-        .collect();
+    })?;
 
-    called_intents(&calls).into_iter().find_map(|intent| proposed_in(intent, stored)).map(<[u8]>::to_vec)
-}
-
-/// The stated intent of `intent` when it proposes `stored`: it has an input that is the multisig,
-/// one that is the index, and one that is an intent document.
-fn proposed_in<'a>(intent: &'a [u8], stored: &StoredTransaction) -> Option<&'a [u8]> {
-    let intent = Intent::parse(intent).ok()?;
-    let count = u8::try_from(intent.inputs().ok()?.len()).ok()?;
-    let inputs: Vec<&[u8]> = (0..count).map(|index| intent.input(index)).collect::<Result<_, _>>().ok()?;
-
-    proposed_inputs(&inputs, stored)
-}
-
-fn proposed_inputs<'a>(inputs: &[&'a [u8]], stored: &StoredTransaction) -> Option<&'a [u8]> {
-    let names_multisig = inputs.contains(&&stored.multisig.0[..]);
-    let names_index = inputs.contains(&&stored.index.to_le_bytes()[..]);
-
-    (names_multisig && names_index).then(|| inputs.iter().find_map(|input| stated_document(input))).flatten()
-}
-
-/// The document of a stated intent input, which is a borsh `Vec<u8>` of an intent.
-fn stated_document(input: &[u8]) -> Option<&[u8]> {
-    let (len, document) = input.split_first_chunk::<4>()?;
-    let whole = usize::try_from(u32::from_le_bytes(*len)).ok()? == document.len();
-
-    (whole && Intent::parse(document).is_ok()).then_some(document)
+    witness_json(chain, &stated, &stored.vault).await
 }
 
 /// The stated intent as a witness, with its documents and organizations read in one call.
@@ -289,10 +207,6 @@ mod tests {
         bs58::encode([2; 32]).into_string()
     }
 
-    fn stored() -> StoredTransaction {
-        StoredTransaction { account: Address([1; 32]), multisig: Address([2; 32]), index: 7, vault: Address([3; 32]) }
-    }
-
     fn catalog() -> Catalog {
         let read = |path: &str| std::fs::read_to_string(format!("{DEFINITIONS}/{path}.json")).unwrap();
         let mut catalog = Catalog::default().with_publisher("solana.org", SOLANA_ORG);
@@ -344,22 +258,6 @@ mod tests {
     }
 
     #[test]
-    fn a_proposal_of_the_transaction_states_its_intent() {
-        let catalog = catalog();
-        let proposal = json!({
-            "interface": "solana.org/multisig.propose@^1",
-            "implementation": "solana.org/squads.v4.propose@^1",
-            "inputs": { "member": multisig_text(), "multisig": multisig_text(), "transactionIndex": "7", "transaction": transfer() },
-        });
-        let proposed = catalog.compile_intent(&intent_text(&proposal)).unwrap().bytes;
-        let transfer = catalog.compile_intent(&intent_text(&transfer())).unwrap();
-
-        assert_eq!(proposed_in(&proposed, &stored()), Some(&transfer.bytes[..]));
-        assert_eq!(proposed_in(&proposed, &StoredTransaction { index: 8, ..stored() }), None);
-        assert_eq!(proposed_in(&transfer.bytes, &stored()), None);
-    }
-
-    #[test]
     fn the_stated_intent_decompiles_to_the_witness_that_compiles_to_it() {
         let catalog = catalog();
         let compiled = catalog.compile_intent(&intent_text(&transfer())).unwrap();
@@ -371,15 +269,5 @@ mod tests {
         let witness = decompile_intent(&compiled.bytes, documents, &organizations).unwrap();
 
         assert_eq!(witness, transfer());
-    }
-
-    #[test]
-    fn a_stated_document_is_a_whole_intent() {
-        let document = catalog().compile_intent(&intent_text(&transfer())).unwrap().bytes;
-        let input = [&u32::try_from(document.len()).unwrap().to_le_bytes()[..], &document].concat();
-
-        assert_eq!(stated_document(&input), Some(&document[..]));
-        assert_eq!(stated_document(&input[..input.len() - 1]), None);
-        assert_eq!(stated_document(&[0, 0, 0, 0]), None);
     }
 }

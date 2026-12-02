@@ -178,7 +178,7 @@ async function koraDirect(prepared) {
 }
 
 async function nextNonce(text) {
-  const used = BigInt(/ \| nonce (\d+) \| /.exec(text)[1]);
+  const used = BigInt(/\nNonce: (\d+)\n/.exec(text)[1]);
   const found = await poll(
     () => call(SERVICE, `/v1/bunker/${owner.address}`),
     (value) => value.nonce !== null && BigInt(value.nonce) > used,
@@ -250,7 +250,7 @@ expect(
 );
 const first = { text: authorization.text };
 expect(
-  first.text.includes("paying transaction fee of") && first.text.includes(fee.recipient),
+  first.text.includes("Relay:") && first.text.includes(fee.recipient),
   "the signed text names the fee and relay"
 );
 console.log(first.text);
@@ -361,7 +361,7 @@ await refused(
       await prepare(
         (call) => setRentCap(call, 0n),
         rentRequest,
-        (text) => text.replace(/ \| rent up to [\d.]+ SOL from /, " | rent up to 0 SOL from ")
+        (text) => text.replace(/\nRent: up to [\d.]+ SOL from /, "\nRent: up to 0 SOL from ")
       )
     ),
   "0x179d"
@@ -376,7 +376,7 @@ const rentSol =
     ""
   );
 expect(
-  createAccount.text.includes(`rent up to ${rentSol} SOL from ${bunker.vault}`),
+  createAccount.text.includes(`Rent: up to ${rentSol} SOL from ${bunker.vault}`),
   "the signed text binds the vault and its account-creation rent cap"
 );
 await relay(createAccount);

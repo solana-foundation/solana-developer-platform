@@ -189,7 +189,7 @@ fn the_approve_authority_approves_a_version_that_the_message_names() {
          1.1.0; each later version needs its own approval",
         setup.authority()
     );
-    assert!(plan.message.starts_with(&expected), "{}", plan.message);
+    assert!(plan.message.contains(&expected), "{}", plan.message);
     assert_eq!(sdp_intents_program_testing::built(&plan).len(), 1);
 
     setup.send(&plan).unwrap();
@@ -203,7 +203,7 @@ fn an_approval_names_each_version_that_it_approves_again() {
     let mut setup = setup().unwrap();
     let off = setup.plan(OPERATIONS[1], &setup.approval_inputs("solana.org/bpf.program.upgrade")).unwrap();
     assert!(off.message.contains("for solana.org/program.upgrade as "), "{}", off.message);
-    assert!(off.message.contains("; approved versions after: none ||"), "{}", off.message);
+    assert!(off.message.contains("; approved versions after: none\n\n"), "{}", off.message);
     setup.send(&off).unwrap();
     assert_eq!(setup.approvals(), approvals(&[semver(1, 0, 0)], false));
 
@@ -218,8 +218,8 @@ fn an_approval_names_each_version_that_it_approves_again() {
 fn the_approve_authority_unapproves_one_version() {
     let mut setup = setup().unwrap();
     let plan = setup.plan(OPERATIONS[1], &setup.approval_inputs("solana.org/bpf.program.upgrade@1.0.0")).unwrap();
-    assert!(plan.message.starts_with("unapprove solana.org/bpf.program.upgrade@1.0.0 for solana.org/program.upgrade"));
-    assert!(plan.message.contains("; approved versions after: none ||"), "{}", plan.message);
+    assert!(plan.message.contains("unapprove solana.org/bpf.program.upgrade@1.0.0 for solana.org/program.upgrade"));
+    assert!(plan.message.contains("; approved versions after: none\n\n"), "{}", plan.message);
 
     setup.send(&plan).unwrap();
     assert_eq!(setup.approvals(), approvals(&[], true));
@@ -252,7 +252,7 @@ fn the_update_authority_moves_the_head_then_removes_the_old_version() {
         "make implementation solana.org/bpf.program.upgrade@1.1.0 the head as {}, in place of 1.0.0",
         setup.authority()
     );
-    assert!(head.message.starts_with(&expected), "{}", head.message);
+    assert!(head.message.contains(&expected), "{}", head.message);
     setup.send(&head).unwrap();
 
     let refused =
@@ -265,7 +265,7 @@ fn the_update_authority_moves_the_head_then_removes_the_old_version() {
         "remove implementation solana.org/bpf.program.upgrade@1.0.0 as {authority}: it no longer plans, it cannot be \
          published again, and its rent goes to {authority}"
     );
-    assert!(remove.message.starts_with(&expected), "{}", remove.message);
+    assert!(remove.message.contains(&expected), "{}", remove.message);
     setup.send(&remove).unwrap();
 
     let organization = setup.organization.address;
@@ -291,7 +291,7 @@ fn the_update_authority_deprecates_a_document_and_clears_the_mark() {
          2026-11-14T20:00:00Z",
         setup.authority()
     );
-    assert!(plan.message.starts_with(&expected), "{}", plan.message);
+    assert!(plan.message.contains(&expected), "{}", plan.message);
     setup.send(&plan).unwrap();
 
     let set_idl = setup.organization.index(DocumentKind::Interface, "program.setIdl");
@@ -301,7 +301,7 @@ fn the_update_authority_deprecates_a_document_and_clears_the_mark() {
     assert_eq!(header.end_of_life.get(), END_OF_LIFE);
 
     let clear = setup.plan(OPERATIONS[5], &setup.document_inputs("solana.org/program.setIdl")).unwrap();
-    assert!(clear.message.starts_with("clear the deprecation of interface solana.org/program.setIdl as "));
+    assert!(clear.message.contains("clear the deprecation of interface solana.org/program.setIdl as "));
     setup.send(&clear).unwrap();
     assert!(!Index::parse(&setup.index_data(&set_idl)).unwrap().header.deprecated.get());
 }
@@ -322,7 +322,7 @@ fn authorities_hand_their_roles_to_other_keys() {
         "set the update authority of implementation solana.org/bpf.program.upgrade to {next} as {authority}, in place of the \
          organization authority, now {authority}"
     );
-    assert!(update.message.starts_with(&expected), "{}", update.message);
+    assert!(update.message.contains(&expected), "{}", update.message);
     setup.send(&update).unwrap();
     assert!(Index::parse(&setup.index_data(&setup.implementation_index)).unwrap().header.update_authority == next);
 
@@ -330,7 +330,7 @@ fn authorities_hand_their_roles_to_other_keys() {
     assert!(refused.error.contains("wrongKind"), "{refused}");
 
     let approve = setup.plan(OPERATIONS[6], &inputs("solana.org/program.upgrade", "approve")).unwrap();
-    assert!(approve.message.starts_with("set the approve authority of interface solana.org/program.upgrade to "));
+    assert!(approve.message.contains("set the approve authority of interface solana.org/program.upgrade to "));
     setup.send(&approve).unwrap();
     assert!(Index::parse(&setup.index_data(&setup.interface_index)).unwrap().header.approve_authority == next);
 
@@ -338,7 +338,7 @@ fn authorities_hand_their_roles_to_other_keys() {
     let expected = format!(
         "set the organization authority of organization solana.org to {next} as {authority}, in place of {authority}"
     );
-    assert!(organization.message.starts_with(&expected), "{}", organization.message);
+    assert!(organization.message.contains(&expected), "{}", organization.message);
     setup.send(&organization).unwrap();
     let data = setup.svm.get_account(&setup.organization.address).unwrap().data;
     assert_eq!(&data[8..40], next.as_ref());
@@ -355,7 +355,7 @@ fn the_approve_authority_sets_the_approval_policy() {
     assert!(
         plan.message.contains(
             "to: approve each later version of an approved implementation when it is published, unless it is a flow \
-             or its tier is worse; in place of: approve each version by hand ||"
+             or its tier is worse; in place of: approve each version by hand\n\n"
         ),
         "{}",
         plan.message
@@ -383,7 +383,7 @@ fn the_update_authority_publishes_a_buffer_that_the_message_names() {
          approves it; the head stays 1.0.0",
         setup.authority()
     );
-    assert!(plan.message.starts_with(&expected), "{}", plan.message);
+    assert!(plan.message.contains(&expected), "{}", plan.message);
 
     setup.send(&plan).unwrap();
     let data = setup.index_data(&setup.implementation_index);
@@ -466,11 +466,11 @@ fn publishing_a_new_implementation_creates_its_index() {
     let inputs = format!(r#"{{ "authority": "{}", "buffer": "{buffer}" }}"#, setup.authority());
 
     let plan = setup.plan(OPERATIONS[8], &inputs).unwrap();
-    assert!(plan.message.starts_with("publish implementation solana.org/bpf.program.upgradeNext@1.0.0 from buffer "));
+    assert!(plan.message.contains("publish implementation solana.org/bpf.program.upgradeNext@1.0.0 from buffer "));
     assert!(
         plan.message.contains(
             "; it creates the index, whose authorities are the organization authority; it is not approved until the \
-             interface's approve authority approves it; no version is the head ||"
+             interface's approve authority approves it; no version is the head\n\n"
         ),
         "{}",
         plan.message

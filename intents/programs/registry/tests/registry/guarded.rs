@@ -78,7 +78,7 @@ fn verifies_a_sol_transfer_with_the_default_checks() {
     let plan = plan(&setup, "system.token.transfer", &Address::default(), 2 * SOL, &setup.fee_payer.pubkey()).unwrap();
 
     assert_eq!(lighthouse_count(&plan), 6);
-    assert!(plan.message.ends_with(" | checked onchain: instructions and guarantees"), "{}", plan.message);
+    assert!(plan.message.contains("\n\nChecked: guarantees, instructions\n"), "{}", plan.message);
 
     let sent = send_plan(&mut setup.svm, &plan, &[&setup.fee_payer, &setup.from]).unwrap();
     let units = units_consumed(&sent.logs, &registry::ID).unwrap();
@@ -105,7 +105,7 @@ fn verifies_a_token_transfer_that_its_sender_pays_for() {
     assert_eq!(lighthouse_count(&plan), 10);
     let rent_sol = format!("0.{rent:09}");
     let rent_sol = rent_sol.trim_end_matches('0');
-    assert!(plan.message.ends_with(&format!(" | rent up to {rent_sol} SOL")), "{}", plan.message);
+    assert!(plan.message.contains(&format!("\nRent: up to {rent_sol} SOL\n")), "{}", plan.message);
     assert_eq!(verify(&setup.svm, &plan.transaction).unwrap().message, plan.message);
 
     let sent = send_plan(&mut setup.svm, &plan, &[&setup.from]).unwrap();

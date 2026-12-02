@@ -70,7 +70,7 @@ async function send({ request = transfer, edit = (call) => call, signer = ownerK
 /// Waits until the service reads the nonce after the one that `text` names. The service caches the
 /// bunker's account for a moment, and a text planned with the old nonce fails as WrongAuthorization.
 async function nextNonce(text) {
-  const used = Number(/ \| nonce (\d+) \| /.exec(text)?.[1]);
+  const used = Number(/\nNonce: (\d+)\n/.exec(text)?.[1]);
 
   await poll(() => call(SERVICE, `/v1/bunker/${owner}`), (bunker) => Number(bunker.nonce) > used, { attempts: 20, intervalMs: 250 });
 }
@@ -139,7 +139,7 @@ const addLabels = {
 };
 const labelsAdded = await send({ request: addLabels });
 console.log(`  text: ${labelsAdded.text}`);
-expect(labelsAdded.text.startsWith(`label [${USDC}, ${bob}] as [USDC, Bob]`), "the text of labels.add shows each address in full");
+expect(labelsAdded.text.includes(`label [${USDC}, ${bob}] as [USDC, Bob]`), "the text of labels.add shows each address in full");
 const book = await bookOf(SERVICE, bunker.vault, 2);
 expect(book.address === bunker.book && book.entries.length === 2, "the vault's book holds its 2 labels");
 
@@ -147,7 +147,7 @@ const bobBeforeLabels = await tokenAmount(rpc, bob, USDC);
 const labeledSend = await send();
 console.log(`  text: ${labeledSend.text}`);
 expect(
-  labeledSend.text.startsWith(`transfer 1 of USDC from ${bunker.vault} to Bob || `),
+  labeledSend.text.includes(`transfer 1 of USDC from ${bunker.vault} to Bob\n\n`),
   "the owner's text names USDC and bob by the vault's own labels, and the bunker checks the same text",
 );
 expect((await tokenAmount(rpc, bob, USDC)) - bobBeforeLabels === 1_000_000n, "bob holds 1 USDC more");

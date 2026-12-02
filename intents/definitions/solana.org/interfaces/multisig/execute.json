@@ -15,9 +15,10 @@
     { "name": "transactionIndex", "type": "u64" }
   ],
   "outputs": [
-    { "name": "transaction", "type": "intent" }
+    { "name": "transaction", "type": "intent" },
+    { "name": "checks", "type": "string" }
   ],
-  "display": "Execute transaction {inputs.transactionIndex} of {inputs.multisig}: {outputs.transaction}",
+  "display": "Execute transaction {inputs.transactionIndex} of {inputs.multisig}: {outputs.transaction}; {outputs.checks}",
   "postConditions": [
     { "noOtherOutflows": { "from": "{inputs.member}" },
       "message": "nothing leaves {inputs.member}" }

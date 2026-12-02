@@ -54,7 +54,7 @@ async function transaction(source = request, age = 0) {
     bytes.writeBigUInt64LE(issuedAt, bytes.length - 8);
     instruction.data = bytes.toString("base64");
     const utc = new Date(Number(issuedAt) * 1000).toISOString().replace(".000Z", "Z");
-    callData.text = callData.text.replace(/valid from [^ |]+/, `valid from ${utc}`);
+    callData.text = callData.text.replace(/Valid from: [^\n]+/, `Valid from: ${utc}`);
   }
   const signature = await owner.signText(callData.text);
   const completed = await call(SERVICE, "/v1/intents/continue", { progress, signatures: [signature] });

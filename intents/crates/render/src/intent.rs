@@ -1,4 +1,4 @@
-//! The intent's part of a message: what it does, then how it is built and checked.
+//! The implementation identity, outcome, and checks of one signed intent.
 
 use alloc::borrow::ToOwned;
 use alloc::format;
@@ -16,6 +16,7 @@ use crate::RenderError;
 /// One intent's part of a message.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MessagePart {
+    pub implementation: String,
     pub outcome: String,
     pub details: String,
 }
@@ -25,13 +26,13 @@ impl MessagePart {
     pub fn with_rent_cap(self, rent_cap: u64) -> Self {
         match rent_cap {
             0 => self,
-            _ => Self { details: format!("{} | rent up to {} SOL", self.details, sol(rent_cap)), ..self },
+            _ => Self { details: format!("{}\nRent: up to {} SOL", self.details, sol(rent_cap)), ..self },
         }
     }
 
-    /// `<outcome> || <details>`: the part that a program checks against a signed message.
+    /// The canonical text that the registry checks against the owner's signature.
     pub fn text(&self) -> String {
-        format!("{} || {}", self.outcome, self.details)
+        format!("{}\n\n{}\n\n{}", self.implementation, self.outcome, self.details)
     }
 }
 
@@ -49,17 +50,14 @@ pub fn sol(lamports: u64) -> String {
     with_decimals(lamports.to_string(), Some(NATIVE_MINT_DECIMALS))
 }
 
-/// Who built the instructions, when the registry did not, and what the chain checks, in words a
-/// signer reads without knowing the system: `checked onchain: instructions and guarantees` when
-/// `verify_intent` rebuilds the instructions and the assertions hold the guarantees. When a
-/// builder outside the registry builds them, `verify_intent` limits them to their programs.
+/// Program recipes rebuild instructions. External builders permit only program and guarantee checks.
 pub fn checks_text(implementation: Implementation<'_>, options: IntentOptions) -> Result<String, RenderError> {
     let url = || printable(implementation.url()?);
-    let (built_by, rebuilt) = match implementation.recipe()? {
+    let (builder, rebuilt) = match implementation.recipe()? {
         RecipeKind::Static | RecipeKind::Program => (String::new(), true),
-        RecipeKind::Remote => (format!("built by {}, ", url()?), false),
-        RecipeKind::RemoteTransaction => (format!("built and signed by {}, ", url()?), false),
-        RecipeKind::Shielded => ("a private spend, ".to_owned(), false),
+        RecipeKind::Remote => (format!("\nBuilder: {}", url()?), false),
+        RecipeKind::RemoteTransaction => (format!("\nBuilder: {} (signed transaction)", url()?), false),
+        RecipeKind::Shielded => ("\nBuilder: private spend".to_owned(), false),
         RecipeKind::Flow => return Err(RenderError::FlowRecipe),
         RecipeKind::Read | RecipeKind::RemoteOutputs => {
             return Err(RenderError::Engine(sdp_intents_engine::EngineError::ReadRecipe))
@@ -67,16 +65,26 @@ pub fn checks_text(implementation: Implementation<'_>, options: IntentOptions) -
     };
     let instructions = if rebuilt { "instructions" } else { "programs" };
     let checked = match (options.verify_intent, options.assertions) {
-        (true, true) => format!("checked onchain: {instructions} and guarantees"),
-        (true, false) => format!("checked onchain: {instructions}"),
-        (false, true) => "checked onchain: guarantees".to_owned(),
-        (false, false) => "not checked onchain, only simulated".to_owned(),
+        (true, true) => format!("guarantees, {instructions}"),
+        (true, false) => instructions.to_owned(),
+        (false, true) => "guarantees".to_owned(),
+        (false, false) => "none (simulation only)".to_owned(),
     };
 
-    Ok(format!("{built_by}{checked}"))
+    Ok(format!("Checked: {checked}{builder}"))
 }
 
-/// Text that the message can hold: printable ASCII only, so that no character looks like another.
+/// The display name of a known network. An unknown network retains its genesis hash.
+pub fn network_name(cluster: &str) -> &str {
+    match cluster {
+        "mainnet" => "Mainnet",
+        "devnet" => "Devnet",
+        "testnet" => "Testnet",
+        other => other,
+    }
+}
+
+/// Template values contain printable ASCII. Only the renderer can add line breaks.
 pub fn printable(bytes: &[u8]) -> Result<&str, RenderError> {
     let text = core::str::from_utf8(bytes).map_err(|_| RenderError::UnsafeText)?;
 
@@ -103,12 +111,7 @@ impl<C: Chain> Values<'_, '_, C> {
             .collect()
     }
 
-    /// The intent's part of the message. The outcome is the implementation's message. The details
-    /// are `<implementation id> | <who built it, and what the chain checks>`. An id is the
-    /// organization, the name, and the version, such as `solana.org/splToken.transfer@1.0.0`. The
-    /// implementation names its one interface and that interface's major version, and a later
-    /// minor version only tightens the guarantees, so the message leaves the interface out. The
-    /// caller reads `organization`, the publisher's name, from the publisher's account.
+    /// The organization name comes from its registry account. The implementation fixes the interface.
     pub fn message(&self, organization: &str) -> Result<MessagePart, RenderError> {
         let interface = self.recipe.interface();
         let implementation = self.recipe.implementation();
@@ -116,11 +119,12 @@ impl<C: Chain> Values<'_, '_, C> {
         let id = implementation.id();
 
         let checks = checks_text(*implementation, self.recipe.intent().options()?)?;
-        let settlement = if interface.settles_later() { " | settles later" } else { "" };
+        let settlement = if interface.settles_later() { "\nSettlement: later" } else { "" };
 
         Ok(MessagePart {
+            implementation: format!("{organization}/{}@{}", printable(implementation.name()?)?, id.version),
             outcome: format!("{rendered}{settlement}"),
-            details: format!("{organization}/{}@{} | {checks}", printable(implementation.name()?)?, id.version),
+            details: checks,
         })
     }
 }

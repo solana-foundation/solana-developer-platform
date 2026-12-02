@@ -95,6 +95,7 @@ fn a_member_proposes_approves_and_executes_a_release() {
     assert!(plan.message.contains(&proposed), "{}", plan.message);
     release_text(&intents).iter().for_each(|text| assert!(plan.message.contains(text), "{}", plan.message));
     send_plan(&mut setup.svm, &plan, &[&member]).unwrap();
+    assert_eq!(super::checked::stored_intent(&setup, NEXT_INDEX).unwrap(), intents.flow.intent);
 
     let approve = vote_on_release(&setup, &intents, Vote::Approve, &member.pubkey()).unwrap();
     release_text(&intents).iter().for_each(|text| assert!(approve.message.contains(text), "{}", approve.message));
@@ -151,9 +152,10 @@ fn a_bunker_approves_and_executes_a_release_that_its_owner_read() {
 }
 
 /// Each send refuses a transaction over the 4,096 bytes of a v1 transaction. These budgets keep a
-/// margin under that limit. The bunker's proposal adds the text that its owner signs, the bunker's
-/// accounts, and the bunker's `open`.
-const PLAIN_PROPOSAL_BUDGET: usize = 3_000;
+/// margin under that limit. The stored transaction holds a check before each step, with the flow's
+/// intent and each step's outputs. The plain proposal also holds the propose intent's
+/// `verify_intent` and its assertions. The bunker's compact invocation references its accounts.
+const PLAIN_PROPOSAL_BUDGET: usize = 4_000;
 const BUNKER_PROPOSAL_BUDGET: usize = 4_000;
 
 #[test]

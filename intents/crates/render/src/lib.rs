@@ -17,7 +17,7 @@ mod time;
 mod values;
 
 pub use error::RenderError;
-pub use intent::{checks_text, flow_text, printable, sol, MessagePart};
+pub use intent::{checks_text, flow_text, network_name, printable, sol, MessagePart};
 pub use names::Name;
 pub use stated::{stated_flow_message, stated_intent_message, stated_step_intent, StatedIntent};
 pub use template::{base58, with_decimals, Column};

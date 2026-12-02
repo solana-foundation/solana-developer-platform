@@ -153,7 +153,7 @@ impl<'d> StoredMessage<'d> {
     }
 }
 
-impl LoadedMessage<'_> {
+impl<'d> LoadedMessage<'d> {
     fn checked(self) -> Result<Self, Refusal> {
         let in_keys = |index: &u8| self.keys.get(*index).is_some();
         let valid = self
@@ -167,12 +167,24 @@ impl LoadedMessage<'_> {
         }
     }
 
-    /// The SHA-256 of the instructions in message form.
-    pub fn instructions_hash(&self) -> Result<[u8; 32], Refusal> {
-        let resolved = self
-            .instructions
+    /// Each instruction with its program and accounts resolved, in order.
+    pub fn instructions(&self) -> Result<Vec<LoadedInstruction<'d>>, Refusal> {
+        self.instructions
             .iter()
             .map(|instruction| {
+                let key = |index: &u8| self.keys.get(*index).ok_or(Refusal::BadAccount);
+                let accounts = instruction.accounts.iter().map(key).collect::<Result<Vec<_>, _>>()?;
+
+                Ok(LoadedInstruction { program: key(&instruction.program)?.address, accounts, data: instruction.data })
+            })
+            .collect()
+    }
+
+    /// The SHA-256 of the instructions at `positions` in message form.
+    pub fn instructions_hash(&self, positions: impl Iterator<Item = usize>) -> Result<[u8; 32], Refusal> {
+        let resolved = positions
+            .map(|position| {
+                let instruction = self.instructions.get(position).ok_or(Refusal::BadAccount)?;
                 let program = self.keys.get(instruction.program).ok_or(Refusal::BadAccount)?.address;
 
                 Ok(Resolved { keys: &self.keys, program, instruction })
@@ -195,6 +207,13 @@ impl LoadedMessage<'_> {
 
         tables.chain(keys).collect()
     }
+}
+
+/// A stored instruction with each index resolved to its key, whose role is the role in the message.
+pub struct LoadedInstruction<'d> {
+    pub program: Address,
+    pub accounts: Vec<MessageKey>,
+    pub data: &'d [u8],
 }
 
 /// A stored instruction with the keys that resolve its indexes.

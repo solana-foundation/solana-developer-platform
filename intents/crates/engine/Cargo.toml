@@ -7,12 +7,13 @@ license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
 
-# `alloc` adds Squads' compact message, the one part of the engine that allocates.
+# `alloc` adds Squads' compact message and its stored checks, the parts of the engine that allocate.
 [features]
-alloc = []
+alloc = ["dep:sdp-intents-bunker-wire"]
 
 [dependencies]
 bytemuck.workspace = true
+sdp-intents-bunker-wire = { path = "../bunker-wire", optional = true }
 sdp-intents-spec.workspace = true
 
 # A program derives addresses through the syscalls. Elsewhere `curve25519` derives them in Rust.
@@ -26,6 +27,7 @@ solana-address = { workspace = true, features = ["curve25519"] }
 solana-sha256-hasher = { version = "=3.1.0", features = ["sha2"] }
 
 [dev-dependencies]
+sdp-intents-bunker-wire = { path = "../bunker-wire" }
 sdp-intents-compiler.workspace = true
 solana-address = { workspace = true, features = ["curve25519", "decode"] }
 

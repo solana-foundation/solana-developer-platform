@@ -3,6 +3,8 @@
 //! order (`Squads-Protocol/v4`, `programs/squads_multisig_program/src/state`).
 
 use pinocchio::address::Address;
+use sdp_intents_engine::program_address;
+use sdp_intents_spec::Address as SpecAddress;
 
 use crate::refusal::Refusal;
 
@@ -159,10 +161,14 @@ impl<'d> Proposal<'d> {
 /// `ProposalStatus::Executing`, a status that Squads no longer sets, and the only one with no time.
 const EXECUTING: u8 = 4;
 
-/// A vault transaction's multisig, its index, and the message that it stores.
+/// A vault transaction's multisig, its index, its bumps, and the message that it stores.
 pub struct VaultTransaction<'d> {
     pub multisig: &'d [u8; 32],
     pub index: u64,
+    pub bump: u8,
+    pub vault_index: u8,
+    pub vault_bump: u8,
+    pub ephemeral_signer_bumps: &'d [u8],
     pub message: Reader<'d>,
 }
 
@@ -174,12 +180,47 @@ impl<'d> VaultTransaction<'d> {
         let multisig = reader.address()?;
         reader.address()?;
         let index = reader.u64()?;
-        reader.take(3)?;
-        reader.list(1)?;
+        let [bump, vault_index, vault_bump] = *reader.array()?;
+        let ephemeral_signer_bumps = reader.list(1)?;
 
-        Ok(Self { multisig, index, message: reader })
+        Ok(Self { multisig, index, bump, vault_index, vault_bump, ephemeral_signer_bumps, message: reader })
+    }
+
+    /// Whether `address` is this transaction's account. Squads stores canonical bumps, so each
+    /// address derives with one hash.
+    pub fn is_at(&self, address: &SpecAddress) -> bool {
+        let index = self.index.to_le_bytes();
+        let seeds: [&[u8]; 4] = [SEED_PREFIX, self.multisig, SEED_TRANSACTION, &index];
+
+        program_address(&seeds, self.bump, &SQUADS_SPEC) == Some(*address)
+    }
+
+    /// The ephemeral signer that binds a stored check to the transaction at `address`.
+    pub fn binding_signer(&self, address: &SpecAddress) -> Result<SpecAddress, Refusal> {
+        let bump = *self.ephemeral_signer_bumps.get(usize::from(BINDING_SIGNER)).ok_or(Refusal::NotBindable)?;
+        let seeds: [&[u8]; 4] = [SEED_PREFIX, &address.0, SEED_EPHEMERAL_SIGNER, &[BINDING_SIGNER]];
+
+        program_address(&seeds, bump, &SQUADS_SPEC).ok_or(Refusal::BadAccount)
+    }
+
+    /// The vault that signs the transaction's instructions.
+    pub fn vault(&self) -> Result<SpecAddress, Refusal> {
+        let seeds: [&[u8]; 4] = [SEED_PREFIX, self.multisig, SEED_VAULT, &[self.vault_index]];
+
+        program_address(&seeds, self.vault_bump, &SQUADS_SPEC).ok_or(Refusal::BadAccount)
     }
 }
+
+const SQUADS_SPEC: SpecAddress = SpecAddress(SQUADS.to_bytes());
+
+/// The seeds of Squads' program addresses (`Squads-Protocol/v4`, `programs/squads_multisig_program/src/state/seeds.rs`).
+pub const SEED_PREFIX: &[u8] = b"multisig";
+pub const SEED_TRANSACTION: &[u8] = b"transaction";
+pub const SEED_VAULT: &[u8] = b"vault";
+pub const SEED_EPHEMERAL_SIGNER: &[u8] = b"ephemeral_signer";
+
+/// The ephemeral signer that binds a stored `verify_intent_v1` to the transaction that runs it.
+pub const BINDING_SIGNER: u8 = 0;
 
 #[cfg(test)]
 mod tests {

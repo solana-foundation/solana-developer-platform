@@ -72,6 +72,36 @@ fn renders_the_message_of_a_plan_of_two_intents() {
     assert!(verified.unverified.is_empty());
 }
 
+#[test]
+fn the_implementation_line_uses_its_own_organization() {
+    use crate::fixture::{DocumentTarget, Organization};
+    use sdp_intents_compiler::Catalog;
+    use sdp_intents_program_testing::Documents;
+
+    let mut setup = setup().unwrap();
+    let publisher = Organization::create(&mut setup.svm, "publisher.example").unwrap();
+    let interface_owner = &setup.published.organization;
+    let mut catalog = Catalog::default()
+        .with_publisher("solana.org", spec_address(&interface_owner.address))
+        .with_publisher(&publisher.name, spec_address(&publisher.address));
+    catalog.compile_interface(definitions::TOKEN_TRANSFER).unwrap();
+    let source = definitions::SYSTEM_TRANSFER.replace("solana.org/system.token.transfer", "publisher.example/transfer");
+    let implementation = catalog.compile_implementation(&source).unwrap().bytes.clone();
+    let interface_index = setup.published.accounts.interface_index;
+    let index = publisher.create_implementation(&mut setup.svm, "transfer", &interface_index).unwrap();
+    publisher.publish(&mut setup.svm, "transfer", &implementation, Some(interface_index)).unwrap();
+    let version = DocumentTarget::of(&implementation).unwrap().version;
+    interface_owner.approve(&mut setup.svm, &interface_owner.approval(&interface_index, &index), &version).unwrap();
+    let text = intent(&setup, SOL, "{}").replace("solana.org/system.token.transfer", "publisher.example/transfer");
+    let documents = Documents::from_compiled(catalog.compile_intent(&text).unwrap(), &setup.fee_payer.pubkey());
+    let plan = prepare_intents(&setup.svm, &[&documents]).unwrap();
+
+    assert!(plan.message.starts_with("publisher.example/transfer@1.0.0\n\n"));
+    assert!(!plan.message.contains("Interface:"));
+    assert_eq!(verify(&setup.svm, &plan.transaction).unwrap().message, plan.message);
+    send_plan(&mut setup.svm, &plan, &[&setup.fee_payer, &setup.from]).unwrap();
+}
+
 /// An instruction that no segment holds is listed, and the message stays the same.
 #[test]
 fn lists_an_instruction_outside_every_segment() {
@@ -95,7 +125,8 @@ fn an_intent_without_verify_intent_is_not_in_the_message() {
     let verified = verify(&setup.svm, &plan.transaction).unwrap();
 
     assert_ne!(verified.message, plan.message);
-    assert_eq!(verified.message.matches(" || ").count(), 2);
+    assert_eq!(verified.message.matches("solana.org/system.token.transfer@1.0.0").count(), 1);
+    assert!(!verified.message.contains("||"));
     assert_eq!(verified.unverified, (8..plan.transaction.instructions.len()).collect::<Vec<_>>());
 }
 
@@ -158,7 +189,7 @@ fn refuses_a_transaction_that_another_fee_payer_pays() {
     assert!(matches!(refused, Err(VerifyError::WrongFeePayer(_))), "{refused:?}");
 }
 
-/// The message shows the expiry that the layout states, and `verify_intent` refuses to run after it.
+/// The transaction retains its enforced expiry without a separate text authorization window.
 #[test]
 fn verify_intent_refuses_an_expired_intent() {
     let mut setup = setup().unwrap();
@@ -166,7 +197,7 @@ fn verify_intent_refuses_an_expired_intent() {
     let signers = [&setup.fee_payer, &setup.from];
     let data = &plan.transaction.instructions[plan.intents[0].verify.unwrap()].data;
     let expires_at = u64::from_le_bytes(data[data.len() - 16..data.len() - 8].try_into().unwrap());
-    assert!(plan.message.contains(&format!(" | expires {} | ", sdp_intents_planner::utc_time(expires_at))));
+    assert!(!plan.message.contains("Expires:"));
 
     let clock: Address = "SysvarC1ock11111111111111111111111111111111".parse().unwrap();
     let mut account = setup.svm.get_account(&clock).unwrap();
@@ -205,9 +236,9 @@ fn verify_intent_checks_a_step_against_its_flow() {
     let version = crate::fixture::DocumentTarget::of(&flow).unwrap().version;
     organization.approve(&mut setup.svm, &organization.approval(&interface_index, &flow_index), &version).unwrap();
     let plan = sdp_intents_program_testing::prepare_flow_step(&setup.svm, &step, context).unwrap();
-    assert!(plan.message.starts_with("step 1 of 1: transfer 1 SOL from "), "{}", plan.message);
-    assert!(plan.message.contains(" || flow solana.org/flow-transfer@1.0.0: transfer 1 of "), "{}", plan.message);
-    assert!(plan.message.contains(" | 1 approval || intents on "), "{}", plan.message);
+    assert!(plan.message.contains("Step: 1 of 1"), "{}", plan.message);
+    assert!(plan.message.contains("\nFlow: solana.org/flow-transfer@1.0.0\ntransfer 1 of "), "{}", plan.message);
+    assert!(plan.message.contains("\nApprovals: 1\nFee: "), "{}", plan.message);
     let known = [flow_intent.as_slice()];
     let verified = sdp_intents_program_testing::verify_known(&setup.svm, &plan.transaction, &known).unwrap();
     assert_eq!(verified.message, plan.message);

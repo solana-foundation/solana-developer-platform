@@ -6,6 +6,7 @@
 
 mod administration;
 mod approve;
+mod checked;
 mod config;
 mod execute;
 mod labels;
@@ -42,6 +43,9 @@ const NEXT_INDEX: u64 = 2;
 
 /// How a message names the multisig's vault, from the Squads implementations' names.
 const VAULT_LABEL: &str = "the multisig's vault 0";
+/// What a vote says checks a stored transaction when it runs: its stored checks, or nothing.
+const CHECKED: &str = "the registry checks it again when it runs";
+const NOT_CHECKED: &str = "nothing checks it when it runs";
 
 struct Setup {
     svm: LiteSVM,

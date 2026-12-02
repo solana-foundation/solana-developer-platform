@@ -21,6 +21,12 @@ pub fn proposal_address(multisig: &Address, index: u64) -> Result<Address, Strin
     find(&[b"multisig", &multisig.0, b"transaction", &index.to_le_bytes(), b"proposal"])
 }
 
+/// The ephemeral signer at `index` of the transaction at `transaction`. Squads signs for it only
+/// while it executes that transaction.
+pub fn ephemeral_signer_address(transaction: &Address, index: u8) -> Result<Address, String> {
+    find(&[b"multisig", &transaction.0, b"ephemeral_signer", &[index]])
+}
+
 fn find(seeds: &[&[u8]]) -> Result<Address, String> {
     sdp_intents_registry_client::find_program_address(seeds, &SQUADS_PROGRAM).map_err(|error| error.to_string())
 }

@@ -136,7 +136,11 @@ The frontend starts with its usual dev command.
 In bunker mode, the owner approves one text containing the intent and an exact relay fee:
 
 ```text
-… | paying transaction fee of 0.000005 SOL to relay <address> || bunker on mainnet | nonce …
+…
+Relay: 0.000005 SOL to <address>
+Network: Mainnet
+
+Nonce: …
 ```
 
 The vault pays this fee atomically with the intent. The default quote is 5,000 lamports.
