@@ -16,7 +16,6 @@ import {
 import { DOCS_GROUP, declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
   counterpartyAccountResponse,
-  counterpartyFieldOptionsResponse,
   counterpartyRequirementsResponse,
   counterpartyResponse,
   listCounterpartiesResponse,
@@ -38,25 +37,6 @@ const keyAcceptedHeaders = declaredIdempotencyHeaders({
 });
 
 export function registerCounterpartyPaths(registry: OpenAPIRegistry) {
-  registry.registerPath({
-    method: "get",
-    path: "/v1/counterparties/field-options",
-    tags: ["Counterparties"],
-    [DOCS_GROUP]: COUNTERPARTY_GROUPS.profiles,
-    summary: "Get counterparty field options",
-    operationId: "getCounterpartyFieldOptions",
-    description:
-      "Returns the enum option sets and country list needed to build a counterparty form.",
-    security: [{ apiKeyAuth: [] }],
-    responses: {
-      200: {
-        description: "Counterparty field options",
-        content: jsonContent(counterpartyFieldOptionsResponse),
-      },
-      ...errorResponses(errorResponseSchema, [401, 403, 500]),
-    },
-  });
-
   registry.registerPath({
     method: "get",
     path: "/v1/counterparties",

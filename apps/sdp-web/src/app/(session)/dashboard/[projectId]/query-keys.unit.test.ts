@@ -9,7 +9,6 @@ import { custodyQueryKeys } from "./wallets/custody-query-key";
 const plainKeys = [
   paymentsQueryKeys.actionCounterparties(),
   paymentsQueryKeys.actionWallets(),
-  paymentsQueryKeys.counterpartyFieldOptions(),
   custodyQueryKeys.walletCardBalances(),
   issuanceQueryKeys.createTokenSignerWallets(),
   earnQueryKeys.vaultPositions(),
