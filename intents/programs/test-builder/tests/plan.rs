@@ -62,8 +62,9 @@ fn plans_a_builder_transfer_in_two_rounds_and_sends_it() {
 
     assert_eq!(plan.intents[0].builder_simulations, 2);
     assert_eq!(built(&plan).len(), 1);
-    assert!(plan.message.starts_with(&format!("transfer 2 SOL from {}", wallets.from.pubkey())));
-    assert!(plan.message.ends_with("@1.0.0 | checked onchain: guarantees"), "{}", plan.message);
+    let transfer = format!("solana.org/test-builder-transfer@1.0.0\n\ntransfer 2 SOL from {}", wallets.from.pubkey());
+    assert!(plan.message.starts_with(&transfer), "{}", plan.message);
+    assert!(plan.message.contains("\n\nChecked: guarantees\n"), "{}", plan.message);
     assert_eq!(plan.intents[0].builder.map(|program| program.0), Some(test_builder::id().to_bytes()));
 
     send(&mut svm, &plan, &[&wallets.fee_payer, &wallets.from]).unwrap();

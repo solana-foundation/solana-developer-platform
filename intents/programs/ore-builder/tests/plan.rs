@@ -92,7 +92,7 @@ fn a_new_owner_deploys_and_pays_for_the_miner() {
     let plan = prepare(&svm, &documents(&wallets, &[0, 4, 24], SOL).unwrap()).unwrap();
 
     assert_eq!(ore_instructions(&plan), [DEPLOY]);
-    assert!(plan.message.ends_with(" | checked onchain: guarantees"), "{}", plan.message);
+    assert!(plan.message.contains("\n\nChecked: guarantees\n"), "{}", plan.message);
 
     send(&mut svm, &plan, &[&wallets.fee_payer, &wallets.owner]).unwrap();
 

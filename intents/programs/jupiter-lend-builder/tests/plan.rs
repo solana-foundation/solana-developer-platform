@@ -74,7 +74,7 @@ fn deposits_usdt_into_a_new_share_account() {
     assert_eq!(plan.intents[0].builder_simulations, 1);
     assert_eq!(built(plan).len(), 2);
     assert_eq!(plan.intents[0].outputs, JLUSDT.to_bytes());
-    assert!(plan.message.starts_with(&format!("deposit 100 of {USDT} from {owner}")));
+    assert!(plan.message.contains(&format!("\n\ndeposit 100 of {USDT} from {owner}")), "{}", plan.message);
 
     send(&mut setup.svm, plan, &signers(&setup.wallets)).unwrap();
 
