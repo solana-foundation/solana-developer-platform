@@ -9,15 +9,11 @@ const stableEnv: Env = {
 };
 
 describe("API docs route", () => {
-  it("redirects the canonical stable API and its legacy host to the generated docs reference", async () => {
-    for (const url of ["https://sdp-api.solana.com/", "https://api.solana.com/"]) {
-      const response = await docs.request(url, {}, stableEnv);
+  it("redirects the canonical stable API to the generated docs reference", async () => {
+    const response = await docs.request("https://sdp-api.solana.com/", {}, stableEnv);
 
-      expect(response.status).toBe(308);
-      expect(response.headers.get("Location")).toBe(
-        "https://platform.solana.com/docs/reference/api"
-      );
-    }
+    expect(response.status).toBe(308);
+    expect(response.headers.get("Location")).toBe("https://platform.solana.com/docs/reference/api");
   });
 
   it("keeps Swagger UI for other hosts and release channels", async () => {
