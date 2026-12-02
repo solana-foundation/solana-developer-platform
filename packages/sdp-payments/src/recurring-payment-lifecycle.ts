@@ -9,6 +9,10 @@ import {
   RECURRING_PAYMENT_UPDATE_TRANSITION,
 } from "@sdp/types/payments";
 import { z } from "zod";
+import {
+  decideCollectionSchedule,
+  firstDueBoundaryAfterMs,
+} from "./recurring-payment-schedule-core";
 
 export const RECURRING_PAYMENT_OPERATION_STALE_AFTER_MS = 15 * 60 * 1000;
 
@@ -117,8 +121,10 @@ export function firstRecurringPaymentDueAfter(
   }
   const periodMs = periodHours * 60 * 60 * 1000;
   const dueMs = new Date(dueAt).getTime();
-  const periods = Math.max(1, Math.floor((now.getTime() - dueMs) / periodMs) + 1);
-  return new Date(dueMs + periods * periodMs).toISOString();
+  // The verified schedule core (see ./recurring-payment-schedule-core): the
+  // boundary it returns is strictly after `now` and a whole number of periods
+  // past `dueMs`, never a caught-up elapsed period.
+  return new Date(firstDueBoundaryAfterMs(dueMs, periodMs, now.getTime())).toISOString();
 }
 
 export function hasRecurringPaymentAdvancedPastDueAt(
@@ -137,24 +143,26 @@ export function resolveRecurringPaymentCollectionSchedule(input: {
 }): RecurringPaymentScheduleResolution {
   const minimumDueAt = nextRecurringPaymentCollectionDueAt(input.periodStartAt, input.periodHours);
   const requested = input.request.kind === "requested" ? input.request.dueAt : minimumDueAt;
-  if (new Date(requested).getTime() < new Date(minimumDueAt).getTime()) {
-    if (input.request.kind === "requested" && input.request.clampToMinimum) {
-      return {
-        kind: "scheduled",
-        nextCollectionDueAt: minimumDueAt,
-        minimumDueAt,
-        clamped: true,
-      };
-    }
+  // The verified schedule core (see ./recurring-payment-schedule-core) decides
+  // the branch from the same two instants the original compared, so a
+  // scheduled collection is never earlier than the minimum eligible boundary.
+  const decision = decideCollectionSchedule(
+    new Date(requested).getTime(),
+    new Date(minimumDueAt).getTime(),
+    input.request.kind === "requested" && input.request.clampToMinimum
+  );
+  if (decision === "too_early") {
     return { kind: "too_early", minimumDueAt };
   }
-
-  return {
-    kind: "scheduled",
-    nextCollectionDueAt: requested,
-    minimumDueAt,
-    clamped: false,
-  };
+  if (decision === "scheduled_minimum") {
+    return {
+      kind: "scheduled",
+      nextCollectionDueAt: minimumDueAt,
+      minimumDueAt,
+      clamped: true,
+    };
+  }
+  return { kind: "scheduled", nextCollectionDueAt: requested, minimumDueAt, clamped: false };
 }
 
 export function generateProgramPlanId(): string {
