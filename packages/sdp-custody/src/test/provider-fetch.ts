@@ -5,11 +5,13 @@ import { expect, onTestFinished, vi } from "vitest";
  * another `*Once`). A request with no queued answer never reaches the network: it is refused,
  * and the test fails when it finishes, even where the signer swallows the refusal.
  *
- * @returns The spy, to queue answers on and read calls from.
+ * @returns The spy, holding no calls or queued answers from an earlier stub, to queue answers on
+ *   and read calls from.
  */
 export function stubProviderFetch() {
   const unanswered: string[] = [];
-  const fetch = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  const fetch = vi.spyOn(globalThis, "fetch");
+  fetch.mockReset().mockImplementation(async (input, init) => {
     const request = new Request(input, init);
     const described = `${request.method} ${request.url}`;
     unanswered.push(described);

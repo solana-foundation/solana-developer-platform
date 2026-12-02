@@ -1,5 +1,7 @@
 import { importPKCS8, SignJWT } from "jose";
+import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
+import type { ProviderResponse } from "#/provider";
 import { parseJsonResponse, sha256Hex } from "#/shared/common";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
@@ -15,6 +17,22 @@ export class FireblocksApiError extends SigningError {
       [401, 403, 404].includes(status) ? "PROVIDER_CREDENTIAL_INVALID" : "PROVIDER_NOT_CONFIGURED"
     );
   }
+}
+
+const fireblocksErrorCodeSchema = z.object({
+  code: z.union([
+    z.number(),
+    z
+      .string()
+      .regex(/^-?\d{1,10}$/)
+      .transform(Number),
+  ]),
+});
+
+/** Fireblocks' numeric error code in an answer, never its text. */
+export function fireblocksErrorCode(response: ProviderResponse): number | undefined {
+  const parsed = fireblocksErrorCodeSchema.safeParse(response.body);
+  return parsed.success && Number.isSafeInteger(parsed.data.code) ? parsed.data.code : undefined;
 }
 
 /** Fireblocks' limit on an idempotency key. */
@@ -74,17 +92,10 @@ export async function fireblocksRequest<T>(
   if (!response.ok && !(params.allowStatuses ?? []).includes(response.status)) {
     // Keep diagnostic identifiers, never arbitrary provider text or response bodies.
     const error = await response.json().catch(() => null);
-    const rawCode = error && typeof error === "object" && "code" in error ? error.code : undefined;
-    const code =
-      typeof rawCode === "number"
-        ? rawCode
-        : typeof rawCode === "string" && /^-?\d{1,10}$/.test(rawCode)
-          ? Number(rawCode)
-          : undefined;
     const requestId = response.headers.get("x-request-id");
     throw new FireblocksApiError(
       response.status,
-      Number.isSafeInteger(code) ? code : undefined,
+      fireblocksErrorCode({ status: response.status, body: error }),
       requestId && /^[a-zA-Z0-9:_-]{1,128}$/.test(requestId) ? requestId : undefined
     );
   }

@@ -40,10 +40,7 @@ import { createSigningService } from "@/services/custody/signing.service";
 import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedTestCustodyRows } from "@/test/helpers/custody";
-import {
-  seedTestByokConnection,
-  writeTestFireblocksCredentialSecret,
-} from "@/test/helpers/custody-connections";
+import { seedTestFireblocksConnection } from "@/test/helpers/custody-connections";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -104,37 +101,16 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
   const credentialId = "pcred_fireblocks_signing";
 
   beforeEach(async () => {
-    const stored = await writeTestFireblocksCredentialSecret(testEnv, {
+    await seedTestFireblocksConnection(testEnv, {
       organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      connectionId: "cconn_fireblocks_signing",
       credentialId,
+      createdBy: USER_ID,
       apiKey: TENANT_API_KEY,
       apiSecretPem: API_SECRET_PEM,
-      vaultAccountId: "42",
-      assetId: "SOL_TEST",
+      wallet: { id: BYOK_WALLET_ID, vaultAccountId: "42", publicKey: WALLET, purpose: "transfer" },
     });
-    await getDb(testEnv).transaction((tx) =>
-      seedTestByokConnection(tx, "fireblocks", {
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        connectionId: "cconn_fireblocks_signing",
-        credentialId,
-        createdBy: USER_ID,
-        stored,
-        providerAccountFingerprint: "sha256:fireblocks-signing",
-        wallets: [
-          {
-            id: BYOK_WALLET_ID,
-            walletId: "fb_42",
-            publicKey: WALLET,
-            label: null,
-            purpose: "transfer",
-            status: "active",
-          },
-        ],
-        lastCheckStatus: "success",
-        defaultCustodyWalletId: BYOK_WALLET_ID,
-      })
-    );
   });
 
   it("records the proposal, creates it once under the record's id and returns the wallet's signature once Fireblocks signs", async () => {

@@ -9,7 +9,6 @@ import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { badRequest, internalError } from "@/lib/errors";
 import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
-import { createRuntime } from "@/services/custody/provisioning";
 
 export const privyAuthenticationSchema = z
   .object({
@@ -122,7 +121,7 @@ export async function checkByokCredential(
   credential: ByokCredentialAuthentication
 ): Promise<ByokCredentialCheck> {
   if (credential.provider === "privy") {
-    const status = await checkPrivyCredential(createRuntime(), {
+    const status = await checkPrivyCredential({
       appId: credential.appId,
       appSecret: credential.appSecret,
     });

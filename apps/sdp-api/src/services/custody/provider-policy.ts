@@ -56,7 +56,7 @@ async function inspectBatch(
       }
       const credential = await credentialRead;
       if (credential.provider === "privy") {
-        return await readPrivyWalletPolicy(proposalRuntime, credential, target.wallet_id);
+        return await readPrivyWalletPolicy(credential, target.wallet_id);
       }
       let policyRead = policies.get(target.provider_credential_id);
       if (!policyRead) {

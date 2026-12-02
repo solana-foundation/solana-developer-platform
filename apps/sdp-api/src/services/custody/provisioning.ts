@@ -78,7 +78,6 @@ export async function provisionPrivyWallet(
   authentication?: PrivyCredentialAuthentication
 ): Promise<ProvisionPrivyResult> {
   return provisionPrivyWalletInCustody(
-    createRuntime(),
     {
       appId: authentication?.appId ?? env.PRIVY_APP_ID,
       appSecret: authentication?.appSecret ?? env.PRIVY_APP_SECRET,
@@ -93,7 +92,6 @@ export async function findPrivyWalletByExternalId(
   authentication?: PrivyCredentialAuthentication
 ): Promise<ProvisionPrivyResult | undefined> {
   return findPrivyWalletByExternalIdInCustody(
-    createRuntime(),
     {
       appId: authentication?.appId ?? env.PRIVY_APP_ID,
       appSecret: authentication?.appSecret ?? env.PRIVY_APP_SECRET,
@@ -171,8 +169,8 @@ export function listFireblocksVaults(
   return listFireblocksVaultsInCustody(createRuntime(), access, options);
 }
 export function getFireblocksVault(
-  access: Parameters<typeof getFireblocksVaultInCustody>[1],
+  access: Parameters<typeof getFireblocksVaultInCustody>[0],
   id: string
 ) {
-  return getFireblocksVaultInCustody(createRuntime(), access, id);
+  return getFireblocksVaultInCustody(access, id);
 }
