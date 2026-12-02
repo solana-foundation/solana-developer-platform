@@ -131,7 +131,6 @@ export const earnDiscoveryResponseSchema: z.ZodType<EarnDiscoveryResponse> = z.o
       capabilities: z.object({
         deposit: z.boolean(),
         withdraw: z.boolean(),
-        admission: z.literal("evaluated_on_prepare"),
         depositUnavailableReason: z
           .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
           .optional(),

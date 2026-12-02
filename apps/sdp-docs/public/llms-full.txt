@@ -36141,9 +36141,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`deposit`** · `boolean` · required
 
-        - **`withdraw`** · `boolean` · required
+          Whether SDP can deposit into this strategy. Whether a given deposit is accepted (strategy paused, vault cap, wallet eligibility) is checked when you prepare it with POST /v1/earn/deposit.
 
-        - **`admission`** · `string` · required · always `evaluated_on_prepare`
+        - **`withdraw`** · `boolean` · required
 
         - **`depositUnavailableReason`** · `string` · one of `catalogue_only`, `adapter_unavailable`, `region_unavailable`
 
@@ -36289,8 +36289,7 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         },
         "capabilities": {
           "deposit": true,
-          "withdraw": true,
-          "admission": "evaluated_on_prepare"
+          "withdraw": true
         }
       }
     ],
