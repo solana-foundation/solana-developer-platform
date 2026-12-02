@@ -133,7 +133,8 @@ copyable source in MDX; do not depend on evaluated JSX to supply agent content.
 
 Earn guides say "choose a strategy" without recommending a provider. Filter
 examples by live availability and required capabilities, never provider name.
-Name a provider only to explain its specific behavior or show an API value.
+Name a provider only to explain its specific behavior or show an API value,
+and only while `EARN_SHELF` surfaces it (root `AGENTS.md`).
 
 ### CSS classes (for custom elements within pages)
 

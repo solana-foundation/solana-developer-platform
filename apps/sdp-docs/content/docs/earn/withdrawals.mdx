@@ -97,7 +97,9 @@ first preparation: nothing executes, and you don't need to call SDP about it.
 A vault without enough of its asset to pay instantly only shows it when SDP
 builds the transaction. Then the `400` says so in `details`: `reason` is
 `withdrawal_route_unavailable`, `route` is the route SDP tried, and `routes`
-lists the other open routes. Prepare again with one of them as `route`.
+lists the other open routes. Prepare again with one of them as `route`. SDP
+can tell only when it read the position's shares itself, so this applies to
+every `amount.kind` except `shares`.
 
 For an SDP custody wallet, you can switch the operation you already prepared
 instead. Call `POST /v1/operations/{operationId}/refresh` with the route's `id`
@@ -109,26 +111,20 @@ holds.
 
 Tokenized funds often have two ways out: a swap at the market price, which
 pays now, and a redemption with the issuer at par or net asset value, which
-pays later. This is how SDP withdraws from each strategy it integrates that
-has more than one possible route. Exits don't depend on discovery, so a
-position keeps these routes even when its strategy takes no new deposits.
+pays later. This is how SDP withdraws from each strategy on offer. Exits don't
+depend on discovery, so a position keeps its routes even when its strategy
+stops taking deposits.
 
-| Strategy | Instant | Delayed | Not offered, and why |
-| --- | --- | --- | --- |
-| Veda vaults | `direct` through the vault's teller, while the vault allows instant withdrawals. | `solver_queue`, a discounted request a solver fills. | None. |
-| Hastra PRIME | `direct`, a swap to USDC on Jupiter at the market price, only on deployments that turn it on. | `operator_redemption`, at par. Hastra's operator pays USDC later. | None. |
-| Plume vaults | None. | `provider_order`, Plume's standard redemption, paid in USDC on Solana once it settles across chains. | Plume's faster redemption. It still settles across chains, so it isn't paid in the withdrawal's own transaction, and SDP doesn't offer it as a route yet. |
-| Ondo USDY | `direct`, a swap to USDC on Jupiter at the market price. | None. | Ondo's own redemption. It needs onboarding with Ondo, and its on-chain entry point isn't on Solana. |
-| WisdomTree funds | None. | `provider_order`, a redemption order the issuer's transfer agent settles. | A market swap. Every transfer must go between wallets WisdomTree has verified, so the redemption order is the way out. |
-
-Lending vaults and markets pay out through `direct` alone. Where a deployment
-turns on Hastra's swap, that instant route becomes the default and redemption
-at par stays one `route` away.
+| Strategy | Instant | Delayed |
+| --- | --- | --- |
+| Kamino vaults | `direct` | None. |
+| Jupiter Lend USDT | `direct` | None. |
+| Veda vaults | `direct` through the vault's teller, while the vault allows instant withdrawals. | `solver_queue`, a discounted request a solver fills. |
 
 ## Recoveries
 
 A delayed route can leave something to give back: shares in an expired queued
-request, or a pending Hastra redemption. A withdrawal with
+request, or a pending redemption at par. A withdrawal with
 `amount: { "kind": "all" }` on that position then lists the recovery in
 `terms.options` with `nextAction.type` `select_option`. A recovery pays
 nothing, so SDP never picks it, even when it's the only option.
@@ -140,7 +136,7 @@ While the withdrawal waits for your choice, `canCancel` is `true` and
 permission (`earn.manage`).
 [Recover expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
 and
-[release a pending Hastra redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
+[release a pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
 cover what each one does.
 
 ## Sign, submit and track
