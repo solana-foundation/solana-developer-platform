@@ -17,7 +17,7 @@ import { DetailRow } from "@sdp/ui/detail-list";
 import { HeightReveal } from "@sdp/ui/height-reveal";
 import { REVEAL_TRANSITION } from "@sdp/ui/motion";
 import { ChevronRightIcon } from "lucide-react";
-import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { AnimatePresence, domAnimation, LazyMotion, m, useReducedMotion } from "motion/react";
 import { type ReactNode, useId, useState } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -157,35 +157,37 @@ export function EarnWithdrawalRoutePicker({
     />
   );
   return (
-    <div>
-      <button
-        type="button"
-        className="flex items-center gap-1.5 text-body text-secondary transition-colors hover:text-primary"
-        aria-expanded={open}
-        aria-controls={panelId}
-        onClick={() => setOpen((value) => !value)}
-      >
-        {t("DashboardEarn.core.otherRoutes")}
-        <motion.span
-          aria-hidden="true"
-          className="flex"
-          initial={false}
-          animate={{ rotate: open ? 90 : 0 }}
-          transition={reduceMotion ? { duration: 0 } : REVEAL_TRANSITION}
+    <LazyMotion features={domAnimation}>
+      <div>
+        <button
+          type="button"
+          className="flex items-center gap-1.5 text-body text-secondary transition-colors hover:text-primary"
+          aria-expanded={open}
+          aria-controls={panelId}
+          onClick={() => setOpen((value) => !value)}
         >
-          <ChevronRightIcon className="size-4" />
-        </motion.span>
-      </button>
-      <div id={panelId}>
-        <AnimatePresence initial={false}>
-          {open ? (
-            <RevealedRoutes key="routes" reduceMotion={reduceMotion === true}>
-              {routes}
-            </RevealedRoutes>
-          ) : null}
-        </AnimatePresence>
+          {t("DashboardEarn.core.otherRoutes")}
+          <m.span
+            aria-hidden="true"
+            className="flex"
+            initial={false}
+            animate={{ rotate: open ? 90 : 0 }}
+            transition={reduceMotion ? { duration: 0 } : REVEAL_TRANSITION}
+          >
+            <ChevronRightIcon className="size-4" />
+          </m.span>
+        </button>
+        <div id={panelId}>
+          <AnimatePresence initial={false}>
+            {open ? (
+              <RevealedRoutes key="routes" reduceMotion={reduceMotion === true}>
+                {routes}
+              </RevealedRoutes>
+            ) : null}
+          </AnimatePresence>
+        </div>
       </div>
-    </div>
+    </LazyMotion>
   );
 }
 
