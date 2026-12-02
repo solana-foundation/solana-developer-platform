@@ -132,6 +132,8 @@ async function signedByProposal(
     clearTimeout(timer);
     await withdraw(proposals, request, externalId, tracking, {
       providerId,
+      // A conflicting answer leaves the last provider id unconfirmed as this request's.
+      providerIdConfirmed: !(error instanceof ProviderCallError && error.kind === "conflict"),
       createRefused:
         providerId === undefined && error instanceof ProviderCallError && !error.mayHaveExecuted,
     });
@@ -225,11 +227,12 @@ async function standingOf(
   proposals: Proposals,
   request: SignRequest,
   externalId: string,
-  providerId: string | undefined,
+  wait: { providerId: string | undefined; providerIdConfirmed: boolean },
   signal: AbortSignal
 ): Promise<Standing> {
+  const { providerId } = wait;
   // The wait last saw it pending under this id.
-  if (providerId !== undefined) return { at: "pending", providerId };
+  if (providerId !== undefined && wait.providerIdConfirmed) return { at: "pending", providerId };
   let found: Proposal | null;
   try {
     found = await proposals.read({ by: "external_id", id: externalId }, request, signal);
@@ -237,15 +240,17 @@ async function standingOf(
     return { at: "unknown" };
   }
   if (found === null) return { at: "absent" };
+  // Reverified by external id: only the id the wait saw is cancelled, nothing in doubt.
+  if (providerId !== undefined && found.providerId !== providerId) return { at: "unknown" };
   return found.phase === "pending"
     ? { at: "pending", providerId: found.providerId }
     : { at: "decided", proposal: found };
 }
 
 /**
- * Gives up on a proposal the request no longer waits for: finds it when the create went
- * unanswered, asks the provider to cancel it while it can still be approved, and records what
- * happened. A proposal the provider does not show is closed only when the provider refused its
+ * Gives up on a proposal the request no longer waits for: finds it by external id when the create
+ * went unanswered or the last answer was about another request, asks the provider to cancel it
+ * while it can still be approved, and records what happened. A proposal the provider does not show is closed only when the provider refused its
  * create; otherwise it stays open for reconciliation. It never throws: the request fails with
  * the error that ended the wait.
  */
@@ -254,10 +259,10 @@ async function withdraw(
   request: SignRequest,
   externalId: string,
   tracking: ProposalTracking | null,
-  wait: { providerId: string | undefined; createRefused: boolean }
+  wait: { providerId: string | undefined; providerIdConfirmed: boolean; createRefused: boolean }
 ): Promise<void> {
   const signal = AbortSignal.timeout(WITHDRAWAL_PROVIDER_TIMEOUT_MS);
-  const standing = await standingOf(proposals, request, externalId, wait.providerId, signal);
+  const standing = await standingOf(proposals, request, externalId, wait, signal);
   let outcome: string;
   try {
     switch (standing.at) {
