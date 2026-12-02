@@ -79,5 +79,6 @@ fund holder could no longer redeem at par while a market swap was open.
   parsers (the dashboard's `earn-client.ts`, the API's `rowSchema`), so readers
   learned them before any revision writes them. A stored `route` parses as any
   id and only the request narrows it to the exits, so a revision still serving
-  reads and refreshes operations that name a route a newer one adds.
+  reads operations that name a route a newer one adds. Refreshing one prepared
+  on that route answers 400 until a revision that implements it serves.
 - ADR 0002's exit safety is unchanged: no exit gains a money-in gate.

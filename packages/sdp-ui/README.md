@@ -39,7 +39,8 @@ Dialogs still close at once: callers often derive `isOpen` from the state their 
 It also holds the design's mark on something just made (`playMark`): the tile's paper held for
 55% of 1.4 s, then cleared, on an element with no background of its own, under the same
 reduced-motion rule. A payment request's page marks the link the new-request page opened it
-with.
+with. `REVEAL_TRANSITION` is a disclosure's open and close (300 ms): `HeightReveal` runs it, and a
+chevron that turns with the panel runs the same one.
 
 `shiki-code` holds the Shiki highlighting every code surface shares, with the one css-variables
 theme. `code-block` and `paginated-footer` stay in sdp-web: the first still reads the app's

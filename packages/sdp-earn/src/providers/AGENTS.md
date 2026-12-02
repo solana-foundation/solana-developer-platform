@@ -260,8 +260,9 @@ mode, such as Plume's unoffered instant redemption) adds one row to
 copy in `messages/en/dashboard-earn.json` (`core.routes`, `core.routeNotes`) and
 its row in the docs' routes table
 (`apps/sdp-docs/content/docs/earn/withdrawals.mdx`, "Routes by strategy"). A
-stored intent's `route` parses as any id, so a revision still serving reads and
-refreshes operations that name the new route. A route that gives back held
+stored intent's `route` parses as any id, so a revision still serving reads
+operations that name the new route; refreshing one prepared on it answers 400
+until a revision that implements the route serves. A route that gives back held
 assets instead of paying out is a `recovery`: SDP never prepares it unasked.
 
 ## Signing and async execution

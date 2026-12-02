@@ -1,3 +1,9 @@
+/**
+ * How a disclosure's panel opens and closes: `HeightReveal` runs it, and anything that moves with
+ * the panel (its chevron) runs the same one, so the two finish on the same frame.
+ */
+export const REVEAL_TRANSITION = { duration: 0.3, ease: [0.25, 0.1, 0.25, 1] } as const;
+
 /** A dialog's or a step's entrance: short and ease-out, so it never holds up the next action. */
 const ENTRANCE_TIMING: KeyframeAnimationOptions = { duration: 150, easing: "ease-out" };
 

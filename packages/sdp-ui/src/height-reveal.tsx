@@ -2,6 +2,7 @@
 
 import { motion, useIsPresent } from "motion/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { REVEAL_TRANSITION } from "./motion";
 
 interface HeightRevealProps {
   children: ReactNode;
@@ -16,7 +17,10 @@ interface HeightRevealProps {
 //   2. The actual content fades/slides in on its own layer via `transform`
 //      + `opacity` — both compositor-only properties — so the visible motion is
 //      GPU-driven rather than riding the height interpolation.
-export function HeightReveal({ children, durationSeconds = 0.3 }: HeightRevealProps) {
+export function HeightReveal({
+  children,
+  durationSeconds = REVEAL_TRANSITION.duration,
+}: HeightRevealProps) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [contentHeight, setContentHeight] = useState(0);
   // AnimatePresence keeps closing content mounted through its exit, so `inert` keeps focus and
@@ -43,7 +47,7 @@ export function HeightReveal({ children, durationSeconds = 0.3 }: HeightRevealPr
     return () => observer.disconnect();
   }, []);
 
-  const ease = [0.25, 0.1, 0.25, 1] as const;
+  const { ease } = REVEAL_TRANSITION;
 
   return (
     <motion.div

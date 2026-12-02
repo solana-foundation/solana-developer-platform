@@ -15,9 +15,10 @@ import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { DetailRow } from "@sdp/ui/detail-list";
 import { HeightReveal } from "@sdp/ui/height-reveal";
+import { REVEAL_TRANSITION } from "@sdp/ui/motion";
 import { ChevronRightIcon } from "lucide-react";
-import { AnimatePresence, useReducedMotion } from "motion/react";
-import { useId, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "motion/react";
+import { type ReactNode, useId, useState } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatDurationSeconds, formatShareAmount, formatTokenValue } from "./earn-format";
@@ -165,31 +166,42 @@ export function EarnWithdrawalRoutePicker({
         onClick={() => setOpen((value) => !value)}
       >
         {t("DashboardEarn.core.otherRoutes")}
-        {/* Turns on HeightReveal's own 300ms curve, so the chevron and the panel move as one. */}
-        <ChevronRightIcon
+        <motion.span
           aria-hidden="true"
-          className={cn(
-            "size-4 transition-transform duration-300 ease-[cubic-bezier(0.25,0.1,0.25,1)] motion-reduce:transition-none",
-            open && "rotate-90"
-          )}
-        />
+          className="flex"
+          initial={false}
+          animate={{ rotate: open ? 90 : 0 }}
+          transition={reduceMotion ? { duration: 0 } : REVEAL_TRANSITION}
+        >
+          <ChevronRightIcon className="size-4" />
+        </motion.span>
       </button>
       <div id={panelId}>
         <AnimatePresence initial={false}>
           {open ? (
-            reduceMotion ? (
-              <div key="routes" className="pt-3">
-                {routes}
-              </div>
-            ) : (
-              <HeightReveal key="routes">
-                <div className="pt-3">{routes}</div>
-              </HeightReveal>
-            )
+            <RevealedRoutes key="routes" reduceMotion={reduceMotion === true}>
+              {routes}
+            </RevealedRoutes>
           ) : null}
         </AnimatePresence>
       </div>
     </div>
+  );
+}
+
+/** The opened panel: it slides open with `HeightReveal`, or simply appears under reduced motion. */
+function RevealedRoutes({
+  reduceMotion,
+  children,
+}: {
+  reduceMotion: boolean;
+  children: ReactNode;
+}) {
+  if (reduceMotion) return <div className="pt-3">{children}</div>;
+  return (
+    <HeightReveal>
+      <div className="pt-3">{children}</div>
+    </HeightReveal>
   );
 }
 
