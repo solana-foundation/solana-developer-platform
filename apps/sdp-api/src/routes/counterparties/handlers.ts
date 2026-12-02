@@ -1,13 +1,10 @@
 import type { CounterpartyRow } from "@sdp/payments/counterparty";
 import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
-import {
-  COUNTERPARTY_ENTITY_TYPES,
-  type Counterparty,
-  type CounterpartyFieldOptionsResponse,
-  type CounterpartyResponse,
-  type ListCounterpartiesResponse,
+import type {
+  Counterparty,
+  CounterpartyResponse,
+  ListCounterpartiesResponse,
 } from "@sdp/types/counterparties";
-import { COUNTRIES } from "@sdp/types/countries";
 import { getCryptoRailAssetLabel } from "@sdp/types/payment-rails";
 import type { ListProjectCounterpartyAccountsResponse } from "@sdp/types/payments";
 import { z } from "zod";
@@ -58,16 +55,6 @@ function mapToCounterparty(row: CounterpartyRow): Counterparty {
     updatedAt: row.updated_at,
   };
 }
-
-export const getCounterpartyFieldOptions = async (c: AppContext) => {
-  const response: CounterpartyFieldOptionsResponse = {
-    fields: {
-      entityTypes: COUNTERPARTY_ENTITY_TYPES,
-      countries: COUNTRIES,
-    },
-  };
-  return success(c, response);
-};
 
 export const listCounterparties = async (c: AppContext) => {
   const auth = getAuth(c);

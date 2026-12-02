@@ -28,7 +28,6 @@ exports[`route actions > pins each route's action 1`] = `
   "counterparties.read GET /v1/counterparties/:counterpartyId/provider-accounts",
   "counterparties.read GET /v1/counterparties/:counterpartyId/ramp-requirements",
   "counterparties.read GET /v1/counterparties/accounts",
-  "counterparties.read GET /v1/counterparties/field-options",
   "dvp.execute POST /v1/dvp/trades/:tradeId/fund",
   "dvp.execute POST /v1/dvp/trades/:tradeId/settle",
   "dvp.manage POST /v1/dvp/trades",

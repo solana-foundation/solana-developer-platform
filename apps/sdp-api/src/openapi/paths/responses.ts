@@ -21,7 +21,6 @@ import {
 import { addressScreeningResponseSchema } from "@/openapi/schemas/compliance";
 import {
   counterpartyAccountResponseSchema,
-  counterpartyFieldOptionsResponseSchema,
   counterpartyRequirementsResponseSchema,
   counterpartyResponseSchema,
   listCounterpartiesResponseSchema,
@@ -148,9 +147,6 @@ export const listDvpInboundTradesResponse = successResponseSchema(
 );
 
 export const counterpartyResponse = successResponseSchema(counterpartyResponseSchema);
-export const counterpartyFieldOptionsResponse = successResponseSchema(
-  counterpartyFieldOptionsResponseSchema
-);
 export const counterpartyRequirementsResponse = successResponseSchema(
   counterpartyRequirementsResponseSchema
 );

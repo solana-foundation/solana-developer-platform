@@ -9,14 +9,14 @@
       "Issuance": 37,
       "Payments": 41,
       "Compliance": 1,
-      "Counterparties": 13,
+      "Counterparties": 12,
       "Asset Profiles": 7,
       "Earn": 10
     },
     "modules": {
       "wallets": 9,
       "payments": 41,
-      "counterparties": 13,
+      "counterparties": 12,
       "issuance": 37
     }
   },
@@ -4266,35 +4266,6 @@
     ],
     "counterparties": [
       {
-        "id": "get-counterparty-field-options",
-        "operationId": "getCounterpartyFieldOptions",
-        "title": "Get counterparty field options",
-        "method": "GET",
-        "path": "/v1/counterparties/field-options",
-        "pathFields": [],
-        "bodyFields": [],
-        "expectedResponse": {
-          "data": {
-            "fields": {
-              "entityTypes": ["individual"],
-              "countries": [
-                {
-                  "code": "US",
-                  "name": "United States"
-                }
-              ]
-            }
-          },
-          "meta": {
-            "requestId": "req_example",
-            "timestamp": "2025-01-01T00:00:00.000Z"
-          }
-        },
-        "takesIdempotencyKey": false,
-        "releaseModule": "payments",
-        "shadowedBy": []
-      },
-      {
         "id": "list-counterparties",
         "operationId": "listCounterparties",
         "title": "List counterparties",
@@ -4447,7 +4418,7 @@
         },
         "takesIdempotencyKey": false,
         "releaseModule": "payments",
-        "shadowedBy": ["/v1/counterparties/accounts", "/v1/counterparties/field-options"]
+        "shadowedBy": ["/v1/counterparties/accounts"]
       },
       {
         "id": "update-counterparty",

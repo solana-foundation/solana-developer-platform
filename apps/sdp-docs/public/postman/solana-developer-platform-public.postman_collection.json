@@ -1632,15 +1632,6 @@
       "name": "Counterparties",
       "item": [
         {
-          "name": "Get counterparty field options",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/v1/counterparties/field-options",
-            "description": "Returns the enum option sets and country list needed to build a counterparty form."
-          }
-        },
-        {
           "name": "List counterparties",
           "request": {
             "method": "GET",

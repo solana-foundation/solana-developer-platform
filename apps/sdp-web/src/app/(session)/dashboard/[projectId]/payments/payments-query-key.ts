@@ -86,7 +86,6 @@ export const paymentsQueryKeys = {
   transferBatch: ({ batchId }: { batchId: string }) => ["transfer-batch", batchId] as const,
   transactionFilterOptions: ({ projectId }: { projectId: string }) =>
     ["payments-transaction-filter-options", projectId] as const,
-  counterpartyFieldOptions: () => "counterparty-field-options",
 };
 
 /**
