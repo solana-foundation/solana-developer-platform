@@ -277,9 +277,10 @@ State before/after request counts when changing these paths.
 
 1. Change only the provider's entries in `EARN_SHELF`
    (`packages/sdp-types/src/earn-shelf.ts`): removing all of them hides the
-   entire provider from discovery and refuses new deposits; listing them again
-   offers it. Deleting one line hides one strategy. This is compiled policy, not
-   an environment variable or database toggle.
+   entire provider from discovery and `GET /v1/integrations` and refuses new
+   deposits; listing them again offers it. Deleting one line hides one
+   strategy. This is compiled policy, not an environment variable or database
+   toggle.
 2. Deploy the API and cron/operation-worker revisions using normal release
    controls. Fresh API reads and preparation use the new API policy; queued
    deposits recheck it on their next advance in the updated worker. Verify the

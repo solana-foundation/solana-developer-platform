@@ -1,4 +1,5 @@
-import { type Integration, integrationsSchema } from "@sdp/types/integrations";
+import { EARN_SHELF_PROVIDERS } from "@sdp/types/earn-shelf";
+import { type Integration, integrationsSchemaFor } from "@sdp/types/integrations";
 import { withOpenApi } from "./base";
 
 const INTEGRATIONS_EXAMPLE_PROVIDERS = [
@@ -25,8 +26,11 @@ const INTEGRATIONS_EXAMPLE_PROVIDERS = [
   { family: "rpc", provider: "helius", available: true },
 ] as const satisfies readonly Integration[];
 
-/** The public document prunes families outside its release channel. */
-export const integrationsResponseSchema = withOpenApi(integrationsSchema, {
-  description: `Every provider this deployment's release channel publishes for your environment; a provider the channel leaves out is omitted, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in \`modes\`, each refused mode with the first failed check in \`unavailableModes\`, and in \`setup\` whether you already hold an active setup and in which mode. Every other provider entry carries \`available\`, plus \`reason\` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody \`modes\` include \`managed\` only in the Sandbox environment on a deployment that holds the provider's credentials; \`byok\` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.`,
+/**
+ * The public document prunes families outside its release channel and names
+ * only the Earn providers on the Earn shelf, the only ones the API lists.
+ */
+export const integrationsResponseSchema = withOpenApi(integrationsSchemaFor(EARN_SHELF_PROVIDERS), {
+  description: `Every provider this deployment's release channel publishes for your environment. A provider the channel leaves out is omitted, and so is an Earn provider SDP does not offer, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in \`modes\`, each refused mode with the first failed check in \`unavailableModes\`, and in \`setup\` whether you already hold an active setup and in which mode. Every other provider entry carries \`available\`, plus \`reason\` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody \`modes\` include \`managed\` only in the Sandbox environment on a deployment that holds the provider's credentials; \`byok\` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.`,
   example: { environment: "production", providers: INTEGRATIONS_EXAMPLE_PROVIDERS },
 });

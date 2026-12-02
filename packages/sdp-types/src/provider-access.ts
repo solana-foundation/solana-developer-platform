@@ -702,7 +702,7 @@ const projectProviderRefusalReasonSchema = z.enum(PROJECT_PROVIDER_REFUSAL_REASO
  */
 function stagedProviderAvailabilityEntrySchema<
   const Family extends string,
-  const Providers extends readonly [string, ...string[]],
+  const Providers extends readonly string[],
 >(family: Family, providers: Providers) {
   return z.discriminatedUnion("available", [
     z.object({
@@ -744,10 +744,18 @@ export const rampProviderAvailabilityEntrySchema = stagedProviderAvailabilityEnt
   "ramps",
   RAMP_PROVIDERS
 );
-export const earnProviderAvailabilityEntrySchema = stagedProviderAvailabilityEntrySchema(
-  "earn",
-  EARN_PROVIDERS
-);
+
+/**
+ * An Earn provider's entry, naming only `providers` (see `integrationsSchemaFor`).
+ *
+ * @param providers - The Earn providers the entry may name.
+ * @returns The Earn entry schema, discriminated on `available`.
+ */
+export function earnProviderAvailabilityEntrySchemaFor(providers: readonly EarnProviderId[]) {
+  return stagedProviderAvailabilityEntrySchema("earn", providers);
+}
+export const earnProviderAvailabilityEntrySchema =
+  earnProviderAvailabilityEntrySchemaFor(EARN_PROVIDERS);
 
 export const projectProviderAvailabilityEntrySchema = z.discriminatedUnion("family", [
   custodyProviderAvailabilityEntrySchema,
@@ -763,7 +771,8 @@ export type ProjectProviderAvailabilityEntry = z.infer<
 /**
  * Which published providers a project can use, in
  * `ORGANIZATION_PROVIDER_FAMILIES` order and each family's provider tuple order.
- * Providers outside the deployment's public API are omitted.
+ * Providers outside the deployment's public API are omitted, and so are Earn
+ * providers off the Earn shelf (`@sdp/types/earn-shelf`).
  */
 export const projectProviderAvailabilitySchema = z.object({
   projectId: z.string(),

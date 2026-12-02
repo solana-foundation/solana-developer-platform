@@ -5,6 +5,7 @@ import {
   type CustodyProvider,
   isCustodyModeAllowedInEnvironment,
 } from "@sdp/types/custody";
+import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
 import type { Integration, Integrations } from "@sdp/types/integrations";
 import type { Project } from "@sdp/types/projects";
 import {
@@ -20,12 +21,13 @@ import type { ManagedRpcProvider } from "@sdp/types/rpc";
 
 /**
  * Builds `GET /v1/integrations` the way the API returns it for a Project: every
- * provider the deployment knows, in family and tuple order, with the listed
- * ones available and the rest unavailable as not entitled, or for Earn, which
- * has no organization gate, as not configured. A custody mode the Project's
- * environment does not allow is unavailable as not allowed; a custody provider
- * is connected in the mode `connected` names for it, and not connected
- * otherwise. The managed RPC pool follows, in the order given.
+ * provider the deployment knows (for Earn, every provider on the Earn shelf), in
+ * family and tuple order, with the listed ones available and the rest
+ * unavailable as not entitled, or for Earn, which has no organization gate, as
+ * not configured. A custody mode the Project's environment does not allow is
+ * unavailable as not allowed; a custody provider is connected in the mode
+ * `connected` names for it, and not connected otherwise. The managed RPC pool
+ * follows, in the order given.
  *
  * @param input - The Project and the providers it can use.
  * @param input.project - The Project the integrations belong to.
@@ -80,7 +82,7 @@ export function projectProviderAvailability(input: {
           ? { family: "ramps", provider, available: true }
           : { family: "ramps", provider, available: false, reason: "provider_not_entitled" }
     ),
-    ...EARN_PROVIDERS.map(
+    ...EARN_PROVIDERS.filter((provider) => isEarnProviderOnShelf(provider)).map(
       (provider): Integration =>
         input.earn.includes(provider)
           ? { family: "earn", provider, available: true }
