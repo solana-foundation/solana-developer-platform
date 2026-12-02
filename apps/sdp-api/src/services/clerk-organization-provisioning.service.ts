@@ -1,3 +1,4 @@
+import type { SdpPreviewableModule } from "@sdp/types/release-channels";
 import type { DatabaseExecutor } from "@/db/client";
 import type { ClerkOrganization } from "./clerk-organizations.service";
 import { syncProviderAccessFromClerk } from "./provider-availability.service";
@@ -101,7 +102,11 @@ export async function syncClerkOrganization(params: {
   organization: ClerkOrganization;
   productionProjectsAllowed: boolean;
 }): Promise<
-  (ClerkOrganizationMapping & { productionEntitlementChangedTo: boolean | null }) | null
+  | (ClerkOrganizationMapping & {
+      productionEntitlementChangedTo: boolean | null;
+      previewModulesChange: { from: SdpPreviewableModule[]; to: SdpPreviewableModule[] } | null;
+    })
+  | null
 > {
   const mapping = await findClerkOrganizationMapping(params.db, params.organization.id);
   if (!mapping) {
@@ -119,5 +124,6 @@ export async function syncClerkOrganization(params: {
     productionEntitlementChangedTo: synced.productionEntitlementChanged
       ? synced.settings?.enableProductionProject === true
       : null,
+    previewModulesChange: synced.previewModulesChange,
   };
 }

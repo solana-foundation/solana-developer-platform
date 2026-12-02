@@ -13,6 +13,11 @@ import {
   isModuleAvailable,
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
+import {
+  isModuleInPrivatePreviewOn,
+  isModuleOpenToRequest,
+  moduleNotAvailable,
+} from "@/lib/private-preview";
 import { rampProviderSchema } from "@/routes/payments/ramps/schemas";
 import type { Env } from "@/types/env";
 
@@ -41,9 +46,13 @@ export function assertRampProviderInChannel(
   }
 }
 
-/** Whether the deployment's release channel includes `module`. */
+/**
+ * Whether this request may use `module`: the deployment's release channel runs it, or it is a
+ * private preview this request's organization is allowlisted for (`lib/private-preview.ts`).
+ * Before authentication only the release channel counts.
+ */
 export function isModuleInChannel(c: ReleaseChannelContext, module: SdpModule): boolean {
-  return isModuleAvailable(c.env, module, rampProviderMaturity(c));
+  return isModuleOpenToRequest(c, module);
 }
 
 /**
@@ -62,10 +71,10 @@ export function isProjectProviderEntryInChannel(
   return isModuleInChannel(c, entry.family);
 }
 
-/** Refuses a request that names a module the release channel leaves out. */
+/** Refuses a request that names a module it may not use (see {@link isModuleInChannel}). */
 export function assertModuleInChannel(c: ReleaseChannelContext, module: SdpModule): void {
   if (!isModuleInChannel(c, module)) {
-    throw forbidden(`The ${module} module is not available in this release channel.`);
+    throw moduleNotAvailable(module);
   }
 }
 
@@ -92,10 +101,20 @@ export function assertTransferRampProviderInChannel(
 /**
  * Refuses every request to a module the deployment's release channel leaves out.
  * Mount it ahead of auth so an excluded module answers the same to everyone.
+ *
+ * A private preview module passes here only to be decided by authentication: the request is
+ * marked, and authentication refuses it unless the organization it records is allowlisted
+ * (`assertPrivatePreviewAdmitted`). The module's router also mounts
+ * `requireModuleForOrganization` after its authentication.
  */
 export function requireModule(module: SdpModule) {
   return async (c: ReleaseChannelContext, next: Next) => {
-    assertModuleInChannel(c, module);
+    if (!isModuleAvailable(c.env, module, rampProviderMaturity(c))) {
+      if (!isModuleInPrivatePreviewOn(c.env, module)) {
+        throw moduleNotAvailable(module);
+      }
+      c.set("privatePreviewModule", module);
+    }
     await next();
   };
 }

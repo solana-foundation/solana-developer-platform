@@ -68,21 +68,34 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
       organization: current,
       productionProjectsAllowed: productionProjectsAllowed(c.env),
     });
+    if (!synced) return { entry: null, result: undefined };
+    // A preview change is recorded on its own entry, or beside a mainnet change in the same one,
+    // so every grant and revocation of a private preview has an audit record (ADR 0005).
+    const previewChange = synced.previewModulesChange
+      ? {
+          previewModules: synced.previewModulesChange.to,
+          previousPreviewModules: synced.previewModulesChange.from,
+        }
+      : null;
+    const event =
+      synced.productionEntitlementChangedTo !== null
+        ? {
+            event: "production_entitlement_changed",
+            enabled: synced.productionEntitlementChangedTo,
+          }
+        : previewChange
+          ? { event: "preview_modules_changed" }
+          : null;
     return {
-      entry:
-        synced && synced.productionEntitlementChangedTo !== null
-          ? {
-              action: "update",
-              resourceType: "organization",
-              resourceId: synced.organizationId,
-              organizationId: synced.organizationId,
-              metadata: {
-                event: "production_entitlement_changed",
-                enabled: synced.productionEntitlementChangedTo,
-                source: "clerk",
-              },
-            }
-          : null,
+      entry: event
+        ? {
+            action: "update",
+            resourceType: "organization",
+            resourceId: synced.organizationId,
+            organizationId: synced.organizationId,
+            metadata: { ...event, ...previewChange, source: "clerk" },
+          }
+        : null,
       result: undefined,
     };
   });

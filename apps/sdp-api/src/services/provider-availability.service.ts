@@ -39,7 +39,10 @@ import {
   resolveOrganizationProviderEntitlements,
 } from "@sdp/types/provider-access";
 import {
+  isSdpPreviewableModule,
+  SDP_PREVIEWABLE_MODULES,
   SDP_RAMP_PROVIDER_MATURITY,
+  type SdpPreviewableModule,
   type SdpRampProviderMaturity,
 } from "@sdp/types/release-channels";
 import type { Context } from "hono";
@@ -471,11 +474,40 @@ export function parseEarnJurisdictionOverridesFromClerkMetadata(
   return parsed.length > 0 ? parsed : undefined;
 }
 
+/**
+ * The private preview allowlist an operator set in Clerk
+ * (`private_metadata.sdp.previewModules`): module names a `stable` deployment
+ * serves this organization while they are `beta`. An entry that is not a
+ * module with a maturity of its own is dropped (and logged) rather than stored,
+ * so a typo grants nothing. Duplicates collapse; the order is canonical.
+ */
+export function parsePreviewModulesFromClerkMetadata(
+  source: unknown
+): SdpPreviewableModule[] | undefined {
+  if (source === undefined) return undefined;
+  const entries = Array.isArray(source) ? source : [];
+  const named = new Set<string>();
+  let dropped = !Array.isArray(source);
+  for (const entry of entries) {
+    if (typeof entry === "string" && isSdpPreviewableModule(entry)) {
+      named.add(entry);
+    } else {
+      dropped = true;
+    }
+  }
+  if (dropped) {
+    logEvent("warn", { event: "sdp_api_preview_modules_invalid" });
+  }
+  const parsed = SDP_PREVIEWABLE_MODULES.filter((module) => named.has(module));
+  return parsed.length > 0 ? parsed : undefined;
+}
+
 export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizationWithMetadata): {
   tier: OrganizationTier;
   providerOverrides?: OrganizationProviderOverrides;
   enableProductionProject: boolean;
   earnJurisdictionOverrides?: EarnJurisdictionOverride[];
+  previewModules?: SdpPreviewableModule[];
 } {
   const privateMetadata = asRecord(organization.private_metadata);
   const sdp = asRecord(privateMetadata?.sdp);
@@ -487,6 +519,7 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
     earnJurisdictionOverrides: parseEarnJurisdictionOverridesFromClerkMetadata(
       sdp?.earnJurisdictionOverrides
     ),
+    previewModules: parsePreviewModulesFromClerkMetadata(sdp?.previewModules),
   };
 }
 
@@ -1620,6 +1653,8 @@ export async function syncProviderAccessFromClerk(
   settings: OrganizationSettings | null;
   /** Whether this sync turned mainnet on or off; the caller audits the change. */
   productionEntitlementChanged: boolean;
+  /** The preview allowlist before and after, when this sync changed it; the caller audits it. */
+  previewModulesChange: { from: SdpPreviewableModule[]; to: SdpPreviewableModule[] } | null;
 }> {
   const clerkMetadata = parseClerkOrganizationTierMetadata(params.clerkOrganization);
   const enableProductionProject =
@@ -1651,6 +1686,7 @@ export async function syncProviderAccessFromClerk(
       providerOverrides: _staleOverrides,
       enableProductionProject: _staleEnableProduction,
       earnJurisdictionOverrides: _staleEarnJurisdictionOverrides,
+      previewModules: _stalePreviewModules,
       clerkSyncedAt: _staleClerkSyncedAt,
       ...retainedSettings
     } = existing ?? {};
@@ -1663,6 +1699,9 @@ export async function syncProviderAccessFromClerk(
     };
     if (clerkMetadata.earnJurisdictionOverrides) {
       nextSettings.earnJurisdictionOverrides = clerkMetadata.earnJurisdictionOverrides;
+    }
+    if (clerkMetadata.previewModules) {
+      nextSettings.previewModules = clerkMetadata.previewModules;
     }
     if (snapshotAt !== undefined) nextSettings.clerkSyncedAt = snapshotAt;
 
@@ -1685,7 +1724,12 @@ export async function syncProviderAccessFromClerk(
       event: "sdp_api_clerk_sync_stale_snapshot",
       organization_id: params.organizationId,
     });
-    return { tier: outcome.tier, settings: outcome.existing, productionEntitlementChanged: false };
+    return {
+      tier: outcome.tier,
+      settings: outcome.existing,
+      productionEntitlementChanged: false,
+      previewModulesChange: null,
+    };
   }
   const { existingSettings, persistedSettings } = outcome;
 
@@ -1699,9 +1743,24 @@ export async function syncProviderAccessFromClerk(
     });
   }
 
+  const previewModulesBefore = existingSettings?.previewModules ?? [];
+  const previewModulesAfter = clerkMetadata.previewModules ?? [];
+  const previewModulesChange =
+    previewModulesBefore.join(",") === previewModulesAfter.join(",")
+      ? null
+      : { from: previewModulesBefore, to: previewModulesAfter };
+  if (previewModulesChange) {
+    logEvent("info", {
+      event: "sdp_api_organization_preview_modules_changed",
+      organization_id: params.organizationId,
+      preview_modules: previewModulesAfter.join(","),
+    });
+  }
+
   return {
     tier: clerkMetadata.tier,
     settings: persistedSettings,
     productionEntitlementChanged,
+    previewModulesChange,
   };
 }
