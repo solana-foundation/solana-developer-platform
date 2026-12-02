@@ -1,12 +1,12 @@
-import { type ProjectIntegrations, projectIntegrationsSchema } from "@sdp/types/integrations";
+import { integrationsSchema } from "@sdp/types/integrations";
 import type { RampProviderId } from "@sdp/types/provider-access";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import IntegrationsPage from "@/app/(session)/dashboard/[projectId]/integrations/(catalog)/page";
-import * as flags from "@/flags";
 import * as ramps from "@/flags/ramps";
 import * as sdpApi from "@/lib/sdp-api";
 import { SANDBOX_PROJECT } from "@/test/projects";
+import { projectProviderAvailability } from "@/test/provider-availability";
 import { resetRequestProject, setPageRequest } from "@/test/request-project";
 
 vi.mock("@clerk/nextjs/server", () => ({
@@ -16,35 +16,15 @@ vi.mock("server-only", () => ({}));
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 vi.mock("next/headers", () => import("@/test/next-headers"));
 
-const INTEGRATIONS: ProjectIntegrations = {
-  projectId: SANDBOX_PROJECT.id,
-  environment: "sandbox",
-  families: [
-    {
-      family: "custody",
-      integrations: [
-        {
-          provider: "privy",
-          category: "server",
-          state: { status: "not_configured", modes: ["managed"] },
-        },
-      ],
-    },
-    {
-      family: "ramps",
-      integrations: [
-        { provider: "moonpay", state: { status: "not_configured", modes: ["managed"] } },
-        { provider: "stripe", state: { status: "not_configured", modes: ["managed"] } },
-      ],
-    },
-    {
-      family: "private_channels",
-      integrations: [
-        { provider: "private_channels", state: { status: "not_configured", modes: ["managed"] } },
-      ],
-    },
-  ],
-};
+const INTEGRATIONS = projectProviderAvailability({
+  project: SANDBOX_PROJECT,
+  custody: [{ provider: "privy", modes: ["managed"] }],
+  connected: [],
+  compliance: ["range"],
+  ramps: ["moonpay", "stripe"],
+  earn: [],
+  rpc: ["helius"],
+});
 
 /** Reads no answer covers; the page swallows some read errors, so each test checks this. */
 const unexpectedPaths: string[] = [];
@@ -77,7 +57,6 @@ beforeEach(() => {
     }),
     projectClient: apiClient({
       "/v1/integrations": INTEGRATIONS,
-      "/v1/private-channels/instance-connection": { instance: { isActive: true } },
     }),
   }));
 });
@@ -88,27 +67,24 @@ afterEach(() => {
 });
 
 describe("integrations catalog page", () => {
-  it.each<[boolean, RampProviderId[], string[]]>([
-    [true, ["moonpay", "stripe"], ["privy", "moonpay", "stripe", "private_channels"]],
-    [false, ["moonpay", "stripe"], ["privy", "moonpay", "stripe"]],
-    [true, ["stripe"], ["privy", "stripe", "private_channels"]],
-    [true, [], ["privy", "private_channels"]],
-  ])(
-    "keeps only what the per-user flags allow (private channels %s, ramps %j)",
-    async (privateChannels, offeredRamps, shown) => {
-      vi.spyOn(flags, "privateChannels").mockResolvedValue(privateChannels);
-      vi.spyOn(ramps, "getOfferedRampProviders").mockResolvedValue(offeredRamps);
+  it.each<[RampProviderId[], string[]]>([
+    [
+      ["moonpay", "stripe"],
+      ["moonpay", "stripe"],
+    ],
+    [["stripe"], ["stripe"]],
+    [[], []],
+  ])("keeps only the ramp providers the per-user flags offer (%j)", async (offeredRamps, shown) => {
+    vi.spyOn(ramps, "getOfferedRampProviders").mockResolvedValue(offeredRamps);
 
-      const page = await IntegrationsPage();
-      const { integrations } = z
-        .object({ integrations: projectIntegrationsSchema })
-        .parse(page.props);
+    const page = await IntegrationsPage();
+    const { integrations } = z.object({ integrations: integrationsSchema }).parse(page.props);
 
-      expect(
-        integrations.families.flatMap((family) =>
-          family.integrations.map((integration) => integration.provider)
-        )
-      ).toEqual(shown);
-    }
-  );
+    expect(
+      integrations.providers.flatMap((entry) => (entry.family === "ramps" ? [entry.provider] : []))
+    ).toEqual(shown);
+    expect(integrations.providers.filter((entry) => entry.family !== "ramps")).toEqual(
+      INTEGRATIONS.providers.filter((entry) => entry.family !== "ramps")
+    );
+  });
 });

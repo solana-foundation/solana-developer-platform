@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import type { ProjectIntegrations } from "@sdp/types/integrations";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -12,47 +11,25 @@ import {
 import { setDashboardUrl } from "@/test/dashboard-navigation";
 import { EnglishI18n } from "@/test/i18n";
 import { SANDBOX_PROJECT } from "@/test/projects";
+import { projectProviderAvailability } from "@/test/provider-availability";
 import { IntegrationsCatalog } from "./integrations-catalog";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-const INTEGRATIONS: ProjectIntegrations = {
-  projectId: SANDBOX_PROJECT.id,
-  environment: "sandbox",
-  families: [
-    {
-      family: "custody",
-      integrations: [
-        { provider: "privy", category: "server", state: { status: "connected", mode: "byok" } },
-        {
-          provider: "fireblocks",
-          category: "institutional",
-          state: { status: "not_configured", modes: ["byok"] },
-        },
-      ],
-    },
-    {
-      family: "rpc",
-      integrations: [
-        { provider: "helius", state: { status: "provided", modes: [] } },
-        { provider: "triton", state: { status: "provided", modes: [] } },
-      ],
-    },
-    {
-      family: "ramps",
-      integrations: [{ provider: "moonpay", state: { status: "provided", modes: [] } }],
-    },
-    {
-      family: "private_channels",
-      integrations: [
-        {
-          provider: "private_channels",
-          state: { status: "not_configured", modes: ["managed"] },
-        },
-      ],
-    },
+// Every other custody provider is listed with no mode, every compliance provider
+// and Stripe as unavailable, so the catalog leaves them out.
+const INTEGRATIONS = projectProviderAvailability({
+  project: SANDBOX_PROJECT,
+  custody: [
+    { provider: "privy", modes: ["byok"] },
+    { provider: "fireblocks", modes: ["byok"] },
   ],
-};
+  connected: [{ provider: "privy", mode: "byok" }],
+  compliance: [],
+  ramps: ["moonpay"],
+  earn: ["kamino"],
+  rpc: ["helius", "triton"],
+});
 
 function renderCatalog(): void {
   render(<IntegrationsCatalog integrations={INTEGRATIONS} />, { wrapper: EnglishI18n });
@@ -84,8 +61,8 @@ describe("IntegrationsCatalog", () => {
     cleanup();
   });
 
-  it("renders one section per family in the response, in its order", () => {
-    expect(sectionTitles()).toEqual(["Custody", "RPC", "Ramps", "Privacy"]);
+  it("renders one section per family with a listed provider, in the catalog's order", () => {
+    expect(sectionTitles()).toEqual(["Custody", "RPC", "Ramps"]);
   });
 
   it("labels each row with its state", () => {
@@ -93,12 +70,10 @@ describe("IntegrationsCatalog", () => {
     expect(within(row("Custody", "Fireblocks")).getByText("Not configured")).toBeTruthy();
     expect(within(row("RPC", "Helius")).getByText("Provided by SDP")).toBeTruthy();
     expect(within(row("Ramps", "MoonPay")).getByText("Provided by SDP")).toBeTruthy();
-    expect(within(row("Privacy", "Private Channels")).getByText("Not configured")).toBeTruthy();
   });
 
   it("counts connected rows only on sections with something to configure", () => {
     expect(within(section("Custody")).getByText("1 of 2 connected")).toBeTruthy();
-    expect(within(section("Privacy")).getByText("0 of 1 connected")).toBeTruthy();
     expect(within(section("Ramps")).queryByText(/connected$/)).toBeNull();
   });
 
@@ -113,10 +88,6 @@ describe("IntegrationsCatalog", () => {
     ).toEqual([
       ["Privy", `/dashboard/${SANDBOX_PROJECT.id}/integrations/privy`],
       ["Fireblocks", `/dashboard/${SANDBOX_PROJECT.id}/integrations/fireblocks`],
-      [
-        "Private Channels",
-        `/dashboard/${SANDBOX_PROJECT.id}/integrations/private-channels/overview`,
-      ],
     ]);
   });
 });
@@ -171,7 +142,7 @@ describe("IntegrationsCatalog tabs and search", () => {
   it("lands on All when a family tab names a family with nothing for the project", () => {
     openCatalog("?tab=compliance");
 
-    expect(sectionTitles()).toEqual(["Custody", "RPC", "Ramps", "Privacy"]);
+    expect(sectionTitles()).toEqual(["Custody", "RPC", "Ramps"]);
   });
 
   it("filters rows by provider name or id, hiding sections without a match", async () => {
@@ -186,8 +157,8 @@ describe("IntegrationsCatalog tabs and search", () => {
     ]);
 
     await user.clear(search);
-    await user.type(search, "private_channels");
-    expect(sectionTitles()).toEqual(["Privacy"]);
+    await user.type(search, "triton");
+    expect(sectionTitles()).toEqual(["RPC"]);
   });
 
   it("offers to clear a search nothing matches, restoring every section", async () => {
@@ -199,6 +170,6 @@ describe("IntegrationsCatalog tabs and search", () => {
     expect(screen.getByText("No integrations match")).toBeTruthy();
 
     await user.click(screen.getByRole("button", { name: "Clear search" }));
-    expect(sectionTitles()).toEqual(["Custody", "RPC", "Ramps", "Privacy"]);
+    expect(sectionTitles()).toEqual(["Custody", "RPC", "Ramps"]);
   });
 });

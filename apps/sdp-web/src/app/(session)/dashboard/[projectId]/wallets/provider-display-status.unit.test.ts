@@ -13,9 +13,11 @@ const CUSTODY_AVAILABILITY = availableCustodyProviders(
       { provider: "privy", modes: ["managed", "byok"] },
       { provider: "local", modes: ["managed"] },
     ],
+    connected: [],
     compliance: [],
     ramps: [],
     earn: [],
+    rpc: [],
   })
 );
 

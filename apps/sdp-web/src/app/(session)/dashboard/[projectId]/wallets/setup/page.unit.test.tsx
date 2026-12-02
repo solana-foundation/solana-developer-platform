@@ -70,9 +70,11 @@ describe("custody setup page", () => {
       projectProviderAvailability({
         project: PRODUCTION_PROJECT,
         custody: [{ provider: "privy", modes: ["byok"] }],
+        connected: [],
         compliance: ["range"],
         ramps: ["moonpay"],
         earn: [],
+        rpc: [],
       })
     );
 
