@@ -231,8 +231,8 @@ prepares the first open route in `EARN_WITHDRAWAL_ROUTES`
 and lists the others in `terms.options` for a caller who wants one. A provider
 joins a route by implementing its capability. Nothing names a provider.
 
-| Route `id`            | Pays out                           | Implement                                                                                         | Today                                                               |
-| --------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| Route `id`            | Pays out                            | Implement                                                                                         | Today                                                               |
+| --------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
 | `direct`              | In the withdrawal's own transaction | `EarnVaultWithdrawProvider`; add `EarnVaultWithdrawQuoteProvider` to set a floor                  | Kamino, Jupiter Lend, Ondo, Veda's teller, Hastra's opt-in DEX exit |
 | `provider_order`      | When the provider settles the order | The same, plus `vaultWithdrawalSettlement: "provider_order"` and `EarnProviderSettlementProvider` | Plume, WisdomTree                                                   |
 | `operator_redemption` | When the operator redeems at par    | `EarnVaultParRedemptionProvider`                                                                  | Hastra                                                              |
