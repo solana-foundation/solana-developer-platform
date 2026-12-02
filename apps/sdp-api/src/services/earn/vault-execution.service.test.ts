@@ -9,7 +9,6 @@ import {
   type Address,
   address,
   type Blockhash,
-  createNoopSigner,
   generateKeyPairSigner,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
@@ -278,7 +277,6 @@ describe("vault execution validation", () => {
 
   it("blocks simulation and broadcast on wrong genesis", async () => {
     const methods = useRealPoolWithDevnetGenesis(GENESIS_HASH_BY_CLUSTER["mainnet-beta"]);
-    const _owner = createNoopSigner(ownerAddress);
 
     await expect(
       simulateVaultPlan({
