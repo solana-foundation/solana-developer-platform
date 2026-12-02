@@ -1,14 +1,15 @@
 import { createCdpSigner } from "@solana/keychain-cdp";
-import type { SolanaSigner } from "@solana/keychain-core";
-import type { Address } from "@solana/kit";
+import type { Address, MessagePartialSigner, TransactionPartialSigner } from "@solana/kit";
 import { BaseKeychainAdapter } from "#/providers/base-keychain.adapter";
 import type { KeychainCoinbaseConfig } from "./keychain-config";
+
+type CoinbaseSigner = TransactionPartialSigner & MessagePartialSigner;
 
 export class KeychainCoinbaseAdapter extends BaseKeychainAdapter {
   readonly providerId = "coinbase_cdp";
 
   private readonly config: KeychainCoinbaseConfig;
-  private readonly signerByWalletId = new Map<string, Promise<SolanaSigner>>();
+  private readonly signerByWalletId = new Map<string, Promise<CoinbaseSigner>>();
 
   constructor(config: KeychainCoinbaseConfig) {
     super();
@@ -18,11 +19,14 @@ export class KeychainCoinbaseAdapter extends BaseKeychainAdapter {
   /**
    * Get the underlying Coinbase signer for direct use with @solana/kit.
    */
-  async getTransactionSigner(walletId?: string, _walletPublicKey?: Address): Promise<SolanaSigner> {
+  async getTransactionSigner(
+    walletId?: string,
+    _walletPublicKey?: Address
+  ): Promise<CoinbaseSigner> {
     return this.getCoinbaseSigner(walletId);
   }
 
-  private async getCoinbaseSigner(walletId?: string): Promise<SolanaSigner> {
+  private async getCoinbaseSigner(walletId?: string): Promise<CoinbaseSigner> {
     if (!walletId) {
       throw new Error("Coinbase CDP wallet ID is required");
     }

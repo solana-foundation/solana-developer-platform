@@ -657,8 +657,6 @@ const HANDLED_ERRORS: HandledError[] = [
       "own",
     ]
   ),
-  // Keychain's own error for a Fireblocks block that is not a policy refusal.
-  ["Fireblocks BLOCKED", () => new Error("Transaction failed with status: BLOCKED"), "own"],
   [
     "RpcUnavailableError",
     () => new RpcUnavailableError("not_configured", "test failure", { cluster: "devnet" }),

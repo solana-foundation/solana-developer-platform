@@ -56,7 +56,7 @@ import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
   seedTestPrivyConnection,
-  type TestPrivyConnectionSeed,
+  type TestByokConnectionSeed,
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -94,7 +94,7 @@ let providerFetch: ReturnType<typeof stubProviderFetch>;
 interface ConnectionSeed {
   id: string;
   credentialId: string;
-  lastCheckStatus: TestPrivyConnectionSeed["lastCheckStatus"];
+  lastCheckStatus: TestByokConnectionSeed["lastCheckStatus"];
 }
 
 const UNFINISHED_INSTALLATION_FACTS = {
@@ -1531,7 +1531,7 @@ async function seedConnection(
       },
     ],
   } satisfies Omit<
-    Extract<TestPrivyConnectionSeed, { lastCheckStatus: "retry_unknown" }>,
+    Extract<TestByokConnectionSeed, { lastCheckStatus: "retry_unknown" }>,
     "lastCheckStatus"
   >;
   await getDb(env).transaction((tx) =>

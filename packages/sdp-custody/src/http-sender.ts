@@ -6,8 +6,11 @@ const MAX_RESPONSE_BYTES = 256 * 1024;
 export interface HttpSenderTarget {
   /** The provider's API origin, fixed in code. Read per request, so it follows the call's cluster. */
   origin: () => string;
-  /** The provider's auth and any other headers every request carries. */
-  headers: Record<string, string>;
+  /**
+   * The provider's auth and any other headers a request carries. `body` is the exact text sent,
+   * empty for a request without one, for a provider whose auth covers the body.
+   */
+  headers: (sent: { path: string; body: string }) => Promise<Record<string, string>>;
   /** The header the provider reads a request's idempotency key from. */
   idempotencyKeyHeader: string;
 }
@@ -20,14 +23,15 @@ export interface HttpSenderTarget {
  */
 export function createHttpSender(target: HttpSenderTarget): Sender {
   return async (request, signal) => {
-    const headers: Record<string, string> = { ...target.headers };
+    const body = request.body === undefined ? "" : JSON.stringify(request.body);
+    const headers = { ...(await target.headers({ path: request.path, body })) };
     if (request.body !== undefined) headers["Content-Type"] = "application/json";
     if (request.idempotencyKey !== undefined)
       headers[target.idempotencyKeyHeader] = request.idempotencyKey;
     const response = await fetch(`${target.origin()}${request.path}`, {
       method: request.method,
       headers,
-      body: request.body === undefined ? undefined : JSON.stringify(request.body),
+      body: request.body === undefined ? undefined : body,
       redirect: "error",
       signal,
     });

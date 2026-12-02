@@ -9,12 +9,13 @@ export interface PrivyCredential {
 
 /** Sends Privy requests from this process, authenticated with the app's ID and secret. */
 export function createPrivySender({ appId, appSecret }: PrivyCredential): Sender {
+  const headers = {
+    Authorization: `Basic ${Buffer.from(`${appId}:${appSecret}`).toString("base64")}`,
+    "privy-app-id": appId,
+  };
   return createHttpSender({
     origin: () => custodyClusterConfig().privy.origin,
-    headers: {
-      Authorization: `Basic ${Buffer.from(`${appId}:${appSecret}`).toString("base64")}`,
-      "privy-app-id": appId,
-    },
+    headers: async () => headers,
     idempotencyKeyHeader: "privy-idempotency-key",
   });
 }

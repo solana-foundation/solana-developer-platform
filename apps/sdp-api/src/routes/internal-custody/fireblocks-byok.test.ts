@@ -1,7 +1,19 @@
 import { execFileSync } from "node:child_process";
 import { verify } from "node:crypto";
+import type { Proposal } from "@sdp/custody/outcome";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { wellKnownMint } from "@sdp/types/well-known-tokens";
+import {
+  address,
+  blockhash,
+  compileTransaction,
+  createTransactionMessage,
+  getBase64EncodedWireTransaction,
+  pipe,
+  setTransactionMessageFeePayer,
+  setTransactionMessageLifetimeUsingBlockhash,
+  signatureBytes,
+} from "@solana/kit";
 import { type Context, Hono } from "hono";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
@@ -504,7 +516,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     ).toEqual({ provider_credential_id: connected.providerCredential.id });
   });
 
-  it("resolves only the owned wallet through the keychain Fireblocks signer", async () => {
+  it("resolves only the owned wallet, under its stored address, without calling Fireblocks", async () => {
     const fetch = providerResponse();
     const connected = await connect();
     // The observation follows setup in the background; the periodic queue does the same work.
@@ -514,6 +526,10 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
         "SELECT id FROM custody_wallets WHERE custody_connection_id = ?",
         [connected.connectionId]
       )
+    );
+    fetch.mockClear();
+    fetch.mockImplementation(async () =>
+      Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
     );
     await inSandboxScope(async () => {
       const resolver = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
@@ -527,15 +543,6 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       );
       expect(signer.address).toBe(ADDRESS);
       expect(managedAdapter).not.toHaveBeenCalled();
-      expect(fetch).toHaveBeenCalledTimes(3);
-      await resolver.getTransactionSignerForWalletRecord(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        wallet.id,
-        "payments.transfer",
-        managedAdapter
-      );
-      expect(fetch).toHaveBeenCalledTimes(3);
       await expect(
         resolver.getTransactionSignerForWalletRecord(
           ORGANIZATION_ID,
@@ -545,20 +552,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
           managedAdapter
         )
       ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
-      expect(fetch).toHaveBeenCalledTimes(3);
-      fetch.mockImplementation(async () =>
-        Response.json({ addresses: [{ address: OTHER_ADDRESS }] })
-      );
-      const uncached = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
-      await expect(
-        uncached.getTransactionSignerForWalletRecord(
-          ORGANIZATION_ID,
-          PROJECT_ID,
-          wallet.id,
-          "payments.transfer",
-          managedAdapter
-        )
-      ).rejects.toThrow();
+      expect(fetch).not.toHaveBeenCalled();
     });
   });
   it("recovers the original Earn approval after runtime withdrawal without admitting new proposals", async () => {
@@ -581,6 +575,23 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
       fetch.mockClear();
       const binding = await proposer.prepare("attempt_earn");
       expect(fetch).not.toHaveBeenCalled();
+      // The prepared transaction the proposal is for; only the custody wallet signs it.
+      const unsignedTransaction = getBase64EncodedWireTransaction(
+        compileTransaction(
+          pipe(
+            createTransactionMessage({ version: 0 }),
+            (message) => setTransactionMessageFeePayer(address(binding.sourceAddress), message),
+            (message) =>
+              setTransactionMessageLifetimeUsingBlockhash(
+                {
+                  blockhash: blockhash("11111111111111111111111111111111"),
+                  lastValidBlockHeight: 100n,
+                },
+                message
+              )
+          )
+        )
+      );
       await getDb(env).execute(
         "UPDATE custody_connections SET status = 'deactivated', deactivated_at = sdp_iso_now() WHERE id = ?",
         [connected.connectionId]
@@ -600,19 +611,17 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
               }
         )
       );
-      expect(
-        (await proposer.read({ binding, unsignedTransaction: "not-needed-until-signed" }))?.phase
-      ).toBe("pending");
-      expect(await proposer.cancel(binding)).toBe(true);
+      expect((await proposer.read({ binding, unsignedTransaction }))?.phase).toBe("pending");
+      expect(await proposer.cancel({ binding, unsignedTransaction })).toBe(true);
       await expect(proposer.prepare("another-attempt")).rejects.toThrow();
       const count = fetch.mock.calls.length;
       await getDb(env).execute(
         "UPDATE custody_connections SET provider_account_fingerprint = 'different-account' WHERE id = ?",
         [connected.connectionId]
       );
-      await expect(
-        proposer.read({ binding, unsignedTransaction: "not-needed-until-signed" })
-      ).rejects.toThrow("does not match");
+      await expect(proposer.read({ binding, unsignedTransaction })).rejects.toThrow(
+        "does not match"
+      );
       expect(fetch).toHaveBeenCalledTimes(count);
     });
   });
@@ -1303,7 +1312,14 @@ describe("Fireblocks vault discovery and selection", () => {
 });
 
 describe("manual Fireblocks signing-proposal cancellation", () => {
-  async function tracked(options: { submitted?: boolean } = {}) {
+  const signed: Proposal = {
+    phase: "signed",
+    providerId: "proposal-1",
+    providerStatus: "SIGNED",
+    signature: signatureBytes(new Uint8Array(64)),
+  };
+
+  async function tracked() {
     const fetch = providerResponse();
     const connection = await connect();
     const binding = await getDb(env).queryOne<{
@@ -1327,19 +1343,12 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
         signingTimeoutMs: 75_000,
       }
     );
-    if (!tracking.createExternalTxId || !tracking.onSigningStatus)
-      throw new Error("Expected proposal tracking");
-    const id = await tracking.createExternalTxId({
-      operation: "PROGRAM_CALL",
-      assetId: "SOL_TEST",
+    const id = await inSandboxScope(() => tracking.create());
+    await tracking.observe(id, {
+      phase: "pending",
+      providerId: "proposal-1",
+      providerStatus: "PENDING_AUTHORIZATION",
     });
-    // A lost create response never reports a status; the provider accepted it anyway.
-    if (options.submitted !== false)
-      await tracking.onSigningStatus({
-        externalTxId: id,
-        providerTransactionId: "proposal-1",
-        status: "PENDING_AUTHORIZATION",
-      });
     let status = "PENDING_AUTHORIZATION";
     fetch.mockReset().mockImplementation(async (url, init) => {
       if (String(url).endsWith("/cancel") && init?.method === "POST") {
@@ -1417,24 +1426,14 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
       refusal_reason: "deadline_elapsed",
       payment_transfer_id: null,
     });
-    if (!fixture.tracking.onSigningStatus) throw new Error("Expected status tracking");
-    await expect(
-      fixture.tracking.onSigningStatus({
-        externalTxId: fixture.id,
-        providerTransactionId: "proposal-1",
-        status: "SIGNED",
-      })
-    ).rejects.toThrow("The signing request was stopped");
+    // A signature that arrives after the reconciler stopped the request is not delivered.
+    expect(await fixture.tracking.observe(fixture.id, signed)).toBe(false);
   });
 
-  it("retains a keychain cleanup acknowledgement without another worker cancellation", async () => {
+  it("keeps a request's acknowledged withdrawal without another reconciler cancellation", async () => {
     const fixture = await tracked();
-    if (!fixture.tracking.onSigningCleanup) throw new Error("Expected cleanup tracking");
-    await fixture.tracking.onSigningCleanup({
-      externalTxId: fixture.id,
-      providerTransactionId: "proposal-1",
-      cancelRequested: true,
-    });
+    const attempt = required(await fixture.tracking.claimWithdrawal(fixture.id, "proposal-1"));
+    await fixture.tracking.recordWithdrawal(fixture.id, attempt, "cancel_accepted");
     await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
       reconcileFireblocksProposals(testEnv)
     );
@@ -1446,44 +1445,13 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     ).toEqual({ authorization_state: "cancel_acknowledged" });
   });
 
-  it("keeps a cleanup cancellation found after a lost create response", async () => {
-    const fixture = await tracked({ submitted: false });
-    if (!fixture.tracking.onSigningCleanup) throw new Error("Expected cleanup tracking");
-    await fixture.tracking.onSigningCleanup({
-      externalTxId: fixture.id,
-      providerTransactionId: "proposal-1",
-      cancelRequested: true,
-    });
-    expect(
-      await getDb(env).queryOne(
-        "SELECT provider_phase, authorization_state, provider_transaction_id, provider_status, cancel_attempt FROM custody_proposals WHERE id = ?",
-        [fixture.id]
-      )
-    ).toEqual({
-      provider_phase: "pending",
-      authorization_state: "cancel_acknowledged",
-      provider_transaction_id: "proposal-1",
-      provider_status: "SUBMITTED",
-      cancel_attempt: 1,
-    });
-    await runInClusterScope({ projectId: null, environment: "sandbox" }, () =>
-      reconcileFireblocksProposals(testEnv)
-    );
-    expect(fixture.fetch.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(0);
-  });
-
   it("preserves an accepted signature when an older poll or cancellation arrives later", async () => {
     const fixture = await tracked();
-    if (!fixture.tracking.onSigningStatus) throw new Error("Expected status tracking");
-    await fixture.tracking.onSigningStatus({
-      externalTxId: fixture.id,
-      providerTransactionId: "proposal-1",
-      status: "SIGNED",
-    });
-    await fixture.tracking.onSigningStatus({
-      externalTxId: fixture.id,
-      providerTransactionId: "proposal-1",
-      status: "PENDING_AUTHORIZATION",
+    await fixture.tracking.observe(fixture.id, signed);
+    await fixture.tracking.observe(fixture.id, {
+      phase: "pending",
+      providerId: "proposal-1",
+      providerStatus: "PENDING_AUTHORIZATION",
     });
     const response = await request(`/fireblocks/proposals/signing/${fixture.id}/cancel`, {});
     expect(response.status, await response.clone().text()).toBe(200);
@@ -1560,9 +1528,7 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
 
   it("discards a late signature when cancellation is requested but not acknowledged", async () => {
     const fixture = await tracked();
-    const original = fixture.fetch.getMockImplementation();
-    if (!original || !fixture.tracking.onSigningStatus)
-      throw new Error("Expected proposal tracking transport");
+    const original = required(fixture.fetch.getMockImplementation());
     fixture.fetch.mockImplementation(async (url, init) =>
       String(url).endsWith("/cancel") ? Response.json({ success: false }) : original(url, init)
     );
@@ -1572,12 +1538,6 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
       acknowledged: false,
       proposal: { status: "PENDING_AUTHORIZATION" },
     });
-    await expect(
-      fixture.tracking.onSigningStatus({
-        externalTxId: fixture.id,
-        providerTransactionId: "proposal-1",
-        status: "SIGNED",
-      })
-    ).rejects.toThrow("The signing request was stopped");
+    expect(await fixture.tracking.observe(fixture.id, signed)).toBe(false);
   });
 });

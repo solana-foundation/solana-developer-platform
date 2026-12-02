@@ -1,5 +1,9 @@
-import { createCustodyClient, type ProviderCallRecord } from "@sdp/custody/client";
-import { type Failed, ProviderCallError, type SignResult } from "@sdp/custody/outcome";
+import {
+  type CustodyClient,
+  createCustodyClient,
+  type ProviderCallRecord,
+} from "@sdp/custody/client";
+import { ProviderCallError } from "@sdp/custody/outcome";
 import type { Sender, WalletRef } from "@sdp/custody/provider";
 import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
 import { SigningError } from "@sdp/custody/signing";
@@ -7,17 +11,17 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
 import {
   getAbortablePromise,
-  type SignatureBytes,
   type SignatureDictionary,
+  type Transaction,
   type TransactionPartialSigner,
   type TransactionSigner,
 } from "@solana/kit";
-import { custodyPolicyRefused } from "@/lib/errors";
 import {
   logVendorCallFailure,
   logVendorCallSuccess,
   type VendorCallDetails,
 } from "@/runtime/vendor-calls";
+import { type ProposalTracking, signingTimedOut, signWithWallet } from "./sign-with-wallet";
 
 export interface WalletSignerInput {
   wallet: WalletRef;
@@ -44,60 +48,106 @@ interface WalletSignerSetup extends WalletSignerInput {
   sender: Sender;
   /** Spacing between the requests of one batch, as the provider's request delay asks. */
   requestDelayMs: number;
+  /** Where this wallet's Custody Proposals are recorded, or null for a wallet signed for without a record. */
+  tracking: ProposalTracking | null;
+}
+
+function boundClient(
+  provider: DefinedCustodyProvider,
+  custodyMode: CustodyMode,
+  sender: Sender,
+  admit: () => Promise<void>
+): CustodyClient {
+  const details: VendorCallDetails = {
+    boundary: "adapter_operation",
+    cluster: currentClusterScope().cluster,
+    custody_mode: custodyMode,
+  };
+  return createCustodyClient(CUSTODY_PROVIDER_DEFINITIONS[provider], sender, {
+    admit,
+    onCall: (record) => logProviderCall(record, details),
+  });
+}
+
+export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;
+
+/**
+ * A provider's Custody Proposal handlers, for a flow that keeps a proposal across requests
+ * instead of waiting for its signature inside one. `admit` runs before every create.
+ */
+export function custodyProposals(setup: {
+  provider: DefinedCustodyProvider;
+  custodyMode: CustodyMode;
+  sender: Sender;
+  admit: () => Promise<void>;
+}): CustodyProposals {
+  const { proposal } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
+  if (!proposal) {
+    throw new SigningError("Custody provider offers no proposals", "PROVIDER_NOT_CONFIGURED");
+  }
+  return proposal;
 }
 
 /**
- * The Kit signer for one wallet, built on the custody client. It signs transactions only, under
- * the wallet row's address. Each signature is admitted, bounded, logged once and verified by the
- * client; a refusal or a failed call becomes the API's error here, once.
+ * The Kit signer for one wallet, a thin layer over {@link signWithWallet}. It signs transactions
+ * only, under the wallet row's address, and holds one bound for a whole batch. Each provider call
+ * is admitted, bounded, logged once and verified by the client; a failed call becomes the API's
+ * error here, once.
  */
 export function walletSigner({
   provider,
   custodyMode,
   sender,
   requestDelayMs,
+  tracking,
   wallet,
   admit,
   timeoutMs,
 }: WalletSignerSetup): TransactionPartialSigner {
-  const details: VendorCallDetails = {
-    boundary: "adapter_operation",
-    cluster: currentClusterScope().cluster,
-    custody_mode: custodyMode,
-  };
-  const client = createCustodyClient(CUSTODY_PROVIDER_DEFINITIONS[provider], sender, {
-    admit,
-    onCall: (record) => logProviderCall(record, details),
-  });
-  const { sign } = client;
+  const client = boundClient(provider, custodyMode, sender, admit);
+  // Direct Signing requests overlap, spaced apart. Proposals run one after another, so a wallet
+  // never has two requests waiting on its approvers from one call.
+  const overlapping = client.sign !== undefined;
 
   return Object.freeze({
     address: wallet.address,
     async signTransactions(transactions, config): Promise<readonly SignatureDictionary[]> {
+      const startedAt = Date.now();
       const batch = new AbortController();
-      const timer = setTimeout(
-        () =>
-          batch.abort(
-            new SigningError(`Custody signing timed out after ${timeoutMs}ms`, "NETWORK_ERROR")
-          ),
-        timeoutMs
-      );
+      const timer = setTimeout(() => batch.abort(signingTimedOut(timeoutMs)), timeoutMs);
       const signal = config?.abortSignal
         ? AbortSignal.any([config.abortSignal, batch.signal])
         : batch.signal;
+      const spacing = (ms: number) =>
+        ms > 0
+          ? getAbortablePromise(new Promise<void>((resolve) => setTimeout(resolve, ms)), signal)
+          : Promise.resolve();
+      const sign = async (transaction: Transaction): Promise<SignatureDictionary> => ({
+        // Raced against the batch's bound, so a withdrawal that overruns never delays the answer.
+        [wallet.address]: await getAbortablePromise(
+          signWithWallet(
+            client,
+            { wallet, transaction },
+            { provider, admit, signal, startedAt, timeoutMs, tracking }
+          ),
+          signal
+        ),
+      });
       try {
-        return await Promise.all(
-          transactions.map(async (transaction, index) => {
-            if (index > 0 && requestDelayMs > 0) {
-              await getAbortablePromise(
-                new Promise((resolve) => setTimeout(resolve, index * requestDelayMs)),
-                signal
-              );
-            }
-            const result = await sign({ wallet, transaction }, signal);
-            return { [wallet.address]: signatureOf(result, provider) };
-          })
-        );
+        if (overlapping) {
+          return await Promise.all(
+            transactions.map(async (transaction, index) => {
+              await spacing(index * requestDelayMs);
+              return sign(transaction);
+            })
+          );
+        }
+        const signatures: SignatureDictionary[] = [];
+        for (const transaction of transactions) {
+          if (signatures.length > 0) await spacing(requestDelayMs);
+          signatures.push(await sign(transaction));
+        }
+        return signatures;
       } catch (error) {
         try {
           throwApiError(error, signal);
@@ -110,38 +160,6 @@ export function walletSigner({
       }
     },
   } satisfies TransactionPartialSigner);
-}
-
-function signatureOf(result: SignResult, provider: CustodyProvider): SignatureBytes {
-  switch (result.phase) {
-    case "signed":
-      return result.signature;
-    case "failed":
-      throw refusalFor(result, provider);
-    default: {
-      const unhandled: never = result;
-      throw new Error(`Unhandled signing verdict: ${JSON.stringify(unhandled)}`);
-    }
-  }
-}
-
-/** The cause carries the provider's raw status only, never its wording. */
-function refusalFor(failed: Failed, provider: CustodyProvider): Error {
-  const cause = new Error(
-    `The custody provider refused to sign (${failed.reason}, ${failed.providerStatus})`
-  );
-  switch (failed.reason) {
-    case "policy":
-      return custodyPolicyRefused(cause, provider);
-    // No provider with Direct Signing ends a request this way yet; it answers as an unexpected error.
-    case "approver":
-    case "provider":
-      return cause;
-    default: {
-      const unhandled: never = failed.reason;
-      throw new Error(`Unhandled signing failure reason: ${String(unhandled)}`);
-    }
-  }
 }
 
 /**
@@ -170,7 +188,8 @@ function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails)
       `Custody provider verdict: failed (${record.verdict.providerStatus})`
     );
     logVendorCallFailure(record.provider, record.operation, refusal, startedAt, details);
-  } else {
+  } else if (record.operation !== "proposal.read" || record.verdict?.phase !== "pending") {
+    // A proposal is read every second while it waits; only a read that decides it is logged.
     logVendorCallSuccess(record.provider, record.operation, startedAt, details);
   }
 }

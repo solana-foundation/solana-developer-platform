@@ -161,21 +161,6 @@ function getSafeSigningErrorMessage(err: SigningError): string {
   }
 }
 
-/**
- * The answer for a Fireblocks `BLOCKED` that is not a confirmed policy refusal (the adapter turns
- * that one into a `SigningError`), or `null` for any other error.
- */
-function getFireblocksBlockedError(err: Error): AppError | null {
-  if (!err.message.includes("Transaction failed with status: BLOCKED")) {
-    return null;
-  }
-
-  return new AppError(
-    "SIGNING_BLOCKED",
-    "Fireblocks blocked this signing request. Confirm this signing operation is enabled for this workspace and its policy allows this API user and vault."
-  );
-}
-
 /** How long a client is told to wait after Solana RPC was unavailable upstream. */
 const RPC_UNAVAILABLE_RETRY_AFTER_SECONDS = 2;
 
@@ -528,12 +513,6 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
         "Fee payment error"
       );
       return errorResponse(c, mapped.status, { code: mapped.code, message: mapped.message });
-    }
-
-    const fireblocksBlocked = getFireblocksBlockedError(err);
-    if (fireblocksBlocked) {
-      logVendorError("fireblocks", fireblocksBlocked.code, fireblocksBlocked.statusCode);
-      return appErrorResponse(c, fireblocksBlocked);
     }
 
     // Log unexpected errors. Include `context` and `cause` so SolanaError-style

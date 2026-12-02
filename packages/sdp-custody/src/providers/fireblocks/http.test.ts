@@ -3,7 +3,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { aroundEach, describe, it } from "vitest";
 import { inClusterScope } from "#/test/cluster-scope";
 import { testRuntime } from "#/test/runtime";
-import { FireblocksApiError, fireblocksRequest } from "./http";
+import { FireblocksApiError, fireblocksIdempotencyKey, fireblocksRequest } from "./http";
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const params = {
@@ -13,6 +13,23 @@ const params = {
   uri: "/v1/transactions",
   body: { operation: "TRANSFER", assetId: "SOL" },
 };
+
+describe("fireblocksIdempotencyKey", () => {
+  it.each([
+    [
+      "hashes a key longer than 40 characters whole to 40",
+      "sdp-proposal-6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
+      "a10c76b5880dd29931e729afa7d2d271232e2908",
+    ],
+    [
+      "keeps a 40-character key as it is",
+      "xfr_9246a4cf-86f4-415b-b91c-1d9f4d11eed8",
+      "xfr_9246a4cf-86f4-415b-b91c-1d9f4d11eed8",
+    ],
+  ])("%s", async (_case, key, sent) => {
+    assert.equal(await fireblocksIdempotencyKey(key), sent);
+  });
+});
 
 describe("Fireblocks host", () => {
   it.each([
@@ -32,25 +49,23 @@ describe("Fireblocks host", () => {
 describe("Fireblocks HTTP contract", () => {
   aroundEach((runTest) => inClusterScope("devnet", runTest));
 
-  it("keeps retries stable and separate requests distinct within the 40-character limit", async () => {
-    const keys: string[] = [];
+  it("sends the body with the Fireblocks form of the request's idempotency key", async () => {
+    const sent: { key: string | null; body: string }[] = [];
     const rt = testRuntime(async (_url, init) => {
       assert.ok(init);
-      const key = new Headers(init.headers).get("Idempotency-Key");
-      assert.ok(key && key.length <= 40, "Fireblocks rejects longer keys with HTTP 400 / 9003");
-      assert.deepEqual(JSON.parse(String(init.body)), params.body);
-      keys.push(key);
+      sent.push({ key: new Headers(init.headers).get("Idempotency-Key"), body: String(init.body) });
       return Response.json({ id: "transaction" });
     });
-    const request = "payment-cf0c4bee-ff03-4112-9ebf-2b84be8126a6";
-    for (const suffix of ["first", "first", "second"])
-      await fireblocksRequest(rt, { ...params, idempotencyKey: `${request}-${suffix}` });
-    assert.equal(keys[0], keys[1]);
-    assert.notEqual(keys[0], keys[2]);
-    // A key within the limit reaches the provider unchanged.
-    const paymentKey = "xfr_9246a4cf-86f4-415b-b91c-1d9f4d11eed8";
-    await fireblocksRequest(rt, { ...params, idempotencyKey: paymentKey });
-    assert.equal(keys[3], paymentKey);
+    await fireblocksRequest(rt, {
+      ...params,
+      idempotencyKey: "sdp-proposal-6f1c2a9e-4b7d-4e2a-9c1d-8f3b5a7e2d10",
+    });
+    assert.deepEqual(sent, [
+      {
+        key: "a10c76b5880dd29931e729afa7d2d271232e2908",
+        body: '{"operation":"TRANSFER","assetId":"SOL"}',
+      },
+    ]);
   });
 
   it("retains numeric error codes and request IDs without retaining provider message text", async () => {
