@@ -102,10 +102,17 @@ export const coreOperationSchema = z.looseObject({
 
 export type EarnOperation = z.infer<typeof coreOperationSchema>;
 
-/** The option a prepared withdrawal takes: the one `terms.selectedOptionId` names. */
+/**
+ * The option a prepared withdrawal takes: the one `terms.selectedOptionId` names, else the only
+ * option of one prepared before that field. A withdrawal waiting on `select_option` takes none.
+ */
 export function preparedRoute(operation: EarnOperation) {
+  if (operation.nextAction?.type === "select_option") return null;
   const { options, selectedOptionId } = operation.terms;
-  return options.find((option) => option.id === selectedOptionId) ?? null;
+  if (selectedOptionId !== undefined)
+    return options.find((option) => option.id === selectedOptionId) ?? null;
+  const [only, ...others] = options;
+  return only !== undefined && others.length === 0 ? only : null;
 }
 
 /** A queue request or chain submission remains active until verified settlement. */
