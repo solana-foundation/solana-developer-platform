@@ -7,8 +7,8 @@ description: Next actions, retries, refresh and cancellation, withdrawal recover
 ## Vault composition, liquidity and timing
 
 `GET /v1/earn/discovery` includes an optional `composition` for mainnet Kamino
-and approved Plume vaults after their first successful refresh. It describes
-how the vault's reported assets are allocated:
+vaults after their first successful refresh. It describes how the vault's
+reported assets are allocated:
 
 - `allocations[].marketName` names the lending market or underlying asset;
   `reserve` is its provider identifier (a reserve address, an asset slug, or
@@ -16,10 +16,9 @@ how the vault's reported assets are allocated:
 - `allocations[].actualPct` is that holding's percentage of reported vault assets.
   `"90"` means 90%, not a target weight, utilization rate or APY.
 - `unallocated.pct` is the percentage held as liquid assets. For Kamino this is
-  idle capital; for Plume it spans the vault's chains and does not mean instant
-  redemption liquidity on Solana.
+  idle capital.
 - `asOf` is the provider observation time, or the start of SDP's read when the
-  provider supplies no observation time (Plume). `fetchedAt` is SDP's last successful fetch.
+  provider supplies none. `fetchedAt` is SDP's last successful fetch.
 
 SDP refreshes the database cache about every five minutes. Discovery reads the
 cache without calling the provider. The dashboard's mainnet preview in sandbox uses
@@ -28,42 +27,6 @@ retains the last successful snapshot and both timestamps, so check `asOf` before
 presenting it as recent. An absent field means no snapshot is available, not
 zero allocation. These figures explain the vault; deposits and withdrawals
 still use their live preparation terms.
-
-### Plume redemption details
-
-Plume's composition includes reported holdings and pending asset transfers,
-with percentages computed from their combined values. A failed or partial
-provider read retains the previous complete snapshot, including its timestamps.
-Single-asset vaults can show one holding at 100%; multi-asset vaults show the
-reported breakdown rather than assuming all exposure is to one RWA.
-
-The optional `composition.liquiditySchedule` lists Plume's cumulative USD
-redemption commitments for the whole vault. Each tier contains `date`,
-`businessDays` and `liquidityUsd`. Use the supplied business-day tier directly;
-do not calculate it from the date. A null `businessDays` denotes a date-based
-deadline. Dates follow US Eastern business-day and holiday rules. Amounts are
-shared across investors, not additive and not a personal withdrawal quote.
-
-The schedule may omit an instant tier or stop before later tiers; do not invent
-zeroes or interpolate missing deadlines. An empty schedule has no published tiers.
-
-The optional `composition.withdrawalMinimumHours` is Plume's minimum waiting
-period for its default USDC standard redemption window; it is absent when that
-window is unavailable. It establishes eligibility,
-not guaranteed settlement. Actual withdrawal completion depends on liquidity
-and cross-chain delivery of USDC to Solana; automatic settlement needs no
-separate claim transaction. SDP withdraws through Plume's standard redemption;
-[routes by strategy](/docs/earn/withdrawals#routes-by-strategy) says why its
-faster redemption isn't offered.
-
-SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
-estimate does not apply to this route; there is no published fixed end-to-end
-deposit estimate.
-
-Sources: [Plume liquidity and redemptions](https://app.plume.org/docs/about/liquidity-and-redemptions),
-[liquidity schedule](https://app.plume.org/docs/developers/api/reference/vaults/slug/liquidity-schedule/get),
-[redemption windows](https://app.plume.org/docs/developers/api/reference/vaults/slug/redemption-windows/get),
-and [cross-chain settlement](https://app.plume.org/docs/about/cross-chain).
 
 ## Next actions
 
@@ -176,25 +139,25 @@ Recovery doesn't reopen the original operation, and its `/cancel` stays
 unavailable. Expiry alone doesn't make shares recoverable, and neither does a
 missing provider request.
 
-## Release a pending Hastra redemption
+## Release a pending redemption
 
-If a tracked Hastra position has a pending operator redemption on record, send
-the same `POST /v1/earn/withdraw` with `amount: { "kind": "all" }`. SDP checks
-the current provider request and offers **Release current pending redemption**
-(`release_current_redemption`), even when the wallet holds no free PRIME or
-wYLDS. Select it with `/refresh`, review the transaction, then sign and submit
-as usual.
+If a tracked position has a pending redemption at par (`operator_redemption`)
+on record, send the same `POST /v1/earn/withdraw` with
+`amount: { "kind": "all" }`. SDP checks the current provider request and offers
+**Release current pending redemption** (`release_current_redemption`), even
+when the wallet holds no free shares or intermediate token. Select it with
+`/refresh`, review the transaction, then sign and submit as usual.
 
-The release closes whichever Hastra request is current **when the transaction
+The release closes whichever request is current **when the transaction
 executes**, including a replacement created after you reviewed it. It revokes
-Hastra's burn delegation if it's still there and leaves other delegates alone.
-Hastra's instruction can't target an earlier request cycle or guarantee an
-unlocked amount, so review that before signing.
+the provider's burn delegation if it's still there and leaves other delegates
+alone. The provider's instruction can't target an earlier request cycle or
+guarantee an unlocked amount, so review that before signing.
 
-A release doesn't mint PRIME or deliver USDC. Once SDP verifies the cancellation
-transaction, the result is `settlementOutcome: "recovered"` with
-`settledAmount: null`. Read the position's `parIntermediate` for its current
-wYLDS balance. An issuer freeze can still block a release.
+A release doesn't return shares or deliver the deposit token. Once SDP verifies
+the cancellation transaction, the result is `settlementOutcome: "recovered"`
+with `settledAmount: null`. Read the position's `parIntermediate` for its
+current intermediate token balance. An issuer freeze can still block a release.
 
 The earlier redemption's financial record doesn't change. Its operation ends
 `failed` with `REDEMPTION_SUPERSEDED`, with no settled amount or settlement
@@ -277,8 +240,8 @@ caps or an unreadable exposure figure block new deposits.
 ## Fees and rates
 
 A position can have a known `shares` balance while its `tokenValue` is absent.
-Treat an unavailable conversion rate, including a reset Hastra price, as unknown
-value. Keep the holding visible; never replace its missing value with zero.
+Treat an unavailable conversion rate as unknown value. Keep the holding visible;
+never replace its missing value with zero.
 
 | Cost | What you can know |
 | --- | --- |
@@ -294,11 +257,10 @@ yield.
 
 ## Permissioned tokens and transfer hooks
 
-Earn supports specific provider instruments and their token programs.
-WisdomTree fund tokens, for example, use Token-2022 with an issuer compliance
-hook. Earn pins that program and adds the hook's accounts to the transaction.
-The signing wallet must allow every program and instruction in the transaction
-you reviewed.
+Earn supports specific provider instruments and their token programs. When a
+fund token uses Token-2022 with an issuer compliance hook, Earn pins that
+program and adds the hook's accounts to the transaction. The signing wallet
+must allow every program and instruction in the transaction you reviewed.
 
 That doesn't make Earn compatible with every transfer hook, gated mint or Token
 ACL policy. A listing doesn't prove an arbitrary token can be deposited or
@@ -328,13 +290,7 @@ signing. A refusal stops new broadcasts while Earn keeps observing any exposed
 signed transaction. Provider outages leave the operation retryable. Eligibility
 can still change before issuer delivery.
 
-WisdomTree requires a customer mapping in the same project, an approved wallet
-and access to the selected fund. Its onboarding (KYC/KYB, documents and
-wallet registration) is a separate issuer workflow. Only an active business
-customer can register a wallet. A retail application alone doesn't make a
-wallet eligible.
-
-For other providers, screen customers yourself and confirm the issuer's terms
-before you offer a strategy. Earn adds no eligibility check to withdrawals, but
-issuer hooks, freezes, liquidity and redemption decisions can still delay or
-block a payout.
+Where a provider has no eligibility check, screen customers yourself and confirm
+the issuer's terms before you offer a strategy. Earn adds no eligibility check
+to withdrawals, but issuer hooks, freezes, liquidity and redemption decisions
+can still delay or block a payout.

@@ -89,7 +89,7 @@ const earnStrategySchema = z
     composition: earnCachedVaultCompositionSchema
       .optional()
       .describe(
-        "Cached actual vault holdings. Available for mainnet Kamino and approved Plume vaults after a successful refresh. Plume also includes a cumulative vault-wide liquiditySchedule and withdrawalMinimumHours for its default standard redemption window; neither guarantees an individual payout or cross-chain delivery time. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote."
+        "Cached actual vault holdings. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote."
       ),
     riskMetadata: z
       .object({
@@ -195,14 +195,14 @@ export const earnWalletPositionSchema = z
       description:
         "Live value of the position in the deposit token (`tokenMint`), as the " +
         "provider reports it. Rate-based strategies multiply shares by the rate. " +
-        "Quote-based providers such as Veda and Ondo quote a withdrawal of the " +
+        "Quote-based providers such as Veda quote a withdrawal of the " +
         "whole position, which already includes spread and price impact, so it " +
         "doesn't scale to other share amounts. It's a deposit-token amount, not " +
-        "a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.",
+        "a share count or a USD value. Absent when the live read or conversion rate is unavailable. Shares remain visible when only their value is unavailable.",
     }),
     parIntermediate: z
       .object({
-        mint: z.string().openapi({ example: "8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih" }),
+        mint: z.string(),
         amount: earnLiveDecimalAmountSchema,
         withdrawableAmount: earnLiveDecimalAmountSchema.openapi({
           description: "Zero while the provider has frozen the token account.",
@@ -215,7 +215,7 @@ export const earnWalletPositionSchema = z
       .openapi({
         description:
           "The operator redemption's intermediate token the wallet holds outside any open " +
-          "request, such as Hastra wYLDS after a canceled operator redemption. It belongs to this " +
+          "request, such as after a canceled operator redemption. It belongs to this " +
           "position and is not included in `tokenValue`. Present only while non-zero.",
       }),
   })
