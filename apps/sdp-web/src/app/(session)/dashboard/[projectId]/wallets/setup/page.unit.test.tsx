@@ -70,7 +70,7 @@ describe("custody setup page", () => {
       projectProviderAvailability({
         project: PRODUCTION_PROJECT,
         custody: [{ provider: "privy", modes: ["byok"] }],
-        connected: [],
+        connected: [{ provider: "privy", mode: "byok" }],
         compliance: ["range"],
         ramps: ["moonpay"],
         earn: [],
@@ -91,6 +91,7 @@ describe("custody setup page", () => {
           provider: "privy",
           modes: ["byok"],
           unavailableModes: [{ mode: "managed", reason: "custody_mode_not_allowed" }],
+          setup: { status: "connected", mode: "byok" },
         },
       ],
       environment: "production",
