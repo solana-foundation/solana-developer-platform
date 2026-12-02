@@ -7,7 +7,7 @@ import { createPrivateChannelTransferRepository } from "@/db/repositories/reposi
 import { app } from "@/index";
 import { verifyClerkJwt } from "@/lib/clerk-token";
 import { buildPrivateChannelTransferFingerprint } from "@/lib/idempotency";
-import * as walletSignerModule from "@/services/custody/signing/wallet-signer";
+import * as walletSignerModule from "@/services/custody/signing/admitted-signer";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { TEST_PRODUCTION_API_KEY } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";

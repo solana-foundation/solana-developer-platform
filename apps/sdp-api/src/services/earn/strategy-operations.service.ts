@@ -34,14 +34,14 @@ import { assertMoneyStartAdmitted, MoneyMovementRefusedError } from "@/lib/money
 import { markIdempotencyCommitted } from "@/middleware/idempotency";
 import type { AppContext } from "@/routes/earn/context";
 import { assertRecordedStrategyDepositAdmitted } from "@/routes/earn/handlers/admission";
-import {
-  ProposalAdmissionRefusedError,
-  ProposalNotSentError,
-} from "@/services/custody/signing/admitted-proposer";
 import type {
   CustodyTransactionProposer,
   TransactionProposalObservation,
 } from "@/services/custody/signing/admitted-transaction-proposer";
+import {
+  ProposalAdmissionRefusedError,
+  ProposalNotSentError,
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";

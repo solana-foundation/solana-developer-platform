@@ -1,4 +1,4 @@
-import { type Proposal, ProviderCallError } from "@sdp/custody/outcome";
+import type { Proposal } from "@sdp/custody/outcome";
 import type { SignRequest } from "@sdp/custody/provider";
 import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
@@ -16,13 +16,16 @@ import {
   getTransactionDecoder,
 } from "@solana/kit";
 import { badRequest, conflict } from "@/lib/errors";
-import { assertMovementAdmitted, type MoneyAdmissionDecision } from "@/lib/money-admission";
+import type { MoneyAdmissionDecision } from "@/lib/money-admission";
+import type { CustodyProposals } from "./admitted-signer";
 import {
   type ProposalAccess,
   ProposalNotSentError,
+  refuseMismatchedAnswer,
   rethrowProposalAdmissionError,
-} from "./admitted-proposer";
+} from "./admitted-transfer-proposer";
 import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
+import { assertWalletMovementAdmitted } from "./signer-admission";
 
 /** Normalized progress for a sign-only transaction proposal; chain settlement is elsewhere. */
 export interface TransactionProposalObservation {
@@ -33,32 +36,18 @@ export interface TransactionProposalObservation {
 }
 
 /**
- * Provider I/O behind the admission boundary; credentials never leave it. Every answer is the
- * custody client's verdict: a signature is already verified against the wallet and transaction,
- * and a proposal that is not the recorded sign-only request throws.
+ * The custody client's proposal calls for a Connection's credential, which never leaves it. Every
+ * answer is the client's verdict: a signature is already verified against the wallet and
+ * transaction, and a proposal that is not the recorded sign-only request throws.
  */
-export interface TransactionProposalPort {
-  create(access: ProposalAccess, request: SignRequest, externalId: string): Promise<Proposal>;
-  read(access: ProposalAccess, request: SignRequest, externalId: string): Promise<Proposal | null>;
-  cancel(access: ProposalAccess, providerTransactionId: string): Promise<boolean>;
-}
+export type ProposalsForAccess = (access: ProposalAccess) => Promise<CustodyProposals>;
 
-function fireblocksProposals(access: ProposalAccess) {
-  return createFireblocksProposalsFromCredential(
+const fireblocksProposals: ProposalsForAccess = (access) =>
+  createFireblocksProposalsFromCredential(
     { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
-    // The proposer decides admission from live rows immediately before it calls this port.
+    // The proposer decides admission from live rows immediately before each create.
     async () => {}
   );
-}
-
-const fireblocksPort: TransactionProposalPort = {
-  create: async (access, request, externalId) =>
-    (await fireblocksProposals(access)).create({ ...request, externalId }),
-  read: async (access, request, externalId) =>
-    (await fireblocksProposals(access)).read({ by: "external_id", id: externalId }, request),
-  cancel: async (access, providerTransactionId) =>
-    (await fireblocksProposals(access)).cancel(providerTransactionId),
-};
 
 /** Provider-neutral transaction proposal capability. It never broadcasts. */
 export interface CustodyTransactionProposer {
@@ -152,17 +141,12 @@ function observation(proposal: Proposal, { wallet, transaction }: SignRequest) {
  * A provider answer that is not the recorded sign-only request, shows a broadcast, or carries a
  * signature that is not the wallet's one signature over the prepared transaction is a conflict.
  */
-async function answered<T>(call: Promise<T>): Promise<T> {
-  try {
-    return await call;
-  } catch (error) {
-    if (
-      error instanceof ProviderCallError &&
-      (error.kind === "conflict" || error.kind === "invalid_signature")
-    )
-      throw conflict("Provider proposal does not match its recorded transaction");
-    throw error;
-  }
+function answered<T>(call: Promise<T>): Promise<T> {
+  return refuseMismatchedAnswer(
+    call,
+    ["conflict", "invalid_signature"],
+    "Provider proposal does not match its recorded transaction"
+  );
 }
 
 /**
@@ -178,18 +162,11 @@ export function admittedTransactionProposer(
   },
   decide: () => Promise<MoneyAdmissionDecision>,
   context: AdmittedTransactionContext,
-  port: TransactionProposalPort = fireblocksPort
+  proposalsFor: ProposalsForAccess = fireblocksProposals
 ): CustodyTransactionProposer {
   const admit = async (binding: OperationProposalBinding): Promise<ProposalAccess> => {
     try {
-      const decision = await decide();
-      assertMovementAdmitted(decision, {
-        surface: "signer",
-        movement: context.movement,
-        organizationId: context.organizationId,
-        projectId: context.projectId,
-        subjectId: context.custodyWalletId,
-      });
+      assertWalletMovementAdmitted(await decide(), context);
       const live = await access.live();
       assertAccount(live, operationProposalBindingSchema.parse(binding));
       if (live.publicKey !== context.address) throw conflict("Custody source wallet changed");
@@ -226,7 +203,9 @@ export function admittedTransactionProposer(
         throw new ProposalNotSentError(cause);
       }
       return observation(
-        await answered(port.create(live, signed, request.binding.externalId)),
+        await answered(
+          (await proposalsFor(live)).create({ ...signed, externalId: request.binding.externalId })
+        ),
         signed
       );
     },
@@ -234,17 +213,25 @@ export function admittedTransactionProposer(
       const current = await access.recovery(request.binding);
       assertAccount(current, request.binding);
       const signed = signRequest(request.binding, request.unsignedTransaction);
-      const proposal = await answered(port.read(current, signed, request.binding.externalId));
+      const proposal = await answered(
+        (await proposalsFor(current)).read(
+          { by: "external_id", id: request.binding.externalId },
+          signed
+        )
+      );
       return proposal === null ? null : observation(proposal, signed);
     },
     async cancel({ binding, unsignedTransaction }) {
       const current = await access.recovery(binding);
       assertAccount(current, binding);
       const signed = signRequest(binding, unsignedTransaction);
-      const proposal = await answered(port.read(current, signed, binding.externalId));
+      const proposals = await proposalsFor(current);
+      const proposal = await answered(
+        proposals.read({ by: "external_id", id: binding.externalId }, signed)
+      );
       if (proposal === null) return false;
       if (!isFireblocksTransactionCancellable(proposal.providerStatus)) return false;
-      return port.cancel(current, proposal.providerId);
+      return proposals.cancel(proposal.providerId);
     },
     async admit(binding) {
       await admit(binding);

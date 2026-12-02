@@ -28,7 +28,7 @@ import {
   type CustodyTransferProposer,
   transferProposalIntentSchema as intentSchema,
   ProposalNotSentError,
-} from "@/services/custody/signing/admitted-proposer";
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import {
   createOrgTransferProposalCanceller,
   createOrgTransferProposalReader,

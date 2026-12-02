@@ -7,7 +7,10 @@ import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-
 import { AppError, conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
-import { createOrgSigningProposalObserver } from "@/services/solana/signer";
+import {
+  createOrgSigningProposalObserver,
+  createOrgSigningProposalStatusReader,
+} from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 
 /** A create the provider never accepted is expired once it ages past a day unread. */
@@ -18,7 +21,7 @@ export async function readFireblocksSigningProposal(
   repo: FireblocksProposalsRepository,
   row: FireblocksSigningProposalRow
 ) {
-  const observer = await createOrgSigningProposalObserver(
+  const reader = await createOrgSigningProposalStatusReader(
     env,
     row.organization_id,
     row.project_id,
@@ -26,7 +29,7 @@ export async function readFireblocksSigningProposal(
     row.binding
   );
   // The read refuses a transaction that is not this wallet's sign-only request under this id.
-  const status = await observer.status(row.id);
+  const status = await reader.status(row.id);
   if (!status) {
     if (
       row.state.providerTransactionId === null &&

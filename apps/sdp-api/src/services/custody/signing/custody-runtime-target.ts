@@ -28,7 +28,6 @@ import { isCustodyWalletRequestRecorded } from "@/db/postgres-utils";
 import { AppError, conflict, internalError, notFound, providerUnavailable } from "@/lib/errors";
 import { isCustodyProviderAvailable } from "@/lib/feature-flags";
 import {
-  assertMovementAdmitted,
   decideMovement,
   decideWalletPurpose,
   type MoneyAdmissionDecision,
@@ -52,6 +51,7 @@ import {
   provisionFireblocksVaultAccount,
   provisionPrivyWallet,
 } from "@/services/custody/provisioning";
+import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
 import {
   createFireblocksSignerFromCredential,
   createPrivySignerFromCredential,
@@ -59,9 +59,9 @@ import {
 import {
   type AdmissionContext,
   admissionCheck,
+  assertWalletMovementAdmitted,
   type SignerCredentialBinding,
 } from "@/services/custody/signing/signer-admission";
-import type { WalletSignerFactory } from "@/services/custody/signing/wallet-signer";
 import { assertCustodyProviderCanCreateWallet } from "@/services/custody-provider-lifecycle.service";
 import {
   assertCustodyProviderEntitled,
@@ -73,6 +73,10 @@ import {
 } from "@/services/provider-availability.service";
 import type { CustodyWalletIdempotency } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
+import {
+  admittedTransactionProposer,
+  type CustodyTransactionProposer,
+} from "./admitted-transaction-proposer";
 import {
   admittedTransferProposer,
   type CustodyProposalCanceller,
@@ -86,11 +90,7 @@ import {
   proposalRecovery,
   rethrowProposalAdmissionError,
   type TransferProposalIntent,
-} from "./admitted-proposer";
-import {
-  admittedTransactionProposer,
-  type CustodyTransactionProposer,
-} from "./admitted-transaction-proposer";
+} from "./admitted-transfer-proposer";
 import { privyWalletExternalId } from "./provider-wallet-lifecycle";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
@@ -892,14 +892,10 @@ export class CustodyRuntimeTargets {
     custodyWalletId: string,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<CustodyProposalReader> {
-    const target = await this.resolveRetainedWalletRecord(
-      organizationId,
-      projectId,
-      custodyWalletId
+    const target = await this.resolveRetainedProposingTarget(
+      { organizationId, projectId, custodyWalletId },
+      "Fireblocks connection does not match the payment intent"
     );
-    if (!target) throw notFound("Custody wallet");
-    if (!isProposingTarget(target))
-      throw conflict("Fireblocks connection does not match the payment intent");
     return proposalReader(() => this.loadProposalAccess(target, binding), binding);
   }
 
@@ -916,24 +912,17 @@ export class CustodyRuntimeTargets {
   ): Promise<CustodyProposalRecovery> {
     const identity = currentDatabaseIdentity();
     if (identity?.kind !== "system" || identity.component !== "cron:reconcile-custody-proposals") {
-      throw new AppError(
-        "INTERNAL_ERROR",
-        "Custody proposal recovery requires the recovery worker"
-      );
+      throw internalError("Custody proposal recovery requires the recovery worker");
     }
-    const retainedTarget = async () => {
-      const target = await this.resolveRetainedWalletRecord(
-        organizationId,
-        projectId,
-        custodyWalletId
-      );
-      if (!target) throw notFound("Custody wallet");
-      if (!isProposingTarget(target))
-        throw conflict("Fireblocks connection does not match the payment intent");
-      return target;
-    };
     return proposalRecovery(
-      async () => this.loadProposalAccess(await retainedTarget(), binding),
+      async () =>
+        this.loadProposalAccess(
+          await this.resolveRetainedProposingTarget(
+            { organizationId, projectId, custodyWalletId },
+            "Fireblocks connection does not match the payment intent"
+          ),
+          binding
+        ),
       binding,
       async () => {
         try {
@@ -974,12 +963,11 @@ export class CustodyRuntimeTargets {
             custodyWalletId,
             movement,
           });
-          assertMovementAdmitted(await decide(), {
-            surface: "signer",
-            movement,
+          assertWalletMovementAdmitted(await decide(), {
             organizationId,
             projectId,
-            subjectId: custodyWalletId,
+            custodyWalletId,
+            movement,
           });
           // Health checks and deployment gates do not revoke the recorded authority.
           // Check them after live policy so a real revocation still cancels during an outage.
@@ -1008,14 +996,10 @@ export class CustodyRuntimeTargets {
     custodyWalletId: string,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<CustodyProposalCanceller> {
-    const target = await this.resolveRetainedWalletRecord(
-      organizationId,
-      projectId,
-      custodyWalletId
+    const target = await this.resolveRetainedProposingTarget(
+      { organizationId, projectId, custodyWalletId },
+      "Fireblocks connection does not match the payment intent"
     );
-    if (!target) throw notFound("Custody wallet");
-    if (!isProposingTarget(target))
-      throw conflict("Fireblocks connection does not match the payment intent");
     return proposalCanceller(() => this.loadProposalAccess(target, binding), binding);
   }
 
@@ -1030,14 +1014,10 @@ export class CustodyRuntimeTargets {
     custodyWalletId: string,
     binding: TransferProposalIntent & { sourceAddress: string | null }
   ): Promise<SigningProposalObserver> {
-    const target = await this.resolveRetainedWalletRecord(
-      organizationId,
-      projectId,
-      custodyWalletId
+    const target = await this.resolveRetainedProposingTarget(
+      { organizationId, projectId, custodyWalletId },
+      "Fireblocks connection does not match the signing proposal"
     );
-    if (!target) throw notFound("Custody wallet");
-    if (!isProposingTarget(target))
-      throw conflict("Fireblocks connection does not match the signing proposal");
     return signingProposalObserver(() => this.loadProposalAccess(target, binding));
   }
 
@@ -1059,6 +1039,20 @@ export class CustodyRuntimeTargets {
     return target;
   }
 
+  private async resolveRetainedProposingTarget(
+    ids: { organizationId: string; projectId: string; custodyWalletId: string },
+    mismatch: string
+  ): Promise<ConnectionRuntimeTarget & { wallet: RuntimeWallet }> {
+    const target = await this.resolveRetainedWalletRecord(
+      ids.organizationId,
+      ids.projectId,
+      ids.custodyWalletId
+    );
+    if (!target) throw notFound("Custody wallet");
+    if (!isProposingTarget(target)) throw conflict(mismatch);
+    return target;
+  }
+
   /**
    * The prelude every signer and proposer shares, after the caller asserted runtime
    * availability: wallet purpose and provider entitlement, checked once at resolution. Returns the live admission decision that
@@ -1075,13 +1069,7 @@ export class CustodyRuntimeTargets {
     }
   ): Promise<() => Promise<MoneyAdmissionDecision>> {
     const { organizationId, projectId, custodyWalletId, movement } = ids;
-    assertMovementAdmitted(decideWalletPurpose(movement, target.wallet.purpose), {
-      surface: "signer",
-      movement,
-      organizationId,
-      projectId,
-      subjectId: custodyWalletId,
-    });
+    assertWalletMovementAdmitted(decideWalletPurpose(movement, target.wallet.purpose), ids);
     await assertCustodyProviderEntitled(this.env, this.db, organizationId, target.provider);
     const subject = { custodyWalletId };
     return async () =>

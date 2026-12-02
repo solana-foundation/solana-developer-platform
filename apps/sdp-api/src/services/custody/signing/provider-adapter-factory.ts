@@ -29,10 +29,6 @@ import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { Env } from "@/types/env";
-import { createCustodySender } from "./custody-sender";
-import { keychainSigner } from "./keychain-signer";
-import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config";
-import type { ProposalTracking } from "./sign-with-wallet";
 import {
   type CustodyProposals,
   type CustodyTransfers,
@@ -42,7 +38,11 @@ import {
   hasCustodyDefinition,
   type WalletSignerFactory,
   walletSigner,
-} from "./wallet-signer";
+} from "./admitted-signer";
+import { createCustodySender } from "./custody-sender";
+import { keychainSigner } from "./keychain-signer";
+import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config";
+import type { ProposalTracking } from "./sign-with-wallet";
 
 type AdapterFactoryContext<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = {
   env: Env;

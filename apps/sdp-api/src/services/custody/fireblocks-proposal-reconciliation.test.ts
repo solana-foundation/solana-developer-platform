@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { DatabaseClient } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
-import type { ProposalAccess } from "@/services/custody/signing/admitted-proposer";
+import type { ProposalAccess } from "@/services/custody/signing/admitted-transfer-proposer";
 import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import * as signer from "@/services/solana/signer";
 import type { Env } from "@/types/env";

@@ -1589,9 +1589,12 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
         source: { type: "VAULT_ACCOUNT", id: "other-vault" },
       })
     );
-    expect((await request(`/fireblocks/proposals/signing/${fixture.id}/cancel`, {})).status).toBe(
-      409
-    );
+    const response = await request(`/fireblocks/proposals/signing/${fixture.id}/cancel`, {});
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toEqual({
+      code: "CONFLICT",
+      message: "Fireblocks proposal identity changed",
+    });
     expect(fixture.fetch.mock.calls.every(([, init]) => init?.method === "GET")).toBe(true);
   });
 

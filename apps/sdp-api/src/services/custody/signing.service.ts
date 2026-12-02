@@ -33,14 +33,15 @@ import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import * as custodyProvisioning from "@/services/custody/provisioning";
+import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
+import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
   CustodyProposalCanceller,
   CustodyProposalReader,
   CustodyProposalRecovery,
   CustodyTransferProposer,
   TransferProposalIntent,
-} from "@/services/custody/signing/admitted-proposer";
-import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import {
@@ -60,7 +61,6 @@ import {
   deleteProviderWallet,
 } from "@/services/custody/signing/provider-wallet-lifecycle";
 import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
-import type { WalletSignerFactory } from "@/services/custody/signing/wallet-signer";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import {
   assertCustodyProviderCanCreateWallet,
@@ -1319,6 +1319,9 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
     "getTransferProposalReaderForWalletRecord",
     // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
     "getTransferProposalRecoveryForWalletRecord",
+    "getTransferProposalCancellerForWalletRecord",
+    // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
+    "getSigningProposalObserverForWalletRecord",
     "getConfigurations",
   ]);
 
