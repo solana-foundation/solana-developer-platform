@@ -93,7 +93,7 @@ const earnStrategySchema = z
       ),
     riskMetadata: z
       .object({
-        curator: z.string().optional().openapi({ example: "allez" }),
+        curator: z.string().optional().openapi({ example: "jupiter" }),
         riskTier: z.string().optional(),
         frameworkUrl: z.string().optional(),
       })

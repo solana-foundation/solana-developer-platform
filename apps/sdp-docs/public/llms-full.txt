@@ -35803,7 +35803,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         Curator and risk framework metadata, as published by the provider. Curators publish heterogeneous frameworks, so this is an open shape.
 
-        - **`curator`** · `string` · example `allez`
+        - **`curator`** · `string` · example `jupiter`
 
         - **`riskTier`** · `string`
 
