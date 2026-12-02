@@ -146,14 +146,20 @@ async function confirmed(signature) {
 const index = ((await lastIndex(multisig)) + 1n).toString();
 const member = { member: bunker.vault, multisig, transactionIndex: index };
 
-console.log("the bunker proposes the transfer");
+console.log("the bunker proposes the transfer, which the stored checks refuse after an hour");
+const expiresAt = Math.floor(Date.now() / 1000) + 3600;
 const proposed = await send(
-  plan({ interface: "solana.org/multisig.propose@^1", implementation: "solana.org/squads.v4.propose@^1", inputs: { ...member, transaction: transfer } }),
+  plan({
+    interface: "solana.org/multisig.propose@^1",
+    implementation: "solana.org/squads.v4.propose@^1",
+    inputs: { ...member, transaction: transfer, expiresAt: String(expiresAt) },
+  }),
 );
 console.log(`  text: ${proposed.text}`);
 const VAULT_LABEL = "the multisig's vault 0";
+const refusesAfter = `the registry checks it again when it runs, and refuses it after ${new Date(expiresAt * 1000).toISOString().replace(".000Z", "Z")}`;
 expect(proposed.text.includes(`propose Squads transaction ${index} of ${multisig} as ${bunker.vault}: `), "the text names the bunker's vault by its address");
-expect(proposed.text.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address}\n\n`), "the text shows the transfer, with the vault by its label");
+expect(proposed.text.includes(`transfer 0.1 SOL from ${VAULT_LABEL} to ${bob.address}; ${refusesAfter}\n\n`), "the text shows the transfer, with the vault by its label, and the expiry");
 
 /// A vote names the stored transaction only. The service reads the stored intent from its check.
 const vote = (verb, inputs = member) => ({
@@ -172,6 +178,7 @@ console.log("the bunker approves it");
 const approved = await send(plan(vote("approve")));
 console.log(`  text: ${approved.text}`);
 expect(approved.text.includes(`approve Squads transaction ${index} of ${multisig}`), "the text names the transaction");
+expect(approved.text.includes(refusesAfter), "the approval names the expiry of the stored checks");
 
 console.log("the bunker executes it");
 const bobBefore = await lamports(bob.address);

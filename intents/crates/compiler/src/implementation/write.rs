@@ -1,5 +1,6 @@
 use sdp_intents_spec::wire::{
-    DocumentIdV1, DocumentKind, FlowDocV1, ImplementationDocV1, LandedDocV1, LiteralV1, NamesDocV1, ReadDocV1,
+    BuildDocV1, DocumentIdV1, DocumentKind, FlowDocV1, ImplementationDocV1, LandedDocV1, LiteralV1, NamesDocV1,
+    ReadDocV1, BUILD_STABLE,
 };
 
 use sdp_intents_spec::{
@@ -53,6 +54,7 @@ impl Build<'_, '_> {
         };
 
         let recipe_kind = recipe.kind;
+        let stable_build = recipe.stable_build;
 
         if recipe.kind == RecipeKind::Flow {
             let flow = FlowDocV1 {
@@ -73,14 +75,18 @@ impl Build<'_, '_> {
             writer.extension(&read);
         }
 
-        if !self.names.is_empty() || self.lands() {
+        if !self.names.is_empty() || self.lands() || stable_build {
             let names = NamesDocV1 { names: writer.table(&self.names) };
             writer.names(&names);
         }
 
-        if self.lands() {
+        if self.lands() || stable_build {
             let landed = self.landed_doc(&mut writer);
             writer.landed(&landed);
+        }
+
+        if stable_build {
+            writer.build(&BuildDocV1 { flags: BUILD_STABLE });
         }
 
         limits::check(self.sink, "", "bytes in the pool", self.pool.len(), limits::POOL_BYTES);

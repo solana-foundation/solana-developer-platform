@@ -55,7 +55,7 @@ fn compile(value: &Value, catalog: &Catalog, sink: &mut Sink) -> Option<Compiled
     let spec_1_2 = !build.names.is_empty() || build.accounts.iter().any(AccountV1::stated_payer);
 
     if let Some(recipe) = recipe.as_ref() {
-        let wanted = Later { spec_1_2, spec_1_3: build.lands() }.spec(recipe.kind);
+        let wanted = Later { spec_1_2, spec_1_3: build.lands(), spec_1_5: recipe.stable_build }.spec(recipe.kind);
         check_stated_spec(envelope.as_ref(), wanted, "implementation", &pointer, build.sink);
     }
 

@@ -18,7 +18,7 @@ pub use addresses::{
 };
 pub use instructions::{approve, create_multisig, Member};
 pub use state::{transaction_index, treasury};
-pub use stored::{stored_intent, NoStoredIntent};
+pub use stored::{stored_intent, stored_tables, NoStoredIntent};
 pub use vault::{execute, VaultTransaction};
 
 /// `SQDS4ep65T869zMMBKyuUq6aD6EgTu8psMjkvj52pCf`.

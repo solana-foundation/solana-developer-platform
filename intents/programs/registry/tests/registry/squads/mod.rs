@@ -28,6 +28,9 @@ use crate::intents::{catalog, read, report, spec_address, system_transfer};
 use crate::svm::{failure, funded, lamports, svm, Failure, SOL};
 
 const TEST_BUILDER_TRANSFER: &str = include_str!("../../../../test-builder/fixtures/test-builder-transfer.json");
+/// A program recipe that states no stable build.
+const TEST_BUILDER_PAID_TRANSFER: &str =
+    include_str!("../../../../test-builder/fixtures/test-builder-paid-transfer.json");
 const SQUADS_BUILDER: &[u8] = include_bytes!("../../../../target/deploy/squads_builder.so");
 const BUNKER: &[u8] = include_bytes!("../../../../target/deploy/bunker.so");
 /// `ProgramConfig`: the discriminator, the authority, the creation fee, the treasury, and 64
@@ -123,7 +126,11 @@ fn setup(voter: &Address, permissions: u8) -> Result<Setup, Failure> {
 fn publish(svm: &mut LiteSVM) -> Result<Organization, Failure> {
     let organization = Organization::create(svm, "solana.org")?;
     let interfaces: [(&str, &str, &[&str]); 4] = [
-        ("token.transfer", definitions::TOKEN_TRANSFER, &[definitions::SYSTEM_TRANSFER, TEST_BUILDER_TRANSFER]),
+        (
+            "token.transfer",
+            definitions::TOKEN_TRANSFER,
+            &[definitions::SYSTEM_TRANSFER, TEST_BUILDER_TRANSFER, TEST_BUILDER_PAID_TRANSFER],
+        ),
         ("multisig.approve", definitions::MULTISIG_APPROVE, &[definitions::SQUADS_V4_APPROVE]),
         ("multisig.execute", definitions::MULTISIG_EXECUTE, &[definitions::SQUADS_V4_EXECUTE]),
         ("multisig.propose", definitions::MULTISIG_PROPOSE, &[definitions::SQUADS_V4_PROPOSE]),
@@ -179,11 +186,12 @@ const CONFIG_PAIRS: [(&str, &str); 6] = [
 ];
 
 /// How the vault's transfer is built: by the static `system.token.transfer`, or by the test builder,
-/// whose first round asks for an extra account.
+/// whose first round asks for an extra account. The paid transfer's build is not stable.
 #[derive(Clone, Copy)]
 enum Transfer {
     Static,
     Builder,
+    UnstableBuilder,
 }
 
 impl Transfer {
@@ -191,6 +199,7 @@ impl Transfer {
         match self {
             Self::Static => "system.token.transfer",
             Self::Builder => "test-builder-transfer",
+            Self::UnstableBuilder => "test-builder-paid-transfer",
         }
     }
 
@@ -198,6 +207,7 @@ impl Transfer {
         match self {
             Self::Static => definitions::SYSTEM_TRANSFER,
             Self::Builder => TEST_BUILDER_TRANSFER,
+            Self::UnstableBuilder => TEST_BUILDER_PAID_TRANSFER,
         }
     }
 }
@@ -252,6 +262,38 @@ fn propose_plan(setup: &Setup, fee_payer: &Address) -> Result<Plan, Failure> {
 }
 
 fn propose_plan_of(setup: &Setup, fee_payer: &Address, transfer: Transfer) -> Result<Plan, Failure> {
+    propose_transfer(setup, fee_payer, transfer, &ProposalOptions::default())
+}
+
+/// The proposer's optional inputs: the Unix time after which the stored checks refuse to run, and
+/// the lookup tables that the stored message loads keys from.
+#[derive(Default)]
+struct ProposalOptions {
+    expires_at: Option<u64>,
+    lookup_tables: Vec<Address>,
+}
+
+impl ProposalOptions {
+    /// The inputs as JSON members, each after a comma.
+    fn json(&self) -> String {
+        let expiry = self.expires_at.map(|expires_at| format!(r#", "expiresAt": "{expires_at}""#));
+        let tables = (!self.lookup_tables.is_empty()).then(|| {
+            let tables: Vec<String> = self.lookup_tables.iter().map(|table| format!(r#""{table}""#)).collect();
+
+            format!(r#", "lookupTables": [{}]"#, tables.join(", "))
+        });
+
+        [expiry, tables].into_iter().flatten().collect()
+    }
+}
+
+/// The proposal of the transfer with the proposer's `options`.
+fn propose_transfer(
+    setup: &Setup,
+    fee_payer: &Address,
+    transfer: Transfer,
+    options: &ProposalOptions,
+) -> Result<Plan, Failure> {
     let inputs = format!(
         r#"{{ "from": "{}", "to": "{}", "mint": "11111111111111111111111111111111", "amount": "{SOL}" }}"#,
         setup.vault, setup.to,
@@ -261,7 +303,7 @@ fn propose_plan_of(setup: &Setup, fee_payer: &Address, transfer: Transfer) -> Re
     catalog.compile_interface(definitions::TOKEN_TRANSFER).map_err(report)?;
     catalog.compile_implementation(transfer.implementation()).map_err(report)?;
 
-    propose(setup, catalog, &transaction, fee_payer, &[])
+    propose(setup, catalog, &transaction, fee_payer, &[], options)
 }
 
 /// A stated intent of `solana.org/{interface}@^1` by `solana.org/{implementation}@^1`, with the JSON
@@ -273,15 +315,18 @@ fn stated_text(interface: &str, implementation: &str, inputs: &str) -> String {
     )
 }
 
-/// The proposal by `setup.voter` at the next index of `transaction`, from [`stated_text`].
-/// `catalog` holds the documents of the stated intent. `fee_payer` pays the fee and the rent.
+/// The proposal by `setup.voter` at the next index of `transaction`, from [`stated_text`], with the
+/// proposer's `options`. `catalog` holds the documents of the stated intent. `fee_payer` pays the
+/// fee and the rent.
 fn propose(
     setup: &Setup,
     mut catalog: Catalog,
     transaction: &str,
     fee_payer: &Address,
     stated_steps: &[Vec<u8>],
+    options: &ProposalOptions,
 ) -> Result<Plan, Failure> {
+    let options = options.json();
     let intent = format!(
         r#"{{
   "spec": "sdp-intents@1.0",
@@ -292,7 +337,7 @@ fn propose(
     "member": "{}",
     "multisig": "{}",
     "transactionIndex": "{NEXT_INDEX}",
-    "transaction": {transaction}
+    "transaction": {transaction}{options}
   }}
 }}"#,
         setup.voter, setup.multisig,

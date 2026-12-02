@@ -6,8 +6,8 @@
 //! the index, three bumps, and the ephemeral signers' bumps, then the message: three counts, the
 //! keys, the instructions, and the address table lookups.
 
-use sdp_intents_engine::{ExpandedCheck, StoredSegment};
-use sdp_intents_spec::Address;
+use sdp_intents_engine::{ExpandedCheck, LookupTable, MessageKey, ResolvedKeys, StoredSegment, TableLookup};
+use sdp_intents_spec::{AccountRole, Address};
 
 use crate::SQUADS_BUILDER_PROGRAM;
 
@@ -17,32 +17,36 @@ const VAULT_TRANSACTION_DISCRIMINATOR: [u8; 8] = [0xa8, 0xfa, 0xa2, 0x64, 0x51, 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum NoStoredIntent {
     NotVaultTransaction,
-    /// The message loads keys from lookup tables, which a proposal through the registry never does.
-    LoadsTables,
+    /// The caller passed no table that the message loads keys from, or the table lacks a key.
+    MissingTable,
     /// The first instruction is no check: the transaction was proposed outside the registry.
     Unchecked,
     BadCheck,
 }
 
-/// The witness intent of the vault transaction whose account data is `data`.
-pub fn stored_intent(data: &[u8]) -> Result<Vec<u8>, NoStoredIntent> {
+/// The lookup tables that the stored message of the vault transaction loads keys from, in order.
+pub fn stored_tables(data: &[u8]) -> Result<Vec<Address>, NoStoredIntent> {
     let message = StoredMessage::read(data).ok_or(NoStoredIntent::NotVaultTransaction)?;
 
-    if message.loads_tables {
-        return Err(NoStoredIntent::LoadsTables);
-    }
+    Ok(message.lookups.iter().map(|lookup| lookup.table).collect())
+}
 
+/// The witness intent of the vault transaction whose account data is `data`. `tables` holds each
+/// table of [`stored_tables`].
+pub fn stored_intent(data: &[u8], tables: &[LookupTable<'_>]) -> Result<Vec<u8>, NoStoredIntent> {
+    let message = StoredMessage::read(data).ok_or(NoStoredIntent::NotVaultTransaction)?;
+    let keys = message.resolve(tables)?;
     let first = message.first.ok_or(NoStoredIntent::Unchecked)?;
-    let program = message.keys.get(usize::from(first.program)).ok_or(NoStoredIntent::NotVaultTransaction)?;
+    let program = keys.get(first.program).ok_or(NoStoredIntent::NotVaultTransaction)?;
 
-    if *program != SQUADS_BUILDER_PROGRAM || StoredSegment::of(first.data).is_none() {
+    if program.address != SQUADS_BUILDER_PROGRAM || StoredSegment::of(first.data).is_none() {
         return Err(NoStoredIntent::Unchecked);
     }
 
     let accounts: Vec<Address> = first
         .accounts
         .iter()
-        .map(|index| message.keys.get(usize::from(*index)).copied())
+        .map(|index| keys.get(*index).map(|key| key.address))
         .collect::<Option<_>>()
         .ok_or(NoStoredIntent::BadCheck)?;
     let expanded = ExpandedCheck::read(first.data, &accounts).map_err(|_| NoStoredIntent::BadCheck)?;
@@ -51,17 +55,23 @@ pub fn stored_intent(data: &[u8]) -> Result<Vec<u8>, NoStoredIntent> {
     Ok(check.witness_intent().to_vec())
 }
 
-/// The keys of a stored message, its first instruction, and whether it loads keys from tables.
+/// The static keys of a stored message, its first instruction, and its lookups.
 struct StoredMessage<'d> {
-    keys: Vec<Address>,
+    keys: Vec<MessageKey>,
     first: Option<StoredInstruction<'d>>,
-    loads_tables: bool,
+    lookups: Vec<StoredLookup<'d>>,
 }
 
 struct StoredInstruction<'d> {
     program: u8,
     accounts: &'d [u8],
     data: &'d [u8],
+}
+
+struct StoredLookup<'d> {
+    table: Address,
+    writable: &'d [u8],
+    readonly: &'d [u8],
 }
 
 impl<'d> StoredMessage<'d> {
@@ -74,8 +84,20 @@ impl<'d> StoredMessage<'d> {
 
         reader.take(32 + 32 + 8 + 3)?;
         reader.list(1)?;
-        reader.take(3)?;
-        let keys = reader.list(32)?.as_chunks::<32>().0.iter().copied().map(Address).collect();
+        let [signers, writable_signers, writable_non_signers] = *reader.take(3)?.first_chunk::<3>()?;
+        let role = |index: usize| {
+            let signer = index < usize::from(signers);
+            let writable = match index.checked_sub(usize::from(signers)) {
+                None => index < usize::from(writable_signers),
+                Some(non_signer) => non_signer < usize::from(writable_non_signers),
+            };
+
+            AccountRole::new(writable, signer)
+        };
+        let keys = reader.list(32)?.as_chunks::<32>().0;
+        let keys = keys.iter().enumerate().map(|(index, key)| MessageKey { address: Address(*key), role: role(index) });
+        let keys = keys.collect();
+
         let instructions = reader.u32()?;
         let first = match instructions {
             0 => None,
@@ -89,7 +111,31 @@ impl<'d> StoredMessage<'d> {
             reader.list(1)?;
         }
 
-        Some(Self { keys, first, loads_tables: reader.u32()? != 0 })
+        let lookups = (0..reader.u32()?)
+            .map(|_| {
+                let table = Address(*reader.take(32)?.first_chunk::<32>()?);
+
+                Some(StoredLookup { table, writable: reader.list(1)?, readonly: reader.list(1)? })
+            })
+            .collect::<Option<_>>()?;
+
+        Some(Self { keys, first, lookups })
+    }
+
+    /// Every key of the message by account index, with each lookup's keys from its table.
+    fn resolve(&self, tables: &[LookupTable<'_>]) -> Result<ResolvedKeys, NoStoredIntent> {
+        let lookups = self
+            .lookups
+            .iter()
+            .map(|lookup| {
+                let table = tables.iter().find(|table| table.address == lookup.table);
+                let table = table.ok_or(NoStoredIntent::MissingTable)?;
+
+                Ok(TableLookup { addresses: table.addresses, writable: lookup.writable, readonly: lookup.readonly })
+            })
+            .collect::<Result<Vec<_>, NoStoredIntent>>()?;
+
+        ResolvedKeys::resolve(self.keys.iter().copied(), &lookups).map_err(|_| NoStoredIntent::MissingTable)
     }
 }
 

@@ -69,7 +69,7 @@ impl<'c> Build<'c, '_> {
             self.read_outcomes(&outcomes, &names);
         }
 
-        Some(Recipe { kind: RecipeKind::Flow, url: Vec::new(), shielded: None })
+        Some(Recipe { kind: RecipeKind::Flow, url: Vec::new(), shielded: None, stable_build: false })
     }
 
     /// `{ "<name>": { <condition>, "message"?: …, "outputs"?: { "<landed output>": "{event.<path>}" } } }`.

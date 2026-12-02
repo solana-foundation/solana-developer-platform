@@ -32,7 +32,7 @@ impl Build<'_, '_> {
 
         self.read_outputs = read.into_iter().collect::<Option<Vec<_>>>()?;
 
-        Some(Recipe { kind: RecipeKind::Read, url: Vec::new(), shielded: None })
+        Some(Recipe { kind: RecipeKind::Read, url: Vec::new(), shielded: None, stable_build: false })
     }
 
     fn read_output_entry(&mut self, node: &Node<'_>, value_type: sdp_intents_spec::ValueType) -> Option<ReadOutputV1> {

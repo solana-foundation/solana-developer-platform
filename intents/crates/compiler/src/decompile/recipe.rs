@@ -90,6 +90,7 @@ impl Document<'_, '_> {
         Ok(sparse_object([
             ("kind", Some(Value::from("program"))),
             ("program", Some(Value::from(self.program(call)?))),
+            ("stableBuild", self.view.stable_build()?.then(|| Value::from(true))),
             ("accounts", Some(Value::Array(self.accounts(declared)?))),
             ("data", Some(Value::Array(self.segments(call)?))),
             ("outputs", self.output_bindings()?),

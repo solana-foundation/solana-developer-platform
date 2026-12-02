@@ -71,7 +71,9 @@ pub enum Built<T = CheckedSegment> {
     MoreAccounts(Vec<Address>),
 }
 
-/// Builds one stated intent, or a step of a stated flow. A static recipe builds here.
+/// Builds one stated intent, or a step of a stated flow. A static recipe builds here. Each check
+/// builds the intent again when the transaction runs, so the builder refuses a build that is not
+/// stable (`sdp_intents_spec::Implementation::stable_build`).
 pub fn build_one(
     chain: &ViewChain<'_>,
     versions: Versions<'_>,
@@ -83,6 +85,10 @@ pub fn build_one(
     let payers = Payers { fee: vault, rent: vault };
     let mut recipe =
         Recipe::parse_published(interface, implementation, intent, payers).map_err(|_| Refusal::BadIntent)?;
+
+    if !recipe.implementation().stable_build().map_err(|_| Refusal::BadIntent)? {
+        return Err(Refusal::UnstableBuild.into());
+    }
 
     if let Resolution::Missing(missing) = recipe.resolve(chain).map_err(|_| Refusal::BadIntent)? {
         return Ok(Built::MoreAccounts(missing.addresses().copied().collect()));

@@ -192,8 +192,8 @@ impl Segment<'_, '_> {
     }
 }
 
-/// `check_intent`'s data: the stored check's fields, a layout with no snapshots, no checks, and no
-/// expiry, and the indexed instructions. A stored intent has no witnesses and no labels.
+/// `check_intent`'s data: the stored check's fields, a layout with no snapshots and no checks, and
+/// the indexed instructions. A stored intent has no witnesses and no labels.
 fn check_data(args: &StoredCheck<'_>, intent: &[u8], instructions: &[u8]) -> Result<Vec<u8>> {
     let vec = |bytes: &[u8]| -> Result<Vec<u8>> {
         let len = u32::try_from(bytes.len()).map_err(|_| VerifyError::BadData)?;
@@ -202,7 +202,6 @@ fn check_data(args: &StoredCheck<'_>, intent: &[u8], instructions: &[u8]) -> Res
     };
     let rent_cap = 0u64.to_le_bytes();
     let counts = [args.guarded, 0, args.built, 0];
-    let no_expiry = u64::MAX.to_le_bytes();
 
     Ok([
         &CHECK_INTENT[..],
@@ -212,7 +211,7 @@ fn check_data(args: &StoredCheck<'_>, intent: &[u8], instructions: &[u8]) -> Res
         &vec(args.builder_bumps)?,
         &rent_cap,
         &counts,
-        &no_expiry,
+        &args.expires_at.to_le_bytes(),
         &[args.chain_len],
         &vec(instructions)?,
         &vec(&[])?,

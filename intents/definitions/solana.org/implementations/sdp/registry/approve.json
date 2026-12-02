@@ -1,5 +1,5 @@
 {
-  "spec": "sdp-intents@1.0",
+  "spec": "sdp-intents@1.5",
   "kind": "implementation",
   "id": "solana.org/sdp.registry.approve",
   "version": "1.0.0",
@@ -9,6 +9,7 @@
   "recipe": {
     "kind": "program",
     "program": "9sgttDZ2vnzb85HWuQbx8vy6Boga32zpP5QRZ7UtbWpp",
+    "stableBuild": true,
     "accounts": [
       {
         "name": "authority",

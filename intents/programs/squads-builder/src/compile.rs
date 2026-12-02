@@ -4,7 +4,9 @@
 
 use alloc::vec::Vec;
 
-use sdp_intents_engine::{squads_message, MessageInstruction, SquadsMessageError, StoredCheck};
+use sdp_intents_engine::{
+    squads_message_with_tables, LookupTable, MessageInstruction, SquadsMessageError, StoredCheck,
+};
 use sdp_intents_spec::{AccountRole, Address, REGISTRY_PROGRAM};
 
 use crate::refusal::Refusal;
@@ -63,24 +65,36 @@ pub struct StoredFlow<'f> {
     pub(crate) implementation: Address,
 }
 
+/// What every stored check of one proposal shares. `expires_at` is the proposer's expiry, or
+/// `NO_EXPIRY`. The stored message loads keys from `tables`, and each check names them to read it.
+pub struct StoredProposal<'p> {
+    pub(crate) accounts: StoredAccounts,
+    pub(crate) flow: Option<StoredFlow<'p>>,
+    pub(crate) expires_at: u64,
+    pub(crate) tables: &'p [LookupTable<'p>],
+}
+
 /// The compact message of the segments.
-pub fn compile(
-    segments: &[CheckedSegment],
-    accounts: &StoredAccounts,
-    flow: Option<&StoredFlow<'_>>,
-) -> Result<Vec<u8>, Refusal> {
+pub fn compile(segments: &[CheckedSegment], proposal: &StoredProposal<'_>) -> Result<Vec<u8>, Refusal> {
     let mut stored = Vec::new();
 
     for (position, segment) in segments.iter().enumerate() {
         let at = u8::try_from(stored.len()).map_err(|_| Refusal::TooLarge)?;
-        stored.push(segment.check(at, accounts, flow, position == 0)?);
+        stored.push(segment.check(at, proposal, position == 0)?);
         stored.extend(segment.instructions.iter().map(BuiltInstruction::clone_whole));
     }
 
-    match squads_message(&stored, &[accounts.vault, accounts.binding]) {
+    let accounts = &proposal.accounts;
+
+    match squads_message_with_tables(&stored, &[accounts.vault, accounts.binding], proposal.tables) {
         Ok(message) => Ok(message.bytes),
         Err(SquadsMessageError::NotMultisigSigner) => Err(Refusal::NotVaultSigner),
-        Err(_) => Err(Refusal::TooLarge),
+        Err(SquadsMessageError::UnusedTable) => Err(Refusal::UnusedTable),
+        Err(
+            SquadsMessageError::TooManyAccounts
+            | SquadsMessageError::TooManyInstructions
+            | SquadsMessageError::DataTooLong,
+        ) => Err(Refusal::TooLarge),
     }
 }
 
@@ -92,13 +106,9 @@ impl BuiltInstruction {
 
 impl CheckedSegment {
     /// The segment's `verify_intent_v1` at position `at` of the stored message.
-    fn check(
-        &self,
-        at: u8,
-        accounts: &StoredAccounts,
-        flow: Option<&StoredFlow<'_>>,
-        first: bool,
-    ) -> Result<BuiltInstruction, Refusal> {
+    fn check(&self, at: u8, proposal: &StoredProposal<'_>, first: bool) -> Result<BuiltInstruction, Refusal> {
+        let accounts = &proposal.accounts;
+        let flow = proposal.flow.as_ref();
         let witness = match flow {
             Some(flow) if first => flow.intent,
             Some(_) | None => &[],
@@ -107,9 +117,10 @@ impl CheckedSegment {
         let check = StoredCheck {
             at,
             built: u8::try_from(self.instructions.len()).map_err(|_| Refusal::TooLarge)?,
-            tables: 0,
+            tables: u8::try_from(proposal.tables.len()).map_err(|_| Refusal::TooLarge)?,
             chain_len: u8::try_from(self.chain.len()).map_err(|_| Refusal::TooLarge)?,
             guarded: u8::try_from(self.guarded.len()).map_err(|_| Refusal::TooLarge)?,
+            expires_at: proposal.expires_at,
             roles: &roles,
             intent: &self.intent,
             outputs: &self.outputs,
@@ -126,6 +137,7 @@ impl CheckedSegment {
         let payers = [(accounts.vault, AccountRole::ReadonlySigner); 2];
         let passed: Vec<(Address, AccountRole)> = own
             .into_iter()
+            .chain(proposal.tables.iter().map(|table| readonly(&table.address)))
             .chain(flow.map(|flow| readonly(&flow.implementation)))
             .chain(payers)
             .chain(self.indexes_and_versions.iter().map(readonly))

@@ -21,6 +21,8 @@ pub(super) struct Recipe {
     pub(super) url: Vec<u8>,
     /// Set for a shielded recipe.
     pub(super) shielded: Option<ShieldedDocV1>,
+    /// A program recipe's `stableBuild`: its builder reads only state that the signer controls.
+    pub(super) stable_build: bool,
 }
 
 impl Build<'_, '_> {
@@ -65,7 +67,7 @@ impl Build<'_, '_> {
             self.read_output_bindings(&outputs);
         }
 
-        Some(Recipe { kind: RecipeKind::Static, url: Vec::new(), shielded: None })
+        Some(Recipe { kind: RecipeKind::Static, url: Vec::new(), shielded: None, stable_build: false })
     }
 
     /// `{ "url": "…", "returns": "instructions" | "transaction" | "outputs", "accounts": { … }, "outputs": { … } }`.
@@ -100,7 +102,7 @@ impl Build<'_, '_> {
             self.read_output_bindings(&outputs);
         }
 
-        Some(Recipe { kind: returns?, url: url?, shielded: None })
+        Some(Recipe { kind: returns?, url: url?, shielded: None, stable_build: false })
     }
 
     /// `{ "protocol", "pool", "circuit", "accounts", "notes", "deposits", "withdrawals" }`. The first
@@ -147,7 +149,7 @@ impl Build<'_, '_> {
             circuit: circuit?,
         };
 
-        Some(Recipe { kind: RecipeKind::Shielded, url: Vec::new(), shielded: Some(doc) })
+        Some(Recipe { kind: RecipeKind::Shielded, url: Vec::new(), shielded: Some(doc), stable_build: false })
     }
 
     /// The entries of one list, each stored as an instruction of the pool. Returns how many it read.
@@ -283,7 +285,9 @@ impl Build<'_, '_> {
         };
         self.instructions.push(instruction);
 
-        Some(Recipe { kind: RecipeKind::Program, url: Vec::new(), shielded: None })
+        let stable_build = object.field("stableBuild").map_or(Some(false), |stable| stable.bool(self.sink))?;
+
+        Some(Recipe { kind: RecipeKind::Program, url: Vec::new(), shielded: None, stable_build })
     }
 
     /// `{ "program": "…", "accounts": ["source", …], "data": [ … ] }`.

@@ -86,20 +86,23 @@ struct Build<'c, 's> {
 pub(crate) struct Later {
     pub(crate) spec_1_2: bool,
     pub(crate) spec_1_3: bool,
+    pub(crate) spec_1_5: bool,
 }
 
 impl Later {
-    /// An implementation with events, landed outputs, or outcomes states spec 1.3, which adds them.
+    /// A stable build states spec 1.5, which adds it. An implementation with events, landed outputs,
+    /// or outcomes states spec 1.3, which adds them.
     /// One with names or a stated payer states spec 1.2. A flow, a shielded recipe, and a static read
     /// state spec 1.1, which adds their extension, and every other implementation states 1.0.
     pub(crate) fn spec(self, recipe: RecipeKind) -> &'static str {
         let extended = matches!(recipe, RecipeKind::Flow | RecipeKind::Shielded | RecipeKind::Read);
 
-        spec_of_minor(match (self.spec_1_3, self.spec_1_2, extended) {
-            (true, _, _) => 3,
-            (false, true, _) => 2,
-            (false, false, true) => 1,
-            (false, false, false) => 0,
+        spec_of_minor(match (self.spec_1_5, self.spec_1_3, self.spec_1_2, extended) {
+            (true, _, _, _) => 5,
+            (false, true, _, _) => 3,
+            (false, false, true, _) => 2,
+            (false, false, false, true) => 1,
+            (false, false, false, false) => 0,
         })
     }
 }

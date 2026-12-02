@@ -87,18 +87,18 @@ pub use value_type::{BaseType, ValueType};
 pub mod wire {
     pub use crate::circuit::CircuitDocV1;
     pub use crate::document::{
-        DocumentHeaderV1, DocumentIdV1, DocumentKind, SemverV1, EXTENSION_MINOR, LANDED_MINOR, MAGIC, NAMES_MINOR,
-        SPEC_MAJOR, SPEC_MINOR, SUGGESTIONS_MINOR,
+        DocumentHeaderV1, DocumentIdV1, DocumentKind, SemverV1, BUILD_MINOR, EXTENSION_MINOR, LANDED_MINOR, MAGIC,
+        NAMES_MINOR, SPEC_MAJOR, SPEC_MINOR, SUGGESTIONS_MINOR,
     };
     pub use crate::implementation::{
         AccountV1, AppliesV1, ConditionV1, DocumentRefV1, FlowDocV1, ImplementationDocV1, InstructionV1,
         OutputBindingV1, ReadDocV1, ReadOutputV1, SegmentV1, ShieldedDocV1, StepInputV1, StepV1, NO_CONDITION,
         STEP_FACT_NULLIFIERS,
     };
+    pub use crate::implementation::{BuildDocV1, NameV1, NamesDocV1, BUILD_STABLE};
     pub use crate::implementation::{
         EventFieldV1, EventFilterV1, EventTypeV1, EventV1, LandedDocV1, LandedV1, OutcomeOutputV1, OutcomeV1,
     };
-    pub use crate::implementation::{NameV1, NamesDocV1};
     pub use crate::intent::IntentDocV1;
     pub use crate::interface::{
         InputKindV1, InputV1, InterfaceDocV1, InterfaceExtensionV1, InterfaceLandedV1, InterfaceSuggestionsV1,

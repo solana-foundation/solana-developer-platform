@@ -4,10 +4,11 @@
 //! could.
 
 use anchor_v2_testing::{Keypair, Signer};
-use sdp_intents_engine::{squads_message, ExpandedCheck, MessageInstruction, MessageKey, StoredSegment};
+use sdp_intents_engine::{squads_message, ExpandedCheck, LookupTable, MessageInstruction, MessageKey, StoredSegment};
 use sdp_intents_spec::{AccountRole, Address as SpecAddress};
 use sdp_intents_squads::{VaultTransaction, ALL_PERMISSIONS};
 
+use super::lookup::TABLE_HEADER;
 use super::*;
 use crate::svm::send_plan;
 
@@ -42,12 +43,26 @@ fn execute_directly(setup: &mut Setup, index: u64, message: &Compact, member: &K
     send(&mut setup.svm, member, &[execute], &[member])
 }
 
-/// The intent that the stored transaction at `index` holds for a vote's witness.
+/// The intent that the stored transaction at `index` holds for a vote's witness, with the keys of
+/// each lookup table that its message loads from.
 pub(super) fn stored_intent(setup: &Setup, index: u64) -> Result<Vec<u8>, Failure> {
     let transaction = squads::transaction_address(&spec_address(&setup.multisig), index).map_err(failure)?;
     let account = setup.svm.get_account(&solana(&transaction)).ok_or_else(|| failure("no transaction".to_owned()))?;
+    let reason = |reason: squads::NoStoredIntent| failure(format!("{reason:?}"));
+    let addresses = squads::stored_tables(&account.data).map_err(reason)?;
+    let held: Vec<(SpecAddress, Vec<SpecAddress>)> = addresses
+        .iter()
+        .map(|table| {
+            let account = setup.svm.get_account(&solana(table)).ok_or_else(|| failure("no table".to_owned()))?;
+            let keys = account.data.get(TABLE_HEADER..).unwrap_or_default().as_chunks::<32>().0;
 
-    squads::stored_intent(&account.data).map_err(|reason| failure(format!("{reason:?}")))
+            Ok((*table, keys.iter().copied().map(SpecAddress).collect()))
+        })
+        .collect::<Result<_, Failure>>()?;
+    let tables: Vec<LookupTable<'_>> =
+        held.iter().map(|(address, addresses)| LookupTable { address: *address, addresses }).collect();
+
+    squads::stored_intent(&account.data, &tables).map_err(reason)
 }
 
 /// The registry and the Squads builder both number their errors from 6000, so a test names the
@@ -150,9 +165,60 @@ fn the_check_refuses_roles_that_differ_from_the_builders() {
     assert_eq!(lamports(&setup.svm, &setup.to), 0);
 }
 
+/// The proposer's expiry: the proposal and a vote name it, and once it passes a vote refuses the
+/// transaction and the registry refuses its check.
+#[test]
+fn the_check_refuses_to_run_after_the_proposers_expiry() {
+    let (mut setup, member) = keypair_setup(ALL_PERMISSIONS).unwrap();
+    let now = u64::try_from(setup.svm.get_sysvar::<solana_clock::Clock>().unix_timestamp).unwrap();
+    let expires_at = now + 3_600;
+    let refuses = format!("{CHECKED}, and refuses it after {}", sdp_intents_render::utc_time(expires_at));
+
+    let options = ProposalOptions { expires_at: Some(expires_at), ..ProposalOptions::default() };
+    let plan = propose_transfer(&setup, &member.pubkey(), Transfer::Static, &options).unwrap();
+    assert!(plan.message.contains(&format!("to {}; {refuses}", setup.to)), "{}", plan.message);
+    send_plan(&mut setup.svm, &plan, &[&member]).unwrap();
+    let message = Compact::of_plan(&plan).unwrap();
+
+    let vote = vote_plan(&setup, Vote::Approve, NEXT_INDEX, &member.pubkey()).unwrap();
+    assert!(vote.message.contains(&refuses), "{}", vote.message);
+    send_plan(&mut setup.svm, &vote, &[&member]).unwrap();
+
+    let mut clock = setup.svm.get_sysvar::<solana_clock::Clock>();
+    clock.unix_timestamp = i64::try_from(expires_at + 1).unwrap();
+    setup.svm.set_sysvar(&clock);
+
+    let refused = vote_plan(&setup, Vote::Execute, NEXT_INDEX, &member.pubkey()).unwrap_err();
+    assert!(refused.to_string().contains("expired"), "{refused}");
+
+    let failed = execute_directly(&mut setup, NEXT_INDEX, &message, &member).unwrap_err();
+    assert!(failed.is(registry::RegistryError::IntentExpired) && failed_in(&failed, &registry::ID), "{failed}");
+    assert_eq!(lamports(&setup.svm, &setup.to), 0);
+}
+
+#[test]
+fn the_builder_refuses_an_expiry_that_has_passed() {
+    let (setup, member) = keypair_setup(ALL_PERMISSIONS).unwrap();
+    let now = u64::try_from(setup.svm.get_sysvar::<solana_clock::Clock>().unix_timestamp).unwrap();
+
+    let options = ProposalOptions { expires_at: Some(now), ..ProposalOptions::default() };
+    let refused = propose_transfer(&setup, &member.pubkey(), Transfer::Static, &options).unwrap_err();
+    assert!(refused.to_string().contains("expired"), "{refused}");
+}
+
+/// The paid transfer's implementation states no stable build, so a check could fail when the
+/// transaction runs, and the builder refuses to store it.
+#[test]
+fn the_builder_refuses_a_build_that_is_not_stable() {
+    let (setup, member) = keypair_setup(ALL_PERMISSIONS).unwrap();
+
+    let refused = propose_plan_of(&setup, &member.pubkey(), Transfer::UnstableBuilder).unwrap_err();
+    assert!(refused.to_string().contains("unstableBuild"), "{refused}");
+}
+
 /// A vault transaction's message in Squads' compact form, as `vault_transaction_create` takes it.
 #[derive(Clone)]
-struct Compact {
+pub(super) struct Compact {
     keys: Vec<MessageKey>,
     instructions: Vec<CompactInstruction>,
 }
@@ -173,7 +239,12 @@ struct OwnedCheck {
 impl Compact {
     /// The message that the proposal's `vault_transaction_create` holds: the vault index, the
     /// ephemeral signers, the message's length, then the message.
-    fn of_plan(plan: &Plan) -> Result<Self, Failure> {
+    pub(super) fn of_plan(plan: &Plan) -> Result<Self, Failure> {
+        Self::parse(Self::stored_bytes(plan)?).ok_or_else(|| failure("the stored message does not parse".to_owned()))
+    }
+
+    /// The bytes of the message, which can load keys from tables.
+    pub(super) fn stored_bytes(plan: &Plan) -> Result<&[u8], Failure> {
         let create = sdp_intents_registry_client::instruction_discriminator("vault_transaction_create");
         let data = plan
             .transaction
@@ -184,9 +255,12 @@ impl Compact {
             .ok_or_else(|| failure("the proposal creates no vault transaction".to_owned()))?;
         // The create ends with an absent memo.
         let message = data.get(8 + 2 + 4..).and_then(|rest| rest.split_last()).map(|(_, message)| message);
-        let message = message.ok_or_else(|| failure("short create".to_owned()))?;
+        message.ok_or_else(|| failure("short create".to_owned()))
+    }
 
-        Self::parse(message).ok_or_else(|| failure("the stored message does not parse".to_owned()))
+    /// The static keys of the message, which loads no keys from tables.
+    pub(super) fn keys(&self) -> &[MessageKey] {
+        &self.keys
     }
 
     fn parse(bytes: &[u8]) -> Option<Self> {

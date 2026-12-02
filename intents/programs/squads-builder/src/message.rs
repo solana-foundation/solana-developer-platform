@@ -21,8 +21,10 @@ use crate::squads::Reader;
 
 const ADDRESS_LOOKUP_TABLE_PROGRAM: ProgramAddress =
     ProgramAddress::from_str_const("AddressLookupTab1e1111111111111111111111111");
-/// A lookup table holds a 56-byte header before its addresses.
+/// A lookup table holds a 56-byte header before its addresses: its type, its deactivation slot, and
+/// fields that a reader does not need.
 const LOOKUP_TABLE_HEADER: usize = 56;
+const DEACTIVATION_SLOT: core::ops::Range<usize> = 4..12;
 
 /// One lookup of the message: the table, and the indexes in it of the keys that it loads.
 struct Lookup<'d> {
@@ -150,6 +152,23 @@ impl<'d> StoredMessage<'d> {
         let tables = self.lookups.iter().map(|lookup| lookup.table).collect();
 
         LoadedMessage { keys, tables, instructions: self.instructions }.checked()
+    }
+}
+
+/// The addresses of `table`, which must be an active lookup table. Its program closes a deactivated
+/// table, and a stored message that loads from a closed table cannot run.
+pub fn active_table_addresses<'d>(table: &AccountView, data: &'d [u8]) -> Result<&'d [Address], Refusal> {
+    let active = data.get(DEACTIVATION_SLOT) == Some(&u64::MAX.to_le_bytes()[..]);
+
+    if !table.owned_by(&ADDRESS_LOOKUP_TABLE_PROGRAM) || !active {
+        return Err(Refusal::BadTable);
+    }
+
+    let (addresses, rest) = data.get(LOOKUP_TABLE_HEADER..).ok_or(Refusal::BadTable)?.as_chunks::<32>();
+
+    match rest.is_empty() {
+        true => Ok(bytemuck::cast_slice(addresses)),
+        false => Err(Refusal::BadTable),
     }
 }
 

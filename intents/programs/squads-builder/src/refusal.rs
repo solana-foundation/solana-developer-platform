@@ -25,6 +25,11 @@ pub enum Refusal {
     NotBindable,
     Uncovered,
     ReentersBuilder,
+    Expired,
+    BadCheck,
+    UnstableBuild,
+    UnusedTable,
+    BadTable,
 }
 
 impl sdp_intents_builder::refusal::Refusal for Refusal {
@@ -52,6 +57,11 @@ impl sdp_intents_builder::refusal::Refusal for Refusal {
             Self::NotBindable => "notBindable",
             Self::Uncovered => "uncovered",
             Self::ReentersBuilder => "reentersBuilder",
+            Self::Expired => "expired",
+            Self::BadCheck => "badCheck",
+            Self::UnstableBuild => "unstableBuild",
+            Self::UnusedTable => "unusedTable",
+            Self::BadTable => "badTable",
         }
     }
 
@@ -81,6 +91,11 @@ impl sdp_intents_builder::refusal::Refusal for Refusal {
             Self::NotBindable => "the stored transaction has no ephemeral signer to bind its checks to",
             Self::Uncovered => "an instruction of the stored transaction is outside every checked segment",
             Self::ReentersBuilder => "the stated intent's builder is the Squads builder, which its check cannot call",
+            Self::Expired => "the expiry of the proposal or of its stored checks has passed",
+            Self::BadCheck => "a stored check of the transaction does not parse",
+            Self::UnstableBuild => "the stated intent's build reads state that can change before the transaction runs",
+            Self::UnusedTable => "a lookup table loads no key of the stored transaction",
+            Self::BadTable => "an account is not an active address lookup table",
         }
     }
 }

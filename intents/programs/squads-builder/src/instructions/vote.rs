@@ -10,20 +10,18 @@ use pinocchio::account::Ref;
 use sdp_intents_builder::payer::{payer_for, SquadsV4};
 use sdp_intents_builder::programs::SYSTEM;
 use sdp_intents_builder::{Build, Meta};
+use sdp_intents_engine::{ExpandedCheck, NO_EXPIRY};
 use sdp_intents_spec::Address as SpecAddress;
 
+use crate::checks_output;
 use crate::config::{ConfigTransaction, MembersChange};
-use crate::message::{LoadedMessage, StoredMessage};
+use crate::message::{LoadedInstruction, LoadedMessage, StoredMessage};
 use crate::refusal::{finish, Refusal, Stop};
-use crate::segments::{coverage, Coverage};
+use crate::segments::{coverage, Coverage, Segment};
 use crate::squads::{
     multisig_len, Multisig, Proposal, VaultTransaction, ACTIVE, APPROVED, CONFIG_TRANSACTION_EXECUTE, EXECUTE,
     PROPOSAL_APPROVE, SQUADS, VAULT_TRANSACTION_EXECUTE, VOTE,
 };
-
-/// What checks a vault transaction when it runs: its stored checks, or nothing.
-const CHECKED: &str = "the registry checks it again when it runs";
-const NOT_CHECKED: &str = "nothing checks it when it runs";
 
 /// The accounts of an approval and an execution.
 #[derive(Accounts)]
@@ -92,12 +90,13 @@ impl Vote {
                 match coverage(&instructions, binding.as_ref())? {
                     Coverage::Bare => {
                         build.output(&message.instructions_hash(0..instructions.len())?);
-                        build.output_bytes(NOT_CHECKED.as_bytes())?;
+                        build.output_bytes(checks_output::not_checked().as_bytes())?;
                     }
                     Coverage::Checked(segments) => {
+                        let expires_at = unexpired(&instructions, &segments)?;
                         let spans = segments.into_iter().flat_map(|segment| segment.span);
                         build.output(&message.instructions_hash(spans)?);
-                        build.output_bytes(CHECKED.as_bytes())?;
+                        build.output_bytes(checks_output::checked(expires_at).as_bytes())?;
                     }
                 }
 
@@ -221,6 +220,26 @@ fn executable(settings: &Multisig, proposal: &Proposal<'_>) -> core::result::Res
     }
 
     Ok(())
+}
+
+/// The earliest expiry of the stored checks, which must be in the future. The registry refuses a
+/// segment after its check's expiry, so the transaction cannot run after the earliest one.
+fn unexpired(instructions: &[LoadedInstruction<'_>], segments: &[Segment]) -> core::result::Result<u64, Stop> {
+    let expiry = |segment: &Segment| {
+        let check = instructions.get(segment.check).ok_or(Refusal::BadCheck)?;
+        let accounts: alloc::vec::Vec<SpecAddress> = check.accounts.iter().map(|key| key.address).collect();
+        let expanded = ExpandedCheck::read(check.data, &accounts).map_err(|_| Refusal::BadCheck)?;
+
+        Ok::<u64, Refusal>(expanded.check().map_err(|_| Refusal::BadCheck)?.expires_at)
+    };
+    let earliest = segments.iter().map(expiry).collect::<core::result::Result<alloc::vec::Vec<u64>, Refusal>>()?;
+    let earliest = earliest.into_iter().min().unwrap_or(NO_EXPIRY);
+    let now = u64::try_from(Clock::get()?.unix_timestamp).map_err(|_| Refusal::Expired)?;
+
+    match earliest > now {
+        true => Ok(earliest),
+        false => Err(Refusal::Expired.into()),
+    }
 }
 
 /// The stored message with the keys that its tables load, or `None` once the build asked for the

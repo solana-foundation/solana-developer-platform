@@ -1,5 +1,5 @@
 {
-  "spec": "sdp-intents@1.0",
+  "spec": "sdp-intents@1.5",
   "kind": "implementation",
   "id": "solana.org/pmp.program.setIdl",
   "version": "1.0.0",
@@ -15,6 +15,7 @@
   "recipe": {
     "kind": "program",
     "program": "Ecgr4K3WxTw2DCXZ592LjkHTS9vuU2vVqW4QNEoeMSwq",
+    "stableBuild": true,
     "accounts": [
       {
         "name": "authority",

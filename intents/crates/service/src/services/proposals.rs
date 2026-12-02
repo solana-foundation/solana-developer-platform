@@ -5,8 +5,9 @@
 //!
 //! Anyone can propose a transaction with a check, so a found witness is only a candidate. The
 //! planner checks that it builds the stored instructions, and the service keeps it only after a
-//! plan accepts it. A read costs one `getMultipleAccounts` for the transaction, and at most one for
-//! the stated intent's documents and organizations. A kept witness costs no call.
+//! plan accepts it. A read costs one `getMultipleAccounts` for the transaction, one for its lookup
+//! tables when its message loads keys from them, and at most one for the stated intent's documents
+//! and organizations. A kept witness costs no call.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -16,6 +17,7 @@ use serde_json::{json, Value};
 use sdp_intents_chain::{CachedRpc, Freshness};
 use sdp_intents_client::json::{base58, from_base58};
 use sdp_intents_compiler::{decompile_intent, IdRange, IntentDocumentBytes, Organizations};
+use sdp_intents_engine::LookupTable;
 use sdp_intents_spec::wire::{DocumentIdV1, DocumentKind};
 use sdp_intents_spec::{Address, Intent};
 use sdp_intents_squads::NoStoredIntent;
@@ -144,14 +146,19 @@ pub async fn add_found_witnesses(
 async fn proposed_witness(chain: &CachedRpc, stored: &StoredTransaction) -> Result<Value, ServiceError> {
     let account = chain.accounts(&[stored.account], Freshness::Published).await?.into_iter().next().flatten();
     let account = account.ok_or_else(|| stored.needs_witness("the cluster holds no such transaction"))?;
-    let stated = sdp_intents_squads::stored_intent(&account.data).map_err(|reason| {
+    let no_intent = |reason| {
         stored.needs_witness(match reason {
             NoStoredIntent::NotVaultTransaction => "the account is not a Squads vault transaction",
-            NoStoredIntent::LoadsTables => "it loads keys from lookup tables",
+            NoStoredIntent::MissingTable => "a lookup table that it loads keys from lacks a key",
             NoStoredIntent::Unchecked => "no intent proposed it",
             NoStoredIntent::BadCheck => "its check does not parse",
         })
-    })?;
+    };
+    let addresses = sdp_intents_squads::stored_tables(&account.data).map_err(no_intent)?;
+    let fetched = crate::planning::lookup_tables(chain, &addresses).await?;
+    let tables: Vec<LookupTable<'_>> =
+        fetched.iter().map(|table| LookupTable { address: table.address, addresses: &table.addresses }).collect();
+    let stated = sdp_intents_squads::stored_intent(&account.data, &tables).map_err(no_intent)?;
 
     witness_json(chain, &stated, &stored.vault).await
 }

@@ -85,6 +85,7 @@ fn vault_message(instructions: &[Instruction], vault: &Address) -> Result<Squads
             SquadsMessageError::TooManyAccounts => "a vault transaction names more than 255 accounts",
             SquadsMessageError::TooManyInstructions => "a vault transaction holds more than 255 instructions",
             SquadsMessageError::DataTooLong => "the instruction data exceeds 65,535 bytes",
+            SquadsMessageError::UnusedTable => "a lookup table loads no key of the vault transaction",
         }
         .to_owned()
     })

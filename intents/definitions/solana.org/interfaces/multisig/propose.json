@@ -13,9 +13,13 @@
     { "name": "member", "type": "address", "signer": true },
     { "name": "multisig", "type": "address" },
     { "name": "transactionIndex", "type": "u64" },
-    { "name": "transaction", "type": "intent" }
+    { "name": "transaction", "type": "intent" },
+    { "name": "expiresAt", "type": "u64", "optional": true },
+    { "name": "lookupTables", "type": { "array": "address" }, "optional": true }
   ],
-  "outputs": [],
+  "outputs": [
+    { "name": "checks", "type": "string" }
+  ],
   "display": "Propose transaction {inputs.transactionIndex} of {inputs.multisig}: {inputs.transaction}",
   "postConditions": [
     { "noOtherOutflows": { "from": "{inputs.member}" },

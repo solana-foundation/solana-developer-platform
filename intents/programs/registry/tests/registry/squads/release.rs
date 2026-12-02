@@ -55,10 +55,19 @@ fn release_setup(setup: &mut Setup) -> Result<ReleaseIntents, Failure> {
 
 /// The proposal of the release at the next index by `setup.voter`.
 fn propose_release(setup: &Setup, intents: &ReleaseIntents, fee_payer: &Address) -> Result<Plan, Failure> {
+    propose_release_with(setup, intents, fee_payer, &ProposalOptions::default())
+}
+
+fn propose_release_with(
+    setup: &Setup,
+    intents: &ReleaseIntents,
+    fee_payer: &Address,
+    options: &ProposalOptions,
+) -> Result<Plan, Failure> {
     let inputs = intents.release.release_inputs(&setup.vault);
     let transaction = stated_text("program.release", "bpf.program.release", &inputs);
 
-    propose(setup, compiled(&setup.organization)?, &transaction, fee_payer, &intents.steps)
+    propose(setup, compiled(&setup.organization)?, &transaction, fee_payer, &intents.steps, options)
 }
 
 fn vote_on_release(setup: &Setup, intents: &ReleaseIntents, vote: Vote, fee_payer: &Address) -> Result<Plan, Failure> {
@@ -154,9 +163,12 @@ fn a_bunker_approves_and_executes_a_release_that_its_owner_read() {
 /// Each send refuses a transaction over the 4,096 bytes of a v1 transaction. These budgets keep a
 /// margin under that limit. The stored transaction holds a check before each step, with the flow's
 /// intent and each step's outputs. The plain proposal also holds the propose intent's
-/// `verify_intent` and its assertions. The bunker's compact invocation references its accounts.
+/// `verify_intent` and its assertions. The bunker's compact invocation references its accounts. A
+/// table holds each key of the stored message in one byte.
 const PLAIN_PROPOSAL_BUDGET: usize = 4_000;
 const BUNKER_PROPOSAL_BUDGET: usize = 4_000;
+/// A plain proposal whose stored message loads every key that it can from one table.
+const TABLE_PROPOSAL_BUDGET: usize = 3_600;
 
 #[test]
 fn a_release_proposal_fits_a_v1_transaction_with_a_margin() {
@@ -174,4 +186,13 @@ fn a_release_proposal_fits_a_v1_transaction_with_a_margin() {
     let plain = propose_release(&setup, &intents, &relayer.pubkey()).unwrap();
     let plain_size = sdp_intents_program_testing::v1_size(&plain.transaction).unwrap();
     assert!(plain_size <= PLAIN_PROPOSAL_BUDGET, "{plain_size}");
+
+    let stored = super::checked::Compact::of_plan(&plain).unwrap();
+    let keys = stored.keys().iter().filter(|key| !key.role.signer()).map(|key| solana(&key.address));
+    let table = Address::new_unique();
+    super::lookup::set_table_of(&mut setup, &table, &keys.collect::<Vec<_>>()).unwrap();
+    let options = ProposalOptions { lookup_tables: vec![table], ..ProposalOptions::default() };
+    let with_table = propose_release_with(&setup, &intents, &relayer.pubkey(), &options).unwrap();
+    let table_size = sdp_intents_program_testing::v1_size(&with_table.transaction).unwrap();
+    assert!(table_size <= TABLE_PROPOSAL_BUDGET, "{table_size}");
 }

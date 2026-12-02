@@ -6,9 +6,9 @@
 //! argument is `at` and `built`, so a reader finds every segment of a message without reading the
 //! rest, then the body with each 32-byte value that is one of the check's accounts replaced by a
 //! reference to it (`sdp_intents_bunker_wire::reference_accounts`). The body is `tables`,
-//! `chain_len`, and `guarded`, one byte each, then the span's roles, the intent, the outputs, the
-//! bumps, the builder's bumps, and the witness, each a `u16` length and its bytes. Squads' compact
-//! message bounds an instruction's data by a `u16`.
+//! `chain_len`, and `guarded`, one byte each, and `expires_at`, a `u64`. Then come the span's roles,
+//! the intent, the outputs, the bumps, the builder's bumps, and the witness, each a `u16` length and
+//! its bytes. Squads' compact message bounds an instruction's data by a `u16`.
 
 use alloc::vec::Vec;
 
@@ -17,6 +17,8 @@ use sdp_intents_spec::Address;
 
 /// The Anchor discriminator of `verify_intent_v1`.
 pub const VERIFY_STORED_INTENT: [u8; 8] = [229, 58, 26, 117, 21, 172, 90, 185];
+/// The `expires_at` of a check whose proposer set no expiry. `check_intent` never refuses it.
+pub const NO_EXPIRY: u64 = u64::MAX;
 
 /// The stored check data does not parse.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -33,6 +35,8 @@ pub struct StoredCheck<'a> {
     pub tables: u8,
     pub chain_len: u8,
     pub guarded: u8,
+    /// The Unix time after which `check_intent` refuses the segment, or [`NO_EXPIRY`].
+    pub expires_at: u64,
     /// The builder's role of each account of the segment, in order.
     pub roles: &'a [u8],
     /// The segment's intent, or a stated flow's step as the flow's build holds it.
@@ -97,6 +101,7 @@ impl ExpandedCheck {
 
     pub fn check(&self) -> Result<StoredCheck<'_>, BadStoredCheck> {
         let ([tables, chain_len, guarded], rest) = self.body.split_first_chunk::<3>().ok_or(BadStoredCheck)?;
+        let (expires_at, rest) = rest.split_first_chunk::<8>().ok_or(BadStoredCheck)?;
         let mut reader = Reader(rest);
         let check = StoredCheck {
             at: self.at,
@@ -104,6 +109,7 @@ impl ExpandedCheck {
             tables: *tables,
             chain_len: *chain_len,
             guarded: *guarded,
+            expires_at: u64::from_le_bytes(*expires_at),
             roles: reader.vec()?,
             intent: reader.vec()?,
             outputs: reader.vec()?,
@@ -122,9 +128,9 @@ impl ExpandedCheck {
 impl<'a> StoredCheck<'a> {
     /// The instruction's data. `accounts` are the instruction's accounts, in order.
     pub fn write(&self, accounts: &[Address]) -> Result<Vec<u8>, BadStoredCheck> {
-        let fixed = [self.tables, self.chain_len, self.guarded];
+        let fixed = [&[self.tables, self.chain_len, self.guarded][..], &self.expires_at.to_le_bytes()].concat();
         let lists = [self.roles, self.intent, self.outputs, self.bumps, self.builder_bumps, self.witness];
-        let body = lists.iter().try_fold(fixed.to_vec(), |mut body, list| {
+        let body = lists.iter().try_fold(fixed, |mut body, list| {
             let len = u16::try_from(list.len()).map_err(|_| BadStoredCheck)?;
             body.extend_from_slice(&len.to_le_bytes());
             body.extend_from_slice(list);
@@ -173,6 +179,7 @@ mod tests {
             tables: 1,
             chain_len: 4,
             guarded: 0,
+            expires_at: 1_700_000_000,
             roles: &[0, 3, 1],
             intent: &[9; 5],
             outputs: &ACCOUNT.0,

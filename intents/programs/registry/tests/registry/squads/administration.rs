@@ -52,7 +52,7 @@ fn propose_approval(setup: &Setup, fee_payer: &Address) -> Result<Plan, Failure>
     catalog.compile_interface(&read("interfaces/registry/approve")?).map_err(report)?;
     catalog.compile_implementation(&read("implementations/sdp/registry/approve")?).map_err(report)?;
 
-    propose(setup, catalog, &transaction, fee_payer, &[])
+    propose(setup, catalog, &transaction, fee_payer, &[], &ProposalOptions::default())
 }
 
 fn vote_on_approval(setup: &Setup, vote: Vote, fee_payer: &Address) -> Result<Plan, Failure> {

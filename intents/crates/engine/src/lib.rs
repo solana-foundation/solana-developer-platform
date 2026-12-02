@@ -85,10 +85,11 @@ pub use pda::{associated_token_account, find_program_address, program_address, A
 pub use private::{blank_flow_intent, blank_private_inputs};
 pub use recipe::{Bumps, Missing, NamedAta, Recipe, Resolution, StatedIntent};
 #[cfg(any(feature = "alloc", test))]
-pub use squads_check::{BadStoredCheck, ExpandedCheck, StoredCheck, StoredSegment, VERIFY_STORED_INTENT};
+pub use squads_check::{BadStoredCheck, ExpandedCheck, StoredCheck, StoredSegment, NO_EXPIRY, VERIFY_STORED_INTENT};
 #[cfg(any(feature = "alloc", test))]
 pub use squads_message::{
-    squads_message, MessageKey, MissingTableKey, ResolvedKeys, SquadsMessage, SquadsMessageError, TableLookup,
+    squads_message, squads_message_with_tables, LookupTable, MessageKey, MissingTableKey, ResolvedKeys, SquadsMessage,
+    SquadsMessageError, TableLookup, TableMessage,
 };
 pub use stated::{index_address, version_address, StatedVersions};
 pub use value::Bytes;

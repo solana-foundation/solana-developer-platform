@@ -9,7 +9,8 @@ pub const SPEC_MAJOR: u8 = 1;
 /// The latest minor version that a reader knows. 1 adds the flow recipe (`DESIGN.md`, 4.19), the
 /// shielded recipe's extension, and the circuit document (4.17). 2 adds an implementation's names
 /// (4.5). 3 adds landed outputs, event layouts, event conditions, and a flow's outcomes (4.1, 4.19).
-pub const SPEC_MINOR: u8 = 4;
+/// 4 adds an interface's suggestions (4.5). 5 adds whether a program recipe's build is stable (4.7.1).
+pub const SPEC_MINOR: u8 = 5;
 
 /// The minor version that adds each part of the extension area. A writer states the lowest one
 /// that holds its fields, and a reader reads a part only from its version.
@@ -17,6 +18,7 @@ pub const EXTENSION_MINOR: u8 = 1;
 pub const NAMES_MINOR: u8 = 2;
 pub const LANDED_MINOR: u8 = 3;
 pub const SUGGESTIONS_MINOR: u8 = 4;
+pub const BUILD_MINOR: u8 = 5;
 
 wire_code! {
     pub enum DocumentKind {

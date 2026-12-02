@@ -1000,13 +1000,14 @@ that the flow binds and the flow's options, and refuses a step with a `ready` co
 the flow's outcome, then each step's:
 
 ```
-propose Squads transaction 2 of <multisig> as <bunker vault>: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; the verify record of the multisig's vault 0 names <repository> at commit <commit>; the buffer's lamports return to the multisig's vault 0, then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, from metadata buffer <buffer>
+propose Squads transaction 2 of <multisig> as <bunker vault>: release: 1: upgrade program <program> to the executable whose SHA-256 is <hash>, from buffer <buffer>; the verify record of the multisig's vault 0 names <repository> at commit <commit>; the buffer's lamports return to the multisig's vault 0, then 2: set the IDL of program <program> to ... bytes whose SHA-256 is <hash>, from metadata buffer <buffer>; the registry checks it again when it runs
 ```
 
 An approval or an execution names a stored transaction. Its `intent` output is the SHA-256 of
 that transaction's instructions in message form, where each account takes the union of its roles.
-The stored checks of 4.7.1 change nothing, so the hash leaves them out. Its `checks` output says
-what checks the transaction when it runs: the registry, through those checks, or nothing.
+The stored checks, the `verify_intent_v1` instructions of 4.7.1, change nothing, so the hash leaves
+them out. Its `checks` output says what checks the transaction when it runs: the registry, through
+those checks, or nothing.
 The transaction carries a witness: the intent that builds those instructions, and its accounts.
 `verify_intent` and `check_intent_message` build the witness as `check_intent` builds any intent,
 compare its message form with the output, and render its outcome where the message names the
@@ -1051,12 +1052,13 @@ registry.
 3. A stored transaction that loads keys from lookup tables takes a `MoreAccounts` round for the
    tables. Its account indexes run over every table's writable keys, then every table's readonly
    keys. `vault_transaction_execute` takes the loaded accounts table by table, writable then
-   readonly. `ResolvedKeys` (`sdp-intents-engine`) owns both orders. The builder refuses a proposal that does not fit one Squads transaction. Batches wait for
-   a design of approvals across transactions.
+   readonly. `ResolvedKeys` (`sdp-intents-engine`) owns both orders. A proposal loads keys from the
+   proposer's tables (4.7.1). The builder refuses a proposal that does not fit one Squads
+   transaction. Batches wait for a design of approvals across transactions.
 4. An approval with its witness is about 1,560 bytes, so it needs a v1 transaction.
-5. A proposal of `bpf.program.release` is 3,877 bytes, and a bunker's proposal 2,921. Both fit a v1
-   transaction's 4,096 bytes. The tests refuse to send a larger transaction, because LiteSVM runs
-   one of any size.
+5. A proposal of `bpf.program.release` is 3,948 bytes, 3,465 when its stored message loads keys
+   from a table, and a bunker's proposal is 2,993. Each fits a v1 transaction's 4,096 bytes. The
+   tests refuse to send a larger transaction, because LiteSVM runs one of any size.
 
 **Program administration.** `program.upgrade` runs the upgradeable loader's `Upgrade` from a buffer
 (`bpf.program.upgrade`). `program.setIdl` runs the program metadata program's `SetData` on the canonical
@@ -1071,10 +1073,13 @@ message says where the lamports go.
 
 #### 4.7.1 Verification stored in the Squads transaction
 
-Status: stage 1 built. The change is Critical under SDLC §2, because it changes authorization and
-onchain logic, and needs a security review before production.
+Status: stage 1 built, with the proposer's expiry, stable builds, and lookup tables. The change is
+Critical under SDLC §2, because it changes authorization and onchain logic, and needs a security
+review before production.
 
-A proposal stores a check before each intent's instructions, so Squads checks the intent whenever it
+A **stored check** is a `squads-builder.verify_intent_v1` instruction in the vault transaction. It is
+not the registry's `verify_intent`, which runs once in the transaction that proposes or votes. A
+proposal stores a check before each intent's instructions, so Squads checks the intent whenever it
 executes the transaction, from any client:
 
 ```
@@ -1104,7 +1109,8 @@ builder is `squads-builder` reenters it, so the propose builder refuses it (`ree
 
 **Wire.** The check's argument is its position and its segment's length, then a body in the form of
 `sdp-intents-bunker-wire`, which references the check's accounts (`StoredCheck`,
-`sdp-intents-engine`). A stored intent has no expiry. A stated flow verifies each step as its own
+`sdp-intents-engine`). Each check holds the proposer's expiry, which it passes to `check_intent`.
+A stated flow verifies each step as its own
 segment. The first check holds the flow's intent, each check holds its step as the flow's build
 holds it, and the check derives the step's intent from the flow's implementation version. A vote
 checks the steps' binding to the flow through its witness.
@@ -1112,6 +1118,23 @@ checks the steps' binding to the flow through its witness.
 **Approval.** A vote checks the coverage of rule 3, and its `checks` output says that the registry
 checks the transaction again when it runs. A transaction without checks, such as one from the Squads
 app, keeps the caller's witness, and the text says that nothing checks it when it runs.
+
+**Proposer's options.** `multisig.propose` takes two optional inputs:
+
+- `expiresAt`: the Unix time after which every check refuses its segment. The builder refuses a time
+  that has passed. The proposal and each vote say when the registry starts to refuse the
+  transaction, and a vote refuses it after that time.
+- `lookupTables`: tables that the stored message loads keys from. A key that is no signer and no
+  program loads from the first table that holds it. Each check names the tables, so that it can
+  read the stored message. The builder refuses a table that loads no key, and a deactivated table,
+  because its program closes it and the transaction then cannot run.
+
+**Stable builds.** Each check builds its intent again when the transaction runs. A static recipe
+always builds the same instructions. A program recipe states `"stableBuild": true` (spec 1.5) when
+its builder reads only state that the signer controls, such as a buffer whose authority is the vault.
+The propose builder refuses any other recipe (`unstableBuild`), such as a Kamino deposit, which reads
+live state. The flag weakens no check: a false claim makes the check fail when the transaction runs.
+`bpf.program.upgrade`, `pmp.program.setIdl`, and `sdp.registry.approve` state it.
 
 **Stage 2: guarantees.** Stage 1 checks instructions and outputs, not postconditions. In stage 2,
 `verify_intent_v1` creates the snapshot account at ephemeral signer 0 with a transfer, an allocate,
@@ -1123,10 +1146,9 @@ This account belongs to one vault transaction.
 
 **Not built.**
 
-1. Stable builds. Execution builds a program recipe again, so a build that reads state that changes,
-   such as a Kamino deposit, fails at execution. The implementation does not yet state whether its
-   build is stable, and the propose builder does not refuse an unstable one.
-2. A proposer's expiry, and stored messages that load keys from lookup tables.
+1. Stage 2.
+2. A proposal of an unstable build. Stage 2's guards could check its outcome in place of its
+   instructions.
 3. The document IDs of a stored intent take 140 bytes, which the version accounts could supply.
 
 | Dependency | Fails, lies, or disappears |
@@ -1136,11 +1158,14 @@ This account belongs to one vault transaction.
 | `squads-builder` | Its upgrade authority can make the registry check other instructions. |
 | Squads | The vault cannot execute. A compromised Squads can use the vault's authority. |
 | RPC or the service | Proposal or approval can fail. The onchain checks decide authorization. |
+| A lookup table | Closed: the transaction cannot run. A key at an index never changes, so a table cannot change the instructions. |
 
 The tests (`squads/checked.rs`) execute directly through Squads, and refuse a stored instruction
 that the intent does not build, a check that reads another transaction of the vault, a check at
-another position, and roles that differ from the builder's. A release runs five frames deep under a
-bunker, in LiteSVM and on a mainnet fork (`e2e/squads.mjs`).
+another position, roles that differ from the builder's, a check after its expiry, and an unstable
+build. A stored message that loads keys from a table executes, and a table that loads no key is
+refused (`squads/lookup.rs`). A release runs five frames deep under a bunker, in LiteSVM and on a
+mainnet fork (`e2e/squads.mjs`).
 
 ### 4.8 Versions and compatibility
 
@@ -1260,6 +1285,9 @@ versions add these parts:
   `InterfaceLandedV1`, which names the labels list that suggests input values and a table of
   `InputKindV1 { input, kind: PoolRefV1 }` (4.5). An interface that suggests also writes the earlier
   parts, empty when it has none.
+- Spec 1.5: in an implementation, `BuildDocV1 { flags }` after `LandedDocV1`. Flag `1` states that
+  a program recipe's build is stable (4.7.1), and no other recipe sets it. An implementation with a
+  stable build also writes the earlier parts, empty when it has none.
 
 ```rust
 #[repr(C)] pub struct EventV1 { pub name: PoolRefV1, pub program: ValueRefV1, pub discriminator: [u8; 8], pub fields: RangeV1 }
@@ -2413,7 +2441,7 @@ Production is a separate project with its own design document.
 | SDP's ring program with share notes and a float, `check_intent`, `check_intent_after`, and projected state | Private Kamino and Jupiter Lend positions enter and exit on a mainnet fork (4.17). The float refuses a lower balance, a new buffer token account above its bound, a closed one, and a new delegate (`programs/private-earn/src/buffer.rs`). |
 | The bunker and `check_intent_message` | A USDC and a SOL transfer land from a text signature. Other text, a replay, and another key fail (`e2e/bunker.mjs`). |
 | Squads v4 propose, approve, and execute, for a keypair member and a bunker | Each lands in LiteSVM with the mainnet Squads v4 program. A witness, a stated intent, a stored transaction, or a bunker text that differs fails (`programs/registry/tests/registry/squads`). |
-| The stored check of 4.7.1 | A direct Squads execution runs it. A changed instruction, a check that reads another transaction, a moved check, and changed roles fail (`squads/checked.rs`). |
+| The stored check of 4.7.1, the proposer's expiry, stable builds (spec 1.5), and lookup tables | A direct Squads execution runs it. A changed instruction, a check that reads another transaction, a moved check, changed roles, an expired check, and an unstable build fail (`squads/checked.rs`). A checked message that loads keys from a table executes (`squads/lookup.rs`). |
 | Program upgrades and IDLs as intents | Both land in LiteSVM with their hashes in the message. The builder refuses an IDL buffer that another key controls (`programs/registry/tests/registry/upgrade.rs`). |
 | The registry's administration as intents (4.10) | Each change lands in LiteSVM and on a mainnet fork, one through a Squads proposal. A buffer that changes after the plan fails (`programs/registry/tests/registry/administration.rs`). |
 | Reads (4.20) | On a mainnet fork, `token.balance` takes 2 RPC calls, and `kamino.vault.position` 6 |

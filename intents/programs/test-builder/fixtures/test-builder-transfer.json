@@ -1,5 +1,5 @@
 {
-  "spec": "sdp-intents@1.0",
+  "spec": "sdp-intents@1.5",
   "kind": "implementation",
   "id": "solana.org/test-builder-transfer",
   "version": "1.0.0",
@@ -10,6 +10,7 @@
   "recipe": {
     "kind": "program",
     "program": "4nYmBfPS3y66obVLJzRpXZvnj7TjsrLykNj5CWGu4MyS",
+    "stableBuild": true,
     "accounts": [
       { "name": "from", "address": "{inputs.from}" },
       { "name": "to", "address": "{inputs.to}" }

@@ -11,6 +11,7 @@ use anchor_lang::prelude::*;
 
 extern crate alloc;
 
+mod checks_output;
 mod compile;
 mod config;
 mod error;

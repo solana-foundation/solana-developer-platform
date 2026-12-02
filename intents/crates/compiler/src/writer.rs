@@ -8,8 +8,8 @@
 use bytemuck::{bytes_of, cast_slice, Pod};
 
 use sdp_intents_spec::wire::{
-    DocumentHeaderV1, DocumentKind, PodU16, PoolRefV1, RangeV1, TableRefV1, EXTENSION_MINOR, LANDED_MINOR, MAGIC,
-    NAMES_MINOR, SPEC_MAJOR, SPEC_MINOR, SUGGESTIONS_MINOR,
+    DocumentHeaderV1, DocumentKind, PodU16, PoolRefV1, RangeV1, TableRefV1, BUILD_MINOR, EXTENSION_MINOR, LANDED_MINOR,
+    MAGIC, NAMES_MINOR, SPEC_MAJOR, SPEC_MINOR, SUGGESTIONS_MINOR,
 };
 use sdp_intents_spec::Address;
 
@@ -158,6 +158,12 @@ impl Writer {
     pub fn landed<Fixed: Pod>(&mut self, fixed: &Fixed) {
         self.extension.extend_from_slice(bytes_of(fixed));
         self.spec_minor = LANDED_MINOR;
+    }
+
+    /// An implementation's build, after its landed part (spec 1.5).
+    pub fn build<Fixed: Pod>(&mut self, fixed: &Fixed) {
+        self.extension.extend_from_slice(bytes_of(fixed));
+        self.spec_minor = BUILD_MINOR;
     }
 
     /// An interface's suggestions, after its landed part (spec 1.4).
