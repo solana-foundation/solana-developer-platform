@@ -139,7 +139,7 @@ import { SPONSORED_WALLET_FEE_LAMPORTS } from "@/services/payments/sponsored-fee
 import { loadPaymentMint, parseStaticPaymentAmount } from "@/services/payments/token-amount";
 import {
   createOrgSignerForCustodyWallet,
-  createOrgTransferProposerForCustodyWallet,
+  createOrgTransferHandleForCustodyWallet,
 } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
@@ -1195,32 +1195,46 @@ async function completeTransferAudit(
 /**
  * One waist for every custody wallet (PRO-2435 D2): a wallet whose provider builds and sends its
  * own transfers resolves to a proposer through the same prelude a signer gets, and its intent is
- * bound before the row; every other wallet gets `null` and signs.
+ * bound before the row; every other wallet signs.
  */
 async function resolveTransferProposal(
   c: AppContext,
   operation: TransferResolved["operation"]
-): Promise<{
-  proposer: CustodyTransferProposer | null;
-  fireblocks: Awaited<ReturnType<CustodyTransferProposer["prepare"]>> | null;
-}> {
-  const proposer = await createOrgTransferProposerForCustodyWallet<"payments">(
+): Promise<
+  | { kind: "signer" }
+  | {
+      kind: "transfer_proposer";
+      proposer: CustodyTransferProposer;
+      fireblocks: Awaited<ReturnType<CustodyTransferProposer["prepare"]>>;
+    }
+> {
+  const handle = await createOrgTransferHandleForCustodyWallet<"payments">(
     c.env,
     getAuth(c).organizationId,
     requireProjectId(c),
     operation.sourceWallet.id,
     "payments.transfer"
   );
-  if (!proposer) return { proposer: null, fireblocks: null };
-  // The same identity check a signer gets: the resolved wallet is the one authorize admitted.
-  if (proposer.address !== operation.sourceAddress)
-    throw conflict("Fireblocks source wallet changed");
-  const fireblocks = await proposer.prepare({
-    token: operation.token,
-    amount: operation.amount,
-    native: isNativePaymentToken(operation.token),
-  });
-  return { proposer, fireblocks };
+  switch (handle.kind) {
+    case "signer":
+      return handle;
+    case "transfer_proposer": {
+      const { proposer } = handle;
+      // The same identity check a signer gets: the resolved wallet is the one authorize admitted.
+      if (proposer.address !== operation.sourceAddress)
+        throw conflict("Fireblocks source wallet changed");
+      const fireblocks = await proposer.prepare({
+        token: operation.token,
+        amount: operation.amount,
+        native: isNativePaymentToken(operation.token),
+      });
+      return { kind: "transfer_proposer", proposer, fireblocks };
+    }
+    default: {
+      const unhandled: never = handle;
+      throw new Error(`Unhandled transfer handle: ${JSON.stringify(unhandled)}`);
+    }
+  }
 }
 
 export async function createTransfer(c: ValidatedBodyContext<typeof createTransferSchema>) {
@@ -1232,7 +1246,8 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
   const fingerprint = getIdempotencyFingerprint(c);
   const idempotency =
     recordKey !== undefined && fingerprint !== undefined ? { key: recordKey, fingerprint } : null;
-  const { proposer, fireblocks } = await resolveTransferProposal(c, operation);
+  const execution = await resolveTransferProposal(c, operation);
+  const fireblocks = execution.kind === "transfer_proposer" ? execution.fireblocks : null;
   // Reject unsupported Fireblocks mints before attempting an unused Solana read.
   // Before the row: a too-precise amount is the caller's 400, never a failed transfer.
   await parseStaticPaymentAmount(operation.amount, assertValidAddress(operation.token, "token"));
@@ -1329,7 +1344,8 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
     });
     throw error;
   }
-  if (proposer) return executeProposedTransfer(c, transfer, proposer, auditService, auditIntent);
+  if (execution.kind === "transfer_proposer")
+    return executeProposedTransfer(c, transfer, execution.proposer, auditService, auditIntent);
   try {
     if (isNativePaymentToken(operation.token)) {
       const solResult = await executeSolTransfer(

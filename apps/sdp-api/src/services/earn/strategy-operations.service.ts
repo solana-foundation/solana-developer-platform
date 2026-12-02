@@ -45,7 +45,7 @@ import {
 import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
-import { createOrgTransactionProposerForCustodyWallet } from "@/services/solana/signer";
+import { createOrgTransactionHandleForCustodyWallet } from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
 import { resolveEarnExecutionClient } from "./execution-registry";
@@ -395,19 +395,28 @@ async function admitRecordedCustodyBroadcast(
   if (refusal !== null) return refusal;
   try {
     if (claim.attempt.signedTransaction !== null && claim.attempt.proposalBinding !== null) {
-      const proposer = await createOrgTransactionProposerForCustodyWallet(
+      const handle = await createOrgTransactionHandleForCustodyWallet(
         env,
         scope.organizationId,
         scope.projectId,
         custodyWalletId,
         built.movement
       );
-      if (proposer === null)
-        throw new ProposalAdmissionRefusedError(
-          "custody_account_changed",
-          conflict("Custody transaction account changed")
-        );
-      await proposer.admit(claim.attempt.proposalBinding);
+      switch (handle.kind) {
+        // The attempt was signed by proposal: a wallet that now signs directly is another account.
+        case "signer":
+          throw new ProposalAdmissionRefusedError(
+            "custody_account_changed",
+            conflict("Custody transaction account changed")
+          );
+        case "transaction_proposer":
+          await handle.proposer.admit(claim.attempt.proposalBinding);
+          break;
+        default: {
+          const unhandled: never = handle;
+          throw new Error(`Unhandled transaction handle: ${JSON.stringify(unhandled)}`);
+        }
+      }
     }
     return null;
   } catch (error) {
@@ -680,7 +689,7 @@ export async function advanceEarnOperation(
   // These helpers capture the same leased action; extraction does not add a
   // signing authority, retry identity, or independent lifecycle state.
   async function pendingCustodyProposal(
-    proposer: NonNullable<Awaited<ReturnType<typeof createOrgTransactionProposerForCustodyWallet>>>,
+    proposer: CustodyTransactionProposer,
     binding: NonNullable<OperationAttempt["proposalBinding"]>,
     observation: TransactionProposalObservation,
     expired: boolean
@@ -868,33 +877,45 @@ export async function advanceEarnOperation(
     const movement = built.movement;
     const custodyWalletId = transactionScope.custodyWalletId;
     if (custodyWalletId === null) throw internalError("Custody signing has no wallet");
-    const proposer = await createOrgTransactionProposerForCustodyWallet(
+    const handle = await createOrgTransactionHandleForCustodyWallet(
       env,
       scope.organizationId,
       scope.projectId,
       custodyWalletId,
       movement
     );
-    if (proposer === null) {
-      if (stopping) throw conflict("Operation cancellation was requested");
-      await admitDeposit(env, scope, claim.operation);
-      if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
-        return update({
-          status: "failed",
-          nextAction: null,
-          resourceRef: null,
-          error: { code: "TRANSACTION_EXPIRED", message: "The transaction expired before signing" },
-        });
+    switch (handle.kind) {
+      case "signer": {
+        if (stopping) throw conflict("Operation cancellation was requested");
+        await admitDeposit(env, scope, claim.operation);
+        if ((await observations.confirmedHeight(scope)) > BigInt(built.last_valid_block_height)) {
+          return update({
+            status: "failed",
+            nextAction: null,
+            resourceRef: null,
+            error: {
+              code: "TRANSACTION_EXPIRED",
+              message: "The transaction expired before signing",
+            },
+          });
+        }
+        if (!(await admitNewEffect())) return refuseUnsentSignature();
+        const signing = await operationSigningResult(() =>
+          signPreparedStrategyTransaction(env, transactionScope, built, workerBudget)
+        );
+        if (typeof signing !== "string") return update(signing);
+        signedTransaction = signing;
+        break;
       }
-      if (!(await admitNewEffect())) return refuseUnsentSignature();
-      const signing = await operationSigningResult(() =>
-        signPreparedStrategyTransaction(env, transactionScope, built, workerBudget)
-      );
-      if (typeof signing !== "string") return update(signing);
-      signedTransaction = signing;
-    } else {
-      const outcome = await prepareCustodyProposal(proposer);
-      if (outcome !== undefined) return outcome;
+      case "transaction_proposer": {
+        const outcome = await prepareCustodyProposal(handle.proposer);
+        if (outcome !== undefined) return outcome;
+        break;
+      }
+      default: {
+        const unhandled: never = handle;
+        throw new Error(`Unhandled transaction handle: ${JSON.stringify(unhandled)}`);
+      }
     }
     if (signedTransaction === null) throw internalError("Custody signing returned no transaction");
     const signed = await verifySignedWalletTransaction(built, signedTransaction);

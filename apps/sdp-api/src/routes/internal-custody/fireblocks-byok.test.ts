@@ -568,13 +568,15 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     if (wallet === null) throw new Error("Missing connected wallet");
     await inSandboxScope(async () => {
       const targets = new CustodyRuntimeTargets(getDb(env), testEnv, new Map());
-      const proposer = await targets.getTransactionProposerForWalletRecord(
+      const handle = await targets.getTransactionHandleForWalletRecord(
         ORGANIZATION_ID,
         PROJECT_ID,
         wallet.id,
         "earn.deposit"
       );
-      if (proposer === null) throw new Error("Expected async transaction capability");
+      if (handle.kind !== "transaction_proposer")
+        throw new Error("Expected async transaction capability");
+      const { proposer } = handle;
       fetch.mockClear();
       const binding = await proposer.prepare("attempt_earn");
       expect(fetch).not.toHaveBeenCalled();

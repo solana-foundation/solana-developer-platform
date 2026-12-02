@@ -75,13 +75,14 @@ import type { CustodyWalletIdempotency } from "@/services/stores/custody-config.
 import type { Env } from "@/types/env";
 import {
   admittedTransactionProposer,
-  type CustodyTransactionProposer,
+  type CustodyTransactionHandle,
 } from "./admitted-transaction-proposer";
 import {
   admittedTransferProposer,
   type CustodyProposalCanceller,
   type CustodyProposalReader,
   type CustodyProposalRecovery,
+  type CustodyTransferHandle,
   type CustodyTransferProposer,
   type ProposalAccess,
   ProposalAdmissionRefusedError,
@@ -784,19 +785,19 @@ export class CustodyRuntimeTargets {
   /**
    * The proposing half of the same waist (PRO-2435 D2). A wallet whose provider builds and sends
    * its own transfers (a Fireblocks BYOK Connection) gets a {@link CustodyTransferProposer}
-   * through the same prelude as a signer; every other wallet gets `null` and signs. Proposing
+   * through the same prelude as a signer; every other wallet is named as one that signs. Proposing
    * decides admission again from live rows, as each signature does, so there is exactly one
    * admission path for both.
    */
-  async getTransferProposerForWalletRecord(
+  async getTransferHandleForWalletRecord(
     organizationId: string,
     projectId: string,
     custodyWalletId: string,
     movement: MovementId
-  ): Promise<CustodyTransferProposer | null> {
+  ): Promise<CustodyTransferHandle> {
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     // Managed Fireblocks wallets keep the existing sponsored-signing path.
-    if (!isProposingTarget(target)) return null;
+    if (!isProposingTarget(target)) return { kind: "signer" };
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
     const decide = await this.admitWalletRecord(target, {
       organizationId,
@@ -818,28 +819,31 @@ export class CustodyRuntimeTargets {
       this.assertRuntimeExecutionAllowed(live, custodyWalletId);
       return this.loadProposalAccess(live, null);
     };
-    return admittedTransferProposer(
-      { prepare: () => this.loadProposalAccess(target, null), propose: loadLiveAccess },
-      decide,
-      {
-        movement,
-        organizationId,
-        projectId,
-        custodyWalletId,
-        address: target.wallet.publicKey,
-      }
-    );
+    return {
+      kind: "transfer_proposer",
+      proposer: admittedTransferProposer(
+        { prepare: () => this.loadProposalAccess(target, null), propose: loadLiveAccess },
+        decide,
+        {
+          movement,
+          organizationId,
+          projectId,
+          custodyWalletId,
+          address: target.wallet.publicKey,
+        }
+      ),
+    };
   }
 
   /** Earn-only async transaction capability; other custody providers retain their existing signer. */
-  async getTransactionProposerForWalletRecord(
+  async getTransactionHandleForWalletRecord(
     organizationId: string,
     projectId: string,
     custodyWalletId: string,
     movement: WaistMovement<"earn">
-  ): Promise<CustodyTransactionProposer | null> {
+  ): Promise<CustodyTransactionHandle> {
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
-    if (!isProposingTarget(target)) return null;
+    if (!isProposingTarget(target)) return { kind: "signer" };
     const ids = { organizationId, projectId, custodyWalletId, movement };
     const exact = async () => {
       const current = await this.resolveExactWalletRecord(
@@ -855,29 +859,32 @@ export class CustodyRuntimeTargets {
       this.assertRuntimeExecutionAllowed(current, custodyWalletId);
       return this.loadProposalAccess(current, null);
     };
-    return admittedTransactionProposer(
-      {
-        prepare: async () => {
-          const current = await exact();
-          this.assertRuntimeExecutionAllowed(current, custodyWalletId);
-          await this.admitWalletRecord(current, ids);
-          return this.loadProposalAccess(current, null);
+    return {
+      kind: "transaction_proposer",
+      proposer: admittedTransactionProposer(
+        {
+          prepare: async () => {
+            const current = await exact();
+            this.assertRuntimeExecutionAllowed(current, custodyWalletId);
+            await this.admitWalletRecord(current, ids);
+            return this.loadProposalAccess(current, null);
+          },
+          live,
+          recovery: async (binding: OperationProposalBinding) =>
+            this.loadProposalAccess(await exact(), binding),
         },
-        live,
-        recovery: async (binding: OperationProposalBinding) =>
-          this.loadProposalAccess(await exact(), binding),
-      },
-      async () => {
-        const current = await exact();
-        if (current.wallet.status !== "active")
-          throw new ProposalAdmissionRefusedError(
-            RUNTIME_EXECUTION_UNAVAILABLE_REASON,
-            conflict("Custody Connection is unavailable")
-          );
-        return (await this.admitWalletRecord(current, ids))();
-      },
-      { ...ids, address: target.wallet.publicKey }
-    );
+        async () => {
+          const current = await exact();
+          if (current.wallet.status !== "active")
+            throw new ProposalAdmissionRefusedError(
+              RUNTIME_EXECUTION_UNAVAILABLE_REASON,
+              conflict("Custody Connection is unavailable")
+            );
+          return (await this.admitWalletRecord(current, ids))();
+        },
+        { ...ids, address: target.wallet.publicKey }
+      ),
+    };
   }
 
   /**
