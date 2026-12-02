@@ -4,6 +4,7 @@ import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { MovementOf } from "@sdp/types/movements";
 import type { OperationIntent, OperationNextAction, OperationTerms } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
 import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
 import { isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
@@ -13,6 +14,7 @@ import {
   type EarnPositionRow,
 } from "@/db/repositories/earn-movements.repository";
 import type {
+  OperationRecord,
   OperationScope,
   PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
@@ -21,7 +23,16 @@ import { badRequest, internalError, notFound, partnerDepositLimitExceeded } from
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
-import { getIdempotencyRecordKey, markIdempotencyCommitted } from "@/middleware/idempotency";
+import {
+  getIdempotencyFingerprint,
+  getIdempotencyRecordKey,
+  markIdempotencyCommitted,
+} from "@/middleware/idempotency";
+import {
+  answerFromRecord,
+  type MovementStepInput,
+  type RecordAnswer,
+} from "@/middleware/movement-steps";
 import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/context";
 import { assertVaultDepositAdmissible } from "@/routes/earn/handlers/admission";
 import { resolveDepositSwapRequest } from "@/routes/earn/handlers/shared";
@@ -68,13 +79,26 @@ export interface EarnStrategySource {
   wallet: CustodyRuntimeWalletProjection | null;
 }
 
-export interface AuthorizedEarnPreparation {
+type EarnDepositIntent = Extract<OperationIntent, { kind: "earn.deposit" }>;
+type EarnWithdrawalIntent = Extract<OperationIntent, { kind: "earn.withdraw" }>;
+
+export interface AuthorizedEarnDeposit {
+  kind: "earn.deposit";
   actor: EarnOperationActor;
-  intent: OperationIntent;
+  intent: EarnDepositIntent;
   source: EarnStrategySource;
-  strategy: EarnStrategyRow | null;
-  position: EarnPositionRow | null;
+  strategy: EarnStrategyRow;
 }
+
+export interface AuthorizedEarnWithdrawal {
+  kind: "earn.withdraw";
+  actor: EarnOperationActor;
+  intent: EarnWithdrawalIntent;
+  source: EarnStrategySource;
+  position: EarnPositionRow;
+}
+
+export type AuthorizedEarnPreparation = AuthorizedEarnDeposit | AuthorizedEarnWithdrawal;
 
 /** The same authenticated scope is used for reads, writes and operation recovery. */
 export function earnOperationActor(c: AppContext): EarnOperationActor {
@@ -115,31 +139,35 @@ function assertFeePayer(feePayer: string | undefined, source: EarnStrategySource
 export async function authorizeEarnDeposit(
   c: AppContext,
   input: AuthorizeInput
-): Promise<AuthorizedEarnPreparation> {
+): Promise<AuthorizedEarnDeposit> {
   const body = prepareEarnDepositSchema.parse(input.body);
   const actor = earnOperationActor(c);
   const { strategy } = await requireEarnStrategyForCaller(c, body.strategyId);
   const source = await resolveStrategySource(c, actor, body.source);
   if (!isAddress(body.amount.mint)) throw badRequest("amount.mint must be a Solana mint address");
   assertFeePayer(body.feePayer, source);
-  return { actor, intent: { kind: "earn.deposit", ...body }, source, strategy, position: null };
+  return {
+    kind: "earn.deposit",
+    actor,
+    intent: { kind: "earn.deposit", ...body },
+    source,
+    strategy,
+  };
 }
 
 /** A position owns its strategy reference and source; withdrawals cannot swap either. */
 export async function authorizeEarnWithdrawal(
   c: AppContext,
   input: AuthorizeInput
-): Promise<AuthorizedEarnPreparation> {
+): Promise<AuthorizedEarnWithdrawal> {
   const body = prepareEarnWithdrawalSchema.parse(input.body);
   const actor = earnOperationActor(c);
   let position: EarnPositionRow | null;
   let source: EarnStrategySource;
-  let strategy: EarnStrategyRow | null = null;
   if (body.positionId.startsWith(DISCOVERED_EARN_POSITION_PREFIX)) {
     const selector = parseDiscoveredEarnPositionLocator(body.positionId);
     if (selector === null) throw notFound("Earn position");
-    const resolved = await requireEarnStrategyForCaller(c, selector.strategyId);
-    strategy = resolved.strategy;
+    const { strategy } = await requireEarnStrategyForCaller(c, selector.strategyId);
     // Delisted strategies retain their authoritative instrument metadata. No
     // browse curation or deposit admission belongs on this exit path.
     if (strategy.host_cluster !== currentClusterScope().cluster) throw notFound("Earn position");
@@ -167,7 +195,13 @@ export async function authorizeEarnWithdrawal(
   }
   if (position === null) throw notFound("Earn position");
   assertFeePayer(body.feePayer, source);
-  return { actor, intent: { kind: "earn.withdraw", ...body }, source, strategy, position };
+  return {
+    kind: "earn.withdraw",
+    actor,
+    intent: { kind: "earn.withdraw", ...body },
+    source,
+    position,
+  };
 }
 
 function actionFor(
@@ -220,16 +254,13 @@ async function custodySigning(
 
 async function prepareDepositAction(
   c: AppContext,
-  resolved: AuthorizedEarnPreparation
+  resolved: AuthorizedEarnDeposit
 ): Promise<PreparedOperationAction> {
-  const { actor, intent, source } = resolved;
-  if (intent.kind !== "earn.deposit") throw internalError("Expected a deposit intent");
+  const { actor, intent, source, strategy } = resolved;
   const context = preparationContext(actor);
   if (source.wallet !== null && !source.wallet.isRuntimeExecutionAllowed) {
     throw badRequest("The custody wallet is unavailable for new strategy deposits");
   }
-  const strategy = resolved.strategy;
-  if (strategy === null) throw internalError("Deposit strategy was not resolved");
   const provider = await assertVaultDepositAdmissible(c, strategy, intent.amount.value);
   const tokenMint = strategy.deposit_mints[0];
   if (tokenMint === undefined || strategy.share_mint === null)
@@ -279,14 +310,9 @@ type WithdrawalPosition = EarnPositionRow & {
   share_mint: string;
 };
 
-function requireWithdrawalPosition(position: EarnPositionRow | null): WithdrawalPosition {
-  const reference = position?.strategy_reference ?? position?.vault_address;
-  if (
-    position === null ||
-    reference == null ||
-    position.token_mint === null ||
-    position.share_mint === null
-  ) {
+function requireWithdrawalPosition(position: EarnPositionRow): WithdrawalPosition {
+  const reference = position.strategy_reference ?? position.vault_address;
+  if (reference == null || position.token_mint === null || position.share_mint === null) {
     throw internalError("Withdrawal position has no strategy asset identity");
   }
   return {
@@ -369,11 +395,10 @@ async function sharesForTokenWithdrawal(
 
 async function withdrawalAmounts(
   c: AppContext,
-  resolved: AuthorizedEarnPreparation,
+  resolved: AuthorizedEarnWithdrawal,
   position: WithdrawalPosition
 ): Promise<WithdrawalAmounts> {
   const { intent, source } = resolved;
-  if (intent.kind !== "earn.withdraw") throw internalError("Expected a withdrawal intent");
   const { amount } = intent;
   const discovered = parseDiscoveredEarnPositionLocator(position.id) !== null;
   const amounts: WithdrawalAmounts = { discovered };
@@ -423,11 +448,10 @@ function withdrawalAdapterPosition(position: WithdrawalPosition, source: EarnStr
 
 async function prepareWithdrawalAction(
   c: AppContext,
-  resolved: AuthorizedEarnPreparation,
+  resolved: AuthorizedEarnWithdrawal,
   selectedOptionId?: string
 ): Promise<PreparedOperationAction> {
   const { intent, source } = resolved;
-  if (intent.kind !== "earn.withdraw") throw internalError("Expected a withdrawal intent");
   const position = requireWithdrawalPosition(resolved.position);
   const amounts = await withdrawalAmounts(c, resolved, position);
   const { shares, intermediate } = amounts;
@@ -468,7 +492,7 @@ async function prepareWithdrawalAction(
 
 async function buildRecoveryAction(
   c: AppContext,
-  resolved: AuthorizedEarnPreparation,
+  resolved: AuthorizedEarnWithdrawal,
   position: WithdrawalPosition,
   selected: PreparedStrategyWithdrawalChoice,
   terms: OperationTerms
@@ -476,7 +500,6 @@ async function buildRecoveryAction(
   const { intent, source, actor } = resolved;
   if (
     (selected.recovery === undefined && selected.currentRedemptionRelease === undefined) ||
-    intent.kind !== "earn.withdraw" ||
     intent.amount.kind !== "all" ||
     parseDiscoveredEarnPositionLocator(position.id) !== null
   )
@@ -519,14 +542,13 @@ async function buildRecoveryAction(
 
 async function buildSelectedWithdrawalAction(
   c: AppContext,
-  resolved: AuthorizedEarnPreparation,
+  resolved: AuthorizedEarnWithdrawal,
   position: WithdrawalPosition,
   amounts: WithdrawalAmounts,
   selected: PreparedStrategyWithdrawalChoice,
   terms: OperationTerms
 ): Promise<PreparedOperationAction> {
   const { intent, source, actor } = resolved;
-  if (intent.kind !== "earn.withdraw") throw internalError("Expected a withdrawal intent");
   const context = preparationContext(actor);
   const queuedPosition = withdrawalAdapterPosition(position, source);
   const { discovered, shares } = amounts;
@@ -577,46 +599,109 @@ async function buildSelectedWithdrawalAction(
   };
 }
 
-/** Shared strategy planning; no signer, proposal or broadcast is resolved here. */
+/** Refresh's dispatcher; never signs or broadcasts. */
 export async function prepareEarnStrategyAction(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
   selectedOptionId?: string
 ): Promise<PreparedOperationAction> {
-  return resolved.intent.kind === "earn.deposit"
-    ? prepareDepositAction(c, resolved)
-    : prepareWithdrawalAction(c, resolved, selectedOptionId);
+  switch (resolved.kind) {
+    case "earn.deposit":
+      return prepareDepositAction(c, resolved);
+    case "earn.withdraw":
+      return prepareWithdrawalAction(c, resolved, selectedOptionId);
+    default:
+      return assertNever(resolved);
+  }
 }
 
-/** Both preparation routes return the same durable operation envelope. */
-export async function prepareEarnOperation(c: AppContext) {
-  const resolved = getAuthorized<AuthorizedEarnPreparation>(c);
-  const requestKey = getIdempotencyRecordKey(c);
-  if (requestKey === undefined)
+/** The row can trail its movement, so answer with the `GET` view. */
+function earnOperationAnswer(
+  c: AppContext,
+  actor: EarnOperationActor,
+  record: OperationRecord
+): RecordAnswer {
+  return {
+    fingerprint: record.fingerprint,
+    respond: async () =>
+      success(c, { operation: await projectEarnOperation(c.env, actor, record.operation) }),
+  };
+}
+
+async function findEarnOperationAnswer(
+  c: AppContext,
+  { actor, intent }: AuthorizedEarnPreparation,
+  recordKey: string
+): Promise<RecordAnswer | null> {
+  const record = await createOperationsService(c.env).repository.findByRequest(
+    actor,
+    intent.kind,
+    recordKey
+  );
+  return record === null ? null : earnOperationAnswer(c, actor, record);
+}
+
+export function findEarnPreparationReplay(
+  c: AppContext,
+  input: MovementStepInput<AuthorizedEarnPreparation>,
+  recordKey: string
+): Promise<RecordAnswer | null> {
+  return findEarnOperationAnswer(c, input.authorized, recordKey);
+}
+
+interface EarnIdempotencyClaim {
+  recordKey: string;
+  fingerprint: string;
+}
+
+function requireIdempotencyClaim(c: AppContext): EarnIdempotencyClaim {
+  const recordKey = getIdempotencyRecordKey(c);
+  const fingerprint = getIdempotencyFingerprint(c);
+  if (recordKey === undefined || fingerprint === undefined)
     throw internalError("Earn preparation requires an idempotency claim");
-  const service = createOperationsService(c.env);
-  const request = { intent: resolved.intent, requestKey };
-  let prior = await service.replayPreparation(resolved.actor, request);
-  if (prior === null && (await service.partnerDepositWouldBlock(resolved.actor, resolved.intent))) {
-    // The sum can see a same-key commit that the first replay lookup missed.
-    prior = await service.replayPreparation(resolved.actor, request);
-    if (prior === null) throw partnerDepositLimitExceeded();
-  }
-  if (prior !== null) {
-    markIdempotencyCommitted(c);
-    // The stored row has no result and can trail its movement: answer with the
-    // operation `GET /v1/operations/{operationId}` would return.
-    return success(c, {
-      operation: await projectEarnOperation(c.env, resolved.actor, prior),
-    });
-  }
-  const prepared = await prepareEarnStrategyAction(c, resolved);
-  const result = await service.prepare(resolved.actor, {
+  return { recordKey, fingerprint };
+}
+
+async function recordPreparedOperation(
+  c: AppContext,
+  resolved: AuthorizedEarnPreparation,
+  claim: EarnIdempotencyClaim,
+  prepared: PreparedOperationAction
+): Promise<Response> {
+  const result = await createOperationsService(c.env).prepare(resolved.actor, {
     intent: resolved.intent,
     source: resolved.source.source,
-    requestKey,
+    requestKey: claim.recordKey,
+    fingerprint: claim.fingerprint,
     prepared,
   });
-  markIdempotencyCommitted(c);
-  return success(c, { operation: result.operation }, result.replayed ? 200 : 202);
+  switch (result.kind) {
+    case "created":
+      markIdempotencyCommitted(c);
+      return success(c, { operation: result.operation }, 202);
+    // Lost the insert race to a same-key request.
+    case "replayed":
+      return answerFromRecord(c, earnOperationAnswer(c, resolved.actor, result.record));
+    default:
+      return assertNever(result);
+  }
+}
+
+export async function prepareEarnDeposit(c: AppContext): Promise<Response> {
+  const resolved = getAuthorized<AuthorizedEarnDeposit>(c);
+  const claim = requireIdempotencyClaim(c);
+  const service = createOperationsService(c.env);
+  if (await service.partnerDepositWouldBlock(resolved.actor, resolved.intent)) {
+    // A same-key row may have landed after the replay step looked.
+    const answer = await findEarnOperationAnswer(c, resolved, claim.recordKey);
+    if (answer !== null) return answerFromRecord(c, answer);
+    throw partnerDepositLimitExceeded();
+  }
+  return recordPreparedOperation(c, resolved, claim, await prepareDepositAction(c, resolved));
+}
+
+export async function prepareEarnWithdrawal(c: AppContext): Promise<Response> {
+  const resolved = getAuthorized<AuthorizedEarnWithdrawal>(c);
+  const claim = requireIdempotencyClaim(c);
+  return recordPreparedOperation(c, resolved, claim, await prepareWithdrawalAction(c, resolved));
 }

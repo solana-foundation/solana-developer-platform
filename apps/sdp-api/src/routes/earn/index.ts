@@ -3,6 +3,7 @@ import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { authorize } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
 import { meteredQuota } from "@/middleware/metered-quota";
+import { replayFromRecord } from "@/middleware/movement-steps";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody, validateParams } from "@/middleware/validate";
@@ -12,7 +13,9 @@ import { getEarnPosition } from "./core/position-detail";
 import {
   authorizeEarnDeposit,
   authorizeEarnWithdrawal,
-  prepareEarnOperation,
+  findEarnPreparationReplay,
+  prepareEarnDeposit,
+  prepareEarnWithdrawal,
 } from "./core/prepare";
 import { listEarnDiscovery, listEarnPositions } from "./core/read";
 import { earnPositionParamsSchema } from "./core/read-schemas";
@@ -47,9 +50,15 @@ earn.post(
   requireAction("earn.execute"),
   validateBody(prepareEarnDepositSchema),
   authorize(authorizeEarnDeposit),
-  idempotent({ key: "required", serverErrors: "rerun", committedServerErrors: "store" }),
+  idempotent({
+    key: "required",
+    serverErrors: "rerun",
+    committedServerErrors: "store",
+    recovery: "record",
+  }),
+  replayFromRecord(findEarnPreparationReplay),
   meteredQuota({ name: "earn-provider-read", actorMax: 60, orgMax: 240 }),
-  prepareEarnOperation
+  prepareEarnDeposit
 );
 // Exit preparation stays available when deposit entitlement or quota is lost.
 earn.post(
@@ -57,8 +66,14 @@ earn.post(
   requireAction("earn.execute"),
   validateBody(prepareEarnWithdrawalSchema),
   authorize(authorizeEarnWithdrawal),
-  idempotent({ key: "required", serverErrors: "rerun", committedServerErrors: "store" }),
-  prepareEarnOperation
+  idempotent({
+    key: "required",
+    serverErrors: "rerun",
+    committedServerErrors: "store",
+    recovery: "record",
+  }),
+  replayFromRecord(findEarnPreparationReplay),
+  prepareEarnWithdrawal
 );
 earn.route("/onboarding/wisdomtree", createEarnOnboardingRoutes("wisdomtree"));
 earnRoutes.route("/", earn);

@@ -1,4 +1,3 @@
-import { createHash } from "node:crypto";
 import {
   type Operation,
   type OperationIntent,
@@ -36,6 +35,10 @@ import {
   partnerDepositAdmission,
 } from "./earn/partner-deposit-admission";
 
+export type PreparedOperationResult =
+  | { kind: "created"; operation: Operation }
+  | { kind: "replayed"; record: OperationRecord };
+
 const requestKeySchema = z.string().trim().min(1).max(256);
 const signedAttemptSchema = z.strictObject({
   signedTransaction: z
@@ -69,29 +72,6 @@ export function assertReviewedOperationAction(
 export class OperationsService {
   constructor(readonly repository: OperationsRepository) {}
 
-  /** Domain replay survives HTTP-key retention without another provider build. */
-  async replayPreparation(
-    scope: OperationScope,
-    input: { intent: OperationIntent; requestKey: string }
-  ): Promise<Operation | null> {
-    const intent = operationIntentSchema.parse(input.intent);
-    const record = await this.repository.findByRequest(
-      scope,
-      intent.kind,
-      requestKeySchema.parse(input.requestKey)
-    );
-    if (record === null) return null;
-    // Closed intent schemas fix nested key order; retain persisted hash bytes.
-    const fingerprint = createHash("sha256").update(JSON.stringify(intent)).digest("hex");
-    if (
-      fingerprint !== record.fingerprint ||
-      JSON.stringify(currentMoneyPrincipal()) !== JSON.stringify(record.principal)
-    ) {
-      throw conflict("Idempotency key already used with different operation input");
-    }
-    return record.operation;
-  }
-
   /** Check the configured deposit cap before building with the current principal. */
   async partnerDepositWouldBlock(scope: OperationScope, intent: OperationIntent): Promise<boolean> {
     const admission = partnerDepositAdmission(scope, currentMoneyPrincipal(), intent);
@@ -103,22 +83,22 @@ export class OperationsService {
     );
   }
 
-  /** Create or replay the immutable request after a side-effect-free build. */
+  /** Creates the request; a row already holding the key returns without a fingerprint check. */
   async prepare(
     scope: OperationScope,
     input: {
       intent: OperationIntent;
       source: OperationSource;
       requestKey: string;
+      fingerprint: string;
       prepared: PreparedOperationAction;
     }
-  ): Promise<{ operation: Operation; replayed: boolean }> {
+  ): Promise<PreparedOperationResult> {
     const intent = operationIntentSchema.parse(input.intent);
     const requestKey = requestKeySchema.parse(input.requestKey);
     const principal = currentMoneyPrincipal();
     if (principal === null)
       throw internalError("Operation preparation requires an authenticated money principal");
-    const fingerprint = createHash("sha256").update(JSON.stringify(intent)).digest("hex");
     const admission = partnerDepositAdmission(scope, principal, intent);
     const admit =
       admission === null
@@ -142,12 +122,14 @@ export class OperationsService {
         source: input.source,
         principal,
         requestKey,
-        fingerprint,
+        fingerprint: input.fingerprint,
         prepared: input.prepared,
       },
       admit
     );
-    return { operation: created.record.operation, replayed: created.replayed };
+    return created.replayed
+      ? { kind: "replayed", record: created.record }
+      : { kind: "created", operation: created.record.operation };
   }
 
   /** Read only; a status poll never starts signing or broadcast. */

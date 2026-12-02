@@ -600,6 +600,37 @@ describe("idempotent()", () => {
       expect(create).toHaveBeenCalledTimes(1);
     });
 
+    it("frees the key when the row's answer fails to build, and stores a built refusal", async () => {
+      const respond = vi
+        .fn<(c: Context<{ Bindings: Env }>) => Response>()
+        .mockImplementationOnce(() => {
+          throw new Error("projection read failed");
+        })
+        .mockImplementation((c) => c.json({ error: { code: "CONFLICT" } }, 409));
+      const handler = vi.fn(() => new Response("moved"));
+      const app = testApp();
+      app.post(
+        "/v1/other",
+        idempotent({
+          key: "required",
+          serverErrors: "rerun",
+          committedServerErrors: "store",
+          recovery: "record",
+        }),
+        replayFromRecord(async (c) => ({ fingerprint: null, respond: () => respond(c) })),
+        handler
+      );
+
+      expect((await post(app, "/v1/other", { a: 1 }, KEY)).status).toBe(500);
+      const answered = await post(app, "/v1/other", { a: 1 }, KEY);
+      expect(answered.status).toBe(409);
+      expect(answered.headers.get(IDEMPOTENT_REPLAYED_HEADER)).toBe("true");
+      expect((await post(app, "/v1/other", { a: 1 }, KEY)).status).toBe(409);
+      expect(respond).toHaveBeenCalledTimes(2);
+      expect(handler).not.toHaveBeenCalled();
+      expect(await storedRows()).toMatchObject([{ status: "completed", response_status: 409 }]);
+    });
+
     it("refuses the takeover without the option", async () => {
       await withFailingCompletes(async () => {
         const { app, create } = recoveringApp(undefined);
