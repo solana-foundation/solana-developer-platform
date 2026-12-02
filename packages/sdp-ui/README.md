@@ -41,7 +41,7 @@ It also holds the design's mark on something just made (`playMark`): the tile's 
 reduced-motion rule. A payment request's page marks the link the new-request page opened it
 with. `REVEAL_TRANSITION` is a disclosure's open and close, on the slow duration and ease-out
 tokens: `HeightReveal` runs it, still under reduced motion; a chevron turns with it in CSS
-(`duration-240 ease-reveal`).
+(`duration-(--motion-duration-slow) ease-reveal`, also still under reduced motion).
 
 `shiki-code` holds the Shiki highlighting every code surface shares, with the one css-variables
 theme. `code-block` and `paginated-footer` stay in sdp-web: the first still reads the app's

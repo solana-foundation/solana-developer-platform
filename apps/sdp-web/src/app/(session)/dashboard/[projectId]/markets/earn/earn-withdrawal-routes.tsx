@@ -168,7 +168,7 @@ export function EarnWithdrawalRoutePicker({
         <ChevronRightIcon
           aria-hidden="true"
           className={cn(
-            "size-4 transition-transform duration-240 ease-reveal motion-reduce:transition-none",
+            "size-4 transition-transform duration-(--motion-duration-slow) ease-reveal",
             open && "rotate-90"
           )}
         />
