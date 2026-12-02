@@ -418,6 +418,10 @@ export function partnerDepositLimitExceeded(): AppError {
   return new AppError("PARTNER_DEPOSIT_LIMIT");
 }
 
+export function idempotencyKeyReused(): AppError {
+  return new AppError("IDEMPOTENCY_KEY_REUSED");
+}
+
 /**
  * Native SOL recipients whose address holds no account and whose amount is
  * below the rent-exempt minimum (HOO-2375): the chain refuses such a transfer

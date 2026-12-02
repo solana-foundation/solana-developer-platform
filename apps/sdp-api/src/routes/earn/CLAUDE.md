@@ -116,8 +116,14 @@ Authorization checks resource access, not mutable execution state. Deposit
 admission follows replay. A replay cannot skip fresh credential and wallet
 binding checks. Wallet bindings come from authentication, not an independent
 route read. Past the key's 24 hours a same-key preparation is answered from its
-operation row: return `projectEarnOperation`'s view, as `GET` does, because
-the row alone carries no result and can trail its movement.
+operation row by the shared `replayFromRecord` step (`findEarnPreparationReplay`),
+mounted before quota: return `projectEarnOperation`'s view, as `GET` does,
+because the row alone carries no result and can trail its movement. The row's
+`fingerprint` is the key layer's request fingerprint, so a different body under
+the key is 422 `IDEMPOTENCY_KEY_REUSED`. Every later same-key answer (the
+deposit-limit recheck, a lost insert race) goes through `answerFromRecord`.
+Each route has its own handler and narrow authorized type; only refresh
+dispatches on the stored intent kind.
 
 The operations service checks the configured project deposit limit after
 replay and before building an owner-address deposit. Its admission hook

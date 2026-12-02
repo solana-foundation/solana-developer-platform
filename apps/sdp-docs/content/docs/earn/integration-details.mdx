@@ -219,8 +219,11 @@ Don't rebuild a retry from a newer quote or balance.
 
 For 24 hours SDP returns the original response. While the original is still
 running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
-`Retry-After`. If a retry returns the same `5xx`, or the 24 hours have passed,
-read the operation instead.
+`Retry-After`. If a retry returns the same `5xx`, read the operation instead.
+
+After 24 hours, a deposit or withdrawal retried with its key returns the
+operation's current state, marked `Idempotent-Replayed: true`. A different body
+under the same key gets `422 IDEMPOTENCY_KEY_REUSED`.
 
 To resume work you already started, list `GET /v1/operations?ownerAddress=...`
 and continue from each operation's `nextAction` instead of preparing another

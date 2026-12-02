@@ -3,7 +3,7 @@ import { refreshOperationSchema, submitOperationSchema } from "@sdp/types/operat
 import { Hono } from "hono";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
-import { badRequest, conflict, notFound } from "@/lib/errors";
+import { badRequest, conflict, internalError, notFound } from "@/lib/errors";
 import { assertCallerWalletInScope, assertMoneyStartAdmitted } from "@/lib/money-admission";
 import { success } from "@/lib/response";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
@@ -84,13 +84,16 @@ async function authorizeRefresh(
   if (isTerminalOperation(authorized.record.operation)) return authorized;
   const { kind, ...body } = authorized.record.operation.intent;
   const prepareInput = { ...input, body };
-  return {
-    ...authorized,
-    preparation:
-      kind === "earn.deposit"
-        ? await authorizeEarnDeposit(c, prepareInput)
-        : await authorizeEarnWithdrawal(c, prepareInput),
-  };
+  switch (kind) {
+    case "earn.deposit":
+      return { ...authorized, preparation: await authorizeEarnDeposit(c, prepareInput) };
+    case "earn.withdraw":
+      return { ...authorized, preparation: await authorizeEarnWithdrawal(c, prepareInput) };
+    default: {
+      const unreachable: never = kind;
+      throw internalError(`Unhandled operation intent ${JSON.stringify(unreachable)}`);
+    }
+  }
 }
 
 /** New exposure is admitted after replay; withdrawals retain their exit boundary. */
