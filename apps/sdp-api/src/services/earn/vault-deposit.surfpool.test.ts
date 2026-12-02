@@ -2,6 +2,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import { confirmTransaction } from "@sdp/rpc/solana";
+import { MAX_SUPPORTED_TRANSACTION_VERSION } from "@sdp/rpc/transaction-version";
 import { parseDecimalAmount } from "@sdp/solana/amount";
 import { earnShelfEntries } from "@sdp/types/earn-shelf";
 import { JUPITER_LEND_EARN_PROGRAM_IDS, JUPITER_LEND_USDT } from "@sdp/types/jupiter-lend-programs";
@@ -14,6 +15,7 @@ import {
   generateKeyPair,
   getAddressFromPublicKey,
   getBase64EncodedWireTransaction,
+  getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getTransactionDecoder,
   partiallySignTransaction,
@@ -57,7 +59,7 @@ function mainnet<T>(work: () => Promise<T>): Promise<T> {
 async function cheat(
   method: string,
   params: readonly (string | Record<string, string | number>)[]
-) {
+): Promise<void> {
   const response = await fetch(forkUrl, {
     method: "POST",
     headers: { "content-type": "application/json" },
@@ -70,7 +72,6 @@ async function cheat(
     ])
     .parse(await response.json());
   if ("error" in reply) throw new Error(`${method}: ${reply.error.message}`);
-  return reply.result;
 }
 
 async function tokenAccounts(owner: Address, mints: readonly string[]) {
@@ -98,12 +99,14 @@ async function balances(accounts: readonly Address[]) {
     .getMultipleAccounts(accounts, { commitment: "confirmed", encoding: "base64" })
     .send();
   return value.map((account) =>
-    account === null ? 0n : getTokenDecoder().decode(Buffer.from(account.data[0], "base64")).amount
+    account === null
+      ? 0n
+      : getTokenDecoder().decode(getBase64Encoder().encode(account.data[0])).amount
   );
 }
 
 async function settle(unsigned: string, owner: CryptoKeyPair) {
-  const transaction = getTransactionDecoder().decode(Buffer.from(unsigned, "base64"));
+  const transaction = getTransactionDecoder().decode(getBase64Encoder().encode(unsigned));
   expect(getCompiledTransactionMessageDecoder().decode(transaction.messageBytes).version).toBe(0);
   const signed = await partiallySignTransaction([owner], transaction);
   const rpc = createClusterRpc();
@@ -121,7 +124,7 @@ async function settle(unsigned: string, owner: CryptoKeyPair) {
     .getTransaction(signature, {
       commitment: "confirmed",
       encoding: "json",
-      maxSupportedTransactionVersion: 0,
+      maxSupportedTransactionVersion: MAX_SUPPORTED_TRANSACTION_VERSION,
     })
     .send();
   if (!landed?.meta?.logMessages) throw new Error(`Missing fork transaction logs for ${signature}`);

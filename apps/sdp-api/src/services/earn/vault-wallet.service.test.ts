@@ -7,6 +7,7 @@ import {
   AccountRole,
   generateKeyPair,
   getAddressFromPublicKey,
+  getBase64Encoder,
   getCompiledTransactionMessageDecoder,
   getSignatureFromTransaction,
   getTransactionDecoder,
@@ -716,7 +717,7 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(result.built.denomination).toBe(TOKEN_MINT);
     expect(result.swap?.minOutAmount).toBe("24.8");
     const unsigned = getTransactionDecoder().decode(
-      new Uint8Array(Buffer.from(result.built.unsigned_transaction, "base64"))
+      getBase64Encoder().encode(result.built.unsigned_transaction)
     );
     expect(getCompiledTransactionMessageDecoder().decode(unsigned.messageBytes).version).toBe(0);
 
