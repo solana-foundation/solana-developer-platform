@@ -1,90 +1,55 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
-import { CUSTODY_PROVIDER_CATEGORIES, CUSTODY_PROVIDERS, PROVIDER_MODES } from "./custody";
-import { COMPLIANCE_PROVIDERS, RAMP_PROVIDERS } from "./provider-access";
+import { PROVIDER_MODES } from "./custody";
+import {
+  complianceProviderAvailabilityEntrySchema,
+  custodyProviderAvailabilityEntrySchema,
+  earnProviderAvailabilityEntrySchema,
+  rampProviderAvailabilityEntrySchema,
+} from "./provider-access";
 import { MANAGED_RPC_PROVIDERS } from "./rpc";
 
-const providerModeSchema = z.enum(PROVIDER_MODES);
-
-const integrationStateSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("not_configured"), modes: z.array(providerModeSchema).min(1) }),
-  z.object({ status: z.literal("provided"), modes: z.array(providerModeSchema) }),
-  z.object({ status: z.literal("connected"), mode: providerModeSchema }),
+/**
+ * Whether the caller already holds an active custody record for the provider.
+ * `connected` names the mode that record runs in, and only while that mode is
+ * still one the caller may use; BYOK wins when both records are active.
+ */
+export const custodySetupSchema = z.discriminatedUnion("status", [
+  z.object({ status: z.literal("connected"), mode: z.enum(PROVIDER_MODES) }),
+  z.object({ status: z.literal("not_connected") }),
 ]);
-export type IntegrationState = z.infer<typeof integrationStateSchema>;
+export type CustodySetup = z.infer<typeof custodySetupSchema>;
 
-export const INTEGRATION_STATUSES = ["not_configured", "provided", "connected"] as const;
-export type IntegrationStatus = (typeof INTEGRATION_STATUSES)[number];
-
-/** Whether the project sets an integration in each status up itself; SDP supplies a provided one. */
-export const INTEGRATION_STATUS_CONFIGURABLE = {
-  not_configured: true,
-  provided: false,
-  connected: true,
-} as const satisfies Record<IntegrationStatus, boolean>;
-
-export function isConfigurableIntegrationStatus(status: IntegrationStatus): boolean {
-  return INTEGRATION_STATUS_CONFIGURABLE[status];
-}
-
-const custodyIntegrationSchema = z.object({
-  provider: z.enum(CUSTODY_PROVIDERS),
-  category: z.enum(CUSTODY_PROVIDER_CATEGORIES),
-  state: integrationStateSchema,
-});
-
+/** SDP supplies the managed RPC pool; there is nothing to set up. */
 const rpcIntegrationSchema = z.object({
+  family: z.literal("rpc"),
   provider: z.enum(MANAGED_RPC_PROVIDERS).exclude(["default"]),
-  state: integrationStateSchema,
+  available: z.literal(true),
 });
-
-const rampIntegrationSchema = z.object({
-  provider: z.enum(RAMP_PROVIDERS),
-  state: integrationStateSchema,
-});
-
-const complianceIntegrationSchema = z.object({
-  provider: z.enum(COMPLIANCE_PROVIDERS),
-  state: integrationStateSchema,
-});
-
-const privateChannelsIntegrationSchema = z.object({
-  provider: z.literal("private_channels"),
-  state: integrationStateSchema,
-});
-
-const integrationFamilySchema = z.discriminatedUnion("family", [
-  z.object({
-    family: z.literal("custody"),
-    integrations: z.array(custodyIntegrationSchema).min(1),
-  }),
-  z.object({ family: z.literal("rpc"), integrations: z.array(rpcIntegrationSchema).min(1) }),
-  z.object({ family: z.literal("ramps"), integrations: z.array(rampIntegrationSchema).min(1) }),
-  z.object({
-    family: z.literal("compliance"),
-    integrations: z.array(complianceIntegrationSchema).min(1),
-  }),
-  z.object({
-    family: z.literal("private_channels"),
-    integrations: z.array(privateChannelsIntegrationSchema).min(1),
-  }),
-]);
-export type IntegrationFamily = z.infer<typeof integrationFamilySchema>;
-export type ProjectIntegrationFamily = IntegrationFamily["family"];
-export type CustodyIntegration = z.infer<typeof custodyIntegrationSchema>;
-export type RpcIntegration = z.infer<typeof rpcIntegrationSchema>;
-export type RampIntegration = z.infer<typeof rampIntegrationSchema>;
-export type ComplianceIntegration = z.infer<typeof complianceIntegrationSchema>;
-export type PrivateChannelsIntegration = z.infer<typeof privateChannelsIntegrationSchema>;
 
 /**
- * A project's integrations. A family the deployment does not run, or with no
- * provider the project can use, is absent; families keep a fixed order
- * (custody, rpc, ramps, compliance, private_channels).
+ * One provider the caller's environment knows about: its provider availability
+ * entry, plus the custody setup for custody providers and the managed RPC pool
+ * in failover order.
  */
-export const projectIntegrationsSchema = z.object({
-  projectId: z.string(),
+export const integrationSchema = z.discriminatedUnion("family", [
+  custodyProviderAvailabilityEntrySchema.extend({ setup: custodySetupSchema }),
+  complianceProviderAvailabilityEntrySchema,
+  rampProviderAvailabilityEntrySchema,
+  earnProviderAvailabilityEntrySchema,
+  rpcIntegrationSchema,
+]);
+export type Integration = z.infer<typeof integrationSchema>;
+export type IntegrationFamily = Integration["family"];
+export type CustodyIntegration = Extract<Integration, { family: "custody" }>;
+
+/**
+ * `GET /v1/integrations`: every provider the deployment's release channel
+ * publishes for the caller's environment, in family order (custody,
+ * compliance, ramps, earn, rpc) and each family's provider order.
+ */
+export const integrationsSchema = z.object({
   environment: z.enum(SDP_ENVIRONMENTS),
-  families: z.array(integrationFamilySchema),
+  providers: z.array(integrationSchema),
 });
-export type ProjectIntegrations = z.infer<typeof projectIntegrationsSchema>;
+export type Integrations = z.infer<typeof integrationsSchema>;

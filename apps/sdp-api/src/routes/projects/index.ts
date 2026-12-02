@@ -13,7 +13,6 @@ import type { Env } from "@/types/env";
 import { createProjectApiKey, listProjectApiKeys } from "./handlers/api-keys";
 import { listProjectMembers } from "./handlers/members";
 import { getProject, listProjects, updateProject } from "./handlers/projects";
-import { projectProviderAvailability } from "./provider-availability";
 import { updateProjectSchema } from "./schemas";
 
 export const projects = new Hono<{ Bindings: Env }>();
@@ -60,9 +59,3 @@ projects.post(
   validateBody(apiKeyCreateSchema),
   createProjectApiKey
 );
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Project Provider Availability
-// ═══════════════════════════════════════════════════════════════════════════
-
-projects.route("/:projectId/provider-availability", projectProviderAvailability);
