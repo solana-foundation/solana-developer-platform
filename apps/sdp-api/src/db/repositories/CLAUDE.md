@@ -47,7 +47,9 @@ Submit queues only the exact reviewed transaction. Refresh checks the current
 action ID/version before preparing terms. A prepared withdrawal's options
 narrow to its route, whether SDP picked it or the caller selected it; later
 refreshes preserve that route or fail if it is unavailable. No separate selection column or preparation-only
-submission is needed.
+submission is needed. `rowSchema` parses stored terms strictly, so a new terms
+key (such as `route`) is stored only once the previous revision's schema accepts
+it; otherwise that revision, and a rollback to it, can't read the row.
 
 Refresh and public cancellation are preparation-only. Both serialize against
 submit acceptance and permanently refuse after any accepted submit in the

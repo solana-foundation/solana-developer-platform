@@ -10,6 +10,9 @@ program creation and allocation configuration.
 - `src/lib/earn-client.ts` is the typed HTTP client with an injected transport.
   `earn-response-schemas.ts` validates reads; shared operation schemas validate
   writes and polling. `earn-core-data.ts` owns dashboard transport and polling.
+  The shared operation schemas are strict: one key a deployed dashboard doesn't
+  know fails the whole read, so a new operation field joins the schema, optional,
+  a deploy before the API returns it.
 - `earn-core-action-modal.tsx` collects intent, shows current operation terms,
   then requires explicit submission. A funding swap and deposit are atomic.
 - `earn-core-operations.tsx` shows requested and verified settled amounts
@@ -51,9 +54,9 @@ Timestamp-only updates must not trigger another balance read.
 
 Render `nextAction` explicitly: `submit`, `sign_transaction`, `select_option`,
 `sign_in_provider`, `wait` or `refresh`. The API picks a withdrawal's exit,
-instant first, and a prepared withdrawal whose one route is `delayed` shows
-`delayedExitNote`. `select_option` appears only for a recovery or release.
-Selecting one prepares its terms through version-bound refresh, followed by
+instant first, and a prepared withdrawal whose route (`preparedWithdrawalRoute`)
+is `delayed` shows `delayedExitNote`. `select_option` appears only for a
+recovery or release. Selecting one prepares its terms through version-bound refresh, followed by
 separate review and submission. Only the API can decide whether a
 message is safe to replace. A pending or uncertain provider outcome remains
 `wait`. Refresh prepares new terms only before submission acceptance, for separate

@@ -166,6 +166,15 @@ export const operationProposalBindingSchema = z.strictObject({
 });
 export type OperationProposalBinding = z.infer<typeof operationProposalBindingSchema>;
 
+/** The route a prepared withdrawal's transaction takes, and when it pays out. */
+export const operationRouteSchema = z.strictObject({
+  id: identifier,
+  settlement: z.enum(["instant", "delayed"]),
+  estimatedSeconds: z.number().int().nonnegative().nullable(),
+  mechanism: identifier.optional(),
+});
+const routeField = operationRouteSchema.shape;
+
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({
   inputAmount: operationAmountSchema.nullable().optional(),
@@ -180,17 +189,39 @@ export const operationTermsSchema = z.strictObject({
   options: z
     .array(
       z.strictObject({
-        id: identifier,
+        id: routeField.id,
         label: z.string().min(1).max(256),
-        settlement: z.enum(["instant", "delayed"]),
-        estimatedSeconds: z.number().int().nonnegative().nullable(),
-        mechanism: identifier.optional(),
+        settlement: routeField.settlement,
+        estimatedSeconds: routeField.estimatedSeconds,
+        mechanism: routeField.mechanism,
         amount: operationAmountSchema.optional(),
         minimum: operationAmountSchema.nullable().optional(),
       })
     )
     .max(32),
+  // Optional: rows stored before it, and responses from older API revisions, carry no route.
+  route: operationRouteSchema
+    .nullable()
+    .optional()
+    .describe(
+      "The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option."
+    ),
 });
+
+/**
+ * The route a prepared withdrawal holds. `terms.route` wins, and `null` there means none.
+ * Operations without the field hold the route as their single `terms.options` entry. A
+ * withdrawal waiting on `select_option` lists choices there instead, so callers rule out
+ * that state first.
+ *
+ * @param terms - A withdrawal operation's terms.
+ * @return Its route, or `null` when the terms hold none.
+ */
+export function preparedWithdrawalRoute(terms: OperationTerms): OperationRoute | null {
+  if (terms.route !== undefined) return terms.route;
+  const [route, ...others] = terms.options;
+  return route !== undefined && others.length === 0 ? route : null;
+}
 
 /** The next explicit action; preparing or reading it never initiates signing. */
 export const operationNextActionSchema = z.discriminatedUnion("type", [
@@ -313,6 +344,7 @@ export type OperationStatusFilter = z.infer<typeof operationStatusFilterSchema>;
 export type OperationIntent = z.infer<typeof operationIntentSchema>;
 export type OperationSource = z.infer<typeof operationSourceSchema>;
 export type OperationTerms = z.infer<typeof operationTermsSchema>;
+export type OperationRoute = z.infer<typeof operationRouteSchema>;
 export type OperationNextAction = z.infer<typeof operationNextActionSchema>;
 export type OperationReference = z.infer<typeof operationReferenceSchema>;
 export type SubmitOperation = z.infer<typeof submitOperationSchema>;

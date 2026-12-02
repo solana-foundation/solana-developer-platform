@@ -203,6 +203,28 @@ describe("Earn core client", () => {
     await expect(client.operation("operation")).rejects.toThrow();
   });
 
+  it("reads withdrawals with or without terms.route", async () => {
+    const route = {
+      id: "solver_queue:5:259200",
+      settlement: "delayed",
+      estimatedSeconds: null,
+      mechanism: "solver_queue",
+    } as const;
+    const stored: Operation = {
+      ...operation(),
+      kind: "earn.withdraw",
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      terms: { ...operation().terms, options: [{ ...route, label: "Queued withdrawal" }] },
+    };
+    const routed: Operation = { ...stored, terms: { ...stored.terms, route } };
+    const client = createEarnClient(async () =>
+      Response.json({ data: { operations: [stored, routed], nextCursor: null } })
+    );
+    const { operations } = await client.operations();
+    expect(operations[0]?.terms.route).toBeUndefined();
+    expect(operations[1]?.terms.route).toEqual(route);
+  });
+
   it("requires the caller to persist an idempotency key before mutation", async () => {
     const transport = vi.fn();
     await expect(createEarnClient(transport).cancel("operation", "")).rejects.toThrow(

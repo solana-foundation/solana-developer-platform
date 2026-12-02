@@ -37311,6 +37311,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`route`** · `object | null`
+
+          The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option.
+
+          - **`id`** · `string` · required · min length 1 · max length 256
+
+          - **`settlement`** · `string` · required · one of `instant`, `delayed`
+
+          - **`estimatedSeconds`** · `integer | null` · required · min 0
+
+          - **`mechanism`** · `string` · min length 1 · max length 256
+
       - **`buildRef`** · `object | null` · required
 
         - **`kind`** · `string` · required · min length 1 · max length 256
@@ -37934,6 +37946,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`route`** · `object | null`
+
+          The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option.
+
+          - **`id`** · `string` · required · min length 1 · max length 256
+
+          - **`settlement`** · `string` · required · one of `instant`, `delayed`
+
+          - **`estimatedSeconds`** · `integer | null` · required · min 0
+
+          - **`mechanism`** · `string` · min length 1 · max length 256
 
       - **`buildRef`** · `object | null` · required
 
@@ -38565,6 +38589,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+        - **`route`** · `object | null`
+
+          The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option.
+
+          - **`id`** · `string` · required · min length 1 · max length 256
+
+          - **`settlement`** · `string` · required · one of `instant`, `delayed`
+
+          - **`estimatedSeconds`** · `integer | null` · required · min 0
+
+          - **`mechanism`** · `string` · min length 1 · max length 256
+
       - **`buildRef`** · `object | null` · required
 
         - **`kind`** · `string` · required · min length 1 · max length 256
@@ -39030,6 +39066,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`route`** · `object | null`
+
+          The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option.
+
+          - **`id`** · `string` · required · min length 1 · max length 256
+
+          - **`settlement`** · `string` · required · one of `instant`, `delayed`
+
+          - **`estimatedSeconds`** · `integer | null` · required · min 0
+
+          - **`mechanism`** · `string` · min length 1 · max length 256
 
       - **`buildRef`** · `object | null` · required
 
@@ -39502,6 +39550,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`route`** · `object | null`
+
+          The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option.
+
+          - **`id`** · `string` · required · min length 1 · max length 256
+
+          - **`settlement`** · `string` · required · one of `instant`, `delayed`
+
+          - **`estimatedSeconds`** · `integer | null` · required · min 0
+
+          - **`mechanism`** · `string` · min length 1 · max length 256
 
       - **`buildRef`** · `object | null` · required
 
@@ -40016,6 +40076,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`route`** · `object | null`
+
+          The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option.
+
+          - **`id`** · `string` · required · min length 1 · max length 256
+
+          - **`settlement`** · `string` · required · one of `instant`, `delayed`
+
+          - **`estimatedSeconds`** · `integer | null` · required · min 0
+
+          - **`mechanism`** · `string` · min length 1 · max length 256
 
       - **`buildRef`** · `object | null` · required
 
@@ -40537,6 +40609,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+        - **`route`** · `object | null`
+
+          The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option.
+
+          - **`id`** · `string` · required · min length 1 · max length 256
+
+          - **`settlement`** · `string` · required · one of `instant`, `delayed`
+
+          - **`estimatedSeconds`** · `integer | null` · required · min 0
+
+          - **`mechanism`** · `string` · min length 1 · max length 256
 
       - **`buildRef`** · `object | null` · required
 

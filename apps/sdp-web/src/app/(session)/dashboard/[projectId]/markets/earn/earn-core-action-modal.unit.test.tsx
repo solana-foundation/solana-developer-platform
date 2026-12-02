@@ -585,6 +585,19 @@ describe("Earn operation review", () => {
     expect(screen.queryByText("delayedExitNote")).toBeNull();
     view.rerender(
       <EarnOperationReview
+        operation={operation({
+          ...delayed,
+          terms: {
+            ...delayed.terms,
+            options: [],
+            route: { id: "solver_queue:5:259200", settlement: "delayed", estimatedSeconds: null },
+          },
+        })}
+      />
+    );
+    expect(screen.getByText("delayedExitNote")).toBeDefined();
+    view.rerender(
+      <EarnOperationReview
         operation={operation({ ...delayed, nextAction: { type: "select_option" } })}
       />
     );

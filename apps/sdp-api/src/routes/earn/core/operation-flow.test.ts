@@ -969,6 +969,54 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.build).toHaveBeenCalledTimes(2);
   });
 
+  it("reads a stored terms.route and keeps its route on refresh", async () => {
+    const walletId = await seedOperationCustodyWallet("stored_route");
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+       kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+    );
+    mocks.withdrawalChoices = true;
+    mocks.directWithdrawalAvailable = false;
+    const withdrawal = await readOperation(
+      await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount: { kind: "shares", value: "10" } },
+        "prepare-stored-route"
+      )
+    );
+    expect(withdrawal.terms.options.map((option) => option.id)).toEqual(["queued"]);
+    expect(withdrawal.terms).not.toHaveProperty("route");
+    // The route alone, as a later revision may store it: with no options entry to fall back
+    // on, only terms.route can name the queued route the refresh keeps.
+    const route = { id: "queued", settlement: "delayed", estimatedSeconds: null } as const;
+    await getDb(env).execute(
+      `UPDATE operations SET terms = terms || jsonb_build_object('options', '[]'::jsonb, 'route', ?::jsonb)
+       WHERE id = ?`,
+      [JSON.stringify(route), withdrawal.id]
+    );
+    const stored = await readOperation(await request(`operations/${withdrawal.id}`));
+    expect(stored.terms.route).toEqual(route);
+    expect(stored.terms.options).toEqual([]);
+
+    // SDP would pick the instant exit now, so keeping the queue proves the route was kept.
+    mocks.directWithdrawalAvailable = true;
+    const refreshed = await request(
+      `operations/${withdrawal.id}/refresh`,
+      "POST",
+      { actionId: withdrawal.actionId, version: withdrawal.version },
+      "refresh-stored-route"
+    );
+    expect(refreshed.status, await refreshed.clone().text()).toBe(202);
+    const kept = await readOperation(refreshed);
+    expect(kept.terms.options.map((option) => option.id)).toEqual(["queued"]);
+    expect(mocks.queuedBuild).toHaveBeenCalledTimes(2);
+    expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+  });
+
   it.each(["missing", "zero"])(
     "prepares a separate escrow recovery with a %s wallet balance and retains its custody source",
     async (walletBalance) => {

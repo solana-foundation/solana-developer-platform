@@ -10,6 +10,7 @@ import {
   type Operation,
   type OperationIntent,
   operationIntentSchema,
+  preparedWithdrawalRoute,
 } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -793,7 +794,7 @@ function isDelayedExitReview(operation: Operation): boolean {
     operation.kind === "earn.withdraw" &&
     operation.status === "prepared" &&
     operation.nextAction?.type !== "select_option" &&
-    operation.terms.options[0]?.settlement === "delayed"
+    preparedWithdrawalRoute(operation.terms)?.settlement === "delayed"
   );
 }
 

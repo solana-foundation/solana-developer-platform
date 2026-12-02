@@ -1,5 +1,9 @@
 import { MOVEMENTS } from "@sdp/types/movements";
-import { refreshOperationSchema, submitOperationSchema } from "@sdp/types/operations";
+import {
+  preparedWithdrawalRoute,
+  refreshOperationSchema,
+  submitOperationSchema,
+} from "@sdp/types/operations";
 import { Hono } from "hono";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
@@ -53,8 +57,8 @@ function refreshedWithdrawalRoute(
 ): WithdrawalRouteSelection | undefined {
   if (optionId !== undefined) return { optionId, chosen: true };
   if (record.operation.intent.kind !== "earn.withdraw") return undefined;
-  const [kept] = record.operation.terms.options;
-  return kept === undefined ? undefined : { optionId: kept.id, chosen: false };
+  const kept = preparedWithdrawalRoute(record.operation.terms);
+  return kept === null ? undefined : { optionId: kept.id, chosen: false };
 }
 
 /** The custody wallet that signs a stored operation, or null for an owner address. */
