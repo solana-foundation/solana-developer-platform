@@ -1,5 +1,5 @@
 import { KeychainPrivyAdapter } from "@sdp/custody/providers/privy/keychain.adapter";
-import type { FullSigningPort } from "@sdp/custody/signing";
+import type { SigningPort } from "@sdp/custody/signing";
 import {
   CUSTODY_CONNECTION_LIFECYCLES,
   type CustodyConnectionCheckStatus,
@@ -1512,9 +1512,8 @@ function mockStoredCredentialRead() {
 }
 
 function createConfigAdapterFactory(signerAddress: string) {
-  const adapter: FullSigningPort = {
+  const adapter: SigningPort = {
     providerId: "privy",
-    getPublicKey: vi.fn(async () => address(CONFIG_PUBLIC_KEY)),
     getTransactionSigner: vi.fn(async () => ({
       address: address(signerAddress),
       signTransactions: vi.fn(async () => []),

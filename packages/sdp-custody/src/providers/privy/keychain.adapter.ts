@@ -1,10 +1,3 @@
-/**
- * Keychain Privy Adapter
- *
- * Wraps @solana/keychain-privy PrivySigner to implement SigningPort.
- * Privy provides hosted wallet custody via the Privy Wallet API.
- */
-
 import { SignerError, SignerErrorCode, type SolanaSigner } from "@solana/keychain-core";
 import { PrivySigner } from "@solana/keychain-privy";
 import type { Address } from "@solana/kit";
@@ -22,10 +15,6 @@ import type { KeychainPrivyConfig } from "./keychain-config";
 const privyPolicyViolationContextSchema = z.object({
   responseCode: z.literal("policy_violation"),
 });
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Adapter Implementation
-// ═══════════════════════════════════════════════════════════════════════════
 
 export class KeychainPrivyAdapter extends BaseKeychainAdapter {
   readonly providerId = "privy";

@@ -302,7 +302,6 @@
     "providerTurnkeyDescription": "Policy-based key custody for production signing workloads.",
     "providerDfnsDescription": "MPC wallet orchestration with secure API-driven signing.",
     "providerIbmHavenDescription": "Institutional custody on IBM Digital Asset Haven.",
-    "providerAnchorageDescription": "Institutional custody with wallet lifecycle management.",
     "providerUtilaDescription": "Vault-backed Solana wallet signing through Utila service accounts.",
     "providerCredentialLabel": "Connection name",
     "providerCredentialLabelDescription": "How this connection is listed in the project.",
@@ -606,7 +605,6 @@
     "walletSetupSetUp": "Set up",
     "walletSetupSetUpProvider": "Set up {provider}",
     "walletSetupProviderSummaries": {
-      "anchorage": "Institutional custody with wallet lifecycle.",
       "coinbaseCdp": "Wallets created through its API.",
       "dfns": "MPC wallets, signed through its API.",
       "fireblocks": "MPC vaults with a vault policy.",

@@ -1,5 +1,8 @@
-import { normalizePrivyWalletId } from "@sdp/custody/provider-wallet-ids";
-import { isFullSigningPort, SigningError, type SigningPort } from "@sdp/custody/signing";
+import {
+  normalizeFireblocksWalletId,
+  normalizePrivyWalletId,
+} from "@sdp/custody/provider-wallet-ids";
+import { SigningError, type SigningPort } from "@sdp/custody/signing";
 import {
   CUSTODY_PROVIDERS,
   type CustodyConfigStatus,
@@ -633,7 +636,7 @@ export class CustodyRuntimeTargets {
           apiKey: authentication.apiKey,
           apiSecretPem: authentication.apiSecretPem,
         }).then((wallet) => ({
-          walletId: `fb_${wallet.vaultAccountId}`,
+          walletId: normalizeFireblocksWalletId(wallet.vaultAccountId),
           address: wallet.publicKey,
         }));
       } else {
@@ -1821,12 +1824,6 @@ function getTransactionSigner(
   wallet: RuntimeWallet,
   timeoutMs: number
 ): Promise<TransactionSigner> {
-  if (!isFullSigningPort(adapter)) {
-    throw new SigningError(
-      `Provider does not support transaction signing: ${adapter.providerId}`,
-      "INVALID_REQUEST"
-    );
-  }
   // Bounded, so a hung custody provider fails the request instead of holding
   // its Idempotency-Key (HOO-1918).
   return adapter

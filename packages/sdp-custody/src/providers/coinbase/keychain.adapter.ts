@@ -1,19 +1,8 @@
-/**
- * Keychain Coinbase CDP Adapter
- *
- * Wraps @solana/keychain-cdp to implement SigningPort.
- * Coinbase CDP provides hosted Solana wallets via CDP v2 APIs.
- */
-
 import { createCdpSigner } from "@solana/keychain-cdp";
 import type { SolanaSigner } from "@solana/keychain-core";
 import type { Address } from "@solana/kit";
 import { BaseKeychainAdapter } from "#/providers/base-keychain.adapter";
 import type { KeychainCoinbaseConfig } from "./keychain-config";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Adapter Implementation
-// ═══════════════════════════════════════════════════════════════════════════
 
 export class KeychainCoinbaseAdapter extends BaseKeychainAdapter {
   readonly providerId = "coinbase_cdp";
@@ -34,12 +23,11 @@ export class KeychainCoinbaseAdapter extends BaseKeychainAdapter {
   }
 
   private async getCoinbaseSigner(walletId?: string): Promise<SolanaSigner> {
-    const normalizedWalletId = walletId ?? this.config.defaultWalletId;
-    if (!normalizedWalletId) {
+    if (!walletId) {
       throw new Error("Coinbase CDP wallet ID is required");
     }
 
-    const cacheKey = normalizedWalletId;
+    const cacheKey = walletId;
     const existing = this.signerByWalletId.get(cacheKey);
     if (existing) {
       return existing;
@@ -49,7 +37,7 @@ export class KeychainCoinbaseAdapter extends BaseKeychainAdapter {
       cdpApiKeyId: this.config.apiKeyId,
       cdpApiKeySecret: this.config.apiKeySecret,
       cdpWalletSecret: this.config.walletSecret,
-      address: denormalizeCoinbaseWalletId(normalizedWalletId),
+      address: denormalizeCoinbaseWalletId(walletId),
       requestDelayMs: this.config.requestDelayMs,
     }).catch((error: unknown) => {
       if (this.signerByWalletId.get(cacheKey) === created) {

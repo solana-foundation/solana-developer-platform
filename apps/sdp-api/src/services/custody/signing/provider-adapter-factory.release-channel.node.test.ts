@@ -1,5 +1,5 @@
 import { KeychainPrivyAdapter } from "@sdp/custody/providers/privy/keychain.adapter";
-import { type FullSigningPort, isFullSigningPort, type SigningPort } from "@sdp/custody/signing";
+import type { SigningPort } from "@sdp/custody/signing";
 import type { CustodyMode } from "@sdp/types/custody";
 import { SignerErrorCode } from "@solana/keychain-core";
 import {
@@ -92,15 +92,13 @@ const BYOK_PRIVY_SIGN_MESSAGES_CALL = {
   cluster: "devnet",
 } as const;
 
-function createByokPrivyPort(): FullSigningPort {
+function createByokPrivyPort(): SigningPort {
   vi.spyOn(globalThis, "fetch").mockResolvedValueOnce(
     Response.json({ address: TEST_MOCK_FEE_PAYER, chain_type: "solana" })
   );
-  const port = inSandboxScope(() =>
+  return inSandboxScope(() =>
     createPrivyAdapterFromCredential(createEnv(), createObservedCredential(vi.fn()))
   );
-  assert(isFullSigningPort(port));
-  return port;
 }
 
 async function signMessageWithByokPrivy(signResponse: Response) {
@@ -219,16 +217,14 @@ describe("custody adapter factories and the release channel", () => {
     );
     const logEvent = vi.spyOn(events, "logEvent");
 
-    await inSandboxScope(async () =>
-      (await build()).getPublicKey("privy-wallet-factory-release-channel")
-    );
+    await inSandboxScope(async () => (await build()).getTransactionSigner(PRIVY_WALLET_ID));
 
     expect(logEvent).toHaveBeenCalledWith(
       "info",
       expect.objectContaining({
         event: "sdp_api_vendor_call",
         vendor: "privy",
-        operation: "getPublicKey",
+        operation: "getTransactionSigner",
         outcome: "succeeded",
         custody_mode: mode,
         cluster: "devnet",

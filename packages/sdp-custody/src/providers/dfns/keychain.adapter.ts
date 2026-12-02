@@ -1,9 +1,3 @@
-/**
- * DFNS Signing Adapter
- *
- * Wraps the internal DFNS signer to implement SigningPort.
- */
-
 import type { Address } from "@solana/kit";
 import { BaseKeychainAdapter } from "#/providers/base-keychain.adapter";
 import { SigningError } from "#/signing";
@@ -36,15 +30,14 @@ export class KeychainDfnsAdapter extends BaseKeychainAdapter {
   }
 
   private async getDfnsSigner(walletId?: string): Promise<DfnsSigner> {
-    const normalizedWalletId = walletId ?? this.config.defaultWalletId;
-    if (!normalizedWalletId) {
+    if (!walletId) {
       throw new SigningError(
         `${this.providerLabel} wallet ID is required`,
         "PROVIDER_NOT_CONFIGURED"
       );
     }
 
-    const cacheKey = normalizedWalletId;
+    const cacheKey = walletId;
     const existing = this.signerByWalletId.get(cacheKey);
     if (existing) {
       return existing;
@@ -52,7 +45,7 @@ export class KeychainDfnsAdapter extends BaseKeychainAdapter {
 
     const created = DfnsSigner.create({
       client: this.config.client,
-      walletId: normalizedWalletId,
+      walletId: walletId,
       requestDelayMs: this.config.requestDelayMs,
       providerLabel: this.providerLabel,
     }).catch((error: unknown) => {

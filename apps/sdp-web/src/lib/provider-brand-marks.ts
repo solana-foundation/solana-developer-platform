@@ -9,7 +9,6 @@ export interface BrandMark {
 
 export const CUSTODY_BRAND_MARKS = {
   local: null,
-  anchorage: { logo: "/provider-logos/brand/anchorage.png", background: "#0f0f13" },
   coinbase_cdp: { logo: "/provider-logos/brand/coinbase.png", background: "#ffffff" },
   dfns: { logo: "/provider-logos/brand/dfns.svg", background: "#f0f1f4" },
   fireblocks: {

@@ -2558,7 +2558,7 @@ Any of:
 
 - **Create a wallet under the project's Managed config for provider.** · must not include `connectionId`
 
-  - **`provider`** · `string` · required · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `anchorage`, `utila` · example `privy`
+  - **`provider`** · `string` · required · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
 
     Provider whose Managed config owns the new wallet. A project holds one active config per provider.
 
@@ -2858,7 +2858,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 Delete wallet request body.
 
-- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `anchorage`, `utila` · example `privy`
+- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
 
   Optional consistency assertion for the Provider of the wallet being deleted.
 
@@ -3035,7 +3035,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Query parameters
 
-- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `anchorage`, `utila` · example `privy`
+- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
 
   Wallet signing provider.
 
@@ -3429,7 +3429,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallet
 
 ## Query parameters
 
-- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `anchorage`, `utila` · example `privy`
+- **`provider`** · `string` · one of `fireblocks`, `privy`, `coinbase_cdp`, `para`, `turnkey`, `dfns`, `ibm_haven`, `utila` · example `privy`
 
   Wallet signing provider.
 
@@ -40674,7 +40674,6 @@ A **custody wallet** is a Solana keypair whose key a custody provider holds. SDP
 | **Turnkey** | Non-custodial wallet infrastructure platform |
 | **DFNS** | Digital asset wallet infrastructure |
 | **IBM Digital Asset Haven** | Institutional custody on IBM Digital Asset Haven |
-| **Anchorage** | Regulated institutional crypto custody |
 | **Utila** | Vault-backed wallet signing through service accounts |
 
 - [Connect Fireblocks](/docs/wallet-operations/fireblocks): Connect your own Fireblocks workspace for production custody.

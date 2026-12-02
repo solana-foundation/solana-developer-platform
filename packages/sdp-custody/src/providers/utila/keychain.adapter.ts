@@ -1,10 +1,3 @@
-/**
- * Keychain Utila Adapter
- *
- * Wraps @solana/keychain-utila to implement SigningPort.
- * Utila provides transaction signing for existing Solana wallets in Utila vaults.
- */
-
 import type { SolanaSigner } from "@solana/keychain-core";
 import { createUtilaSigner } from "@solana/keychain-utila";
 import type { Address, TransactionSigner } from "@solana/kit";
@@ -33,12 +26,11 @@ export class KeychainUtilaAdapter extends BaseKeychainAdapter {
   }
 
   private getUtilaSigner(walletId?: string): Promise<SolanaSigner> {
-    const normalizedWalletId = walletId ?? this.config.defaultWalletId;
-    if (!normalizedWalletId) {
+    if (!walletId) {
       throw new SigningError("Utila wallet ID is required", "PROVIDER_NOT_CONFIGURED");
     }
 
-    const cacheKey = normalizedWalletId;
+    const cacheKey = walletId;
     const existing = this.signerByWalletId.get(cacheKey);
     if (existing) {
       return existing;
@@ -48,7 +40,7 @@ export class KeychainUtilaAdapter extends BaseKeychainAdapter {
       serviceAccountEmail: this.config.serviceAccountEmail,
       serviceAccountPrivateKeyPem: this.config.serviceAccountPrivateKeyPem,
       vaultId: this.config.vaultId,
-      walletId: denormalizeUtilaWalletId(normalizedWalletId),
+      walletId: denormalizeUtilaWalletId(walletId),
       network: custodyClusterConfig().utila.network,
       pollIntervalMs: this.config.pollIntervalMs,
       maxPollAttempts: this.config.maxPollAttempts,

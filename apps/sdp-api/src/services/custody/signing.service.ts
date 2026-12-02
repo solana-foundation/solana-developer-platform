@@ -6,8 +6,8 @@
  */
 
 import {
-  normalizeAnchorageWalletId,
   normalizeCoinbaseCdpWalletId,
+  normalizeFireblocksWalletId,
   normalizeIbmHavenWalletId,
   normalizeParaWalletId,
   normalizePrivyWalletId,
@@ -45,7 +45,6 @@ import type { CustodyTransactionProposer } from "@/services/custody/signing/admi
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import {
-  type AnchorageProviderConfig,
   type CoinbaseCdpProviderConfig,
   type DfnsProviderConfig,
   type FireblocksProviderConfig,
@@ -81,10 +80,6 @@ import {
 import type { Env } from "@/types/env";
 
 const base58 = getBase58Codec();
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Types
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Store interface for signing configuration records.
@@ -180,15 +175,6 @@ export interface InitIbmHavenSigningOptions {
 }
 
 /**
- * Options for initializing org signing with Anchorage provider.
- *
- * Anchorage currently supports wallet lifecycle only (create/delete), not signing.
- */
-export interface InitAnchorageSigningOptions {
-  walletLabel?: string;
-}
-
-/**
  * Options for initializing org signing with Utila provider.
  *
  * Utila is platform-managed: SDP creates a new Solana sub-wallet inside the
@@ -220,12 +206,7 @@ type ProviderConfigJson =
   | TurnkeyProviderConfig
   | DfnsProviderConfig
   | IbmHavenProviderConfig
-  | AnchorageProviderConfig
   | UtilaProviderConfig;
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Service Implementation
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Domain service for signing operations.
@@ -421,10 +402,6 @@ export class SigningService {
     };
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // Organization Signing Initialization
-  // ═══════════════════════════════════════════════════════════════════════════
-
   /**
    * Initialize signing for an organization with the local provider.
    *
@@ -525,7 +502,7 @@ export class SigningService {
     });
 
     const publicKey = await adapter.getPublicKey();
-    const walletId = `fb_${options.vaultAccountId}`;
+    const walletId = normalizeFireblocksWalletId(options.vaultAccountId);
 
     return this.persistInitializedProvider({
       orgId,
@@ -894,56 +871,6 @@ export class SigningService {
   }
 
   /**
-   * Initialize wallet lifecycle for an organization with Anchorage provider.
-   *
-   * Anchorage does not currently support transaction signing in SDP.
-   */
-  async initializeAnchorageWalletLifecycle(
-    orgId: string,
-    projectId: string,
-    options: InitAnchorageSigningOptions
-  ): Promise<InitSigningResult> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "anchorage");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    const provisioned = await custodyProvisioning.provisionAnchorageWallet(this.env, {
-      walletLabel: options.walletLabel,
-    });
-
-    const walletId = normalizeAnchorageWalletId(provisioned.walletId);
-    const publicKey = provisioned.address as Address;
-    const configJson: AnchorageProviderConfig = {
-      provider: "anchorage",
-      walletId: provisioned.walletId,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "Anchorage Wallet",
-    });
-  }
-
-  /**
-   * @deprecated Use initializeAnchorageWalletLifecycle.
-   */
-  async initializeAnchorageSigning(
-    orgId: string,
-    projectId: string,
-    options: InitAnchorageSigningOptions
-  ): Promise<InitSigningResult> {
-    return this.initializeAnchorageWalletLifecycle(orgId, projectId, options);
-  }
-
-  /**
    * Initialize signing for an organization with Utila provider.
    *
    * Utila is platform-managed: SDP creates a new Solana sub-wallet inside the
@@ -1163,10 +1090,6 @@ export class SigningService {
     }
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // Provider Resolution
-  // ═══════════════════════════════════════════════════════════════════════════
-
   private async getAdapterForConfig(
     orgId: string,
     config: SigningConfigRecord
@@ -1347,10 +1270,6 @@ export class SigningService {
   }
 }
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Factory Function
-// ═══════════════════════════════════════════════════════════════════════════
-
 /**
  * Create a SigningService instance from environment bindings.
  *
@@ -1378,8 +1297,6 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
     "initializeTurnkeySigning",
     "initializeDfnsSigning",
     "initializeIbmHavenSigning",
-    "initializeAnchorageWalletLifecycle",
-    "initializeAnchorageSigning",
     "initializeUtilaSigning",
     "createWallet",
     "deleteWallet",

@@ -1,25 +1,16 @@
-import { normalizeUtilaWalletId } from "#/provider-wallet-ids";
 import { SigningError } from "#/signing";
 import type { KeychainUtilaConfig } from "./keychain-config";
 
-/**
- * Structural env slice consumed by the Utila keychain config builder. The API
- * app passes its full doppler-injected `Env`; only these fields are read here.
- */
 export interface UtilaEnv {
   UTILA_SERVICE_ACCOUNT_EMAIL?: string;
   UTILA_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
   UTILA_VAULT_ID?: string;
-  UTILA_WALLET_ID?: string;
   UTILA_POLL_INTERVAL_MS?: string;
   UTILA_MAX_POLL_ATTEMPTS?: string;
   UTILA_DESIGNATED_SIGNERS?: string;
 }
 
 interface BuildUtilaConfigOptions {
-  defaultWalletId?: string | null;
-  defaultWalletIdFromEnv?: boolean;
-  missingMessage?: string;
   vaultId?: string;
 }
 
@@ -33,14 +24,10 @@ export function buildKeychainUtilaConfig(
 
   if (!serviceAccountEmail || !serviceAccountPrivateKeyPem || !vaultId) {
     throw new SigningError(
-      options.missingMessage ??
-        "Utila configuration is missing service account credentials or vault ID",
+      "Utila configuration is missing service account credentials or vault ID",
       "PROVIDER_NOT_CONFIGURED"
     );
   }
-
-  const defaultWalletId =
-    options.defaultWalletId ?? (options.defaultWalletIdFromEnv ? env.UTILA_WALLET_ID : undefined);
 
   return {
     serviceAccountEmail,
@@ -55,7 +42,6 @@ export function buildKeychainUtilaConfig(
       "UTILA_MAX_POLL_ATTEMPTS"
     ),
     designatedSigners: parseCsvList(env.UTILA_DESIGNATED_SIGNERS),
-    defaultWalletId: defaultWalletId ? normalizeUtilaWalletId(defaultWalletId) : undefined,
   };
 }
 

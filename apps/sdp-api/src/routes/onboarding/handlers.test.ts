@@ -242,12 +242,6 @@ describe("organization onboarding handlers", () => {
           provider: "privy",
           status: "active",
         }),
-        custodyConfig({
-          id: "cfg_onboarding_anchorage",
-          projectId: PROJECT_ID,
-          provider: "anchorage",
-          status: "inactive",
-        }),
         {
           id: "cfg_onboarding_other_organization_dfns",
           organizationId: "org_onboarding_other",

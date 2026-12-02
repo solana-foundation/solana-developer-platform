@@ -1,11 +1,4 @@
 import {
-  type DeleteAnchorageOptions as CustodyDeleteAnchorageOptions,
-  type ProvisionAnchorageOptions as CustodyProvisionAnchorageOptions,
-  deleteAnchorageWallet as deleteAnchorageWalletInCustody,
-  type ProvisionAnchorageResult,
-  provisionAnchorageWallet as provisionAnchorageWalletInCustody,
-} from "@sdp/custody/providers/anchorage/provisioning";
-import {
   type ProvisionCoinbaseCdpOptions as CustodyProvisionCoinbaseCdpOptions,
   type ProvisionCoinbaseCdpResult,
   provisionCoinbaseCdpAccount as provisionCoinbaseCdpAccountInCustody,
@@ -64,10 +57,6 @@ export type ProvisionUtilaOptions = CustodyProvisionUtilaOptions & {
   serviceAccountPrivateKeyPem?: string;
   vaultId?: string;
 };
-
-export type ProvisionAnchorageOptions = CustodyProvisionAnchorageOptions;
-
-export type DeleteAnchorageOptions = CustodyDeleteAnchorageOptions;
 
 export async function provisionFireblocksVaultAccount(
   env: Env,
@@ -165,24 +154,6 @@ export async function provisionUtilaWallet(
     },
     options
   );
-}
-
-export async function provisionAnchorageWallet(
-  env: Env,
-  options: ProvisionAnchorageOptions
-): Promise<ProvisionAnchorageResult> {
-  return provisionAnchorageWalletInCustody(
-    createRuntime(),
-    { apiKey: env.ANCHORAGE_API_KEY },
-    options
-  );
-}
-
-export async function deleteAnchorageWallet(
-  env: Env,
-  options: DeleteAnchorageOptions
-): Promise<void> {
-  await deleteAnchorageWalletInCustody(createRuntime(), { apiKey: env.ANCHORAGE_API_KEY }, options);
 }
 
 export function createRuntime(): CustodyProvisioningRuntime {

@@ -83,7 +83,6 @@ export const SDP_MANAGED_CUSTODY_PROVIDER_MATURITY = {
   turnkey: "beta",
   dfns: "beta",
   ibm_haven: "beta",
-  anchorage: "beta",
   utila: "beta",
 } as const satisfies Record<CustodyProvider, SdpReleaseChannel>;
 

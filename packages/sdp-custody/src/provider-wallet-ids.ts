@@ -26,14 +26,6 @@ export function normalizeTurnkeyWalletId(privateKeyId: string): string {
   return privateKeyId.startsWith("turnkey_") ? privateKeyId : `turnkey_${privateKeyId}`;
 }
 
-export function normalizeAnchorageWalletId(walletId: string): string {
-  return walletId.startsWith("anchorage_") ? walletId : `anchorage_${walletId}`;
-}
-
-export function denormalizeAnchorageWalletId(walletId: string): string {
-  return walletId.startsWith("anchorage_") ? walletId.slice("anchorage_".length) : walletId;
-}
-
 // IBM Digital Asset Haven wallets are Dfns-shaped (`wa-…`) but stored with an
 // `ibmhaven_` prefix so operators can distinguish them from Dfns wallets. The
 // prefix is stripped (denormalized) before the id reaches the Haven-agnostic DfnsSigner.

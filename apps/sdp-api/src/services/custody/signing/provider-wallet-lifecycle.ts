@@ -1,6 +1,4 @@
 import {
-  denormalizeAnchorageWalletId,
-  normalizeAnchorageWalletId,
   normalizeCoinbaseCdpWalletId,
   normalizeFireblocksWalletId,
   normalizeIbmHavenWalletId,
@@ -17,8 +15,6 @@ import {
 import { KeychainFireblocksAdapter } from "@sdp/custody/providers/fireblocks/keychain.adapter";
 import { SigningError } from "@sdp/custody/signing";
 import {
-  deleteAnchorageWallet,
-  provisionAnchorageWallet,
   provisionCoinbaseCdpAccount,
   provisionFireblocksVaultAccount,
   provisionParaWallet,
@@ -221,25 +217,6 @@ const providerWalletLifecycleRegistry = {
         walletId: normalizeIbmHavenWalletId(provisioned.id),
         publicKey: provisioned.address,
       };
-    },
-  },
-  anchorage: {
-    create: async ({ env, params }) => {
-      const provisioned = await withProvisioningError("Anchorage", () =>
-        provisionAnchorageWallet(env, {
-          walletLabel: params.label,
-        })
-      );
-
-      return {
-        walletId: normalizeAnchorageWalletId(provisioned.walletId),
-        publicKey: provisioned.address,
-      };
-    },
-    delete: async ({ env, walletId }) => {
-      await deleteAnchorageWallet(env, {
-        walletId: denormalizeAnchorageWalletId(walletId),
-      });
     },
   },
   utila: {

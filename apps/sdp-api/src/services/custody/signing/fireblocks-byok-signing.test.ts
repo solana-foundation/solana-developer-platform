@@ -1,5 +1,4 @@
 import { generateKeyPairSync, sign } from "node:crypto";
-import { isFullSigningPort } from "@sdp/custody/signing";
 import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
@@ -100,7 +99,6 @@ describe("Fireblocks BYOK transaction proposals", () => {
         })
       );
     const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
-    if (!isFullSigningPort(adapter)) throw new Error("Expected signing adapter");
     const signer = await adapter.getTransactionSigner("fb_42", publicKey);
     expect(signer).not.toHaveProperty("signAndSendTransactions");
     if (!("signTransactions" in signer)) throw new Error("Expected partial signer");
@@ -145,7 +143,6 @@ describe("Fireblocks BYOK transaction proposals", () => {
           })
         );
       const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
-      if (!isFullSigningPort(adapter)) throw new Error("Expected signing adapter");
       const signer = await adapter.getTransactionSigner();
       if (!isTransactionPartialSigner(signer)) throw new Error("Expected partial signer");
       const [signatures] = await signer.signTransactions([transaction]);
@@ -184,7 +181,6 @@ describe("Fireblocks BYOK transaction proposals", () => {
       ...CREDENTIAL,
       requestDelayMs: 0,
     });
-    if (!isFullSigningPort(adapter)) throw new Error("Expected signing adapter");
     const signer = await adapter.getTransactionSigner();
     if (!isTransactionPartialSigner(signer)) throw new Error("Expected partial signer");
     await signer.signTransactions([transaction]);
@@ -216,7 +212,6 @@ describe("Fireblocks BYOK transaction proposals", () => {
         })
       );
     const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
-    if (!isFullSigningPort(adapter)) throw new Error("Expected full signing port");
     const signer = await adapter.getTransactionSigner();
     if (!isMessagePartialSigner(signer)) throw new Error("Expected message signer");
     const [signatures] = await signer.signMessages([message]);
@@ -238,7 +233,6 @@ describe("Fireblocks BYOK transaction proposals", () => {
       })
       .mockResolvedValueOnce(Response.json({ success: true }));
     const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
-    if (!isFullSigningPort(adapter)) throw new Error("Expected full signing port");
     const signer = await adapter.getTransactionSigner();
     if (!isTransactionPartialSigner(signer)) throw new Error("Expected partial signer");
     await expect(
@@ -279,7 +273,6 @@ describe("Fireblocks BYOK transaction proposals", () => {
         // confirms the provider still records the proposal, so no failure hook.
         .mockResolvedValueOnce(Response.json({ id: "proposal-1", status }));
       const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
-      if (!isFullSigningPort(adapter)) throw new Error("Expected signing adapter");
       const signer = await adapter.getTransactionSigner();
       if (!isTransactionPartialSigner(signer)) throw new Error("Expected partial signer");
       await expect(signer.signTransactions([transaction])).rejects.toMatchObject({
@@ -306,7 +299,6 @@ describe("Fireblocks BYOK transaction proposals", () => {
         })
       );
     const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
-    if (!isFullSigningPort(adapter)) throw new Error("Expected signing adapter");
     const signer = await adapter.getTransactionSigner();
     if (!isTransactionPartialSigner(signer)) throw new Error("Expected partial signer");
     await expect(signer.signTransactions([testTransaction()])).rejects.toMatchObject({
@@ -329,7 +321,6 @@ describe("Fireblocks BYOK policy refusals", () => {
       .mockResolvedValueOnce(Response.json({ id: "proposal-1", ...poll }))
       .mockResolvedValueOnce(Response.json({ id: "proposal-1", ...poll }));
     const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
-    if (!isFullSigningPort(adapter)) throw new Error("Expected signing adapter");
     const signer = admittedSigner(
       await adapter.getTransactionSigner("fb_42", publicKey),
       async () => ({ admitted: true }),

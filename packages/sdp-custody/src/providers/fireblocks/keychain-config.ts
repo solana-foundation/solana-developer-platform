@@ -1,9 +1,5 @@
 import type { FireblocksProposalTracking } from "./proposals";
 
-// ═══════════════════════════════════════════════════════════════════════════
-// Fireblocks Configuration
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface KeychainFireblocksConfig extends FireblocksProposalTracking {
   /** Fireblocks API key */
   apiKey: string;

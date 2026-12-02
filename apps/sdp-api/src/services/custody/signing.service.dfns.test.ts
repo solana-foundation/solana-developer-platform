@@ -1,5 +1,4 @@
 import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapter";
-import { isFullSigningPort } from "@sdp/custody/signing";
 import { aroundEach, describe, expect, it } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
@@ -42,20 +41,6 @@ describe("Managed custody config adapters", () => {
       code: "PROVIDER_NOT_CONFIGURED",
       message: "Custody configuration must be a valid JSON object",
     });
-  });
-
-  it("treats anchorage as lifecycle-only (non-signing) configuration", async () => {
-    const record: SigningConfigRecord = {
-      ...createRecord({
-        config: await encryptConfig(JSON.stringify({})),
-      }),
-      provider: "anchorage",
-    };
-
-    const adapter = await createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record);
-
-    expect(adapter.providerId).toBe("anchorage");
-    expect(isFullSigningPort(adapter)).toBe(false);
   });
 });
 

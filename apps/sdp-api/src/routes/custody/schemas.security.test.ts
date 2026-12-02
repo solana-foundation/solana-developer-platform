@@ -9,7 +9,6 @@ const hostedProviderRequests = [
   { provider: "turnkey" },
   { provider: "dfns" },
   { provider: "ibm_haven" },
-  { provider: "anchorage" },
 ] as const;
 
 const existingProviderObjectRequests = [
@@ -20,7 +19,6 @@ const existingProviderObjectRequests = [
   { provider: "dfns", signingKeyId: "key_from_another_tenant" },
   { provider: "ibm_haven", walletId: "wallet_from_another_tenant" },
   { provider: "ibm_haven", signingKeyId: "key_from_another_tenant" },
-  { provider: "anchorage", walletId: "wallet_from_another_tenant" },
 ] as const;
 
 describe("custody initialize endpoint selection", () => {
@@ -42,7 +40,6 @@ describe("custody initialize endpoint selection", () => {
 
   it.each([
     { provider: "coinbase_cdp", network: "solana" },
-    { provider: "anchorage", network: "solana" },
     { provider: "dfns", network: "Solana" },
     { provider: "ibm_haven", network: "Solana" },
   ] as const)("refuses a $provider request that chooses its network", ({ provider, network }) => {

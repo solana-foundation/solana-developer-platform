@@ -1,5 +1,3 @@
-/** Local custody adapter backed by an in-memory @solana/kit keypair. */
-
 import { getBase58Codec } from "@solana/codecs";
 import { type Address, createKeyPairSignerFromBytes, type KeyPairSigner } from "@solana/kit";
 import { BaseKeychainAdapter } from "#/providers/base-keychain.adapter";

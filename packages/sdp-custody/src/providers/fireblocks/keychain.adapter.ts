@@ -1,14 +1,4 @@
 /**
- * Keychain Fireblocks Adapter
- *
- * Wraps @solana/keychain-fireblocks to implement SigningPort.
- * Fireblocks provides enterprise-grade MPC custody with approval workflows.
- *
- * The Keychain FireblocksSigner handles:
- * - JWT authentication with Fireblocks API
- * - RAW or sign-only PROGRAM_CALL proposals
- * - Polling for transaction completion
- *
  * A Fireblocks policy block on any signing call surfaces as a `POLICY_REFUSED`
  * {@link SigningError}; every other failure passes through unchanged.
  */
@@ -19,6 +9,7 @@ import { createFireblocksSigner } from "@solana/keychain-fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
+import { denormalizeFireblocksWalletId } from "#/provider-wallet-ids";
 import { BaseKeychainAdapter } from "#/providers/base-keychain.adapter";
 import { SigningError } from "#/signing";
 import type { KeychainFireblocksConfig } from "./keychain-config";
@@ -38,10 +29,6 @@ const fireblocksTerminalErrorSchema = z.object({
 });
 
 type FireblocksSigner = Awaited<ReturnType<typeof createFireblocksSigner>>;
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Adapter Implementation
-// ═══════════════════════════════════════════════════════════════════════════
 
 export class KeychainFireblocksAdapter extends BaseKeychainAdapter {
   readonly providerId = "fireblocks";
@@ -106,10 +93,6 @@ export class KeychainFireblocksAdapter extends BaseKeychainAdapter {
       onSigningStatus: this.config.onSigningStatus,
     });
   }
-}
-
-function denormalizeFireblocksWalletId(walletId: string): string {
-  return walletId.startsWith("fb_") ? walletId.slice("fb_".length) : walletId;
 }
 
 /**

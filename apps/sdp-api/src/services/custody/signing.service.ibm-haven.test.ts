@@ -47,7 +47,6 @@ describe("ibm_haven wallet id prefixing", () => {
     const requested: string[] = [];
     const adapter = new KeychainIbmHavenAdapter({
       client: createMockDfnsClient(requested),
-      defaultWalletId: "wa-default",
     });
 
     await adapter.getPublicKey("ibmhaven_wa-42");
@@ -62,7 +61,6 @@ describe("ibm_haven wallet id prefixing", () => {
     const requested: string[] = [];
     const adapter = new KeychainIbmHavenAdapter({
       client: createMockDfnsClient(requested),
-      defaultWalletId: "wa-default",
     });
 
     // This is the path every real signature takes (issuance, transfers).
