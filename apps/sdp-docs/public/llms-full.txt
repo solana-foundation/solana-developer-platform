@@ -3938,11 +3938,11 @@ Source: https://platform.solana.com/docs/reference/api/integrations
 ### List integrations
 Source: https://platform.solana.com/docs/reference/api/integrations/list-integrations
 
-> Lists the integrations the API key's environment can use and how each is set up.
+> Lists every provider your environment knows about, whether you can use it, and for custody providers whether you have set one up.
 
 `GET /v1/integrations`
 
-A provider is listed only when the environment can use it, decided by the same rule that admits its use, so an integration listed here is never refused for availability at its entry point.
+Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
 
@@ -3952,13 +3952,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
   - **`data`** · `object` · required
 
-    The integrations, grouped by family in a fixed order. A family this deployment does not run, or with no provider you can use, is omitted. Each integration's `state` is `not_configured` (you can set it up, in the listed `modes`), `provided` (SDP supplies it and you set nothing up), or `connected` (your setup is active; `mode` says whether it runs on the deployment's provider account, `managed`, or your own, `byok`).
-
-    - **`projectId`** · `string` · required
+    Every provider this deployment's release channel publishes for your environment; a provider the channel leaves out is omitted, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` whether you already hold an active setup and in which mode. Compliance, ramp and Earn entries carry `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
 
     - **`environment`** · `string` · required · one of `sandbox`, `production`
 
-    - **`families`** · `object[]` · required
+    - **`providers`** · `object[]` · required
 
       One of:
 
@@ -3966,153 +3964,103 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
         - **`family`** · `string` · required · always `custody`
 
-        - **`integrations`** · `object[]` · required · min items 1
+        - **`provider`** · `string` · required
 
-          - **`provider`** · `string` · required
+        - **`modes`** · `string[]` · required · each one of `managed`, `byok`
 
-          - **`category`** · `string` · required · one of `server`, `institutional`
+        - **`unavailableModes`** · `object[]` · required
 
-          - **`state`** · `object` · required
+          - **`mode`** · `string` · required · one of `managed`, `byok`
 
-            One of:
+          - **`reason`** · `string` · required · one of `custody_provider_not_in_release_channel`, `custody_mode_not_allowed`, `provider_not_entitled`, `provider_not_in_release_channel`, `provider_not_offered`, `provider_not_configured`
 
-            - **status: "not_configured"**
+        - **`setup`** · `object` · required
 
-              - **`status`** · `string` · required · always `not_configured`
+          One of:
 
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
+          - **status: "connected"**
 
-            - **status: "provided"**
+            - **`status`** · `string` · required · always `connected`
 
-              - **`status`** · `string` · required · always `provided`
+            - **`mode`** · `string` · required · one of `managed`, `byok`
 
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
+          - **status: "not_connected"**
 
-            - **status: "connected"**
+            - **`status`** · `string` · required · always `not_connected`
 
-              - **`status`** · `string` · required · always `connected`
+      - **family: "compliance"**
 
-              - **`mode`** · `string` · required · one of `managed`, `byok`
+        One of:
+
+        - **available: true**
+
+          - **`family`** · `string` · required · always `compliance`
+
+          - **`provider`** · `string` · required · one of `range`, `elliptic`, `trm`, `chainalysis`
+
+          - **`available`** · `boolean` · required · always `true`
+
+        - **available: false**
+
+          - **`family`** · `string` · required · always `compliance`
+
+          - **`provider`** · `string` · required · one of `range`, `elliptic`, `trm`, `chainalysis`
+
+          - **`available`** · `boolean` · required · always `false`
+
+          - **`reason`** · `string` · required · one of `custody_provider_not_in_release_channel`, `custody_mode_not_allowed`, `provider_not_entitled`, `provider_not_in_release_channel`, `provider_not_offered`, `provider_not_configured`
+
+      - **family: "ramps"**
+
+        One of:
+
+        - **available: true**
+
+          - **`family`** · `string` · required · always `ramps`
+
+          - **`provider`** · `string` · required · one of `moonpay`, `stripe`
+
+          - **`available`** · `boolean` · required · always `true`
+
+        - **available: false**
+
+          - **`family`** · `string` · required · always `ramps`
+
+          - **`provider`** · `string` · required · one of `moonpay`, `stripe`
+
+          - **`available`** · `boolean` · required · always `false`
+
+          - **`reason`** · `string` · required · one of `custody_provider_not_in_release_channel`, `custody_mode_not_allowed`, `provider_not_entitled`, `provider_not_in_release_channel`, `provider_not_offered`, `provider_not_configured`
+
+      - **family: "earn"**
+
+        One of:
+
+        - **available: true**
+
+          - **`family`** · `string` · required · always `earn`
+
+          - **`provider`** · `string` · required · one of `veda`, `upshift`, `perena`, `kamino`, `jupiter_lend`, `ondo`, `hastra`, `wisdomtree`, `plume`
+
+          - **`available`** · `boolean` · required · always `true`
+
+        - **available: false**
+
+          - **`family`** · `string` · required · always `earn`
+
+          - **`provider`** · `string` · required · one of `veda`, `upshift`, `perena`, `kamino`, `jupiter_lend`, `ondo`, `hastra`, `wisdomtree`, `plume`
+
+          - **`available`** · `boolean` · required · always `false`
+
+          - **`reason`** · `string` · required · one of `custody_provider_not_in_release_channel`, `custody_mode_not_allowed`, `provider_not_entitled`, `provider_not_in_release_channel`, `provider_not_offered`, `provider_not_configured`
 
       - **family: "rpc"**
 
         - **`family`** · `string` · required · always `rpc`
 
-        - **`integrations`** · `object[]` · required · min items 1
+        - **`provider`** · `string` · required · one of `alchemy`, `helius`, `nodit`, `quicknode`, `triton`, `validationcloud`
 
-          - **`provider`** · `string` · required · one of `alchemy`, `helius`, `nodit`, `quicknode`, `triton`, `validationcloud`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
-
-      - **family: "ramps"**
-
-        - **`family`** · `string` · required · always `ramps`
-
-        - **`integrations`** · `object[]` · required · min items 1
-
-          - **`provider`** · `string` · required · one of `moonpay`, `stripe`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
-
-      - **family: "compliance"**
-
-        - **`family`** · `string` · required · always `compliance`
-
-        - **`integrations`** · `object[]` · required · min items 1
-
-          - **`provider`** · `string` · required · one of `range`, `elliptic`, `trm`, `chainalysis`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
-
-      - **family: "private_channels"**
-
-        - **`family`** · `string` · required · always `private_channels`
-
-        - **`integrations`** · `object[]` · required · min items 1
-
-          - **`provider`** · `string` · required · always `private_channels`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
+        - **`available`** · `boolean` · required · always `true`
 
   - **`meta`** · `object` · required
 
@@ -4200,32 +4148,63 @@ r = requests.get("https://sdp-api.solana.com/v1/integrations",
 ```json tab="200"
 {
   "data": {
-    "projectId": "prj_sandbox01",
-    "environment": "sandbox",
-    "families": [
+    "environment": "production",
+    "providers": [
       {
         "family": "custody",
-        "integrations": [
+        "provider": "privy",
+        "modes": [
+          "byok"
+        ],
+        "unavailableModes": [
           {
-            "provider": "privy",
-            "category": "server",
-            "state": {
-              "status": "connected",
-              "mode": "byok"
-            }
+            "mode": "managed",
+            "reason": "custody_mode_not_allowed"
+          }
+        ],
+        "setup": {
+          "status": "connected",
+          "mode": "byok"
+        }
+      },
+      {
+        "family": "custody",
+        "provider": "fireblocks",
+        "modes": [],
+        "unavailableModes": [
+          {
+            "mode": "managed",
+            "reason": "custody_mode_not_allowed"
           },
           {
-            "provider": "fireblocks",
-            "category": "institutional",
-            "state": {
-              "status": "not_configured",
-              "modes": [
-                "managed",
-                "byok"
-              ]
-            }
+            "mode": "byok",
+            "reason": "custody_provider_not_in_release_channel"
           }
-        ]
+        ],
+        "setup": {
+          "status": "not_connected"
+        }
+      },
+      {
+        "family": "compliance",
+        "provider": "range",
+        "available": true
+      },
+      {
+        "family": "ramps",
+        "provider": "moonpay",
+        "available": false,
+        "reason": "provider_not_entitled"
+      },
+      {
+        "family": "earn",
+        "provider": "kamino",
+        "available": true
+      },
+      {
+        "family": "rpc",
+        "provider": "helius",
+        "available": true
       }
     ]
   },
