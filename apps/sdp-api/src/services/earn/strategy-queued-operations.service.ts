@@ -15,6 +15,7 @@ import type {
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { compareDecimalAmounts } from "@sdp/solana/amount";
 import {
+  EARN_WITHDRAWAL_ROUTE_BY_ID,
   EARN_WITHDRAWAL_ROUTES,
   type EarnWithdrawalRoute,
   type EarnWithdrawalRouteId,
@@ -137,9 +138,7 @@ function requireWithdrawalQuantity(input: {
 
 /** A route's row in `EARN_WITHDRAWAL_ROUTES`; the table declares every id the planner names. */
 function declaredRoute(id: EarnWithdrawalRouteId): EarnWithdrawalRoute {
-  const route = EARN_WITHDRAWAL_ROUTES.find((row) => row.id === id);
-  if (route === undefined) throw internalError(`Withdrawal route ${id} is not declared`);
-  return route;
+  return EARN_WITHDRAWAL_ROUTE_BY_ID[id];
 }
 
 /** An option as the API returns it: name and settlement come from the route table. */
@@ -409,12 +408,16 @@ export async function planStrategyWithdrawal(
         id: route.id,
         kind: "queued",
         terms,
-        option: routeOption(route, route.id, {
-          // A solver can fill the request once it matures; that is the soonest it pays.
-          estimatedSeconds: queueAsset.secondsToMaturity,
-          amount: { mint: quote.assetMint, value: quote.assets },
-          minimum: null,
-        }),
+        option: {
+          ...routeOption(route, route.id, {
+            // A solver can fill the request once it matures; that is the soonest it pays.
+            estimatedSeconds: queueAsset.secondsToMaturity,
+            amount: { mint: quote.assetMint, value: quote.assets },
+            minimum: null,
+          }),
+          // The request's own terms, as a caller reviewing it needs them.
+          label: `${route.label} (${terms.discountBps} bps discount, ${terms.deadlineSeconds}s window)`,
+        },
       });
     });
   }
@@ -534,22 +537,36 @@ export function selectStrategyWithdrawal(
   wanted?: WithdrawalRouteRequest
 ): StrategyWithdrawalSelection {
   if (wanted !== undefined) return prepareNamedRoute(plan, wanted);
-  if (plan.recoveries.length > 0)
+  if (plan.recoveries.length > 0) {
+    // The caller chooses among every exit, so one SDP couldn't read is a 503, never dropped.
+    for (const { outcome } of plan.exits)
+      if (outcome.status === "unreadable") rethrowVaultProviderFailure(outcome.cause);
     return {
       kind: "choose",
       options: [...openChoices(plan), ...plan.recoveries].map((choice) => choice.option),
     };
+  }
   const reasons: string[] = [];
   for (const { route, outcome } of plan.exits) {
-    if (outcome.status === "open") return prepareChoice(plan, outcome.choice);
-    if (outcome.status === "unreadable") rethrowVaultProviderFailure(outcome.cause);
-    if (outcome.reason !== null) reasons.push(outcome.reason);
-    logEvent("info", {
-      event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
-      provider: plan.provider,
-      route: route.id,
-      reason: outcome.reason,
-    });
+    switch (outcome.status) {
+      case "open":
+        return prepareChoice(plan, outcome.choice);
+      case "unreadable":
+        return rethrowVaultProviderFailure(outcome.cause);
+      case "closed":
+        if (outcome.reason !== null) reasons.push(outcome.reason);
+        logEvent("info", {
+          event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
+          provider: plan.provider,
+          route: route.id,
+          reason: outcome.reason,
+        });
+        break;
+      default: {
+        const unknownOutcome: never = outcome;
+        throw internalError(`Unknown withdrawal route outcome: ${JSON.stringify(unknownOutcome)}`);
+      }
+    }
   }
   if (plan.deferred !== null) throw plan.deferred;
   // Every route's own reason, so the caller sees why each one is closed, not just the first.

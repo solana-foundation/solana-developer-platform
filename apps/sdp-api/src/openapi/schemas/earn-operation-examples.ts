@@ -98,7 +98,7 @@ const DIRECT_EXIT = {
 
 const QUEUED_EXIT = {
   id: "solver_queue",
-  label: "Queued withdrawal",
+  label: "Queued withdrawal (25 bps discount, 259200s window)",
   settlement: "delayed",
   estimatedSeconds: 86400,
   mechanism: "solver_queue",
@@ -144,12 +144,20 @@ const WITHDRAWAL_PREPARED: Operation = {
   updatedAt: "2026-11-21T09:30:00.000Z",
 };
 
-/** An SDP custody wallet's withdrawal, switched to the queue with refresh. */
-const WITHDRAWAL_ROUTE_SWITCHED: Operation = {
+/** The same withdrawal from an SDP custody wallet: its signer signs, so the caller submits. */
+const WITHDRAWAL_PREPARED_CUSTODY: Operation = {
   ...WITHDRAWAL_PREPARED,
+  id: "op_5d1f3b7e-8a2c-4e9d-b6f0-1c3e5a7b9d24",
+  actionId: "opa_2c4e6a8b-0d1f-4b3a-95c7-e9a1b3d5f7c2",
+  nextAction: { type: "submit" },
+  canCancel: true,
+};
+
+/** That custody withdrawal, switched to the queue with refresh. */
+const WITHDRAWAL_ROUTE_SWITCHED: Operation = {
+  ...WITHDRAWAL_PREPARED_CUSTODY,
   actionId: "opa_8a0c2e4b-6d8f-4b1a-a3c5-7e9b1d3f5a77",
   version: 2,
-  nextAction: { type: "submit" },
   terms: {
     ...WITHDRAWAL_PREPARED.terms,
     description: QUEUED_EXIT.label,

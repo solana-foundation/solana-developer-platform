@@ -14,11 +14,10 @@ import {
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { DetailRow } from "@sdp/ui/detail-list";
-import { HeightReveal } from "@sdp/ui/height-reveal";
-import { REVEAL_TRANSITION } from "@sdp/ui/motion";
+import { HeightReveal, RevealTurn } from "@sdp/ui/height-reveal";
 import { ChevronRightIcon } from "lucide-react";
-import { AnimatePresence, domAnimation, LazyMotion, m, useReducedMotion } from "motion/react";
-import { type ReactNode, useId, useState } from "react";
+import { AnimatePresence } from "motion/react";
+import { useId, useState } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { formatDurationSeconds, formatShareAmount, formatTokenValue } from "./earn-format";
@@ -125,7 +124,6 @@ export function EarnWithdrawalRoutePicker({
   onChoose: (optionId: string) => void;
 }) {
   const t = useTranslations();
-  const reduceMotion = useReducedMotion();
   const panelId = useId();
   const [open, setOpen] = useState(false);
   if (operation.kind !== "earn.withdraw" || operation.status !== "prepared") return null;
@@ -157,53 +155,29 @@ export function EarnWithdrawalRoutePicker({
     />
   );
   return (
-    <LazyMotion features={domAnimation}>
-      <div>
-        <button
-          type="button"
-          className="flex items-center gap-1.5 text-body text-secondary transition-colors hover:text-primary"
-          aria-expanded={open}
-          aria-controls={panelId}
-          onClick={() => setOpen((value) => !value)}
-        >
-          {t("DashboardEarn.core.otherRoutes")}
-          <m.span
-            aria-hidden="true"
-            className="flex"
-            initial={false}
-            animate={{ rotate: open ? 90 : 0 }}
-            transition={reduceMotion ? { duration: 0 } : REVEAL_TRANSITION}
-          >
-            <ChevronRightIcon className="size-4" />
-          </m.span>
-        </button>
-        <div id={panelId}>
-          <AnimatePresence initial={false}>
-            {open ? (
-              <RevealedRoutes key="routes" reduceMotion={reduceMotion === true}>
-                {routes}
-              </RevealedRoutes>
-            ) : null}
-          </AnimatePresence>
-        </div>
+    <div>
+      <button
+        type="button"
+        className="flex items-center gap-1.5 text-body text-secondary transition-colors hover:text-primary"
+        aria-expanded={open}
+        aria-controls={panelId}
+        onClick={() => setOpen((value) => !value)}
+      >
+        {t("DashboardEarn.core.otherRoutes")}
+        <RevealTurn open={open}>
+          <ChevronRightIcon className="size-4" />
+        </RevealTurn>
+      </button>
+      <div id={panelId}>
+        <AnimatePresence initial={false}>
+          {open ? (
+            <HeightReveal key="routes">
+              <div className="pt-3">{routes}</div>
+            </HeightReveal>
+          ) : null}
+        </AnimatePresence>
       </div>
-    </LazyMotion>
-  );
-}
-
-/** The opened panel: it slides open with `HeightReveal`, or simply appears under reduced motion. */
-function RevealedRoutes({
-  reduceMotion,
-  children,
-}: {
-  reduceMotion: boolean;
-  children: ReactNode;
-}) {
-  if (reduceMotion) return <div className="pt-3">{children}</div>;
-  return (
-    <HeightReveal>
-      <div className="pt-3">{children}</div>
-    </HeightReveal>
+    </div>
   );
 }
 
@@ -215,9 +189,10 @@ function routeOrder(option: OperationOption): number {
 
 /**
  * Routes as quiet selection cards: name and promise on the left, the quoted amount and when it
- * pays on the right. Each card is a label around a native radio, so the group gets radio-group
- * keyboard behaviour without extra code. Cards keep the route table's order whichever is
- * prepared (the API lists the prepared one first), so taking another only moves the dot.
+ * pays on the right. Each card is a toggle button, not a radio: taking a route re-prepares the
+ * withdrawal, so only an explicit press commits one, never an arrow key passing over it. Cards
+ * keep the route table's order whichever is prepared (the API lists the prepared one first), so
+ * taking another only moves the dot.
  */
 function EarnWithdrawalRouteOptions({
   legend,
@@ -238,7 +213,6 @@ function EarnWithdrawalRouteOptions({
 }) {
   const t = useTranslations();
   const locale = useLocale();
-  const name = useId();
   return (
     <fieldset className="space-y-2" disabled={busy} aria-busy={busy || undefined}>
       <legend className={hideLegend ? "sr-only" : "mb-2 text-body font-medium text-primary"}>
@@ -250,24 +224,20 @@ function EarnWithdrawalRouteOptions({
           const checked = option.id === selected;
           const copy = routeCopy(option, t);
           return (
-            <label
+            <button
               key={option.id}
+              type="button"
+              aria-pressed={checked}
+              onClick={() => {
+                // Pressing the route already prepared has nothing to re-prepare.
+                if (!checked) onChoose(option.id);
+              }}
               className={cn(
-                "relative flex cursor-pointer items-start gap-3 rounded-card border p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary",
+                "relative flex w-full cursor-pointer items-start gap-3 rounded-card border p-4 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
                 checked ? "border-primary" : "border-border-strong hover:bg-fill-subtle",
                 busy && "cursor-not-allowed hover:bg-transparent"
               )}
             >
-              <input
-                type="radio"
-                name={name}
-                value={option.id}
-                checked={checked}
-                onChange={() => {
-                  if (!checked) onChoose(option.id);
-                }}
-                className="sr-only"
-              />
               <span
                 aria-hidden="true"
                 className={cn(
@@ -299,7 +269,7 @@ function EarnWithdrawalRouteOptions({
                 </span>
                 <span className="mt-0.5 block text-meta text-secondary">{copy.note}</span>
               </span>
-            </label>
+            </button>
           );
         })}
     </fieldset>
@@ -321,8 +291,8 @@ export function EarnWithdrawalOpenRoutes({
 }) {
   const t = useTranslations();
   return (
-    <div className="space-y-3">
-      <p className="text-body text-secondary">{t("DashboardEarn.core.openRoutesLead")}</p>
+    <fieldset className="space-y-3">
+      <legend className="text-body text-secondary">{t("DashboardEarn.core.openRoutesLead")}</legend>
       <div className="flex flex-wrap gap-3">
         {routes.map((route) => (
           <Button
@@ -336,6 +306,6 @@ export function EarnWithdrawalOpenRoutes({
           </Button>
         ))}
       </div>
-    </div>
+    </fieldset>
   );
 }

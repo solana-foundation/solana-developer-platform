@@ -148,7 +148,8 @@ unreadable route stops with its 503. A swap Jupiter won't route is a refusal
 (`SWAP_REFUSED`); its outage is unreadable. `terms.selectedOptionId` names the
 prepared option and `terms.options` lists it first, then the other open exits;
 `intent.route` keeps what the request named. A recovery on record answers
-`nextAction: select_option` and is reviewed alone. A build whose simulation
+`nextAction: select_option` (an exit SDP can't read then answers its 503, never
+dropped from the choice) and is reviewed alone. A build whose simulation
 runs a token account short throws `WithdrawalTokenShortfall` in its balance
 words. Preparation answers `details.reason: withdrawal_route_unavailable` with
 `route` and `routes` (`earnWithdrawalRouteUnavailableSchema`) only for an

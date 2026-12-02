@@ -846,19 +846,23 @@ export async function fetchJupiterSwapLeg(
  * answers it alike: a pair or amount Jupiter won't route is a refusal, which a withdrawal passes
  * over to its next route, and an outage is unavailable, which stops it with a 503.
  */
-export class JupiterQuoteError extends Error {
+class JupiterQuoteError extends Error {
   constructor(
     readonly code: VaultProviderErrorCodeOf<"SWAP_REFUSED" | "SWAP_UNAVAILABLE">,
-    message: string
+    message: string,
+    options?: ErrorOptions
   ) {
-    super(message);
+    super(message, options);
     this.name = "JupiterQuoteError";
   }
 }
 
-/** Jupiter refused the request itself; a rejected key or a rate limit is an outage instead. */
+/** Statuses that are Jupiter's outage, not its refusal: a rejected key, a timeout, a rate limit. */
+const JUPITER_OUTAGE_STATUSES: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+
+/** Jupiter refused the request itself, as when no route exists for the pair or amount. */
 function isJupiterRefusal(status: number): boolean {
-  return status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 429;
+  return status >= 400 && status < 500 && !JUPITER_OUTAGE_STATUSES.has(status);
 }
 
 export interface JupiterSwapQuoteRequest {
@@ -912,17 +916,27 @@ export async function fetchJupiterSwapQuote(
     excludeRouters: "jupiterz,dflow,okx",
   });
 
-  const response = await deadline.run("Quoting the Jupiter swap", () =>
-    fetch(`${url}/order?${query.toString()}`, {
-      headers: { "x-api-key": apiKey, accept: "application/json" },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    })
-  );
+  let response: Response;
+  try {
+    response = await deadline.run("Quoting the Jupiter swap", () =>
+      fetch(`${url}/order?${query.toString()}`, {
+        headers: { "x-api-key": apiKey, accept: "application/json" },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    );
+  } catch (cause) {
+    // A timeout or a dropped connection is an outage, never a refusal of this swap.
+    throw new JupiterQuoteError("SWAP_UNAVAILABLE", "Jupiter swap quoting is unavailable", {
+      cause,
+    });
+  }
 
   if (!response.ok) {
     const detail = await readJupiterError(response);
     if (isJupiterRefusal(response.status)) {
-      throw new JupiterQuoteError("SWAP_REFUSED", `Jupiter could not quote this swap: ${detail}`);
+      // Jupiter's own words go to the log; the caller reads one fixed sentence.
+      getLogger().warn({ status: response.status, detail }, "jupiter swap: quote refused");
+      throw new JupiterQuoteError("SWAP_REFUSED", "Jupiter can't route this swap right now.");
     }
     getLogger().error(
       { status: response.status, detail },
@@ -944,11 +958,18 @@ export async function fetchJupiterSwapQuote(
   };
   try {
     body = (await response.json()) as typeof body;
-  } catch {
-    throw earnBadRequest("Jupiter swap quoting returned an unreadable response");
+  } catch (cause) {
+    throw new JupiterQuoteError(
+      "SWAP_UNAVAILABLE",
+      "Jupiter swap quoting returned an unreadable response",
+      { cause }
+    );
   }
   if (!body || !isTokenAtoms(body.outAmount) || BigInt(body.outAmount) === 0n) {
-    throw earnBadRequest("Jupiter swap quoting returned malformed amounts");
+    throw new JupiterQuoteError(
+      "SWAP_UNAVAILABLE",
+      "Jupiter swap quoting returned malformed amounts"
+    );
   }
   if (
     body.router !== "metis" ||

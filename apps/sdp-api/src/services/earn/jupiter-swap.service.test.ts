@@ -706,11 +706,22 @@ describe("fetchJupiterSwapQuote", () => {
       })
     ).rejects.toMatchObject({
       code: "SWAP_REFUSED",
-      message: "Jupiter could not quote this swap: No route found for this pair",
+      message: "Jupiter can't route this swap right now.",
     });
   });
 
-  it.each([401, 403, 429, 502])(
+  it("answers a timeout or a dropped connection as unavailable", async () => {
+    fetchMock.mockRejectedValue(new DOMException("The operation timed out.", "TimeoutError"));
+    await expect(
+      fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
+        inputMint: USDC,
+        outputMint: PYUSD,
+        sourceAmount: "25",
+      })
+    ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
+  });
+
+  it.each([401, 403, 408, 429, 502])(
     "answers an upstream %i as unavailable, never a refusal",
     async (status) => {
       fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "nope" }), { status }));
@@ -750,7 +761,7 @@ describe("fetchJupiterSwapQuote", () => {
   );
 
   it.each([null, 24990000, "0", "18446744073709551616"])(
-    "refuses invalid output %s instead of publishing an inaccurate valuation",
+    "answers invalid output %s as unavailable instead of publishing an inaccurate valuation",
     async (outAmount) => {
       fetchMock.mockResolvedValue(okResponse(quoteResponse({ outAmount })));
       await expect(
@@ -759,11 +770,11 @@ describe("fetchJupiterSwapQuote", () => {
           outputMint: PYUSD,
           sourceAmount: "25",
         })
-      ).rejects.toBeInstanceOf(SdpEarnError);
+      ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
     }
   );
 
-  it("refuses malformed amounts from upstream", async () => {
+  it("answers malformed amounts from upstream as unavailable", async () => {
     fetchMock.mockResolvedValue(okResponse(quoteResponse({ outAmount: "not-a-number" })));
     await expect(
       fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
@@ -771,7 +782,7 @@ describe("fetchJupiterSwapQuote", () => {
         outputMint: PYUSD,
         sourceAmount: "25",
       })
-    ).rejects.toBeInstanceOf(SdpEarnError);
+    ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
   });
 });
 

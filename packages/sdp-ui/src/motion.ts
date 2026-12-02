@@ -1,8 +1,10 @@
 /**
- * How a disclosure's panel opens and closes: `HeightReveal` runs it, and anything that moves with
- * the panel (its chevron) runs the same one, so the two finish on the same frame.
+ * How a disclosure's panel opens and closes: the design's slow duration on its ease-out curve
+ * (`--motion-duration-slow` and `--motion-ease-out` in `@sdp/design-tokens`, which JavaScript
+ * can't read, so they're mirrored here). `HeightReveal` runs it, and `RevealTurn` turns a
+ * chevron on it, so the two move as one.
  */
-export const REVEAL_TRANSITION = { duration: 0.3, ease: [0.25, 0.1, 0.25, 1] } as const;
+export const REVEAL_TRANSITION = { duration: 0.24, ease: [0.22, 1, 0.36, 1] } as const;
 
 /** A dialog's or a step's entrance: short and ease-out, so it never holds up the next action. */
 const ENTRANCE_TIMING: KeyframeAnimationOptions = { duration: 150, easing: "ease-out" };

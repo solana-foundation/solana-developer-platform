@@ -41,9 +41,8 @@ API keys in the project share the allowance.
    `GET /v1/earn/positions?ownerAddress=...`.
 
 Withdrawals follow the same steps with a `positionId`. SDP prepares the best
-open route, instant when it can be. To offer a customer a slower redemption at
-par or net asset value,
-[take another route](/docs/earn/withdrawals#take-another-route). Before you
+open route, instant when it can be. To offer a customer a queued withdrawal
+instead, [take another route](/docs/earn/withdrawals#take-another-route). Before you
 handle retries, refresh or cancellation, read
 [integration details](/docs/earn/integration-details). To scope reads to each
 customer, see

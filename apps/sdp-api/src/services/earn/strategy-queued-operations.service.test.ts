@@ -6,7 +6,6 @@ import * as moneyPathEvents from "@/runtime/money-path-events";
 import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
-import { JupiterQuoteError } from "./jupiter-swap.service";
 import {
   EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
   planStrategyWithdrawal,
@@ -161,7 +160,8 @@ describe("shared strategy withdrawal routes", () => {
       }),
       expect.objectContaining({
         id: "solver_queue",
-        label: "Queued withdrawal",
+        // The request's own terms ride in its label.
+        label: "Queued withdrawal (25 bps discount, 120s window)",
         settlement: "delayed",
         // A solver may fill the request once it matures.
         estimatedSeconds: 600,
@@ -325,16 +325,15 @@ describe("shared strategy withdrawal routes", () => {
   it("passes over a swap Jupiter won't route and redeems at par", async () => {
     resolve.mockReturnValue(par);
     direct.quoteVaultWithdrawal.mockRejectedValueOnce(
-      new JupiterQuoteError("SWAP_REFUSED", "Jupiter could not quote this swap: No route found")
+      Object.assign(new Error("Jupiter can't route this swap right now."), { code: "SWAP_REFUSED" })
     );
     const selection = prepared(await route({ position, shares: "2" }));
     expect(selection.choice.option.mechanism).toBe("operator_redemption");
     // Jupiter's own outage is no refusal: SDP answers 503 instead of moving to par.
     direct.quoteVaultWithdrawal.mockRejectedValueOnce(
-      new JupiterQuoteError(
-        "SWAP_UNAVAILABLE",
-        "Jupiter swap quoting is unavailable (upstream 502)"
-      )
+      Object.assign(new Error("Jupiter swap quoting is unavailable (upstream 502)"), {
+        code: "SWAP_UNAVAILABLE",
+      })
     );
     await expect(route({ position, shares: "2" })).rejects.toMatchObject({
       code: "PROVIDER_UNAVAILABLE",
