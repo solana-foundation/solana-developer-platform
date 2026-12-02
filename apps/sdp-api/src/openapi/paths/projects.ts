@@ -30,7 +30,7 @@ export function registerProjectPaths(registry: OpenAPIRegistry) {
     summary: "List projects",
     operationId: "listProjects",
     description: "Lists projects in the organization.",
-    security: [{ apiKeyAuth: [] }],
+    security: [{ clerkBearerAuth: [] }],
     request: {
       query: z.object({
         includeArchived: includeArchivedQuerySchema.optional(),
@@ -52,7 +52,7 @@ export function registerProjectPaths(registry: OpenAPIRegistry) {
     summary: "Get project",
     operationId: "getProject",
     description: "Gets project details.",
-    security: [{ apiKeyAuth: [] }],
+    security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({
         projectId: projectIdParamSchema,
@@ -75,7 +75,7 @@ export function registerProjectPaths(registry: OpenAPIRegistry) {
     operationId: "getProjectProviderAvailability",
     description:
       "Lists every provider this deployment's release channel publishes, with whether this project can use it, counting the deployment's provider credentials for the project's environment. The same rule gates every provider entry point, so a provider reported unavailable is refused there with 403, or 503 when the deployment does not hold its credentials. A project outside the caller's organization, or another project for a project-bound API key, returns 404.",
-    security: [{ apiKeyAuth: [] }],
+    security: [{ clerkBearerAuth: [] }],
     request: {
       params: z.object({
         projectId: projectIdParamSchema,

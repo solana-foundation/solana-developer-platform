@@ -203,8 +203,9 @@ export async function runLive(rawConfig, mode, options = {}) {
       return entry.result;
     });
   };
-  const project = (await api(`/v1/projects/${encodeURIComponent(config.projectId)}`)).project;
-  assert.equal(project.environment, "production", "The SDP project must be production");
+  const scope = await api("/v1/integrations");
+  assert.equal(scope.projectId, config.projectId, "The API key belongs to another SDP project");
+  assert.equal(scope.environment, "production", "The SDP project must be production");
   let wallet;
   let result;
   if (mode === "status") {

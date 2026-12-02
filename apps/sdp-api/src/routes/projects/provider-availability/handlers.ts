@@ -38,8 +38,8 @@ function publishedProviderAvailability(
  * availability for the project in the path. A project outside the caller's
  * organization is a 404.
  *
- * @param c - Request context; the projects router has authenticated the caller,
- *   bound API keys to their own project and admitted sessions by membership.
+ * @param c - Request context; the projects router has admitted a signed-in
+ *   member of the project.
  * @returns The project's provider availability in the success envelope.
  */
 export const getProjectProviderAvailabilityHandler = async (c: AppContext) => {
