@@ -212,7 +212,7 @@ describe("OpenAPI spec", () => {
   });
 
   // Keys are credentials, not administrators (HOO-2099): key, member, project
-  // member and organization administration answer a signed-in person only.
+  // and organization administration answer a signed-in person only.
   it("documents administration as Clerk-session only and keeps it out of the public document", () => {
     const doc = createOpenApiDocument();
     const publicDocument = createPublicOpenApiDocument(EXPERIMENTAL);
@@ -223,6 +223,9 @@ describe("OpenAPI spec", () => {
       ["/v1/api-keys/{keyId}", "patch"],
       ["/v1/api-keys/{keyId}", "delete"],
       ["/v1/api-keys/{keyId}/rotate", "post"],
+      ["/v1/projects", "get"],
+      ["/v1/projects/{projectId}", "get"],
+      ["/v1/projects/{projectId}/provider-availability", "get"],
       ["/v1/projects/{projectId}/api-keys", "get"],
       ["/v1/projects/{projectId}/api-keys", "post"],
       ["/v1/projects/{projectId}/members", "get"],
