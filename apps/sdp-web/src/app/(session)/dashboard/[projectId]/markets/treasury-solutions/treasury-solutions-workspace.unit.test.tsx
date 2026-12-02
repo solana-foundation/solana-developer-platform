@@ -36,7 +36,7 @@ function withDiscoveryCapabilities<Result extends { strategies: readonly object[
   return {
     ...result,
     strategies: result.strategies?.map((row) => ({
-      capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" as const },
+      capabilities: { deposit: true, withdraw: true },
       ...row,
     })),
   };
