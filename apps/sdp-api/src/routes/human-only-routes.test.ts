@@ -66,7 +66,6 @@ describe("human-only routes", () => {
       "GET /v1/projects/:projectId",
       "GET /v1/projects/:projectId/api-keys",
       "GET /v1/projects/:projectId/members",
-      "GET /v1/projects/:projectId/provider-availability",
       "PATCH /v1/api-keys/:keyId",
       "PATCH /v1/members/:memberId",
       "PATCH /v1/organizations/:orgId",

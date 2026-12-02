@@ -186,7 +186,6 @@ exports[`route actions > pins each route's action 1`] = `
   "projects.read GET /v1/integrations",
   "projects.read GET /v1/projects",
   "projects.read GET /v1/projects/:projectId",
-  "projects.read GET /v1/projects/:projectId/provider-availability",
   "ramp_transfers.manage POST /v1/payments/ramps/sandbox/simulate",
   "ramp_transfers.manage POST /v1/payments/ramps/transfers/cancel",
   "recurring.execute PATCH /v1/payments/recurring-payments/:id",

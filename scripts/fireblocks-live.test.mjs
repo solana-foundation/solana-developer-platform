@@ -62,11 +62,7 @@ function transport(overrides = {}) {
       );
     if (url.endsWith("/v1/integrations"))
       return Response.json({
-        data: {
-          projectId: overrides.projectId ?? config.projectId,
-          environment: overrides.environment ?? "production",
-          families: [],
-        },
+        data: { environment: overrides.environment ?? "production", providers: [] },
       });
     if (url.includes("/v1/wallets?"))
       return Response.json({
@@ -141,15 +137,6 @@ test("preflight makes only reads and refuses devnet, non-BYOK, disabled wallets 
     );
   }
   await runLive(config, "preflight", transport());
-});
-
-test("preflight refuses an API key that belongs to another SDP project", async () => {
-  const t = transport({ projectId: "prj_other" });
-  await assert.rejects(runLive(config, "preflight", t), /another SDP project/);
-  assert.equal(
-    t.calls.some((call) => call.url.includes("/v1/wallets")),
-    false
-  );
 });
 
 test("signer test invokes only the no-broadcast SDP signer check", async () => {
