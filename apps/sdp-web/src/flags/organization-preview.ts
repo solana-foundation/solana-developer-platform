@@ -1,9 +1,11 @@
 import {
   isModuleInPrivatePreview,
   isModuleOpenToOrganization,
+  isSdpPreviewableModule,
   SDP_MODULES,
   SDP_RAMP_PROVIDER_MATURITY,
   type SdpModule,
+  type SdpPreviewableModule,
 } from "@sdp/types/release-channels";
 import { dedupe } from "flags/next";
 import { z } from "zod";
@@ -15,7 +17,13 @@ const onboardingPreviewSchema = z.object({
   organization: z
     .object({
       settings: z
-        .object({ previewModules: z.array(z.string()).optional() })
+        .object({
+          // A name this dashboard does not know (the API deployed ahead) drops alone.
+          previewModules: z
+            .array(z.string())
+            .transform((names) => names.filter(isSdpPreviewableModule))
+            .optional(),
+        })
         .nullable()
         .optional(),
     })
@@ -29,19 +37,21 @@ const onboardingPreviewSchema = z.object({
  * signed-out session, an organization not yet linked, or a failed read is an empty allowlist,
  * so a preview module stays hidden.
  */
-export const organizationPreviewModules = dedupe(async (): Promise<readonly string[]> => {
-  const { userId, orgId } = await getSdpAuth();
-  if (!userId || !orgId) return [];
-  try {
-    const client = await createOrgSdpApiClient();
-    const status = onboardingPreviewSchema.parse(
-      await client.fetch<unknown>("/v1/onboarding/status")
-    );
-    return status.organization?.settings?.previewModules ?? [];
-  } catch {
-    return [];
+export const organizationPreviewModules = dedupe(
+  async (): Promise<readonly SdpPreviewableModule[]> => {
+    const { userId, orgId } = await getSdpAuth();
+    if (!userId || !orgId) return [];
+    try {
+      const client = await createOrgSdpApiClient();
+      const status = onboardingPreviewSchema.parse(
+        await client.fetch<unknown>("/v1/onboarding/status")
+      );
+      return status.organization?.settings?.previewModules ?? [];
+    } catch {
+      return [];
+    }
   }
-});
+);
 
 /**
  * A predicate for the modules the signed-in organization may use on this deployment: the

@@ -77,15 +77,7 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
           previousPreviewModules: synced.previewModulesChange.from,
         }
       : null;
-    const event =
-      synced.productionEntitlementChangedTo !== null
-        ? {
-            event: "production_entitlement_changed",
-            enabled: synced.productionEntitlementChangedTo,
-          }
-        : previewChange
-          ? { event: "preview_modules_changed" }
-          : null;
+    const event = entitlementAuditEvent(entitlementChangeOf(synced));
     return {
       entry: event
         ? {
@@ -99,6 +91,40 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
       result: undefined,
     };
   });
+}
+
+/** What a Clerk sync changed, for its audit entry: the mainnet entitlement wins the event name. */
+type EntitlementChange =
+  | { kind: "production"; enabled: boolean }
+  | { kind: "preview" }
+  | { kind: "none" };
+
+function entitlementChangeOf(synced: {
+  productionEntitlementChangedTo: boolean | null;
+  previewModulesChange: unknown;
+}): EntitlementChange {
+  if (synced.productionEntitlementChangedTo !== null) {
+    return { kind: "production", enabled: synced.productionEntitlementChangedTo };
+  }
+  if (synced.previewModulesChange !== null) return { kind: "preview" };
+  return { kind: "none" };
+}
+
+function entitlementAuditEvent(
+  change: EntitlementChange
+): { event: string; enabled?: boolean } | null {
+  switch (change.kind) {
+    case "production":
+      return { event: "production_entitlement_changed", enabled: change.enabled };
+    case "preview":
+      return { event: "preview_modules_changed" };
+    case "none":
+      return null;
+    default: {
+      const exhaustive: never = change;
+      throw new Error(`Unknown entitlement change: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
 
 /**

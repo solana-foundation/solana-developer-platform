@@ -4,6 +4,7 @@ import {
   isRampProviderInReleaseChannel,
   SDP_RAMP_PROVIDER_MATURITY,
   type SdpModule,
+  type SdpPreviewableModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import type { Adapter } from "flags";
@@ -42,7 +43,7 @@ const vercelServesOn: Adapter<boolean, DashboardFlagEntities> = {
 function defineFlags(
   releaseChannel: SdpReleaseChannel,
   rampProviderMaturity: Record<RampProviderId, SdpReleaseChannel> = SDP_RAMP_PROVIDER_MATURITY,
-  previewModules: readonly string[] = []
+  previewModules: readonly SdpPreviewableModule[] = []
 ) {
   return defineDashboardFlags({
     releaseChannel: () => releaseChannel,

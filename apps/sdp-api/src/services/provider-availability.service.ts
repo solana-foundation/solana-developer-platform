@@ -39,13 +39,15 @@ import {
   resolveOrganizationProviderEntitlements,
 } from "@sdp/types/provider-access";
 import {
-  isSdpPreviewableModule,
+  isModuleOpenToOrganization,
+  resolveSdpReleaseChannel,
   SDP_PREVIEWABLE_MODULES,
   SDP_RAMP_PROVIDER_MATURITY,
   type SdpPreviewableModule,
   type SdpRampProviderMaturity,
 } from "@sdp/types/release-channels";
 import type { Context } from "hono";
+import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
 import { getAuth, requireProjectId } from "@/lib/auth";
@@ -53,11 +55,9 @@ import { AppError, forbidden } from "@/lib/errors";
 import {
   isCustodyProviderAvailable,
   isCustodyProviderOffered,
-  isEarnEnabled,
   isModuleAvailable,
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
-import { isModuleInPrivatePreviewOn } from "@/lib/private-preview";
 import { isSelfHostedDeployment } from "@/lib/runtime-env";
 import { logEvent } from "@/runtime/money-path-events";
 import { isManagedRampConfigured } from "@/services/ramps/runtime";
@@ -486,12 +486,13 @@ export function parsePreviewModulesFromClerkMetadata(
   source: unknown
 ): SdpPreviewableModule[] | undefined {
   if (source === undefined) return undefined;
-  const entries = Array.isArray(source) ? source : [];
-  const named = new Set<string>();
-  let dropped = !Array.isArray(source);
-  for (const entry of entries) {
-    if (typeof entry === "string" && isSdpPreviewableModule(entry)) {
-      named.add(entry);
+  const entries = clerkPreviewModulesSchema.safeParse(source);
+  const named = new Set<SdpPreviewableModule>();
+  let dropped = !entries.success;
+  for (const entry of entries.success ? entries.data : []) {
+    const module = previewableModuleSchema.safeParse(entry);
+    if (module.success) {
+      named.add(module.data);
     } else {
       dropped = true;
     }
@@ -502,6 +503,10 @@ export function parsePreviewModulesFromClerkMetadata(
   const parsed = SDP_PREVIEWABLE_MODULES.filter((module) => named.has(module));
   return parsed.length > 0 ? parsed : undefined;
 }
+
+/** The Clerk value is a list; each entry is checked on its own, so one typo drops only itself. */
+const clerkPreviewModulesSchema = z.array(z.unknown());
+const previewableModuleSchema = z.enum(SDP_PREVIEWABLE_MODULES);
 
 export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizationWithMetadata): {
   tier: OrganizationTier;
@@ -633,9 +638,11 @@ export async function getProviderAvailability(
  * it is a private preview the organization's allowlist names (ADR 0005).
  */
 function isEarnOpenToOrganization(env: Env, settings: OrganizationSettings | null): boolean {
-  return (
-    isEarnEnabled(env) ||
-    (isModuleInPrivatePreviewOn(env, "earn") && (settings?.previewModules ?? []).includes("earn"))
+  return isModuleOpenToOrganization(
+    resolveSdpReleaseChannel(env.SDP_RELEASE_CHANNEL),
+    "earn",
+    settings?.previewModules,
+    SDP_RAMP_PROVIDER_MATURITY
   );
 }
 

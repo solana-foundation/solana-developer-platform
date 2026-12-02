@@ -236,16 +236,14 @@ export function isModuleInReleaseChannel(
  * The modules an organization's private preview may name: those with a maturity of their own.
  * Custody, Ramps and Markets follow their providers or sub-modules, so a preview never names them.
  */
-export const SDP_PREVIEWABLE_MODULES = Object.keys(SDP_MODULE_MATURITY) as readonly Exclude<
-  SdpModule,
-  "custody" | "ramps" | "markets"
->[];
-
-export type SdpPreviewableModule = (typeof SDP_PREVIEWABLE_MODULES)[number];
+export type SdpPreviewableModule = keyof typeof SDP_MODULE_MATURITY;
 
 export function isSdpPreviewableModule(value: string): value is SdpPreviewableModule {
-  return (SDP_PREVIEWABLE_MODULES as readonly string[]).includes(value);
+  return Object.hasOwn(SDP_MODULE_MATURITY, value);
 }
+
+export const SDP_PREVIEWABLE_MODULES: readonly SdpPreviewableModule[] =
+  SDP_MODULES.filter(isSdpPreviewableModule);
 
 /**
  * Whether `releaseChannel` serves `module` as a private preview: a `beta` module on a `stable`

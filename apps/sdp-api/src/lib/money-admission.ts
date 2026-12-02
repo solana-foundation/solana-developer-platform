@@ -16,7 +16,9 @@ import {
 import type { ProjectEnvironment } from "@sdp/types/projects";
 import {
   isModuleInPrivatePreview,
+  isModuleOpenToOrganization,
   resolveSdpReleaseChannel,
+  SDP_RAMP_PROVIDER_MATURITY,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
@@ -567,11 +569,15 @@ function decideModuleOpen(
   facts: Pick<MoneyAdmissionFacts, "releaseChannel" | "rawSettings" | "productionProjectsAllowed">
 ): boolean {
   const module = MOVEMENTS[movement].module;
+  // Only a private preview is decided here; every other module keeps its own gates.
   if (!isModuleInPrivatePreview(facts.releaseChannel, module)) return true;
-  const allowlist =
+  return isModuleOpenToOrganization(
+    facts.releaseChannel,
+    module,
     parseOrganizationEntitlements(facts.rawSettings, facts.productionProjectsAllowed)
-      .previewModules ?? [];
-  return (allowlist as readonly string[]).includes(module);
+      .previewModules,
+    SDP_RAMP_PROVIDER_MATURITY
+  );
 }
 
 /**

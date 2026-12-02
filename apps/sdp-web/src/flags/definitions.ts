@@ -5,6 +5,7 @@ import {
   isModuleOpenToOrganization,
   isRampProviderInReleaseChannel,
   type SdpModule,
+  type SdpPreviewableModule,
   type SdpRampProviderMaturity,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
@@ -46,7 +47,7 @@ export interface DashboardFlagDependencies {
    * The signed-in organization's private preview allowlist, as the API reports it (ADR 0005).
    * Read only for a module that is a private preview on this deployment; empty when unknown.
    */
-  previewModules: () => Promise<readonly string[]>;
+  previewModules: () => Promise<readonly SdpPreviewableModule[]>;
 }
 
 /**
