@@ -1,4 +1,3 @@
-import type { Action } from "@sdp/types/actions";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import {
   type OrganizationProviderOverrides,
@@ -11,20 +10,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { managedRampKeyName } from "@/services/ramps/runtime";
-import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
 import { clerkHeadersWithoutProject } from "@/test/helpers/clerk";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { extraShelfProvider } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
-import {
-  archiveProject,
-  type SeededDefaultProjects,
-  seedDefaultProjects,
-} from "@/test/helpers/projects";
+import { archiveProject, seedDefaultProjects } from "@/test/helpers/projects";
 import { providerMaturity } from "@/test/helpers/provider-maturity";
-import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
+import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
 
@@ -58,34 +51,6 @@ const PROJECT_IDS = {
   sandbox: "prj_project_provider_availability_sandbox",
   production: "prj_project_provider_availability_production",
 } as const satisfies Record<SdpEnvironment, string>;
-const API_KEYS = {
-  sandbox: {
-    id: "key_project_provider_availability_sandbox",
-    raw: "sk_test_project_provider_availability",
-    prefix: "sk_test_ppa",
-  },
-  production: {
-    id: "key_project_provider_availability_production",
-    raw: "sk_live_project_provider_availability",
-    prefix: "sk_live_ppa",
-  },
-} as const satisfies Record<SdpEnvironment, TestApiKeyMaterial>;
-const GRANT_API_KEYS = [
-  {
-    label: "every grant",
-    grants: ALL_API_KEY_GRANTS,
-    id: "key_project_provider_availability_admin",
-    raw: "sk_test_project_provider_availability_admin",
-    prefix: "sk_test_ppaa",
-  },
-  {
-    label: "projects.read only",
-    grants: ["projects.read"],
-    id: "key_project_provider_availability_readonly",
-    raw: "sk_test_project_provider_availability_readonly",
-    prefix: "sk_test_ppar",
-  },
-] as const satisfies Array<TestApiKeyMaterial & { label: string; grants: readonly Action[] }>;
 const FIXTURE_PROVIDER_OVERRIDES: OrganizationProviderOverrides = {
   compliance: { range: true },
 };
@@ -270,14 +235,10 @@ const PROJECT_NOT_FOUND_BODY = {
   meta: { requestId: expect.any(String) },
 };
 
-let otherProjects: SeededDefaultProjects;
+let memberHeaders: Record<string, string>;
 
 function deploymentEnv(overrides: Partial<Env>): Env {
   return { ...env, ...DEPLOYMENT_CREDENTIALS, ...overrides };
-}
-
-function apiKeyHeaders(key: TestApiKeyMaterial): Record<string, string> {
-  return { Authorization: `Bearer ${key.raw}` };
 }
 
 function read(
@@ -294,11 +255,7 @@ async function readAvailability(
   environment: SdpEnvironment,
   deployment: Env
 ): Promise<ProjectProviderAvailability> {
-  const response = await read(
-    PROJECT_IDS[environment],
-    apiKeyHeaders(API_KEYS[environment]),
-    deployment
-  );
+  const response = await read(PROJECT_IDS[environment], memberHeaders, deployment);
   expect(response.status).toBe(200);
   const body: { data: ProjectProviderAvailability } = await response.json();
   return body.data;
@@ -319,31 +276,6 @@ async function setProviderOverrides(overrides: OrganizationProviderOverrides): P
      WHERE id = ?`,
     [JSON.stringify(overrides), ORGANIZATION_ID]
   );
-}
-
-async function seedApiKey(
-  key: TestApiKeyMaterial,
-  grants: readonly Action[],
-  environment: SdpEnvironment
-): Promise<void> {
-  const keyHash = await seedProjectApiKey(getDb(env), env, {
-    key,
-    organizationId: ORGANIZATION_ID,
-    projectId: PROJECT_IDS[environment],
-    createdBy: USER_ID,
-    grants,
-  });
-  await seedApiKeyRow(env, keyHash, {
-    id: key.id,
-    organizationId: ORGANIZATION_ID,
-    projectId: PROJECT_IDS[environment],
-    grants,
-    environment,
-    rateLimitTier: "standard",
-    allowedIps: null,
-    status: "active",
-    expiresAt: null,
-  });
 }
 
 async function seedOrganization(organizationId: string, userId: string): Promise<void> {
@@ -375,14 +307,15 @@ async function seedFixture(): Promise<void> {
     members: [USER_ID],
     ids: PROJECT_IDS,
   });
-  otherProjects = await seedDefaultProjects(db, {
+  await seedDefaultProjects(db, {
     organizationId: OTHER_ORGANIZATION_ID,
     createdBy: OTHER_USER_ID,
     members: [OTHER_USER_ID],
   });
   await setProviderOverrides(FIXTURE_PROVIDER_OVERRIDES);
-  await seedApiKey(API_KEYS.sandbox, ALL_API_KEY_GRANTS, "sandbox");
-  await seedApiKey(API_KEYS.production, ALL_API_KEY_GRANTS, "production");
+  memberHeaders = clerkHeadersWithoutProject(
+    await signSeededClerkMember(env, db, USER_ID, ORGANIZATION_ID)
+  );
 }
 
 describe("GET /v1/projects/:projectId/provider-availability", () => {
@@ -401,22 +334,14 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
   });
 
   it("lists every provider with its availability for a Sandbox project", async () => {
-    const response = await read(
-      PROJECT_IDS.sandbox,
-      apiKeyHeaders(API_KEYS.sandbox),
-      deploymentEnv({})
-    );
+    const response = await read(PROJECT_IDS.sandbox, memberHeaders, deploymentEnv({}));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(availabilityBody(SANDBOX_AVAILABILITY));
   });
 
   it("lists every provider with its availability for a Production project", async () => {
-    const response = await read(
-      PROJECT_IDS.production,
-      apiKeyHeaders(API_KEYS.production),
-      deploymentEnv({})
-    );
+    const response = await read(PROJECT_IDS.production, memberHeaders, deploymentEnv({}));
 
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual(availabilityBody(PRODUCTION_AVAILABILITY));
@@ -704,85 +629,10 @@ describe("GET /v1/projects/:projectId/provider-availability", () => {
     });
   });
 
-  it.for(GRANT_API_KEYS)("serves a key bound to the project holding $label", async (key) => {
-    await seedApiKey(key, key.grants, "sandbox");
-
-    const response = await read(PROJECT_IDS.sandbox, apiKeyHeaders(key), deploymentEnv({}));
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(availabilityBody(SANDBOX_AVAILABILITY));
-  });
-
-  it("refuses a key without projects.read, naming the action", async () => {
-    const [key] = GRANT_API_KEYS;
-    await seedApiKey(key, ["transfers.execute"], "sandbox");
-
-    const response = await read(PROJECT_IDS.sandbox, apiKeyHeaders(key), deploymentEnv({}));
-
-    expect(response.status).toBe(403);
-    expect(await response.json()).toMatchObject({
-      error: { code: "INSUFFICIENT_PERMISSIONS", details: { action: "projects.read" } },
-    });
-  });
-
-  it("serves a dashboard session of the project's organization", async () => {
-    const token = await signSeededClerkMember(env, getDb(env), USER_ID, ORGANIZATION_ID);
-
-    const response = await read(
-      PROJECT_IDS.sandbox,
-      clerkHeadersWithoutProject(token),
-      deploymentEnv({})
-    );
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual(availabilityBody(SANDBOX_AVAILABILITY));
-  });
-
-  it("returns 404 to an API key for another organization's project", async () => {
-    const response = await read(
-      otherProjects.sandbox.id,
-      apiKeyHeaders(API_KEYS.sandbox),
-      deploymentEnv({})
-    );
-
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual(PROJECT_NOT_FOUND_BODY);
-  });
-
-  it("returns 404 to an API key bound to the organization's other project", async () => {
-    const response = await read(
-      PROJECT_IDS.sandbox,
-      apiKeyHeaders(API_KEYS.production),
-      deploymentEnv({})
-    );
-
-    expect(response.status).toBe(404);
-    expect(await response.json()).toEqual(PROJECT_NOT_FOUND_BODY);
-  });
-
-  // Authentication refuses a key whose project is not active (HOO-2099).
-  it("refuses an API key bound to an archived project", async () => {
-    await archiveProject(getDb(env), PROJECT_IDS.sandbox);
-
-    const response = await read(
-      PROJECT_IDS.sandbox,
-      apiKeyHeaders(API_KEYS.sandbox),
-      deploymentEnv({})
-    );
-
-    expect(response.status).toBe(401);
-    expect(await response.json()).toMatchObject({ error: { code: "REVOKED_API_KEY" } });
-  });
-
   it("returns 404 to a dashboard session of an archived project's members", async () => {
     await archiveProject(getDb(env), PROJECT_IDS.sandbox);
-    const token = await signSeededClerkMember(env, getDb(env), USER_ID, ORGANIZATION_ID);
 
-    const response = await read(
-      PROJECT_IDS.sandbox,
-      clerkHeadersWithoutProject(token),
-      deploymentEnv({})
-    );
+    const response = await read(PROJECT_IDS.sandbox, memberHeaders, deploymentEnv({}));
 
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual(PROJECT_NOT_FOUND_BODY);

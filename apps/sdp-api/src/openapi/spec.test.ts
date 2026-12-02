@@ -9,7 +9,6 @@ import {
   INTERNAL_IDEMPOTENCY_REQUIRED_ROUTES,
 } from "@sdp/types/idempotency-required-routes";
 import { RAMP_ONLY_TRANSFER_STATUSES } from "@sdp/types/payments";
-import { COMPLIANCE_PROVIDERS } from "@sdp/types/provider-access";
 import { SDP_RELEASE_CHANNEL_NAMES, SDP_RELEASE_CHANNELS } from "@sdp/types/release-channels";
 import type {
   OpenAPIObject,
@@ -644,7 +643,7 @@ describe("OpenAPI spec", () => {
     expect(doc.tags?.map((tag) => tag.name)).toEqual([
       "Health",
       "Wallets",
-      "Projects",
+      "Integrations",
       "Issuance",
       "Payments",
       "Compliance",
@@ -655,6 +654,11 @@ describe("OpenAPI spec", () => {
 
     expect(doc.paths?.["/v1/organizations/{orgId}"]).toBeUndefined();
     expect(doc.paths?.["/v1/members"]).toBeUndefined();
+    // Projects are a dashboard concept; an API key reads its integrations instead.
+    expect(
+      Object.keys(doc.paths ?? {}).filter((path) => /^\/v1\/projects(\/|$)/.test(path))
+    ).toEqual([]);
+    expect(doc.paths?.["/v1/integrations"]?.get).toBeDefined();
     expect(doc.paths?.["/admin/onboarding-allowlist"]).toBeUndefined();
     expect(doc.paths?.["/v1/onboarding/status"]).toBeUndefined();
     expect(doc.components?.securitySchemes?.adminKey).toBeUndefined();
@@ -870,26 +874,6 @@ describe("OpenAPI spec", () => {
     expect(transfer("experimental")).not.toContain("x-sdp-custody-provider");
   });
 
-  // Provider availability lists every family in one response, so a channel
-  // without Compliance must name neither the family nor its providers there,
-  // in values or prose; the runtime response omits those entries to match.
-  for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
-    it(`${releaseChannel}: names Compliance in provider availability only when the channel runs it`, () => {
-      const operation = createPublicOpenApiDocument({ releaseChannel }).paths?.[
-        "/v1/projects/{projectId}/provider-availability"
-      ]?.get;
-      expect(operation).toBeDefined();
-      const published = JSON.stringify(operation);
-      const runsCompliance = SDP_RELEASE_CHANNELS[releaseChannel].includes("compliance");
-      const complianceValues = ["compliance", ...COMPLIANCE_PROVIDERS];
-
-      expect(complianceValues.filter((value) => published.includes(`"${value}"`))).toEqual(
-        runsCompliance ? complianceValues : []
-      );
-      expect(/compliance/i.test(published)).toBe(runsCompliance);
-    });
-  }
-
   // A deployment stores values a narrower channel no longer documents (a key
   // saved with `tokens:read` before a downgrade, or created on another
   // channel's dashboard). Response enums therefore open up rather than narrow,
@@ -949,7 +933,7 @@ describe("OpenAPI spec", () => {
     expect(stable.tags?.map((tag) => tag.name)).toEqual([
       "Health",
       "Wallets",
-      "Projects",
+      "Integrations",
       "Payments",
       "Counterparties",
     ]);

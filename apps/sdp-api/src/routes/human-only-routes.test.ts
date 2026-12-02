@@ -10,16 +10,12 @@ import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 
 /**
  * API keys are credentials, not administrators (HOO-2099): key management,
- * organization administration, members and invitations, and project members
- * answer only a signed-in person. This inventory enumerates every route the
+ * organization administration, members and invitations, and projects answer
+ * only a signed-in person. This inventory enumerates every route the
  * app registers under those groups, so a new one is refused too or fails
  * here, and proves each refuses an API key that holds every grant.
  */
-const HUMAN_ONLY_PATHS = [
-  /^\/v1\/api-keys(\/|$)/,
-  /^\/v1\/members(\/|$)/,
-  /^\/v1\/projects\/:projectId\/(members|api-keys)(\/|$)/,
-];
+const HUMAN_ONLY_PATHS = [/^\/v1\/api-keys(\/|$)/, /^\/v1\/members(\/|$)/, /^\/v1\/projects(\/|$)/];
 const HUMAN_ONLY_ROUTES = new Set([
   "PATCH /v1/organizations/:orgId",
   "POST /v1/organizations/:orgId/feedback",
@@ -66,11 +62,15 @@ describe("human-only routes", () => {
       "GET /v1/members/:memberId/api-keys",
       "GET /v1/members/me",
       "GET /v1/organizations/:orgId/mainnet-access",
+      "GET /v1/projects",
+      "GET /v1/projects/:projectId",
       "GET /v1/projects/:projectId/api-keys",
       "GET /v1/projects/:projectId/members",
+      "GET /v1/projects/:projectId/provider-availability",
       "PATCH /v1/api-keys/:keyId",
       "PATCH /v1/members/:memberId",
       "PATCH /v1/organizations/:orgId",
+      "PATCH /v1/projects/:projectId",
       "POST /v1/api-keys",
       "POST /v1/api-keys/:keyId/rotate",
       "POST /v1/members/invitations",

@@ -224,7 +224,6 @@ describe("buildApiReference", () => {
         paths: {
           ...publicDocument.paths,
           "/v1/projects/{projectId}": {
-            ...publicDocument.paths["/v1/projects/{projectId}"],
             patch: { ...internalProjectUpdate, security: [{ apiKeyAuth: [] }] },
           },
         },
