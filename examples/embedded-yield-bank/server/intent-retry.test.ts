@@ -95,6 +95,7 @@ it("prepares without signing and recovers a lost submit response through the sam
                 status: "active",
                 hostCluster: "devnet",
                 fundable: true,
+                capabilities: { deposit: true },
                 depositSlippage: null,
                 withdrawalSlippage: null,
               },

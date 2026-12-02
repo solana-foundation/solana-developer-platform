@@ -25,7 +25,10 @@ Result: completed
 ## Use it with your wallet
 
 [Create a devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
-with Earn Execute, which includes Read, and keep it on your server. Then:
+with Earn Execute, which includes Read, and keep it on your server.
+Choose a [strategy that accepts deposits](https://platform-devnet.solana.com/docs/earn/strategies#pick-one-that-accepts-deposits).
+Fund the owner wallet with its deposit token and devnet SOL for fees and
+account rent.
 
 ```ts
 import { deposit } from "./earn.ts";
@@ -51,14 +54,15 @@ const operation = await deposit({
 [signed](https://solana.com/docs/core/transactions) by the owner's wallet,
 base64-encoded. Any wallet that can sign a v0 transaction works.
 
-Generate `idempotencyKey` once per deposit and save it before calling. If the
-process dies or a response is lost, call `deposit` again with the same key: it
-replays the same requests instead of depositing twice. Replaying a submit needs
-the same signed bytes: if your wallet can sign the same transaction differently,
-save what `sign` returns and return it on a retry. If the first call stopped
-before submitting and its transaction has since expired, the retry ends
-`failed`: deposit again with a new key.
+Save a UUID as `idempotencyKey` before calling. Retry a lost response with
+the same input and key. If SDP replays a signing prompt, the example reads
+the current operation before asking the wallet to sign. Save the exact
+signed bytes before submission and return them if `sign` is called again
+for the same action ID and version.
 
-`deposit` returns when the operation is `completed`, `failed` or `cancelled`,
-or after 60 polls; a pending result means keep polling the same operation.
+`deposit` polls only while SDP returns `nextAction.type: "wait"`, up to 60
+times. If it returns a pending operation, keep tracking that operation by
+ID. If the wallet never signed and the transaction's last valid block
+height has passed, you can prepare again with a new key. After an uncertain
+submission, keep tracking until SDP reports the outcome.
 Run the tests with `node --test earn.test.ts`.
