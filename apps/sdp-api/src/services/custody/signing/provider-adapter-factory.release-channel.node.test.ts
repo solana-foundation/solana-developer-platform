@@ -121,6 +121,7 @@ describe("custody adapter factories and the release channel", () => {
       create: vi.fn<ProposalTracking["create"]>(),
       observe: vi.fn<ProposalTracking["observe"]>(),
       stop: vi.fn<ProposalTracking["stop"]>(),
+      withhold: vi.fn<ProposalTracking["withhold"]>(),
       failUnaccepted: vi.fn<ProposalTracking["failUnaccepted"]>(),
       settleWithdrawal: vi.fn<ProposalTracking["settleWithdrawal"]>(),
     };
