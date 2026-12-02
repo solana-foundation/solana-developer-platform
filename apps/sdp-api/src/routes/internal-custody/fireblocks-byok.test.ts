@@ -23,6 +23,7 @@ import { FireblocksCsrRepository } from "@/db/repositories/fireblocks-csr.reposi
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import { AppError } from "@/lib/errors";
 import { kvStoreMiddleware } from "@/middleware/kv-store";
+import * as events from "@/runtime/money-path-events";
 import { createCredentialSecretStore } from "@/services/credential-secret-store";
 import { readFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
@@ -1333,6 +1334,10 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
   function sent(fetch: ReturnType<typeof providerResponse>) {
     return fetch.mock.calls.map(([url, init]) => [init?.method, new URL(String(url)).pathname]);
   }
+  /** A dashboard status read's poll lease, still held when the reconciler runs. */
+  async function holdPollLease(id: string) {
+    expect(await signingProposals().claimPoll(id)).toBe(true);
+  }
   /** Fireblocks' answer about the sign-only request SDP recorded as `id` on vault 0. */
   function signingAnswer(id: string, status: string) {
     return {
@@ -1423,30 +1428,54 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
     expect(fixture.fetch).not.toHaveBeenCalled();
   });
 
-  it("reconciles an expired sign-only request with one read and a cancellation of the provider id it holds", async () => {
+  it.each([
+    ["while no status read holds its poll lease", false],
+    ["while a status read holds its poll lease", true],
+  ])(
+    "reconciles an expired sign-only request with one read and a cancellation of the provider id it holds %s",
+    async (_case, leaseHeld) => {
+      const fixture = await tracked();
+      await getDb(env).execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
+        new Date(Date.now() - 1).toISOString(),
+        fixture.id,
+      ]);
+      if (leaseHeld) await holdPollLease(fixture.id);
+      await reconcile();
+      expect(sent(fixture.fetch)).toEqual([
+        ["GET", `/v1/transactions/external_tx_id/${fixture.id}`],
+        ["POST", "/v1/transactions/proposal-1/cancel"],
+      ]);
+      expect(
+        await getDb(env).queryOne(
+          "SELECT provider_phase, authorization_state, refusal_reason, payment_transfer_id FROM custody_proposals WHERE id = ?",
+          [fixture.id]
+        )
+      ).toMatchObject({
+        provider_phase: "pending",
+        authorization_state: "cancel_acknowledged",
+        refusal_reason: "deadline_elapsed",
+        payment_transfer_id: null,
+      });
+      // A signature that arrives after the reconciler stopped the request is not delivered.
+      expect(await fixture.tracking.observe(fixture.id, signed)).toBe(false);
+    }
+  );
+
+  it("leaves a request with no cancellation due unread while a status read holds its poll lease", async () => {
     const fixture = await tracked();
-    await getDb(env).execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
-      new Date(Date.now() - 1).toISOString(),
-      fixture.id,
-    ]);
+    await holdPollLease(fixture.id);
+    const log = vi.spyOn(events, "logEvent");
     await reconcile();
-    expect(sent(fixture.fetch)).toEqual([
-      ["GET", `/v1/transactions/external_tx_id/${fixture.id}`],
-      ["POST", "/v1/transactions/proposal-1/cancel"],
-    ]);
-    expect(
-      await getDb(env).queryOne(
-        "SELECT provider_phase, authorization_state, refusal_reason, payment_transfer_id FROM custody_proposals WHERE id = ?",
-        [fixture.id]
-      )
-    ).toMatchObject({
-      provider_phase: "pending",
-      authorization_state: "cancel_acknowledged",
-      refusal_reason: "deadline_elapsed",
-      payment_transfer_id: null,
-    });
-    // A signature that arrives after the reconciler stopped the request is not delivered.
-    expect(await fixture.tracking.observe(fixture.id, signed)).toBe(false);
+    expect(fixture.fetch).not.toHaveBeenCalled();
+    expect(log).toHaveBeenLastCalledWith(
+      "info",
+      expect.objectContaining({
+        event: "sdp_api_fireblocks_reconciliation_tick",
+        polled: 0,
+        skipped: 1,
+        failed: 0,
+      })
+    );
   });
 
   it("keeps a request's acknowledged withdrawal without another reconciler cancellation", async () => {
@@ -1503,25 +1532,32 @@ describe("manual Fireblocks signing-proposal cancellation", () => {
   });
 
   it.each([
-    ["another vault", { source: { type: "VAULT_ACCOUNT", id: "other-vault" } }],
-    ["a transfer", { operation: "TRANSFER" }],
-  ])("records and cancels nothing when Fireblocks answers about %s", async (_case, patch) => {
-    const fixture = await tracked();
-    await getDb(env).execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
-      new Date(Date.now() - 1).toISOString(),
-      fixture.id,
-    ]);
-    const repo = signingProposals();
-    // The elapsed deadline is recorded first, so a matching read would be followed by a cancellation.
-    await repo.expire(fixture.id);
-    const before = (await repo.require(fixture.id)).state;
-    fixture.fetch.mockResolvedValue(
-      Response.json({ ...signingAnswer(fixture.id, "PENDING_AUTHORIZATION"), ...patch })
-    );
-    await expect(reconcile()).rejects.toThrow("Fireblocks proposal reconciliation failed");
-    expect((await repo.require(fixture.id)).state).toEqual(before);
-    expect(sent(fixture.fetch)).toEqual([["GET", `/v1/transactions/external_tx_id/${fixture.id}`]]);
-  });
+    ["another vault", { source: { type: "VAULT_ACCOUNT", id: "other-vault" } }, false],
+    ["a transfer", { operation: "TRANSFER" }, false],
+    ["another transaction while a status read holds the poll lease", { id: "proposal-2" }, true],
+  ])(
+    "records and cancels nothing when Fireblocks answers about %s",
+    async (_case, patch, leaseHeld) => {
+      const fixture = await tracked();
+      await getDb(env).execute("UPDATE custody_proposals SET signing_deadline = ? WHERE id = ?", [
+        new Date(Date.now() - 1).toISOString(),
+        fixture.id,
+      ]);
+      const repo = signingProposals();
+      // The elapsed deadline is recorded first, so a matching read would be followed by a cancellation.
+      await repo.expire(fixture.id);
+      const before = (await repo.require(fixture.id)).state;
+      if (leaseHeld) await holdPollLease(fixture.id);
+      fixture.fetch.mockResolvedValue(
+        Response.json({ ...signingAnswer(fixture.id, "PENDING_AUTHORIZATION"), ...patch })
+      );
+      await expect(reconcile()).rejects.toThrow("Fireblocks proposal reconciliation failed");
+      expect((await repo.require(fixture.id)).state).toEqual(before);
+      expect(sent(fixture.fetch)).toEqual([
+        ["GET", `/v1/transactions/external_tx_id/${fixture.id}`],
+      ]);
+    }
+  );
 
   it("keeps cleanup available after connection execution is disabled", async () => {
     const fixture = await tracked();
