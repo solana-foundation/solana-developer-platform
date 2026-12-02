@@ -857,8 +857,11 @@ class JupiterQuoteError extends Error {
   }
 }
 
-/** Statuses that are Jupiter's outage, not its refusal: a rejected key, a timeout, a rate limit. */
-const JUPITER_OUTAGE_STATUSES: ReadonlySet<number> = new Set([401, 403, 408, 429]);
+/**
+ * Statuses that are Jupiter's outage, not its refusal: a rejected key, a wrong base URL, a
+ * timeout, a rate limit. None of them may close a route.
+ */
+const JUPITER_OUTAGE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 408, 429]);
 
 /** Jupiter refused the request itself, as when no route exists for the pair or amount. */
 function isJupiterRefusal(status: number): boolean {
@@ -888,8 +891,10 @@ export interface JupiterSwapQuoteResult {
  * standalone `/quote` is deprecated): the response carries the routed
  * `outAmount` and no transaction. Used by the Ondo and Hastra provider quote
  * capabilities, where a slippage floor is later derived from this figure; it
- * shares the credential, approved-mint metadata and error taxonomy with the
- * build above so the two surfaces cannot drift.
+ * shares the credential and approved-mint metadata with the build above. Its
+ * failures carry the vault vocabulary instead (`SWAP_REFUSED` for a swap Jupiter
+ * won't route, `SWAP_UNAVAILABLE` for an outage), so a withdrawal can pass a
+ * refused swap over; the build keeps its own errors.
  */
 export async function fetchJupiterSwapQuote(
   env: Env,

@@ -98,7 +98,7 @@ const DIRECT_EXIT = {
 
 const QUEUED_EXIT = {
   id: "solver_queue",
-  label: "Queued withdrawal (25 bps discount, 259200s window)",
+  label: "Queued withdrawal (25 bps discount, 3-day window)",
   settlement: "delayed",
   estimatedSeconds: 86400,
   mechanism: "solver_queue",

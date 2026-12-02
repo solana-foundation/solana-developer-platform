@@ -14,7 +14,7 @@ import {
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { DetailRow } from "@sdp/ui/detail-list";
-import { HeightReveal, RevealTurn } from "@sdp/ui/height-reveal";
+import { HeightReveal } from "@sdp/ui/height-reveal";
 import { ChevronRightIcon } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useState } from "react";
@@ -164,9 +164,14 @@ export function EarnWithdrawalRoutePicker({
         onClick={() => setOpen((value) => !value)}
       >
         {t("DashboardEarn.core.otherRoutes")}
-        <RevealTurn open={open}>
-          <ChevronRightIcon className="size-4" />
-        </RevealTurn>
+        {/* The panel's own duration and token curve, so the chevron turns as it opens. */}
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn(
+            "size-4 transition-transform duration-240 ease-reveal motion-reduce:transition-none",
+            open && "rotate-90"
+          )}
+        />
       </button>
       <div id={panelId}>
         <AnimatePresence initial={false}>

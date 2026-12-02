@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
 import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "./earn";
+import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
 /** Lifecycle of one economic intent, independent of its transaction attempts. */
@@ -190,7 +191,7 @@ export const operationTermsSchema = z.strictObject({
         ),
         label: z.string().min(1).max(256),
         settlement: z
-          .enum(["instant", "delayed"])
+          .enum(EARN_WITHDRAWAL_SETTLEMENTS)
           .describe(
             "instant pays out in the withdrawal's own transaction. delayed files a request or order that pays out later."
           ),

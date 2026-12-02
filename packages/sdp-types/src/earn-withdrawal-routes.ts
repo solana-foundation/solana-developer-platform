@@ -1,5 +1,9 @@
 import { z } from "zod";
 
+/** When a withdrawal route pays: in its own transaction, or later. */
+export const EARN_WITHDRAWAL_SETTLEMENTS = ["instant", "delayed"] as const;
+export type EarnWithdrawalSettlement = (typeof EARN_WITHDRAWAL_SETTLEMENTS)[number];
+
 /**
  * Every way SDP takes money out of an Earn strategy, best first. This table is the one place a
  * withdrawal route is declared: the API plans and ranks routes from it, the withdraw request
@@ -46,7 +50,7 @@ export interface EarnWithdrawalRouteDefinition {
   /** Whether the route pays the owner (`exit`) or gives back held assets (`recovery`). */
   readonly purpose: "exit" | "recovery";
   /** When the route pays: in its own transaction, or later. */
-  readonly settlement: "instant" | "delayed";
+  readonly settlement: EarnWithdrawalSettlement;
   /** The English name the API returns as an option's `label`. */
   readonly label: string;
 }
@@ -61,23 +65,20 @@ export const EARN_WITHDRAWAL_ROUTE_BY_ID = Object.fromEntries(
   // SAFETY: built from every row of the table, keyed by its own id.
 ) as { readonly [Route in EarnWithdrawalRoute as Route["id"]]: Route };
 
+type EarnWithdrawalExitRoute = Extract<EarnWithdrawalRoute, { purpose: "exit" }>;
+
 /**
  * The exits a caller can ask for by name on `POST /v1/earn/withdraw`, in SDP's order. A
  * recovery is never requested up front: SDP offers it with the position's live obligation.
  */
-export const EARN_WITHDRAWAL_EXIT_ROUTE_IDS = [
-  "direct",
-  "provider_order",
-  "operator_redemption",
-  "solver_queue",
-] as const satisfies readonly EarnWithdrawalExitRouteId[];
+export const EARN_WITHDRAWAL_EXIT_ROUTE_IDS: readonly EarnWithdrawalExitRouteId[] =
+  EARN_WITHDRAWAL_ROUTES.filter(
+    (route): route is EarnWithdrawalExitRoute => route.purpose === "exit"
+  ).map((route) => route.id);
 
 /**
  * The route an operation option takes: its `mechanism`, else its id up to any `:` (a
  * recovery's id carries the request it recovers, `recover_expired_escrow:<requestId>`).
- *
- * @param option - An entry of a withdrawal's `terms.options`.
- * @return The route, or `null` for an id no route declares.
  */
 export function earnWithdrawalRouteOf(option: {
   readonly id: string;
@@ -87,12 +88,7 @@ export function earnWithdrawalRouteOf(option: {
   return EARN_WITHDRAWAL_ROUTES.find((route) => route.id === id) ?? null;
 }
 
-/**
- * Where a route sits in SDP's order, so routes sort best first.
- *
- * @param id - A route id.
- * @return Its index in `EARN_WITHDRAWAL_ROUTES`, or `Infinity` for an unknown id.
- */
+/** Where a route sits in SDP's order, so routes sort best first; an unknown id sorts last. */
 export function earnWithdrawalRouteRank(id: string): number {
   const index = EARN_WITHDRAWAL_ROUTES.findIndex((route) => route.id === id);
   return index === -1 ? Number.POSITIVE_INFINITY : index;

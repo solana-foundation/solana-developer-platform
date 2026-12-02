@@ -1,4 +1,5 @@
 import type { EarnStrategy } from "@sdp/types/earn";
+import { EARN_WITHDRAWAL_EXIT_ROUTE_IDS } from "@sdp/types/earn-withdrawal-routes";
 import { DEFAULT_SDP_API_URL } from "@sdp/types/site";
 
 /** The same server-side strategy and operation contract serves both Earn products. */
@@ -156,7 +157,7 @@ export async function prepareEarnWithdrawal(input: {
   slippageBps?: number;
   feePayer?: string;
   /** Optional: an exit from terms.options to take instead of SDP's pick. */
-  route?: "direct" | "provider_order" | "operator_redemption" | "solver_queue";
+  route?: ${EARN_WITHDRAWAL_EXIT_ROUTE_IDS.map((id) => JSON.stringify(id)).join(" | ")};
 }) {
   const { idempotencyKey, ...intent } = input;
   return (await post("/v1/earn/withdraw", intent, idempotencyKey)).operation;

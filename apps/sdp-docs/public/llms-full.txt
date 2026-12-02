@@ -1817,7 +1817,7 @@ start paying out, when the provider states one; otherwise it's `null`.
     },
     {
       "id": "solver_queue",
-      "label": "Queued withdrawal (25 bps discount, 259200s window)",
+      "label": "Queued withdrawal (25 bps discount, 3-day window)",
       "settlement": "delayed",
       "estimatedSeconds": 86400,
       "amount": { "mint": "<deposit-token-mint>", "value": "25.80" }
@@ -38002,7 +38002,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           },
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal (25 bps discount, 259200s window)",
+            "label": "Queued withdrawal (25 bps discount, 3-day window)",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -38092,7 +38092,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           },
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal (25 bps discount, 259200s window)",
+            "label": "Queued withdrawal (25 bps discount, 3-day window)",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -38616,7 +38616,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
             },
             {
               "id": "solver_queue",
-              "label": "Queued withdrawal (25 bps discount, 259200s window)",
+              "label": "Queued withdrawal (25 bps discount, 3-day window)",
               "settlement": "delayed",
               "estimatedSeconds": 86400,
               "mechanism": "solver_queue",
@@ -40214,7 +40214,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
           "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
-        "description": "Queued withdrawal (25 bps discount, 259200s window)",
+        "description": "Queued withdrawal (25 bps discount, 3-day window)",
         "expiresAt": null,
         "estimate": {
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
@@ -40225,7 +40225,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
         "options": [
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal (25 bps discount, 259200s window)",
+            "label": "Queued withdrawal (25 bps discount, 3-day window)",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -40749,7 +40749,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
           "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
-        "description": "Queued withdrawal (25 bps discount, 259200s window)",
+        "description": "Queued withdrawal (25 bps discount, 3-day window)",
         "expiresAt": null,
         "estimate": {
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
@@ -40760,7 +40760,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
         "options": [
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal (25 bps discount, 259200s window)",
+            "label": "Queued withdrawal (25 bps discount, 3-day window)",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",

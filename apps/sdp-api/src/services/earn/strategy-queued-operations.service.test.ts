@@ -7,7 +7,6 @@ import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import {
-  EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
   planStrategyWithdrawal,
   prepareQueuedStrategyWithdrawal,
   type StrategyWithdrawalSelection,
@@ -161,7 +160,7 @@ describe("shared strategy withdrawal routes", () => {
       expect.objectContaining({
         id: "solver_queue",
         // The request's own terms ride in its label.
-        label: "Queued withdrawal (25 bps discount, 3600s window)",
+        label: "Queued withdrawal (25 bps discount, 1-hour window)",
         settlement: "delayed",
         // A solver may fill the request once it matures.
         estimatedSeconds: 600,
@@ -254,13 +253,19 @@ describe("shared strategy withdrawal routes", () => {
     expect(optionIds(selection)).toEqual(["solver_queue"]);
     expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith("info", {
-      event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
+      event: "sdp_api_earn_withdrawal_route_closed",
       provider: "veda",
       route: "direct",
       reason: "The vault isn't taking instant withdrawals right now",
     });
-    await expect(route({ position, shares: "2" }, { id: "direct" })).resolves.toMatchObject({
-      kind: "prepare",
+    // Still closed, the instant exit a caller names answers its reason; SDP never swaps it.
+    queued.getWithdrawalOptions.mockImplementationOnce(async () => ({
+      ...(await original()),
+      instant: false,
+    }));
+    await expect(route({ position, shares: "2" }, { id: "direct" })).rejects.toMatchObject({
+      statusCode: 400,
+      message: "The vault isn't taking instant withdrawals right now",
     });
   });
 

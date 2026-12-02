@@ -120,7 +120,7 @@ export type StrategyWithdrawalSelection =
 export type WithdrawalRouteRequest = Pick<OperationOption, "id" | "mechanism">;
 
 /** Logged whenever SDP passes over a closed exit, so a slower payout is never silent. */
-export const EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT = "sdp_api_earn_withdrawal_route_closed";
+const EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT = "sdp_api_earn_withdrawal_route_closed";
 
 function requireWithdrawalQuantity(input: {
   shares?: string;
@@ -285,6 +285,17 @@ function parRedemptionTerms(
 
 const NO_ADAPTER = "This strategy has no supported withdrawal adapter";
 
+/** A queue window in its largest whole unit, as a reviewer reads it: "3-day window". */
+function windowText(seconds: number): string {
+  const units = [
+    ["day", 86_400],
+    ["hour", 3_600],
+    ["minute", 60],
+  ] as const;
+  const unit = units.find(([, size]) => seconds >= size && seconds % size === 0);
+  return unit === undefined ? `${seconds}-second window` : `${seconds / unit[1]}-${unit[0]} window`;
+}
+
 /** How long solvers get to fill a queued request once it matures: days, so one can find it. */
 const QUEUE_FILL_WINDOW_SECONDS = 3 * 24 * 60 * 60;
 
@@ -433,7 +444,7 @@ export async function planStrategyWithdrawal(
             minimum: null,
           }),
           // The request's own terms, as a caller reviewing it needs them.
-          label: `${route.label} (${terms.discountBps} bps discount, ${terms.deadlineSeconds}s window)`,
+          label: `${route.label} (${terms.discountBps} bps discount, ${windowText(terms.deadlineSeconds)})`,
         },
       });
     });

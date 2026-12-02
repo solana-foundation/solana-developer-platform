@@ -71,7 +71,8 @@ Geist Mono is SIL OFL 1.1. See [`LICENSE-GeistMono.txt`](src/assets/fonts/LICENS
 reveal such as a menu, tab or disclosure, and `--motion-duration-slow` (240ms) a panel or drawer; pair
 them with `--motion-ease-out`. All three drop to 0ms under `prefers-reduced-motion`. The docs read
 them today. `--motion-duration-default` (250ms) is the duration Tailwind's `transition` utilities use
-(`theme.css`) and is unchanged.
+(`theme.css`) and is unchanged. `ease-reveal` is `--motion-ease-out` as a Tailwind utility, for a
+chevron that turns with a panel opening on the same curve.
 
 ### Class merging
 
