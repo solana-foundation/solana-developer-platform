@@ -10,15 +10,14 @@ description: Next actions, retries, refresh and cancellation, withdrawal recover
 vaults after their first successful refresh. It describes how the vault's
 reported assets are allocated:
 
-- `allocations[].marketName` names the lending market or underlying asset;
-  `reserve` is its provider identifier (a reserve address, an asset slug, or
-  `off-chain` for the vault's reported off-chain holdings).
+- `allocations[].marketName` names the lending market; `reserve` is the
+  reserve's address.
 - `allocations[].actualPct` is that holding's percentage of reported vault assets.
   `"90"` means 90%, not a target weight, utilization rate or APY.
 - `unallocated.pct` is the percentage held as liquid assets. For Kamino this is
   idle capital.
-- `asOf` is the provider observation time, or the start of SDP's read when the
-  provider supplies none. `fetchedAt` is SDP's last successful fetch.
+- `asOf` is the provider's observation time. `fetchedAt` is SDP's last
+  successful fetch.
 
 SDP refreshes the database cache about every five minutes. Discovery reads the
 cache without calling the provider. The dashboard's mainnet preview in sandbox uses
