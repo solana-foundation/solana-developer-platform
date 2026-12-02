@@ -725,21 +725,35 @@ function stagedProviderAvailabilityEntrySchema<
  * other mode, the first check that refused it; every other family carries
  * whether the project may use the provider and, when not, why.
  */
+export const custodyProviderAvailabilityEntrySchema = z.object({
+  family: z.literal("custody"),
+  provider: z.enum(CUSTODY_PROVIDERS),
+  modes: z.array(z.enum(CUSTODY_MODES)),
+  unavailableModes: z.array(
+    z.object({
+      mode: z.enum(CUSTODY_MODES),
+      reason: projectProviderRefusalReasonSchema,
+    })
+  ),
+});
+export const complianceProviderAvailabilityEntrySchema = stagedProviderAvailabilityEntrySchema(
+  "compliance",
+  COMPLIANCE_PROVIDERS
+);
+export const rampProviderAvailabilityEntrySchema = stagedProviderAvailabilityEntrySchema(
+  "ramps",
+  RAMP_PROVIDERS
+);
+export const earnProviderAvailabilityEntrySchema = stagedProviderAvailabilityEntrySchema(
+  "earn",
+  EARN_PROVIDERS
+);
+
 export const projectProviderAvailabilityEntrySchema = z.discriminatedUnion("family", [
-  z.object({
-    family: z.literal("custody"),
-    provider: z.enum(CUSTODY_PROVIDERS),
-    modes: z.array(z.enum(CUSTODY_MODES)),
-    unavailableModes: z.array(
-      z.object({
-        mode: z.enum(CUSTODY_MODES),
-        reason: projectProviderRefusalReasonSchema,
-      })
-    ),
-  }),
-  stagedProviderAvailabilityEntrySchema("compliance", COMPLIANCE_PROVIDERS),
-  stagedProviderAvailabilityEntrySchema("ramps", RAMP_PROVIDERS),
-  stagedProviderAvailabilityEntrySchema("earn", EARN_PROVIDERS),
+  custodyProviderAvailabilityEntrySchema,
+  complianceProviderAvailabilityEntrySchema,
+  rampProviderAvailabilityEntrySchema,
+  earnProviderAvailabilityEntrySchema,
 ]);
 
 export type ProjectProviderAvailabilityEntry = z.infer<

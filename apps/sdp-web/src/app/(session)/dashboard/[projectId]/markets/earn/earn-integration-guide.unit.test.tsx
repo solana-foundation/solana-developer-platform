@@ -4,7 +4,7 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { EarnStrategy } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import type { SolanaCluster } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, type SolanaCluster } from "@sdp/types/well-known-tokens";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { ReactNode } from "react";
@@ -25,7 +25,7 @@ const liveStrategy: GuideStrategy = {
   providerReference: "Kvault11111111111111111111111111111111111",
   name: "Kamino USDC Vault",
   sourceKind: "defi",
-  depositMints: ["So11111111111111111111111111111111111111112"],
+  depositMints: [SOL_MINT],
   shareMint: "Share1111111111111111111111111111111111111",
   apyType: "variable",
   currentApy: "0.062",
@@ -38,7 +38,7 @@ const liveStrategy: GuideStrategy = {
   feeSponsored: false,
   createdAt: "2026-08-18T00:00:00.000Z",
   updatedAt: "2026-08-18T00:00:00.000Z",
-  capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
+  capabilities: { deposit: true, withdraw: true },
 };
 
 const mainnetStrategy: GuideStrategy = {

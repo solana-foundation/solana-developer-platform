@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import * as clerk from "@clerk/nextjs";
-import { screen } from "@testing-library/react";
+import { screen, within } from "@testing-library/react";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -89,6 +89,26 @@ Element.prototype.scrollIntoView = () => {};
 const PROJECT = `/dashboard/${SANDBOX_PROJECT.id}`;
 const FLAGS = dashboardFlagsAt("stable");
 
+/** An admin on the sandbox Project with the sidebar open. */
+const WORKSPACE: ReturnType<typeof workspace.useDashboardWorkspace> = {
+  initialQuickStartStatus: null,
+  dashboardAccess: resolveDashboardAccess("admin"),
+  flags: FLAGS,
+  dashboardCacheScope: { orgId: "org-page-frame", userId: "user-page-frame" },
+  projects: [SANDBOX_PROJECT, PRODUCTION_PROJECT],
+  sandboxProject: SANDBOX_PROJECT,
+  productionProject: PRODUCTION_PROJECT,
+  selectedProjectId: SANDBOX_PROJECT.id,
+  sdpEnvironment: "sandbox",
+  isSidebarOpen: true,
+  issuanceTab: "tokens",
+  isProjectSwitching: false,
+  selectProject: () => undefined,
+  setSidebarOpen: () => undefined,
+  switchOrganization: async () => undefined,
+  toggleSidebar: () => undefined,
+};
+
 let container: HTMLDivElement;
 let root: Root;
 
@@ -118,24 +138,7 @@ beforeEach(() => {
   }));
   vi.spyOn(clerk, "useAuth").mockReturnValue(SIGNED_IN);
   vi.spyOn(workspace, "useOptionalDashboardWorkspace").mockReturnValue(undefined);
-  vi.spyOn(workspace, "useDashboardWorkspace").mockReturnValue({
-    initialQuickStartStatus: null,
-    dashboardAccess: resolveDashboardAccess("admin"),
-    flags: FLAGS,
-    dashboardCacheScope: { orgId: "org-page-frame", userId: "user-page-frame" },
-    projects: [SANDBOX_PROJECT, PRODUCTION_PROJECT],
-    sandboxProject: SANDBOX_PROJECT,
-    productionProject: PRODUCTION_PROJECT,
-    selectedProjectId: SANDBOX_PROJECT.id,
-    sdpEnvironment: "sandbox",
-    isSidebarOpen: true,
-    issuanceTab: "tokens",
-    isProjectSwitching: false,
-    selectProject: () => undefined,
-    setSidebarOpen: () => undefined,
-    switchOrganization: async () => undefined,
-    toggleSidebar: () => undefined,
-  });
+  vi.spyOn(workspace, "useDashboardWorkspace").mockReturnValue(WORKSPACE);
   // Chrome with its own data reads, none of which the frame depends on.
   vi.spyOn(workspaceSwitcher, "WorkspaceSwitcher").mockReturnValue(<span />);
   vi.spyOn(sidebarUserMenu, "SidebarUserMenu").mockReturnValue(<span />);
@@ -266,5 +269,44 @@ describe("dashboard shell page frame", () => {
     expect(container.querySelector("main[data-shell-loading-skeleton]")).not.toBeNull();
     expect(dashboardRouter.replace).not.toHaveBeenCalled();
     expect(dashboardRouter.push).not.toHaveBeenCalled();
+  });
+});
+
+describe("dashboard sidebar current row", () => {
+  const TRANSACTIONS = `${PROJECT}/payments/transactions`;
+
+  /** The href of the one row the sidebar marks as current; throws unless exactly one is. */
+  function currentRow(): string | null {
+    const sidebar = container.querySelector("aside");
+    if (sidebar === null) throw new Error("The shell rendered no sidebar");
+    return within(sidebar).getByRole("link", { current: "page" }).getAttribute("href");
+  }
+
+  // Folding a section is remembered, so a fold here would carry into the next test.
+  afterEach(() => window.localStorage.clear());
+
+  it("marks the open page, not its section", async () => {
+    await renderAt(TRANSACTIONS);
+
+    expect(currentRow()).toBe(TRANSACTIONS);
+  });
+
+  it("hands the mark to the section once it is folded", async () => {
+    await renderAt(TRANSACTIONS);
+
+    await act(async () => screen.getByRole("button", { name: "Collapse Payments menu" }).click());
+
+    expect(currentRow()).toBe(`${PROJECT}/payments`);
+  });
+
+  it("marks the section on the folded rail", async () => {
+    vi.spyOn(workspace, "useDashboardWorkspace").mockReturnValue({
+      ...WORKSPACE,
+      isSidebarOpen: false,
+    });
+
+    await renderAt(TRANSACTIONS);
+
+    expect(currentRow()).toBe(`${PROJECT}/payments`);
   });
 });

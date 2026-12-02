@@ -113,6 +113,7 @@ export function registerEarnCorePaths(registry: OpenAPIRegistry, publicOnly = fa
           key: "required",
           serverErrors: "rerun",
           committedServerErrors: "store",
+          recovery: "record",
         }),
         body: {
           required: true,

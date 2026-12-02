@@ -335,7 +335,6 @@ describe("Earn core read contracts", () => {
             geographicallyRestricted: true,
             termsUrl: "https://veda.tech/terms",
             rate: { value: "0.06", measure: "apy", observedAt: "2026-11-18T09:00:00.000Z" },
-            capabilities: { admission: "evaluated_on_prepare" },
           },
         ],
       },

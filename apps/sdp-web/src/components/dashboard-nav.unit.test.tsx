@@ -20,7 +20,13 @@ vi.mock("@/components/sidebar-user-menu", () => ({
   SidebarUserMenu: () => <div data-sidebar-user-menu="true" />,
 }));
 
-import { getNavSections, withSubnavOpen, withSubnavToggled } from "./dashboard-nav";
+import { required } from "@/test/required";
+import {
+  findCurrentNavRow,
+  getNavSections,
+  withSubnavOpen,
+  withSubnavToggled,
+} from "./dashboard-nav";
 
 type Translate = Parameters<typeof getNavSections>[0];
 const t = ((key: string) => key) as Translate;
@@ -264,5 +270,48 @@ describe("pinned wallets", () => {
 
   it("drops the pins with the Wallets module", () => {
     expect(walletsItem({ custodyEnabled: false, walletFavorites: pinned })).toBeUndefined();
+  });
+});
+
+describe("current row", () => {
+  const payments = required(findManageItem(navOptions({}), "Shared.dashboardShell.payments"));
+  const transactions = required(payments.children?.[0]);
+  const kms = { label: "KMS", href: "/dashboard/wallets/para-1" };
+  const wallets = required(
+    getNavSections(t, navOptions({ walletFavorites: [kms] }))[0]?.items.find(
+      (item) => item.href === "/dashboard/wallets"
+    )
+  );
+
+  it("marks the open page's row, not its section", () => {
+    expect(findCurrentNavRow("/dashboard/payments/transactions", payments, true)).toBe(
+      transactions
+    );
+    expect(findCurrentNavRow("/dashboard/wallets/para-1", wallets, true)).toBe(kms);
+  });
+
+  // Folded, or with the rail at its icon width.
+  it("marks the section while its rows are hidden", () => {
+    expect(findCurrentNavRow("/dashboard/payments/transactions", payments, false)).toBe(payments);
+  });
+
+  it("marks the section on its own page", () => {
+    expect(findCurrentNavRow("/dashboard/payments", payments, true)).toBe(payments);
+  });
+
+  it("marks Wallets on a wallet that is not pinned", () => {
+    expect(findCurrentNavRow("/dashboard/wallets/wa-9", wallets, true)).toBe(wallets);
+  });
+
+  it("never marks a locked row", () => {
+    const locked = {
+      ...payments,
+      children: [{ ...transactions, disabled: true }],
+    };
+    expect(findCurrentNavRow("/dashboard/payments/transactions", locked, true)).toBe(locked);
+  });
+
+  it("marks nothing for a screen elsewhere", () => {
+    expect(findCurrentNavRow("/dashboard/api-keys", payments, true)).toBeUndefined();
   });
 });

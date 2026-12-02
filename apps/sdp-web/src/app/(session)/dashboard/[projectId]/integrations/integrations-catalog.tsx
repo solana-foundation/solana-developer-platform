@@ -1,10 +1,9 @@
 "use client";
 
 import {
-  type IntegrationState,
-  isConfigurableIntegrationStatus,
-  type ProjectIntegrationFamily,
-  type ProjectIntegrations,
+  type IntegrationDisplayState,
+  type Integrations,
+  isConfigurableIntegrationDisplayState,
 } from "@sdp/types/integrations";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
@@ -25,16 +24,17 @@ import {
   INTEGRATION_ROW_COLUMNS,
   type IntegrationRow,
   type IntegrationSection,
+  type IntegrationSectionFamily,
   integrationSections,
 } from "./integration-sections";
 
 type Translate = ReturnType<typeof useTranslations>;
 
-function isProjectIntegrationFamily(value: string): value is ProjectIntegrationFamily {
+function isIntegrationSectionFamily(value: string): value is IntegrationSectionFamily {
   return Object.hasOwn(INTEGRATION_FAMILY_COPY_KEYS, value);
 }
 
-function StateLabel({ state, t }: { state: IntegrationState; t: Translate }) {
+function StateLabel({ state, t }: { state: IntegrationDisplayState; t: Translate }) {
   switch (state.status) {
     case "connected":
       return (
@@ -99,7 +99,7 @@ function IntegrationRowItem({ row, t }: { row: IntegrationRow; t: Translate }) {
 
 function SectionSummary({ section, t }: { section: IntegrationSection; t: Translate }) {
   const configurable = section.rows.filter((row) =>
-    isConfigurableIntegrationStatus(row.state.status)
+    isConfigurableIntegrationDisplayState(row.state)
   );
   if (configurable.length === 0) {
     return null;
@@ -135,7 +135,7 @@ function matchesQuery(row: IntegrationRow, query: string): boolean {
   return row.label.toLowerCase().includes(query) || row.provider.toLowerCase().includes(query);
 }
 
-export function IntegrationsCatalog({ integrations }: { integrations: ProjectIntegrations }) {
+export function IntegrationsCatalog({ integrations }: { integrations: Integrations }) {
   const t = useTranslations();
   const urlTab = useDashboardTab();
   const [query, setQuery] = useState("");
@@ -147,7 +147,7 @@ export function IntegrationsCatalog({ integrations }: { integrations: ProjectInt
     Object.keys(INTEGRATION_FAMILY_COPY_KEYS).filter((family) => !presentFamilies.has(family))
   );
   const tabFamily =
-    urlTab !== null && isProjectIntegrationFamily(urlTab) && presentFamilies.has(urlTab)
+    urlTab !== null && isIntegrationSectionFamily(urlTab) && presentFamilies.has(urlTab)
       ? urlTab
       : null;
   const normalizedQuery = query.trim().toLowerCase();

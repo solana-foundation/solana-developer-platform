@@ -482,11 +482,19 @@ const contracts: ValueMovingContract[] = [
     authorization: {
       file: "apps/sdp-api/src/routes/earn/index.ts",
       section: '"/deposit",',
-      before: 'requireAction("earn.execute")',
-      through: "authorize(authorizeEarnDeposit)",
-      after: "prepareEarnOperation",
+      before:
+        'requireAction("earn.execute"),\n  validateBody(prepareEarnDepositSchema),\n  authorize(authorizeEarnDeposit)',
+      through:
+        'recovery: "record",\n  }),\n  replayFromRecord(findEarnPreparationReplay),\n  meteredQuota(',
+      after: "\n  prepareEarnDeposit\n",
     },
     replay: [
+      {
+        mode: "idempotency_fingerprint",
+        file: "apps/sdp-api/src/routes/earn/core/operation-flow.test.ts",
+        evidence:
+          "answers a same-key deposit past the key's retention from its row before quota, and refuses another body",
+      },
       {
         mode: "claimed_state_machine",
         file: "apps/sdp-api/src/routes/earn/core/operation-flow.test.ts",
@@ -509,11 +517,17 @@ const contracts: ValueMovingContract[] = [
     authorization: {
       file: "apps/sdp-api/src/routes/earn/index.ts",
       section: '"/withdraw",',
-      before: 'requireAction("earn.execute")',
-      through: "authorize(authorizeEarnWithdrawal)",
-      after: "prepareEarnOperation",
+      before:
+        'requireAction("earn.execute"),\n  validateBody(prepareEarnWithdrawalSchema),\n  authorize(authorizeEarnWithdrawal)',
+      through: 'recovery: "record",\n  }),\n  replayFromRecord(findEarnPreparationReplay),',
+      after: "\n  prepareEarnWithdrawal\n",
     },
     replay: [
+      {
+        mode: "idempotency_fingerprint",
+        file: "apps/sdp-api/src/routes/earn/core/operation-flow.test.ts",
+        evidence: "answers a same-key withdrawal past the key's retention from its row",
+      },
       {
         mode: "claimed_state_machine",
         file: "apps/sdp-api/src/routes/earn/core/operation-flow.test.ts",

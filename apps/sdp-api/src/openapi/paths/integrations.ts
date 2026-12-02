@@ -1,22 +1,22 @@
 import type { OpenAPIRegistry } from "@asteasolutions/zod-to-openapi";
 import { errorResponseSchema } from "@/openapi/schemas/base";
 import { errorResponses, jsonContent } from "./helpers";
-import { projectIntegrationsResponse } from "./responses";
+import { integrationsResponse } from "./responses";
 
 export function registerIntegrationPaths(registry: OpenAPIRegistry) {
   registry.registerPath({
     method: "get",
     path: "/v1/integrations",
-    tags: ["Projects"],
-    summary: "List project integrations",
-    operationId: "listProjectIntegrations",
+    tags: ["Integrations"],
+    summary: "List integrations",
+    operationId: "listIntegrations",
     description:
-      "Lists the project's integrations and how each reaches the project. A provider is listed only when the project can use it, decided by the same rule that admits its use, so an integration listed here is never refused for availability at its entry point. The project is the one the API key belongs to.",
+      "Lists every provider your environment knows about, whether you can use it, and for custody providers whether you have set one up. Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.",
     security: [{ apiKeyAuth: [] }],
     responses: {
       200: {
-        description: "Project integrations",
-        content: jsonContent(projectIntegrationsResponse),
+        description: "Integrations",
+        content: jsonContent(integrationsResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 500, 503]),
     },

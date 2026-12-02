@@ -5,6 +5,7 @@ import {
   refreshOperationSchema,
   submitOperationSchema,
 } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
 import { Hono } from "hono";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
@@ -111,10 +112,16 @@ async function authorizeRefresh(
   const authorized = await authorizeOperation(c, true);
   if (isTerminalOperation(authorized.record.operation)) return authorized;
   const { intent } = authorized.record.operation;
-  if (intent.kind === "earn.withdraw")
-    return { ...authorized, preparation: await authorizeStoredEarnWithdrawal(c, intent) };
-  const { kind: _, ...body } = intent;
-  return { ...authorized, preparation: await authorizeEarnDeposit(c, { ...input, body }) };
+  switch (intent.kind) {
+    case "earn.deposit": {
+      const { kind: _, ...body } = intent;
+      return { ...authorized, preparation: await authorizeEarnDeposit(c, { ...input, body }) };
+    }
+    case "earn.withdraw":
+      return { ...authorized, preparation: await authorizeStoredEarnWithdrawal(c, intent) };
+    default:
+      return assertNever(intent);
+  }
 }
 
 /** New exposure is admitted after replay; withdrawals retain their exit boundary. */

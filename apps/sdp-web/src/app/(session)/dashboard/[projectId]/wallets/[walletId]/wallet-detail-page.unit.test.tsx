@@ -178,9 +178,11 @@ describe("WalletDetailPage", () => {
       projectProviderAvailability({
         project: PRODUCTION_PROJECT,
         custody: [{ provider: "privy", modes: ["byok"] }],
+        connected: [],
         compliance: [],
         ramps: [],
         earn: [],
+        rpc: [],
       })
     );
 
@@ -201,9 +203,11 @@ describe("WalletDetailPage", () => {
       projectProviderAvailability({
         project: PRODUCTION_PROJECT,
         custody: [],
+        connected: [],
         compliance: [],
         ramps: [],
         earn: [],
+        rpc: [],
       })
     );
 

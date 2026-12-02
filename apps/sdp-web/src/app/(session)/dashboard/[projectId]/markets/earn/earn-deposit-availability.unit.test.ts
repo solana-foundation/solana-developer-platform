@@ -1,6 +1,7 @@
 import type { EarnStrategy } from "@sdp/types/earn";
 import type { EarnCoreStrategy } from "@sdp/types/earn-core";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
+import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { describe, expect, it } from "vitest";
 import { earnVaultDepositAvailability } from "./earn-deposit-availability";
 
@@ -11,7 +12,7 @@ const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   providerReference: "Kvault11111111111111111111111111111111111",
   name: "Kamino USDC Vault",
   sourceKind: "defi",
-  depositMints: ["So11111111111111111111111111111111111111112"],
+  depositMints: [SOL_MINT],
   apyType: "variable",
   liquidityTerm: "instant",
   status: "active",
@@ -22,7 +23,7 @@ const strategy: EarnStrategy & Pick<EarnCoreStrategy, "capabilities"> = {
   feeSponsored: false,
   createdAt: "2026-08-18T00:00:00.000Z",
   updatedAt: "2026-08-18T00:00:00.000Z",
-  capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
+  capabilities: { deposit: true, withdraw: true },
 };
 
 describe("earnVaultDepositAvailability", () => {
@@ -56,7 +57,6 @@ describe("earnVaultDepositAvailability", () => {
           capabilities: {
             deposit: false,
             withdraw: true,
-            admission: "evaluated_on_prepare",
             depositUnavailableReason: "catalogue_only",
           },
         },
@@ -80,7 +80,6 @@ describe("earnVaultDepositAvailability", () => {
           capabilities: {
             deposit: false,
             withdraw: true,
-            admission: "evaluated_on_prepare",
             depositUnavailableReason: "region_unavailable",
           },
         },
@@ -138,7 +137,6 @@ describe("earnVaultDepositAvailability", () => {
       capabilities: {
         deposit: false,
         withdraw: true,
-        admission: "evaluated_on_prepare" as const,
         depositUnavailableReason: "catalogue_only" as const,
       },
     };

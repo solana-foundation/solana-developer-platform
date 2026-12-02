@@ -138,7 +138,6 @@ export async function readEarnDiscovery(
               supportsVaultWithdraw(client)) ||
               supportsVaultQueuedWithdraw(client) ||
               supportsVaultParRedemption(client)),
-          admission: "evaluated_on_prepare",
         };
         capabilities.set(row.provider, capability);
       }

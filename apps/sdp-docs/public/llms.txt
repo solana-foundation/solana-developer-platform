@@ -22,7 +22,7 @@
 ## Public endpoint families
 - Health: https://sdp-api.solana.com/health
 - Wallets: https://sdp-api.solana.com/v1/wallets
-- Projects: https://sdp-api.solana.com/v1/projects
+- Integrations: https://sdp-api.solana.com/v1/integrations
 - Issuance: https://sdp-api.solana.com/v1/issuance
 - Payments: https://sdp-api.solana.com/v1/payments
 - Compliance: https://sdp-api.solana.com/v1/compliance
@@ -51,7 +51,7 @@
 - [API Reference](https://platform.solana.com/docs/reference/api): Choose an API family to explore its endpoints.
 - [Health](https://platform.solana.com/docs/reference/api/health): Service health and readiness endpoints.
 - [Wallets](https://platform.solana.com/docs/reference/api/wallets): Wallet signing provider configuration and wallet management.
-- [Projects](https://platform.solana.com/docs/reference/api/projects): Projects and their provider availability. Project members and keys are managed in the dashboard.
+- [Integrations](https://platform.solana.com/docs/reference/api/integrations): The providers you can use and how each is set up.
 - [Issuance](https://platform.solana.com/docs/reference/api/issuance): Token issuance, allowlists, and lifecycle operations.
 - [Payments](https://platform.solana.com/docs/reference/api/payments): Wallet balances, transfers, and payment flows.
 - [Compliance](https://platform.solana.com/docs/reference/api/compliance): Risk and compliance screening endpoints.

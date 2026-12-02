@@ -25,7 +25,6 @@ export interface EarnCoreStrategy extends EarnStrategy {
   capabilities: {
     deposit: boolean;
     withdraw: boolean;
-    admission: "evaluated_on_prepare";
     /**
      * Why `deposit` is false: `region_unavailable` means the organization's
      * declared jurisdiction is outside what the strategy's provider terms admit.

@@ -85,7 +85,7 @@ function strategy(id: string): EarnCoreStrategy {
       observedAt: null,
       source: { provider: "kamino", providerReference: `${id}-ref` },
     },
-    capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
+    capabilities: { deposit: true, withdraw: true },
   };
 }
 

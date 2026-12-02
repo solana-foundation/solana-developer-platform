@@ -552,12 +552,9 @@ export function createOperationsRepository(db: DatabaseClient) {
       const nextAction = operationNextActionSchema.parse(input.prepared.nextAction);
       const terms = operationTermsSchema.parse(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
+      // The caller checks the fingerprint (`answerFromRecord`).
       function replay(record: OperationRecord) {
-        if (
-          record.fingerprint !== input.fingerprint ||
-          !sameJson(record.principal, principal) ||
-          !sameJson(record.source, source)
-        )
+        if (!sameJson(record.principal, principal) || !sameJson(record.source, source))
           throw conflict("Idempotency key already used with different operation input");
         return { record, replayed: true };
       }

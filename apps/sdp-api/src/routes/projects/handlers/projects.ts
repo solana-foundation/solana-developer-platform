@@ -9,6 +9,7 @@ import { getAuth } from "@/lib/auth";
 import { notFound } from "@/lib/errors";
 import { environmentAllowed, productionProjectsAllowed } from "@/lib/production-entitlement";
 import { success } from "@/lib/response";
+import { requireHumanActor } from "@/middleware/human-session";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import type { updateProjectSchema } from "@/routes/projects/schemas";
 import { AuditService } from "@/services/audit.service";
@@ -36,33 +37,17 @@ function isReadableProject(
 }
 
 export const listProjects = async (c: AppContext) => {
-  const auth = getAuth(c);
+  const { organizationId, userId } = requireHumanActor(c);
   const db = getDb(c.env);
   const includeArchived = c.req.query("includeArchived") === "true";
 
-  const projectService = new ProjectService(db);
-  let projectList: ListProjectsResponse["projects"];
+  // Only projects the user is a member of, the rule the header and path scopes apply.
+  const projectList = await new ProjectService(db).listProjects(organizationId, {
+    includeArchived,
+    memberUserId: userId,
+  });
 
-  if (auth.authType === "api_key") {
-    if (!auth.projectId) {
-      throw notFound("Project");
-    }
-
-    const project = await projectService.getProject(auth.projectId);
-    if (!project || project.organizationId !== auth.organizationId) {
-      throw notFound("Project");
-    }
-
-    projectList = includeArchived || project.status === "active" ? [project] : [];
-  } else {
-    // Only projects the user is a member of, the rule the header and path scopes apply.
-    projectList = await projectService.listProjects(auth.organizationId, {
-      includeArchived,
-      memberUserId: auth.userId,
-    });
-  }
-
-  const orgState = await getOrganizationTierState(db, auth.organizationId);
+  const orgState = await getOrganizationTierState(db, organizationId);
   const productionEnabled =
     productionProjectsAllowed(c.env) && orgState.settings?.enableProductionProject === true;
   const projects = projectList.filter(

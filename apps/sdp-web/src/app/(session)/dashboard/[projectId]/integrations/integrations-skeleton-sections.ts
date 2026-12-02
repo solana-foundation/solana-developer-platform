@@ -1,18 +1,17 @@
-import type { ProjectIntegrationFamily } from "@sdp/types/integrations";
 import { COMPLIANCE_PROVIDERS } from "@sdp/types/provider-access";
 import { MANAGED_RPC_PROVIDERS } from "@sdp/types/rpc";
 import { CUSTODY_PROVIDER_CATALOG } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { rampProvidersInReleaseChannel } from "@/flags/release-channel";
-import { integrationTabFamilies } from "./integration-sections";
+import { type IntegrationSectionFamily, integrationTabFamilies } from "./integration-sections";
 
 type IntegrationsSkeletonFlags = Pick<
   DashboardFlags,
-  "compliance" | "custody" | "privateChannels" | "ramps" | "releaseChannel"
+  "compliance" | "custody" | "ramps" | "releaseChannel"
 >;
 
 export interface IntegrationsSkeletonSection {
-  family: ProjectIntegrationFamily;
+  family: IntegrationSectionFamily;
   rows: number;
 }
 
@@ -24,7 +23,7 @@ const RPC_ROWS = MANAGED_RPC_PROVIDERS.filter((provider) => provider !== "defaul
  * placeholder is never shorter than the page it stands in for.
  */
 function familyRowCount(
-  family: ProjectIntegrationFamily,
+  family: IntegrationSectionFamily,
   releaseChannel: DashboardFlags["releaseChannel"]
 ): number {
   switch (family) {
@@ -36,8 +35,6 @@ function familyRowCount(
       return rampProvidersInReleaseChannel(releaseChannel).length;
     case "compliance":
       return COMPLIANCE_PROVIDERS.length;
-    case "private_channels":
-      return 1;
     default: {
       const unhandledFamily: never = family;
       throw new Error(`Unhandled integration family: ${unhandledFamily}`);
@@ -45,10 +42,9 @@ function familyRowCount(
   }
 }
 
-export function familyRowsHaveChevron(family: ProjectIntegrationFamily): boolean {
+export function familyRowsHaveChevron(family: IntegrationSectionFamily): boolean {
   switch (family) {
     case "custody":
-    case "private_channels":
       return true;
     case "rpc":
     case "ramps":

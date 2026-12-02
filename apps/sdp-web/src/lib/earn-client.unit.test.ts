@@ -58,7 +58,7 @@ function strategy(): EarnCoreStrategy {
       observedAt: null,
       source: { provider: "kamino", providerReference: "vault" },
     },
-    capabilities: { deposit: true, withdraw: true, admission: "evaluated_on_prepare" },
+    capabilities: { deposit: true, withdraw: true },
   };
 }
 

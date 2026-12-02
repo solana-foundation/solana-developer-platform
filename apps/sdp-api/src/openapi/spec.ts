@@ -75,8 +75,11 @@ const OPENAPI_TAG = {
   },
   PROJECTS: {
     name: "Projects",
-    description:
-      "Projects and their provider availability. Project members and keys are managed in the dashboard.",
+    description: "Dashboard projects, their members, keys and provider availability.",
+  },
+  INTEGRATIONS: {
+    name: "Integrations",
+    description: "The providers you can use and how each is set up.",
   },
   ISSUANCE: {
     name: "Issuance",
@@ -170,7 +173,7 @@ function usedTags(document: OpenAPIObject, tags: readonly { name: string }[]) {
 const PUBLIC_OPENAPI_TAGS = [
   OPENAPI_TAG.HEALTH,
   OPENAPI_TAG.WALLETS,
-  OPENAPI_TAG.PROJECTS,
+  OPENAPI_TAG.INTEGRATIONS,
   OPENAPI_TAG.ISSUANCE,
   OPENAPI_TAG.PAYMENTS,
   OPENAPI_TAG.COMPLIANCE,
@@ -186,6 +189,7 @@ const OPENAPI_TAGS = [
   OPENAPI_TAG.MEMBERS,
   OPENAPI_TAG.WALLETS,
   OPENAPI_TAG.PROJECTS,
+  OPENAPI_TAG.INTEGRATIONS,
   OPENAPI_TAG.ISSUANCE,
   OPENAPI_TAG.PAYMENTS,
   OPENAPI_TAG.PRIVATE_CHANNELS,
@@ -224,14 +228,13 @@ function registerInternalSecuritySchemes(registry: OpenAPIRegistry) {
   });
 }
 
-// Key, member and organization administration answer a signed-in person only
-// (HOO-2099), so the public document, which an API key calls, omits them.
+// Key, member, organization and project administration answer a signed-in
+// person only (HOO-2099), so the public document, which an API key calls, omits them.
 function registerPublicPaths(registry: OpenAPIRegistry) {
   registerHealthPaths(registry);
   registerCustodyPaths(registry);
   registerPublicEarnPaths(registry);
   registerOperationsPaths(registry, true);
-  registerProjectPaths(registry);
   registerIntegrationPaths(registry);
   registerIssuancePaths(registry);
   registerPaymentsPaths(registry);
