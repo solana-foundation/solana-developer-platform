@@ -118,20 +118,27 @@ export async function pollFireblocksSigningProposal(
   if (isTerminalCustodyProposalPhase(row.state.providerPhase))
     return { row: await repo.require(row.id), polled: false };
   await repo.expire(row.id);
-  // A dashboard viewer's status-read lease only dedups the provider read; cancellation
-  // keeps its own claim, so an open page cannot starve a stopped request's cancellation.
-  const readRan = await repo.claimPoll(row.id);
-  if (readRan) {
-    try {
-      await readFireblocksSigningProposal(env, repo, row);
-    } catch (error) {
-      // A provider that could not be read still lets a stopped request be cancelled. An answer
-      // that is not about this request does not: nothing is cancelled on a record in doubt.
-      if (!(error instanceof AppError && error.code === "CONFLICT"))
-        await cancelFireblocksSigningProposal(env, repo, row);
-      throw error;
-    }
+  // A dashboard viewer's status-read lease only dedups the provider read. A due cancellation
+  // still reads for itself without the lease, so an open page cannot starve it and every
+  // cancellation follows its own read of the request.
+  const leased = await repo.claimPoll(row.id);
+  if (
+    !leased &&
+    !canRequestCustodyProposalCancellation(
+      (await repo.require(row.id)).state,
+      new Date().toISOString()
+    )
+  )
+    return { row: await repo.require(row.id), polled: false };
+  try {
+    await readFireblocksSigningProposal(env, repo, row);
+  } catch (error) {
+    // A provider that could not be read still lets a stopped request be cancelled. An answer
+    // that is not about this request does not: nothing is cancelled on a record in doubt.
+    if (!(error instanceof AppError && error.code === "CONFLICT"))
+      await cancelFireblocksSigningProposal(env, repo, row);
+    throw error;
   }
   await cancelFireblocksSigningProposal(env, repo, row);
-  return { row: await repo.require(row.id), polled: readRan };
+  return { row: await repo.require(row.id), polled: true };
 }
