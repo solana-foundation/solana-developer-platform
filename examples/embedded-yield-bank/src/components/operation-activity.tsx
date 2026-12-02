@@ -7,7 +7,11 @@ import {
   requestOperationCancellation,
   submitPreparedOperation,
 } from "@/lib/core-api";
-import { type EarnOperation, isOperationActive } from "@/lib/core-operation";
+import {
+  type EarnOperation,
+  isOperationActive,
+  preparedRoute,
+} from "@/lib/core-operation";
 import { formatAmount, shortAddress } from "@/lib/format";
 
 const STATUS: Record<EarnOperation["status"], string> = {
@@ -80,6 +84,10 @@ function OperationRow({
   const next = operation.nextAction;
   const canSubmit =
     next?.type === "sign_transaction" || next?.type === "submit";
+  // SDP prepares the instant route when one is open; say so when it couldn't.
+  const delayed =
+    operation.kind === "earn.withdraw" &&
+    preparedRoute(operation)?.settlement === "delayed";
   const expired =
     operation.terms.expiresAt !== null &&
     Date.parse(operation.terms.expiresAt) <= Date.now();
@@ -118,9 +126,14 @@ function OperationRow({
       {canSubmit ? (
         <OperationTerms operation={operation} format={format} />
       ) : null}
+      {operation.status === "prepared" && delayed ? (
+        <p className="text-sm text-muted-foreground">
+          This route pays out later. The balance moves once the payout settles.
+        </p>
+      ) : null}
       {operation.status === "prepared" && next?.type === "select_option" ? (
         <label className="flex flex-col gap-1 text-sm">
-          Withdrawal route
+          Choose how to withdraw
           <select
             className="rounded-md border bg-background p-2"
             value=""
@@ -128,7 +141,7 @@ function OperationRow({
             onChange={(event) => void act("refresh", event.target.value)}
           >
             <option value="" disabled>
-              Choose withdrawal route
+              Choose a route
             </option>
             {operation.terms.options.map((option) => (
               <option key={option.id} value={option.id}>

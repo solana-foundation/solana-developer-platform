@@ -73,12 +73,13 @@ describe("the option a prepared withdrawal takes", () => {
   });
 });
 
-describe("withdrawals a later revision prepares", () => {
+describe("a withdrawal's route on the wire", () => {
   const example = EARN_OPERATION_EXAMPLES.withdraw;
   const { intent } = example;
   if (intent.kind !== "earn.withdraw") throw new Error("Expected a withdrawal example");
+  const body = { positionId: intent.positionId, amount: { kind: "all" } };
 
-  it("parse with a route on the intent and the terms", () => {
+  it("parses on the intent and the terms", () => {
     const parsed = operationSchema.parse({
       ...example,
       intent: { ...intent, route: "solver_queue" },
@@ -88,11 +89,12 @@ describe("withdrawals a later revision prepares", () => {
     expect(parsed.terms.route).toBeNull();
   });
 
-  it("can't be requested with a route before preparation honors it", () => {
-    const body = { positionId: intent.positionId, amount: { kind: "all" } };
-    expect(prepareEarnWithdrawalSchema.safeParse(body).success).toBe(true);
-    expect(prepareEarnWithdrawalSchema.safeParse({ ...body, route: "solver_queue" }).success).toBe(
-      false
-    );
+  it.each(EARN_WITHDRAWAL_EXIT_ROUTE_IDS)("lets a request name the %s exit", (route) => {
+    expect(prepareEarnWithdrawalSchema.safeParse({ ...body, route }).success).toBe(true);
+  });
+
+  it("never lets a request name a recovery up front", () => {
+    for (const route of ["recover_expired_escrow", "release_current_redemption", "swap"])
+      expect(prepareEarnWithdrawalSchema.safeParse({ ...body, route }).success).toBe(false);
   });
 });

@@ -105,6 +105,12 @@ Public docs and AI artifacts should mirror the supported public surface only.
   one: delete its line. Offer a provider: give it entries once its catalogue indexes them. Exits never
   read it. The file header has the rules; `apps/sdp-api/src/routes/earn/earn-shelf.test.ts` pins each
   entry to its provider's deployment table.
+- **Earn withdrawals have one route table and one rule (ADR 0013).** `EARN_WITHDRAWAL_ROUTES` in
+  `packages/sdp-types/src/earn-withdrawal-routes.ts` declares every route; `selectStrategyWithdrawal`
+  (`apps/sdp-api/src/services/earn/strategy-queued-operations.service.ts`) prepares the first open
+  exit, instant before delayed, and lists the rest in `terms.options`. Callers name another with
+  `route` or refresh `optionId`; a recovery is never picked for them. New routes follow the provider
+  guide's "Add a withdrawal route".
 - **Prod never rolls back on its own after a promotion.** A rollout that fails before its canary is
   restored; three failed canary runs leave the new revision serving. Either way prod is held
   (`sdp_prod_hold`), as after a manual dispatch, until a dispatch with `clear_hold` passes its canary,

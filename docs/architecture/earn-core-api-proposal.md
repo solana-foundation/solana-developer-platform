@@ -20,7 +20,7 @@ SDP supplies discovery, wallet integration, execution tracking and recovery.
 | `GET /v1/operations`                        | List scoped activity and outstanding actions.                       |
 | `GET /v1/operations/{operationId}`          | Read terms, next action and settlement observations.                |
 | `POST /v1/operations/{operationId}/submit`  | Authorize and queue the exact reviewed transaction.                 |
-| `POST /v1/operations/{operationId}/refresh` | Select a route or safely replace terms before submit acceptance.    |
+| `POST /v1/operations/{operationId}/refresh` | Switch a route or safely replace terms before submit acceptance.    |
 | `POST /v1/operations/{operationId}/cancel`  | Abandon preparation only while `canCancel` permits it.              |
 
 Six independent WisdomTree onboarding operations remain for customer
@@ -117,10 +117,13 @@ as "Sign in Fireblocks". Provider approval policies are part of signing; Earn
 exposes no separate approval endpoint or status. The worker observes signing
 and proceeds without another submit call.
 
-Withdrawal route choice advertises `nextAction: select_option` and
-`terms.options`. Refresh takes the current `actionId`, `version` and selected
-`optionId`, then returns a new transaction review. Later refreshes retain the
-selected route and fail if it is unavailable. Submit accepts no route option.
+A withdrawal prepares the best open route itself, instant before delayed
+([ADR 0013](../decisions/0013-earn-withdrawal-routes.md)). `terms.route` names
+it and `terms.options` lists the open alternatives. A caller names another with
+`route` at preparation, or `optionId` on refresh while nothing is in an owner's
+hands; a recovery on record answers `nextAction: select_option`. Later
+refreshes retain the route and fail if it is unavailable. Submit accepts no
+route option.
 Refresh only prepares unsigned bytes and terms before the first submit
 acceptance. It never signs, broadcasts or revokes an earlier transaction.
 After acceptance, refresh and cancel return `409 CONFLICT`; only track the

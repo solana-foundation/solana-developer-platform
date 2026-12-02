@@ -222,6 +222,47 @@ Pin program IDs and mints by cluster in `@sdp/types`. Plan-target checks and
 deployment remains unavailable; never substitute another cluster's addresses.
 Dependencies stay exact-pinned with the lockfile committed.
 
+### Add a withdrawal route
+
+Every withdrawal goes through one rule
+([ADR 0013](../../../../docs/decisions/0013-earn-withdrawal-routes.md)): SDP
+prepares the first open route in `EARN_WITHDRAWAL_ROUTES`
+(`packages/sdp-types/src/earn-withdrawal-routes.ts`), instant before delayed,
+and lists the others in `terms.options` for a caller who wants one. A provider
+joins a route by implementing its capability. Nothing names a provider.
+
+| Route `id`            | Pays out                           | Implement                                                                                         | Today                                                               |
+| --------------------- | ---------------------------------- | ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `direct`              | In the withdrawal's own transaction | `EarnVaultWithdrawProvider`; add `EarnVaultWithdrawQuoteProvider` to set a floor                  | Kamino, Jupiter Lend, Ondo, Veda's teller, Hastra's opt-in DEX exit |
+| `provider_order`      | When the provider settles the order | The same, plus `vaultWithdrawalSettlement: "provider_order"` and `EarnProviderSettlementProvider` | Plume, WisdomTree                                                   |
+| `operator_redemption` | When the operator redeems at par    | `EarnVaultParRedemptionProvider`                                                                  | Hastra                                                              |
+| `solver_queue`        | When a solver fills the request     | `EarnVaultQueuedWithdrawProvider`                                                                 | Veda                                                                |
+
+For each route the provider offers:
+
+1. Say when it's closed: quote `blockingIssues`, the queue's
+   `getWithdrawalOptions`, or a refusal code (`WITHDRAW_REFUSED`,
+   `REDEMPTION_REFUSED`, `INVALID_QUEUE_PARAMETERS`, `INVALID_AMOUNT`), in the
+   provider's own words. SDP passes over a closed route, logs
+   `sdp_api_earn_withdrawal_route_closed`, and answers a caller who named it
+   with that sentence.
+2. Throw `VAULT_UNREADABLE`, `REQUEST_UNREADABLE` or `SWAP_UNAVAILABLE` for state
+   you couldn't read (503). That stops the walk: an outage never moves anyone
+   onto a slower route.
+3. Observe a delayed payout, never assume it (see "Signing and async
+   execution").
+4. Cover your mix of routes in
+   `apps/sdp-api/src/services/earn/strategy-queued-operations.service.test.ts`.
+
+A new kind of route (another settlement, or an existing builder in another
+mode, such as Plume's unoffered instant redemption) adds one row to
+`EARN_WITHDRAWAL_ROUTES`, its branch in `planStrategyWithdrawal`, its dashboard
+copy in `messages/en/dashboard-earn.json` (`core.routes`, `core.routeNotes`) and
+its row in the docs' routes table
+(`apps/sdp-docs/content/docs/earn/withdrawals.mdx`, "Routes by strategy"). A
+route that gives back held assets instead of paying out is a `recovery`: SDP
+never prepares it unasked.
+
 ## Signing and async execution
 
 Use the shared operation lifecycle described in the

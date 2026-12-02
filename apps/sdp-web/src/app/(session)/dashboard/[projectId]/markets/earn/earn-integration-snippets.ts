@@ -155,16 +155,19 @@ export async function prepareEarnWithdrawal(input: {
   idempotencyKey: string;
   slippageBps?: number;
   feePayer?: string;
+  /** Optional: an exit from terms.options to take instead of SDP's pick. */
+  route?: "direct" | "provider_order" | "operator_redemption" | "solver_queue";
 }) {
   const { idempotencyKey, ...intent } = input;
   return (await post("/v1/earn/withdraw", intent, idempotencyKey)).operation;
 }
 
-// The same endpoint prepares direct, queued and provider-operated withdrawals.
-// If nextAction.type is select_option, show terms.options and call
-// refreshEarnOperation with the selected optionId to prepare its transaction.
-// Review the returned terms, then sign/submit the current action as in the deposit flow.
-// A submitted queue request escrows shares; it is not a completed payout.`;
+// SDP prepares the best open route itself, instant first, and terms.route names it.
+// terms.options lists it first, then every other open route with its settlement and
+// estimate. To take another, prepare again with route set, or refresh a custody
+// wallet's operation with that optionId. nextAction.type is select_option only when
+// a recovery pays nothing, so the caller picks; refresh with the chosen optionId.
+// A delayed route's submitted request, such as a queue escrow, is not a completed payout.`;
 
   const asyncWithdraw = `/** Discard an unsubmitted preparation only when SDP advertises canCancel. */
 export async function cancelEarnOperation(
@@ -175,7 +178,7 @@ export async function cancelEarnOperation(
   return (await post(\`/v1/operations/\${encodeURIComponent(operation.id)}/cancel\`, {}, idempotencyKey)).operation;
 }
 
-/** Prepare a selected route or refreshed terms before any accepted submission. */
+/** Prepare another advertised route, or refreshed terms, before any accepted submission. */
 export async function refreshEarnOperation(input: {
   operationId: string;
   actionId: string;

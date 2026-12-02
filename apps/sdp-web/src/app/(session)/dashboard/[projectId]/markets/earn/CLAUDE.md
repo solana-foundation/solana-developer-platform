@@ -50,9 +50,16 @@ no settled amount; current available wYLDS comes from the live position read.
 Timestamp-only updates must not trigger another balance read.
 
 Render `nextAction` explicitly: `submit`, `sign_transaction`, `select_option`,
-`sign_in_provider`, `wait` or `refresh`. Selecting a withdrawal option
-prepares its terms through version-bound refresh, followed by separate review
-and submission. Only the API can decide whether a
+`sign_in_provider`, `wait` or `refresh`. A withdrawal arrives on the API's
+route; `earn-withdrawal-routes.tsx` shows it as the review's Route row, copy
+keyed by route id (`core.routes`, `core.routeNotes`), never the API's English
+label. For a custody wallet (`submit`), "Other ways to withdraw" lists the
+other open routes; `select_option` (a recovery on record) lists them all.
+Choosing one re-prepares the same operation through version-bound refresh,
+followed by separate review and submission. An owner wallet that holds
+`sign_transaction` bytes never gets a switch. A preparation refused with
+`withdrawal_route_unavailable` offers a button per route in `details.routes`,
+which prepares again with that `route`. Only the API can decide whether a
 message is safe to replace. A pending or uncertain provider outcome remains
 `wait`. Refresh prepares new terms only before submission acceptance, for separate
 review and submission. Definitively failed submissions stay terminal; a new

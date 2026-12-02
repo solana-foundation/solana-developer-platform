@@ -150,11 +150,14 @@ instructions such as "Sign in Fireblocks". Custody adapters retain their own
 proposal and approval policy internally. Earn exposes no separate approval
 endpoint or status, and provider-side signing needs no second submit call.
 
-Submit authorizes only that exact reviewed transaction. Withdrawal selection
-uses `nextAction: select_option` and `terms.options`; refresh takes the current
-`actionId`, `version` and advertised `optionId` to prepare a new review.
-Later refreshes omit `optionId` and retain the selected route. If it is
-unavailable, fail instead of choosing another route.
+Submit authorizes only that exact reviewed transaction. A withdrawal prepares
+the best open route itself, instant before delayed, from the one route table
+`EARN_WITHDRAWAL_ROUTES` (`@sdp/types/earn-withdrawal-routes`, ADR 0013).
+`terms.route` names it and `terms.options` lists the other open routes. The
+request's `route`, or an advertised `optionId` on refresh, names another;
+`select_option` remains only while a recovery waits for the caller. Later
+refreshes omit `optionId` and retain the route. If it is unavailable, fail
+instead of choosing another route.
 Refresh is preparation-only and requires safe replacement before any submit
 acceptance. Once accepted, refresh and cancellation return `409 CONFLICT`;
 track the original outcome. Definitive signing rejection or proven nonexecution
@@ -287,9 +290,10 @@ capability because landing its holder-signed request only escrows shares. Its
 request, optional solver fulfillment, and post-deadline cancellation live in a
 dedicated durable request model rather than pretending the request transaction
 paid assets. SDP observes provider lifecycle events to distinguish fulfillment
-from cancellation after the request PDA closes; it never acts as Veda's solver
-or silently substitutes the queue for an instant exit. See
-`docs/decisions/0003-veda-vault-withdrawals.md` §4.
+from cancellation after the request PDA closes; it never acts as Veda's solver.
+The queue is prepared only when the instant exit is closed (labelled
+`delayed`) or the caller names it, never on an outage. See
+`docs/decisions/0003-veda-vault-withdrawals.md` §4 and ADR 0013.
 
 The split is not taxonomy either way: "can build a deposit" must not silently
 assert "can build an exit SDP can carry" — a deposit-only provider's exit

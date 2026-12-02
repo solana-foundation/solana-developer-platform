@@ -37,8 +37,13 @@ const examples = [
         title: "withdrawal.json",
         schema: operationIntentSchema.options[1].omit({ kind: true }),
       },
+      {
+        path: "/v1/earn/withdraw",
+        title: "withdrawal-route.json",
+        schema: operationIntentSchema.options[1].omit({ kind: true }),
+      },
     ],
-    responses: [],
+    responses: ["Prepared withdrawal terms (trimmed)"],
   },
 ] as const;
 

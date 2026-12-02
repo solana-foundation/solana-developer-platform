@@ -5,11 +5,13 @@ import {
   type EarnStrategy,
   type EarnVaultPosition,
 } from "@sdp/types/earn";
+import type { EarnWithdrawalExitRouteId } from "@sdp/types/earn-withdrawal-routes";
 import {
   isSdpProgressOperationStatus,
   type Operation,
   type OperationIntent,
   operationIntentSchema,
+  preparedWithdrawalOption,
 } from "@sdp/types/operations";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -42,6 +44,12 @@ import {
 } from "./earn-format";
 import { EARN_TRANSACTION_MODAL_FRAME, STRATEGY_DETAILS_MODAL_FRAME } from "./earn-modal";
 import { EarnStrategyDetails } from "./earn-strategy-details";
+import {
+  EarnWithdrawalOpenRoutes,
+  EarnWithdrawalRoutePicker,
+  EarnWithdrawalRouteRow,
+  routesStillOpen,
+} from "./earn-withdrawal-routes";
 import { StrategyDetailsTrigger } from "./strategy-details-disclosure";
 import { StrategyDetailsContent } from "./strategy-details-modal";
 import { hasStrategyDetails } from "./strategy-details-sections";
@@ -161,9 +169,12 @@ function withdrawalIntent(
   amount: string,
   withdrawAll: boolean,
   unit: WithdrawalUnit,
-  slippageBps: number
+  slippageBps: number,
+  route: EarnWithdrawalExitRouteId | undefined
 ): OperationIntent {
   const intermediate = props.intermediate ? props.position.parIntermediate : undefined;
+  // SDP picks the route unless the user took another after SDP's pick was refused.
+  const named = route === undefined ? {} : { route };
   if (intermediate) {
     return {
       kind: "earn.withdraw",
@@ -174,6 +185,7 @@ function withdrawalIntent(
         value: withdrawAll ? intermediate.withdrawableAmount : amount,
       },
       slippageBps,
+      ...named,
     };
   }
   return {
@@ -181,6 +193,7 @@ function withdrawalIntent(
     positionId: props.position.id,
     amount: withdrawalQuantity(props.position.tokenMint, amount, withdrawAll, unit),
     slippageBps,
+    ...named,
   };
 }
 
@@ -232,13 +245,21 @@ function useEarnPreparation(props: ActionProps) {
   const [prepared, setPrepared] = useState<Operation>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  // The exits still open after SDP's own pick refused to build, for the user to take instead.
+  const [openRoutes, setOpenRoutes] = useState<EarnWithdrawalExitRouteId[]>();
   const eligibleWallets = wallets?.filter((wallet) => wallet.isRuntimeExecutionAllowed) ?? [];
   const selectedWallet = form.values.walletId ?? eligibleWallets[0]?.id;
   const tokenMint = preparationMint(props, form.values.mint);
   async function prepare(event: FormEvent) {
     event.preventDefault();
+    await prepareRoute(undefined);
+  }
+
+  /** Prepare on SDP's route, or on the route the user took after SDP's pick was refused. */
+  async function prepareRoute(route: EarnWithdrawalExitRouteId | undefined) {
     if (busy || !tokenMint) return;
     setError(undefined);
+    setOpenRoutes(undefined);
     const parsed = form.validate();
     if (!parsed.ok) return;
     const { amount, withdrawAll, withdrawUnit, slippage, slippageBps } = parsed.data;
@@ -253,7 +274,7 @@ function useEarnPreparation(props: ActionProps) {
         slippageBps,
       };
     } else {
-      intent = withdrawalIntent(props, amount, withdrawAll, withdrawUnit, slippageBps);
+      intent = withdrawalIntent(props, amount, withdrawAll, withdrawUnit, slippageBps, route);
     }
     const fingerprint = JSON.stringify([
       workspace?.selectedProjectId,
@@ -267,6 +288,8 @@ function useEarnPreparation(props: ActionProps) {
       withdrawAll,
       withdrawUnit,
       slippage,
+      // Only a named route extends the key, so a retry saved before routes keeps its key.
+      ...(route === undefined ? [] : [route]),
     ]);
     setBusy(true);
     try {
@@ -291,6 +314,7 @@ function useEarnPreparation(props: ActionProps) {
       props.onUpdated?.(operation);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("DashboardEarn.core.actionFailed"));
+      setOpenRoutes(routesStillOpen(caught));
     } finally {
       setBusy(false);
     }
@@ -305,7 +329,9 @@ function useEarnPreparation(props: ActionProps) {
     setPrepared,
     busy,
     error,
+    openRoutes,
     prepare,
+    prepareRoute,
   };
 }
 
@@ -447,7 +473,7 @@ function EarnPreparationForm({
   preparation: ReturnType<typeof useEarnPreparation>;
 }) {
   const t = useTranslations();
-  const { form, selectedWallet, busy, error, prepare } = preparation;
+  const { form, selectedWallet, busy, error, openRoutes, prepare, prepareRoute } = preparation;
   return (
     <form className="mt-5 space-y-4" onSubmit={prepare}>
       {action.kind === "deposit" ? (
@@ -487,6 +513,13 @@ function EarnPreparationForm({
       />
       <p className="text-caption text-secondary">{t("DashboardEarn.core.prepareNote")}</p>
       {error ? <Callout variant="danger">{error}</Callout> : null}
+      {openRoutes ? (
+        <EarnWithdrawalOpenRoutes
+          routes={openRoutes}
+          busy={busy}
+          onChoose={(route) => void prepareRoute(route)}
+        />
+      ) : null}
       <div className="flex justify-end gap-3 pt-4">
         <Button type="button" variant="secondary" onClick={action.onClose}>
           {t("DashboardEarn.core.close")}
@@ -676,6 +709,11 @@ export function EarnOperationReview({
     onPendingChange
   );
 
+  // The route row names a prepared withdrawal's route, so its bare label isn't repeated.
+  const description =
+    operation.terms.description === preparedWithdrawalOption(operation.terms)?.label
+      ? undefined
+      : operation.terms.description;
   const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
   const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];
   return (
@@ -683,30 +721,14 @@ export function EarnOperationReview({
       <p className="text-body font-medium text-primary">
         {statusTone ? <StatusText tone={statusTone}>{t(statusKey)}</StatusText> : t(statusKey)}
       </p>
-      {operation.terms.description ? (
-        <p className="text-body text-secondary">{operation.terms.description}</p>
-      ) : null}
+      {description ? <p className="text-body text-secondary">{description}</p> : null}
       <EarnOperationTerms operation={operation} shareMint={shareMint} />
-      {operation.status === "prepared" && operation.nextAction?.type === "select_option" ? (
-        <div className="space-y-2">
-          <Label htmlFor={`earn-option-${operation.id}`}>{t("DashboardEarn.core.route")}</Label>
-          <Select
-            id={`earn-option-${operation.id}`}
-            value={null}
-            disabled={busy}
-            placeholder={t("DashboardEarn.core.chooseRoute")}
-            onValueChange={(optionId) => {
-              if (optionId) void act("refresh", optionId);
-            }}
-          >
-            {operation.terms.options.map((option) => (
-              <SelectItem key={option.id} value={option.id}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </Select>
-        </div>
-      ) : null}
+      <EarnWithdrawalRoutePicker
+        operation={operation}
+        busy={busy}
+        shareMint={shareMint}
+        onChoose={(optionId) => void act("refresh", optionId)}
+      />
       <EarnOperationStatus operation={operation} expired={expired} terminal={terminal} />
       {operation.error ? <Callout variant="danger">{operation.error.message}</Callout> : null}
       {error ? <Callout variant="danger">{error}</Callout> : null}
@@ -806,6 +828,7 @@ function EarnOperationTerms({
       >
         {requestedAmount}
       </DetailRow>
+      <EarnWithdrawalRouteRow operation={operation} />
       {operation.terms.estimate ? (
         <DetailRow label={t("DashboardEarn.core.estimate")}>
           {formatOperationAmount(operation.terms.estimate, shareMint, locale, t)}

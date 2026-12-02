@@ -88,7 +88,7 @@ const DEPOSIT_COMPLETED: Operation = {
 
 const DIRECT_EXIT = {
   id: "direct",
-  label: "Direct withdrawal",
+  label: "Instant withdrawal",
   settlement: "instant",
   estimatedSeconds: null,
   mechanism: "direct",
@@ -97,16 +97,17 @@ const DIRECT_EXIT = {
 } as const;
 
 const QUEUED_EXIT = {
-  id: "solver_queue:5:259200",
-  label: "Solver queue (5 bps discount, 259200s window)",
+  id: "solver_queue",
+  label: "Queued withdrawal",
   settlement: "delayed",
-  estimatedSeconds: null,
+  estimatedSeconds: 86400,
   mechanism: "solver_queue",
   amount: { mint: USDC, value: "25.80" },
   minimum: null,
 } as const;
 
-const WITHDRAWAL_CHOICE: Operation = {
+/** SDP prepared the instant exit itself and lists the queue as the alternative. */
+const WITHDRAWAL_PREPARED: Operation = {
   id: "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
   kind: "earn.withdraw",
   status: "prepared",
@@ -114,30 +115,6 @@ const WITHDRAWAL_CHOICE: Operation = {
   intent: { kind: "earn.withdraw", positionId: EARN_EXAMPLE_IDS.position, amount: { kind: "all" } },
   actionId: "opa_4e6a8c2b-9d1f-4a3e-b5c7-0e2a4c6e8a13",
   version: 1,
-  nextAction: { type: "select_option" },
-  terms: {
-    inputAmount: { mint: SHARES, value: "25.42" },
-    description: "Choose a withdrawal route before reviewing its transaction",
-    expiresAt: null,
-    estimate: null,
-    minimum: null,
-    fees: null,
-    options: [DIRECT_EXIT, QUEUED_EXIT],
-  },
-  buildRef: { kind: "earn.withdrawal_options", id: "choices_2b4d6f8a-1c3e-4a5b-9d7f-8e0a2c4e6a35" },
-  resourceRef: null,
-  canCancel: true,
-  cancelRequestedAt: null,
-  error: null,
-  result: null,
-  createdAt: "2026-11-21T09:30:00.000Z",
-  updatedAt: "2026-11-21T09:30:00.000Z",
-};
-
-const WITHDRAWAL_ROUTE_CHOSEN: Operation = {
-  ...WITHDRAWAL_CHOICE,
-  actionId: "opa_8a0c2e4b-6d8f-4b1a-a3c5-7e9b1d3f5a77",
-  version: 2,
   nextAction: {
     type: "sign_transaction",
     transaction: UNSIGNED_TRANSACTION,
@@ -145,22 +122,52 @@ const WITHDRAWAL_ROUTE_CHOSEN: Operation = {
     expiresAt: null,
   },
   terms: {
-    ...WITHDRAWAL_CHOICE.terms,
+    inputAmount: { mint: SHARES, value: "25.42" },
     description: DIRECT_EXIT.label,
+    expiresAt: null,
     estimate: DIRECT_EXIT.amount,
     minimum: DIRECT_EXIT.minimum,
-    options: [DIRECT_EXIT],
+    fees: null,
+    options: [DIRECT_EXIT, QUEUED_EXIT],
+    route: DIRECT_EXIT.id,
   },
   buildRef: {
     kind: "earn.strategy_transaction",
     id: "earn_wallet_transaction_3c5e7a9b-2d4f-4c6a-8e0b-5a7c9e1b3d62",
   },
+  resourceRef: null,
   canCancel: false,
+  cancelRequestedAt: null,
+  error: null,
+  result: null,
+  createdAt: "2026-11-21T09:30:00.000Z",
+  updatedAt: "2026-11-21T09:30:00.000Z",
+};
+
+/** An SDP custody wallet's withdrawal, switched to the queue with refresh. */
+const WITHDRAWAL_ROUTE_SWITCHED: Operation = {
+  ...WITHDRAWAL_PREPARED,
+  actionId: "opa_8a0c2e4b-6d8f-4b1a-a3c5-7e9b1d3f5a77",
+  version: 2,
+  nextAction: { type: "submit" },
+  terms: {
+    ...WITHDRAWAL_PREPARED.terms,
+    description: QUEUED_EXIT.label,
+    estimate: QUEUED_EXIT.amount,
+    minimum: QUEUED_EXIT.minimum,
+    options: [QUEUED_EXIT, DIRECT_EXIT],
+    route: QUEUED_EXIT.id,
+  },
+  buildRef: {
+    kind: "earn.queued_transaction",
+    id: "earn_wallet_withdrawal_request_transaction_5a7c9e1b-3d62-4c6a-8e0b-2d4f3c5e7a9b",
+  },
+  canCancel: true,
   updatedAt: "2026-11-21T09:30:12.000Z",
 };
 
 const WITHDRAWAL_CANCELLED: Operation = {
-  ...WITHDRAWAL_CHOICE,
+  ...WITHDRAWAL_ROUTE_SWITCHED,
   status: "cancelled",
   nextAction: null,
   canCancel: false,
@@ -171,12 +178,12 @@ const WITHDRAWAL_CANCELLED: Operation = {
 /** One realistic response per operation route, each checked against the public schema. */
 export const EARN_OPERATION_EXAMPLES = {
   deposit: DEPOSIT_PREPARED,
-  withdraw: WITHDRAWAL_CHOICE,
+  withdraw: WITHDRAWAL_PREPARED,
   submit: DEPOSIT_QUEUED,
-  refresh: WITHDRAWAL_ROUTE_CHOSEN,
+  refresh: WITHDRAWAL_ROUTE_SWITCHED,
   cancel: WITHDRAWAL_CANCELLED,
   get: DEPOSIT_COMPLETED,
-  list: { operations: [WITHDRAWAL_CHOICE, DEPOSIT_COMPLETED], nextCursor: null },
+  list: { operations: [WITHDRAWAL_PREPARED, DEPOSIT_COMPLETED], nextCursor: null },
 } as const;
 
 /** The shared operation envelope, carrying one route's example. */

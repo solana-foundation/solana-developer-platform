@@ -138,11 +138,20 @@ Swap-funded deposits return one atomic swap-and-deposit transaction. Retry an
 oversized composition once with a compact route; refuse if both legs still
 cannot fit. Never return a standalone funding swap or a deposit continuation.
 
-`nextAction: select_option` advertises withdrawal choices in `terms.options`.
-`POST /v1/operations/{operationId}/refresh` requires the current `actionId` and
-`version`, plus `optionId` only for that selection. It prepares a new review
-without authorizing execution. Later refreshes retain the selected route and
-fail if it is unavailable.
+Withdrawals follow ADR 0013. `planStrategyWithdrawal` reads and quotes every
+route once; `selectStrategyWithdrawal` is the one routing rule: a route the
+caller names (the request's `route`, a refresh's `optionId`, or the route a
+refresh keeps) or else the first open exit, instant before delayed. A refusal
+passes a route over (logged as `sdp_api_earn_withdrawal_route_closed`); an
+unreadable route stops with its 503. `terms.route` names the prepared option
+and `terms.options` lists it first, then the other open exits. A recovery on
+record answers `nextAction: select_option` and is reviewed alone. When SDP's own
+pick refuses only as it builds (a Veda vault short of instant liquidity), the
+400 adds `details.reason: withdrawal_route_unavailable`, `route` and `routes`;
+there is no build-time fall-through. Refresh takes
+the current `actionId` and `version`, plus an advertised `optionId` to switch;
+it prepares a new review without authorizing execution. Later refreshes retain
+the route and fail if it is unavailable.
 Refresh is preparation-only: reject it after any accepted submit in the
 operation's history. Pre-submit replacement still requires proof it is safe;
 an exposed owner transaction with unknown outcome cannot be refreshed.

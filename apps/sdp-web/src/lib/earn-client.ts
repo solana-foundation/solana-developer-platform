@@ -73,7 +73,9 @@ export class EarnApiError extends Error {
     readonly status: number,
     readonly code: string | undefined,
     message: string,
-    readonly retryAfterSeconds?: number
+    readonly retryAfterSeconds?: number,
+    /** The API's `error.details`, such as the routes still open after a refused withdrawal. */
+    readonly details?: Readonly<Record<string, unknown>>
   ) {
     super(message);
     this.name = "EarnApiError";
@@ -88,13 +90,22 @@ function queryPath(path: string, query: object): string {
   return params.size === 0 ? path : `${path}?${params}`;
 }
 
-function errorDetails(body: unknown): { code?: string; message?: string } {
+function errorDetails(body: unknown): {
+  code?: string;
+  message?: string;
+  details?: Record<string, unknown>;
+} {
   if (!body || typeof body !== "object" || !("error" in body)) return {};
   const error = body.error;
   if (!error || typeof error !== "object") return {};
+  const details = "details" in error ? error.details : undefined;
   return {
     code: "code" in error && typeof error.code === "string" ? error.code : undefined,
     message: "message" in error && typeof error.message === "string" ? error.message : undefined,
+    details:
+      details !== null && typeof details === "object" && !Array.isArray(details)
+        ? Object.fromEntries(Object.entries(details))
+        : undefined,
   };
 }
 
@@ -113,7 +124,8 @@ export function createEarnClient(transport: EarnTransport) {
         response.status,
         error.code,
         error.message ?? `SDP request failed (${response.status})`,
-        Number.isFinite(retry) && retry > 0 ? retry : undefined
+        Number.isFinite(retry) && retry > 0 ? retry : undefined,
+        error.details
       );
     }
     if (!body || typeof body !== "object" || !("data" in body)) {

@@ -133,7 +133,7 @@ it("keeps the same route selectable after preparation fails", async () => {
     />
   );
   const select = screen.getByRole<HTMLSelectElement>("combobox", {
-    name: "Withdrawal route",
+    name: "Choose how to withdraw",
   });
   await act(async () =>
     fireEvent.change(select, { target: { value: "delayed" } })
@@ -294,7 +294,7 @@ it("prepares a selected withdrawal route immediately and requires final review b
   ).toBeNull();
   await act(async () =>
     fireEvent.change(
-      screen.getByRole("combobox", { name: "Withdrawal route" }),
+      screen.getByRole("combobox", { name: "Choose how to withdraw" }),
       { target: { value: "delayed" } }
     )
   );

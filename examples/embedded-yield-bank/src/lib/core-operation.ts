@@ -76,6 +76,8 @@ export const coreOperationSchema = z.looseObject({
         settlement: z.enum(["instant", "delayed"]),
       })
     ),
+    /** The option a prepared withdrawal takes; older API revisions leave it out. */
+    route: z.string().nullable().optional(),
   }),
   resourceRef: z.object({ kind: z.string(), id: z.string() }).nullable(),
   result: z
@@ -99,6 +101,14 @@ export const coreOperationSchema = z.looseObject({
 });
 
 export type EarnOperation = z.infer<typeof coreOperationSchema>;
+
+/** The option a prepared withdrawal takes: the one `terms.route` names, else its only one. */
+export function preparedRoute(operation: EarnOperation) {
+  const { options, route } = operation.terms;
+  if (route !== undefined)
+    return options.find((option) => option.id === route) ?? null;
+  return options.length === 1 ? (options[0] ?? null) : null;
+}
 
 /** A queue request or chain submission remains active until verified settlement. */
 export function isOperationActive(operation: EarnOperation): boolean {

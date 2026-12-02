@@ -2,13 +2,16 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import * as moneyPathEvents from "@/runtime/money-path-events";
 import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import {
+  EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
+  planStrategyWithdrawal,
   prepareQueuedStrategyWithdrawal,
-  prepareStrategyWithdrawalChoices,
-  selectStrategyWithdrawalChoice,
+  type StrategyWithdrawalSelection,
+  selectStrategyWithdrawal,
 } from "./strategy-queued-operations.service";
 
 const { resolve, buildQueued, readRecoveries } = vi.hoisted(() => ({
@@ -115,35 +118,57 @@ const par = {
   readParRedemptionRequest: vi.fn(),
   decodeParRedemptionLifecycleEvents: vi.fn(),
 };
-function choices(input: Parameters<typeof prepareStrategyWithdrawalChoices>[1]) {
+function plan(input: Parameters<typeof planStrategyWithdrawal>[1]) {
   return runInClusterScope({ projectId: "project", environment: "sandbox" }, () =>
-    prepareStrategyWithdrawalChoices(env, input)
+    planStrategyWithdrawal(env, input)
   );
 }
+
+/** What the API prepares for a withdrawal: the plan, then SDP's routing rule. */
+async function route(
+  input: Parameters<typeof planStrategyWithdrawal>[1],
+  wanted?: Parameters<typeof selectStrategyWithdrawal>[1]
+): Promise<StrategyWithdrawalSelection> {
+  return selectStrategyWithdrawal(await plan(input), wanted);
+}
+
+function prepared(selection: StrategyWithdrawalSelection) {
+  if (selection.kind !== "prepare")
+    throw new Error(`Expected a prepared route, got ${selection.kind}`);
+  return selection;
+}
+
+const optionIds = (selection: StrategyWithdrawalSelection) =>
+  selection.options.map((option) => option.id);
 
 beforeEach(() => {
   vi.clearAllMocks();
   resolve.mockReturnValue(queued);
 });
 
-describe("shared strategy withdrawal options", () => {
-  it("quotes independently available direct and queue exits without silently choosing", async () => {
-    const prepared = await choices({ position, shares: "2" });
-    expect(prepared.options.map((option) => option.id)).toEqual(["direct", "solver_queue:25:120"]);
-    expect(() => selectStrategyWithdrawalChoice(prepared)).toThrow("Choose one");
-    const selected = selectStrategyWithdrawalChoice(prepared, "solver_queue:25:120");
-    expect(selected.terms).toEqual({
-      mechanism: "solver_queue",
-      shares: "2",
-      discountBps: 25,
-      deadlineSeconds: 120,
-    });
-    expect(selected.option).toMatchObject({
-      settlement: "delayed",
-      estimatedSeconds: null,
-      amount: { mint: "token", value: "9.975" },
-      minimum: null,
-    });
+describe("shared strategy withdrawal routes", () => {
+  it("prepares the instant exit and lists the queue beside it, quoting each once", async () => {
+    const selection = prepared(await route({ position, shares: "2" }));
+    expect(selection.choice.route.id).toBe("direct");
+    expect(selection.options).toEqual([
+      expect.objectContaining({
+        id: "direct",
+        label: "Instant withdrawal",
+        settlement: "instant",
+        mechanism: "direct",
+        amount: { mint: "token", value: "10" },
+      }),
+      expect.objectContaining({
+        id: "solver_queue",
+        label: "Queued withdrawal",
+        settlement: "delayed",
+        // A solver may fill the request once it matures.
+        estimatedSeconds: 600,
+        mechanism: "solver_queue",
+        amount: { mint: "token", value: "9.975" },
+        minimum: null,
+      }),
+    ]);
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(queued.getWithdrawalOptions).toHaveBeenCalledTimes(1);
     expect(queued.quoteQueuedWithdrawal).toHaveBeenCalledTimes(1);
@@ -151,10 +176,25 @@ describe("shared strategy withdrawal options", () => {
     expect(buildQueued).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ["a request's route id", { id: "solver_queue" }],
+    ["a reviewed option", { id: "solver_queue", mechanism: "solver_queue" }],
+    ["an option stored before route ids", { id: "solver_queue:25:120", mechanism: "solver_queue" }],
+  ])("prepares the queue when %s names it", async (_, wanted) => {
+    const selection = prepared(await route({ position, shares: "2" }, wanted));
+    expect(selection.choice.terms).toEqual({
+      mechanism: "solver_queue",
+      shares: "2",
+      discountBps: 25,
+      deadlineSeconds: 120,
+    });
+    expect(optionIds(selection)).toEqual(["solver_queue", "direct"]);
+  });
+
   it("keeps direct-only exits available without queue capabilities", async () => {
     resolve.mockReturnValue(direct);
-    const prepared = await choices({ position, shares: "2" });
-    expect(prepared.options).toEqual([
+    const selection = prepared(await route({ position, shares: "2" }));
+    expect(selection.options).toEqual([
       expect.objectContaining({ id: "direct", settlement: "instant", mechanism: "direct" }),
     ]);
     expect(queued.getWithdrawalOptions).not.toHaveBeenCalled();
@@ -163,10 +203,10 @@ describe("shared strategy withdrawal options", () => {
 
   it("reports a provider redemption order as delayed without promising payout time", async () => {
     resolve.mockReturnValue({ ...direct, vaultWithdrawalSettlement: "provider_order" });
-    const prepared = await choices({ position, shares: "2" });
-    expect(prepared.options).toEqual([
+    const selection = prepared(await route({ position, shares: "2" }));
+    expect(selection.options).toEqual([
       expect.objectContaining({
-        id: "direct",
+        id: "provider_order",
         settlement: "delayed",
         estimatedSeconds: null,
         mechanism: "provider_order",
@@ -175,7 +215,30 @@ describe("shared strategy withdrawal options", () => {
     expect(buildQueued).not.toHaveBeenCalled();
   });
 
-  it("intersects static exit capabilities with the provider's live availability", async () => {
+  it("takes the queue, and logs why, when the vault closes instant withdrawals", async () => {
+    const log = vi.spyOn(moneyPathEvents, "logEvent");
+    const original = queued.getWithdrawalOptions.getMockImplementation();
+    if (!original) throw new Error("Missing provider option fixture");
+    queued.getWithdrawalOptions.mockImplementationOnce(async () => ({
+      ...(await original()),
+      instant: false,
+    }));
+    const selection = prepared(await route({ position, shares: "2" }));
+    expect(selection.choice.route.id).toBe("solver_queue");
+    expect(optionIds(selection)).toEqual(["solver_queue"]);
+    expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
+    expect(log).toHaveBeenCalledWith("info", {
+      event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
+      provider: "veda",
+      route: "direct",
+      reason: "The vault isn't taking instant withdrawals right now",
+    });
+    await expect(route({ position, shares: "2" }, { id: "direct" })).resolves.toMatchObject({
+      kind: "prepare",
+    });
+  });
+
+  it("answers every route's reason when none is open", async () => {
     const original = queued.getWithdrawalOptions.getMockImplementation();
     if (!original) throw new Error("Missing provider option fixture");
     queued.getWithdrawalOptions.mockImplementationOnce(async () => ({
@@ -183,19 +246,28 @@ describe("shared strategy withdrawal options", () => {
       instant: false,
       queued: false,
     }));
-    await expect(choices({ position, shares: "2" })).rejects.toThrow(
-      "No supported withdrawal route"
+    await expect(route({ position, shares: "2" })).rejects.toThrow(
+      "No supported withdrawal route is currently available: The vault isn't taking instant withdrawals right now; The vault's withdrawal queue is closed right now"
     );
     expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
     expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
     expect(buildQueued).not.toHaveBeenCalled();
   });
 
+  it("answers a closed route a caller names with its own reason", async () => {
+    await expect(route({ position, shares: "0.5" }, { id: "solver_queue" })).rejects.toThrow(
+      "The withdrawal queue takes at least 1 shares"
+    );
+    await expect(route({ position, shares: "2" }, { id: "operator_redemption" })).rejects.toThrow(
+      "This strategy has no redemption at par route"
+    );
+  });
+
   it("keeps held intermediate exits independent from redeemable shares", async () => {
     resolve.mockReturnValue(par);
-    const prepared = await choices({ position, intermediateAmount: "2000" });
-    expect(prepared.options.map((option) => option.id)).toEqual(["operator_redemption"]);
-    expect(selectStrategyWithdrawalChoice(prepared).terms).toEqual({
+    const selection = prepared(await route({ position, intermediateAmount: "2000" }));
+    expect(optionIds(selection)).toEqual(["operator_redemption"]);
+    expect(selection.choice.terms).toEqual({
       mechanism: "operator_redemption",
       intermediateAmount: "2000",
     });
@@ -208,31 +280,52 @@ describe("shared strategy withdrawal options", () => {
 
   it("keeps Hastra direct exit disabled while preserving operator redemption", async () => {
     resolve.mockReturnValue(par);
-    const prepared = await choices({ position: { ...position, provider: "hastra" }, shares: "2" });
-    expect(prepared.options.map((option) => option.id)).toEqual(["operator_redemption"]);
+    const selection = prepared(
+      await route({ position: { ...position, provider: "hastra" }, shares: "2" })
+    );
+    expect(optionIds(selection)).toEqual(["operator_redemption"]);
     expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
   });
 
-  it("does not advertise a queue whose minimum exceeds the requested holding", async () => {
-    const prepared = await choices({ position, shares: "0.5" });
-    expect(prepared.options.map((option) => option.id)).toEqual(["direct"]);
+  it("does not offer a queue whose minimum exceeds the requested holding", async () => {
+    const selection = prepared(await route({ position, shares: "0.5" }));
+    expect(optionIds(selection)).toEqual(["direct"]);
     expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
   });
 
-  it("retains an independent par route while the direct DEX quote is unavailable", async () => {
+  it("answers 503 rather than default to par while the instant swap is unreadable", async () => {
     resolve.mockReturnValue(par);
-    direct.quoteVaultWithdrawal.mockRejectedValueOnce(new Error("DEX unavailable"));
-    const prepared = await choices({ position, shares: "2" });
-    expect(prepared.options.map((option) => option.id)).toEqual(["operator_redemption"]);
+    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
+      Object.assign(new Error("Jupiter returned an invalid quote."), { code: "SWAP_UNAVAILABLE" })
+    );
+    const planned = await plan({ position, shares: "2" });
+    expect(() => selectStrategyWithdrawal(planned)).toThrow(
+      expect.objectContaining({ code: "PROVIDER_UNAVAILABLE" })
+    );
+    // A caller who asks for par by name still gets it.
+    expect(selectStrategyWithdrawal(planned, { id: "operator_redemption" })).toMatchObject({
+      kind: "prepare",
+      choice: { id: "operator_redemption" },
+    });
     expect(par.quoteParRedemption).toHaveBeenCalledTimes(1);
     expect(buildQueued).not.toHaveBeenCalled();
+  });
+
+  it("passes over an instant swap the provider refuses and redeems at par", async () => {
+    resolve.mockReturnValue(par);
+    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
+      Object.assign(new Error("No swap route for this amount"), { code: "WITHDRAW_REFUSED" })
+    );
+    const selection = prepared(await route({ position, shares: "2" }));
+    expect(selection.choice.route.id).toBe("operator_redemption");
+    expect(optionIds(selection)).toEqual(["operator_redemption"]);
   });
 
   it("answers a provider outage with 503, not a missing route", async () => {
     queued.getWithdrawalOptions.mockRejectedValueOnce(
       Object.assign(new Error("Vault state is unreadable"), { code: "VAULT_UNREADABLE" })
     );
-    await expect(choices({ position, shares: "2" })).rejects.toMatchObject({
+    await expect(route({ position, shares: "2" })).rejects.toMatchObject({
       code: "PROVIDER_UNAVAILABLE",
     });
   });
@@ -244,16 +337,16 @@ describe("shared strategy withdrawal options", () => {
         code: "SWAP_UNAVAILABLE",
       })
     );
-    await expect(choices({ position, shares: "2" })).rejects.toMatchObject({
+    await expect(route({ position, shares: "2" })).rejects.toMatchObject({
       code: "PROVIDER_UNAVAILABLE",
     });
   });
 
-  it("keeps the no-route 400 when a failed read is not an outage", async () => {
-    queued.getWithdrawalOptions.mockRejectedValueOnce(new Error("Unexpected provider failure"));
-    await expect(choices({ position, shares: "2" })).rejects.toThrow(
-      "No supported withdrawal route"
-    );
+  it("surfaces an unexplained route read failure instead of passing the route over", async () => {
+    const failure = new Error("Unexpected provider failure");
+    queued.getWithdrawalOptions.mockRejectedValueOnce(failure);
+    await expect(route({ position, shares: "2" })).rejects.toBe(failure);
+    expect(queued.quoteQueuedWithdrawal).not.toHaveBeenCalled();
   });
 
   it("fails closed with 503 when a recorded expired escrow can't be read", async () => {
@@ -261,7 +354,7 @@ describe("shared strategy withdrawal options", () => {
       Object.assign(new Error("Withdrawal request is unreadable"), { code: "REQUEST_UNREADABLE" })
     );
     await expect(
-      choices({
+      plan({
         position,
         shares: "2",
         recovery: { actor: { organizationId: "organization", projectId: "project" } },
@@ -298,16 +391,23 @@ describe("current Hastra redemption release choices", () => {
     assetIdentity: { depositTokenMint: position.tokenMint, shareMint: position.shareMint },
   };
   const actor = () => ({ organizationId: tenant.org.id, projectId: tenant.project.id });
-  const prepare = (
+  /** The routes a withdraw-all would offer: a release on record waits for the caller. */
+  const prepare = async (
     overrides: Partial<typeof hastraPosition> = {},
     actorOverrides: Partial<ReturnType<typeof actor>> = {}
-  ) =>
-    runInClusterScope({ projectId: tenant.project.id, environment: "sandbox" }, () =>
-      prepareStrategyWithdrawalChoices(env, {
-        position: { ...hastraPosition, ...overrides },
-        recovery: { actor: { ...actor(), ...actorOverrides } },
-      })
+  ) => {
+    const planned = await runInClusterScope(
+      { projectId: tenant.project.id, environment: "sandbox" },
+      () =>
+        planStrategyWithdrawal(env, {
+          position: { ...hastraPosition, ...overrides },
+          recovery: { actor: { ...actor(), ...actorOverrides } },
+        })
     );
+    const selection = selectStrategyWithdrawal(planned);
+    expect(selection.kind).toBe("choose");
+    return { options: selection.options, choices: planned.recoveries };
+  };
   async function seedPendingRequest(id = "pending_redemption") {
     await getDb(env).execute(
       `INSERT INTO earn_vault_withdrawal_requests (

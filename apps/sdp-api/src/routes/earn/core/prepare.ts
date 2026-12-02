@@ -3,7 +3,12 @@ import { notImplemented } from "@sdp/earn/errors";
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { MovementOf } from "@sdp/types/movements";
-import type { OperationIntent, OperationNextAction, OperationTerms } from "@sdp/types/operations";
+import type {
+  OperationIntent,
+  OperationNextAction,
+  OperationOption,
+  OperationTerms,
+} from "@sdp/types/operations";
 import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
 import { isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
@@ -17,7 +22,13 @@ import type {
   PreparedOperationAction,
 } from "@/db/repositories/operations.repository";
 import { type ApiKeyContext, getAuth, requireProjectId } from "@/lib/auth";
-import { badRequest, internalError, notFound, partnerDepositLimitExceeded } from "@/lib/errors";
+import {
+  AppError,
+  badRequest,
+  internalError,
+  notFound,
+  partnerDepositLimitExceeded,
+} from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { success } from "@/lib/response";
 import { type AuthorizeInput, getAuthorized } from "@/middleware/authorize";
@@ -36,11 +47,12 @@ import { strategyShareDecimals } from "@/services/earn/strategy-mint";
 import { projectEarnOperation } from "@/services/earn/strategy-operations.service";
 import {
   type PreparedStrategyWithdrawalChoice,
+  planStrategyWithdrawal,
   prepareCurrentRedemptionRelease,
   prepareQueuedStrategyRecovery,
   prepareQueuedStrategyWithdrawal,
-  prepareStrategyWithdrawalChoices,
-  selectStrategyWithdrawalChoice,
+  selectStrategyWithdrawal,
+  type WithdrawalRouteRequest,
 } from "@/services/earn/strategy-queued-operations.service";
 import { strategySharesForTokenAmount } from "@/services/earn/strategy-terms";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
@@ -424,14 +436,14 @@ function withdrawalAdapterPosition(position: WithdrawalPosition, source: EarnStr
 async function prepareWithdrawalAction(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
-  selectedOptionId?: string
+  wanted?: WithdrawalRouteRequest
 ): Promise<PreparedOperationAction> {
   const { intent, source } = resolved;
   if (intent.kind !== "earn.withdraw") throw internalError("Expected a withdrawal intent");
   const position = requireWithdrawalPosition(resolved.position);
   const amounts = await withdrawalAmounts(c, resolved, position);
   const { shares, intermediate } = amounts;
-  const choices = await prepareStrategyWithdrawalChoices(c.env, {
+  const plan = await planStrategyWithdrawal(c.env, {
     position: withdrawalAdapterPosition(position, source),
     shares,
     intermediateAmount: intermediate?.value,
@@ -441,29 +453,62 @@ async function prepareWithdrawalAction(
         ? { actor: preparationContext(resolved.actor) }
         : undefined,
   });
+  // A refresh names the route it keeps or switches to; a new request may name one up front.
+  const named = wanted ?? (intent.route === undefined ? undefined : { id: intent.route });
+  const selection = selectStrategyWithdrawal(plan, named);
   const terms = emptyTerms();
   terms.inputAmount =
     intermediate ?? (shares === undefined ? null : { mint: position.share_mint, value: shares });
-  terms.options = choices.options;
-  if (
-    selectedOptionId === undefined &&
-    (choices.choices.length > 1 || choices.choices[0]?.kind === "recovery")
-  ) {
-    terms.description = "Choose a withdrawal route before reviewing its transaction";
+  terms.options = selection.options;
+  if (selection.kind === "choose") {
+    terms.route = null;
+    terms.description =
+      "This position has a recovery on record, which pays nothing. Choose a route before reviewing its transaction.";
     return {
       nextAction: { type: "select_option" },
       terms,
       buildRef: { kind: "earn.withdrawal_options", id: `choices_${crypto.randomUUID()}` },
     };
   }
-  const selected = selectStrategyWithdrawalChoice(choices, selectedOptionId);
+  const selected = selection.choice;
+  // Only this route's transaction is signable. Taking another one later prepares a new
+  // version; bytes under an existing signature are never replaced.
+  terms.route = selected.id;
   terms.description = selected.option.label;
   terms.estimate = selected.option.amount ?? null;
   terms.minimum = selected.option.minimum ?? null;
-  // The selected route alone is now signable. Switching routes requires a new
-  // prepared action, never a replacement of bytes under an existing signature.
-  terms.options = [selected.option];
-  return buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
+  try {
+    return await buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
+  } catch (error) {
+    if (named === undefined) throw withOtherRoutes(error, selected.id, selection.options);
+    throw error;
+  }
+}
+
+/**
+ * SDP's own pick refused to build, as a vault short of instant liquidity does in simulation.
+ * Name the other open routes so the caller can take one; SDP never switches by itself. A
+ * refusal that already says why (`slippage_exceeded`) and any non-refusal pass unchanged.
+ */
+function withOtherRoutes(
+  error: unknown,
+  route: string,
+  options: readonly OperationOption[]
+): unknown {
+  const routes = options.map((option) => option.id).filter((id) => id !== route);
+  if (
+    routes.length === 0 ||
+    !(error instanceof AppError) ||
+    error.statusCode !== 400 ||
+    error.details?.reason !== undefined
+  )
+    return error;
+  return badRequest(error.message, {
+    ...error.details,
+    reason: "withdrawal_route_unavailable",
+    route,
+    routes,
+  });
 }
 
 async function buildRecoveryAction(
@@ -581,11 +626,11 @@ async function buildSelectedWithdrawalAction(
 export async function prepareEarnStrategyAction(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
-  selectedOptionId?: string
+  wanted?: WithdrawalRouteRequest
 ): Promise<PreparedOperationAction> {
   return resolved.intent.kind === "earn.deposit"
     ? prepareDepositAction(c, resolved)
-    : prepareWithdrawalAction(c, resolved, selectedOptionId);
+    : prepareWithdrawalAction(c, resolved, wanted);
 }
 
 /** Both preparation routes return the same durable operation envelope. */

@@ -31,9 +31,11 @@ affordances for the example.
 | Move to checking        | `/v1/earn/withdraw` prepares an operation using the position ID and token amount                                                          |
 | Submission and progress | `/v1/operations/{id}/submit`, then operation reads until verified completion                                                              |
 | Cancellation            | `/v1/operations/{id}/cancel` discards an unsubmitted preparation when `canCancel` is true                                                 |
-| Updated terms           | `/v1/operations/{id}/refresh` selects a withdrawal route or updates advertised terms before submission                                    |
+| Updated terms           | `/v1/operations/{id}/refresh` updates advertised terms, or picks a recovery route when the withdrawal asks, before submission              |
 
-Preparing shows current estimates, minimum proceeds, fees and withdrawal options.
+Preparing shows current estimates, minimum proceeds and fees. A withdrawal comes
+back already prepared on SDP's route, the instant one when it's open; a delayed
+route says it pays out later.
 It does not sign or broadcast. **Confirm and submit** signs the exact transaction
 returned by SDP. The demo's server sends its base64-encoded `signedTransaction`
 with the reviewed action ID and version to `/v1/operations/{id}/submit`. Submit

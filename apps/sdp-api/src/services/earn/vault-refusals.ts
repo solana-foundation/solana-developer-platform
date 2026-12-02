@@ -73,6 +73,14 @@ export function vaultProviderErrorCode(error: unknown): VaultProviderErrorCode |
 }
 
 /**
+ * Whether the provider refused this exact request (`refused` above), which the
+ * withdrawal planner reads as one route being closed rather than unreadable.
+ */
+export function isVaultProviderRefusal(error: unknown): error is Error {
+  return vaultProviderFailure(error)?.answer === "refused";
+}
+
+/**
  * Whether the provider or its RPC could not be read, or its swap answer could
  * not be used, which `rethrowVaultProviderFailure` answers with a retryable 503.
  */
