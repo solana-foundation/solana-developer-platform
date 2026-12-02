@@ -1,6 +1,6 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
 import {
-  type OperationIntent,
+  type Operation,
   type OperationStatus,
   TERMINAL_OPERATION_STATUSES,
 } from "@sdp/types/operations";
@@ -16,7 +16,7 @@ import * as moneyPathEvents from "@/runtime/money-path-events";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
 import { startOperationWorker } from "@/services/jobs/operation-worker";
 import * as operationRecovery from "@/services/jobs/reconcile-operations";
-import { OperationsService } from "@/services/operations.service";
+import { OperationsService, type PreparedOperationResult } from "@/services/operations.service";
 import { runAsRecordedOperationPrincipal } from "@/services/operations-principal";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
@@ -38,6 +38,10 @@ const scope: OperationScope = {
   environment: "sandbox",
 };
 const repository = () => createOperationsRepository(getDb(env));
+function createdOperation(result: PreparedOperationResult): Operation {
+  if (result.kind !== "created") throw new Error("Expected a new operation");
+  return result.operation;
+}
 function input(overrides: Partial<CreateOperationInput> = {}): CreateOperationInput {
   const result: CreateOperationInput = {
     ...scope,
@@ -159,9 +163,6 @@ describe("durable operations repository", () => {
     ]);
     expect(results[0].record.operation.id).toBe(results[1].record.operation.id);
     expect(results.filter((result) => result.replayed)).toHaveLength(1);
-    await expect(repository().createOrReplay(input({ fingerprint: "different" }))).rejects.toThrow(
-      "different operation input"
-    );
     await expect(
       repository().createOrReplay(
         input({ principal: { kind: "member", userId: "different-user" } })
@@ -239,13 +240,13 @@ describe("durable operations repository", () => {
       ).toEqual([{ request_key: result.requestKey }]);
 
       await expect(prepare(deposit("fill", "0.4"))).resolves.toMatchObject({
-        replayed: false,
+        kind: "created",
       });
       const winner = inputs.find((candidate) => candidate.requestKey === result.requestKey);
       if (winner === undefined) throw new Error("Expected the admitted request");
       await expect(prepare(winner)).resolves.toMatchObject({
-        operation: { id: result.operation.id },
-        replayed: true,
+        kind: "replayed",
+        record: { operation: { id: createdOperation(result).id } },
       });
       await expect(prepare(deposit("over", "0.000001"))).rejects.toMatchObject({
         code: "PARTNER_DEPOSIT_LIMIT",
@@ -260,7 +261,7 @@ describe("durable operations repository", () => {
 
     it("counts pre-activation and cancelled deposits across key rotation until they age out", async () => {
       vi.mocked(partnerDepositLimits.resolveEarnPartnerDepositLimit).mockReturnValueOnce(null);
-      const { operation } = await prepare(deposit("first", "1"));
+      const operation = createdOperation(await prepare(deposit("first", "1")));
       await getDb(env).execute(
         "UPDATE operations SET status = 'cancelled', next_action = NULL WHERE id = ?",
         [operation.id]
@@ -269,7 +270,7 @@ describe("durable operations repository", () => {
         code: "PARTNER_DEPOSIT_LIMIT",
       });
       await expect(prepare(deposit("other-mint", "1", "other-mint"))).resolves.toMatchObject({
-        replayed: false,
+        kind: "created",
       });
       await expect(
         prepare(deposit("rotated-key", "1", "mint", "rotated-key"))
@@ -279,14 +280,14 @@ describe("durable operations repository", () => {
           ...deposit("other-project", "1"),
           projectId: "other-project",
         })
-      ).resolves.toMatchObject({ replayed: false });
+      ).resolves.toMatchObject({ kind: "created" });
 
       await getDb(env).execute("UPDATE operations SET created_at = ? WHERE id = ?", [
         new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString(),
         operation.id,
       ]);
       await expect(prepare(deposit("retry", "1"))).resolves.toMatchObject({
-        replayed: false,
+        kind: "created",
       });
     });
 
@@ -295,7 +296,7 @@ describe("durable operations repository", () => {
       async (mode) => {
         const logEvent = vi.spyOn(moneyPathEvents, "logEvent").mockImplementation(() => {});
         vi.mocked(partnerDepositLimits.resolveEarnPartnerDepositLimit).mockReturnValueOnce(null);
-        const { operation } = await prepare(deposit("existing", "1"));
+        const operation = createdOperation(await prepare(deposit("existing", "1")));
         // Trigger a real statement error so PostgreSQL aborts a write without savepoint recovery.
         await getDb(env).execute(
           `INSERT INTO operations (
@@ -322,7 +323,7 @@ describe("durable operations repository", () => {
         if (mode === "shadow") {
           await Promise.all([
             expect(earlyDecision).resolves.toBe(false),
-            expect(write).resolves.toMatchObject({ replayed: false }),
+            expect(write).resolves.toMatchObject({ kind: "created" }),
           ]);
         } else {
           await Promise.all([
@@ -349,7 +350,9 @@ describe("durable operations repository", () => {
           .first<string>("started_at");
         if (start === null) throw new Error("Missing transaction time");
         await tx.queryOne("SELECT pg_sleep(0.02)");
-        const { operation } = await prepare(deposit("after-wait", "1"), asTransactionalClient(tx));
+        const operation = createdOperation(
+          await prepare(deposit("after-wait", "1"), asTransactionalClient(tx))
+        );
         expect(Date.parse(operation.createdAt)).toBeGreaterThan(Date.parse(start));
         expect(operation.updatedAt).toBe(operation.createdAt);
       });
@@ -364,7 +367,7 @@ describe("durable operations repository", () => {
         softLimit: "0.5",
       });
       await expect(prepare(deposit("over-limit", "2"))).resolves.toMatchObject({
-        replayed: false,
+        kind: "created",
       });
       expect(logEvent).toHaveBeenCalledWith(
         "warn",
@@ -1159,137 +1162,27 @@ describe("durable operations repository", () => {
     ).rejects.toThrow("lease changed");
   });
 
-  it("service replay normalizes decimal units and cannot change the initiating action identity", async () => {
-    const service = new OperationsService(repository());
-    const principal = { kind: "member" as const, userId: USER };
-    const first = await runAsMoneyPrincipal(principal, () =>
-      service.prepare(scope, {
-        source: input().source,
-        intent: {
-          kind: "earn.deposit",
-          strategyId: "strategy_1",
-          source: { ownerAddress: "owner" },
-          amount: { mint: "mint", value: "1.00" },
-        },
-        requestKey: "normalized",
-        prepared: input().prepared,
-      })
-    );
-    const second = await runAsMoneyPrincipal(principal, () =>
-      service.prepare(scope, {
-        source: input().source,
-        intent: {
-          kind: "earn.deposit",
-          strategyId: "strategy_1",
-          source: { ownerAddress: "owner" },
-          amount: { mint: "mint", value: "1" },
-        },
-        requestKey: "normalized",
-        prepared: input().prepared,
-      })
-    );
-    expect(second.operation.id).toBe(first.operation.id);
-    expect(second.replayed).toBe(true);
-    await expect(
-      runAsMoneyPrincipal({ kind: "member", userId: "another-user" }, () =>
-        service.claimSubmission(scope, first.operation.id, {
-          actionId: first.operation.actionId,
-          version: 1,
-          signedTransaction: signed.signedTransaction,
-        })
-      )
-    ).rejects.toThrow("authenticated action principal");
-  });
-
-  it.each<{
-    name: string;
-    intent: OperationIntent;
-    reorderedIntent: OperationIntent;
-    legacyFingerprint: string;
-  }>([
-    {
-      name: "deposit",
-      intent: {
-        kind: "earn.deposit",
-        strategyId: "strategy_1",
-        source: { ownerAddress: "owner" },
-        amount: { mint: "mint", value: "1" },
-        slippageBps: 100,
-        feePayer: "payer",
-      },
-      reorderedIntent: {
-        feePayer: "payer",
-        slippageBps: 100,
-        amount: { value: "001.00", mint: "mint" },
-        source: { ownerAddress: "owner" },
-        strategyId: "strategy_1",
-        kind: "earn.deposit",
-      },
-      legacyFingerprint: "9141f98b6bea1f47458f42df7852404e8491365b718d19c8f67ae26c6814ceba",
-    },
-    {
-      name: "withdrawal",
-      intent: {
-        kind: "earn.withdraw",
-        positionId: "position_1",
-        amount: { kind: "token", mint: "mint", value: "1" },
-        slippageBps: 100,
-        feePayer: "payer",
-      },
-      reorderedIntent: {
-        feePayer: "payer",
-        slippageBps: 100,
-        amount: { value: "001.00", mint: "mint", kind: "token" },
-        positionId: "position_1",
-        kind: "earn.withdraw",
-      },
-      legacyFingerprint: "7b707c7406a4feef91909d6525244042fad449953b10e2786613402d3716ef35",
-    },
-  ])(
-    "replays a persisted $name after nested JSON keys reorder",
-    async ({ intent, reorderedIntent, legacyFingerprint }) => {
-      const service = new OperationsService(repository());
-      const persisted = input({ intent, fingerprint: legacyFingerprint });
-      // Pin the stored hash from the original schema-order serialization.
-      const { record } = await repository().createOrReplay(persisted);
-      await runAsMoneyPrincipal(persisted.principal, async () => {
-        const replay = await service.prepare(scope, {
-          source: persisted.source,
-          intent: reorderedIntent,
-          requestKey: persisted.requestKey,
-          prepared: persisted.prepared,
-        });
-        expect(replay.replayed).toBe(true);
-        expect(replay.operation.id).toBe(record.operation.id);
-        const preparation = await service.replayPreparation(scope, {
-          intent: reorderedIntent,
-          requestKey: persisted.requestKey,
-        });
-        expect(preparation?.id).toBe(record.operation.id);
-      });
-      const stored = await repository().get(scope, record.operation.id);
-      expect(stored?.fingerprint).toBe(legacyFingerprint);
-    }
-  );
-
   it("reclaims accepted queued work without changing its attempt or reviewed authority", async () => {
     const service = new OperationsService(repository());
     const principal = { kind: "member" as const, userId: USER };
-    const { operation } = await runAsMoneyPrincipal(principal, () =>
-      service.prepare(scope, {
-        source: input().source,
-        intent: input().intent,
-        requestKey: "accepted-replay",
-        prepared: {
-          ...input().prepared,
-          terms: {
-            ...input().prepared.terms,
-            options: [
-              { id: "direct", label: "Direct", settlement: "instant", estimatedSeconds: null },
-            ],
+    const operation = createdOperation(
+      await runAsMoneyPrincipal(principal, () =>
+        service.prepare(scope, {
+          source: input().source,
+          intent: input().intent,
+          requestKey: "accepted-replay",
+          fingerprint: input().fingerprint,
+          prepared: {
+            ...input().prepared,
+            terms: {
+              ...input().prepared.terms,
+              options: [
+                { id: "direct", label: "Direct", settlement: "instant", estimatedSeconds: null },
+              ],
+            },
           },
-        },
-      })
+        })
+      )
     );
     const body = {
       actionId: operation.actionId,
@@ -1354,35 +1247,41 @@ describe("durable operations repository", () => {
       terms: { ...input().prepared.terms, expiresAt: "2020-01-01T00:00:00.000Z" },
     };
     const principal = { kind: "member" as const, userId: USER };
-    const ownerOperation = await runAsMoneyPrincipal(principal, () =>
-      service.prepare(scope, {
-        source: input().source,
-        intent: input().intent,
-        requestKey: "expired-external",
-        prepared: expired,
-      })
+    const ownerOperation = createdOperation(
+      await runAsMoneyPrincipal(principal, () =>
+        service.prepare(scope, {
+          source: input().source,
+          intent: input().intent,
+          requestKey: "expired-external",
+          fingerprint: input().fingerprint,
+          prepared: expired,
+        })
+      )
     );
     await expect(
       runAsMoneyPrincipal(principal, () =>
-        service.claimSubmission(scope, ownerOperation.operation.id, {
-          actionId: ownerOperation.operation.actionId,
+        service.claimSubmission(scope, ownerOperation.id, {
+          actionId: ownerOperation.actionId,
           version: 1,
           signedTransaction: signed.signedTransaction,
         })
       )
     ).resolves.toMatchObject({ recoveryRequired: false });
-    const custody = await runAsMoneyPrincipal(principal, () =>
-      service.prepare(scope, {
-        source: input().source,
-        intent: input().intent,
-        requestKey: "expired-custody",
-        prepared: { ...expired, nextAction: { type: "submit" } },
-      })
+    const custody = createdOperation(
+      await runAsMoneyPrincipal(principal, () =>
+        service.prepare(scope, {
+          source: input().source,
+          intent: input().intent,
+          requestKey: "expired-custody",
+          fingerprint: input().fingerprint,
+          prepared: { ...expired, nextAction: { type: "submit" } },
+        })
+      )
     );
     await expect(
       runAsMoneyPrincipal(principal, () =>
-        service.claimSubmission(scope, custody.operation.id, {
-          actionId: custody.operation.actionId,
+        service.claimSubmission(scope, custody.id, {
+          actionId: custody.actionId,
           version: 1,
         })
       )

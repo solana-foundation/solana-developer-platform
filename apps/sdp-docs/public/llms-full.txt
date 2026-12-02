@@ -1299,7 +1299,7 @@ One yield product that you can deposit into. Discovery returns a page of these:
 | `shareMint` | The receipt token a deposit gives you. |
 | `rate.value` | The provider-reported APY as a decimal fraction: `"0.062"` is 6.2%. `null` is unknown, as on every sandbox strategy. |
 | `liquidityTerm` | `instant`, or `delayed` when exits queue or shares are locked. |
-| `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. |
+| `capabilities.deposit`, `fundable` | When both are `true`, it takes deposits. Preparing one still checks its status, limits and exposure cap. |
 | `requiresKyc`, `requiresKyb` | Individual/business verification requirements: `true`, `false`, or `null` when unknown or conditional. |
 | `geographicallyRestricted` | Published geographic restrictions: `true`, `false`, or `null` when unknown or conditional. |
 | `termsUrl` | HTTPS provider/product terms link, or `null` when unverified. |
@@ -1484,9 +1484,9 @@ positions or apply those deposit restrictions to withdrawals.
 
 New strategies normally arrive in the hourly catalogue update, after a
 successful provider read and any required enablement. Visibility changes to
-already indexed rows do not wait for that update. Discovery responses may be
-cached for 30 seconds. Refresh or reload an open dashboard to update its list;
-the server checks deposit admission again when you prepare and execute.
+already indexed rows do not wait for that update. Refresh or reload an open
+dashboard to update its list; the server checks deposit admission again when
+you prepare and submit.
 
 ## Check participation requirements
 
@@ -2107,8 +2107,12 @@ Don't rebuild a retry from a newer quote or balance.
 
 For 24 hours SDP returns the original response. While the original is still
 running, the retry gets `409 IDEMPOTENCY_KEY_IN_FLIGHT`, so resend after
-`Retry-After`. If a retry returns the same `5xx`, or the 24 hours have passed,
-read the operation instead.
+`Retry-After`. If a retry returns the same `5xx`, read the operation instead.
+
+After 24 hours, or after the original crashed before answering, a deposit or
+withdrawal retried with its key returns the operation's current state, marked
+`Idempotent-Replayed: true`. A different body
+under the same key gets `422 IDEMPOTENCY_KEY_REUSED`.
 
 To resume work you already started, list `GET /v1/operations?ownerAddress=...`
 and continue from each operation's `nextAction` instead of preparing another
@@ -2281,9 +2285,9 @@ Source: https://platform.solana.com/docs/reference/api
 
   Wallet signing provider configuration and wallet management.
 
-- [Projects](/docs/reference/api/projects.md)
+- [Integrations](/docs/reference/api/integrations.md)
 
-  Projects and their provider availability.
+  The providers you can use and how each is set up.
 
 - [Issuance](/docs/reference/api/issuance.md)
 
@@ -4454,454 +4458,37 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 
 ---
 
-## Projects
+## Integrations
 
-### Projects
-Source: https://platform.solana.com/docs/reference/api/projects
+### Integrations
+Source: https://platform.solana.com/docs/reference/api/integrations
 
-> Projects and their provider availability. Project members and keys are managed in the dashboard.
+> The providers you can use and how each is set up.
 
 | Method | Endpoint | Summary |
 | --- | --- | --- |
-| `GET` | `/v1/projects` | [List projects](/docs/reference/api/projects/list-projects.md) |
-| `GET` | `/v1/projects/{projectId}` | [Get project](/docs/reference/api/projects/get-project.md) |
-| `GET` | `/v1/projects/{projectId}/provider-availability` | [Get project provider availability](/docs/reference/api/projects/get-project-provider-availability.md) |
-| `GET` | `/v1/integrations` | [List project integrations](/docs/reference/api/projects/list-project-integrations.md) |
+| `GET` | `/v1/integrations` | [List integrations](/docs/reference/api/integrations/list-integrations.md) |
 
 ---
 
-### List projects
-Source: https://platform.solana.com/docs/reference/api/projects/list-projects
+### List integrations
+Source: https://platform.solana.com/docs/reference/api/integrations/list-integrations
 
-> Lists projects in the organization.
+> Lists every provider your environment knows about, whether you can use it, and for custody providers whether you have set one up.
 
-`GET /v1/projects`
+`GET /v1/integrations`
+
+Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
 
-## Query parameters
-
-- **`includeArchived`** · `boolean` · example `false`
-
-  Include archived resources in results.
-
 ## Responses
 
-- **`200`** Projects list
+- **`200`** Integrations
 
   - **`data`** · `object` · required
 
-    List of projects.
-
-    - **`projects`** · `object[]` · required
-
-      Projects.
-
-      - **`id`** · `string` · required · min length 1 · example `prj_example`
-
-        Project identifier.
-
-      - **`organizationId`** · `string` · required · min length 1 · example `org_example`
-
-        Organization identifier.
-
-      - **`name`** · `string` · required · example `Payments`
-
-        Project name.
-
-      - **`slug`** · `string` · required · example `payments`
-
-        URL-friendly slug.
-
-      - **`description`** · `string | null` · required · example `Payments workflow`
-
-        Optional project description.
-
-      - **`environment`** · `string` · required · one of `sandbox`, `beta`, `production` · example `sandbox`
-
-        Project environment.
-
-      - **`settings`** · `object | null` · required
-
-        Project settings, or null when none have been set.
-
-        - **`webhookUrl`** · `string` · format `uri` · example `https://example.com/webhook`
-
-          Webhook URL for event notifications.
-
-        - **`metadata`** · `object`
-
-          Arbitrary metadata key/value pairs.
-
-          - **`*`** · `string`
-
-      - **`status`** · `string` · required · one of `active`, `archived` · example `active`
-
-        Project status.
-
-      - **`createdBy`** · `string` · required · min length 1 · example `usr_example`
-
-        Identifier of the creator.
-
-      - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        Creation timestamp.
-
-      - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-02T00:00:00.000Z`
-
-        Last update timestamp.
-
-  - **`meta`** · `object` · required
-
-    Response metadata.
-
-    - **`requestId`** · `string` · required · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-      ISO 8601 timestamp.
-
-- **`401`** Unauthorized
-
-  - **`error`** · `object` · required
-
-    Standard error payload.
-
-    - **`code`** · `string` · required
-
-      Machine-readable error code.
-
-    - **`message`** · `string` · required
-
-      Human-readable error message.
-
-    - **`details`** · `object`
-
-      Optional error details for debugging.
-
-      - **`*`** · `any`
-
-  - **`meta`** · `object`
-
-    - **`requestId`** · `string` · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-- **`403`** Forbidden. Requires the `projects.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
-
-  Same fields as `401`.
-
-- **`500`** Internal Server Error
-
-  Same fields as `401`.
-
-## Example request
-
-```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/projects' \
-  -H "Authorization: Bearer $SDP_API_KEY"
-```
-
-```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/projects", {
-  method: "GET",
-  headers: {
-    Authorization: `Bearer ${process.env.SDP_API_KEY}`
-  }
-});
-```
-
-```python tab="Python"
-import os, requests
-
-r = requests.get("https://sdp-api.solana.com/v1/projects",
-  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
-```
-
-## Example responses
-
-```json tab="200"
-{
-  "data": {
-    "projects": [
-      {
-        "id": "prj_example",
-        "organizationId": "org_example",
-        "name": "Payments",
-        "slug": "payments",
-        "description": "Payments workflow",
-        "environment": "sandbox",
-        "settings": {
-          "webhookUrl": "https://example.com/webhook",
-          "metadata": {
-            "region": "us"
-          }
-        },
-        "status": "active",
-        "createdBy": "usr_example",
-        "createdAt": "2025-01-01T00:00:00.000Z",
-        "updatedAt": "2025-01-02T00:00:00.000Z"
-      }
-    ]
-  },
-  "meta": {
-    "requestId": "req_example",
-    "timestamp": "2025-01-01T00:00:00.000Z"
-  }
-}
-```
-
-```json tab="403"
-{
-  "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: projects.read",
-    "details": {
-      "action": "projects.read"
-    }
-  },
-  "meta": {
-    "requestId": "req_example"
-  }
-}
-```
-
-Error responses use the [standard error shape](/docs/reference/conventions/errors).
-
----
-
-### Get project
-Source: https://platform.solana.com/docs/reference/api/projects/get-project
-
-> Gets project details.
-
-`GET /v1/projects/{projectId}`
-
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
-
-## Path parameters
-
-- **`projectId`** · `string` · required · min length 1 · example `prj_example`
-
-  Project identifier.
-
-## Responses
-
-- **`200`** Project
-
-  - **`data`** · `object` · required
-
-    Project response payload.
-
-    - **`project`** · `object` · required
-
-      Project details.
-
-      - **`id`** · `string` · required · min length 1 · example `prj_example`
-
-        Project identifier.
-
-      - **`organizationId`** · `string` · required · min length 1 · example `org_example`
-
-        Organization identifier.
-
-      - **`name`** · `string` · required · example `Payments`
-
-        Project name.
-
-      - **`slug`** · `string` · required · example `payments`
-
-        URL-friendly slug.
-
-      - **`description`** · `string | null` · required · example `Payments workflow`
-
-        Optional project description.
-
-      - **`environment`** · `string` · required · one of `sandbox`, `beta`, `production` · example `sandbox`
-
-        Project environment.
-
-      - **`settings`** · `object | null` · required
-
-        Project settings, or null when none have been set.
-
-        - **`webhookUrl`** · `string` · format `uri` · example `https://example.com/webhook`
-
-          Webhook URL for event notifications.
-
-        - **`metadata`** · `object`
-
-          Arbitrary metadata key/value pairs.
-
-          - **`*`** · `string`
-
-      - **`status`** · `string` · required · one of `active`, `archived` · example `active`
-
-        Project status.
-
-      - **`createdBy`** · `string` · required · min length 1 · example `usr_example`
-
-        Identifier of the creator.
-
-      - **`createdAt`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-        Creation timestamp.
-
-      - **`updatedAt`** · `string` · required · format `date-time` · example `2025-01-02T00:00:00.000Z`
-
-        Last update timestamp.
-
-  - **`meta`** · `object` · required
-
-    Response metadata.
-
-    - **`requestId`** · `string` · required · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-      ISO 8601 timestamp.
-
-- **`401`** Unauthorized
-
-  - **`error`** · `object` · required
-
-    Standard error payload.
-
-    - **`code`** · `string` · required
-
-      Machine-readable error code.
-
-    - **`message`** · `string` · required
-
-      Human-readable error message.
-
-    - **`details`** · `object`
-
-      Optional error details for debugging.
-
-      - **`*`** · `any`
-
-  - **`meta`** · `object`
-
-    - **`requestId`** · `string` · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-- **`403`** Forbidden. Requires the `projects.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
-
-  Same fields as `401`.
-
-- **`404`** Not Found
-
-  Same fields as `401`.
-
-- **`500`** Internal Server Error
-
-  Same fields as `401`.
-
-## Example request
-
-```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/projects/prj_example' \
-  -H "Authorization: Bearer $SDP_API_KEY"
-```
-
-```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/projects/prj_example", {
-  method: "GET",
-  headers: {
-    Authorization: `Bearer ${process.env.SDP_API_KEY}`
-  }
-});
-```
-
-```python tab="Python"
-import os, requests
-
-r = requests.get("https://sdp-api.solana.com/v1/projects/prj_example",
-  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
-```
-
-## Example responses
-
-```json tab="200"
-{
-  "data": {
-    "project": {
-      "id": "prj_example",
-      "organizationId": "org_example",
-      "name": "Payments",
-      "slug": "payments",
-      "description": "Payments workflow",
-      "environment": "sandbox",
-      "settings": {
-        "webhookUrl": "https://example.com/webhook",
-        "metadata": {
-          "region": "us"
-        }
-      },
-      "status": "active",
-      "createdBy": "usr_example",
-      "createdAt": "2025-01-01T00:00:00.000Z",
-      "updatedAt": "2025-01-02T00:00:00.000Z"
-    }
-  },
-  "meta": {
-    "requestId": "req_example",
-    "timestamp": "2025-01-01T00:00:00.000Z"
-  }
-}
-```
-
-```json tab="403"
-{
-  "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: projects.read",
-    "details": {
-      "action": "projects.read"
-    }
-  },
-  "meta": {
-    "requestId": "req_example"
-  }
-}
-```
-
-Error responses use the [standard error shape](/docs/reference/conventions/errors).
-
----
-
-### Get project provider availability
-Source: https://platform.solana.com/docs/reference/api/projects/get-project-provider-availability
-
-> Lists every provider this deployment's release channel publishes, with whether this project can use it, counting the deployment's provider credentials for the project's environment.
-
-`GET /v1/projects/{projectId}/provider-availability`
-
-The same rule gates every provider entry point, so a provider reported unavailable is refused there with 403, or 503 when the deployment does not hold its credentials. A project outside the caller's organization, or another project for a project-bound API key, returns 404.
-
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
-
-## Path parameters
-
-- **`projectId`** · `string` · required · min length 1 · example `prj_example`
-
-  Project identifier.
-
-## Responses
-
-- **`200`** Project provider availability
-
-  - **`data`** · `object` · required
-
-    Every provider this deployment's release channel publishes, with whether this project can use it; a provider the channel leaves out is omitted, matching this document. Custody entries list the custody modes the project can set the provider up in (empty when none) in `modes`, and each refused mode with the first failed check in `unavailableModes`; every other entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, the organization is entitled to it, and the deployment holds its credentials for the project's environment; the release channel offers the same providers to Sandbox and Production projects. Custody `modes` include `managed` only in a Sandbox project whose deployment holds the provider's credentials; `byok` runs on the organization's own credentials and is the only mode a Production project can use.
-
-    - **`projectId`** · `string` · required
+    Every provider this deployment's release channel publishes for your environment; a provider the channel leaves out is omitted, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` whether you already hold an active setup and in which mode. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
 
     - **`environment`** · `string` · required · one of `sandbox`, `production`
 
@@ -4922,6 +4509,20 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
           - **`mode`** · `string` · required · one of `managed`, `byok`
 
           - **`reason`** · `string` · required · one of `custody_provider_not_in_release_channel`, `custody_mode_not_allowed`, `provider_not_entitled`, `provider_not_in_release_channel`, `provider_not_offered`, `provider_not_configured`
+
+        - **`setup`** · `object` · required
+
+          One of:
+
+          - **status: "connected"**
+
+            - **`status`** · `string` · required · always `connected`
+
+            - **`mode`** · `string` · required · one of `managed`, `byok`
+
+          - **status: "not_connected"**
+
+            - **`status`** · `string` · required · always `not_connected`
 
       - **family: "compliance"**
 
@@ -4989,337 +4590,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
           - **`reason`** · `string` · required · one of `custody_provider_not_in_release_channel`, `custody_mode_not_allowed`, `provider_not_entitled`, `provider_not_in_release_channel`, `provider_not_offered`, `provider_not_configured`
 
-  - **`meta`** · `object` · required
-
-    Response metadata.
-
-    - **`requestId`** · `string` · required · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-      ISO 8601 timestamp.
-
-- **`401`** Unauthorized
-
-  - **`error`** · `object` · required
-
-    Standard error payload.
-
-    - **`code`** · `string` · required
-
-      Machine-readable error code.
-
-    - **`message`** · `string` · required
-
-      Human-readable error message.
-
-    - **`details`** · `object`
-
-      Optional error details for debugging.
-
-      - **`*`** · `any`
-
-  - **`meta`** · `object`
-
-    - **`requestId`** · `string` · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-- **`403`** Forbidden. Requires the `projects.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
-
-  Same fields as `401`.
-
-- **`404`** Not Found
-
-  Same fields as `401`.
-
-- **`500`** Internal Server Error
-
-  Same fields as `401`.
-
-## Example request
-
-```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/projects/prj_example/provider-availability' \
-  -H "Authorization: Bearer $SDP_API_KEY"
-```
-
-```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/projects/prj_example/provider-availability", {
-  method: "GET",
-  headers: {
-    Authorization: `Bearer ${process.env.SDP_API_KEY}`
-  }
-});
-```
-
-```python tab="Python"
-import os, requests
-
-r = requests.get("https://sdp-api.solana.com/v1/projects/prj_example/provider-availability",
-  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
-```
-
-## Example responses
-
-```json tab="200"
-{
-  "data": {
-    "projectId": "prj_example",
-    "environment": "production",
-    "providers": [
-      {
-        "family": "custody",
-        "provider": "privy",
-        "modes": [
-          "byok"
-        ],
-        "unavailableModes": [
-          {
-            "mode": "managed",
-            "reason": "custody_mode_not_allowed"
-          }
-        ]
-      },
-      {
-        "family": "custody",
-        "provider": "fireblocks",
-        "modes": [],
-        "unavailableModes": [
-          {
-            "mode": "managed",
-            "reason": "custody_mode_not_allowed"
-          },
-          {
-            "mode": "byok",
-            "reason": "custody_provider_not_in_release_channel"
-          }
-        ]
-      },
-      {
-        "family": "compliance",
-        "provider": "range",
-        "available": true
-      },
-      {
-        "family": "ramps",
-        "provider": "moonpay",
-        "available": false,
-        "reason": "provider_not_entitled"
-      },
-      {
-        "family": "earn",
-        "provider": "kamino",
-        "available": true
-      }
-    ]
-  },
-  "meta": {
-    "requestId": "req_example",
-    "timestamp": "2025-01-01T00:00:00.000Z"
-  }
-}
-```
-
-```json tab="403"
-{
-  "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: projects.read",
-    "details": {
-      "action": "projects.read"
-    }
-  },
-  "meta": {
-    "requestId": "req_example"
-  }
-}
-```
-
-Error responses use the [standard error shape](/docs/reference/conventions/errors).
-
----
-
-### List project integrations
-Source: https://platform.solana.com/docs/reference/api/projects/list-project-integrations
-
-> Lists the project's integrations and how each reaches the project.
-
-`GET /v1/integrations`
-
-A provider is listed only when the project can use it, decided by the same rule that admits its use, so an integration listed here is never refused for availability at its entry point. The project is the one the API key belongs to.
-
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
-
-## Responses
-
-- **`200`** Project integrations
-
-  - **`data`** · `object` · required
-
-    The project's integrations, grouped by family in a fixed order. A family this deployment does not run, or with no provider the project can use, is omitted. Each integration's `state` is `not_configured` (the project can set it up, in the listed `modes`), `provided` (SDP supplies it and the project sets nothing up), or `connected` (the project's own setup is active; `mode` says whether it runs on the deployment's provider account, `managed`, or the project's own, `byok`).
-
-    - **`projectId`** · `string` · required
-
-    - **`environment`** · `string` · required · one of `sandbox`, `production`
-
-    - **`families`** · `object[]` · required
-
-      One of:
-
-      - **family: "custody"**
-
-        - **`family`** · `string` · required · always `custody`
-
-        - **`integrations`** · `object[]` · required · min items 1
-
-          - **`provider`** · `string` · required
-
-          - **`category`** · `string` · required · one of `server`, `institutional`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
-
       - **family: "rpc"**
 
         - **`family`** · `string` · required · always `rpc`
 
-        - **`integrations`** · `object[]` · required · min items 1
+        - **`provider`** · `string` · required · one of `alchemy`, `helius`, `nodit`, `quicknode`, `triton`, `validationcloud`
 
-          - **`provider`** · `string` · required · one of `alchemy`, `helius`, `nodit`, `quicknode`, `triton`, `validationcloud`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
-
-      - **family: "ramps"**
-
-        - **`family`** · `string` · required · always `ramps`
-
-        - **`integrations`** · `object[]` · required · min items 1
-
-          - **`provider`** · `string` · required · one of `moonpay`, `stripe`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
-
-      - **family: "compliance"**
-
-        - **`family`** · `string` · required · always `compliance`
-
-        - **`integrations`** · `object[]` · required · min items 1
-
-          - **`provider`** · `string` · required · one of `range`, `elliptic`, `trm`, `chainalysis`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
-
-      - **family: "private_channels"**
-
-        - **`family`** · `string` · required · always `private_channels`
-
-        - **`integrations`** · `object[]` · required · min items 1
-
-          - **`provider`** · `string` · required · always `private_channels`
-
-          - **`state`** · `object` · required
-
-            One of:
-
-            - **status: "not_configured"**
-
-              - **`status`** · `string` · required · always `not_configured`
-
-              - **`modes`** · `string[]` · required · min items 1 · each one of `managed`, `byok`
-
-            - **status: "provided"**
-
-              - **`status`** · `string` · required · always `provided`
-
-              - **`modes`** · `string[]` · required · each one of `managed`, `byok`
-
-            - **status: "connected"**
-
-              - **`status`** · `string` · required · always `connected`
-
-              - **`mode`** · `string` · required · one of `managed`, `byok`
+        - **`available`** · `boolean` · required · always `true`
 
   - **`meta`** · `object` · required
 
@@ -5407,32 +4684,63 @@ r = requests.get("https://sdp-api.solana.com/v1/integrations",
 ```json tab="200"
 {
   "data": {
-    "projectId": "prj_sandbox01",
-    "environment": "sandbox",
-    "families": [
+    "environment": "production",
+    "providers": [
       {
         "family": "custody",
-        "integrations": [
+        "provider": "privy",
+        "modes": [
+          "byok"
+        ],
+        "unavailableModes": [
           {
-            "provider": "privy",
-            "category": "server",
-            "state": {
-              "status": "connected",
-              "mode": "byok"
-            }
+            "mode": "managed",
+            "reason": "custody_mode_not_allowed"
+          }
+        ],
+        "setup": {
+          "status": "connected",
+          "mode": "byok"
+        }
+      },
+      {
+        "family": "custody",
+        "provider": "fireblocks",
+        "modes": [],
+        "unavailableModes": [
+          {
+            "mode": "managed",
+            "reason": "custody_mode_not_allowed"
           },
           {
-            "provider": "fireblocks",
-            "category": "institutional",
-            "state": {
-              "status": "not_configured",
-              "modes": [
-                "managed",
-                "byok"
-              ]
-            }
+            "mode": "byok",
+            "reason": "custody_provider_not_in_release_channel"
           }
-        ]
+        ],
+        "setup": {
+          "status": "not_connected"
+        }
+      },
+      {
+        "family": "compliance",
+        "provider": "range",
+        "available": true
+      },
+      {
+        "family": "ramps",
+        "provider": "moonpay",
+        "available": false,
+        "reason": "provider_not_entitled"
+      },
+      {
+        "family": "earn",
+        "provider": "kamino",
+        "available": true
+      },
+      {
+        "family": "rpc",
+        "provider": "helius",
+        "available": true
       }
     ]
   },
@@ -30839,7 +30147,6 @@ Source: https://platform.solana.com/docs/reference/api/counterparties
 
 | Method | Endpoint | Summary |
 | --- | --- | --- |
-| `GET` | `/v1/counterparties/field-options` | [Get counterparty field options](/docs/reference/api/counterparties/get-counterparty-field-options.md) |
 | `GET` | `/v1/counterparties` | [List counterparties](/docs/reference/api/counterparties/list-counterparties.md) |
 | `POST` | `/v1/counterparties` | [Create counterparty](/docs/reference/api/counterparties/create-counterparty.md) |
 | `GET` | `/v1/counterparties/{counterpartyId}` | [Get counterparty](/docs/reference/api/counterparties/get-counterparty.md) |
@@ -30861,149 +30168,6 @@ Source: https://platform.solana.com/docs/reference/api/counterparties
 ---
 
 ## Counterparties: Profiles
-
-### Get counterparty field options
-Source: https://platform.solana.com/docs/reference/api/counterparties/get-counterparty-field-options
-
-> Returns the enum option sets and country list needed to build a counterparty form.
-
-`GET /v1/counterparties/field-options`
-
-Requires an [API key](/docs/developing-with-sdp/authentication) with the `counterparties.read` action.
-
-## Responses
-
-- **`200`** Counterparty field options
-
-  - **`data`** · `object` · required
-
-    Field option sets for building a counterparty form: closed enums plus the country list.
-
-    - **`fields`** · `object` · required
-
-      - **`entityTypes`** · `string[]` · required · each one of `individual`, `business`
-
-      - **`countries`** · `object[]` · required
-
-        - **`code`** · `string` · required · example `US`
-
-          ISO 3166-1 alpha-2 code.
-
-        - **`name`** · `string` · required · example `United States`
-
-          English display name.
-
-  - **`meta`** · `object` · required
-
-    Response metadata.
-
-    - **`requestId`** · `string` · required · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-    - **`timestamp`** · `string` · required · format `date-time` · example `2025-01-01T00:00:00.000Z`
-
-      ISO 8601 timestamp.
-
-- **`401`** Unauthorized
-
-  - **`error`** · `object` · required
-
-    Standard error payload.
-
-    - **`code`** · `string` · required
-
-      Machine-readable error code.
-
-    - **`message`** · `string` · required
-
-      Human-readable error message.
-
-    - **`details`** · `object`
-
-      Optional error details for debugging.
-
-      - **`*`** · `any`
-
-  - **`meta`** · `object`
-
-    - **`requestId`** · `string` · min length 1 · example `req_example`
-
-      Request identifier for tracing.
-
-- **`403`** Forbidden. Requires the `counterparties.read` action: an API key must hold it (a module's `manage` or `execute` also covers its `read`), and a signed-in member's organization role must include it. Without it the error is INSUFFICIENT_PERMISSIONS and `error.details.action` names the action. Any other 403 names its own reason.
-
-  Same fields as `401`.
-
-- **`500`** Internal Server Error
-
-  Same fields as `401`.
-
-## Example request
-
-```bash tab="cURL"
-curl 'https://sdp-api.solana.com/v1/counterparties/field-options' \
-  -H "Authorization: Bearer $SDP_API_KEY"
-```
-
-```ts tab="TypeScript"
-const res = await fetch("https://sdp-api.solana.com/v1/counterparties/field-options", {
-  method: "GET",
-  headers: {
-    Authorization: `Bearer ${process.env.SDP_API_KEY}`
-  }
-});
-```
-
-```python tab="Python"
-import os, requests
-
-r = requests.get("https://sdp-api.solana.com/v1/counterparties/field-options",
-  headers={"Authorization": f"Bearer {os.environ['SDP_API_KEY']}"})
-```
-
-## Example responses
-
-```json tab="200"
-{
-  "data": {
-    "fields": {
-      "entityTypes": [
-        "individual"
-      ],
-      "countries": [
-        {
-          "code": "US",
-          "name": "United States"
-        }
-      ]
-    }
-  },
-  "meta": {
-    "requestId": "req_example",
-    "timestamp": "2025-01-01T00:00:00.000Z"
-  }
-}
-```
-
-```json tab="403"
-{
-  "error": {
-    "code": "INSUFFICIENT_PERMISSIONS",
-    "message": "Missing action: counterparties.read",
-    "details": {
-      "action": "counterparties.read"
-    }
-  },
-  "meta": {
-    "requestId": "req_example"
-  }
-}
-```
-
-Error responses use the [standard error shape](/docs/reference/conventions/errors).
-
----
 
 ### List counterparties
 Source: https://platform.solana.com/docs/reference/api/counterparties/list-counterparties
@@ -36673,9 +35837,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`deposit`** · `boolean` · required
 
-        - **`withdraw`** · `boolean` · required
+          Whether SDP can deposit into this strategy. Whether a given deposit is accepted (strategy paused, vault cap, wallet eligibility) is checked when you prepare it with POST /v1/earn/deposit.
 
-        - **`admission`** · `string` · required · always `evaluated_on_prepare`
+        - **`withdraw`** · `boolean` · required
 
         - **`depositUnavailableReason`** · `string` · one of `catalogue_only`, `adapter_unavailable`, `region_unavailable`
 
@@ -36821,8 +35985,7 @@ r = requests.get("https://sdp-api.solana.com/v1/earn/discovery",
         },
         "capabilities": {
           "deposit": true,
-          "withdraw": true,
-          "admission": "evaluated_on_prepare"
+          "withdraw": true
         }
       }
     ],
@@ -41538,7 +40701,7 @@ To switch organizations or projects later, click your organization's name at the
 
 ### 3. Work in a project
 
-Your organization comes with **Default Sandbox Project** on devnet. Build there. The switcher's **Production** row opens platform.solana.com, where mainnet lives. To read projects with an API key, see the [Projects API reference](/docs/reference/api/projects).
+Your organization comes with **Default Sandbox Project** on devnet. Build there. The switcher's **Production** row opens platform.solana.com, where mainnet lives.
 
 ### 4. Next steps
 

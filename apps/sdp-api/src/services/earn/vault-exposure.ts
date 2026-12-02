@@ -1,4 +1,3 @@
-import type { EarnVaultDepositQuoteIssue } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   addDecimalAmounts,
@@ -46,8 +45,8 @@ import type { Env } from "@/types/env";
  *
  * 1. **Admission** (`assertVaultExposureWithinCap`), the LAST step of the single
  *    money-in predicate (`assertVaultDepositAdmissible`), before anything is
- *    built or signed. Reads the ledger fresh. This is the refusal a caller
- *    hears early and the verdict the preview reports.
+ *    built or signed. Reads the ledger. This is the refusal a caller hears
+ *    early.
  * 2. **Ledger write** (`ledgerVaultExposureGate`), inside the transaction that
  *    records the deposit's `requested` row, under the ledger's per-vault
  *    transaction advisory lock (`earnVaultDepositWriteLockKey`). Two deposits
@@ -65,15 +64,14 @@ import type { Env } from "@/types/env";
  * - **Deposits only.** Nothing here is ever consulted on a withdrawal (ADR
  *   0002: exits never trap funds). A vault over its cap is exit-only.
  * - **Shadow first.** `EARN_VOLUME_CAPS_ENFORCED` off (the default) evaluates
- *   and emits `sdp_api_earn_volume_cap_evaluated` with `would_block`, refuses
- *   nothing, and the preview does NOT report a blocking issue: a preview that
- *   says "blocked" while the deposit lands is a lie.
+ *   and emits `sdp_api_earn_volume_cap_evaluated` with `would_block`, and
+ *   refuses nothing.
  * - **Fail closed on the inputs, in every mode.** An exposure read that
  *   throws refuses the deposit with a 503, shadow mode included. Same posture
  *   as a database outage today.
  * - **Figures stay internal.** The aggregate is EVERY tenant's holdings, read
  *   under the system identity. So the 409's `details` carry only
- *   `vaultAddress` and the preview's blocking issue is a fixed sentence:
+ *   `vaultAddress` and its message is a fixed sentence:
  *   `exposure`, `projected` and `limit` go to the evaluated event and nowhere
  *   else (SOLA9-9). A response that named them handed one tenant SDP's total
  *   position in the vault.
@@ -86,26 +84,16 @@ import type { Env } from "@/types/env";
  * kind. See `VaultExposureCap` for the full statement.
  */
 
-/** The `blockingIssues` code the deposit preview reports for this cap. */
-const VAULT_EXPOSURE_CAP_ISSUE_CODE = "VAULT_EXPOSURE_CAP";
-
 /**
- * The one sentence a refused caller reads, on the 409 and on the preview's
- * blocking issue alike. Fixed on purpose: no `projected`, `exposure` or
- * `limit`, see "Figures stay internal" above.
+ * The one sentence a refused caller reads on the 409. Fixed on purpose: no
+ * `projected`, `exposure` or `limit`, see "Figures stay internal" above.
  */
 const VAULT_EXPOSURE_CAP_MESSAGE =
   "This deposit would take SDP's total holdings in the vault past its exposure cap. " +
   "The vault is exit-only for new money until other positions leave; existing positions are unaffected.";
 
-/** How long one vault's exposure figure is reused before the ledger is re-read. */
-const VAULT_EXPOSURE_CACHE_TTL_MS = 30_000;
-
-/**
- * Which step evaluated: a preview (cached read, never refuses), the admission
- * gate before the build (fresh read), or the ledger write under its lock.
- */
-export type VaultExposureStage = "preview" | "admission" | "ledger_write";
+/** Which step evaluated: the admission gate before the build, or the ledger write under its lock. */
+export type VaultExposureStage = "admission" | "ledger_write";
 
 export interface VaultExposureKey {
   environment: SdpEnvironment;
@@ -210,85 +198,10 @@ export function strategyTvlForExposure(
   return isDecimalString(rendered) ? rendered : null;
 }
 
-type ExposureSum = (db: AppDb, key: VaultExposureKey) => Promise<string>;
-
-interface CacheEntry {
-  value: string;
-  expiresAt: number;
-}
-
 /**
- * A ledger-backed exposure reader with a short in-process cache for PREVIEWS,
- * so a burst of them does not re-aggregate the vault on every keystroke.
+ * SDP-wide exposure to one vault, in deposit-token units, read from the ledger
+ * on every call.
  *
- * The cache is advisory only. An ADMISSION reads `fresh`: it bypasses the
- * cache, hits the ledger, and refreshes the cached figure, so an enforced cap
- * is never decided on a stale number. Admission also `reserve`s the admitted
- * amount into the cache, so previews issued right after an admission in the
- * same process already see it. The window between admission and the deposit's
- * own `requested` row landing is closed at the write, not here: the ledger
- * gate re-reads under a per-vault lock (`ledgerVaultExposureGate`). A failed
- * read is never cached. Negative sums cannot come out of the current query (it
- * sums deposits only) but are clamped and logged anyway: a negative figure is
- * ledger drift, and a cap must never be loosened by it.
- */
-export function createVaultExposureReader(options: {
-  sum: ExposureSum;
-  ttlMs?: number;
-  now?: () => number;
-}) {
-  const ttlMs = options.ttlMs ?? VAULT_EXPOSURE_CACHE_TTL_MS;
-  const now = options.now ?? Date.now;
-  const cache = new Map<string, CacheEntry>();
-
-  const cacheKeyOf = (key: VaultExposureKey) =>
-    `${key.environment} ${key.provider} ${key.vaultAddress}`;
-
-  return {
-    async read(
-      db: AppDb,
-      key: VaultExposureKey,
-      readOptions: { fresh?: boolean } = {}
-    ): Promise<string> {
-      const cacheKey = cacheKeyOf(key);
-      const hit = cache.get(cacheKey);
-      if (!readOptions.fresh && hit && hit.expiresAt > now()) {
-        return hit.value;
-      }
-      let value = await options.sum(db, key);
-      if (!isDecimalString(value)) {
-        // A leading "-" fails the unsigned decimal grammar, which is the one
-        // way a SUM over validated amount columns can come back non-decimal.
-        logEvent("warn", {
-          event: "sdp_api_earn_vault_exposure_negative",
-          environment: key.environment,
-          provider: key.provider,
-          vault_address: key.vaultAddress,
-          exposure: value,
-        });
-        value = "0";
-      }
-      cache.set(cacheKey, { value, expiresAt: now() + ttlMs });
-      return value;
-    },
-    /**
-     * Fold an admitted deposit into the cached figure so previews in this
-     * process see it before the ledger row lands. Only bumps a live entry;
-     * an expired or absent one is re-read on the next call anyway.
-     */
-    reserve(key: VaultExposureKey, amount: string): void {
-      const cacheKey = cacheKeyOf(key);
-      const hit = cache.get(cacheKey);
-      if (!hit || hit.expiresAt <= now() || !isDecimalString(amount)) return;
-      cache.set(cacheKey, { ...hit, value: addDecimalAmounts(hit.value, amount) });
-    },
-    clear(): void {
-      cache.clear();
-    },
-  };
-}
-
-/**
  * SDP-wide exposure is a cross-tenant fact: under the request's tenant
  * identity row-level security would hide every other organization's deposits
  * and the cap would only ever see the caller's own. The aggregate widens its
@@ -297,39 +210,31 @@ export function createVaultExposureReader(options: {
  * so the same figure comes back on a pooled connection and inside a
  * tenant-stamped ledger transaction. It collapses into one number; no other
  * tenant's row reaches the caller, and the caller's identity is untouched.
+ *
+ * Negative sums cannot come out of the current query (it sums deposits only)
+ * but are clamped and logged anyway: a negative figure is ledger drift, and a
+ * cap must never be loosened by it.
  */
-const ledgerSum: ExposureSum = (db, key) =>
-  createPostgresEarnMovementsRepository(db).sumVaultDepositExposure(key);
-
-const defaultReader = createVaultExposureReader({ sum: ledgerSum });
-
-/**
- * SDP-wide exposure to one vault, in deposit-token units. Cached for previews;
- * pass `fresh` for an admission so the enforced verdict reads the ledger.
- */
-function readVaultExposure(
-  db: AppDb,
-  key: VaultExposureKey,
-  options: { fresh?: boolean } = {}
-): Promise<string> {
-  return defaultReader.read(db, key, options);
-}
-
-/** Fold an admitted deposit into the cached exposure (see reader `reserve`). */
-function reserveVaultExposure(key: VaultExposureKey, amount: string): void {
-  defaultReader.reserve(key, amount);
-}
-
-/** Drops the process-wide exposure cache. Tests only. */
-export function resetVaultExposureCacheForTesting(): void {
-  defaultReader.clear();
+async function readVaultExposure(db: AppDb, key: VaultExposureKey): Promise<string> {
+  const value = await createPostgresEarnMovementsRepository(db).sumVaultDepositExposure(key);
+  if (isDecimalString(value)) return value;
+  // A leading "-" fails the unsigned decimal grammar, which is the one way a
+  // SUM over validated amount columns can come back non-decimal.
+  logEvent("warn", {
+    event: "sdp_api_earn_vault_exposure_negative",
+    environment: key.environment,
+    provider: key.provider,
+    vault_address: key.vaultAddress,
+    exposure: value,
+  });
+  return "0";
 }
 
 export interface VaultExposureVerdict {
   evaluation: VaultExposureEvaluation;
   /** Whether a `wouldBlock` verdict refuses (true) or only reports (false). */
   enforced: boolean;
-  /** The vault the verdict is about, for the admission's cache reservation. */
+  /** The vault the verdict is about, named on the refusal. */
   key: VaultExposureKey;
 }
 
@@ -402,32 +307,11 @@ export async function assessVaultExposure(input: {
 type ExposureContext = Context<{ Bindings: Env }>;
 
 /**
- * Request-scoped form of `assessVaultExposure`. Previews read through the
- * cache; an admission passes `fresh` and reads the ledger. Non-throwing on the
- * verdict; throws 503 on an unreadable exposure.
- */
-export function checkVaultExposure(
-  c: ExposureContext,
-  strategy: EarnStrategyRow,
-  amount: string,
-  options: { fresh: boolean }
-): Promise<VaultExposureVerdict> {
-  return assessVaultExposure({
-    env: c.env,
-    strategy,
-    amount,
-    stage: options.fresh ? "admission" : "preview",
-    readExposure: (key) => readVaultExposure(getDb(c.env), key, options),
-  });
-}
-
-/**
  * The one refusal: a blocking verdict under enforcement is the typed 409;
- * anything else is admitted and folded into the preview cache. Shared by the
- * admission gate and the ledger gate so the two halves cannot disagree on
- * what a verdict means.
+ * anything else is admitted. Shared by the admission gate and the ledger gate
+ * so the two halves cannot disagree on what a verdict means.
  */
-function admitOrRefuse(verdict: VaultExposureVerdict, amount: string): VaultExposureVerdict {
+function admitOrRefuse(verdict: VaultExposureVerdict): VaultExposureVerdict {
   if (verdict.evaluation.wouldBlock && verdict.enforced) {
     // Only the vault the caller already named. The figures behind the verdict
     // are the cross-tenant aggregate; they are on the evaluated event, not in
@@ -436,16 +320,13 @@ function admitOrRefuse(verdict: VaultExposureVerdict, amount: string): VaultExpo
       vaultAddress: verdict.key.vaultAddress,
     });
   }
-  reserveVaultExposure(verdict.key, amount);
   return verdict;
 }
 
 /**
- * The admission step: read the ledger FRESH (never the preview cache),
- * evaluate, emit, and refuse with the typed 409 when the verdict blocks AND
- * caps are enforced. An admitted deposit is reserved into the cache so the
- * next preview in this process sees it. In shadow mode this only ever emits.
- * Never call it on a withdrawal.
+ * The admission step: read the ledger, evaluate, emit, and refuse with the
+ * typed 409 when the verdict blocks AND caps are enforced. In shadow mode this
+ * only ever emits. Never call it on a withdrawal.
  *
  * This is the EARLY half. It runs before the build, so a refused caller pays
  * for no simulation or signing, but it cannot see a deposit admitted a moment
@@ -457,8 +338,14 @@ export async function assertVaultExposureWithinCap(
   strategy: EarnStrategyRow,
   amount: string
 ): Promise<VaultExposureVerdict> {
-  const verdict = await checkVaultExposure(c, strategy, amount, { fresh: true });
-  return admitOrRefuse(verdict, amount);
+  const verdict = await assessVaultExposure({
+    env: c.env,
+    strategy,
+    amount,
+    stage: "admission",
+    readExposure: (key) => readVaultExposure(getDb(c.env), key),
+  });
+  return admitOrRefuse(verdict);
 }
 
 /**
@@ -519,21 +406,8 @@ export function ledgerVaultExposureGate(
       },
       amount: input.amount,
       stage: "ledger_write",
-      readExposure: (exposureKey) => readVaultExposure(db, exposureKey, { fresh: true }),
+      readExposure: (exposureKey) => readVaultExposure(db, exposureKey),
     });
-    admitOrRefuse(verdict, input.amount);
+    admitOrRefuse(verdict);
   };
-}
-
-/**
- * The preview's `blockingIssues` entry for a blocking verdict, or null. Only
- * an ENFORCED block is reported: in shadow mode the deposit would succeed, and
- * a preview must never claim otherwise. The message is the fixed sentence,
- * never the verdict's figures (SOLA9-9).
- */
-export function vaultExposureBlockingIssue(
-  verdict: VaultExposureVerdict
-): EarnVaultDepositQuoteIssue | null {
-  if (!(verdict.evaluation.wouldBlock && verdict.enforced)) return null;
-  return { code: VAULT_EXPOSURE_CAP_ISSUE_CODE, message: VAULT_EXPOSURE_CAP_MESSAGE };
 }

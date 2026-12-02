@@ -1,7 +1,3 @@
-import {
-  type ProjectProviderAvailabilityEntry,
-  projectProviderAvailabilitySchema,
-} from "@sdp/types/provider-access";
 import { z } from "zod";
 import { updateProjectSchema as updateProjectSchemaBase } from "@/routes/projects/schemas";
 import { apiKeyListItemSchema } from "./api-keys";
@@ -103,40 +99,6 @@ export const listProjectApiKeysResponseSchema = z
     apiKeys: z.array(apiKeyListItemSchema).openapi({ description: "Project API keys." }),
   })
   .openapi({ description: "List of project API keys." });
-
-const PROJECT_PROVIDER_AVAILABILITY_EXAMPLE_PROVIDERS = [
-  {
-    family: "custody",
-    provider: "privy",
-    modes: ["byok"],
-    unavailableModes: [{ mode: "managed", reason: "custody_mode_not_allowed" }],
-  },
-  {
-    family: "custody",
-    provider: "fireblocks",
-    modes: [],
-    unavailableModes: [
-      { mode: "managed", reason: "custody_mode_not_allowed" },
-      { mode: "byok", reason: "custody_provider_not_in_release_channel" },
-    ],
-  },
-  { family: "compliance", provider: "range", available: true },
-  { family: "ramps", provider: "moonpay", available: false, reason: "provider_not_entitled" },
-  { family: "earn", provider: "kamino", available: true },
-] as const satisfies readonly ProjectProviderAvailabilityEntry[];
-
-/** Provider availability; the public document prunes families outside its release channel. */
-export const projectProviderAvailabilityResponseSchema = withOpenApi(
-  projectProviderAvailabilitySchema,
-  {
-    description: `Every provider this deployment's release channel publishes, with whether this project can use it; a provider the channel leaves out is omitted, matching this document. Custody entries list the custody modes the project can set the provider up in (empty when none) in \`modes\`, and each refused mode with the first failed check in \`unavailableModes\`; every other entry carries \`available\`, plus \`reason\` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, the organization is entitled to it, and the deployment holds its credentials for the project's environment; the release channel offers the same providers to Sandbox and Production projects. Custody \`modes\` include \`managed\` only in a Sandbox project whose deployment holds the provider's credentials; \`byok\` runs on the organization's own credentials and is the only mode a Production project can use.`,
-    example: {
-      projectId: "prj_example",
-      environment: "production",
-      providers: PROJECT_PROVIDER_AVAILABILITY_EXAMPLE_PROVIDERS,
-    },
-  }
-);
 
 export const updateProjectRequestSchema = updateProjectSchemaBase
   .extend({

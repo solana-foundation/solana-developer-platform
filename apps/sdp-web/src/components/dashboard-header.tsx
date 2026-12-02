@@ -1,7 +1,5 @@
 "use client";
 
-import type { ProjectIntegrationFamily } from "@sdp/types/integrations";
-
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
@@ -10,7 +8,10 @@ import Link from "next/link";
 import { type ReactNode, useState } from "react";
 import { toast } from "sonner";
 import { ACCOUNT_TABS } from "@/app/(session)/dashboard/[projectId]/account/account-tabs";
-import { INTEGRATION_FAMILY_COPY_KEYS } from "@/app/(session)/dashboard/[projectId]/integrations/integration-sections";
+import {
+  INTEGRATION_FAMILY_COPY_KEYS,
+  type IntegrationSectionFamily,
+} from "@/app/(session)/dashboard/[projectId]/integrations/integration-sections";
 import { privateChannelsInstancePath } from "@/app/(session)/dashboard/[projectId]/integrations/private-channels/private-channels-routes";
 import { SETTINGS_TABS } from "@/app/(session)/dashboard/[projectId]/settings/settings-tabs";
 import {
@@ -967,7 +968,7 @@ function getIssuanceRoutePageConfig(
 function getIntegrationsPageConfig(
   pathname: string,
   t: ReturnType<typeof useTranslations>,
-  integrationFamilies: readonly ProjectIntegrationFamily[]
+  integrationFamilies: readonly IntegrationSectionFamily[]
 ): DashboardPageConfig | null {
   const providerPageId = /^\/dashboard\/integrations\/([^/]+)$/.exec(pathname)?.[1];
   if (providerPageId) {
@@ -1250,7 +1251,7 @@ function getHomePageConfig(
 export function getDashboardPageConfig(
   pathname: string,
   t: ReturnType<typeof useTranslations>,
-  integrationFamilies: readonly ProjectIntegrationFamily[],
+  integrationFamilies: readonly IntegrationSectionFamily[],
   paymentsEnabled = true,
   rampsEnabled = false
 ): DashboardPageConfig {

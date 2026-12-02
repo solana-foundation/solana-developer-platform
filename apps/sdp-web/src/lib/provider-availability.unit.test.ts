@@ -13,9 +13,11 @@ const AVAILABILITY = projectProviderAvailability({
     { provider: "privy", modes: ["managed", "byok"] },
     { provider: "fireblocks", modes: ["managed"] },
   ],
+  connected: [{ provider: "privy", mode: "managed" }],
   compliance: ["trm"],
   ramps: ["stripe", "moonpay"],
   earn: ["kamino"],
+  rpc: [],
 });
 
 describe("availableCustodyProviders", () => {
@@ -26,12 +28,14 @@ describe("availableCustodyProviders", () => {
         provider: "fireblocks",
         modes: ["managed"],
         unavailableModes: [{ mode: "byok", reason: "provider_not_entitled" }],
+        setup: { status: "not_connected" },
       },
       {
         family: "custody",
         provider: "privy",
         modes: ["managed", "byok"],
         unavailableModes: [],
+        setup: { status: "connected", mode: "managed" },
       },
     ]);
   });
@@ -40,9 +44,11 @@ describe("availableCustodyProviders", () => {
     const availability = projectProviderAvailability({
       project: SANDBOX_PROJECT,
       custody: [],
+      connected: [],
       compliance: ["trm"],
       ramps: ["stripe"],
       earn: [],
+      rpc: [],
     });
 
     expect(availableCustodyProviders(availability)).toEqual([]);

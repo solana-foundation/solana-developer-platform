@@ -36,9 +36,7 @@ vi.mock("@/services/earn/vault-exposure-caps", async (importOriginal) => {
   };
 });
 
-const { ledgerVaultExposureGate, resetVaultExposureCacheForTesting } = await import(
-  "./vault-exposure"
-);
+const { ledgerVaultExposureGate } = await import("./vault-exposure");
 
 const ORG = "org_earn_gate";
 const ORG_OTHER = "org_earn_gate_other";
@@ -156,7 +154,6 @@ describe("vault exposure cap: the ledger write gate", () => {
       environment: "sandbox",
     });
 
-    resetVaultExposureCacheForTesting();
     logEvent.mockClear();
     sequence = 0;
     originalEnforced = env.EARN_VOLUME_CAPS_ENFORCED;

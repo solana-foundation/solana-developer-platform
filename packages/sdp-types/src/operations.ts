@@ -148,7 +148,6 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     amount: operationWithdrawalAmountSchema,
     slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
     feePayer: identifier.optional(),
-    // Last, so a withdrawal without it keeps the fingerprint it always had.
     route: identifier
       .optional()
       .describe("Not accepted yet. A withdrawal will be able to name the exit to prepare."),
@@ -206,9 +205,6 @@ export const operationTermsSchema = z.strictObject({
  * The option a prepared withdrawal's transaction takes: the one `terms.selectedOptionId`
  * names, or for an operation prepared before that field, its only option. A withdrawal
  * waiting on `select_option` holds none.
- *
- * @param operation - A withdrawal operation's next action and terms.
- * @return The prepared option, or `null` when nothing is prepared.
  */
 export function preparedWithdrawalOption(
   operation: Pick<Operation, "nextAction" | "terms">

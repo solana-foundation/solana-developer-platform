@@ -28,6 +28,7 @@ import {
   type DashboardSubnavKey,
   dashboardSubnavId,
   dashboardSubnavStorageKey,
+  findCurrentNavRow,
   getNavSections,
   type NavItem,
   type NavSection,
@@ -50,10 +51,7 @@ import { WorkspaceSwitcher } from "@/components/workspace-switcher";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { useTranslations } from "@/i18n/provider";
-import {
-  isDashboardNavItemActive,
-  resolveDashboardLoadingRoute,
-} from "@/lib/dashboard-navigation-loading";
+import { resolveDashboardLoadingRoute } from "@/lib/dashboard-navigation-loading";
 import {
   useDashboardUrlState,
   useSyncDashboardUrlStateWithRouter,
@@ -62,18 +60,19 @@ import { useDashboardPathname, useProjectHref } from "@/lib/use-dashboard-projec
 import { subscribeWalletFavoriteAdded } from "@/lib/wallet-favorites";
 
 // The sidebar is the design's: 40px rows touching, 6px corners, a 20px icon then 16px to the
-// 15px medium label, an ink wash for the active row and a lighter one on hover, no border. A row
-// sets its icon 16px in, so its label lines up with the sub-items' at 60px.
+// 15px medium label, no border. The current row is ink at 6%, held under the pointer; any other
+// row takes ink at 4% on hover, a section's chevron included. A row sets its icon 16px in, so its
+// label lines up with the sub-items' at 60px.
 const navItemBase =
   "relative flex h-control-lg w-full items-center gap-4 rounded-control pr-2 pl-4 text-nav font-medium transition-colors";
-const navItemActive = "bg-fill-strong text-primary";
-const navItemInactive = "text-primary hover:bg-fill";
-// Sub-items keep the secondary ink until active; the design indents them under the icon
+const navItemCurrent = "bg-fill text-primary";
+const navItemIdle = "text-primary group-hover/row:bg-primary/4";
+// Sub-items keep the secondary ink until current; the design indents them under the icon
 // column instead of drawing a rail beside them.
 const childNavItemBase =
   "flex h-control-md flex-1 items-center gap-2.5 rounded-control pr-2 pl-13 text-nav transition-colors";
-const childNavItemActive = `${navItemActive} font-medium`;
-const childNavItemInactive = "text-secondary hover:bg-fill hover:text-primary";
+const childNavItemCurrent = `${navItemCurrent} font-medium`;
+const childNavItemIdle = "text-secondary hover:bg-primary/4 hover:text-primary";
 
 /** A sub-item's own leading mark, when it has one. */
 function SubNavItemLeading({ item }: { item: SubNavItem }) {
@@ -135,15 +134,20 @@ function SidebarGroup({
       <div>
         {items.map((item) => {
           const Icon = item.icon;
-          const active = isDashboardNavItemActive(navigationLocation, item.href);
           const subnavKey = item.subnavKey;
-          const showChildren = !isCollapsed && item.children && item.children.length > 0;
           const childrenExpanded = subnavKey ? openSubnavs[subnavKey] : true;
+          const childrenShown =
+            !isCollapsed &&
+            item.children !== undefined &&
+            item.children.length > 0 &&
+            childrenExpanded;
+          const currentRow = findCurrentNavRow(navigationLocation, item, childrenShown);
+          const current = currentRow === item;
           const subnavId = subnavKey ? dashboardSubnavId(subnavKey, variant) : undefined;
 
           return (
             <div key={item.label}>
-              <div className="relative flex items-center">
+              <div className="group/row relative flex items-center">
                 <Link
                   href={projectHref(item.href)}
                   onClick={() => {
@@ -157,9 +161,10 @@ function SidebarGroup({
                   }}
                   title={isCollapsed ? item.label : undefined}
                   aria-label={isCollapsed ? item.label : undefined}
+                  aria-current={current ? "page" : undefined}
                   className={cn(
                     navItemBase,
-                    active ? navItemActive : navItemInactive,
+                    current ? navItemCurrent : navItemIdle,
                     isCollapsed && "justify-center px-2"
                   )}
                 >
@@ -178,7 +183,7 @@ function SidebarGroup({
                       { section: item.label }
                     )}
                     onClick={() => onSubnavToggle(subnavKey)}
-                    className="absolute right-0 inline-flex size-8 items-center justify-center rounded-control text-secondary transition-colors hover:bg-fill-strong hover:text-primary"
+                    className="absolute right-0 inline-flex size-8 items-center justify-center rounded-control text-secondary transition-colors hover:text-primary"
                   >
                     <ChevronDownIcon
                       className={cn(
@@ -189,10 +194,10 @@ function SidebarGroup({
                   </button>
                 ) : null}
               </div>
-              {showChildren && childrenExpanded ? (
+              {childrenShown ? (
                 <div id={subnavId} className="mt-0.5 space-y-1">
                   {(item.children ?? []).map((child) => {
-                    const childActive = isDashboardNavItemActive(navigationLocation, child.href);
+                    const childCurrent = currentRow === child;
                     return (
                       <div key={child.href} className="flex">
                         {child.disabled ? (
@@ -207,9 +212,10 @@ function SidebarGroup({
                           <Link
                             href={projectHref(child.href)}
                             onClick={onNavigate}
+                            aria-current={childCurrent ? "page" : undefined}
                             className={cn(
                               childNavItemBase,
-                              childActive ? childNavItemActive : childNavItemInactive
+                              childCurrent ? childNavItemCurrent : childNavItemIdle
                             )}
                           >
                             <SubNavItemLeading item={child} />

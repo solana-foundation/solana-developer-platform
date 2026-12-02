@@ -1,24 +1,32 @@
-import { projectIntegrationsSchema } from "@sdp/types/integrations";
+import { type Integration, integrationsSchema } from "@sdp/types/integrations";
 import { withOpenApi } from "./base";
 
-export const projectIntegrationsResponseSchema = withOpenApi(projectIntegrationsSchema, {
-  description:
-    "The project's integrations, grouped by family in a fixed order. A family this deployment does not run, or with no provider the project can use, is omitted. Each integration's `state` is `not_configured` (the project can set it up, in the listed `modes`), `provided` (SDP supplies it and the project sets nothing up), or `connected` (the project's own setup is active; `mode` says whether it runs on the deployment's provider account, `managed`, or the project's own, `byok`).",
-  example: {
-    projectId: "prj_sandbox01",
-    environment: "sandbox",
-    families: [
-      {
-        family: "custody",
-        integrations: [
-          { provider: "privy", category: "server", state: { status: "connected", mode: "byok" } },
-          {
-            provider: "fireblocks",
-            category: "institutional",
-            state: { status: "not_configured", modes: ["managed", "byok"] },
-          },
-        ],
-      },
-    ],
+const INTEGRATIONS_EXAMPLE_PROVIDERS = [
+  {
+    family: "custody",
+    provider: "privy",
+    modes: ["byok"],
+    unavailableModes: [{ mode: "managed", reason: "custody_mode_not_allowed" }],
+    setup: { status: "connected", mode: "byok" },
   },
+  {
+    family: "custody",
+    provider: "fireblocks",
+    modes: [],
+    unavailableModes: [
+      { mode: "managed", reason: "custody_mode_not_allowed" },
+      { mode: "byok", reason: "custody_provider_not_in_release_channel" },
+    ],
+    setup: { status: "not_connected" },
+  },
+  { family: "compliance", provider: "range", available: true },
+  { family: "ramps", provider: "moonpay", available: false, reason: "provider_not_entitled" },
+  { family: "earn", provider: "kamino", available: true },
+  { family: "rpc", provider: "helius", available: true },
+] as const satisfies readonly Integration[];
+
+/** The public document prunes families outside its release channel. */
+export const integrationsResponseSchema = withOpenApi(integrationsSchema, {
+  description: `Every provider this deployment's release channel publishes for your environment; a provider the channel leaves out is omitted, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in \`modes\`, each refused mode with the first failed check in \`unavailableModes\`, and in \`setup\` whether you already hold an active setup and in which mode. Every other provider entry carries \`available\`, plus \`reason\` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody \`modes\` include \`managed\` only in the Sandbox environment on a deployment that holds the provider's credentials; \`byok\` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.`,
+  example: { environment: "production", providers: INTEGRATIONS_EXAMPLE_PROVIDERS },
 });

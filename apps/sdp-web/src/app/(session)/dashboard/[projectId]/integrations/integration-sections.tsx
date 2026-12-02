@@ -1,18 +1,15 @@
 import { CUSTODY_PROVIDER_CATEGORY_DETAILS } from "@sdp/types/custody";
 import {
-  type ComplianceIntegration,
-  type IntegrationFamily,
-  type IntegrationState,
-  isConfigurableIntegrationStatus,
-  type ProjectIntegrationFamily,
-  type ProjectIntegrations,
-  type RampIntegration,
-  type RpcIntegration,
+  type Integration,
+  type IntegrationDisplayState,
+  type Integrations,
+  isConfigurableIntegrationDisplayState,
 } from "@sdp/types/integrations";
-import { VenetianMaskIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import { PRIVATE_CHANNELS_OVERVIEW_PATH } from "@/app/(session)/dashboard/[projectId]/integrations/private-channels/private-channels-routes";
-import { getCustodyProviderEntry } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import {
+  CUSTODY_PROVIDER_CATALOG,
+  getCustodyProviderEntry,
+} from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { ProviderBrandMark } from "@/components/provider-brand-mark";
 import type { DashboardFlags } from "@/flags/dashboard";
 import type { MessageKey } from "@/i18n/messages";
@@ -23,6 +20,7 @@ import {
   RAMP_BRAND_MARKS,
   RPC_BRAND_MARKS,
 } from "@/lib/provider-brand-marks";
+import { integrationDisplayState, type ListedIntegration } from "./integration-display-state";
 
 type Translate = ReturnType<typeof useTranslations>;
 
@@ -33,13 +31,23 @@ export interface IntegrationRow {
   description: string;
   icon: ReactNode;
   category: string | null;
-  state: IntegrationState;
+  state: IntegrationDisplayState;
   /** The provider's page; null when there is nothing for the project to configure. */
   href: string | null;
 }
 
+export type IntegrationSectionFamily = ListedIntegration["family"];
+
+/** The catalog's sections, in the order it draws them. */
+const INTEGRATION_SECTION_FAMILIES = [
+  "custody",
+  "rpc",
+  "ramps",
+  "compliance",
+] as const satisfies readonly IntegrationSectionFamily[];
+
 export interface IntegrationSection {
-  family: ProjectIntegrationFamily;
+  family: IntegrationSectionFamily;
   title: string;
   description: string;
   rows: IntegrationRow[];
@@ -59,12 +67,8 @@ export const INTEGRATION_FAMILY_COPY_KEYS = {
     title: "Shared.integrations.complianceTitle",
     description: "Shared.integrations.complianceDescription",
   },
-  private_channels: {
-    title: "Shared.integrations.privacyTitle",
-    description: "Shared.integrations.privacyDescription",
-  },
 } as const satisfies Record<
-  ProjectIntegrationFamily,
+  IntegrationSectionFamily,
   { title: MessageKey; description: MessageKey }
 >;
 
@@ -75,7 +79,7 @@ const RPC_PROVIDER_LABELS = {
   quicknode: "QuickNode",
   triton: "Triton",
   validationcloud: "Validation Cloud",
-} as const satisfies Record<RpcIntegration["provider"], string>;
+} as const satisfies Record<Extract<Integration, { family: "rpc" }>["provider"], string>;
 
 // Mark, name, category, state, chevron: one grid so every row's columns line up. A row with no
 // chevron spans its state across the chevron's track, so the state ends at the row's edge.
@@ -85,129 +89,149 @@ export const INTEGRATION_ROW_COLUMNS =
 const RAMP_PROVIDER_LABELS = {
   moonpay: "MoonPay",
   stripe: "Stripe",
-} as const satisfies Record<RampIntegration["provider"], string>;
+} as const satisfies Record<Extract<Integration, { family: "ramps" }>["provider"], string>;
 
 const RAMP_DESCRIPTION_KEYS = {
   moonpay: "Shared.integrations.rampMoonpayDescription",
   stripe: "Shared.integrations.rampStripeDescription",
-} as const satisfies Record<RampIntegration["provider"], MessageKey>;
+} as const satisfies Record<Extract<Integration, { family: "ramps" }>["provider"], MessageKey>;
 
 const COMPLIANCE_PROVIDER_LABELS = {
   range: "Range",
   elliptic: "Elliptic",
   trm: "TRM Labs",
   chainalysis: "Chainalysis",
-} as const satisfies Record<ComplianceIntegration["provider"], string>;
+} as const satisfies Record<Extract<Integration, { family: "compliance" }>["provider"], string>;
 
 const COMPLIANCE_DESCRIPTION_KEYS = {
   range: "Shared.integrations.complianceRangeDescription",
   elliptic: "Shared.integrations.complianceEllipticDescription",
   trm: "Shared.integrations.complianceTrmDescription",
   chainalysis: "Shared.integrations.complianceChainalysisDescription",
-} as const satisfies Record<ComplianceIntegration["provider"], MessageKey>;
+} as const satisfies Record<Extract<Integration, { family: "compliance" }>["provider"], MessageKey>;
 
-function hrefWhenConfigurable(state: IntegrationState, href: string): string | null {
-  return isConfigurableIntegrationStatus(state.status) ? href : null;
+function hrefWhenConfigurable(state: IntegrationDisplayState, href: string): string | null {
+  return isConfigurableIntegrationDisplayState(state) ? href : null;
 }
 
-function familyRows(family: IntegrationFamily, t: Translate): IntegrationRow[] {
-  switch (family.family) {
-    case "custody":
-      return family.integrations.map((integration) => {
-        const entry = getCustodyProviderEntry(integration.provider);
-        return {
-          key: `custody:${integration.provider}`,
-          provider: integration.provider,
-          label: entry.label,
-          description: t(entry.descriptionKey),
-          icon: <ProviderBrandMark size="list" mark={CUSTODY_BRAND_MARKS[integration.provider]} />,
-          category: t(CUSTODY_PROVIDER_CATEGORY_DETAILS[integration.category].labelKey),
-          state: integration.state,
-          href: hrefWhenConfigurable(
-            integration.state,
-            `/dashboard/integrations/${integration.provider}`
-          ),
-        };
-      });
+function integrationRow(
+  integration: ListedIntegration,
+  state: IntegrationDisplayState,
+  t: Translate
+): IntegrationRow {
+  switch (integration.family) {
+    case "custody": {
+      const entry = getCustodyProviderEntry(integration.provider);
+      return {
+        key: `custody:${integration.provider}`,
+        provider: integration.provider,
+        label: entry.label,
+        description: t(entry.descriptionKey),
+        icon: <ProviderBrandMark size="list" mark={CUSTODY_BRAND_MARKS[integration.provider]} />,
+        category: t(CUSTODY_PROVIDER_CATEGORY_DETAILS[entry.category].labelKey),
+        state,
+        href: hrefWhenConfigurable(state, `/dashboard/integrations/${integration.provider}`),
+      };
+    }
     case "rpc":
-      return family.integrations.map((integration) => ({
+      return {
         key: `rpc:${integration.provider}`,
         provider: integration.provider,
         label: RPC_PROVIDER_LABELS[integration.provider],
         description: t("Shared.integrations.rpcProviderDescription"),
         icon: <ProviderBrandMark size="list" mark={RPC_BRAND_MARKS[integration.provider]} />,
         category: null,
-        state: integration.state,
+        state,
         href: null,
-      }));
+      };
     case "ramps":
-      return family.integrations.map((integration) => ({
+      return {
         key: `ramps:${integration.provider}`,
         provider: integration.provider,
         label: RAMP_PROVIDER_LABELS[integration.provider],
         description: t(RAMP_DESCRIPTION_KEYS[integration.provider]),
         icon: <ProviderBrandMark size="list" mark={RAMP_BRAND_MARKS[integration.provider]} />,
         category: null,
-        state: integration.state,
+        state,
         href: null,
-      }));
+      };
     case "compliance":
-      return family.integrations.map((integration) => ({
+      return {
         key: `compliance:${integration.provider}`,
         provider: integration.provider,
         label: COMPLIANCE_PROVIDER_LABELS[integration.provider],
         description: t(COMPLIANCE_DESCRIPTION_KEYS[integration.provider]),
         icon: <ProviderBrandMark size="list" mark={COMPLIANCE_BRAND_MARKS[integration.provider]} />,
         category: null,
-        state: integration.state,
+        state,
         href: null,
-      }));
-    case "private_channels":
-      return family.integrations.map((integration) => ({
-        key: "private_channels",
-        provider: integration.provider,
-        label: t("Shared.dashboardShell.privateChannels"),
-        description: t("Shared.integrations.privateChannelsDescription"),
-        icon: (
-          <span
-            aria-hidden
-            className="inline-flex size-10 shrink-0 items-center justify-center rounded-full bg-fill-strong"
-          >
-            <VenetianMaskIcon className="size-5 text-secondary" strokeWidth={1.8} />
-          </span>
-        ),
-        category: null,
-        state: integration.state,
-        href: hrefWhenConfigurable(integration.state, PRIVATE_CHANNELS_OVERVIEW_PATH),
-      }));
+      };
     default: {
-      const exhaustive: never = family;
+      const exhaustive: never = integration;
+      throw new Error(`Unknown integration family: ${String(exhaustive)}`);
+    }
+  }
+}
+
+/** Where a row sits in its section: custody follows the provider catalog, every other family the read. */
+function sectionOrder(integration: ListedIntegration): number {
+  return integration.family === "custody"
+    ? CUSTODY_PROVIDER_CATALOG.findIndex((entry) => entry.id === integration.provider)
+    : 0;
+}
+
+/** The integration, or null when the integrations pages do not list its family. */
+function listedIntegration(integration: Integration): ListedIntegration | null {
+  switch (integration.family) {
+    case "custody":
+    case "rpc":
+    case "ramps":
+    case "compliance":
+      return integration;
+    case "earn":
+      return null;
+    default: {
+      const exhaustive: never = integration;
       throw new Error(`Unknown integration family: ${String(exhaustive)}`);
     }
   }
 }
 
 export function integrationSections(
-  integrations: ProjectIntegrations,
+  integrations: Integrations,
   t: Translate
 ): IntegrationSection[] {
-  return integrations.families.map((family) => ({
-    family: family.family,
-    title: t(INTEGRATION_FAMILY_COPY_KEYS[family.family].title),
-    description: t(INTEGRATION_FAMILY_COPY_KEYS[family.family].description),
-    rows: familyRows(family, t),
-  }));
+  const listed = integrations.providers.flatMap((integration) => {
+    const listedOne = listedIntegration(integration);
+    if (listedOne === null) return [];
+    const state = integrationDisplayState(listedOne);
+    return state === null ? [] : [{ integration: listedOne, state }];
+  });
+  return INTEGRATION_SECTION_FAMILIES.flatMap((family): IntegrationSection[] => {
+    const rows = listed
+      .filter(({ integration }) => integration.family === family)
+      .toSorted((a, b) => sectionOrder(a.integration) - sectionOrder(b.integration))
+      .map(({ integration, state }) => integrationRow(integration, state, t));
+    if (rows.length === 0) return [];
+    return [
+      {
+        family,
+        title: t(INTEGRATION_FAMILY_COPY_KEYS[family].title),
+        description: t(INTEGRATION_FAMILY_COPY_KEYS[family].description),
+        rows,
+      },
+    ];
+  });
 }
 
-/** The families this deployment runs, in the read's order; RPC runs everywhere. */
+/** The families this deployment runs, in the catalog's order; RPC runs everywhere. */
 export function integrationTabFamilies(
-  flags: Pick<DashboardFlags, "custody" | "ramps" | "compliance" | "privateChannels">
-): ProjectIntegrationFamily[] {
+  flags: Pick<DashboardFlags, "custody" | "ramps" | "compliance">
+): IntegrationSectionFamily[] {
   return [
     ...(flags.custody ? (["custody"] as const) : []),
     "rpc",
     ...(flags.ramps ? (["ramps"] as const) : []),
     ...(flags.compliance ? (["compliance"] as const) : []),
-    ...(flags.privateChannels ? (["private_channels"] as const) : []),
   ];
 }

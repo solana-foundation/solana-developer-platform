@@ -42,9 +42,11 @@ const SANDBOX_AVAILABILITY = availableCustodyProviders(
       { provider: "dfns", modes: ["managed"] },
       { provider: "privy", modes: ["managed", "byok"] },
     ],
+    connected: [],
     compliance: [],
     ramps: [],
     earn: [],
+    rpc: [],
   })
 );
 
@@ -52,9 +54,11 @@ const PRIVY_ONLY_AVAILABILITY = availableCustodyProviders(
   projectProviderAvailability({
     project: SANDBOX_PROJECT,
     custody: [{ provider: "privy", modes: ["managed", "byok"] }],
+    connected: [],
     compliance: [],
     ramps: [],
     earn: [],
+    rpc: [],
   })
 );
 
@@ -62,9 +66,11 @@ const PRODUCTION_AVAILABILITY = availableCustodyProviders(
   projectProviderAvailability({
     project: PRODUCTION_PROJECT,
     custody: [{ provider: "privy", modes: ["byok"] }],
+    connected: [],
     compliance: [],
     ramps: [],
     earn: [],
+    rpc: [],
   })
 );
 
@@ -75,9 +81,11 @@ const PRODUCTION_BYOK_PAIR_AVAILABILITY = availableCustodyProviders(
       { provider: "privy", modes: ["byok"] },
       { provider: "fireblocks", modes: ["byok"] },
     ],
+    connected: [],
     compliance: [],
     ramps: [],
     earn: [],
+    rpc: [],
   })
 );
 
@@ -701,9 +709,11 @@ describe("whose account", () => {
         projectProviderAvailability({
           project: PRODUCTION_PROJECT,
           custody: [{ provider: "fireblocks", modes: ["byok"] }],
+          connected: [],
           compliance: [],
           ramps: [],
           earn: [],
+          rpc: [],
         })
       ),
       environment: "production",
@@ -916,9 +926,11 @@ describe("whose account", () => {
             { provider: "privy", modes: ["managed", "byok"] },
             { provider: "fireblocks", modes: ["managed", "byok"] },
           ],
+          connected: [],
           compliance: [],
           ramps: [],
           earn: [],
+          rpc: [],
         })
       ),
       connections: [

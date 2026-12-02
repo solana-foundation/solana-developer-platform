@@ -1,15 +1,10 @@
 import { readdirSync, readFileSync } from "node:fs";
-import {
-  CUSTODY_PROVIDER_CATALOG_BY_ID,
-  CUSTODY_PROVIDERS,
-  PROVIDER_MODES,
-} from "@sdp/types/custody";
+import { CUSTODY_PROVIDER_CATALOG_BY_ID, CUSTODY_PROVIDERS } from "@sdp/types/custody";
 import {
   IDEMPOTENCY_REQUIRED_ROUTES,
   INTERNAL_IDEMPOTENCY_REQUIRED_ROUTES,
 } from "@sdp/types/idempotency-required-routes";
 import { RAMP_ONLY_TRANSFER_STATUSES } from "@sdp/types/payments";
-import { COMPLIANCE_PROVIDERS } from "@sdp/types/provider-access";
 import { SDP_RELEASE_CHANNEL_NAMES, SDP_RELEASE_CHANNELS } from "@sdp/types/release-channels";
 import type {
   OpenAPIObject,
@@ -79,53 +74,6 @@ function getWalletListItemSchema(value: unknown): TestJsonSchema {
 }
 
 const OPERATION_METHODS = ["get", "put", "post", "delete", "patch"] as const;
-
-const integrationStatesDocumentSchema = z.object({
-  get: z.object({
-    responses: z.object({
-      200: z.object({
-        content: z.object({
-          "application/json": z.object({
-            schema: z.object({
-              properties: z.object({
-                data: z.object({
-                  properties: z.object({
-                    families: z.object({
-                      items: z.object({
-                        oneOf: z.array(
-                          z.object({
-                            properties: z.object({
-                              integrations: z.object({
-                                items: z.object({
-                                  properties: z.object({
-                                    state: z.object({
-                                      oneOf: z.array(
-                                        z.object({
-                                          properties: z.object({
-                                            status: z.object({ enum: z.array(z.string()) }),
-                                            modes: z.unknown().optional(),
-                                          }),
-                                        })
-                                      ),
-                                    }),
-                                  }),
-                                }),
-                              }),
-                            }),
-                          })
-                        ),
-                      }),
-                    }),
-                  }),
-                }),
-              }),
-            }),
-          }),
-        }),
-      }),
-    }),
-  }),
-});
 
 const errorEnvelopeResponseSchema = z.object({
   content: z.object({
@@ -213,7 +161,7 @@ describe("OpenAPI spec", () => {
   });
 
   // Keys are credentials, not administrators (HOO-2099): key, member, project
-  // member and organization administration answer a signed-in person only.
+  // and organization administration answer a signed-in person only.
   it("documents administration as Clerk-session only and keeps it out of the public document", () => {
     const doc = createOpenApiDocument();
     const publicDocument = createPublicOpenApiDocument(EXPERIMENTAL);
@@ -224,6 +172,8 @@ describe("OpenAPI spec", () => {
       ["/v1/api-keys/{keyId}", "patch"],
       ["/v1/api-keys/{keyId}", "delete"],
       ["/v1/api-keys/{keyId}/rotate", "post"],
+      ["/v1/projects", "get"],
+      ["/v1/projects/{projectId}", "get"],
       ["/v1/projects/{projectId}/api-keys", "get"],
       ["/v1/projects/{projectId}/api-keys", "post"],
       ["/v1/projects/{projectId}/members", "get"],
@@ -644,7 +594,7 @@ describe("OpenAPI spec", () => {
     expect(doc.tags?.map((tag) => tag.name)).toEqual([
       "Health",
       "Wallets",
-      "Projects",
+      "Integrations",
       "Issuance",
       "Payments",
       "Compliance",
@@ -655,6 +605,11 @@ describe("OpenAPI spec", () => {
 
     expect(doc.paths?.["/v1/organizations/{orgId}"]).toBeUndefined();
     expect(doc.paths?.["/v1/members"]).toBeUndefined();
+    // Projects are a dashboard concept; an API key reads its integrations instead.
+    expect(
+      Object.keys(doc.paths ?? {}).filter((path) => /^\/v1\/projects(\/|$)/.test(path))
+    ).toEqual([]);
+    expect(doc.paths?.["/v1/integrations"]?.get).toBeDefined();
     expect(doc.paths?.["/admin/onboarding-allowlist"]).toBeUndefined();
     expect(doc.paths?.["/v1/onboarding/status"]).toBeUndefined();
     expect(doc.components?.securitySchemes?.adminKey).toBeUndefined();
@@ -838,24 +793,6 @@ describe("OpenAPI spec", () => {
     );
   });
 
-  it("publishes every family's not configured modes as one or more, with no upper bound", () => {
-    const document = createPublicOpenApiDocument(EXPERIMENTAL);
-    const families = integrationStatesDocumentSchema.parse(document.paths["/v1/integrations"]).get
-      .responses[200].content["application/json"].schema.properties.data.properties.families.items
-      .oneOf;
-    const notConfiguredModes = families
-      .flatMap((family) => family.properties.integrations.items.properties.state.oneOf)
-      .filter((state) => state.properties.status.enum.includes("not_configured"))
-      .map((state) => state.properties.modes);
-    const oneOrMoreModes = {
-      type: "array",
-      items: { type: "string", enum: [...PROVIDER_MODES] },
-      minItems: 1,
-    };
-
-    expect(notConfiguredModes).toEqual(families.map(() => oneOrMoreModes));
-  });
-
   it("drops a custody provider's own transfer fields where the channel does not publish it", () => {
     const transfer = (releaseChannel: "stable" | "experimental") =>
       JSON.stringify(
@@ -869,26 +806,6 @@ describe("OpenAPI spec", () => {
     expect(transfer("experimental")).toContain('"fireblocks"');
     expect(transfer("experimental")).not.toContain("x-sdp-custody-provider");
   });
-
-  // Provider availability lists every family in one response, so a channel
-  // without Compliance must name neither the family nor its providers there,
-  // in values or prose; the runtime response omits those entries to match.
-  for (const releaseChannel of SDP_RELEASE_CHANNEL_NAMES) {
-    it(`${releaseChannel}: names Compliance in provider availability only when the channel runs it`, () => {
-      const operation = createPublicOpenApiDocument({ releaseChannel }).paths?.[
-        "/v1/projects/{projectId}/provider-availability"
-      ]?.get;
-      expect(operation).toBeDefined();
-      const published = JSON.stringify(operation);
-      const runsCompliance = SDP_RELEASE_CHANNELS[releaseChannel].includes("compliance");
-      const complianceValues = ["compliance", ...COMPLIANCE_PROVIDERS];
-
-      expect(complianceValues.filter((value) => published.includes(`"${value}"`))).toEqual(
-        runsCompliance ? complianceValues : []
-      );
-      expect(/compliance/i.test(published)).toBe(runsCompliance);
-    });
-  }
 
   // A deployment stores values a narrower channel no longer documents (a key
   // saved with `tokens:read` before a downgrade, or created on another
@@ -949,7 +866,7 @@ describe("OpenAPI spec", () => {
     expect(stable.tags?.map((tag) => tag.name)).toEqual([
       "Health",
       "Wallets",
-      "Projects",
+      "Integrations",
       "Payments",
       "Counterparties",
     ]);

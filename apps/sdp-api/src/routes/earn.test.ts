@@ -158,10 +158,9 @@ describe("Earn core HTTP surface", () => {
       expect((await get(`/v1/earn${path}`)).status, path).toBe(404);
   });
 
-  it("keeps discovery privately cacheable and applies keyed middleware once", async () => {
+  it("serves discovery to an allowed origin and charges the key's rate limit once", async () => {
     const response = await get("/v1/earn/discovery", { Origin: "http://localhost:3000" });
     expect(response.status).toBe(200);
-    expect(response.headers.get("cache-control")).toBe("private, max-age=30");
     expect(response.headers.get("access-control-allow-origin")).toBe("http://localhost:3000");
     expect(await readRateLimitCount(env, key.id)).toBe(1);
   });

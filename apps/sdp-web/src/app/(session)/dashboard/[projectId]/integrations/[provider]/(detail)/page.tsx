@@ -1,10 +1,7 @@
 import { auth } from "@clerk/nextjs/server";
-import type { ProjectProviderAvailability } from "@sdp/types/provider-access";
+import type { Integrations } from "@sdp/types/integrations";
 import { notFound, redirect } from "next/navigation";
-import {
-  fetchProjectIntegrations,
-  findCustodyIntegration,
-} from "@/app/(session)/dashboard/[projectId]/integrations/project-integrations.data";
+import { findCustodyIntegration } from "@/app/(session)/dashboard/[projectId]/integrations/project-integrations.data";
 import type { OnboardingStatusResponse } from "@/app/(session)/dashboard/[projectId]/onboarding-status";
 import {
   buildConnectionsPageUrl,
@@ -105,12 +102,12 @@ async function getCustodyConnections(
 /**
  * Connections exist only where a tenant installs its own credentials from the
  * Dashboard (`self_service` in the catalog), and only while the project may set
- * the provider up in `byok` mode. The integration state cannot say that for a
- * provider connected in `managed` mode, so this asks the availability read.
+ * the provider up in `byok` mode. The display state cannot say that for a
+ * provider connected in `managed` mode, so this asks the provider's modes.
  */
 function resolveConnectionsProvider(
   provider: KnownCustodyProvider,
-  availability: ProjectProviderAvailability
+  availability: Integrations
 ): KnownCustodyProvider | null {
   return offersCustodyMode(availability, provider, "byok") &&
     providerSupportsStoredCredentialSetup(provider)
@@ -165,17 +162,16 @@ export default async function IntegrationDetailPage({
   }
 
   const { dashboardAccess, projectClient } = await resolveRequestContext();
-  const [integrations, availability, resolvedSearchParams] = await Promise.all([
-    fetchProjectIntegrations(projectClient),
+  const [integrations, resolvedSearchParams] = await Promise.all([
     fetchProjectProviderAvailability(projectClient),
     searchParams,
   ]);
-  const integration = findCustodyIntegration(integrations, provider);
-  if (!integration) {
+  const displayed = findCustodyIntegration(integrations, provider);
+  if (!displayed) {
     notFound();
   }
 
-  const connectionsProvider = resolveConnectionsProvider(provider, availability);
+  const connectionsProvider = resolveConnectionsProvider(provider, integrations);
   const connectionsRead = connectionsProvider
     ? await getCustodyConnections(
         projectClient.request,
@@ -201,7 +197,8 @@ export default async function IntegrationDetailPage({
 
   return (
     <IntegrationDetailView
-      integration={integration}
+      integration={displayed.integration}
+      state={displayed.state}
       custodyConnections={connectionsRead?.context ?? null}
       canManageCustody={dashboardAccess.capabilities.canManageCustody}
     />

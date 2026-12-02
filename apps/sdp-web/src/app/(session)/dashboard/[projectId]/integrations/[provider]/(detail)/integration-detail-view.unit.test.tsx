@@ -1,4 +1,3 @@
-import type { CustodyIntegration } from "@sdp/types/integrations";
 import {
   isModuleInReleaseChannel,
   SDP_RAMP_PROVIDER_MATURITY,
@@ -6,6 +5,7 @@ import {
 } from "@sdp/types/release-channels";
 import { prerender } from "react-dom/static";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { DisplayedCustodyIntegration } from "@/app/(session)/dashboard/[projectId]/integrations/project-integrations.data";
 import {
   type CustodyConnectionListItem,
   summarizeProviderConnections,
@@ -25,29 +25,34 @@ vi.mock(
 
 const PROJECT_PATH = `/dashboard/${SANDBOX_PROJECT.id}`;
 
-const PRIVY_CONNECTED: CustodyIntegration = {
-  provider: "privy",
-  category: "server",
+function notConfigured(
+  provider: DisplayedCustodyIntegration["integration"]["provider"]
+): DisplayedCustodyIntegration {
+  return {
+    integration: {
+      family: "custody",
+      provider,
+      modes: ["managed"],
+      unavailableModes: [],
+      setup: { status: "not_connected" },
+    },
+    state: { status: "not_configured", modes: ["managed"] },
+  };
+}
+
+const PRIVY_CONNECTED: DisplayedCustodyIntegration = {
+  integration: {
+    family: "custody",
+    provider: "privy",
+    modes: ["managed"],
+    unavailableModes: [],
+    setup: { status: "connected", mode: "managed" },
+  },
   state: { status: "connected", mode: "managed" },
 };
-
-const PARA_NOT_CONFIGURED: CustodyIntegration = {
-  provider: "para",
-  category: "server",
-  state: { status: "not_configured", modes: ["managed"] },
-};
-
-const FIREBLOCKS_PROVIDED: CustodyIntegration = {
-  provider: "fireblocks",
-  category: "institutional",
-  state: { status: "provided", modes: ["managed"] },
-};
-
-const ANCHORAGE_NOT_CONFIGURED: CustodyIntegration = {
-  provider: "anchorage",
-  category: "institutional",
-  state: { status: "not_configured", modes: ["managed"] },
-};
+const PARA_NOT_CONFIGURED = notConfigured("para");
+const FIREBLOCKS_NOT_CONFIGURED = notConfigured("fireblocks");
+const ANCHORAGE_NOT_CONFIGURED = notConfigured("anchorage");
 
 function makeConnection(id: string, isRuntimeExecutionAllowed: boolean): CustodyConnectionListItem {
   return {
@@ -64,12 +69,12 @@ function makeConnection(id: string, isRuntimeExecutionAllowed: boolean): Custody
 }
 
 async function render({
-  integration,
+  displayed,
   releaseChannel,
   canManageCustody,
   custodyConnections,
 }: {
-  integration: CustodyIntegration;
+  displayed: DisplayedCustodyIntegration;
   releaseChannel: SdpReleaseChannel;
   canManageCustody: boolean;
   custodyConnections: CustodyConnectionsContext;
@@ -78,7 +83,8 @@ async function render({
   const { prelude } = await prerender(
     <I18nProvider locale="en" messages={getMessages("en")}>
       <IntegrationDetailView
-        integration={integration}
+        integration={displayed.integration}
+        state={displayed.state}
         custodyConnections={custodyConnections}
         canManageCustody={canManageCustody}
       />
@@ -88,11 +94,11 @@ async function render({
 }
 
 function renderWithoutConnections(
-  integration: CustodyIntegration,
+  displayed: DisplayedCustodyIntegration,
   canManageCustody: boolean
 ): Promise<string> {
   return render({
-    integration,
+    displayed,
     releaseChannel: "experimental",
     canManageCustody,
     custodyConnections: null,
@@ -146,7 +152,7 @@ describe("IntegrationDetailView", () => {
   it("puts the signing count in the band and the list below it, with no band action", async () => {
     const signing = makeConnection("conn_test_a91c", true);
     const markup = await render({
-      integration: PRIVY_CONNECTED,
+      displayed: PRIVY_CONNECTED,
       releaseChannel: "experimental",
       canManageCustody: true,
       custodyConnections: {
@@ -167,7 +173,7 @@ describe("IntegrationDetailView", () => {
 
   it("tells a viewer who cannot read connections why, without a band action", async () => {
     const markup = await render({
-      integration: PRIVY_CONNECTED,
+      displayed: PRIVY_CONNECTED,
       releaseChannel: "experimental",
       canManageCustody: false,
       custodyConnections: "restricted",
@@ -193,7 +199,7 @@ describe("IntegrationDetailView", () => {
     const docsOn = async (releaseChannel: SdpReleaseChannel) =>
       /href="([^"]*)"[^>]*>View documentation</.exec(
         await render({
-          integration: FIREBLOCKS_PROVIDED,
+          displayed: FIREBLOCKS_NOT_CONFIGURED,
           releaseChannel,
           canManageCustody: true,
           custodyConnections: null,
@@ -209,7 +215,7 @@ describe("IntegrationDetailView", () => {
     const labels = getMessages("en").DashboardCustody;
     const usesOn = async (releaseChannel: SdpReleaseChannel) => {
       const markup = await render({
-        integration: PRIVY_CONNECTED,
+        displayed: PRIVY_CONNECTED,
         releaseChannel,
         canManageCustody: true,
         custodyConnections: null,

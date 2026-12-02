@@ -224,7 +224,6 @@ describe("buildApiReference", () => {
         paths: {
           ...publicDocument.paths,
           "/v1/projects/{projectId}": {
-            ...publicDocument.paths["/v1/projects/{projectId}"],
             patch: { ...internalProjectUpdate, security: [{ apiKeyAuth: [] }] },
           },
         },
@@ -279,7 +278,7 @@ describe("buildApiReference", () => {
         return property.schema;
       }, body.schema);
     };
-    const providers = responseField("getProjectProviderAvailability", "200", "data", "providers");
+    const providers = responseField("listIntegrations", "200", "data", "providers");
     expect(providers.items?.variantMode).toBe("oneOf");
     expect(providers.items?.variants[0]?.title).toBe('family: "custody"');
     // A family's entry is a oneOf of its own, which both its variants pin to that family.

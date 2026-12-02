@@ -21,7 +21,6 @@ import {
 import { addressScreeningResponseSchema } from "@/openapi/schemas/compliance";
 import {
   counterpartyAccountResponseSchema,
-  counterpartyFieldOptionsResponseSchema,
   counterpartyRequirementsResponseSchema,
   counterpartyResponseSchema,
   listCounterpartiesResponseSchema,
@@ -44,7 +43,7 @@ import {
   listDvpInboundTradesResponseSchema,
   listDvpTradesResponseSchema,
 } from "@/openapi/schemas/dvp";
-import { projectIntegrationsResponseSchema } from "@/openapi/schemas/integrations";
+import { integrationsResponseSchema } from "@/openapi/schemas/integrations";
 import {
   executeBurnResponseSchema,
   executeForceBurnResponseSchema,
@@ -113,7 +112,6 @@ import {
   listProjectApiKeysResponseSchema,
   listProjectMembersResponseSchema,
   listProjectsResponseSchema,
-  projectProviderAvailabilityResponseSchema,
   projectResponseSchema,
 } from "@/openapi/schemas/projects";
 
@@ -148,9 +146,6 @@ export const listDvpInboundTradesResponse = successResponseSchema(
 );
 
 export const counterpartyResponse = successResponseSchema(counterpartyResponseSchema);
-export const counterpartyFieldOptionsResponse = successResponseSchema(
-  counterpartyFieldOptionsResponseSchema
-);
 export const counterpartyRequirementsResponse = successResponseSchema(
   counterpartyRequirementsResponseSchema
 );
@@ -167,10 +162,7 @@ export const projectResponse = successResponseSchema(projectResponseSchema);
 export const listProjectsResponse = successResponseSchema(listProjectsResponseSchema);
 export const listProjectMembersResponse = successResponseSchema(listProjectMembersResponseSchema);
 export const listProjectApiKeysResponse = successResponseSchema(listProjectApiKeysResponseSchema);
-export const projectIntegrationsResponse = successResponseSchema(projectIntegrationsResponseSchema);
-export const projectProviderAvailabilityResponse = successResponseSchema(
-  projectProviderAvailabilityResponseSchema
-);
+export const integrationsResponse = successResponseSchema(integrationsResponseSchema);
 
 export const tokenResponse = successResponseSchema(tokenResponseSchema);
 export const tokenWithAssetProfileResponse = successResponseSchema(

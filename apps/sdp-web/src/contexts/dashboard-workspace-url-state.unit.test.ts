@@ -57,7 +57,7 @@ describe("dashboard workspace tab URL state", () => {
     ).toBe(true);
   });
 
-  it.each(["custody", "rpc", "ramps", "compliance", "private_channels"])(
+  it.each(["custody", "rpc", "ramps", "compliance"])(
     "keeps the %s family tab a link to Integrations opens from another page",
     (tab) => {
       expect(

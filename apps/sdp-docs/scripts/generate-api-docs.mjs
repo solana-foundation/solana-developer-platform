@@ -46,7 +46,7 @@ const writeJson = async (filePath, value) => {
 };
 
 // Families every release channel runs, so every build must render them.
-const ALWAYS_PUBLIC_TAG_SLUGS = ["health", "wallets", "projects"];
+const ALWAYS_PUBLIC_TAG_SLUGS = ["health", "wallets", "integrations"];
 
 /** The dedicated page for one API family. */
 const familyHref = (family) => `/docs/reference/api/${slugify(family.name)}`;

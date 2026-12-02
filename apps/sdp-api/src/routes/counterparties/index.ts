@@ -14,7 +14,6 @@ import {
   archiveCounterparty,
   createCounterparty,
   getCounterparty,
-  getCounterpartyFieldOptions,
   getCounterpartyRequirements,
   listCounterparties,
   listProjectCounterpartyAccounts,
@@ -41,11 +40,6 @@ counterparties.use("/:counterpartyId/provider-accounts/*", requireModule("ramps"
 counterparties.use("*", unifiedAuthMiddleware());
 counterparties.use("*", projectContextMiddleware());
 
-counterparties.get(
-  "/field-options",
-  requireAction("counterparties.read"),
-  getCounterpartyFieldOptions
-);
 counterparties.get(
   "/accounts",
   requireAction("counterparties.read"),

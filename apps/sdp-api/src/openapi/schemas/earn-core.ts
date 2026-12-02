@@ -28,9 +28,11 @@ export const earnDiscoveryResponseSchema = successResponseSchema(
             source: z.object({ provider: z.string(), providerReference: z.string() }),
           }),
           capabilities: z.object({
-            deposit: z.boolean(),
+            deposit: z.boolean().openapi({
+              description:
+                "Whether SDP can deposit into this strategy. Whether a given deposit is accepted (strategy paused, vault cap, wallet eligibility) is checked when you prepare it with POST /v1/earn/deposit.",
+            }),
             withdraw: z.boolean(),
-            admission: z.literal("evaluated_on_prepare"),
             depositUnavailableReason: z
               .enum(["catalogue_only", "adapter_unavailable", "region_unavailable"])
               .optional()

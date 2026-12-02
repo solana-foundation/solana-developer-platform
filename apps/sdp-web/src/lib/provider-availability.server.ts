@@ -1,23 +1,17 @@
-import {
-  type ProjectProviderAvailability,
-  projectProviderAvailabilitySchema,
-} from "@sdp/types/provider-access";
-import { requestProjectId, type SdpApiClient } from "@/lib/sdp-api";
+import { type Integrations, integrationsSchema } from "@sdp/types/integrations";
+import type { SdpApiClient } from "@/lib/sdp-api";
 
 /**
  * Reads which providers the request's project can use, and how, from
- * `GET /v1/projects/:projectId/provider-availability`.
+ * `GET /v1/integrations`.
  *
  * @param client - The client scoped to the request's project.
  * @returns The project's environment and every provider the deployment's
- *   public API publishes, with its availability for the project.
+ *   public API publishes, with its availability for the project, each custody
+ *   provider's setup, and the managed RPC pool.
  */
 export async function fetchProjectProviderAvailability(
   client: SdpApiClient
-): Promise<ProjectProviderAvailability> {
-  const projectId = await requestProjectId();
-  const body = await client.fetch<unknown>(
-    `/v1/projects/${encodeURIComponent(projectId)}/provider-availability`
-  );
-  return projectProviderAvailabilitySchema.parse(body);
+): Promise<Integrations> {
+  return integrationsSchema.parse(await client.fetch<unknown>("/v1/integrations"));
 }
