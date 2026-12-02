@@ -431,6 +431,36 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     });
   });
 
+  it("records a signature as withheld when the caller stops waiting while its status is being recorded", async () => {
+    const caller = new AbortController();
+    const transaction = await sponsoredTransaction("signed during record");
+    const signature = await signBytes(WALLET_KEYS.privateKey, transaction.messageBytes);
+    providerFetch.mockResolvedValueOnce(fireblocksAnswer("SIGNED", signedMessage(signature)));
+    const recorded = deferred<boolean>();
+    vi.spyOn(FireblocksProposalsRepository.prototype, "observe").mockImplementationOnce(
+      async (...status) => {
+        const authorized = await proposalsRepository().observe(...status);
+        caller.abort(new Error("the caller stopped"));
+        recorded.resolve(authorized);
+        return authorized;
+      }
+    );
+    const signer = await byokSigner();
+
+    await expect(
+      signer.signTransactions([transaction], { abortSignal: caller.signal })
+    ).rejects.toThrow("the caller stopped");
+
+    await expect(recorded.promise).resolves.toBe(true);
+    const proposal = await proposalOnce((row) => row.state.authorizationState === "refused");
+    expect(proposal.state).toMatchObject({
+      providerPhase: "signed",
+      providerStatus: "SIGNED",
+      authorizationState: "refused",
+      refusal: { reason: "request_ended" },
+    });
+  });
+
   it("withholds a signature recorded elsewhere while the withdrawal's cancellation is in flight", async () => {
     const caller = new AbortController();
     const recorded = deferred<void>();

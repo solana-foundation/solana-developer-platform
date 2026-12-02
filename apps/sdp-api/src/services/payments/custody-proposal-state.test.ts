@@ -660,6 +660,23 @@ describe("sign-only lifecycle", () => {
     }
   );
 
+  it("withholds a recorded signature when the request ends after it was recorded", () => {
+    const signed = transitionCustodyProposal("sign_only", pending(), observation("signed", LATER));
+    if ("rejected" in signed) throw new Error(signed.rejected);
+    const stopped = transitionCustodyProposal("sign_only", signed.next, {
+      type: "admission_refused",
+      at: LAST,
+      reason: "request_ended",
+      message: "Signing stopped",
+    });
+    if ("rejected" in stopped) throw new Error(stopped.rejected);
+    expect(stopped.next).toMatchObject({
+      providerPhase: "signed",
+      authorizationState: "refused",
+      refusal: { reason: "request_ended" },
+    });
+  });
+
   it("never emits a payment projection or intent closure for any sign-only outcome", () => {
     for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES) {
       const result = transitionCustodyProposal("sign_only", pending(), observation(phase, LATER));
