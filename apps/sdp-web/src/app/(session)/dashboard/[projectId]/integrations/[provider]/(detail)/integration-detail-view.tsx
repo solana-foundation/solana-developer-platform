@@ -1,5 +1,5 @@
 import type { CustodyProviderUseCase, CustodyWalletSummary } from "@sdp/types/custody";
-import type { CustodyIntegration, IntegrationState } from "@sdp/types/integrations";
+import type { CustodyIntegration } from "@sdp/types/integrations";
 import { isCustodyProviderInReleaseChannel, type SdpModule } from "@sdp/types/release-channels";
 import { Button } from "@sdp/ui/button";
 import Link from "next/link";
@@ -7,6 +7,10 @@ import {
   CustodyConnectionsSection,
   CustodyConnectionsSigningLine,
 } from "@/app/(session)/dashboard/[projectId]/integrations/custody-connections-section";
+import type {
+  IntegrationDisplayState,
+  IntegrationDisplayStatus,
+} from "@/app/(session)/dashboard/[projectId]/integrations/integration-display-state";
 import type {
   ConnectionsFilters,
   ConnectionsPageResult,
@@ -73,7 +77,7 @@ const STATE_BANDS = {
   provided: { tone: "neutral", key: "Shared.integrations.stateProvided" },
   not_configured: { tone: "neutral", key: "Shared.integrations.stateNotConfigured" },
 } as const satisfies Record<
-  IntegrationState["status"],
+  IntegrationDisplayStatus,
   { tone: StateBandTone; key: Parameters<Translate>[0] }
 >;
 
@@ -117,6 +121,7 @@ function setUpBy(entry: CustodyProviderCatalogEntry, t: Translate) {
  */
 async function resolveBandAction(
   integration: CustodyIntegration,
+  state: IntegrationDisplayState,
   hasConnections: boolean,
   canManageCustody: boolean,
   t: Translate
@@ -124,29 +129,34 @@ async function resolveBandAction(
   if (hasConnections) {
     return null;
   }
-  if (integration.state.status === "connected") {
-    return (
-      <Button asChild size="sm" variant="outline">
-        <Link href={await requestProjectHref("/dashboard/wallets")}>
-          {t("Shared.integrations.ctaManage")}
-        </Link>
-      </Button>
-    );
+  switch (state.status) {
+    case "connected":
+      return (
+        <Button asChild size="sm" variant="outline">
+          <Link href={await requestProjectHref("/dashboard/wallets")}>
+            {t("Shared.integrations.ctaManage")}
+          </Link>
+        </Button>
+      );
+    case "not_configured":
+      return canManageCustody ? (
+        <Button asChild size="sm">
+          <Link
+            href={
+              await requestProjectHref(`/dashboard/wallets/setup?provider=${integration.provider}`)
+            }
+          >
+            {t("Shared.integrations.ctaConfigure")}
+          </Link>
+        </Button>
+      ) : null;
+    case "provided":
+      return null;
+    default: {
+      const exhaustive: never = state;
+      throw new Error(`Unknown integration state: ${String(exhaustive)}`);
+    }
   }
-  if (integration.state.status === "not_configured" && canManageCustody) {
-    return (
-      <Button asChild size="sm">
-        <Link
-          href={
-            await requestProjectHref(`/dashboard/wallets/setup?provider=${integration.provider}`)
-          }
-        >
-          {t("Shared.integrations.ctaConfigure")}
-        </Link>
-      </Button>
-    );
-  }
-  return null;
 }
 
 function DetailsBlock({ entry, t }: { entry: CustodyProviderCatalogEntry; t: Translate }) {
@@ -226,16 +236,18 @@ function DetailsBlock({ entry, t }: { entry: CustodyProviderCatalogEntry; t: Tra
  */
 export async function IntegrationDetailView({
   integration,
+  state,
   custodyConnections,
   canManageCustody,
 }: {
   integration: CustodyIntegration;
+  state: IntegrationDisplayState;
   custodyConnections: CustodyConnectionsContext;
   canManageCustody: boolean;
 }) {
   const t = await getTranslations();
   const entry = getCustodyProviderEntry(integration.provider);
-  const band = STATE_BANDS[integration.state.status];
+  const band = STATE_BANDS[state.status];
   const connections =
     custodyConnections && custodyConnections !== "restricted" ? custodyConnections : null;
 
@@ -246,7 +258,13 @@ export async function IntegrationDetailView({
           tone={band.tone}
           state={t(band.key)}
           action={
-            await resolveBandAction(integration, custodyConnections !== null, canManageCustody, t)
+            await resolveBandAction(
+              integration,
+              state,
+              custodyConnections !== null,
+              canManageCustody,
+              t
+            )
           }
         >
           {connections ? (

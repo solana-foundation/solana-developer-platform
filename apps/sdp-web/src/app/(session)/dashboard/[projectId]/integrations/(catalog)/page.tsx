@@ -1,12 +1,11 @@
 import { auth } from "@clerk/nextjs/server";
-import type { IntegrationFamily } from "@sdp/types/integrations";
+import type { Integration } from "@sdp/types/integrations";
 import type { RampProviderId } from "@sdp/types/provider-access";
 import { redirect } from "next/navigation";
 import { IntegrationsCatalog } from "@/app/(session)/dashboard/[projectId]/integrations/integrations-catalog";
-import { fetchProjectIntegrations } from "@/app/(session)/dashboard/[projectId]/integrations/project-integrations.data";
 import type { OnboardingStatusResponse } from "@/app/(session)/dashboard/[projectId]/onboarding-status";
-import { privateChannels } from "@/flags";
 import { getOfferedRampProviders } from "@/flags/ramps";
+import { fetchProjectProviderAvailability } from "@/lib/provider-availability.server";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { createRequestScopedSdpApiClients } from "@/lib/sdp-api";
 
@@ -29,9 +28,8 @@ export default async function IntegrationsPage() {
   if (!onboarding.linked || !onboarding.organization) {
     redirect("/dashboard");
   }
-  const [integrations, privateChannelsEnabled, offeredRampProviders] = await Promise.all([
-    trace.step("fetch_integrations", () => fetchProjectIntegrations(projectClient)),
-    privateChannels(),
+  const [integrations, offeredRampProviders] = await Promise.all([
+    trace.step("fetch_integrations", () => fetchProjectProviderAvailability(projectClient)),
     getOfferedRampProviders(),
   ]);
 
@@ -41,28 +39,19 @@ export default async function IntegrationsPage() {
     <IntegrationsCatalog
       integrations={{
         ...integrations,
-        families: integrations.families.flatMap((family) =>
-          familyForViewer(family, { privateChannelsEnabled, offeredRampProviders })
+        providers: integrations.providers.filter((integration) =>
+          isOfferedToViewer(integration, offeredRampProviders)
         ),
       }}
     />
   );
 }
 
-// Private Channels and each ramp provider also have per-user flag targeting the API
-// cannot see, so the page drops whatever those flags leave out for this viewer.
-function familyForViewer(
-  family: IntegrationFamily,
-  flags: { privateChannelsEnabled: boolean; offeredRampProviders: readonly RampProviderId[] }
-): IntegrationFamily[] {
-  if (family.family === "private_channels") {
-    return flags.privateChannelsEnabled ? [family] : [];
-  }
-  if (family.family === "ramps") {
-    const integrations = family.integrations.filter((integration) =>
-      flags.offeredRampProviders.includes(integration.provider)
-    );
-    return integrations.length > 0 ? [{ ...family, integrations }] : [];
-  }
-  return [family];
+// Each ramp provider also has per-user flag targeting the API cannot see, so the page
+// drops whatever those flags leave out for this viewer.
+function isOfferedToViewer(
+  integration: Integration,
+  offeredRampProviders: readonly RampProviderId[]
+): boolean {
+  return integration.family !== "ramps" || offeredRampProviders.includes(integration.provider);
 }

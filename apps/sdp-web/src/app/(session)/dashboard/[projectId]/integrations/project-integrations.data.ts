@@ -1,19 +1,22 @@
-import {
-  type CustodyIntegration,
-  type ProjectIntegrations,
-  projectIntegrationsSchema,
-} from "@sdp/types/integrations";
+import type { CustodyIntegration, Integrations } from "@sdp/types/integrations";
 import type { KnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
-import type { SdpApiClient } from "@/lib/sdp-api";
+import { type IntegrationDisplayState, integrationDisplayState } from "./integration-display-state";
 
-export async function fetchProjectIntegrations(client: SdpApiClient): Promise<ProjectIntegrations> {
-  return projectIntegrationsSchema.parse(await client.fetch<unknown>("/v1/integrations"));
+export interface DisplayedCustodyIntegration {
+  integration: CustodyIntegration;
+  state: IntegrationDisplayState;
 }
 
+/** The custody provider with the state the catalog lists it in, or null when the catalog does not list it. */
 export function findCustodyIntegration(
-  integrations: ProjectIntegrations,
+  integrations: Integrations,
   provider: KnownCustodyProvider
-): CustodyIntegration | null {
-  const custody = integrations.families.find((family) => family.family === "custody");
-  return custody?.integrations.find((integration) => integration.provider === provider) ?? null;
+): DisplayedCustodyIntegration | null {
+  for (const integration of integrations.providers) {
+    if (integration.family === "custody" && integration.provider === provider) {
+      const state = integrationDisplayState(integration);
+      return state === null ? null : { integration, state };
+    }
+  }
+  return null;
 }
