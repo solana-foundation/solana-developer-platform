@@ -1,5 +1,9 @@
 import type { CustodyProviderUseCase, CustodyWalletSummary } from "@sdp/types/custody";
-import type { CustodyIntegration } from "@sdp/types/integrations";
+import type {
+  CustodyIntegration,
+  IntegrationDisplayState,
+  IntegrationDisplayStatus,
+} from "@sdp/types/integrations";
 import { isCustodyProviderInReleaseChannel, type SdpModule } from "@sdp/types/release-channels";
 import { Button } from "@sdp/ui/button";
 import Link from "next/link";
@@ -7,10 +11,6 @@ import {
   CustodyConnectionsSection,
   CustodyConnectionsSigningLine,
 } from "@/app/(session)/dashboard/[projectId]/integrations/custody-connections-section";
-import type {
-  IntegrationDisplayState,
-  IntegrationDisplayStatus,
-} from "@/app/(session)/dashboard/[projectId]/integrations/integration-display-state";
 import type {
   ConnectionsFilters,
   ConnectionsPageResult,

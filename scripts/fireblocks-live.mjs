@@ -26,17 +26,14 @@ export function validateConfig(config) {
   const rpc = new URL(config.rpcUrl);
   assert.equal(rpc.protocol, "https:", "Use your HTTPS mainnet RPC");
   assert(!rpc.username && !rpc.password && !rpc.hash, "Invalid RPC URL");
-  for (const key of ["projectId", "custodyWalletId"]) {
-    assert.equal(typeof config[key], "string", `${key} is required`);
-    assert(/^[a-zA-Z0-9_-]{1,128}$/.test(config[key]), `Invalid ${key}`);
-  }
+  assert.equal(typeof config.custodyWalletId, "string", "custodyWalletId is required");
+  assert(/^[a-zA-Z0-9_-]{1,128}$/.test(config.custodyWalletId), "Invalid custodyWalletId");
   if (config.feePayer !== undefined)
     assert(ADDRESS.test(config.feePayer), "Invalid fee payer address");
   assert.equal(config.network, "mainnet-beta", "This runner is explicitly for mainnet-beta");
   return {
     baseUrl: base.origin,
     rpcUrl: rpc.href,
-    projectId: config.projectId,
     custodyWalletId: config.custodyWalletId,
     network: "mainnet-beta",
     feePayer: config.feePayer,
@@ -292,7 +289,6 @@ export async function runLive(rawConfig, mode, options = {}) {
     options.receiptPath,
     {
       baseUrl: config.baseUrl,
-      projectId: config.projectId,
       source: wallet.publicKey,
       body,
     },
@@ -319,7 +315,6 @@ export async function runLive(rawConfig, mode, options = {}) {
   }
   const transfer = result.transfer;
   assert.equal(transfer.custodyWalletId, wallet.id);
-  assert.equal(transfer.projectId, config.projectId);
   assert.equal(transfer.source, wallet.publicKey);
   assert.equal(transfer.destination, body.destination);
   assert.equal(transfer.amount, body.amount);

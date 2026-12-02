@@ -1,32 +1,9 @@
-import type { CustodyMode } from "@sdp/types/custody";
-import type { Integration } from "@sdp/types/integrations";
+import type { Integration, IntegrationDisplayState } from "@sdp/types/integrations";
 import { getCustodyProviderEntry } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
-import { type AvailableCustodyModes, hasCustodyMode } from "@/lib/provider-availability";
+import { hasCustodyMode } from "@/lib/provider-availability";
 
 /** The integrations the integrations pages list; Earn providers have their own pages. */
 export type ListedIntegration = Exclude<Integration, { family: "earn" }>;
-
-/**
- * What the integrations pages show for a provider: one the project can set up
- * in `modes`, one SDP supplies, or one the project has set up in `mode`.
- */
-export type IntegrationDisplayState =
-  | { status: "not_configured"; modes: AvailableCustodyModes }
-  | { status: "provided" }
-  | { status: "connected"; mode: CustodyMode };
-
-export type IntegrationDisplayStatus = IntegrationDisplayState["status"];
-
-/** Whether the project sets an integration in each status up itself; SDP supplies a provided one. */
-const INTEGRATION_DISPLAY_STATUS_CONFIGURABLE = {
-  not_configured: true,
-  provided: false,
-  connected: true,
-} as const satisfies Record<IntegrationDisplayStatus, boolean>;
-
-export function isConfigurableIntegrationDisplayState(state: IntegrationDisplayState): boolean {
-  return INTEGRATION_DISPLAY_STATUS_CONFIGURABLE[state.status];
-}
 
 /**
  * The state the integrations pages show for a provider, or null when they do

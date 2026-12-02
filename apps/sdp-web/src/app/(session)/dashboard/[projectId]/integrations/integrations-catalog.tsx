@@ -1,6 +1,10 @@
 "use client";
 
-import type { Integrations } from "@sdp/types/integrations";
+import {
+  type IntegrationDisplayState,
+  type Integrations,
+  isConfigurableIntegrationDisplayState,
+} from "@sdp/types/integrations";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { InfoHint } from "@sdp/ui/info-hint";
@@ -15,10 +19,6 @@ import {
 import { useTranslations } from "@/i18n/provider";
 import { useDashboardTab } from "@/lib/dashboard-url-state";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import {
-  type IntegrationDisplayState,
-  isConfigurableIntegrationDisplayState,
-} from "./integration-display-state";
 import {
   INTEGRATION_FAMILY_COPY_KEYS,
   INTEGRATION_ROW_COLUMNS,

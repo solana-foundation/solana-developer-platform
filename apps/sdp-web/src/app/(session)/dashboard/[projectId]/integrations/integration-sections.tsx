@@ -1,5 +1,10 @@
 import { CUSTODY_PROVIDER_CATEGORY_DETAILS } from "@sdp/types/custody";
-import type { Integration, Integrations } from "@sdp/types/integrations";
+import {
+  type Integration,
+  type IntegrationDisplayState,
+  type Integrations,
+  isConfigurableIntegrationDisplayState,
+} from "@sdp/types/integrations";
 import type { ReactNode } from "react";
 import {
   CUSTODY_PROVIDER_CATALOG,
@@ -15,12 +20,7 @@ import {
   RAMP_BRAND_MARKS,
   RPC_BRAND_MARKS,
 } from "@/lib/provider-brand-marks";
-import {
-  type IntegrationDisplayState,
-  integrationDisplayState,
-  isConfigurableIntegrationDisplayState,
-  type ListedIntegration,
-} from "./integration-display-state";
+import { integrationDisplayState, type ListedIntegration } from "./integration-display-state";
 
 type Translate = ReturnType<typeof useTranslations>;
 

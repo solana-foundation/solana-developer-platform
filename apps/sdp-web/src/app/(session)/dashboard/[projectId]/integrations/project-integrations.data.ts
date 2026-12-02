@@ -1,6 +1,10 @@
-import type { CustodyIntegration, Integrations } from "@sdp/types/integrations";
+import type {
+  CustodyIntegration,
+  IntegrationDisplayState,
+  Integrations,
+} from "@sdp/types/integrations";
 import type { KnownCustodyProvider } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
-import { type IntegrationDisplayState, integrationDisplayState } from "./integration-display-state";
+import { integrationDisplayState } from "./integration-display-state";
 
 export interface DisplayedCustodyIntegration {
   integration: CustodyIntegration;

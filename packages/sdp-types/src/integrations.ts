@@ -53,3 +53,32 @@ export const integrationsSchema = z.object({
   providers: z.array(integrationSchema),
 });
 export type Integrations = z.infer<typeof integrationsSchema>;
+
+const integrationModeSchema = z.enum(PROVIDER_MODES);
+
+/**
+ * What the dashboard's integrations pages show for a provider: one the project
+ * can set up in `modes`, one SDP supplies, or one the project has set up in
+ * `mode`.
+ */
+export const integrationDisplayStateSchema = z.discriminatedUnion("status", [
+  z.object({
+    status: z.literal("not_configured"),
+    modes: z.tuple([integrationModeSchema], integrationModeSchema).readonly(),
+  }),
+  z.object({ status: z.literal("provided") }),
+  z.object({ status: z.literal("connected"), mode: integrationModeSchema }),
+]);
+export type IntegrationDisplayState = z.infer<typeof integrationDisplayStateSchema>;
+export type IntegrationDisplayStatus = IntegrationDisplayState["status"];
+
+/** Whether the project sets an integration in each status up itself; SDP supplies a provided one. */
+export const INTEGRATION_DISPLAY_STATUS_CONFIGURABLE = {
+  not_configured: true,
+  provided: false,
+  connected: true,
+} as const satisfies Record<IntegrationDisplayStatus, boolean>;
+
+export function isConfigurableIntegrationDisplayState(state: IntegrationDisplayState): boolean {
+  return INTEGRATION_DISPLAY_STATUS_CONFIGURABLE[state.status];
+}
