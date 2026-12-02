@@ -88,6 +88,7 @@ const ANSWERS: ProviderAnswers = { sign: REFUSED, read: SIGNED_READING };
 function fakeProvider(answers: ProviderAnswers): CustodyProviderDefinition {
   return {
     id: "fireblocks",
+    walletIdPrefix: null,
     async getWallet(send, walletId) {
       await send({ method: "GET", path: `/wallets/${walletId}` });
       return { address: walletAddress };
@@ -424,7 +425,7 @@ describe("createCustodyClient", () => {
   it("offers no sign or proposal for a provider without those handlers", () => {
     const { hooks } = recorder(ADMITTED);
     const bare = createCustodyClient(
-      { id: "privy", getWallet: fakeProvider(ANSWERS).getWallet },
+      { id: "privy", walletIdPrefix: null, getWallet: fakeProvider(ANSWERS).getWallet },
       answering,
       hooks
     );

@@ -12,6 +12,7 @@ import {
 /** A wallet whose key the deployment holds itself. It has one wallet, so the wallet id is unused. */
 export const localProvider = {
   id: "local",
+  walletIdPrefix: null,
   async getWallet(send): Promise<{ address: Address }> {
     return parseAnswer(
       localWalletAnswerSchema,

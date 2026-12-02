@@ -27,8 +27,9 @@ import { AppError } from "@/lib/errors";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { env as testEnv } from "@/test/helpers/env";
 import { required } from "@/test/helpers/required";
-import { admittedSigner } from "./admitted-signer";
+import { keychainSigner } from "./keychain-signer";
 import { createFireblocksAdapterFromCredential } from "./provider-adapter-factory";
+import { CUSTODY_SIGNING_TIMEOUT_MS } from "./signing-timeout";
 
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const ed25519 = generateKeyPairSync("ed25519");
@@ -321,18 +322,14 @@ describe("Fireblocks BYOK policy refusals", () => {
       .mockResolvedValueOnce(Response.json({ id: "proposal-1", ...poll }))
       .mockResolvedValueOnce(Response.json({ id: "proposal-1", ...poll }));
     const adapter = createFireblocksAdapterFromCredential(env, CREDENTIAL);
-    const signer = admittedSigner(
-      await adapter.getTransactionSigner("fb_42", publicKey),
-      async () => ({ admitted: true }),
-      {
-        movement: "payments.transfer",
-        organizationId: "org_fireblocks_refusal",
-        projectId: "prj_fireblocks_refusal",
-        custodyWalletId: "cwlt_fireblocks_refusal",
-        provider: "fireblocks",
-        credential: null,
-      }
-    );
+    const signer = await keychainSigner(
+      adapter,
+      "fireblocks"
+    )({
+      wallet: { walletId: "fb_42", address: publicKey },
+      admit: async () => {},
+      timeoutMs: CUSTODY_SIGNING_TIMEOUT_MS,
+    });
     if (!isTransactionPartialSigner(signer)) throw new Error("Expected partial signer");
     return signer.signTransactions([testTransaction()]);
   }

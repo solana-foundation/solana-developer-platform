@@ -225,7 +225,7 @@ export interface AdmittedProposerContext {
 }
 
 /**
- * Wraps provider-built transfers with the waist's admission, as `admittedSigner` wraps signatures.
+ * Wraps provider-built transfers with the waist's admission, as `admissionCheck` gates signatures.
  *
  * @param loadAccess - Reads the Connection's credential inside the waist, never cached: `prepare`
  *   from the row resolved for this request, `propose` from the wallet row re-read at that moment.

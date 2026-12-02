@@ -1,11 +1,13 @@
-import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapter";
+import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
+import { generateKeyPairSigner } from "@solana/kit";
 import { aroundEach, describe, expect, it } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
-import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { createEncryptionService } from "@/services/encryption.service";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { TEST_LEGACY_CUSTODY_KEY } from "@/test/helpers/custody-cipher";
 import { env as testEnv } from "@/test/helpers/env";
+import { required } from "@/test/helpers/required";
 import type { Env } from "@/types/env";
 
 const TEST_ORG_ID = "org_dfns_managed";
@@ -23,21 +25,31 @@ const env: Env = {
 aroundEach((runTest) => inSandboxScope(runTest));
 
 describe("Managed custody config adapters", () => {
-  it("builds the adapter named by the config row's provider", async () => {
+  it("builds a signer that reads the wallet from Dfns", async () => {
     const record = createRecord({
       config: await encryptConfig(JSON.stringify({ walletId: "wa_managed_1" })),
     });
+    const { address } = await generateKeyPairSigner();
+    const fetch = stubProviderFetch().mockResolvedValueOnce(
+      Response.json({ id: "wa_managed_1", address, signingKey: { id: "key-managed-1" } })
+    );
 
-    const adapter = await createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record);
+    const makeSigner = await createSignerFromEncryptedConfig(env, TEST_ORG_ID, record);
+    const signer = await makeSigner({
+      wallet: { walletId: "wa_managed_1", address },
+      admit: async () => {},
+      timeoutMs: 1_000,
+    });
 
-    expect(adapter).toBeInstanceOf(KeychainDfnsAdapter);
-    expect(adapter.providerId).toBe("dfns");
+    expect(signer.address).toBe(address);
+    const request = new Request(...required(fetch.mock.calls[0]));
+    expect(`${request.method} ${request.url}`).toBe("GET https://api.dfns.io/wallets/wa_managed_1");
   });
 
   it("rejects an encrypted config that is not a JSON object", async () => {
     const record = createRecord({ config: await encryptConfig("not-a-json-config") });
 
-    await expect(createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record)).rejects.toMatchObject({
+    await expect(createSignerFromEncryptedConfig(env, TEST_ORG_ID, record)).rejects.toMatchObject({
       code: "PROVIDER_NOT_CONFIGURED",
       message: "Custody configuration must be a valid JSON object",
     });

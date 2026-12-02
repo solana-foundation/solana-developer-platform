@@ -1,6 +1,7 @@
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { CustodyProviderDefinition } from "#/provider";
 import { localProvider } from "#/providers/local/definition";
+import { privyProvider } from "#/providers/privy/definition";
 
 /**
  * Every custody provider SDP's own client serves, under its own id. A provider not listed here
@@ -8,4 +9,5 @@ import { localProvider } from "#/providers/local/definition";
  */
 export const CUSTODY_PROVIDER_DEFINITIONS = {
   local: localProvider,
+  privy: privyProvider,
 } as const satisfies { [Id in CustodyProvider]?: CustodyProviderDefinition & { id: Id } };

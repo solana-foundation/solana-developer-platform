@@ -20,7 +20,6 @@ import {
   normalizeDfnsWalletId,
 } from "@sdp/custody/providers/dfns/client";
 import { KeychainFireblocksAdapter } from "@sdp/custody/providers/fireblocks/keychain.adapter";
-import type { SigningPort } from "@sdp/custody/signing";
 import { SigningError } from "@sdp/custody/signing";
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
@@ -43,7 +42,7 @@ import type {
 } from "@/services/custody/signing/admitted-proposer";
 import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import {
   type CoinbaseCdpProviderConfig,
   type DfnsProviderConfig,
@@ -60,6 +59,7 @@ import {
   createProviderWallet,
   deleteProviderWallet,
 } from "@/services/custody/signing/provider-wallet-lifecycle";
+import type { WalletSignerFactory } from "@/services/custody/signing/wallet-signer";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import {
   assertCustodyProviderCanCreateWallet,
@@ -213,7 +213,7 @@ type ProviderConfigJson =
  * Manages provider resolution, initialization, and async signing coordination.
  */
 export class SigningService {
-  private providerCache = new Map<string, SigningPort>();
+  private providerCache = new Map<string, WalletSignerFactory>();
   private custodyCipher: CustodyCipher | null = null;
   private readonly runtimeTargets: CustodyRuntimeTargets;
 
@@ -1090,10 +1090,10 @@ export class SigningService {
     }
   }
 
-  private async getAdapterForConfig(
+  private async getSignerForConfig(
     orgId: string,
     config: SigningConfigRecord
-  ): Promise<SigningPort> {
+  ): Promise<WalletSignerFactory> {
     await this.assertManagedConfigUsable(config);
 
     const cacheKey = config.id;
@@ -1103,20 +1103,20 @@ export class SigningService {
       return cached;
     }
 
-    const adapter = await createAdapterFromEncryptedConfig(
+    const makeSigner = await createSignerFromEncryptedConfig(
       this.env,
       orgId,
       config,
       this.getCustodyCipher()
     );
 
-    this.providerCache.set(cacheKey, adapter);
-    return adapter;
+    this.providerCache.set(cacheKey, makeSigner);
+    return makeSigner;
   }
 
   /**
    * The public key of one of the project's active Managed config wallets. The
-   * config's adapter is built first, so a provider the release channel or the
+   * config's signer is built first, so a provider the release channel or the
    * organization's entitlements leave out is refused before the key is answered.
    *
    * @param orgId - The organization that owns the project.
@@ -1150,7 +1150,7 @@ export class SigningService {
       throw new SigningError("Custody configuration not found", "WALLET_NOT_FOUND");
     }
 
-    await this.getAdapterForConfig(orgId, config);
+    await this.getSignerForConfig(orgId, config);
     return walletRow.wallet_public_key as Address;
   }
 
@@ -1177,7 +1177,7 @@ export class SigningService {
       projectId,
       custodyWalletId,
       movement,
-      (organizationId, config) => this.getAdapterForConfig(organizationId, config)
+      (organizationId, config) => this.getSignerForConfig(organizationId, config)
     );
   }
 

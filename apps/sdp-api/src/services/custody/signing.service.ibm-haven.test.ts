@@ -5,13 +5,16 @@ import {
 } from "@sdp/custody/provider-wallet-ids";
 import type { DfnsApiClient } from "@sdp/custody/providers/dfns/client";
 import { KeychainIbmHavenAdapter } from "@sdp/custody/providers/ibm-haven/keychain.adapter";
+import { stubProviderFetch } from "@sdp/custody/testing/provider-fetch";
+import { generateKeyPairSigner } from "@solana/kit";
 import { aroundEach, describe, expect, it } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
-import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import { createEncryptionService } from "@/services/encryption.service";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { env as testEnv } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
+import { required } from "@/test/helpers/required";
 import type { Env } from "@/types/env";
 
 const TEST_ORG_ID = "org_ibm_haven";
@@ -20,16 +23,28 @@ const TEST_PROJECT_ID = "prj_ibm_haven";
 aroundEach((runTest) => inSandboxScope(runTest));
 
 describe("signing.service ibm_haven (IBM Digital Asset Haven)", () => {
-  it("resolves the IBM Haven adapter with a distinct provider id", async () => {
+  // IBM Haven reuses the Dfns signing stack but is reached at its own host.
+  it("builds a signer that reads the wallet from IBM Haven, not Dfns", async () => {
     const env = createTestEnv();
     const encryptedConfig = await encryptConfig(env, JSON.stringify({ walletId: "wa_haven_1" }));
     const record = createRecord({ config: encryptedConfig });
+    const { address } = await generateKeyPairSigner();
+    const fetch = stubProviderFetch().mockResolvedValueOnce(
+      Response.json({ id: "wa_haven_1", address, signingKey: { id: "key-haven-1" } })
+    );
 
-    const adapter = await createAdapterFromEncryptedConfig(env, TEST_ORG_ID, record);
+    const makeSigner = await createSignerFromEncryptedConfig(env, TEST_ORG_ID, record);
+    const signer = await makeSigner({
+      wallet: { walletId: "wa_haven_1", address },
+      admit: async () => {},
+      timeoutMs: 1_000,
+    });
 
-    // IBM Haven reuses the Dfns signing stack but must surface as its own provider.
-    expect(adapter).toBeInstanceOf(KeychainIbmHavenAdapter);
-    expect(adapter.providerId).toBe("ibm_haven");
+    expect(signer.address).toBe(address);
+    const request = new Request(...required(fetch.mock.calls[0]));
+    expect(`${request.method} ${request.url}`).toBe(
+      "GET https://api.digitalassets.ibm.com/wallets/wa_haven_1"
+    );
   });
 });
 

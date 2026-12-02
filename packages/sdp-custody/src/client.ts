@@ -55,9 +55,11 @@ export interface CustodyClientHooks {
   onCall(record: ProviderCallRecord): void;
 }
 
+type ClientSign = (request: SignRequest, signal?: AbortSignal) => Promise<SignResult>;
+
 export interface CustodyClient {
   getWallet(walletId: string, signal?: AbortSignal): Promise<{ address: Address }>;
-  sign: ((request: SignRequest, signal?: AbortSignal) => Promise<SignResult>) | undefined;
+  sign: ClientSign | undefined;
   proposal:
     | {
         create(request: CreateProposalRequest, signal?: AbortSignal): Promise<Proposal>;
@@ -90,8 +92,19 @@ async function withVerifiedSignature<T extends SignResult | Proposal | null>(
  * Binds a provider's handlers to a sender. Every provider call goes through the one wrapper here:
  * admission for calls that start something, the per-call deadline, one {@link ProviderCallRecord},
  * and classification of a call that got no answer. A signature is returned only after it verifies
- * against the wallet address and transaction the caller named.
+ * against the wallet address and transaction the caller named. A definition with a `sign` handler
+ * gets a client whose `sign` is always bound.
  */
+export function createCustodyClient(
+  provider: CustodyProviderDefinition & Pick<Required<CustodyProviderDefinition>, "sign">,
+  sender: Sender,
+  hooks: CustodyClientHooks
+): CustodyClient & { sign: ClientSign };
+export function createCustodyClient(
+  provider: CustodyProviderDefinition,
+  sender: Sender,
+  hooks: CustodyClientHooks
+): CustodyClient;
 export function createCustodyClient(
   provider: CustodyProviderDefinition,
   sender: Sender,
@@ -153,13 +166,23 @@ export function createCustodyClient(
     return result;
   }
 
+  // SDP stores some providers' wallet ids under a prefix; handlers see the provider's own id.
+  const providerWalletId = (walletId: string): string =>
+    provider.walletIdPrefix !== null && walletId.startsWith(provider.walletIdPrefix)
+      ? walletId.slice(provider.walletIdPrefix.length)
+      : walletId;
+  const forProvider = <T extends SignRequest>(request: T): T => ({
+    ...request,
+    wallet: { ...request.wallet, walletId: providerWalletId(request.wallet.walletId) },
+  });
+
   const { sign, proposal } = provider;
   return {
     getWallet: (walletId, signal) =>
       call(
         "get_wallet",
         signal,
-        (send) => provider.getWallet(send, walletId),
+        (send) => provider.getWallet(send, providerWalletId(walletId)),
         () => null
       ),
     sign: sign
@@ -167,7 +190,7 @@ export function createCustodyClient(
           call(
             "sign",
             signal,
-            async (send) => withVerifiedSignature(await sign(send, request), request),
+            async (send) => withVerifiedSignature(await sign(send, forProvider(request)), request),
             verdictOf
           )
       : undefined,
@@ -177,7 +200,8 @@ export function createCustodyClient(
             call(
               "proposal.create",
               signal,
-              async (send) => withVerifiedSignature(await proposal.create(send, request), request),
+              async (send) =>
+                withVerifiedSignature(await proposal.create(send, forProvider(request)), request),
               verdictOf
             ),
           read: (ref, signed, signal) =>
