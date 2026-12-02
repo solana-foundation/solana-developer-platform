@@ -11,7 +11,6 @@ const recipient = SOL_MINT;
 const config = {
   baseUrl: "http://127.0.0.1:8787",
   network: "mainnet-beta",
-  projectId: "prj_live",
   custodyWalletId: "cwlt_live",
   rpcUrl: "https://rpc.example.test/",
   feePayer: recipient,
@@ -29,7 +28,6 @@ const wallet = {
 const transfer = {
   id: "xfr_live",
   custodyWalletId: wallet.id,
-  projectId: config.projectId,
   source,
   destination: recipient,
   amount: "0.00001",
@@ -60,9 +58,9 @@ function transport(overrides = {}) {
           }[method],
         }))
       );
-    if (url.endsWith(`/v1/projects/${config.projectId}`))
+    if (url.endsWith("/v1/integrations"))
       return Response.json({
-        data: { project: { environment: overrides.environment ?? "production" } },
+        data: { environment: overrides.environment ?? "production", providers: [] },
       });
     if (url.includes("/v1/wallets?"))
       return Response.json({
@@ -193,7 +191,7 @@ test("status recovers an accepted transfer without requiring an operational wall
   }
 });
 
-test("status still binds the recovered transfer to the receipt, key, project, wallet and payment", async () => {
+test("status still binds the recovered transfer to the receipt, key, wallet and payment", async () => {
   const dir = await mkdtemp(join(tmpdir(), "fireblocks-status-intent-"));
   try {
     const receiptPath = join(dir, "payment.json");
@@ -205,7 +203,6 @@ test("status still binds the recovered transfer to the receipt, key, project, wa
     for (const patch of [
       { id: "xfr_other" },
       { custodyWalletId: "cwlt_other" },
-      { projectId: "prj_other" },
       { source: recipient },
       { destination: source },
       { amount: "1" },

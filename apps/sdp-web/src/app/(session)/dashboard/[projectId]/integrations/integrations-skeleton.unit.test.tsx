@@ -41,7 +41,6 @@ describe("integrations catalog skeleton", () => {
       { family: "rpc", rows: VISIBLE_RPC_PROVIDERS },
       { family: "ramps", rows: rampProvidersInReleaseChannel("experimental").length },
       { family: "compliance", rows: COMPLIANCE_PROVIDERS.length },
-      { family: "private_channels", rows: 1 },
     ]);
   });
 
@@ -49,7 +48,6 @@ describe("integrations catalog skeleton", () => {
     const sections = integrationsSkeletonSections({
       ...dashboardFlagsAt("experimental"),
       ramps: false,
-      privateChannels: false,
     });
 
     expect(sections.map((section) => section.family)).toEqual(["custody", "rpc", "compliance"]);

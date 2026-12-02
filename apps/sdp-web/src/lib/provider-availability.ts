@@ -1,9 +1,8 @@
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
+import type { CustodyIntegration, Integrations } from "@sdp/types/integrations";
 import type {
   ComplianceProviderId,
   OrganizationProviderAvailabilityResponse,
-  ProjectProviderAvailability,
-  ProjectProviderAvailabilityEntry,
   ProviderAvailabilityEntry,
   RampProviderId,
 } from "@sdp/types/provider-access";
@@ -94,10 +93,9 @@ export async function fetchProviderAvailability(
 export type AvailableCustodyModes = readonly [CustodyMode, ...CustodyMode[]];
 
 /** A custody provider the project can set up in at least one mode. */
-export type ProjectCustodyAvailability = Omit<
-  Extract<ProjectProviderAvailabilityEntry, { family: "custody" }>,
-  "modes"
-> & { modes: AvailableCustodyModes };
+export type ProjectCustodyAvailability = Omit<CustodyIntegration, "modes"> & {
+  modes: AvailableCustodyModes;
+};
 
 /**
  * Whether a provider offers at least one custody mode.
@@ -105,7 +103,7 @@ export type ProjectCustodyAvailability = Omit<
  * @param modes - The modes a project availability entry reports.
  * @returns True when `modes` is not empty.
  */
-function hasCustodyMode(modes: readonly CustodyMode[]): modes is AvailableCustodyModes {
+export function hasCustodyMode(modes: readonly CustodyMode[]): modes is AvailableCustodyModes {
   return modes.length > 0;
 }
 
@@ -116,7 +114,7 @@ function hasCustodyMode(modes: readonly CustodyMode[]): modes is AvailableCustod
  * @returns The custody entries whose `modes` are not empty, in tuple order.
  */
 export function availableCustodyProviders(
-  availability: ProjectProviderAvailability
+  availability: Integrations
 ): ProjectCustodyAvailability[] {
   return availability.providers.flatMap((entry): ProjectCustodyAvailability[] => {
     if (entry.family !== "custody") {
@@ -136,7 +134,7 @@ export function availableCustodyProviders(
  * @returns True when the provider's `modes` include `mode`.
  */
 export function offersCustodyMode(
-  availability: ProjectProviderAvailability,
+  availability: Integrations,
   provider: CustodyProvider,
   mode: CustodyMode
 ): boolean {

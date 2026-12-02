@@ -243,42 +243,15 @@
       ]
     },
     {
-      "name": "Projects",
+      "name": "Integrations",
       "item": [
         {
-          "name": "List projects",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/v1/projects",
-            "description": "Lists projects in the organization."
-          }
-        },
-        {
-          "name": "Get project",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/v1/projects/{{projectId}}",
-            "description": "Gets project details."
-          }
-        },
-        {
-          "name": "Get project provider availability",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/v1/projects/{{projectId}}/provider-availability",
-            "description": "Lists every provider this deployment's release channel publishes, with whether this project can use it, counting the deployment's provider credentials for the project's environment. The same rule gates every provider entry point, so a provider reported unavailable is refused there with 403, or 503 when the deployment does not hold its credentials. A project outside the caller's organization, or another project for a project-bound API key, returns 404."
-          }
-        },
-        {
-          "name": "List project integrations",
+          "name": "List integrations",
           "request": {
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/integrations",
-            "description": "Lists the project's integrations and how each reaches the project. A provider is listed only when the project can use it, decided by the same rule that admits its use, so an integration listed here is never refused for availability at its entry point. The project is the one the API key belongs to."
+            "description": "Lists every provider your environment knows about, whether you can use it, and for custody providers whether you have set one up. Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials."
           }
         }
       ]

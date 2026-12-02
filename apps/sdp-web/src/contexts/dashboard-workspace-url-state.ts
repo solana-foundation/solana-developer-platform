@@ -10,10 +10,7 @@ const PLAYGROUND_TAB = ["playground"];
 const ROUTE_TABS = new Map<string, readonly string[]>([
   ["/dashboard/issuance", PLAYGROUND_TAB],
   ["/dashboard/payments", PLAYGROUND_TAB],
-  [
-    DASHBOARD_SIDE_NAV_HREFS.integrations,
-    ["custody", "rpc", "ramps", "compliance", "private_channels"],
-  ],
+  [DASHBOARD_SIDE_NAV_HREFS.integrations, ["custody", "rpc", "ramps", "compliance"]],
   // Organization settings serves General, Members and Security as ?tab= tabs of one page.
   ["/dashboard/settings", SETTINGS_TABS.map((settingsTab) => settingsTab.id)],
 ]);

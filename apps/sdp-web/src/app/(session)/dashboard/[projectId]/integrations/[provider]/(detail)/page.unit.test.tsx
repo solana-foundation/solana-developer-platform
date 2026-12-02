@@ -1,10 +1,7 @@
-import type { CustodyIntegration, ProjectIntegrations } from "@sdp/types/integrations";
-import type { Project } from "@sdp/types/projects";
 import { prerender } from "react-dom/static";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
-import * as providerAvailability from "@/lib/provider-availability.server";
 import * as sdpApi from "@/lib/sdp-api";
 import { PRODUCTION_PROJECT, SANDBOX_PROJECT } from "@/test/projects";
 import { projectProviderAvailability } from "@/test/provider-availability";
@@ -21,33 +18,15 @@ const organizationFetch = vi.fn();
 const projectFetch = vi.fn();
 const projectRequest = vi.fn();
 
-const PRIVY_BYOK: CustodyIntegration = {
-  provider: "privy",
-  category: "server",
-  state: { status: "connected", mode: "byok" },
-};
-
-const READS_WITHOUT_TURNKEY: ReadonlyArray<[string, ProjectIntegrations["families"]]> = [
-  ["a custody family without it", [{ family: "custody", integrations: [PRIVY_BYOK] }]],
-  [
-    "no custody family",
-    [
-      {
-        family: "private_channels",
-        integrations: [
-          { provider: "private_channels", state: { status: "not_configured", modes: ["managed"] } },
-        ],
-      },
-    ],
-  ],
-];
-
-function projectIntegrations(
-  project: Project,
-  families: ProjectIntegrations["families"]
-): ProjectIntegrations {
-  return { projectId: project.id, environment: project.environment, families };
-}
+const PRIVY_CONNECTED_IN_BYOK = projectProviderAvailability({
+  project: PRODUCTION_PROJECT,
+  custody: [{ provider: "privy", modes: ["byok"] }],
+  connected: [{ provider: "privy", mode: "byok" }],
+  compliance: ["range"],
+  ramps: ["moonpay"],
+  earn: [],
+  rpc: ["helius"],
+});
 
 async function renderPage(provider: string): Promise<string> {
   const page = await IntegrationDetailPage({
@@ -73,22 +52,8 @@ beforeEach(() => {
     projectClient: { request: projectRequest, fetch: projectFetch },
   }));
   organizationFetch.mockResolvedValue({ linked: true, organization: { id: "org_test" } });
-  projectFetch.mockResolvedValue(
-    projectIntegrations(PRODUCTION_PROJECT, [{ family: "custody", integrations: [PRIVY_BYOK] }])
-  );
+  projectFetch.mockResolvedValue(PRIVY_CONNECTED_IN_BYOK);
   projectRequest.mockRejectedValue(new Error("Unexpected request"));
-  vi.spyOn(providerAvailability, "fetchProjectProviderAvailability").mockResolvedValue(
-    projectProviderAvailability({
-      project: PRODUCTION_PROJECT,
-      custody: [
-        { provider: "privy", modes: ["byok"] },
-        { provider: "turnkey", modes: ["byok"] },
-      ],
-      compliance: ["range"],
-      ramps: ["moonpay"],
-      earn: [],
-    })
-  );
 });
 
 afterEach(() => {
@@ -104,14 +69,9 @@ describe("IntegrationDetailPage", () => {
     }
   );
 
-  it.each(READS_WITHOUT_TURNKEY)(
-    "404s a provider the availability offers when the integrations read has %s",
-    async (_case, families) => {
-      projectFetch.mockResolvedValue(projectIntegrations(PRODUCTION_PROJECT, families));
-
-      await expect(renderPage("turnkey")).rejects.toThrow("NEXT_NOT_FOUND");
-    }
-  );
+  it("404s a custody provider the project cannot set up in any mode", async () => {
+    await expect(renderPage("turnkey")).rejects.toThrow("NEXT_NOT_FOUND");
+  });
 
   it("renders the Connected band for a Production project whose Privy is connected in byok mode", async () => {
     const markup = await renderPage("privy");
@@ -126,20 +86,14 @@ describe("IntegrationDetailPage", () => {
     setPageRequest(`/dashboard/${SANDBOX_PROJECT.id}/integrations/privy`);
     vi.spyOn(sdpApi, "requestMemberRole").mockResolvedValue("admin");
     projectFetch.mockResolvedValue(
-      projectIntegrations(SANDBOX_PROJECT, [
-        {
-          family: "custody",
-          integrations: [{ ...PRIVY_BYOK, state: { status: "connected", mode: "managed" } }],
-        },
-      ])
-    );
-    vi.spyOn(providerAvailability, "fetchProjectProviderAvailability").mockResolvedValue(
       projectProviderAvailability({
         project: SANDBOX_PROJECT,
         custody: [{ provider: "privy", modes: ["managed"] }],
+        connected: [{ provider: "privy", mode: "managed" }],
         compliance: [],
         ramps: [],
         earn: [],
+        rpc: [],
       })
     );
 
@@ -150,14 +104,6 @@ describe("IntegrationDetailPage", () => {
 
   it("throws when the integrations read fails instead of rendering without it", async () => {
     projectFetch.mockRejectedValue(new Error("SDP API request failed (503): unavailable"));
-
-    await expect(renderPage("privy")).rejects.toThrow("SDP API request failed (503): unavailable");
-  });
-
-  it("throws when the availability read fails instead of rendering without it", async () => {
-    vi.spyOn(providerAvailability, "fetchProjectProviderAvailability").mockRejectedValue(
-      new Error("SDP API request failed (503): unavailable")
-    );
 
     await expect(renderPage("privy")).rejects.toThrow("SDP API request failed (503): unavailable");
   });
