@@ -1,4 +1,4 @@
 {
   "title": "Developing with SDP",
-  "pages": ["index", "idempotency", "authentication", "manage-api-keys"]
+  "pages": ["authentication", "manage-api-keys", "idempotency", "../reference/conventions"]
 }

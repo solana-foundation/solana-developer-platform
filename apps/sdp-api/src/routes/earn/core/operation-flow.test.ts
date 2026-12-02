@@ -8,6 +8,7 @@ import { operationResponseSchema } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   CLUSTER_BY_SDP_ENVIRONMENT,
+  SOL_MINT,
   WELL_KNOWN_TOKENS,
   wellKnownMint,
 } from "@sdp/types/well-known-tokens";
@@ -64,6 +65,7 @@ import type {
   WalletWithdrawalBuildInput,
 } from "@/services/earn/vault-wallet.service";
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
+import * as operationsService from "@/services/operations.service";
 import * as signers from "@/services/solana/signer";
 import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
@@ -74,10 +76,27 @@ import {
   seedEarnAuthzTenant,
 } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
+import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
 import { reconcileOperations } from "@/test/helpers/reconcile-operations";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
+
+/** The replay step's row lookup misses, as when a same-key request commits its row just after. */
+function missReplayStepLookup() {
+  const actual = operationsService.createOperationsService;
+  let missed = false;
+  vi.spyOn(operationsService, "createOperationsService").mockImplementation((binding) => {
+    const service = actual(binding);
+    const find = service.repository.findByRequest;
+    vi.spyOn(service.repository, "findByRequest").mockImplementation((...args) => {
+      if (missed) return find(...args);
+      missed = true;
+      return Promise.resolve(null);
+    });
+    return service;
+  });
+}
 
 /** Switches a test flips, beside the collaborators it replaces. */
 interface FlowSwitches {
@@ -243,8 +262,8 @@ function spyOnFlowBoundaries() {
   vi.spyOn(catalogue, "isStrategyRowOnShelf").mockReturnValue(true);
   vi.spyOn(intentExecution, "readConfirmedBlockHeight").mockResolvedValue(50n);
 }
-const TOKEN = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const SHARE = "So11111111111111111111111111111111111111112";
+const TOKEN = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const SHARE = SOL_MINT;
 const VAULT = "7uib8xGAwkaPz4ZGCA6t8sSEid5Yp9ty13PHUweTypx";
 let tenant: EarnAuthzTenant;
 let apiKey: EarnTestApiKey;
@@ -424,13 +443,14 @@ async function readOperation(response: Response): Promise<Operation> {
   return z.object({ data: operationResponseSchema }).parse(body).data.operation;
 }
 
+const depositBody = (value: string) => ({
+  strategyId,
+  source: { ownerAddress: owner },
+  amount: { mint: TOKEN, value },
+});
+
 async function prepare() {
-  const response = await request(
-    "earn/deposit",
-    "POST",
-    { strategyId, source: { ownerAddress: owner }, amount: { mint: TOKEN, value: "10" } },
-    "prepare-one"
-  );
+  const response = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
   expect(response.status, await response.clone().text()).toBe(202);
   return readOperation(response);
 }
@@ -1429,9 +1449,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(refused.status, await refused.clone().text()).toBe(409);
     expect(await refused.json()).toMatchObject({ error: { code: "PARTNER_DEPOSIT_LIMIT" } });
 
-    await getDb(env).execute("DELETE FROM idempotency_keys WHERE idempotency_key = ?", [
-      "prepare-one",
-    ]);
+    await expireIdempotencyKey("prepare-one");
     const replay = await request("earn/deposit", "POST", body, "prepare-one");
     expect(replay.status, await replay.clone().text()).toBe(200);
     expect(await readOperation(replay)).toEqual(operation);
@@ -2029,9 +2047,7 @@ describe("Earn core operation HTTP flow", () => {
       "SELECT id, signed_transaction, signature, execution_requested_at, audit_intent_id FROM operation_attempts WHERE operation_id = ?",
       [operation.id]
     );
-    await getDb(env).execute("DELETE FROM idempotency_keys WHERE idempotency_key = ?", [
-      "accepted-first",
-    ]);
+    await expireIdempotencyKey("accepted-first");
     for (const key of ["accepted-first", "accepted-new-key"]) {
       const replay = await request(path, "POST", action(operation), key);
       expect(replay.status, await replay.clone().text()).toBe(202);
@@ -2089,9 +2105,7 @@ describe("Earn core operation HTTP flow", () => {
       "UPDATE earn_movements SET status = 'finalized', confirmed_at = ?, chain_finalized_at = ?, settled_at = ? WHERE id = ?",
       [finalizedAt, finalizedAt, finalizedAt, submitted.resourceRef?.id]
     );
-    await getDb(env).execute("DELETE FROM idempotency_keys WHERE idempotency_key = ?", [
-      "prepare-one",
-    ]);
+    await expireIdempotencyKey("prepare-one");
 
     const replay = await request(
       "earn/deposit",
@@ -2105,6 +2119,77 @@ describe("Earn core operation HTTP flow", () => {
     expect(detail.result).not.toBeNull();
     expect(await readOperation(replay)).toEqual(detail);
     expect(mocks.build).toHaveBeenCalledTimes(1);
+  });
+
+  it("answers a same-key deposit past the key's retention from its row before quota, and refuses another body", async () => {
+    const operation = await prepare();
+    await expireIdempotencyKey("prepare-one");
+    const quota = vi
+      .spyOn(meteredQuota, "enforceMeteredQuota")
+      .mockRejectedValue(new AppError("RATE_LIMITED", "Provider-read quota exceeded"));
+
+    const replay = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
+    expect(replay.status, await replay.clone().text()).toBe(200);
+    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await readOperation(replay)).toEqual(operation);
+    const changed = await request("earn/deposit", "POST", depositBody("11"), "prepare-one");
+    expect(changed.status, await changed.clone().text()).toBe(422);
+    expect(await changed.json()).toMatchObject({ error: { code: "IDEMPOTENCY_KEY_REUSED" } });
+    expect(quota).not.toHaveBeenCalled();
+    expect(mocks.build).toHaveBeenCalledOnce();
+  });
+
+  it("answers a same-key withdrawal past the key's retention from its row", async () => {
+    mocks.withdrawalEnabled = true;
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+       kind, owner_address, vault_address, share_mint, token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, owner, VAULT, SHARE, TOKEN]
+    );
+    const body = { positionId, amount: { kind: "shares", value: "10" } };
+    const prepared = await request("earn/withdraw", "POST", body, "withdraw-one");
+    expect(prepared.status, await prepared.clone().text()).toBe(202);
+    const { id } = await readOperation(prepared);
+    await expireIdempotencyKey("withdraw-one");
+
+    const replay = await request("earn/withdraw", "POST", body, "withdraw-one");
+    expect(replay.status, await replay.clone().text()).toBe(200);
+    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await readOperation(replay)).toEqual(
+      await readOperation(await request(`operations/${id}`))
+    );
+    expect(mocks.withdrawBuild).toHaveBeenCalledOnce();
+  });
+
+  it("answers a deposit-limit refusal from a same-key row committed concurrently", async () => {
+    const resolveLimit = vi
+      .spyOn(partnerDepositLimits, "resolveEarnPartnerDepositLimit")
+      .mockReturnValue({ mode: "enforce", windowSeconds: 3600, hardLimit: "10" });
+    const operation = await prepare();
+    await expireIdempotencyKey("prepare-one");
+    resolveLimit.mockClear();
+    missReplayStepLookup();
+
+    const replay = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
+    expect(replay.status, await replay.clone().text()).toBe(200);
+    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await readOperation(replay)).toEqual(operation);
+    expect(resolveLimit).toHaveBeenCalled();
+    expect(mocks.build).toHaveBeenCalledOnce();
+  });
+
+  it("answers a lost insert race from the same-key row that won it", async () => {
+    const operation = await prepare();
+    await expireIdempotencyKey("prepare-one");
+    missReplayStepLookup();
+
+    const replay = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
+    expect(replay.status, await replay.clone().text()).toBe(200);
+    expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+    expect(await readOperation(replay)).toEqual(operation);
+    expect(mocks.build).toHaveBeenCalledTimes(2);
   });
 
   it("does not replace an exposed address transaction after expiry without outcome evidence", async () => {

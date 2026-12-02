@@ -5,7 +5,7 @@
     "guides/go-to-mainnet",
     "---Learn---",
     "tutorials/index",
-    "developing-with-sdp/index",
+    "developing-with-sdp",
     "---Modules---",
     "wallet-operations/index",
     "payments/index",

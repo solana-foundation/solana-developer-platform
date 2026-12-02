@@ -1,4 +1,3 @@
-import { COUNTERPARTY_ENTITY_TYPES } from "@sdp/types/counterparties";
 import { COUNTRY_CODES } from "@sdp/types/countries";
 import { PERSISTED_RAMP_PROVIDERS, RAMP_PROVIDERS } from "@sdp/types/provider-access";
 import { z } from "zod";
@@ -351,30 +350,6 @@ export const listCounterpartiesResponseSchema = withOpenApi(
     }),
   }),
   { description: "Paginated list of counterparties." }
-);
-
-const countrySchema = withOpenApi(
-  z.object({
-    code: withOpenApi(z.string(), { description: "ISO 3166-1 alpha-2 code.", example: "US" }),
-    name: withOpenApi(z.string(), {
-      description: "English display name.",
-      example: "United States",
-    }),
-  }),
-  { description: "Country option." }
-);
-
-export const counterpartyFieldOptionsResponseSchema = withOpenApi(
-  z.object({
-    fields: z.object({
-      entityTypes: z.array(z.enum(COUNTERPARTY_ENTITY_TYPES)),
-      countries: z.array(countrySchema),
-    }),
-  }),
-  {
-    description:
-      "Field option sets for building a counterparty form: closed enums plus the country list.",
-  }
 );
 
 export const listCounterpartiesQuerySchema = listCounterpartiesQuerySchemaBase.extend({

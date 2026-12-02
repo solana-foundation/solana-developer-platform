@@ -1,5 +1,5 @@
 import type { Context, MiddlewareHandler, Next } from "hono";
-import { AppError } from "@/lib/errors";
+import { idempotencyKeyReused } from "@/lib/errors";
 import type { Env } from "@/types/env";
 import { type AuthorizeInput, getAuthorized, type RouteHandler, validatedInput } from "./authorize";
 import {
@@ -87,21 +87,22 @@ export function replayFromRecord<TAuthorized>(
     const recordKey = getIdempotencyRecordKey(c);
     if (recordKey !== undefined) {
       const answer = await find(c, stepInput<TAuthorized>(c), recordKey);
-      if (answer !== null) {
-        if (answer.fingerprint !== null && !idempotencyFingerprintMatches(c, answer.fingerprint)) {
-          markIdempotencyRecordMismatch(c);
-          throw new AppError("IDEMPOTENCY_KEY_REUSED");
-        }
-        // The row is the request's recorded answer, success or failure: stored
-        // under the key like any answer after the row exists, and marked as a
-        // replay, so a client retires the key on it.
-        markIdempotencyCommitted(c);
-        return markReplayed(await answer.respond());
-      }
+      if (answer !== null) return answerFromRecord(c, answer);
     }
     await next();
   };
   return Object.assign(middleware, { [RECORD_REPLAY_MARKER]: true });
+}
+
+/** Replays the row holding this key; commits only once the answer is built. */
+export async function answerFromRecord(c: StepContext, answer: RecordAnswer): Promise<Response> {
+  if (answer.fingerprint !== null && !idempotencyFingerprintMatches(c, answer.fingerprint)) {
+    markIdempotencyRecordMismatch(c);
+    throw idempotencyKeyReused();
+  }
+  const answered = await answer.respond();
+  markIdempotencyCommitted(c);
+  return markReplayed(answered);
 }
 
 /** Whether a route step is {@link replayFromRecord}, for route inventory tests. */

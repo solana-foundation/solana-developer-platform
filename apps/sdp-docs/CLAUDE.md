@@ -169,9 +169,11 @@ The root `meta.json` pins Get started and Go to mainnet first, then groups direc
 links under Learn, Modules and Resources. Keep other detailed guides linked from
 their section landing pages and searchable; `generate:ai` includes every
 published page in `llms-full.txt` whether or not it appears in the sidebar.
-API Reference is the one folder there (`reference/api`): it opens to the current
-family and group inside the reference, each operation with its method, and a
-folder closes again when the page leaves it, since the layout persists.
+Two entries there are folders. Developing with SDP (`developing-with-sdp`) holds
+Core concepts as its own row, the pages its Read next list links, and Reference >
+Conventions as a nested folder. API Reference (`reference/api`) opens to the current
+family and group inside the reference, each operation with its method. A folder
+closes again when the page leaves it, since the layout persists.
 `generate:api` writes its `meta.json` without `index`, so the directory page
 stays the folder's own row (Fumadocs makes a listed `index` a child instead). The sidebar scrolls the current row into view when it changes.
 
@@ -349,7 +351,7 @@ keep Swagger UI for their own release channel.
 - Agent-facing files are served with the deployment's own URLs: `toThisDeployment` (`src/lib/site.ts`, over `toDeploymentUrls` in `@sdp/types/site`) rewrites production's docs, discovery-file and API URLs in `llms.txt`, `llms-full.txt`, every `.md` page and `/SKILL.md` (a `beforeFiles` rewrite to `/docs/api/skill`), so an agent that starts on the devnet sandbox stays on what it publishes. Dashboard pages, and a URL in inline code (where a page names one environment's host, as the environments table and Go to mainnet do), stay canonical; write a "this deployment" URL as a link, bare text or a code block. Pages link API URLs (an OpenAPI link) through the same rewrite. The API lists `PUBLIC_API_ORIGIN` as its OpenAPI server and rewrites its own `/llms.txt` the same way.
 - On an operation page, `apiReference: true` makes the page full width with no table of contents and scopes the `.is-api-reference` styles in `globals.css`, and `icon: method:<METHOD>` puts its method beside it in the sidebar (`src/lib/source.ts`). Each sample is a box whose code scrolls inside it. From 1280px its `<ApiPanel>` (the samples and example responses) sits beside the body, and the page grows to 1560px with the panel up to 640px; on a window at least 640px tall it stays in view, sized to the window, and never scrolls itself: the last box (the example responses) takes the height left, about 9 lines at 640px. Below, it follows the body.
 
-Reference > Conventions (`content/docs/reference/conventions/`) holds the rules every route shares (errors, pagination, rate limits, versioning) and links the authentication, environments and idempotency guides; the API Reference index links it. It is written by hand, apart from `<RateLimitTable />`, names no module, and lives outside `reference/api/`, which `generate:api` rewrites.
+Reference > Conventions (`content/docs/reference/conventions/`) holds the rules every route shares (errors, pagination, rate limits, versioning) and links the authentication, environments and idempotency guides; the API Reference index links it, and the sidebar lists it under Developing with SDP (its breadcrumb parent). It is written by hand, apart from `<RateLimitTable />`, names no module, and lives outside `reference/api/`, which `generate:api` rewrites.
 
 `scripts/lib/ai-resource-pages.ts` orders admitted pages by navigation, resolves
 metadata paths relative to their folder, and includes unlisted pages once.

@@ -1,4 +1,4 @@
-import type { Country, CountryCode } from "./countries";
+import type { CountryCode } from "./countries";
 import type { PersistedRampProviderId } from "./provider-access";
 
 export const COUNTERPARTY_ENTITY_TYPES = ["individual", "business"] as const;
@@ -35,15 +35,6 @@ export interface UpdateCounterpartyRequest {
 
 export interface CounterpartyResponse {
   counterparty: Counterparty;
-}
-
-export interface CounterpartyFieldOptions {
-  entityTypes: readonly CounterpartyEntityType[];
-  countries: readonly Country[];
-}
-
-export interface CounterpartyFieldOptionsResponse {
-  fields: CounterpartyFieldOptions;
 }
 
 export interface ListCounterpartiesResponse {
