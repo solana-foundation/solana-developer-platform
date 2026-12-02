@@ -129,7 +129,7 @@ const WITHDRAWAL_PREPARED: Operation = {
     minimum: DIRECT_EXIT.minimum,
     fees: null,
     options: [DIRECT_EXIT, QUEUED_EXIT],
-    route: DIRECT_EXIT.id,
+    selectedOptionId: DIRECT_EXIT.id,
   },
   buildRef: {
     kind: "earn.strategy_transaction",
@@ -156,7 +156,7 @@ const WITHDRAWAL_ROUTE_SWITCHED: Operation = {
     estimate: QUEUED_EXIT.amount,
     minimum: QUEUED_EXIT.minimum,
     options: [QUEUED_EXIT, DIRECT_EXIT],
-    route: QUEUED_EXIT.id,
+    selectedOptionId: QUEUED_EXIT.id,
   },
   buildRef: {
     kind: "earn.queued_transaction",

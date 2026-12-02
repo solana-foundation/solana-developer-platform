@@ -695,7 +695,7 @@ describe("Earn operation review", () => {
         minimum: instant.minimum,
         fees: null,
         options: [instant, queue],
-        route: "direct",
+        selectedOptionId: "direct",
       },
     });
     mocks.refresh.mockResolvedValue(
@@ -703,10 +703,10 @@ describe("Earn operation review", () => {
         ...prepared,
         actionId: "queued-action",
         version: 2,
-        terms: { ...prepared.terms, options: [queue, instant], route: "solver_queue" },
+        terms: { ...prepared.terms, options: [queue, instant], selectedOptionId: "solver_queue" },
       })
     );
-    render(<EarnOperationReview operation={prepared} />);
+    const view = render(<EarnOperationReview operation={prepared} />);
     // The route row replaces the API's bare label, which isn't repeated above it.
     expect(screen.getByText("direct · routePaysNow")).toBeDefined();
     expect(screen.queryByText("Instant withdrawal")).toBeNull();
@@ -727,6 +727,22 @@ describe("Earn operation review", () => {
       expect.any(String)
     );
     expect(mocks.submit).not.toHaveBeenCalled();
+    view.rerender(
+      <EarnOperationReview
+        operation={operation({
+          ...prepared,
+          actionId: "queued-action",
+          version: 2,
+          terms: { ...prepared.terms, options: [queue, instant], selectedOptionId: "solver_queue" },
+        })}
+      />
+    );
+    // The API lists the prepared route first; the cards keep their places and the dot moves.
+    expect(screen.getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual([
+      "direct",
+      "solver_queue",
+    ]);
+    expect(screen.getByRole("radio", { name: /^solver_queue/ })).toHaveProperty("checked", true);
   });
 
   it("offers no switch where SDP can't replace the transaction or nothing else is open", () => {
@@ -742,7 +758,7 @@ describe("Earn operation review", () => {
       estimate: null,
       minimum: null,
       fees: null,
-      route: "direct",
+      selectedOptionId: "direct",
     };
     const ownerHeld = operation({
       kind: "earn.withdraw",

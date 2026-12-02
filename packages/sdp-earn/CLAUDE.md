@@ -153,7 +153,7 @@ endpoint or status, and provider-side signing needs no second submit call.
 Submit authorizes only that exact reviewed transaction. A withdrawal prepares
 the best open route itself, instant before delayed, from the one route table
 `EARN_WITHDRAWAL_ROUTES` (`@sdp/types/earn-withdrawal-routes`, ADR 0013).
-`terms.route` names it and `terms.options` lists the other open routes. The
+`terms.selectedOptionId` names it and `terms.options` lists the other open routes. The
 request's `route`, or an advertised `optionId` on refresh, names another;
 `select_option` remains only while a recovery waits for the caller. Later
 refreshes omit `optionId` and retain the route. If it is unavailable, fail

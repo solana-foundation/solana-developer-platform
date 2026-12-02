@@ -143,12 +143,15 @@ route once; `selectStrategyWithdrawal` is the one routing rule: a route the
 caller names (the request's `route`, a refresh's `optionId`, or the route a
 refresh keeps) or else the first open exit, instant before delayed. A refusal
 passes a route over (logged as `sdp_api_earn_withdrawal_route_closed`); an
-unreadable route stops with its 503. `terms.route` names the prepared option
-and `terms.options` lists it first, then the other open exits. A recovery on
-record answers `nextAction: select_option` and is reviewed alone. When SDP's own
-pick refuses only as it builds (a Veda vault short of instant liquidity), the
-400 adds `details.reason: withdrawal_route_unavailable`, `route` and `routes`;
-there is no build-time fall-through. Refresh takes
+unreadable route stops with its 503. A swap Jupiter won't route is a refusal
+(`SWAP_REFUSED`); its outage is unreadable. `terms.selectedOptionId` names the
+prepared option and `terms.options` lists it first, then the other open exits;
+`intent.route` keeps what the request named. A recovery on record answers
+`nextAction: select_option` and is reviewed alone. A direct build whose
+simulation runs a token account short (a vault without instant liquidity)
+refuses with `details.reason: withdrawal_route_unavailable`, and preparation
+adds `route` and `routes` (`earnWithdrawalRouteUnavailableSchema`); no other
+400 gets them, and there is no build-time fall-through. Refresh takes
 the current `actionId` and `version`, plus an advertised `optionId` to switch;
 it prepares a new review without authorizing execution. Later refreshes retain
 the route and fail if it is unavailable.

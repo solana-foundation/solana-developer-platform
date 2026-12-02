@@ -44,14 +44,14 @@ instantly. A strategy with one route always takes it.
 | `operator_redemption` | `delayed` | Files a redemption at par that the provider's operator settles later. |
 | `solver_queue` | `delayed` | Escrows the shares in a discounted request that a solver fills before its deadline. |
 
-`terms.route` names the route the transaction takes. `terms.options` lists it
-first, then every other route open right now, each with its `settlement` and
-estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
+`terms.selectedOptionId` names the route the transaction takes. `terms.options`
+lists it first, then every other route open right now, each with its
+`settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
 start paying out, when the provider states one; otherwise it's `null`.
 
 ```json title="Prepared withdrawal terms (trimmed)"
 {
-  "route": "direct",
+  "selectedOptionId": "direct",
   "options": [
     {
       "id": "direct",
@@ -71,9 +71,9 @@ start paying out, when the provider states one; otherwise it's `null`.
 }
 ```
 
-SDP passes over a route only when the provider refuses it, for example while a
-vault has instant withdrawals closed or the amount is under the route's
-minimum. If SDP can't read a route it would take, the withdrawal returns
+SDP passes over a route only when it's refused, for example while a vault has
+instant withdrawals closed, the amount is under the route's minimum, or a swap
+has no route. If SDP can't read a route it would take, the withdrawal returns
 `503 PROVIDER_UNAVAILABLE` instead of falling back to a slower one, so retry
 it. With no route open, `400 BAD_REQUEST` gives each route's reason.
 
@@ -94,9 +94,8 @@ A route you name that's closed returns `400 BAD_REQUEST` with the provider's
 reason. SDP never swaps in another one. Don't sign the transaction from your
 first preparation: nothing executes, and you don't need to call SDP about it.
 
-Some refusals only show when SDP builds the transaction, such as a vault
-without enough of the asset to pay instantly. When that happens to the route
-SDP picked, the `400` says so in `details`: `reason` is
+A vault without enough of its asset to pay instantly only shows it when SDP
+builds the transaction. Then the `400` says so in `details`: `reason` is
 `withdrawal_route_unavailable`, `route` is the route SDP tried, and `routes`
 lists the other open routes. Prepare again with one of them as `route`.
 

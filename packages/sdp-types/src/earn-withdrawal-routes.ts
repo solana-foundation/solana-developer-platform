@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /**
  * Every way SDP takes money out of an Earn strategy, best first. This table is the one place a
  * withdrawal route is declared: the API plans and ranks routes from it, the withdraw request
@@ -89,3 +91,19 @@ export function earnWithdrawalRouteRank(id: string): number {
   const index = EARN_WITHDRAWAL_ROUTES.findIndex((route) => route.id === id);
   return index === -1 ? Number.POSITIVE_INFINITY : index;
 }
+
+/** `details.reason` of the 400 a withdrawal answers when the route it tried can't pay now. */
+export const EARN_WITHDRAWAL_ROUTE_UNAVAILABLE = "withdrawal_route_unavailable";
+
+/**
+ * That 400's `details`: the route that couldn't pay (a vault short of instant liquidity) and
+ * the other exits open right now. The caller prepares again naming one of `routes` as `route`;
+ * SDP never switches by itself. Other keys, such as the simulation's raw variant, may ride along.
+ */
+export const earnWithdrawalRouteUnavailableSchema = z.object({
+  reason: z.literal(EARN_WITHDRAWAL_ROUTE_UNAVAILABLE),
+  route: z.string().min(1),
+  routes: z.array(z.string().min(1)),
+});
+
+export type EarnWithdrawalRouteUnavailable = z.infer<typeof earnWithdrawalRouteUnavailableSchema>;

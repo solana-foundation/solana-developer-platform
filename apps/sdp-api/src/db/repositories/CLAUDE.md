@@ -44,10 +44,11 @@ pages without changing financial status, and leave legacy or parked NULL hints
 to minute recovery.
 
 Submit queues only the exact reviewed transaction. Refresh checks the current
-action ID/version before preparing terms. A prepared withdrawal stores its
-route in `terms.route` and lists that option first in `terms.options`; a
-recovery is stored alone. `preparedWithdrawalOption` reads both shapes (an older
-row's route is its only option), and SQL that checks a reviewed route mirrors
+action ID/version before preparing terms. A prepared withdrawal names its
+route in `terms.selectedOptionId` and lists that option first in
+`terms.options`; a recovery is reviewed alone. Readers find the reviewed route
+through `preparedWithdrawalOption` (`terms.selectedOptionId` when a row has it,
+else an older row's only option), and SQL that checks a reviewed route mirrors
 it. Later refreshes preserve that route or fail if it is unavailable. No
 separate selection column or preparation-only submission is needed.
 

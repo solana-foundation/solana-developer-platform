@@ -694,7 +694,7 @@ describe("fetchJupiterSwapQuote", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("maps an upstream 4xx to a caller-readable refusal", async () => {
+  it("answers a swap Jupiter won't route as a refusal, in Jupiter's words", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 400 })
     );
@@ -704,11 +704,25 @@ describe("fetchJupiterSwapQuote", () => {
         outputMint: PYUSD,
         sourceAmount: "25",
       })
-    ).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof AppError && String(error.message).includes("No route found")
-    );
+    ).rejects.toMatchObject({
+      code: "SWAP_REFUSED",
+      message: "Jupiter could not quote this swap: No route found for this pair",
+    });
   });
+
+  it.each([401, 403, 429, 502])(
+    "answers an upstream %i as unavailable, never a refusal",
+    async (status) => {
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "nope" }), { status }));
+      await expect(
+        fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
+          inputMint: USDC,
+          outputMint: PYUSD,
+          sourceAmount: "25",
+        })
+      ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
+    }
+  );
 
   it("refuses a quote outside the requested contract", async () => {
     fetchMock.mockResolvedValue(okResponse(quoteResponse({ inAmount: "1" })));

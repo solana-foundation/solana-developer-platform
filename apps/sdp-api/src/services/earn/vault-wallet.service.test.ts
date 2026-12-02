@@ -543,6 +543,47 @@ describe("buildWalletDepositTransaction", () => {
   );
 });
 
+describe("buildWalletWithdrawalTransaction", () => {
+  it("names a vault short of instant liquidity as its route being unavailable", async () => {
+    simulateVaultPlan.mockResolvedValue({
+      ok: false,
+      error: "a token account does not hold enough tokens for this transaction.",
+      fault: "caller",
+      raw: '{"InstructionError":[1,{"Custom":1}]}',
+      logs: ["Program log: Error: insufficient funds"],
+    });
+    await expect(
+      buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput("discovered", { positionId: null, strategyId: "strategy_ext_test" })
+      )
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      details: {
+        reason: "withdrawal_route_unavailable",
+        simulation: '{"InstructionError":[1,{"Custom":1}]}',
+      },
+    });
+  });
+
+  it("leaves any other failed simulation without a route reason", async () => {
+    simulateVaultPlan.mockResolvedValue({
+      ok: false,
+      error: "instruction at index 1 was rejected",
+      fault: "caller",
+      logs: [],
+    });
+    await expect(
+      buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput("discovered", { positionId: null, strategyId: "strategy_ext_test" })
+      )
+    ).rejects.toSatisfy(
+      (error: { details?: { reason?: string } }) => error.details?.reason === undefined
+    );
+  });
+});
+
 describe("buildWalletDepositTransaction (swap-funded)", () => {
   // Devnet USDG — any pinned mint works; the route validates membership, the
   // service only carries it to the (stubbed) Jupiter boundary.

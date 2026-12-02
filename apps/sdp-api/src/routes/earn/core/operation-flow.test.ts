@@ -30,6 +30,7 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
+import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -58,6 +59,7 @@ import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
 import * as strategyMint from "@/services/earn/strategy-mint";
 import type {
   PlannedWithdrawalExit,
+  PreparedStrategyWithdrawalChoice,
   prepareCurrentRedemptionRelease,
   prepareQueuedStrategyRecovery,
   StrategyWithdrawalPlan,
@@ -79,11 +81,35 @@ import {
   seedEarnApiKey,
   seedEarnAuthzTenant,
 } from "@/test/helpers/earn";
-import { env } from "@/test/helpers/env";
+import { adminDatabaseUrl, env } from "@/test/helpers/env";
 import { reconcileOperations } from "@/test/helpers/reconcile-operations";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
+
+/**
+ * Rewrite a stored intent as only a later revision could have written it. The immutability
+ * trigger is off only inside this one transaction, on this worker's own database.
+ */
+async function storeLaterRevisionIntent(
+  operationId: string,
+  patch: Record<string, unknown>
+): Promise<void> {
+  const client = new pg.Client({ connectionString: adminDatabaseUrl });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("ALTER TABLE operations DISABLE TRIGGER operations_immutable_intent");
+    await client.query("UPDATE operations SET intent = intent || $2::jsonb WHERE id = $1", [
+      operationId,
+      JSON.stringify(patch),
+    ]);
+    await client.query("ALTER TABLE operations ENABLE TRIGGER operations_immutable_intent");
+    await client.query("COMMIT");
+  } finally {
+    await client.end();
+  }
+}
 
 /** Switches a test flips, beside the collaborators it replaces. */
 interface FlowSwitches {
@@ -137,34 +163,22 @@ function routeRow(id: EarnWithdrawalRouteId) {
 /** An open exit as the real planner reports it, named and settled by the route table. */
 function openExit(id: EarnWithdrawalRouteId, kind: "direct" | "queued"): PlannedWithdrawalExit {
   const route = routeRow(id);
-  return {
-    route,
-    outcome: {
-      status: "open",
-      choice: {
-        id,
-        kind,
-        route,
-        ...(kind === "queued"
-          ? {
-              terms: {
-                mechanism: "solver_queue" as const,
-                shares: "10",
-                discountBps: 25,
-                deadlineSeconds: 120,
-              },
-            }
-          : {}),
-        option: {
-          id,
-          label: route.label,
-          settlement: route.settlement,
-          estimatedSeconds: kind === "queued" ? 600 : null,
-          mechanism: id,
-        },
-      },
-    },
+  const option = {
+    id,
+    label: route.label,
+    settlement: route.settlement,
+    estimatedSeconds: kind === "queued" ? 600 : null,
+    mechanism: id,
   };
+  const terms = {
+    mechanism: "solver_queue" as const,
+    shares: "10",
+    discountBps: 25,
+    deadlineSeconds: 120,
+  };
+  const choice: PreparedStrategyWithdrawalChoice =
+    kind === "queued" ? { id, kind, terms, option } : { id, kind, option };
+  return { route, outcome: { status: "open", choice } };
 }
 
 /** The configured strategy's client, or a Kamino stand-in while a test enables withdrawals. */
@@ -195,7 +209,6 @@ function planFlowWithdrawal(
       return recoveryPlan({
         id: route.id,
         kind: "recovery",
-        route,
         currentRedemptionRelease: {
           request,
           plan: {
@@ -223,7 +236,6 @@ function planFlowWithdrawal(
     return recoveryPlan({
       id,
       kind: "recovery",
-      route,
       recovery: request,
       option: {
         id,
@@ -1675,7 +1687,10 @@ describe("Earn core operation HTTP flow", () => {
     expect(operation).toMatchObject({
       intent: { route: "solver_queue" },
       nextAction: { type: "submit" },
-      terms: { route: "solver_queue", options: [{ id: "solver_queue" }, { id: "direct" }] },
+      terms: {
+        selectedOptionId: "solver_queue",
+        options: [{ id: "solver_queue" }, { id: "direct" }],
+      },
     });
     expect(mocks.queuedBuild).toHaveBeenCalledTimes(1);
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
@@ -1700,6 +1715,42 @@ describe("Earn core operation HTTP flow", () => {
       error: { message: "The vault isn't taking instant withdrawals" },
     });
     expect(mocks.withdrawBuild).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a withdrawal whose stored route only a later revision declares", async () => {
+    mocks.withdrawalEnabled = true;
+    mocks.withdrawalChoices = true;
+    const walletId = await seedOperationCustodyWallet("stored_route");
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+       kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+    );
+    const operation = await readOperation(
+      await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount: { kind: "shares", value: "10" } },
+        "stored-route-prepare"
+      )
+    );
+    expect(operation.terms.selectedOptionId).toBe("direct");
+    // A revision that adds a route stores it; this one, still serving, must read and refresh it.
+    await storeLaterRevisionIntent(operation.id, { route: "issuer_redemption" });
+    const refreshed = await request(
+      `operations/${operation.id}/refresh`,
+      "POST",
+      { actionId: operation.actionId, version: operation.version },
+      "stored-route-refresh"
+    );
+    expect(refreshed.status, await refreshed.clone().text()).toBe(202);
+    expect(await readOperation(refreshed)).toMatchObject({
+      intent: { route: "issuer_redemption" },
+      terms: { selectedOptionId: "direct" },
+    });
+    expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
   });
 
   it("never lets an owner who holds the instant transaction switch routes on refresh", async () => {
@@ -1743,7 +1794,7 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual(before);
   });
 
-  it("names the other open routes when SDP's own pick refuses to build", async () => {
+  it("names the other open routes when a route's build finds the vault short", async () => {
     mocks.withdrawalEnabled = true;
     mocks.withdrawalChoices = true;
     const walletId = await seedOperationCustodyWallet("refused_pick");
@@ -1755,61 +1806,46 @@ describe("Earn core operation HTTP flow", () => {
       [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
     );
     const amount = { kind: "shares", value: "10" };
-    // A vault short of instant liquidity refuses only in simulation.
-    mocks.withdrawBuild.mockRejectedValueOnce(
-      new AppError(
-        "BAD_REQUEST",
-        "Withdrawal simulation failed: an account did not hold enough funds",
-        {
-          simulation: "InsufficientFunds",
-        }
-      )
-    );
-    const refused = await request(
-      "earn/withdraw",
-      "POST",
-      { positionId, amount },
-      "prepare-refused-pick"
-    );
-    expect(refused.status, await refused.clone().text()).toBe(400);
-    expect(await refused.json()).toMatchObject({
-      error: {
-        message: "Withdrawal simulation failed: an account did not hold enough funds",
-        details: {
-          reason: "withdrawal_route_unavailable",
-          route: "direct",
-          routes: ["solver_queue"],
-          simulation: "InsufficientFunds",
+    // A vault short of instant liquidity refuses only in simulation, and says so.
+    const short = () =>
+      new AppError("BAD_REQUEST", "The vault doesn't hold enough of its asset right now.", {
+        simulation: "InsufficientFunds",
+        reason: "withdrawal_route_unavailable",
+      });
+    for (const [tag, body] of [
+      ["pick", { positionId, amount }],
+      ["named", { positionId, amount, route: "direct" }],
+    ] as const) {
+      mocks.withdrawBuild.mockRejectedValueOnce(short());
+      const refused = await request("earn/withdraw", "POST", body, `prepare-short-${tag}`);
+      expect(refused.status, await refused.clone().text()).toBe(400);
+      expect(await refused.json()).toMatchObject({
+        error: {
+          message: "The vault doesn't hold enough of its asset right now.",
+          details: {
+            reason: "withdrawal_route_unavailable",
+            route: "direct",
+            routes: ["solver_queue"],
+            simulation: "InsufficientFunds",
+          },
         },
-      },
-    });
+      });
+    }
     expect(mocks.queuedBuild).not.toHaveBeenCalled();
 
-    // A refusal that already says why, and a route the caller named, answer as they are.
-    mocks.withdrawBuild.mockRejectedValueOnce(
-      new AppError("BAD_REQUEST", "Raise the slippage tolerance", { reason: "slippage_exceeded" })
-    );
-    const slippage = await request(
-      "earn/withdraw",
-      "POST",
-      { positionId, amount },
-      "prepare-slippage-pick"
-    );
-    expect(slippage.status).toBe(400);
-    expect(await slippage.json()).toMatchObject({
-      error: { details: { reason: "slippage_exceeded" } },
-    });
-    mocks.withdrawBuild.mockRejectedValueOnce(
-      new AppError("BAD_REQUEST", "Withdrawal simulation failed")
-    );
-    const named = await request(
-      "earn/withdraw",
-      "POST",
-      { positionId, amount, route: "direct" },
-      "prepare-named-refused"
-    );
-    expect(named.status).toBe(400);
-    expect((await named.json()).error.details).toBeUndefined();
+    // Any other refusal answers as it is: its own reason, or none.
+    for (const [tag, refusal] of [
+      [
+        "slippage",
+        new AppError("BAD_REQUEST", "Raise the slippage", { reason: "slippage_exceeded" }),
+      ],
+      ["unrelated", new AppError("BAD_REQUEST", "Withdrawal simulation failed")],
+    ] as const) {
+      mocks.withdrawBuild.mockRejectedValueOnce(refusal);
+      const answered = await request("earn/withdraw", "POST", { positionId, amount }, tag);
+      expect(answered.status).toBe(400);
+      expect((await answered.json()).error.details?.routes).toBeUndefined();
+    }
   });
 
   it("prepares the instant route, switches routes on refresh, and never changes authority", async () => {
@@ -1839,7 +1875,7 @@ describe("Earn core operation HTTP flow", () => {
     const operation = await readOperation(initial);
     // SDP takes the instant exit itself and lists the queue beside it.
     expect(operation.nextAction).toEqual({ type: "submit" });
-    expect(operation.terms.route).toBe("direct");
+    expect(operation.terms.selectedOptionId).toBe("direct");
     expect(operation.terms.options.map((option) => option.id)).toEqual(["direct", "solver_queue"]);
     expect(operation.terms.options.map((option) => option.settlement)).toEqual([
       "instant",
@@ -1885,7 +1921,7 @@ describe("Earn core operation HTTP flow", () => {
       status: "prepared",
       intent: operation.intent,
       nextAction: { type: "submit" },
-      terms: { route: "solver_queue", estimate: { mint: TOKEN, value: "9.8" } },
+      terms: { selectedOptionId: "solver_queue", estimate: { mint: TOKEN, value: "9.8" } },
       buildRef: { kind: "earn.queued_transaction", id: "queued_build" },
     });
     expect(switched.terms.options.map((option) => option.id)).toEqual(["solver_queue", "direct"]);
@@ -1905,7 +1941,7 @@ describe("Earn core operation HTTP flow", () => {
       status: "prepared",
       intent: operation.intent,
       nextAction: { type: "submit" },
-      terms: { route: "direct", options: [{ id: "direct" }, { id: "solver_queue" }] },
+      terms: { selectedOptionId: "direct", options: [{ id: "direct" }, { id: "solver_queue" }] },
     });
     expect(prepared.actionId).not.toBe(switched.actionId);
     expect(mocks.withdrawBuild).toHaveBeenCalledTimes(2);
@@ -1927,7 +1963,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(refreshedResponse.status, await refreshedResponse.clone().text()).toBe(202);
     const refreshed = await readOperation(refreshedResponse);
     expect(refreshed.nextAction).toEqual({ type: "submit" });
-    expect(refreshed.terms.route).toBe("direct");
+    expect(refreshed.terms.selectedOptionId).toBe("direct");
     expect(mocks.withdrawBuild).toHaveBeenCalledTimes(3);
     // The reviewed route stays put: a closed instant exit never becomes the queue on refresh.
     mocks.directWithdrawalAvailable = false;

@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  EARN_WITHDRAWAL_EXIT_ROUTE_IDS,
   type EarnWithdrawalExitRouteId,
   type EarnWithdrawalRouteId,
   earnWithdrawalRouteOf,
+  earnWithdrawalRouteRank,
 } from "@sdp/types/earn-withdrawal-routes";
 import {
   type Operation,
@@ -20,7 +20,6 @@ import { AnimatePresence, useReducedMotion } from "motion/react";
 import { useId, useState } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { EarnApiError } from "@/lib/earn-client";
 import { formatDurationSeconds, formatShareAmount, formatTokenValue } from "./earn-format";
 
 /** Every route's name and one-line promise, so the dashboard never shows the API's English. */
@@ -92,7 +91,7 @@ export function EarnWithdrawalRouteRow({ operation }: { operation: Operation }) 
   const t = useTranslations();
   const locale = useLocale();
   if (operation.kind !== "earn.withdraw") return null;
-  const prepared = preparedWithdrawalOption(operation.terms);
+  const prepared = preparedWithdrawalOption(operation);
   if (prepared === null) return null;
   return (
     <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
@@ -135,6 +134,7 @@ export function EarnWithdrawalRoutePicker({
     return (
       <EarnWithdrawalRouteOptions
         legend={t("DashboardEarn.core.chooseRoute")}
+        hideLegend={false}
         options={options}
         selected={null}
         busy={busy}
@@ -143,7 +143,7 @@ export function EarnWithdrawalRoutePicker({
       />
     );
   if (operation.nextAction?.type !== "submit" || options.length < 2) return null;
-  const selected = preparedWithdrawalOption(operation.terms)?.id ?? null;
+  const selected = preparedWithdrawalOption(operation)?.id ?? null;
   const routes = (
     <EarnWithdrawalRouteOptions
       legend={t("DashboardEarn.core.otherRoutes")}
@@ -165,10 +165,11 @@ export function EarnWithdrawalRoutePicker({
         onClick={() => setOpen((value) => !value)}
       >
         {t("DashboardEarn.core.otherRoutes")}
+        {/* Turns on HeightReveal's own 300ms curve, so the chevron and the panel move as one. */}
         <ChevronRightIcon
           aria-hidden="true"
           className={cn(
-            "size-4 transition-transform motion-reduce:transition-none",
+            "size-4 transition-transform duration-300 ease-[cubic-bezier(0.25,0.1,0.25,1)] motion-reduce:transition-none",
             open && "rotate-90"
           )}
         />
@@ -192,14 +193,21 @@ export function EarnWithdrawalRoutePicker({
   );
 }
 
+/** A card's place in the group: the route table's order, which a choice never reshuffles. */
+function routeOrder(option: OperationOption): number {
+  const route = earnWithdrawalRouteOf(option);
+  return route === null ? Number.POSITIVE_INFINITY : earnWithdrawalRouteRank(route.id);
+}
+
 /**
  * Routes as quiet selection cards: name and promise on the left, the quoted amount and when it
  * pays on the right. Each card is a label around a native radio, so the group gets radio-group
- * keyboard behaviour without extra code.
+ * keyboard behaviour without extra code. Cards keep the route table's order whichever is
+ * prepared (the API lists the prepared one first), so taking another only moves the dot.
  */
 function EarnWithdrawalRouteOptions({
   legend,
-  hideLegend = false,
+  hideLegend,
   options,
   selected,
   busy,
@@ -207,7 +215,7 @@ function EarnWithdrawalRouteOptions({
   onChoose,
 }: {
   legend: string;
-  hideLegend?: boolean;
+  hideLegend: boolean;
   options: readonly OperationOption[];
   selected: string | null;
   busy: boolean;
@@ -222,80 +230,71 @@ function EarnWithdrawalRouteOptions({
       <legend className={hideLegend ? "sr-only" : "mb-2 text-body font-medium text-primary"}>
         {legend}
       </legend>
-      {options.map((option) => {
-        const checked = option.id === selected;
-        const copy = routeCopy(option, t);
-        return (
-          <label
-            key={option.id}
-            className={cn(
-              "relative flex cursor-pointer items-start gap-3 rounded-card border p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary",
-              checked ? "border-primary" : "border-border-strong hover:bg-fill-subtle",
-              busy && "cursor-not-allowed hover:bg-transparent"
-            )}
-          >
-            <input
-              type="radio"
-              name={name}
-              value={option.id}
-              checked={checked}
-              onChange={() => {
-                if (!checked) onChoose(option.id);
-              }}
-              className="sr-only"
-            />
-            <span
-              aria-hidden="true"
+      {options
+        .toSorted((left, right) => routeOrder(left) - routeOrder(right))
+        .map((option) => {
+          const checked = option.id === selected;
+          const copy = routeCopy(option, t);
+          return (
+            <label
+              key={option.id}
               className={cn(
-                "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border",
-                checked ? "border-primary" : "border-border-strong"
+                "relative flex cursor-pointer items-start gap-3 rounded-card border p-4 transition-colors has-[:focus-visible]:ring-2 has-[:focus-visible]:ring-primary",
+                checked ? "border-primary" : "border-border-strong hover:bg-fill-subtle",
+                busy && "cursor-not-allowed hover:bg-transparent"
               )}
             >
-              {checked ? <span className="size-2 rounded-full bg-primary" /> : null}
-            </span>
-            {/* Only the short amount sits on the right, so a phone keeps the words wide. */}
-            <span className="min-w-0 flex-1">
-              <span className="flex items-baseline justify-between gap-3">
-                <span className="text-body font-medium text-primary">{copy.title}</span>
-                {option.amount ? (
-                  <span className="shrink-0 text-body text-primary tabular-nums">
-                    {option.amount.mint === shareMint
-                      ? formatShareAmount(option.amount.value, locale, t)
-                      : formatTokenValue(option.amount.value, option.amount.mint, locale)}
-                  </span>
-                ) : null}
+              <input
+                type="radio"
+                name={name}
+                value={option.id}
+                checked={checked}
+                onChange={() => {
+                  if (!checked) onChoose(option.id);
+                }}
+                className="sr-only"
+              />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  "mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full border transition-colors",
+                  checked ? "border-primary" : "border-border-strong"
+                )}
+              >
+                <span
+                  className={cn(
+                    "size-2 rounded-full bg-primary transition-transform duration-200 ease-out motion-reduce:transition-none",
+                    checked ? "scale-100" : "scale-0"
+                  )}
+                />
               </span>
-              <span className="mt-0.5 block text-meta text-primary">
-                {routeTiming(option, locale, t)}
+              {/* Only the short amount sits on the right, so a phone keeps the words wide. */}
+              <span className="min-w-0 flex-1">
+                <span className="flex items-baseline justify-between gap-3">
+                  <span className="text-body font-medium text-primary">{copy.title}</span>
+                  {option.amount ? (
+                    <span className="shrink-0 text-body text-primary tabular-nums">
+                      {option.amount.mint === shareMint
+                        ? formatShareAmount(option.amount.value, locale, t)
+                        : formatTokenValue(option.amount.value, option.amount.mint, locale)}
+                    </span>
+                  ) : null}
+                </span>
+                <span className="mt-0.5 block text-meta text-primary">
+                  {routeTiming(option, locale, t)}
+                </span>
+                <span className="mt-0.5 block text-meta text-secondary">{copy.note}</span>
               </span>
-              <span className="mt-0.5 block text-meta text-secondary">{copy.note}</span>
-            </span>
-          </label>
-        );
-      })}
+            </label>
+          );
+        })}
     </fieldset>
   );
 }
 
 /**
- * The exits a refused preparation says are still open: the API names them when SDP's own
- * pick can't be built (a vault short of instant liquidity), and never switches by itself.
- *
- * @param error - What preparing the withdrawal threw.
- * @return The open exit route ids, or `undefined` when the error offers none.
- */
-export function routesStillOpen(error: unknown): EarnWithdrawalExitRouteId[] | undefined {
-  if (!(error instanceof EarnApiError) || error.details?.reason !== "withdrawal_route_unavailable")
-    return undefined;
-  const { routes } = error.details;
-  if (!Array.isArray(routes)) return undefined;
-  const open = EARN_WITHDRAWAL_EXIT_ROUTE_IDS.filter((id) => routes.includes(id));
-  return open.length === 0 ? undefined : open;
-}
-
-/**
- * One button per route still open after SDP's pick was refused. Pressing one prepares the
- * same withdrawal on that route, for review before anything is signed.
+ * One button per route still open after the route a preparation tried couldn't pay. Pressing
+ * one prepares the same withdrawal on that route, for review before anything is signed.
  */
 export function EarnWithdrawalOpenRoutes({
   routes,

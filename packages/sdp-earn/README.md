@@ -52,7 +52,8 @@ Fireblocks". Wallet approval policies remain part of signing; Earn adds no
 approval endpoint or separate approval status.
 
 A withdrawal prepares the best open route itself, instant before delayed
-(ADR 0013): `terms.route` names it and `terms.options` lists the alternatives.
+(ADR 0013): `terms.selectedOptionId` names it and `terms.options` lists the
+alternatives.
 A caller names another with `route` on the withdraw request, or with an
 advertised `optionId` on refresh (custody wallets, or `select_option` while a
 recovery waits). Later refreshes retain the route rather than choosing another.

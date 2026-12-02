@@ -242,8 +242,8 @@ For each route the provider offers:
 
 1. Say when it's closed: quote `blockingIssues`, the queue's
    `getWithdrawalOptions`, or a refusal code (`WITHDRAW_REFUSED`,
-   `REDEMPTION_REFUSED`, `INVALID_QUEUE_PARAMETERS`, `INVALID_AMOUNT`), in the
-   provider's own words. SDP passes over a closed route, logs
+   `REDEMPTION_REFUSED`, `INVALID_QUEUE_PARAMETERS`, `INVALID_AMOUNT`, or the
+   swap port's `SWAP_REFUSED`), in the provider's own words. SDP passes over a closed route, logs
    `sdp_api_earn_withdrawal_route_closed`, and answers a caller who named it
    with that sentence.
 2. Throw `VAULT_UNREADABLE`, `REQUEST_UNREADABLE` or `SWAP_UNAVAILABLE` for state
@@ -259,9 +259,10 @@ mode, such as Plume's unoffered instant redemption) adds one row to
 `EARN_WITHDRAWAL_ROUTES`, its branch in `planStrategyWithdrawal`, its dashboard
 copy in `messages/en/dashboard-earn.json` (`core.routes`, `core.routeNotes`) and
 its row in the docs' routes table
-(`apps/sdp-docs/content/docs/earn/withdrawals.mdx`, "Routes by strategy"). A
-route that gives back held assets instead of paying out is a `recovery`: SDP
-never prepares it unasked.
+(`apps/sdp-docs/content/docs/earn/withdrawals.mdx`, "Routes by strategy"). It
+ships in one PR: a stored intent's `route` parses as any id, so a revision still
+serving reads operations that name the new route. A route that gives back held
+assets instead of paying out is a `recovery`: SDP never prepares it unasked.
 
 ## Signing and async execution
 

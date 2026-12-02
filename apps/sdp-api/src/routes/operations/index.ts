@@ -22,7 +22,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import {
   type AuthorizedEarnPreparation,
   authorizeEarnDeposit,
-  authorizeEarnWithdrawal,
+  authorizeStoredEarnWithdrawal,
   earnOperationActor,
   prepareEarnStrategyAction,
 } from "@/routes/earn/core/prepare";
@@ -63,7 +63,7 @@ function refreshedWithdrawalRoute(
     throw badRequest("Choose one of the advertised withdrawal options");
   if (optionId === undefined)
     return intent.kind === "earn.withdraw"
-      ? (preparedWithdrawalOption(terms) ?? undefined)
+      ? (preparedWithdrawalOption(record.operation) ?? undefined)
       : undefined;
   const option =
     intent.kind === "earn.withdraw"
@@ -110,15 +110,11 @@ async function authorizeRefresh(
 ): Promise<AuthorizedOperation> {
   const authorized = await authorizeOperation(c, true);
   if (isTerminalOperation(authorized.record.operation)) return authorized;
-  const { kind, ...body } = authorized.record.operation.intent;
-  const prepareInput = { ...input, body };
-  return {
-    ...authorized,
-    preparation:
-      kind === "earn.deposit"
-        ? await authorizeEarnDeposit(c, prepareInput)
-        : await authorizeEarnWithdrawal(c, prepareInput),
-  };
+  const { intent } = authorized.record.operation;
+  if (intent.kind === "earn.withdraw")
+    return { ...authorized, preparation: await authorizeStoredEarnWithdrawal(c, intent) };
+  const { kind: _, ...body } = intent;
+  return { ...authorized, preparation: await authorizeEarnDeposit(c, { ...input, body }) };
 }
 
 /** New exposure is admitted after replay; withdrawals retain their exit boundary. */

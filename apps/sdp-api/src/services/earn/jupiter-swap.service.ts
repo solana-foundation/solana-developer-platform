@@ -3,7 +3,11 @@ import {
   providerNotConfigured,
   providerUnavailable,
 } from "@sdp/earn/errors";
-import type { EarnVaultInstruction, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type {
+  EarnVaultInstruction,
+  EarnVaultTransactionPlan,
+  VaultProviderErrorCodeOf,
+} from "@sdp/earn/types";
 import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
@@ -837,6 +841,26 @@ export async function fetchJupiterSwapLeg(
   };
 }
 
+/**
+ * A Jupiter quote failure in the shared vault vocabulary (`vault-refusals.ts`), so every caller
+ * answers it alike: a pair or amount Jupiter won't route is a refusal, which a withdrawal passes
+ * over to its next route, and an outage is unavailable, which stops it with a 503.
+ */
+export class JupiterQuoteError extends Error {
+  constructor(
+    readonly code: VaultProviderErrorCodeOf<"SWAP_REFUSED" | "SWAP_UNAVAILABLE">,
+    message: string
+  ) {
+    super(message);
+    this.name = "JupiterQuoteError";
+  }
+}
+
+/** Jupiter refused the request itself; a rejected key or a rate limit is an outage instead. */
+function isJupiterRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && status !== 401 && status !== 403 && status !== 429;
+}
+
 export interface JupiterSwapQuoteRequest {
   /** Mint the swap consumes. */
   inputMint: string;
@@ -897,16 +921,17 @@ export async function fetchJupiterSwapQuote(
 
   if (!response.ok) {
     const detail = await readJupiterError(response);
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-      throw badRequest(`Jupiter could not quote this swap: ${detail}`);
+    if (isJupiterRefusal(response.status)) {
+      throw new JupiterQuoteError("SWAP_REFUSED", `Jupiter could not quote this swap: ${detail}`);
     }
     getLogger().error(
       { status: response.status, detail },
       "jupiter swap: quote request failed upstream"
     );
-    throw earnBadRequest(`Jupiter swap quoting is unavailable (upstream ${response.status})`, {
-      status: response.status,
-    });
+    throw new JupiterQuoteError(
+      "SWAP_UNAVAILABLE",
+      `Jupiter swap quoting is unavailable (upstream ${response.status})`
+    );
   }
 
   let body: {

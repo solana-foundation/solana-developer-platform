@@ -58,7 +58,8 @@ other open routes; `select_option` (a recovery on record) lists them all.
 Choosing one re-prepares the same operation through version-bound refresh,
 followed by separate review and submission. An owner wallet that holds
 `sign_transaction` bytes never gets a switch. A preparation refused with
-`withdrawal_route_unavailable` offers a button per route in `details.routes`,
+`withdrawal_route_unavailable` (parsed with the shared schema in
+`earn-withdrawal-route-refusal.ts`) offers a button per route in `details.routes`,
 which prepares again with that `route`. Only the API can decide whether a
 message is safe to replace. A pending or uncertain provider outcome remains
 `wait`. Refresh prepares new terms only before submission acceptance, for separate

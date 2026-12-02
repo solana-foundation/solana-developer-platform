@@ -61,7 +61,6 @@ export interface PreparedStrategyWithdrawalChoice {
   id: string;
   /** Which builder prepares it: the vault's own exit, a provider request, or a recovery. */
   kind: "direct" | "queued" | "recovery";
-  route: EarnWithdrawalRoute;
   option: OperationOption;
   terms?: AsyncWithdrawalTermsInput;
   recovery?: EarnVaultWithdrawalRequestRow;
@@ -82,7 +81,7 @@ export interface PreparedStrategyWithdrawalChoice {
 export type PlannedWithdrawalExitOutcome =
   | { readonly status: "open"; readonly choice: PreparedStrategyWithdrawalChoice }
   | { readonly status: "closed"; readonly reason: string | null }
-  | { readonly status: "unreadable"; readonly error: unknown };
+  | { readonly status: "unreadable"; readonly cause: unknown };
 
 /** One exit the strategy offers for this withdrawal, and what planning found. */
 export interface PlannedWithdrawalExit {
@@ -145,17 +144,14 @@ function declaredRoute(id: EarnWithdrawalRouteId): EarnWithdrawalRoute {
 /** An option as the API returns it: name and settlement come from the route table. */
 function routeOption(
   route: EarnWithdrawalRoute,
-  fields: Pick<OperationOption, "amount" | "minimum"> & {
-    id?: string;
-    estimatedSeconds?: number | null;
-  } = {}
+  id: string,
+  { estimatedSeconds, ...quote }: Pick<OperationOption, "estimatedSeconds" | "amount" | "minimum">
 ): OperationOption {
-  const { id, estimatedSeconds, ...quote } = fields;
   return {
-    id: id ?? route.id,
+    id,
     label: route.label,
     settlement: route.settlement,
-    estimatedSeconds: estimatedSeconds ?? null,
+    estimatedSeconds,
     mechanism: route.id,
     ...quote,
   };
@@ -171,8 +167,8 @@ const closed = (reason: string | null): PlannedWithdrawalExitOutcome => ({
 });
 
 /** A provider refusal closes the exit; any other failure leaves it unreadable. */
-function failedExit(error: unknown): PlannedWithdrawalExitOutcome {
-  return isVaultProviderRefusal(error) ? closed(error.message) : { status: "unreadable", error };
+function failedExit(cause: unknown): PlannedWithdrawalExitOutcome {
+  return isVaultProviderRefusal(cause) ? closed(cause.message) : { status: "unreadable", cause };
 }
 
 /** A route its provider reports closed, with the provider's own first reason. */
@@ -209,10 +205,9 @@ async function prepareRecoveryChoices(
     return {
       id,
       kind: "recovery",
-      route,
       recovery: request,
       recoveryProof: proof,
-      option: routeOption(route, { id, amount: shares, minimum: shares }),
+      option: routeOption(route, id, { estimatedSeconds: null, amount: shares, minimum: shares }),
     };
   });
   return { choices, deferred: null };
@@ -264,9 +259,8 @@ async function prepareCurrentRedemptionReleaseChoice(
     {
       id: route.id,
       kind: "recovery",
-      route,
       currentRedemptionRelease: { request, plan },
-      option: routeOption(route, { minimum: null }),
+      option: routeOption(route, route.id, { estimatedSeconds: null, minimum: null }),
     },
   ];
 }
@@ -332,7 +326,7 @@ export async function planStrategyWithdrawal(
     exits.push(
       outcome().then(
         (resolved) => ({ route, outcome: resolved }),
-        (error: unknown) => ({ route, outcome: failedExit(error) })
+        (cause: unknown) => ({ route, outcome: failedExit(cause) })
       )
     );
   };
@@ -359,12 +353,13 @@ export async function planStrategyWithdrawal(
       return open({
         id: route.id,
         kind: "direct",
-        route,
         option: routeOption(
           route,
+          route.id,
           quote === null
-            ? {}
+            ? { estimatedSeconds: null }
             : {
+                estimatedSeconds: null,
                 amount: { mint: tokenMint, value: quote.assetsOut },
                 minimum:
                   policy === null
@@ -409,9 +404,8 @@ export async function planStrategyWithdrawal(
       return open({
         id: route.id,
         kind: "queued",
-        route,
         terms,
-        option: routeOption(route, {
+        option: routeOption(route, route.id, {
           // A solver can fill the request once it matures; that is the soonest it pays.
           estimatedSeconds: queueAsset.secondsToMaturity,
           amount: { mint: quote.assetMint, value: quote.assets },
@@ -447,9 +441,9 @@ export async function planStrategyWithdrawal(
       return open({
         id: route.id,
         kind: "queued",
-        route,
         terms,
-        option: routeOption(route, {
+        option: routeOption(route, route.id, {
+          estimatedSeconds: null,
           amount: { mint: quote.assetMint, value: quote.assets },
           minimum: null,
         }),
@@ -504,7 +498,7 @@ function prepareNamedRoute(
     case "closed":
       throw badRequest(exit.outcome.reason ?? `${route.label} isn't available right now`);
     case "unreadable":
-      return rethrowVaultProviderFailure(exit.outcome.error);
+      return rethrowVaultProviderFailure(exit.outcome.cause);
     default: {
       const unknownOutcome: never = exit.outcome;
       throw internalError(`Unknown withdrawal route outcome: ${JSON.stringify(unknownOutcome)}`);
@@ -544,7 +538,7 @@ export function selectStrategyWithdrawal(
   const reasons: string[] = [];
   for (const { route, outcome } of plan.exits) {
     if (outcome.status === "open") return prepareChoice(plan, outcome.choice);
-    if (outcome.status === "unreadable") rethrowVaultProviderFailure(outcome.error);
+    if (outcome.status === "unreadable") rethrowVaultProviderFailure(outcome.cause);
     if (outcome.reason !== null) reasons.push(outcome.reason);
     logEvent("info", {
       event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,

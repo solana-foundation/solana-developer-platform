@@ -2,6 +2,7 @@ import { supportsProviderRedemptionModes, supportsVaultDepositQuote } from "@sdp
 import { notImplemented } from "@sdp/earn/errors";
 import type { EarnVaultDepositQuote, EarnVaultTransactionPlan } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import { EARN_WITHDRAWAL_ROUTE_UNAVAILABLE } from "@sdp/types/earn-withdrawal-routes";
 import type { EarnProviderId } from "@sdp/types/provider-access";
 import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
 import {
@@ -46,7 +47,7 @@ import {
 } from "./vault-execution.service";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
 import { rethrowVaultProviderFailure } from "./vault-refusals";
-import { rawSimulationDetails } from "./vault-simulation-error";
+import { ranTokenAccountShort, rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
 async function quotePreparedStrategyDeposit(
@@ -62,10 +63,15 @@ async function quotePreparedStrategyDeposit(
     if (policy !== null) throw notImplemented(input.provider, "protected strategy deposit quotes");
     return { minSharesOut: input.minSharesOut };
   }
-  const quote = await client.quoteVaultDeposit(runtime, {
-    providerReference: input.providerReference,
-    amount,
-  });
+  let quote: EarnVaultDepositQuote;
+  try {
+    quote = await client.quoteVaultDeposit(runtime, {
+      providerReference: input.providerReference,
+      amount,
+    });
+  } catch (cause) {
+    rethrowVaultProviderFailure(cause);
+  }
   if (quote.blockingIssues.length > 0) {
     throw badRequest(quote.blockingIssues.map((issue) => issue.message).join("; "));
   }
@@ -661,6 +667,13 @@ export async function buildWalletWithdrawalTransaction(
         { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
         "wallet withdrawal: simulation failed"
       );
+      // An instant exit that runs a token account short is the vault without enough of its
+      // asset right now: this route can't pay, though another open one may.
+      if (simulation.fault === "caller" && ranTokenAccountShort(simulation.logs))
+        throw badRequest(
+          "The vault doesn't hold enough of its asset to pay this withdrawal instantly right now.",
+          { ...rawSimulationDetails(simulation.raw), reason: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE }
+        );
       throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
     }
 

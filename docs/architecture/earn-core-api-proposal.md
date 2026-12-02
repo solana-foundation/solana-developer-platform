@@ -118,8 +118,9 @@ exposes no separate approval endpoint or status. The worker observes signing
 and proceeds without another submit call.
 
 A withdrawal prepares the best open route itself, instant before delayed
-([ADR 0013](../decisions/0013-earn-withdrawal-routes.md)). `terms.route` names
-it and `terms.options` lists the open alternatives. A caller names another with
+([ADR 0013](../decisions/0013-earn-withdrawal-routes.md)).
+`terms.selectedOptionId` names it and `terms.options` lists the open
+alternatives. A caller names another with
 `route` at preparation, or `optionId` on refresh while nothing is in an owner's
 hands; a recovery on record answers `nextAction: select_option`. Later
 refreshes retain the route and fail if it is unavailable. Submit accepts no

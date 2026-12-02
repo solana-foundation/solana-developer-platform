@@ -162,7 +162,7 @@ export async function prepareEarnWithdrawal(input: {
   return (await post("/v1/earn/withdraw", intent, idempotencyKey)).operation;
 }
 
-// SDP prepares the best open route itself, instant first, and terms.route names it.
+// SDP prepares the best open route itself, instant first, and terms.selectedOptionId names it.
 // terms.options lists it first, then every other open route with its settlement and
 // estimate. To take another, prepare again with route set, or refresh a custody
 // wallet's operation with that optionId. nextAction.type is select_option only when

@@ -12,7 +12,7 @@ import { getLogger } from "@/runtime/logger";
  *   names something the request or the vault's current state makes impossible:
  *   an amount unusable at the mint's scale, a paused or capped vault, shares
  *   still inside the post-deposit lock, a compliance approval SDP does not
- *   implement, or queue terms the contract rejects.
+ *   implement, queue terms the contract rejects, or a swap Jupiter won't route.
  * - `stale`: a 409. A queue request PDA present when the caller selected it may
  *   close before the cancellation build; the caller should refresh history.
  * - `unavailable`: state SDP could not read, or a swap answer it could not use:
@@ -37,6 +37,7 @@ const VAULT_PROVIDER_ERROR_ANSWERS = {
   REDEMPTION_REFUSED: "refused",
   COMPLIANCE_APPROVAL_REQUIRED: "refused",
   INVALID_QUEUE_PARAMETERS: "refused",
+  SWAP_REFUSED: "refused",
   WITHDRAWAL_REQUEST_NOT_FOUND: "stale",
   VAULT_UNREADABLE: "unavailable",
   REQUEST_UNREADABLE: "unavailable",
@@ -76,8 +77,8 @@ export function vaultProviderErrorCode(error: unknown): VaultProviderErrorCode |
  * Whether the provider refused this exact request (`refused` above), which the
  * withdrawal planner reads as one route being closed rather than unreadable.
  */
-export function isVaultProviderRefusal(error: unknown): error is Error {
-  return vaultProviderFailure(error)?.answer === "refused";
+export function isVaultProviderRefusal(cause: unknown): cause is Error {
+  return vaultProviderFailure(cause)?.answer === "refused";
 }
 
 /**

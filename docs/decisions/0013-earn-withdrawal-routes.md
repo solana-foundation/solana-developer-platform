@@ -30,9 +30,10 @@ fund holder could no longer redeem at par while a market swap was open.
    by it.
 2. **SDP prepares the best open exit.** Instant before delayed, with no choice
    step. A strategy with one route takes it.
-3. **The other routes stay one step away.** `terms.route` names the prepared
-   option and `terms.options` lists it first, then every other open route with
-   its quote. A caller takes another with `route` on `POST /v1/earn/withdraw`,
+3. **The other routes stay one step away.** `terms.selectedOptionId` names the
+   prepared option and `terms.options` lists it first, then every other open
+   route with its quote; `intent.route` keeps what the request named. A caller
+   takes another with `route` on `POST /v1/earn/withdraw`,
    or, for an SDP custody wallet, with `optionId` on refresh. An owner wallet
    can't switch on refresh, because it already holds the transaction
    (unchanged).
@@ -61,14 +62,21 @@ fund holder could no longer redeem at par while a market swap was open.
   alternative. That flag is now a routing decision.
 - A Veda vault that closes instant withdrawals sends new withdrawals to its
   queue, labelled `delayed` before signing.
-- A route that quotes but fails its build (a Veda vault short of instant
-  liquidity fails only in simulation) answers that build's error, with
-  `details.reason` `withdrawal_route_unavailable` and `details.routes` when it
-  was SDP's own pick. There is no build-time fall-through: the caller, or a
-  route button in the Treasury dialog, names another route.
+- A route that quotes but can't pay as it builds (a Veda vault short of instant
+  liquidity runs a token account short only in simulation) answers 400 with
+  `details.reason` `withdrawal_route_unavailable`, `details.route` and
+  `details.routes` (`earnWithdrawalRouteUnavailableSchema` in `@sdp/types`).
+  No other build error gets them. There is no build-time fall-through: the
+  caller, or a route button in the Treasury dialog, names another route.
+- A swap Jupiter won't route (`SWAP_REFUSED`, its 4xx) closes that exit, so
+  Hastra's redemption at par stays reachable. Jupiter's outage, a rejected key
+  or a rate limit is `SWAP_UNAVAILABLE` and stops the walk with its 503,
+  deposits included.
 - Plume's instant redemption stays unoffered: it still settles across chains,
   so it isn't an instant route. Offering it is a new route row.
-- `terms.route` and the request's `route` are new keys under strict parsers
-  (the dashboard's `earn-client.ts`, the API's `rowSchema`), so readers learn
-  them before any revision writes them.
+- `terms.selectedOptionId` and the intent's `route` are new keys under strict
+  parsers (the dashboard's `earn-client.ts`, the API's `rowSchema`), so readers
+  learned them before any revision writes them. A stored `route` parses as any
+  id and only the request narrows it to the exits, so a revision that adds a
+  route needs no such step.
 - ADR 0002's exit safety is unchanged: no exit gains a money-in gate.

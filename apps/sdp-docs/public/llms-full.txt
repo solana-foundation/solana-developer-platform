@@ -1799,14 +1799,14 @@ instantly. A strategy with one route always takes it.
 | `operator_redemption` | `delayed` | Files a redemption at par that the provider's operator settles later. |
 | `solver_queue` | `delayed` | Escrows the shares in a discounted request that a solver fills before its deadline. |
 
-`terms.route` names the route the transaction takes. `terms.options` lists it
-first, then every other route open right now, each with its `settlement` and
-estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
+`terms.selectedOptionId` names the route the transaction takes. `terms.options`
+lists it first, then every other route open right now, each with its
+`settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
 start paying out, when the provider states one; otherwise it's `null`.
 
 ```json title="Prepared withdrawal terms (trimmed)"
 {
-  "route": "direct",
+  "selectedOptionId": "direct",
   "options": [
     {
       "id": "direct",
@@ -1826,9 +1826,9 @@ start paying out, when the provider states one; otherwise it's `null`.
 }
 ```
 
-SDP passes over a route only when the provider refuses it, for example while a
-vault has instant withdrawals closed or the amount is under the route's
-minimum. If SDP can't read a route it would take, the withdrawal returns
+SDP passes over a route only when it's refused, for example while a vault has
+instant withdrawals closed, the amount is under the route's minimum, or a swap
+has no route. If SDP can't read a route it would take, the withdrawal returns
 `503 PROVIDER_UNAVAILABLE` instead of falling back to a slower one, so retry
 it. With no route open, `400 BAD_REQUEST` gives each route's reason.
 
@@ -1849,9 +1849,8 @@ A route you name that's closed returns `400 BAD_REQUEST` with the provider's
 reason. SDP never swaps in another one. Don't sign the transaction from your
 first preparation: nothing executes, and you don't need to call SDP about it.
 
-Some refusals only show when SDP builds the transaction, such as a vault
-without enough of the asset to pay instantly. When that happens to the route
-SDP picked, the `400` says so in `details`: `reason` is
+A vault without enough of its asset to pay instantly only shows it when SDP
+builds the transaction. Then the `400` says so in `details`: `reason` is
 `withdrawal_route_unavailable`, `route` is the route SDP tried, and `routes`
 lists the other open routes. Prepare again with one of them as `route`.
 
@@ -37808,9 +37807,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
-            Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400.
+            The exit the withdrawal request named, when it named one.
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -37926,9 +37925,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
-          For a withdrawal, the id of the option this transaction takes. null while the withdrawal waits for you to choose (select_option).
+          For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option).
 
       - **`buildRef`** · `object | null` · required
 
@@ -38308,7 +38307,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 
 `POST /v1/earn/withdraw`
 
-The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.route names it. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the route SDP picked refuses only as its transaction is built, the 400 has details.reason withdrawal_route_unavailable, details.route and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When a route's build finds the vault can't pay it right now, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -38454,9 +38453,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
-            Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400.
+            The exit the withdrawal request named, when it named one.
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -38572,9 +38571,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
-          For a withdrawal, the id of the option this transaction takes. null while the withdrawal waits for you to choose (select_option).
+          For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option).
 
       - **`buildRef`** · `object | null` · required
 
@@ -38856,7 +38855,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
             "minimum": null
           }
         ],
-        "route": "direct"
+        "selectedOptionId": "direct"
       },
       "buildRef": {
         "kind": "earn.strategy_transaction",
@@ -38946,7 +38945,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
             "minimum": null
           }
         ],
-        "route": "direct"
+        "selectedOptionId": "direct"
       },
       "buildRef": {
         "kind": "earn.strategy_transaction",
@@ -39128,9 +39127,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
-            Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400.
+            The exit the withdrawal request named, when it named one.
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -39246,9 +39245,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
-          For a withdrawal, the id of the option this transaction takes. null while the withdrawal waits for you to choose (select_option).
+          For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option).
 
       - **`buildRef`** · `object | null` · required
 
@@ -39470,7 +39469,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
               "minimum": null
             }
           ],
-          "route": "direct"
+          "selectedOptionId": "direct"
         },
         "buildRef": {
           "kind": "earn.strategy_transaction",
@@ -39684,9 +39683,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
-            Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400.
+            The exit the withdrawal request named, when it named one.
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -39802,9 +39801,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
-          For a withdrawal, the id of the option this transaction takes. null while the withdrawal waits for you to choose (select_option).
+          For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option).
 
       - **`buildRef`** · `object | null` · required
 
@@ -40174,9 +40173,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
-            Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400.
+            The exit the withdrawal request named, when it named one.
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -40292,9 +40291,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
-          For a withdrawal, the id of the option this transaction takes. null while the withdrawal waits for you to choose (select_option).
+          For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option).
 
       - **`buildRef`** · `object | null` · required
 
@@ -40708,9 +40707,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
-            Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400.
+            The exit the withdrawal request named, when it named one.
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -40826,9 +40825,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
-          For a withdrawal, the id of the option this transaction takes. null while the withdrawal waits for you to choose (select_option).
+          For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option).
 
       - **`buildRef`** · `object | null` · required
 
@@ -41094,7 +41093,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
             }
           }
         ],
-        "route": "solver_queue"
+        "selectedOptionId": "solver_queue"
       },
       "buildRef": {
         "kind": "earn.queued_transaction",
@@ -41254,9 +41253,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
-            Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400.
+            The exit the withdrawal request named, when it named one.
 
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
@@ -41372,9 +41371,9 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
-          For a withdrawal, the id of the option this transaction takes. null while the withdrawal waits for you to choose (select_option).
+          For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option).
 
       - **`buildRef`** · `object | null` · required
 
@@ -41629,7 +41628,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
             }
           }
         ],
-        "route": "solver_queue"
+        "selectedOptionId": "solver_queue"
       },
       "buildRef": {
         "kind": "earn.queued_transaction",

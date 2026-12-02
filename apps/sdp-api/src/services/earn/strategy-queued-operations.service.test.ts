@@ -6,6 +6,7 @@ import * as moneyPathEvents from "@/runtime/money-path-events";
 import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
+import { JupiterQuoteError } from "./jupiter-swap.service";
 import {
   EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
   planStrategyWithdrawal,
@@ -149,7 +150,7 @@ beforeEach(() => {
 describe("shared strategy withdrawal routes", () => {
   it("prepares the instant exit and lists the queue beside it, quoting each once", async () => {
     const selection = prepared(await route({ position, shares: "2" }));
-    expect(selection.choice.route.id).toBe("direct");
+    expect(selection.choice.option.mechanism).toBe("direct");
     expect(selection.options).toEqual([
       expect.objectContaining({
         id: "direct",
@@ -224,7 +225,7 @@ describe("shared strategy withdrawal routes", () => {
       instant: false,
     }));
     const selection = prepared(await route({ position, shares: "2" }));
-    expect(selection.choice.route.id).toBe("solver_queue");
+    expect(selection.choice.option.mechanism).toBe("solver_queue");
     expect(optionIds(selection)).toEqual(["solver_queue"]);
     expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith("info", {
@@ -317,8 +318,27 @@ describe("shared strategy withdrawal routes", () => {
       Object.assign(new Error("No swap route for this amount"), { code: "WITHDRAW_REFUSED" })
     );
     const selection = prepared(await route({ position, shares: "2" }));
-    expect(selection.choice.route.id).toBe("operator_redemption");
+    expect(selection.choice.option.mechanism).toBe("operator_redemption");
     expect(optionIds(selection)).toEqual(["operator_redemption"]);
+  });
+
+  it("passes over a swap Jupiter won't route and redeems at par", async () => {
+    resolve.mockReturnValue(par);
+    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
+      new JupiterQuoteError("SWAP_REFUSED", "Jupiter could not quote this swap: No route found")
+    );
+    const selection = prepared(await route({ position, shares: "2" }));
+    expect(selection.choice.option.mechanism).toBe("operator_redemption");
+    // Jupiter's own outage is no refusal: SDP answers 503 instead of moving to par.
+    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
+      new JupiterQuoteError(
+        "SWAP_UNAVAILABLE",
+        "Jupiter swap quoting is unavailable (upstream 502)"
+      )
+    );
+    await expect(route({ position, shares: "2" })).rejects.toMatchObject({
+      code: "PROVIDER_UNAVAILABLE",
+    });
   });
 
   it("answers a provider outage with 503, not a missing route", async () => {

@@ -2,6 +2,10 @@ import { supportsVaultDirect } from "@sdp/earn/capabilities";
 import { notImplemented } from "@sdp/earn/errors";
 import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
+import {
+  EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
+  type EarnWithdrawalRouteUnavailable,
+} from "@sdp/types/earn-withdrawal-routes";
 import type { MovementOf } from "@sdp/types/movements";
 import type {
   OperationIntent,
@@ -137,12 +141,33 @@ export async function authorizeEarnDeposit(
   return { actor, intent: { kind: "earn.deposit", ...body }, source, strategy, position: null };
 }
 
+type StoredWithdrawalIntent = Extract<OperationIntent, { kind: "earn.withdraw" }>;
+
 /** A position owns its strategy reference and source; withdrawals cannot swap either. */
 export async function authorizeEarnWithdrawal(
   c: AppContext,
   input: AuthorizeInput
 ): Promise<AuthorizedEarnPreparation> {
-  const body = prepareEarnWithdrawalSchema.parse(input.body);
+  return authorizeWithdrawalBody(c, prepareEarnWithdrawalSchema.parse(input.body));
+}
+
+/**
+ * Refresh re-authorizes the withdrawal SDP stored. A later revision may store keys a request
+ * can't send yet, so the stored intent, already validated when it was written, is not parsed
+ * again as a new request.
+ */
+export async function authorizeStoredEarnWithdrawal(
+  c: AppContext,
+  intent: StoredWithdrawalIntent
+): Promise<AuthorizedEarnPreparation> {
+  const { kind: _, ...body } = intent;
+  return authorizeWithdrawalBody(c, body);
+}
+
+async function authorizeWithdrawalBody(
+  c: AppContext,
+  body: Omit<StoredWithdrawalIntent, "kind">
+): Promise<AuthorizedEarnPreparation> {
   const actor = earnOperationActor(c);
   let position: EarnPositionRow | null;
   let source: EarnStrategySource;
@@ -461,7 +486,6 @@ async function prepareWithdrawalAction(
     intermediate ?? (shares === undefined ? null : { mint: position.share_mint, value: shares });
   terms.options = selection.options;
   if (selection.kind === "choose") {
-    terms.route = null;
     terms.description =
       "This position has a recovery on record, which pays nothing. Choose a route before reviewing its transaction.";
     return {
@@ -473,42 +497,34 @@ async function prepareWithdrawalAction(
   const selected = selection.choice;
   // Only this route's transaction is signable. Taking another one later prepares a new
   // version; bytes under an existing signature are never replaced.
-  terms.route = selected.id;
+  terms.selectedOptionId = selected.id;
   terms.description = selected.option.label;
   terms.estimate = selected.option.amount ?? null;
   terms.minimum = selected.option.minimum ?? null;
   try {
     return await buildSelectedWithdrawalAction(c, resolved, position, amounts, selected, terms);
-  } catch (error) {
-    if (named === undefined) throw withOtherRoutes(error, selected.id, selection.options);
-    throw error;
+  } catch (cause) {
+    if (!(cause instanceof AppError) || cause.details?.reason !== EARN_WITHDRAWAL_ROUTE_UNAVAILABLE)
+      throw cause;
+    throw withOtherRoutes(cause, selected.id, selection.options);
   }
 }
 
 /**
- * SDP's own pick refused to build, as a vault short of instant liquidity does in simulation.
- * Name the other open routes so the caller can take one; SDP never switches by itself. A
- * refusal that already says why (`slippage_exceeded`) and any non-refusal pass unchanged.
+ * The route's build found it can't pay right now (a vault short of instant liquidity). Name it
+ * and the other open routes, so the caller can take one; SDP never switches by itself.
  */
 function withOtherRoutes(
-  error: unknown,
+  refusal: AppError,
   route: string,
   options: readonly OperationOption[]
-): unknown {
-  const routes = options.map((option) => option.id).filter((id) => id !== route);
-  if (
-    routes.length === 0 ||
-    !(error instanceof AppError) ||
-    error.statusCode !== 400 ||
-    error.details?.reason !== undefined
-  )
-    return error;
-  return badRequest(error.message, {
-    ...error.details,
-    reason: "withdrawal_route_unavailable",
+): AppError {
+  const details: EarnWithdrawalRouteUnavailable = {
+    reason: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
     route,
-    routes,
-  });
+    routes: options.map((option) => option.id).filter((id) => id !== route),
+  };
+  return badRequest(refusal.message, { ...refusal.details, ...details });
 }
 
 async function buildRecoveryAction(

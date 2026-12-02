@@ -1,7 +1,6 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
 import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "./earn";
-import { EARN_WITHDRAWAL_EXIT_ROUTE_IDS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
 /** Lifecycle of one economic intent, independent of its transaction attempts. */
@@ -149,13 +148,11 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     amount: operationWithdrawalAmountSchema,
     slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
     feePayer: identifier.optional(),
-    // Last, so a withdrawal without it keeps the fingerprint it always had.
-    route: z
-      .enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS)
+    // Last, so a withdrawal without it keeps the fingerprint it always had. Any id parses here,
+    // so a row naming a route a later revision adds still reads; requests take the exit ids.
+    route: identifier
       .optional()
-      .describe(
-        "Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400."
-      ),
+      .describe("The exit the withdrawal request named, when it named one."),
   }),
 ]);
 
@@ -218,30 +215,29 @@ export const operationTermsSchema = z.strictObject({
     .describe(
       "For a withdrawal, every route it can take right now. A prepared withdrawal lists its own route first; the others are alternatives you can prepare instead."
     ),
-  // Optional: operations prepared before it name their route as their only option.
-  route: identifier
-    .nullable()
+  // Optional: operations prepared before it hold their prepared option alone.
+  selectedOptionId: identifier
     .optional()
     .describe(
-      "For a withdrawal, the id of the option this transaction takes. null while the withdrawal waits for you to choose (select_option)."
+      "For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option)."
     ),
 });
 
 /**
- * The option a prepared withdrawal's transaction takes: the one `terms.route` names, or for an
- * operation prepared before that field, its only option. A withdrawal waiting on
- * `select_option` holds none.
+ * The option a prepared withdrawal's transaction takes: the one `terms.selectedOptionId`
+ * names, or for an operation prepared before that field, its only option. A withdrawal
+ * waiting on `select_option` holds none.
  *
- * @param terms - A withdrawal operation's terms.
- * @return The prepared option, or `null` when the terms hold none.
+ * @param operation - A withdrawal operation's next action and terms.
+ * @return The prepared option, or `null` when nothing is prepared.
  */
 export function preparedWithdrawalOption(
-  terms: Pick<OperationTerms, "options" | "route">
+  operation: Pick<Operation, "nextAction" | "terms">
 ): OperationOption | null {
-  if (terms.route !== undefined)
-    return terms.route === null
-      ? null
-      : (terms.options.find((option) => option.id === terms.route) ?? null);
+  const { nextAction, terms } = operation;
+  if (nextAction?.type === "select_option") return null;
+  if (terms.selectedOptionId !== undefined)
+    return terms.options.find((option) => option.id === terms.selectedOptionId) ?? null;
   const [only, ...others] = terms.options;
   return only !== undefined && others.length === 0 ? only : null;
 }
