@@ -204,7 +204,7 @@ export const operationTermsSchema = z.strictObject({
     .nullable()
     .optional()
     .describe(
-      "The route SDP prepared for a withdrawal. settlement says when the payout arrives: instant in the withdrawal's own transaction, delayed when the provider settles, which can take days. null for a deposit and while nextAction is select_option."
+      "Not returned yet. Until it is, a prepared withdrawal's route, with its settlement, is its single terms.options entry."
     ),
 });
 
