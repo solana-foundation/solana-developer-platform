@@ -55,6 +55,12 @@ export type EarnWithdrawalRoute = (typeof EARN_WITHDRAWAL_ROUTES)[number];
 export type EarnWithdrawalRouteId = EarnWithdrawalRoute["id"];
 export type EarnWithdrawalExitRouteId = Extract<EarnWithdrawalRoute, { purpose: "exit" }>["id"];
 
+/** Each route by its id: the same rows as `EARN_WITHDRAWAL_ROUTES`. */
+export const EARN_WITHDRAWAL_ROUTE_BY_ID = Object.fromEntries(
+  EARN_WITHDRAWAL_ROUTES.map((route) => [route.id, route])
+  // SAFETY: built from every row of the table, keyed by its own id.
+) as { readonly [Route in EarnWithdrawalRoute as Route["id"]]: Route };
+
 /**
  * The exits a caller can ask for by name on `POST /v1/earn/withdraw`, in SDP's order. A
  * recovery is never requested up front: SDP offers it with the position's live obligation.

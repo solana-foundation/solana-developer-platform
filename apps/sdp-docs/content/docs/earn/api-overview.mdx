@@ -38,9 +38,9 @@ for [a configured deposit limit](/docs/earn/deposits#prepare) and
 2. Prepare with `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. You get an
    operation back.
 3. A withdrawal comes back on the best open route, instant when it can be.
-   To [take another route](/docs/earn/withdrawals#take-another-route), or
-   when `nextAction.type` is `select_option` for a recovery, use `/refresh`
-   or prepare again.
+   To [take another route](/docs/earn/withdrawals#take-another-route), prepare
+   again with `route`, or `/refresh` an SDP custody wallet's operation. When
+   `nextAction.type` is `select_option`, choose the recovery with `/refresh`.
 4. Sign `nextAction.transaction` with the owner's wallet, then `/submit` it.
 5. Poll the operation until it is final, then read the position for the new
    balance.

@@ -16,6 +16,6 @@ export const prepareEarnWithdrawalSchema = operationIntentSchema.options[1]
       .enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS)
       .optional()
       .describe(
-        "Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400."
+        "Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400, and one SDP can't read returns 503."
       ),
   });

@@ -3,7 +3,7 @@
 import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { Operation } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnApiError } from "@/lib/earn-client";
@@ -246,8 +246,10 @@ describe("Earn operation review", () => {
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(screen.getByText("The vault can't pay this withdrawal now")).toBeDefined();
     // Only routes this build knows become buttons; SDP's refused pick isn't offered again.
-    expect(screen.getByText("openRoutesLead")).toBeDefined();
-    expect(screen.queryByRole("button", { name: "direct" })).toBeNull();
+    const offered = within(screen.getByRole("group", { name: "openRoutesLead" }));
+    expect(offered.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "solver_queue",
+    ]);
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "solver_queue" })));
     expect(mocks.withdraw).toHaveBeenCalledTimes(2);
     expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("route");
@@ -404,7 +406,7 @@ describe("Earn operation review", () => {
     const user = userEvent.setup();
     // A recovery pays nothing, so it waits as an explicit choice even when it's the only route.
     expect(screen.getByRole("group", { name: "chooseRoute" })).toBeDefined();
-    await user.click(screen.getByRole("radio", { name: /^recover_expired_escrow/ }));
+    await user.click(screen.getByRole("button", { name: /^recover_expired_escrow/ }));
     expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
       "operation",
       { actionId: "action", version: 1, optionId: "recover_expired_escrow:request" },
@@ -580,13 +582,12 @@ describe("Earn operation review", () => {
     });
     render(<EarnOperationReview operation={choice} />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /^Standard withdrawal/ }));
+    await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(screen.getByText("Preparation unavailable")).toBeDefined();
-    expect(screen.getByRole("radio", { name: /^Standard withdrawal/ })).toHaveProperty(
-      "checked",
-      false
-    );
-    await user.click(screen.getByRole("radio", { name: /^Standard withdrawal/ }));
+    expect(
+      screen.getByRole("button", { name: /^Standard withdrawal/ }).getAttribute("aria-pressed")
+    ).toBe("false");
+    await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(mocks.refresh).toHaveBeenCalledTimes(2);
     expect(mocks.refresh.mock.calls[0]).toEqual(mocks.refresh.mock.calls[1]);
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -628,14 +629,14 @@ describe("Earn operation review", () => {
     const view = render(<EarnOperationReview operation={choice} onUpdated={updated} />);
     expect(screen.queryByRole("button", { name: "submit" })).toBeNull();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("radio", { name: /^Standard withdrawal/ }));
+    await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(mocks.refresh).toHaveBeenCalledWith(
       "operation",
       { actionId: "action", version: 1, optionId: "delayed" },
       expect.any(String)
     );
     expect(mocks.submit).not.toHaveBeenCalled();
-    expect(screen.getByRole("radio", { name: /^Standard withdrawal/ }).matches(":disabled")).toBe(
+    expect(screen.getByRole("button", { name: /^Standard withdrawal/ }).matches(":disabled")).toBe(
       true
     );
     const prepared = operation({
@@ -712,15 +713,20 @@ describe("Earn operation review", () => {
     expect(screen.queryByText("Instant withdrawal")).toBeNull();
     const disclosure = screen.getByRole("button", { name: "otherRoutes" });
     expect(disclosure.getAttribute("aria-expanded")).toBe("false");
-    expect(screen.queryByRole("radio")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^solver_queue/ })).toBeNull();
     const user = userEvent.setup();
     await user.click(disclosure);
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");
-    expect(screen.getByRole("radio", { name: /^direct/ })).toHaveProperty("checked", true);
-    // Choosing the prepared route again re-prepares nothing.
-    await user.click(screen.getByRole("radio", { name: /^direct/ }));
+    const direct = screen.getByRole("button", { name: /^direct/ });
+    expect(direct.getAttribute("aria-pressed")).toBe("true");
+    // Pressing the prepared route again re-prepares nothing.
+    await user.click(direct);
     expect(mocks.refresh).not.toHaveBeenCalled();
-    await user.click(screen.getByRole("radio", { name: /^solver_queue/ }));
+    // An arrow key only moves focus; a route commits on an explicit press.
+    direct.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /^solver_queue/ }));
     expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
       "operation",
       { actionId: "action", version: 1, optionId: "solver_queue" },
@@ -738,11 +744,9 @@ describe("Earn operation review", () => {
       />
     );
     // The API lists the prepared route first; the cards keep their places and the dot moves.
-    expect(screen.getAllByRole("radio").map((radio) => radio.getAttribute("value"))).toEqual([
-      "direct",
-      "solver_queue",
-    ]);
-    expect(screen.getByRole("radio", { name: /^solver_queue/ })).toHaveProperty("checked", true);
+    const cards = within(screen.getByRole("group", { name: "otherRoutes" })).getAllByRole("button");
+    expect(cards.map((card) => card.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+    expect(cards[1]?.textContent?.startsWith("solver_queue")).toBe(true);
   });
 
   it("offers no switch where SDP can't replace the transaction or nothing else is open", () => {

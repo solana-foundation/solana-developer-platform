@@ -1261,9 +1261,9 @@ for [a configured deposit limit](/docs/earn/deposits#prepare) and
 2. Prepare with `POST /v1/earn/deposit` or `POST /v1/earn/withdraw`. You get an
    operation back.
 3. A withdrawal comes back on the best open route, instant when it can be.
-   To [take another route](/docs/earn/withdrawals#take-another-route), or
-   when `nextAction.type` is `select_option` for a recovery, use `/refresh`
-   or prepare again.
+   To [take another route](/docs/earn/withdrawals#take-another-route), prepare
+   again with `route`, or `/refresh` an SDP custody wallet's operation. When
+   `nextAction.type` is `select_option`, choose the recovery with `/refresh`.
 4. Sign `nextAction.transaction` with the owner's wallet, then `/submit` it.
 5. Poll the operation until it is final, then read the position for the new
    balance.
@@ -1815,7 +1815,7 @@ start paying out, when the provider states one; otherwise it's `null`.
     },
     {
       "id": "solver_queue",
-      "label": "Queued withdrawal",
+      "label": "Queued withdrawal (25 bps discount, 259200s window)",
       "settlement": "delayed",
       "estimatedSeconds": 86400,
       "amount": { "mint": "<deposit-token-mint>", "value": "25.80" }
@@ -1961,9 +1961,8 @@ API keys in the project share the allowance.
    `GET /v1/earn/positions?ownerAddress=...`.
 
 Withdrawals follow the same steps with a `positionId`. SDP prepares the best
-open route, instant when it can be. To offer a customer a slower redemption at
-par or net asset value,
-[take another route](/docs/earn/withdrawals#take-another-route). Before you
+open route, instant when it can be. To offer a customer a queued withdrawal
+instead, [take another route](/docs/earn/withdrawals#take-another-route). Before you
 handle retries, refresh or cancellation, read
 [integration details](/docs/earn/integration-details). To scope reads to each
 customer, see
@@ -37420,7 +37419,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 
 `POST /v1/earn/withdraw`
 
-The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When a route's build finds the vault can't pay it right now, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -37472,7 +37471,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
 - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
 
-  Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400.
+  Optional. The exit to prepare instead of SDP's default, as a route id from terms.options. Leave it out and SDP prepares the best open route: instant before delayed. A route the strategy can't take right now returns 400, and one SDP can't read returns 503.
 
 ## Responses
 
@@ -37957,7 +37956,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           },
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal",
+            "label": "Queued withdrawal (25 bps discount, 259200s window)",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -38047,7 +38046,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           },
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal",
+            "label": "Queued withdrawal (25 bps discount, 259200s window)",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -38571,7 +38570,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
             },
             {
               "id": "solver_queue",
-              "label": "Queued withdrawal",
+              "label": "Queued withdrawal (25 bps discount, 259200s window)",
               "settlement": "delayed",
               "estimatedSeconds": 86400,
               "mechanism": "solver_queue",
@@ -40148,7 +40147,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
 {
   "data": {
     "operation": {
-      "id": "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
+      "id": "op_5d1f3b7e-8a2c-4e9d-b6f0-1c3e5a7b9d24",
       "kind": "earn.withdraw",
       "status": "prepared",
       "environment": "sandbox",
@@ -40169,7 +40168,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
           "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
-        "description": "Queued withdrawal",
+        "description": "Queued withdrawal (25 bps discount, 259200s window)",
         "expiresAt": null,
         "estimate": {
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
@@ -40180,7 +40179,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
         "options": [
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal",
+            "label": "Queued withdrawal (25 bps discount, 259200s window)",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -40685,7 +40684,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
 {
   "data": {
     "operation": {
-      "id": "op_b7e2d4a1-3c9f-4e6b-8a2d-6f1e3c5a7b90",
+      "id": "op_5d1f3b7e-8a2c-4e9d-b6f0-1c3e5a7b9d24",
       "kind": "earn.withdraw",
       "status": "cancelled",
       "environment": "sandbox",
@@ -40704,7 +40703,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
           "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
-        "description": "Queued withdrawal",
+        "description": "Queued withdrawal (25 bps discount, 259200s window)",
         "expiresAt": null,
         "estimate": {
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
@@ -40715,7 +40714,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
         "options": [
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal",
+            "label": "Queued withdrawal (25 bps discount, 259200s window)",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",

@@ -1,6 +1,6 @@
 "use client";
 
-import { motion, useIsPresent } from "motion/react";
+import { motion, useIsPresent, useReducedMotion } from "motion/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
 import { REVEAL_TRANSITION } from "./motion";
 
@@ -26,6 +26,10 @@ export function HeightReveal({
   // AnimatePresence keeps closing content mounted through its exit, so `inert` keeps focus and
   // assistive technology out of controls that are about to unmount.
   const isPresent = useIsPresent();
+  // Under reduced motion the panel opens and closes at once.
+  const transition = useReducedMotion()
+    ? { duration: 0 }
+    : { duration: durationSeconds, ease: REVEAL_TRANSITION.ease };
 
   // Measure before paint (not `useEffect`) so the first open commits the real
   // target height in one render, instead of painting a clipped height-0 frame
@@ -47,15 +51,13 @@ export function HeightReveal({
     return () => observer.disconnect();
   }, []);
 
-  const { ease } = REVEAL_TRANSITION;
-
   return (
     <motion.div
       initial={{ height: 0 }}
       animate={{ height: contentHeight }}
       exit={{ height: 0 }}
       inert={!isPresent}
-      transition={{ duration: durationSeconds, ease }}
+      transition={transition}
       // `contain` keeps the height change from reflowing siblings' internals;
       // `willChange` promotes the box so the browser can composite it.
       style={{ overflow: "hidden", contain: "layout paint", willChange: "height" }}
@@ -65,11 +67,30 @@ export function HeightReveal({
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -8 }}
-        transition={{ duration: durationSeconds, ease }}
+        transition={transition}
         style={{ willChange: "transform, opacity" }}
       >
         {children}
       </motion.div>
     </motion.div>
+  );
+}
+
+/**
+ * Turns its child, a disclosure's chevron, a quarter turn as the panel opens, on the panel's own
+ * transition, so the two move as one. It stays still under reduced motion, as `HeightReveal` does.
+ */
+export function RevealTurn({ open, children }: { open: boolean; children: ReactNode }) {
+  const reduceMotion = useReducedMotion();
+  return (
+    <motion.span
+      aria-hidden="true"
+      className="flex"
+      initial={false}
+      animate={{ rotate: open ? 90 : 0 }}
+      transition={reduceMotion ? { duration: 0 } : REVEAL_TRANSITION}
+    >
+      {children}
+    </motion.span>
   );
 }

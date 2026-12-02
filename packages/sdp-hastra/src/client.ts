@@ -302,6 +302,22 @@ export class HastraVaultDirectClient
       if (wylds === 0n) {
         return { assetsOut: "0", assetDecimals: TOKEN_DECIMALS, blockingIssues: issues };
       }
+      // The redeem leg pays out of the stake vault, which the build refuses when it runs
+      // short. Say so here, before a swap quote, so a withdrawal passes this exit over.
+      if (state.stakeVaultLiquidity < wylds) {
+        return {
+          assetsOut: "0",
+          assetDecimals: TOKEN_DECIMALS,
+          blockingIssues: [
+            ...issues,
+            {
+              code: "HASTRA_STAKE_VAULT_SHORT",
+              message:
+                "Hastra's PRIME vault does not currently hold enough wYLDS for this redemption.",
+            },
+          ],
+        };
+      }
       // The port's own failures (no route, outage) are the API's answer and pass
       // through unchanged, as in the build; only an unusable quote is ours to name.
       const quote = await swapPort.quoteSwap({

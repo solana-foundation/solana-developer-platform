@@ -56,7 +56,8 @@ keyed by route id (`core.routes`, `core.routeNotes`), never the API's English
 label. For a custody wallet (`submit`), "Other ways to withdraw" lists the
 other open routes; `select_option` (a recovery on record) lists them all.
 Choosing one re-prepares the same operation through version-bound refresh,
-followed by separate review and submission. An owner wallet that holds
+followed by separate review and submission, so route cards are toggle buttons
+that commit only on a press, never on an arrow key. An owner wallet that holds
 `sign_transaction` bytes never gets a switch. A preparation refused with
 `withdrawal_route_unavailable` (parsed with the shared schema in
 `earn-withdrawal-route-refusal.ts`) offers a button per route in `details.routes`,
