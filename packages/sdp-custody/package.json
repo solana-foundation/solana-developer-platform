@@ -119,6 +119,11 @@
       "import": "./src/shared/runtime.ts",
       "default": "./src/shared/runtime.ts"
     },
+    "./solana": {
+      "types": "./src/solana.ts",
+      "import": "./src/solana.ts",
+      "default": "./src/solana.ts"
+    },
     "./signing": {
       "types": "./src/signing.ts",
       "import": "./src/signing.ts",

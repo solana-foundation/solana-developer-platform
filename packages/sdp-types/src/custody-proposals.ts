@@ -115,6 +115,17 @@ export const CUSTODY_PROPOSAL_OBSERVED_PHASES = [
   "cancelled",
 ] as const satisfies readonly CustodyProposalProviderPhase[];
 
+/**
+ * Normalized progress of a sign-only request: the provider signs and SDP broadcasts, so
+ * `signed` is where the provider's part ends. `cancelled` is the provider's own confirmation.
+ */
+export const CUSTODY_SIGNING_PHASES = ["pending", "signed", "failed", "cancelled"] as const;
+export type CustodySigningPhase = (typeof CUSTODY_SIGNING_PHASES)[number];
+
+/** Who ended a sign-only request without a signature: its policy, an approver, or the provider itself. */
+export const CUSTODY_SIGNING_FAILURE_REASONS = ["policy", "approver", "provider"] as const;
+export type CustodySigningFailureReason = (typeof CUSTODY_SIGNING_FAILURE_REASONS)[number];
+
 /** System audit outcomes emitted by one successful proposal transition. */
 export const CUSTODY_PROPOSAL_AUDIT_EVENTS = [
   "proposal_refused",
