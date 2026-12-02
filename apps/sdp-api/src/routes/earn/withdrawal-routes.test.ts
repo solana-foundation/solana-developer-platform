@@ -110,7 +110,7 @@ describe("a withdrawal's route on the wire", () => {
     expect(parsed.terms.selectedOptionId).toBe("solver_queue");
   });
 
-  it("reads a stored route this revision doesn't declare, so adding one needs no expand step", () => {
+  it("reads a stored route this revision doesn't declare", () => {
     const parsed = operationSchema.parse({
       ...example,
       intent: { ...intent, route: "issuer_redemption" },

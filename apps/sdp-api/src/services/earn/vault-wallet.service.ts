@@ -667,11 +667,11 @@ export async function buildWalletWithdrawalTransaction(
         { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
         "wallet withdrawal: simulation failed"
       );
-      // An instant exit that runs a token account short is the vault without enough of its
-      // asset right now: this route can't pay, though another open one may.
+      // An instant exit that runs a token account short (most often a vault without enough of
+      // its asset) can't pay right now, though another open route may.
       if (simulation.fault === "caller" && ranTokenAccountShort(simulation.logs))
         throw badRequest(
-          "The vault doesn't hold enough of its asset to pay this withdrawal instantly right now.",
+          "The instant route can't pay this withdrawal right now: a token account in the transaction holds too few tokens.",
           { ...rawSimulationDetails(simulation.raw), reason: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE }
         );
       throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
