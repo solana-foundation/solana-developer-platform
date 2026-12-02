@@ -443,14 +443,14 @@ async function readOperation(response: Response): Promise<Operation> {
   return z.object({ data: operationResponseSchema }).parse(body).data.operation;
 }
 
-const depositBody = (value = "10") => ({
+const depositBody = (value: string) => ({
   strategyId,
   source: { ownerAddress: owner },
   amount: { mint: TOKEN, value },
 });
 
 async function prepare() {
-  const response = await request("earn/deposit", "POST", depositBody(), "prepare-one");
+  const response = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
   expect(response.status, await response.clone().text()).toBe(202);
   return readOperation(response);
 }
@@ -2128,7 +2128,7 @@ describe("Earn core operation HTTP flow", () => {
       .spyOn(meteredQuota, "enforceMeteredQuota")
       .mockRejectedValue(new AppError("RATE_LIMITED", "Provider-read quota exceeded"));
 
-    const replay = await request("earn/deposit", "POST", depositBody(), "prepare-one");
+    const replay = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
     expect(replay.status, await replay.clone().text()).toBe(200);
     expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
     expect(await readOperation(replay)).toEqual(operation);
@@ -2172,7 +2172,7 @@ describe("Earn core operation HTTP flow", () => {
     resolveLimit.mockClear();
     missReplayStepLookup();
 
-    const replay = await request("earn/deposit", "POST", depositBody(), "prepare-one");
+    const replay = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
     expect(replay.status, await replay.clone().text()).toBe(200);
     expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
     expect(await readOperation(replay)).toEqual(operation);
@@ -2185,7 +2185,7 @@ describe("Earn core operation HTTP flow", () => {
     await expireIdempotencyKey("prepare-one");
     missReplayStepLookup();
 
-    const replay = await request("earn/deposit", "POST", depositBody(), "prepare-one");
+    const replay = await request("earn/deposit", "POST", depositBody("10"), "prepare-one");
     expect(replay.status, await replay.clone().text()).toBe(200);
     expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
     expect(await readOperation(replay)).toEqual(operation);
