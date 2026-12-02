@@ -24,7 +24,7 @@ const MAX_CAUSE_DEPTH = 16;
  * transient: the read is all-or-nothing, and one deterministic failure would
  * fail the retry anyway.
  */
-function transientCause(error: unknown): boolean {
+export function transientCause(error: unknown): boolean {
   const verdicts = new Map<Error, boolean>();
   const visit = (node: unknown, depth: number): boolean => {
     if (!(node instanceof Error) || depth > MAX_CAUSE_DEPTH) return false;

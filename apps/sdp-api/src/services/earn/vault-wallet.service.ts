@@ -46,7 +46,7 @@ import {
 } from "./vault-execution.service";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
 import { rethrowVaultProviderFailure, VaultRouteRefusedError } from "./vault-refusals";
-import { rawSimulationDetails } from "./vault-simulation-error";
+import { rawSimulationDetails, withdrawalSimulationMessage } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
 async function quotePreparedStrategyDeposit(
@@ -665,7 +665,10 @@ export async function buildWalletWithdrawalTransaction(
         { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
         "wallet withdrawal: simulation failed"
       );
-      throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
+      throwSimulationRefusal("Vault withdrawal simulation failed", {
+        ...simulation,
+        error: withdrawalSimulationMessage(simulation.error, simulation.logs),
+      });
     }
 
     return compileUnsignedVaultTransaction({

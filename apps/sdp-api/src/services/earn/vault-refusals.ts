@@ -1,10 +1,11 @@
 import { SdpEarnError } from "@sdp/earn/errors";
 import type { VaultProviderErrorCode } from "@sdp/earn/types";
 import { RpcUnavailableError } from "@sdp/rpc/errors";
-import { isRpcUpstreamUnavailable, isTransientRpcError } from "@sdp/rpc/transient";
+import { isRpcUpstreamUnavailable } from "@sdp/rpc/transient";
 import { AppError, badRequest, conflict, providerUnavailable } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { VaultDeadlineTimeoutError } from "./vault-deadline";
+import { transientCause } from "./vault-rpc-failover";
 
 /**
  * How the API answers each shared vault provider code. Exhaustive, so a code
@@ -115,7 +116,7 @@ export function isVaultProviderUnavailable(error: unknown): boolean {
     ((error instanceof SdpEarnError || error instanceof AppError) &&
       error.code === "PROVIDER_UNAVAILABLE") ||
     error instanceof VaultDeadlineTimeoutError ||
-    causeChain(error).some(isTransientRpcError)
+    transientCause(error)
   );
 }
 
@@ -172,9 +173,8 @@ export function rethrowVaultProviderFailure(error: unknown): never {
     throw conflict(failure.message);
   }
   if (isVaultProviderUnavailable(error)) {
-    const causes = causeChain(error);
-    const transient = causes.some(isTransientRpcError);
-    const root = causes.at(-1);
+    const transient = transientCause(error);
+    const root = causeChain(error).at(-1);
     // Log diagnostic categories without raw upstream text, URLs, or credentials.
     getLogger().warn(
       {

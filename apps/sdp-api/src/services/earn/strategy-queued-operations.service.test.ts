@@ -4,11 +4,13 @@ import { runInClusterScope } from "@sdp/rpc/scope";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
+import * as moneyPathEvents from "@/runtime/money-path-events";
 import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { Env } from "@/types/env";
 import {
+  EARN_WITHDRAWAL_EXIT_PASSED_OVER_EVENT,
   listStrategyWithdrawalChoices,
   planStrategyWithdrawal,
   prepareQueuedStrategyWithdrawal,
@@ -148,10 +150,10 @@ describe("shared strategy withdrawal options", () => {
     expect(plan.exits).toHaveLength(2);
     const [instant] = plan.exits;
     if (instant === undefined) throw new Error("Expected the instant exit first");
-    expect((await instant.quote())?.option).toMatchObject({
-      id: "direct",
-      settlement: "instant",
-      amount: { mint: "token", value: "10" },
+    expect(await instant.quote()).toMatchObject({
+      choice: {
+        option: { id: "direct", settlement: "instant", amount: { mint: "token", value: "10" } },
+      },
     });
     expect(queued.getWithdrawalOptions).toHaveBeenCalledTimes(1);
     expect(direct.quoteVaultWithdrawal).toHaveBeenCalledTimes(1);
@@ -201,6 +203,31 @@ describe("shared strategy withdrawal options", () => {
     expect(prepared.options.map((option) => option.id)).toEqual(["solver_queue:25:120"]);
     expect(direct.quoteVaultWithdrawal).toHaveBeenCalledTimes(1);
     expect(queued.quoteQueuedWithdrawal).toHaveBeenCalledTimes(1);
+  });
+
+  it("logs each closed route and answers with the vault's own reason when none is left", async () => {
+    const logged = vi.spyOn(moneyPathEvents, "logEvent");
+    direct.quoteVaultWithdrawal.mockResolvedValueOnce({
+      assetsOut: "10",
+      assetDecimals: 6,
+      blockingIssues: [{ code: "TELLER_PAUSED", message: "Vault teller is paused" }],
+    });
+    queued.quoteQueuedWithdrawal.mockRejectedValueOnce(new VaultRouteRefusedError("Queue is full"));
+    await expect(choices({ position, shares: "2" })).rejects.toThrow("Vault teller is paused");
+    for (const [route, reason] of [
+      ["direct", "Vault teller is paused"],
+      ["solver_queue", "Queue is full"],
+    ])
+      expect(logged).toHaveBeenCalledWith(
+        "info",
+        expect.objectContaining({
+          event: EARN_WITHDRAWAL_EXIT_PASSED_OVER_EVENT,
+          provider: "veda",
+          route,
+          stage: "quote",
+          reason,
+        })
+      );
   });
 
   it("quotes each route it reaches under its own deadline", async () => {

@@ -230,12 +230,12 @@ prepares the first exit that works, instant before delayed, and the caller
 never picks. An exit joins by capability, never by provider name, so adding an
 instant or delayed one needs no planner, route or public-docs change.
 
-| Exit           | Pays out                                 | Implement                                                                                         | Route id                    | Today                                     |
-| -------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------- |
-| Instant        | In the withdrawal's own transaction      | `EarnVaultWithdrawProvider`; add `EarnVaultWithdrawQuoteProvider` to set a floor                  | `direct`                    | Kamino, Jupiter Lend, Ondo, Veda's teller |
-| Provider order | When the provider settles the order      | The same, plus `vaultWithdrawalSettlement: "provider_order"` and `EarnProviderSettlementProvider` | `direct`                    | Plume, WisdomTree (pre-launch)            |
-| Par redemption | When the operator redeems                | `EarnVaultParRedemptionProvider`                                                                  | `operator_redemption`       | Hastra                                    |
-| Solver queue   | When a solver fills the escrowed request | `EarnVaultQueuedWithdrawProvider`                                                                 | `solver_queue:<bps>:<secs>` | Veda                                      |
+| Exit           | Pays out                                 | Implement                                                                                         | Route id                    | Today                                                               |
+| -------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------- | ------------------------------------------------------------------- |
+| Instant        | In the withdrawal's own transaction      | `EarnVaultWithdrawProvider`; add `EarnVaultWithdrawQuoteProvider` to set a floor                  | `direct`                    | Kamino, Jupiter Lend, Ondo, Veda's teller, Hastra's opt-in DEX exit |
+| Provider order | When the provider settles the order      | The same, plus `vaultWithdrawalSettlement: "provider_order"` and `EarnProviderSettlementProvider` | `direct`                    | Plume, WisdomTree (pre-launch)                                      |
+| Par redemption | When the operator redeems                | `EarnVaultParRedemptionProvider`                                                                  | `operator_redemption`       | Hastra                                                              |
+| Solver queue   | When a solver fills the escrowed request | `EarnVaultQueuedWithdrawProvider`                                                                 | `solver_queue:<bps>:<secs>` | Veda                                                                |
 
 SDP tries them top to bottom and prepares the first that quotes and builds. It
 labels every route but an instant one `settlement: "delayed"` itself, so the
@@ -244,8 +244,10 @@ adapter reports nothing extra. For each exit:
 1. Say when it's closed: quote `blockingIssues`, the queue's
    `getWithdrawalOptions`, or a refusal code (`WITHDRAW_REFUSED`,
    `REDEMPTION_REFUSED`, `INVALID_QUEUE_PARAMETERS`). A program that rejects
-   the built transaction in simulation counts the same. SDP then tries the
-   next exit.
+   the built transaction in simulation counts the same. SDP logs it
+   (`sdp_api_earn_withdrawal_exit_passed_over`) and tries the next exit. When
+   none is left, the first one's message answers the caller, so give the
+   provider's own sentence.
 2. Throw `SLIPPAGE_EXCEEDED` for a price miss and `INVALID_AMOUNT` for an
    unusable amount (both 400), and `VAULT_UNREADABLE`, `REQUEST_UNREADABLE` or
    `SWAP_UNAVAILABLE` for state you couldn't read (503). None of these falls

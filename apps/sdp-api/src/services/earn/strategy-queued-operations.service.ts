@@ -7,12 +7,14 @@ import {
 } from "@sdp/earn/capabilities";
 import type {
   EarnRuntimeContext,
+  EarnVaultDepositQuoteIssue,
   EarnVaultParRedemptionProvider,
   EarnVaultProvider,
   EarnVaultQueuedWithdrawalRequestLookup,
   EarnVaultQueuedWithdrawalTerms,
   EarnVaultQueuedWithdrawProvider,
   EarnVaultTransactionPlan,
+  EarnVaultWithdrawalOptions,
   EarnVaultWithdrawProvider,
 } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
@@ -26,6 +28,7 @@ import {
   type EarnWalletWithdrawalRequestTransactionRow,
 } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { badRequest, conflict, internalError, notFound } from "@/lib/errors";
+import { describeError, logEvent } from "@/runtime/money-path-events";
 import type { Env } from "@/types/env";
 import { isEarnDirectWithdrawalConfigured, resolveEarnExecutionClient } from "./execution-registry";
 import { earnRuntime } from "./runtime";
@@ -49,7 +52,7 @@ import {
 import {
   classifyWithdrawalRouteFailure,
   rethrowVaultProviderFailure,
-  type VaultRouteRefusedError,
+  VaultRouteRefusedError,
   vaultProviderErrorCode,
 } from "./vault-refusals";
 import type { VaultFeeMode } from "./vault-sponsorship";
@@ -269,10 +272,49 @@ export interface StrategyWithdrawalInput {
   optionId?: string;
 }
 
+/** What quoting an exit found: its reviewed choice, or the refusal that closes it. */
+export type StrategyWithdrawalQuote =
+  | { choice: PreparedStrategyWithdrawalChoice }
+  | { refusal: VaultRouteRefusedError };
+
 /** One exit route, read and quoted only when SDP reaches it. */
 export interface StrategyWithdrawalExit {
-  /** The route's reviewed choice, or `null` when it's closed to this withdrawal or its read failed. */
-  quote(): Promise<PreparedStrategyWithdrawalChoice | null>;
+  readonly provider: string;
+  readonly route: WithdrawalRoute;
+  /** Logs a closed route before answering it; any failure but a refusal throws. */
+  quote(): Promise<StrategyWithdrawalQuote>;
+}
+
+/** One log line per exit SDP moves past, so a slower payout is never a silent fallback. */
+export const EARN_WITHDRAWAL_EXIT_PASSED_OVER_EVENT = "sdp_api_earn_withdrawal_exit_passed_over";
+
+/**
+ * Records an exit SDP moved past and why: closed when quoted, refused when built, or
+ * left out beside a recovery after a failure nothing explains (a warning).
+ *
+ * @param exit - The exit's provider and route.
+ * @param stage - Where SDP moved past it.
+ * @param cause - The refusal, whose sentence the caller would read, or the unexplained
+ *   failure, logged by name and code only.
+ */
+export function logPassedOverWithdrawalExit(
+  exit: Pick<StrategyWithdrawalExit, "provider" | "route">,
+  stage: "quote" | "build" | "beside_consent",
+  cause: unknown
+): void {
+  logEvent(stage === "beside_consent" ? "warn" : "info", {
+    event: EARN_WITHDRAWAL_EXIT_PASSED_OVER_EVENT,
+    provider: exit.provider,
+    route: exit.route,
+    stage,
+    reason: cause instanceof VaultRouteRefusedError ? cause.message : undefined,
+    ...describeError(cause),
+  });
+}
+
+/** A route its provider reports closed, refused with the provider's own first reason. */
+function closedRoute(issues: readonly EarnVaultDepositQuoteIssue[]): VaultRouteRefusedError {
+  return new VaultRouteRefusedError(issues[0]?.message ?? "This withdrawal route is closed");
 }
 
 /** What a withdrawal can become, in the order SDP tries it. */
@@ -283,9 +325,9 @@ export interface StrategyWithdrawalPlan {
   readonly exits: readonly StrategyWithdrawalExit[];
   /**
    * Answer a withdrawal no route survived: a deferred recovery's retryable 503, then the
-   * first route refusal, then the no-route 400.
+   * first route refusal (a refused queue read leads), then the no-route 400.
    *
-   * @param refusals - Route refusals from builds, in the order their routes were tried.
+   * @param refusals - Route refusals from quotes and builds, in the order their routes were tried.
    * @throws Always.
    */
   refuse(refusals: readonly VaultRouteRefusedError[]): never;
@@ -297,14 +339,14 @@ async function quoteDirectExit(
   runtime: EarnRuntimeContext,
   input: StrategyWithdrawalInput,
   shares: string
-): Promise<PreparedStrategyWithdrawalChoice | null> {
+): Promise<PreparedStrategyWithdrawalChoice> {
   const quote = supportsVaultWithdrawQuote(client)
     ? await client.quoteVaultWithdrawal(runtime, {
         providerReference: input.position.vaultAddress,
         shares,
       })
     : null;
-  if (quote !== null && quote.blockingIssues.length > 0) return null;
+  if (quote !== null && quote.blockingIssues.length > 0) throw closedRoute(quote.blockingIssues);
   const providerOrder = supportsVaultProviderOrderWithdraw(client);
   const option: WithdrawalOption = {
     id: "direct",
@@ -349,7 +391,7 @@ async function quoteSolverQueueExit(
   input: StrategyWithdrawalInput,
   shares: string,
   queueAsset: EarnVaultQueuedWithdrawalTerms
-): Promise<PreparedStrategyWithdrawalChoice | null> {
+): Promise<PreparedStrategyWithdrawalChoice> {
   const terms: AsyncWithdrawalTermsInput = {
     mechanism: "solver_queue",
     shares,
@@ -362,7 +404,9 @@ async function quoteSolverQueueExit(
     discountBps: terms.discountBps,
     deadlineSeconds: terms.deadlineSeconds,
   });
-  if (quote.assetMint !== input.position.tokenMint || quote.blockingIssues.length > 0) return null;
+  if (quote.assetMint !== input.position.tokenMint)
+    throw new VaultRouteRefusedError("The withdrawal queue pays a different token");
+  if (quote.blockingIssues.length > 0) throw closedRoute(quote.blockingIssues);
   const id = `solver_queue:${terms.discountBps}:${terms.deadlineSeconds}`;
   return {
     id,
@@ -385,12 +429,14 @@ async function quoteParRedemptionExit(
   client: EarnVaultParRedemptionProvider,
   runtime: EarnRuntimeContext,
   input: StrategyWithdrawalInput
-): Promise<PreparedStrategyWithdrawalChoice | null> {
+): Promise<PreparedStrategyWithdrawalChoice> {
   const reference = { providerReference: input.position.vaultAddress };
   const par = await client.getParRedemptionOptions(runtime, reference);
-  if (par.assetMint !== input.position.tokenMint) return null;
+  const paysOtherToken = new VaultRouteRefusedError("Operator redemption pays a different token");
+  if (par.assetMint !== input.position.tokenMint) throw paysOtherToken;
   const terms = parRedemptionTerms(input, par);
-  if (terms === null) return null;
+  if (terms === null)
+    throw new VaultRouteRefusedError("Operator redemption doesn't take this amount");
   const quote = await client.quoteParRedemption(
     runtime,
     terms.intermediateAmount === undefined
@@ -399,10 +445,10 @@ async function quoteParRedemptionExit(
   );
   if (
     quote.assetMint !== input.position.tokenMint ||
-    quote.intermediateMint !== par.intermediateMint ||
-    quote.blockingIssues.length > 0
+    quote.intermediateMint !== par.intermediateMint
   )
-    return null;
+    throw paysOtherToken;
+  if (quote.blockingIssues.length > 0) throw closedRoute(quote.blockingIssues);
   const id = "operator_redemption";
   return {
     id,
@@ -418,6 +464,54 @@ async function quoteParRedemptionExit(
       minimum: null,
     },
   };
+}
+
+/**
+ * Reads the queue's terms when the withdrawal may need them. Veda answers whether its
+ * instant exit is open in the same read.
+ */
+async function readWithdrawalQueue(
+  queueClient: EarnVaultQueuedWithdrawProvider | null,
+  runtime: EarnRuntimeContext,
+  input: StrategyWithdrawalInput,
+  wanted: boolean
+): Promise<{ queue: EarnVaultWithdrawalOptions | null; failure: { cause: unknown } | null }> {
+  if (input.shares === undefined || queueClient === null || !wanted)
+    return { queue: null, failure: null };
+  try {
+    const queue = await queueClient.getWithdrawalOptions(runtime, {
+      providerReference: input.position.vaultAddress,
+    });
+    return { queue, failure: null };
+  } catch (cause) {
+    return { queue: null, failure: { cause } };
+  }
+}
+
+/**
+ * What a failed queue read means, once the consent choices are known. The queue-capable
+ * routes all start from this read: an outage answers 503 even beside a recovery, so a
+ * retry can offer the exit too, and an unexplained failure stops the withdrawal unless a
+ * recovery or release can still be offered on its own. Either way it's logged under the
+ * queue, whose read it is.
+ *
+ * @return The refusal that closed the queue's routes, for the plan's answer.
+ */
+function settleQueueReadFailure(
+  cause: unknown,
+  provider: string,
+  consentOffered: boolean
+): VaultRouteRefusedError | undefined {
+  const failure = classifyWithdrawalRouteFailure(cause);
+  if (failure.outcome === "retry" || (failure.outcome === "stop" && !consentOffered))
+    rethrowVaultProviderFailure(cause);
+  const queueRoute = { provider, route: "solver_queue" as const };
+  if (failure.outcome === "next") {
+    logPassedOverWithdrawalExit(queueRoute, "quote", failure.refusal);
+    return failure.refusal;
+  }
+  logPassedOverWithdrawalExit(queueRoute, "beside_consent", cause);
+  return undefined;
 }
 
 /**
@@ -444,15 +538,12 @@ export async function planStrategyWithdrawal(
   const named = input.optionId === undefined ? null : withdrawalRouteOf(input.optionId);
   const wants = (route: WithdrawalRoute) => named === null || named === route;
   const { shares } = input;
-  // Veda answers whether its instant exit is open in the same read as its queue terms.
-  const [queueRead] = await Promise.allSettled([
-    shares === undefined || queueClient === null || !(wants("direct") || wants("solver_queue"))
-      ? null
-      : queueClient.getWithdrawalOptions(runtime, {
-          providerReference: input.position.vaultAddress,
-        }),
-  ]);
-  const queue = queueRead.status === "fulfilled" ? queueRead.value : null;
+  const { queue, failure: queueFailure } = await readWithdrawalQueue(
+    queueClient,
+    runtime,
+    input,
+    wants("direct") || wants("solver_queue")
+  );
   const [escrowRecoveries, currentRedemptionReleases] = await Promise.all([
     wants("recover_expired_escrow")
       ? prepareRecoveryChoices(env, input, queueClient)
@@ -462,28 +553,32 @@ export async function planStrategyWithdrawal(
       : [],
   ]);
   const consent = [...escrowRecoveries.choices, ...currentRedemptionReleases];
-  // The queue-capable routes all start from this read. An outage answers 503 even beside a
-  // recovery, so a retry can offer the exit too; an unexplained failure stops the
-  // withdrawal unless a recovery or release can still be offered on its own.
-  if (queueRead.status === "rejected") {
-    const { outcome } = classifyWithdrawalRouteFailure(queueRead.reason);
-    if (outcome === "retry" || (outcome === "stop" && consent.length === 0))
-      rethrowVaultProviderFailure(queueRead.reason);
-  }
+  const queueRefusal =
+    queueFailure === null
+      ? undefined
+      : settleQueueReadFailure(queueFailure.cause, input.position.provider, consent.length > 0);
   // Each route quotes through its own client and deadline when reached, never the plan's.
   // Only a refusal closes a route; every other failure answers as the classifier says.
   const exit = (
-    quote: () => Promise<PreparedStrategyWithdrawalChoice | null>
-  ): StrategyWithdrawalExit => ({
-    async quote() {
-      try {
-        return await quote();
-      } catch (cause) {
-        if (classifyWithdrawalRouteFailure(cause).outcome === "next") return null;
-        rethrowVaultProviderFailure(cause);
-      }
-    },
-  });
+    route: WithdrawalRoute,
+    quote: () => Promise<PreparedStrategyWithdrawalChoice>
+  ): StrategyWithdrawalExit => {
+    const planned: StrategyWithdrawalExit = {
+      provider: input.position.provider,
+      route,
+      async quote() {
+        try {
+          return { choice: await quote() };
+        } catch (cause) {
+          const failure = classifyWithdrawalRouteFailure(cause);
+          if (failure.outcome !== "next") rethrowVaultProviderFailure(cause);
+          logPassedOverWithdrawalExit(planned, "quote", failure.refusal);
+          return { refusal: failure.refusal };
+        }
+      },
+    };
+    return planned;
+  };
   const instant: StrategyWithdrawalExit[] = [];
   const delayed: StrategyWithdrawalExit[] = [];
   if (
@@ -493,7 +588,7 @@ export async function planStrategyWithdrawal(
     supportsVaultWithdraw(client) &&
     (queueClient === null || queue?.instant || supportsVaultProviderOrderWithdraw(client))
   ) {
-    const direct = exit(() =>
+    const direct = exit("direct", () =>
       quoteDirectExit(
         routeClient(env, input.position.provider, supportsVaultWithdraw),
         runtime,
@@ -510,7 +605,7 @@ export async function planStrategyWithdrawal(
     (shares !== undefined || input.intermediateAmount !== undefined)
   )
     delayed.push(
-      exit(() =>
+      exit("operator_redemption", () =>
         quoteParRedemptionExit(
           routeClient(env, input.position.provider, supportsVaultParRedemption),
           runtime,
@@ -528,7 +623,7 @@ export async function planStrategyWithdrawal(
     compareDecimalAmounts(shares, queueAsset.minimumShares) >= 0
   )
     delayed.push(
-      exit(() =>
+      exit("solver_queue", () =>
         quoteSolverQueueExit(
           routeClient(env, input.position.provider, supportsVaultQueuedWithdraw),
           runtime,
@@ -543,7 +638,7 @@ export async function planStrategyWithdrawal(
     exits: [...instant, ...delayed],
     refuse(refusals) {
       if (escrowRecoveries.deferred !== null) throw escrowRecoveries.deferred;
-      const [refused] = refusals;
+      const [refused] = queueRefusal === undefined ? refusals : [queueRefusal, ...refusals];
       if (refused !== undefined) throw refused;
       throw badRequest("No supported withdrawal route is currently available");
     },
@@ -562,23 +657,28 @@ export async function listStrategyWithdrawalChoices(
   plan: StrategyWithdrawalPlan
 ): Promise<PreparedStrategyWithdrawalChoices> {
   const choices = [...plan.consent];
+  const refusals: VaultRouteRefusedError[] = [];
   for (const exit of plan.exits) {
-    let choice: PreparedStrategyWithdrawalChoice | null;
+    let quoted: StrategyWithdrawalQuote;
     try {
       // Sequential on purpose: a later route is quoted only when an earlier one is closed.
-      choice = await exit.quote();
+      quoted = await exit.quote();
     } catch (cause) {
       // A broken exit never hides the recovery or release beside it. An outage still
       // answers 503, so a retry can offer the exit as well.
       if (plan.consent.length === 0 || classifyWithdrawalRouteFailure(cause).outcome === "retry")
         throw cause;
+      logPassedOverWithdrawalExit(exit, "beside_consent", cause);
       break;
     }
-    if (choice === null) continue;
-    choices.push(choice);
+    if ("refusal" in quoted) {
+      refusals.push(quoted.refusal);
+      continue;
+    }
+    choices.push(quoted.choice);
     break;
   }
-  if (choices.length === 0) plan.refuse([]);
+  if (choices.length === 0) plan.refuse(refusals);
   choices.sort((left, right) => left.id.localeCompare(right.id));
   return { choices, options: choices.map((choice) => choice.option) };
 }
