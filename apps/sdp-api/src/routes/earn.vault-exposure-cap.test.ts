@@ -1,18 +1,15 @@
 import { hashString } from "@sdp/payments/hash";
+import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow, UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
-import {
-  generateEarnMovementId,
-  generateEarnPositionId,
-} from "@/db/repositories/earn-movements.repository";
+import * as earnMovements from "@/db/repositories/earn-movements.repository";
 import {
   createPostgresEarnWalletTransactionsRepository,
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { app } from "@/index";
-import { resetVaultExposureCacheForTesting } from "@/services/earn/vault-exposure";
 import type { WalletDepositBuildInput } from "@/services/earn/vault-wallet.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
@@ -23,7 +20,6 @@ import type { Env } from "@/types/env";
 
 const logEvent = vi.hoisted(() => vi.fn());
 const build = vi.hoisted(() => vi.fn());
-const exposureReadFailure = vi.hoisted(() => ({ current: null as Error | null }));
 vi.mock("@/runtime/money-path-events", async (original) => ({
   ...(await original<typeof import("@/runtime/money-path-events")>()),
   logEvent,
@@ -36,25 +32,6 @@ vi.mock("@/services/earn/vault-wallet.service", async (original) => ({
   ...(await original<typeof import("@/services/earn/vault-wallet.service")>()),
   buildWalletDepositTransaction: build,
 }));
-vi.mock("@/db/repositories/earn-movements.repository", async (original) => {
-  const actual = await original<typeof import("@/db/repositories/earn-movements.repository")>();
-  return {
-    ...actual,
-    createPostgresEarnMovementsRepository: (
-      ...args: Parameters<typeof actual.createPostgresEarnMovementsRepository>
-    ) => {
-      const repo = actual.createPostgresEarnMovementsRepository(...args);
-      return {
-        ...repo,
-        sumVaultDepositExposure: (input: Parameters<typeof repo.sumVaultDepositExposure>[0]) => {
-          if (exposureReadFailure.current !== null)
-            return Promise.reject(exposureReadFailure.current);
-          return repo.sumVaultDepositExposure(input);
-        },
-      };
-    },
-  };
-});
 
 const TEST_ORG = { id: "org_earn_cap", name: "Earn Cap Org", slug: "earn-cap" };
 const OTHER_ORG = { id: "org_earn_cap_other", name: "Earn Cap Other Org", slug: "earn-cap-other" };
@@ -74,8 +51,8 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
-const USDC_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
-const SHARE_MINT = "So11111111111111111111111111111111111111112";
+const USDC_MINT = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+const SHARE_MINT = SOL_MINT;
 const WALLET_ADDRESS = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const OTHER_OWNER = "4YhMUz8xDgHMPAevvfMpnJX9TJmw9DTNDA1sNWPRZG9q";
 const CUSTODY_WALLET_ID = "cwlt_earn_cap";
@@ -181,7 +158,7 @@ async function recordOtherOrgDeposit(
   amount: string,
   provider = "kamino"
 ): Promise<void> {
-  const positionId = generateEarnPositionId();
+  const positionId = earnMovements.generateEarnPositionId();
   await getDb(env).batch([
     getDb(env)
       .prepare(
@@ -212,7 +189,7 @@ async function recordOtherOrgDeposit(
                    ?, ?, ?, ?, ?, ?, 'sig_other_org_deposit', 'AQ==', '12345', ?, 'fp_other_org')`
       )
       .bind(
-        generateEarnMovementId(),
+        earnMovements.generateEarnMovementId(),
         OTHER_ORG.id,
         OTHER_PROJECT.id,
         provider,
@@ -226,6 +203,15 @@ async function recordOtherOrgDeposit(
         crypto.randomUUID()
       ),
   ]);
+}
+
+/** Answers every SDP-wide exposure read with `read` instead of the ledger, for the rest of the test. */
+function stubExposureRead(read: () => Promise<string>): void {
+  const createRepository = earnMovements.createPostgresEarnMovementsRepository;
+  vi.spyOn(earnMovements, "createPostgresEarnMovementsRepository").mockImplementation((db) => ({
+    ...createRepository(db),
+    sumVaultDepositExposure: read,
+  }));
 }
 
 function post(strategyId: string, external: boolean, key: string = crypto.randomUUID()) {
@@ -268,8 +254,6 @@ beforeEach(async () => {
   resetTestEarnShelf();
   originalCapsEnforced = env.EARN_VOLUME_CAPS_ENFORCED;
   env.EARN_VOLUME_CAPS_ENFORCED = "true";
-  exposureReadFailure.current = null;
-  resetVaultExposureCacheForTesting();
   await seedTestDatabase(env);
   await clearKVStores(env);
   vi.resetAllMocks();
@@ -357,19 +341,20 @@ describe("core deposit platform-wide exposure admission", () => {
     }
   );
 
-  it("replays the same prepared operation without double-counting exposure or re-reading an unavailable ledger", async () => {
+  it("replays the same prepared operation without re-deciding the cap, and reads the ledger again for a new one", async () => {
     await seedAuth();
     const strategy = await seedStrategy();
     await recordOtherOrgDeposit(strategy.provider_reference, "4999990");
     const prepared = await post(strategy.id, false, "prepared-at-cap");
     expect(prepared.status, await prepared.clone().text()).toBe(202);
     const original = await prepared.json();
-    exposureReadFailure.current = new Error("ledger unavailable");
+    stubExposureRead(() => Promise.reject(new Error("ledger unavailable")));
     const replay = await post(strategy.id, false, "prepared-at-cap");
     expect(replay.status).toBe(202);
     expect(await replay.json()).toMatchObject({ data: original.data });
     expect(build).toHaveBeenCalledTimes(1);
     expect(evaluatedEvents()).toHaveLength(1);
+    // A new preparation for the same vault reads the ledger, never the first figure.
     expect((await post(strategy.id, false, "new-preparation")).status).toBe(503);
     expect(build).toHaveBeenCalledTimes(1);
   });
@@ -398,7 +383,7 @@ describe("core deposit platform-wide exposure admission", () => {
       env.EARN_VOLUME_CAPS_ENFORCED = enforced;
       await seedAuth();
       const strategy = await seedStrategy();
-      exposureReadFailure.current = new Error("ledger unavailable");
+      stubExposureRead(() => Promise.reject(new Error("ledger unavailable")));
       for (const external of [false, true]) {
         const res = await post(strategy.id, external);
         expect(res.status, await res.clone().text()).toBe(503);
@@ -416,4 +401,25 @@ describe("core deposit platform-wide exposure admission", () => {
       );
     }
   );
+
+  it("reads a negative ledger sum as zero exposure and logs the drift", async () => {
+    await seedAuth();
+    const strategy = await seedStrategy();
+    stubExposureRead(async () => "-5");
+    const res = await post(strategy.id, false);
+    expect(res.status, await res.clone().text()).toBe(202);
+    expect(logEvent).toHaveBeenCalledWith("warn", {
+      event: "sdp_api_earn_vault_exposure_negative",
+      environment: "sandbox",
+      provider: "kamino",
+      vault_address: strategy.provider_reference,
+      exposure: "-5",
+    });
+    expect(evaluatedEvents()).toEqual([
+      {
+        level: "info",
+        payload: expect.objectContaining({ exposure: "0", projected: "10", would_block: false }),
+      },
+    ]);
+  });
 });

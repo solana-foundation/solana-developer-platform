@@ -1,4 +1,4 @@
-import { type Context, Hono, type Next } from "hono";
+import { type Context, Hono } from "hono";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { authorize } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
@@ -26,14 +26,9 @@ const earnProjectContextOptions = {
     isEarnExitOrRead(c.req.method, c.req.path),
 };
 
-async function cacheEarnCatalogue(c: Context<{ Bindings: Env }>, next: Next) {
-  await next();
-  if (c.res.status >= 200 && c.res.status < 300) c.header("Cache-Control", "private, max-age=30");
-}
-
 earn.use("*", unifiedAuthMiddleware());
 earn.use("*", projectContextMiddleware(earnProjectContextOptions));
-earn.get("/discovery", requireAction("earn.read"), cacheEarnCatalogue, listEarnDiscovery);
+earn.get("/discovery", requireAction("earn.read"), listEarnDiscovery);
 earn.get(
   "/positions",
   requireAction("earn.read"),

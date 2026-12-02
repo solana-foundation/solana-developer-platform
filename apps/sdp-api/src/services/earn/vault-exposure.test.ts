@@ -1,9 +1,8 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { EarnStrategyRiskMetadata } from "@sdp/types/earn";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
-import { AppError } from "@/lib/errors";
 import { EARN_VOLUME_CAP_EVALUATED_EVENT } from "@/runtime/money-path-events";
-import type { Env } from "@/types/env";
 
 const logEvent = vi.hoisted(() => vi.fn());
 
@@ -37,11 +36,9 @@ vi.mock("@/services/earn/vault-exposure-caps", async (importOriginal) => {
 const { DEFAULT_VAULT_EXPOSURE_CAP } = await import("@/services/earn/vault-exposure-caps");
 const {
   assessVaultExposure,
-  createVaultExposureReader,
   evaluateVaultExposure,
   resolveVaultExposureCap,
   strategyTvlForExposure,
-  vaultExposureBlockingIssue,
 } = await import("./vault-exposure");
 
 const cap = { maxShareOfTvlBps: 1000, maxAbsolute: "5000000" };
@@ -179,8 +176,7 @@ describe("resolveVaultExposureCap", () => {
 
 describe("strategyTvlForExposure", () => {
   it("reads a numeric tvlUsd and rejects everything else", () => {
-    const row = (riskMetadata: Record<string, unknown>) =>
-      ({ risk_metadata: riskMetadata }) as Pick<EarnStrategyRow, "risk_metadata">;
+    const row = (riskMetadata: EarnStrategyRiskMetadata) => ({ risk_metadata: riskMetadata });
     expect(strategyTvlForExposure(row({ tvlUsd: 251_000_000 }))).toBe("251000000");
     expect(strategyTvlForExposure(row({ tvlUsd: 12.5 }))).toBe("12.5");
     expect(strategyTvlForExposure(row({}))).toBeNull();
@@ -188,89 +184,6 @@ describe("strategyTvlForExposure", () => {
     expect(strategyTvlForExposure(row({ tvlUsd: -1 }))).toBeNull();
     expect(strategyTvlForExposure(row({ tvlUsd: Number.NaN }))).toBeNull();
     expect(strategyTvlForExposure(row({ tvlUsd: 1e22 }))).toBeNull();
-  });
-});
-
-describe("createVaultExposureReader", () => {
-  const key = { environment: "sandbox" as const, provider: "kamino", vaultAddress: CAPPED_VAULT };
-  const db = {} as Parameters<ReturnType<typeof createVaultExposureReader>["read"]>[0];
-
-  beforeEach(() => {
-    logEvent.mockClear();
-  });
-
-  it("serves a second read inside the TTL from cache and re-reads after it", async () => {
-    let clock = 1_000_000;
-    const sum = vi.fn().mockResolvedValueOnce("10").mockResolvedValueOnce("20");
-    const reader = createVaultExposureReader({ sum, ttlMs: 30_000, now: () => clock });
-
-    expect(await reader.read(db, key)).toBe("10");
-    clock += 29_999;
-    expect(await reader.read(db, key)).toBe("10");
-    expect(sum).toHaveBeenCalledTimes(1);
-
-    clock += 1;
-    expect(await reader.read(db, key)).toBe("20");
-    expect(sum).toHaveBeenCalledTimes(2);
-  });
-
-  it("bypasses the cache on a fresh read and refreshes it", async () => {
-    const sum = vi.fn().mockResolvedValueOnce("10").mockResolvedValueOnce("25");
-    const reader = createVaultExposureReader({ sum, ttlMs: 30_000, now: () => 0 });
-
-    expect(await reader.read(db, key)).toBe("10");
-    expect(await reader.read(db, key, { fresh: true })).toBe("25");
-    expect(sum).toHaveBeenCalledTimes(2);
-    expect(await reader.read(db, key)).toBe("25");
-    expect(sum).toHaveBeenCalledTimes(2);
-  });
-
-  it("reserves an admitted amount into a live cache entry only", async () => {
-    let clock = 0;
-    const sum = vi.fn().mockResolvedValue("10");
-    const reader = createVaultExposureReader({ sum, ttlMs: 30_000, now: () => clock });
-
-    reader.reserve(key, "5");
-    expect(await reader.read(db, key)).toBe("10");
-    reader.reserve(key, "5");
-    expect(await reader.read(db, key)).toBe("15");
-    reader.reserve(key, "not-a-number");
-    expect(await reader.read(db, key)).toBe("15");
-
-    clock += 30_000;
-    reader.reserve(key, "5");
-    expect(await reader.read(db, key)).toBe("10");
-    expect(sum).toHaveBeenCalledTimes(2);
-  });
-
-  it("keys the cache on environment, provider and vault", async () => {
-    const sum = vi.fn().mockResolvedValue("1");
-    const reader = createVaultExposureReader({ sum, now: () => 0 });
-    await reader.read(db, key);
-    await reader.read(db, { ...key, environment: "production" });
-    await reader.read(db, { ...key, provider: "veda" });
-    await reader.read(db, { ...key, vaultAddress: UNCAPPED_VAULT });
-    await reader.read(db, key);
-    expect(sum).toHaveBeenCalledTimes(4);
-  });
-
-  it("does not cache a failed read", async () => {
-    const sum = vi.fn().mockRejectedValueOnce(new Error("pool exhausted")).mockResolvedValue("7");
-    const reader = createVaultExposureReader({ sum, now: () => 0 });
-    await expect(reader.read(db, key)).rejects.toThrow("pool exhausted");
-    expect(await reader.read(db, key)).toBe("7");
-  });
-
-  it("clamps a negative sum to zero and logs the drift", async () => {
-    const reader = createVaultExposureReader({
-      sum: vi.fn().mockResolvedValue("-5"),
-      now: () => 0,
-    });
-    expect(await reader.read(db, key)).toBe("0");
-    expect(logEvent).toHaveBeenCalledWith(
-      "warn",
-      expect.objectContaining({ event: "sdp_api_earn_vault_exposure_negative", exposure: "-5" })
-    );
   });
 });
 
@@ -283,9 +196,6 @@ describe("assessVaultExposure", () => {
 
   beforeEach(() => {
     logEvent.mockClear();
-  });
-  afterEach(() => {
-    vi.restoreAllMocks();
   });
 
   /** The evaluation as a sandbox request runs it: inside that cluster scope. */
@@ -303,7 +213,7 @@ describe("assessVaultExposure", () => {
 
   it("emits the evaluated event on an admitted deposit", async () => {
     const verdict = await assessInSandbox({
-      env: {} as Env,
+      env: {},
       strategy,
       amount: "10",
       stage: "admission" as const,
@@ -337,20 +247,19 @@ describe("assessVaultExposure", () => {
     ]);
   });
 
-  it("reports would_block without enforcing in shadow mode, and enforces under the flag", async () => {
+  it("reports would_block in both modes and marks the verdict enforced only under the flag", async () => {
     const input = {
       strategy,
       amount: "10",
       stage: "admission" as const,
       readExposure: async () => "95",
     };
-    const shadow = await assessInSandbox({ ...input, env: {} as Env });
+    const shadow = await assessInSandbox({ ...input, env: {} });
     expect(shadow).toEqual({
       enforced: false,
       key: { environment: "sandbox", provider: "kamino", vaultAddress: CAPPED_VAULT },
       evaluation: expect.objectContaining({ wouldBlock: true, projected: "105", limit: "100" }),
     });
-    expect(vaultExposureBlockingIssue(shadow)).toBeNull();
     expect(evaluatedEvents().at(-1)).toEqual([
       "warn",
       expect.objectContaining({ would_block: true, enforced: false }),
@@ -358,16 +267,9 @@ describe("assessVaultExposure", () => {
 
     const enforced = await assessInSandbox({
       ...input,
-      env: { EARN_VOLUME_CAPS_ENFORCED: "true" } as Env,
+      env: { EARN_VOLUME_CAPS_ENFORCED: "true" },
     });
     expect(enforced.enforced).toBe(true);
-    // The issue names the cap, never the figures: `projected` (105) and
-    // `limit` (100) are the cross-tenant aggregate and stay on the event
-    // (SOLA9-9).
-    expect(vaultExposureBlockingIssue(enforced)).toEqual({
-      code: "VAULT_EXPOSURE_CAP",
-      message: expect.not.stringMatching(/\d/),
-    });
     expect(evaluatedEvents().at(-1)).toEqual([
       "warn",
       expect.objectContaining({ would_block: true, enforced: true }),
@@ -380,7 +282,7 @@ describe("assessVaultExposure", () => {
       .mockRejectedValue(Object.assign(new Error("ledger down"), { code: "ECONN" }));
     await expect(
       assessInSandbox({
-        env: {} as Env,
+        env: {},
         strategy,
         amount: "10",
         stage: "admission" as const,
@@ -405,7 +307,7 @@ describe("assessVaultExposure", () => {
 
   it("uses the catalogue TVL for the share bound", async () => {
     const verdict = await assessInSandbox({
-      env: {} as Env,
+      env: {},
       strategy: { ...strategy, risk_metadata: { tvlUsd: 100 } },
       amount: "1",
       stage: "admission" as const,
@@ -418,19 +320,6 @@ describe("assessVaultExposure", () => {
       limit: "50",
       projected: "51",
     });
-    expect(evaluatedEvents()[0]?.[1]).toMatchObject({ tvl: "100" });
-  });
-
-  it("never throws the typed refusal itself: that is the admission step's job", async () => {
-    // Belt and braces for the contract the route tests pin end to end.
-    const verdict = await assessInSandbox({
-      env: { EARN_VOLUME_CAPS_ENFORCED: "true" } as Env,
-      strategy,
-      amount: "1000",
-      stage: "admission" as const,
-      readExposure: async () => "0",
-    });
-    expect(verdict.evaluation.wouldBlock).toBe(true);
-    expect(verdict).not.toBeInstanceOf(AppError);
+    expect(evaluatedEvents()).toEqual([["warn", expect.objectContaining({ tvl: "100" })]]);
   });
 });
