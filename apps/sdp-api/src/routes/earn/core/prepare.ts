@@ -598,7 +598,7 @@ async function buildSelectedWithdrawalAction(
   };
 }
 
-/** Refresh rebuilds a stored operation of either kind; no signer, proposal or broadcast is resolved here. */
+/** Refresh's dispatcher; never signs or broadcasts. */
 export async function prepareEarnStrategyAction(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
@@ -616,11 +616,7 @@ export async function prepareEarnStrategyAction(
   }
 }
 
-/**
- * The stored row answers past the key's 24 hours. It has no result and can
- * trail its movement, so the answer is what `GET /v1/operations/{operationId}`
- * would return.
- */
+/** The row can trail its movement, so answer with the `GET` view. */
 function earnOperationAnswer(
   c: AppContext,
   actor: EarnOperationActor,
@@ -646,7 +642,6 @@ async function findEarnOperationAnswer(
   return record === null ? null : earnOperationAnswer(c, actor, record);
 }
 
-/** The `replayFromRecord` finder for both preparation routes. */
 export function findEarnPreparationReplay(
   c: AppContext,
   input: MovementStepInput<AuthorizedEarnPreparation>,
@@ -680,7 +675,7 @@ async function recordPreparedOperation(
     case "created":
       markIdempotencyCommitted(c);
       return success(c, { operation: result.operation }, 202);
-    // A same-key request committed its row while this one was building.
+    // Lost the insert race to a same-key request.
     case "replayed":
       return answerFromRecord(c, earnOperationAnswer(c, resolved.actor, result.record));
     default: {
@@ -695,7 +690,7 @@ export async function prepareEarnDeposit(c: AppContext): Promise<Response> {
   const claim = requireIdempotencyClaim(c);
   const service = createOperationsService(c.env);
   if (await service.partnerDepositWouldBlock(resolved.actor, resolved.intent)) {
-    // The sum can see a same-key commit that the replay step's lookup missed.
+    // A same-key row may have landed after the replay step looked.
     const answer = await findEarnOperationAnswer(c, resolved, claim.recordKey);
     if (answer !== null) return answerFromRecord(c, answer);
     throw partnerDepositLimitExceeded();

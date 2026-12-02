@@ -83,12 +83,7 @@ export class OperationsService {
     );
   }
 
-  /**
-   * Create the immutable request after a side-effect-free build. A row that
-   * already holds the key comes back as `replayed` without comparing the
-   * request: the caller answers it through `answerFromRecord`, which owns that
-   * comparison.
-   */
+  /** Creates the request; a row already holding the key returns unchecked (see `answerFromRecord`). */
   async prepare(
     scope: OperationScope,
     input: {

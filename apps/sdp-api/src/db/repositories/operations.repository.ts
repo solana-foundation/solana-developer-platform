@@ -552,8 +552,7 @@ export function createOperationsRepository(db: DatabaseClient) {
       const nextAction = operationNextActionSchema.parse(input.prepared.nextAction);
       const terms = operationTermsSchema.parse(input.prepared.terms);
       const buildRef = operationReferenceSchema.nullable().parse(input.prepared.buildRef);
-      // The caller compares the request fingerprint through the shared replay
-      // protocol (422); the credential-bound key already pins the principal.
+      // The caller checks the fingerprint (`answerFromRecord`).
       function replay(record: OperationRecord) {
         if (!sameJson(record.principal, principal) || !sameJson(record.source, source))
           throw conflict("Idempotency key already used with different operation input");

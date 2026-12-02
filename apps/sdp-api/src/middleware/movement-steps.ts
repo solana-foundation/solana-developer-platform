@@ -94,14 +94,7 @@ export function replayFromRecord<TAuthorized>(
   return Object.assign(middleware, { [RECORD_REPLAY_MARKER]: true });
 }
 
-/**
- * Answers a keyed request from the domain row that already holds its key: the
- * {@link replayFromRecord} step, and a handler whose own write found the row
- * (a concurrent same-key request committed it first). Another request under the
- * key is a 422. The row's answer, success or failure, is stored under the key
- * and marked as a replay, so a client retires the key on it; an error while
- * building that answer is not the row's, so it leaves the key free to retry.
- */
+/** Replays the row holding this key; commits only once the answer is built. */
 export async function answerFromRecord(c: StepContext, answer: RecordAnswer): Promise<Response> {
   if (answer.fingerprint !== null && !idempotencyFingerprintMatches(c, answer.fingerprint)) {
     markIdempotencyRecordMismatch(c);
