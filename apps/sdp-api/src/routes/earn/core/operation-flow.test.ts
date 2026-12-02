@@ -221,7 +221,9 @@ function planFlowWithdrawal(
   mocks.choiceReads(...args);
   if (mocks.recoveryRequest !== null) {
     const request = mocks.recoveryRequest;
-    const recoveryPlan = (recovery: StrategyWithdrawalPlan["recoveries"][number]) =>
+    const recoveryPlan = (
+      recovery: StrategyWithdrawalPlan["recoveries"][number]
+    ): Promise<StrategyWithdrawalPlan> =>
       Promise.resolve({ provider: "kamino", exits: [], recoveries: [recovery], deferred: null });
     if (request.mechanism === "operator_redemption") {
       const route = routeRow("release_current_redemption");

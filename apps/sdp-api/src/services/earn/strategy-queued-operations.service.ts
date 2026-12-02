@@ -1,3 +1,4 @@
+import { isEarnProviderId } from "@sdp/earn";
 import {
   supportsVaultParRedemption,
   supportsVaultProviderOrderWithdraw,
@@ -20,7 +21,7 @@ import {
   earnWithdrawalRouteOf,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { OperationOption } from "@sdp/types/operations";
-import { earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
+import { type EarnProviderId, earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
 import { getDb } from "@/db/client";
 import {
   createPostgresEarnVaultWithdrawalRequestsRepository,
@@ -91,7 +92,7 @@ export interface PlannedWithdrawalExit {
 
 /** Every route one withdrawal could take, read and quoted once. */
 export interface StrategyWithdrawalPlan {
-  readonly provider: string;
+  readonly provider: EarnProviderId;
   /** Exits the strategy's capabilities offer, best first. */
   readonly exits: readonly PlannedWithdrawalExit[];
   /** Recoveries on record. They pay nothing, so the caller always picks one. */
@@ -283,6 +284,8 @@ function parRedemptionTerms(
   return null;
 }
 
+const NO_ADAPTER = "This strategy has no supported withdrawal adapter";
+
 /**
  * Read the strategy's independent route state once, then quote each eligible exit once, in
  * parallel. Nothing is selected or built here; `selectStrategyWithdrawal` decides.
@@ -299,8 +302,9 @@ export async function planStrategyWithdrawal(
 ): Promise<StrategyWithdrawalPlan> {
   requireWithdrawalQuantity(input);
   const { provider, tokenMint } = input.position;
+  if (!isEarnProviderId(provider)) throw badRequest(NO_ADAPTER);
   const client = resolveEarnExecutionClient(env, provider, createVaultDeadline());
-  if (client === null) throw badRequest("This strategy has no supported withdrawal adapter");
+  if (client === null) throw badRequest(NO_ADAPTER);
   const runtime = earnRuntime(env);
   const reference = { providerReference: input.position.vaultAddress };
   const queueClient = supportsVaultQueuedWithdraw(client) ? client : null;
