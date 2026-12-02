@@ -1,5 +1,9 @@
 import { MOVEMENTS } from "@sdp/types/movements";
-import { refreshOperationSchema, submitOperationSchema } from "@sdp/types/operations";
+import {
+  preparedWithdrawalOption,
+  refreshOperationSchema,
+  submitOperationSchema,
+} from "@sdp/types/operations";
 import { Hono } from "hono";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
@@ -234,7 +238,7 @@ operations.post(
       preparation,
       body.optionId ??
         (record.operation.intent.kind === "earn.withdraw"
-          ? record.operation.terms.options[0]?.id
+          ? preparedWithdrawalOption(record.operation.terms)?.id
           : undefined)
     );
     const evidence = proposalAttempt

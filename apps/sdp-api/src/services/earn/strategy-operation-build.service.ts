@@ -1,4 +1,4 @@
-import type { OperationSource } from "@sdp/types/operations";
+import { type OperationSource, preparedWithdrawalOption } from "@sdp/types/operations";
 import { getDb } from "@/db/client";
 import { isCurrentRedemptionReleaseBuild } from "@/db/repositories/earn-redemption-release.repository";
 import type { OperationClaim, OperationScope } from "@/db/repositories/operations.repository";
@@ -54,20 +54,18 @@ export async function resolveEarnOperationBuild(
   if (queued) {
     const row = await requirePreparedQueuedStrategyTransaction(env, transactionScope, reference.id);
     const currentRelease = isCurrentRedemptionReleaseBuild(row);
+    // A recovery runs only as the route the caller reviewed, never as a listed alternative.
+    const reviewed = preparedWithdrawalOption(claim.operation.terms);
     const reviewedRecovery = currentRelease
-      ? claim.operation.terms.options.length === 1 &&
-        claim.operation.terms.options[0]?.id === "release_current_redemption" &&
-        claim.operation.terms.options[0]?.mechanism === "release_current_redemption" &&
+      ? reviewed?.id === "release_current_redemption" &&
+        reviewed.mechanism === "release_current_redemption" &&
         claim.operation.terms.inputAmount === null &&
         claim.operation.terms.estimate === null &&
         claim.operation.terms.minimum === null
       : row.mechanism === "solver_queue" &&
         row.withdrawal_request_id !== null &&
-        claim.operation.terms.options.some(
-          (option) =>
-            option.id === `recover_expired_escrow:${row.withdrawal_request_id}` &&
-            option.mechanism === "recover_expired_escrow"
-        );
+        reviewed?.id === `recover_expired_escrow:${row.withdrawal_request_id}` &&
+        reviewed.mechanism === "recover_expired_escrow";
     if (
       claim.operation.intent.kind !== "earn.withdraw" ||
       (row.action === "cancel" &&

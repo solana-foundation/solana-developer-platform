@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
 import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "./earn";
+import { EARN_WITHDRAWAL_EXIT_ROUTE_IDS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
 /** Lifecycle of one economic intent, independent of its transaction attempts. */
@@ -148,6 +149,11 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     amount: operationWithdrawalAmountSchema,
     slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
     feePayer: identifier.optional(),
+    // Last, so a withdrawal without it keeps the fingerprint it always had.
+    route: z
+      .enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS)
+      .optional()
+      .describe("Not accepted yet. A withdrawal will be able to name the exit to prepare."),
   }),
 ]);
 
@@ -190,7 +196,33 @@ export const operationTermsSchema = z.strictObject({
       })
     )
     .max(32),
+  // Optional: operations prepared before it name their route as their only option.
+  route: identifier
+    .nullable()
+    .optional()
+    .describe(
+      "Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry."
+    ),
 });
+
+/**
+ * The option a prepared withdrawal's transaction takes: the one `terms.route` names, or for an
+ * operation prepared before that field, its only option. A withdrawal waiting on
+ * `select_option` holds none.
+ *
+ * @param terms - A withdrawal operation's terms.
+ * @return The prepared option, or `null` when the terms hold none.
+ */
+export function preparedWithdrawalOption(
+  terms: Pick<OperationTerms, "options" | "route">
+): OperationOption | null {
+  if (terms.route !== undefined)
+    return terms.route === null
+      ? null
+      : (terms.options.find((option) => option.id === terms.route) ?? null);
+  const [only, ...others] = terms.options;
+  return only !== undefined && others.length === 0 ? only : null;
+}
 
 /** The next explicit action; preparing or reading it never initiates signing. */
 export const operationNextActionSchema = z.discriminatedUnion("type", [
@@ -313,6 +345,7 @@ export type OperationStatusFilter = z.infer<typeof operationStatusFilterSchema>;
 export type OperationIntent = z.infer<typeof operationIntentSchema>;
 export type OperationSource = z.infer<typeof operationSourceSchema>;
 export type OperationTerms = z.infer<typeof operationTermsSchema>;
+export type OperationOption = OperationTerms["options"][number];
 export type OperationNextAction = z.infer<typeof operationNextActionSchema>;
 export type OperationReference = z.infer<typeof operationReferenceSchema>;
 export type SubmitOperation = z.infer<typeof submitOperationSchema>;
