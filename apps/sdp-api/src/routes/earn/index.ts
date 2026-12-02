@@ -1,6 +1,4 @@
 import { type Context, Hono, type Next } from "hono";
-import { presentsApiKey } from "@/lib/api-key-format";
-import { AppError } from "@/lib/errors";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { authorize } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
@@ -33,14 +31,6 @@ async function cacheEarnCatalogue(c: Context<{ Bindings: Env }>, next: Next) {
   if (c.res.status >= 200 && c.res.status < 300) c.header("Cache-Control", "private, max-age=30");
 }
 
-// Authenticate before project context so absent credentials receive 401.
-async function requireKeyedEarnCredential(c: Context<{ Bindings: Env }>, next: Next) {
-  if (!c.req.header("Authorization") && !presentsApiKey(c))
-    throw new AppError("UNAUTHORIZED", "API key required for this Earn route");
-  await next();
-}
-
-earn.use("*", requireKeyedEarnCredential);
 earn.use("*", unifiedAuthMiddleware());
 earn.use("*", projectContextMiddleware(earnProjectContextOptions));
 earn.get("/discovery", requireAction("earn.read"), cacheEarnCatalogue, listEarnDiscovery);
