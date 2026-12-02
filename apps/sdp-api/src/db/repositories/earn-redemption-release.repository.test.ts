@@ -277,6 +277,23 @@ describe("current redemption release storage", () => {
     ).rejects.toThrow("not found");
   });
 
+  it("accepts a release whose route is stored only as terms.route", async () => {
+    const p = await prepare("release_route");
+    const route = {
+      id: "release_current_redemption",
+      settlement: "instant",
+      estimatedSeconds: null,
+      mechanism: "release_current_redemption",
+    };
+    await getDb(env).execute(
+      `UPDATE operations SET terms = terms || jsonb_build_object('options', '[]'::jsonb, 'route', ?::jsonb)
+       WHERE id = ?`,
+      [JSON.stringify(route), p.claim.operation.id]
+    );
+    await operations().requestExecution(scope, p.claim, p.signed);
+    expect(await lease()).toMatchObject({ lease_token: "release_route", occupied: true });
+  });
+
   it("serializes concurrent releases across tenants and rolls back the losing acceptance", async () => {
     const first = await prepare("release_1");
     const second = await prepare("release_2", foreign);

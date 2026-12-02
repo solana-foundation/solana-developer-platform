@@ -184,7 +184,10 @@ async function requireAttempt(
        AND operation.kind = 'earn.withdraw' AND operation.action_purpose = 'execute'
        AND operation.intent ->> 'positionId' = build.position_id
        AND operation.intent -> 'amount' ->> 'kind' = 'all'
-       AND operation.terms -> 'options' @> '[{"id":"release_current_redemption","mechanism":"release_current_redemption"}]'::jsonb
+       -- As preparedWithdrawalRoute reads it: a stored route wins, even null; else the options entry.
+       AND COALESCE(
+         operation.terms -> 'route' @> '{"id":"release_current_redemption","mechanism":"release_current_redemption"}'::jsonb,
+         operation.terms -> 'options' @> '[{"id":"release_current_redemption","mechanism":"release_current_redemption"}]'::jsonb)
        AND ((build.custody_wallet_id IS NULL AND operation.source ->> 'ownerAddress' = build.owner_address)
          OR (build.custody_wallet_id IS NOT NULL AND operation.source ->> 'walletId' = build.custody_wallet_id))
      FOR UPDATE OF operation, attempt, build`,
