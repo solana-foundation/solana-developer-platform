@@ -264,9 +264,22 @@ describe("buildApiReference", () => {
   });
 
   it("titles a response's variants, nested ones too, and keeps the fields each requires", () => {
-    const operations = buildApiReference(
-      createPublicOpenApiDocument({ releaseChannel: "experimental" })
-    ).families.flatMap((family) => family.operations);
+    // Provider availability is dashboard-only, so only the internal document carries it. Its
+    // response is still the one whose nested variants all pin their parent's value, so it is
+    // grafted onto the public document as an API-key operation.
+    const publicDocument = createPublicOpenApiDocument({ releaseChannel: "experimental" });
+    const availabilityPath = "/v1/projects/{projectId}/provider-availability";
+    const internalAvailability = createOpenApiDocument().paths[availabilityPath]?.get;
+    if (internalAvailability === undefined) throw new Error("no internal provider availability");
+    const operations = buildApiReference({
+      ...publicDocument,
+      paths: {
+        ...publicDocument.paths,
+        [availabilityPath]: {
+          get: { ...internalAvailability, tags: ["Integrations"], security: [{ apiKeyAuth: [] }] },
+        },
+      },
+    }).families.flatMap((family) => family.operations);
     const responseField = (operationId: string, status: string, ...path: string[]) => {
       const body = operations
         .find((operation) => operation.operationId === operationId)
