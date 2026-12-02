@@ -99,10 +99,12 @@ type EntitlementChange =
   | { kind: "preview" }
   | { kind: "none" };
 
-function entitlementChangeOf(synced: {
-  productionEntitlementChangedTo: boolean | null;
-  previewModulesChange: unknown;
-}): EntitlementChange {
+function entitlementChangeOf(
+  synced: Pick<
+    NonNullable<Awaited<ReturnType<typeof syncClerkOrganization>>>,
+    "productionEntitlementChangedTo" | "previewModulesChange"
+  >
+): EntitlementChange {
   if (synced.productionEntitlementChangedTo !== null) {
     return { kind: "production", enabled: synced.productionEntitlementChangedTo };
   }
