@@ -57,6 +57,7 @@ import * as operationServices from "@/services/operations.service";
 import * as signers from "@/services/solana/signer";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
+import { required } from "@/test/helpers/required";
 import type { Env } from "@/types/env";
 import * as providerEligibility from "./deposit-eligibility";
 import * as executionRegistry from "./execution-registry";
@@ -946,7 +947,10 @@ describe("custody proposal recovery", () => {
       status: "awaiting_signature",
       nextAction: { type: "wait" },
     });
-    expect(mocks.cancelProposal).toHaveBeenCalledExactlyOnceWith(binding);
+    expect(mocks.cancelProposal).toHaveBeenCalledExactlyOnceWith({
+      binding,
+      unsignedTransaction: target.unsigned_transaction,
+    });
     claim.operation = pending;
     mocks.readProposal.mockResolvedValueOnce(proposal("cancelled", null));
     expect(await advance()).toMatchObject({
@@ -1077,9 +1081,12 @@ describe("custody proposal recovery", () => {
       nextAction: { type: "wait" },
     });
     expect(mocks.restrict).toHaveBeenCalledWith(scope, claim);
-    expect(mocks.cancelProposal).toHaveBeenCalledWith(binding);
-    expect(mocks.restrict.mock.invocationCallOrder[0]).toBeLessThan(
-      mocks.cancelProposal.mock.invocationCallOrder[0] ?? 0
+    expect(mocks.cancelProposal).toHaveBeenCalledWith({
+      binding,
+      unsignedTransaction: target.unsigned_transaction,
+    });
+    expect(required(mocks.restrict.mock.invocationCallOrder[0])).toBeLessThan(
+      required(mocks.cancelProposal.mock.invocationCallOrder[0])
     );
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -1443,7 +1450,10 @@ describe("live operation exit permission", () => {
         binding,
         unsignedTransaction: target.unsigned_transaction,
       });
-      expect(mocks.cancelProposal).toHaveBeenCalledWith(binding);
+      expect(mocks.cancelProposal).toHaveBeenCalledWith({
+        binding,
+        unsignedTransaction: target.unsigned_transaction,
+      });
       expect(mocks.propose).not.toHaveBeenCalled();
       expect(mocks.sign).not.toHaveBeenCalled();
       expect(mocks.sponsor).not.toHaveBeenCalled();

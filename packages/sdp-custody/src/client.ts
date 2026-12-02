@@ -208,7 +208,11 @@ export function createCustodyClient(
             call(
               "proposal.read",
               signal,
-              async (send) => withVerifiedSignature(await proposal.read(send, ref), signed),
+              async (send) =>
+                withVerifiedSignature(
+                  await proposal.read(send, ref, forProvider(signed).wallet),
+                  signed
+                ),
               (proposal) => (proposal ? verdictOf(proposal) : null)
             ),
           cancel: (providerId, signal) =>

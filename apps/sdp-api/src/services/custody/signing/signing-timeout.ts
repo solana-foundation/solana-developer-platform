@@ -10,7 +10,7 @@ import { getLogger } from "@/runtime/logger";
  */
 export const CUSTODY_SIGNING_TIMEOUT_MS = 60_000;
 
-/** The Fireblocks and Utila signers' default poll budget: 60 attempts, 1s apart. */
+/** The Utila signer's default poll budget: 60 attempts, 1s apart. */
 const DEFAULT_SIGNING_POLL_BUDGET_MS = 60 * 1_000;
 
 /** Room past the poll budget for the signing request itself. */
@@ -49,7 +49,7 @@ function requestedSigningTimeoutMs(env: SigningBudgetEnv): number {
  * raised to the configured custody poll budget plus a margin, so the bound
  * never cuts off a signer that is still polling within its budget, and capped
  * at {@link MAX_CUSTODY_SIGNING_TIMEOUT_MS} so it never outlives recovery.
- * Utila's is the only budget set by configuration; Fireblocks uses the default.
+ * Utila's is the only budget set by configuration.
  */
 export function custodySigningTimeoutMs(env: SigningBudgetEnv): number {
   return Math.min(requestedSigningTimeoutMs(env), MAX_CUSTODY_SIGNING_TIMEOUT_MS);

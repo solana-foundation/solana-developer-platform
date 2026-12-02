@@ -52,9 +52,8 @@ import {
   provisionFireblocksVaultAccount,
   provisionPrivyWallet,
 } from "@/services/custody/provisioning";
-import { keychainSigner } from "@/services/custody/signing/keychain-signer";
 import {
-  createFireblocksAdapterFromCredential,
+  createFireblocksSignerFromCredential,
   createPrivySignerFromCredential,
 } from "@/services/custody/signing/provider-adapter-factory";
 import {
@@ -1288,22 +1287,19 @@ export class CustodyRuntimeTargets {
     const secret = await this.readByokCredential(target, row);
     const makeSigner: WalletSignerFactory =
       secret.provider === "fireblocks"
-        ? keychainSigner(
-            createFireblocksAdapterFromCredential(this.env, {
-              ...secret,
+        ? await createFireblocksSignerFromCredential(this.env, {
+            ...secret,
+            walletId: wallet.walletId,
+            requestDelayMs: row.request_delay_ms ?? undefined,
+            tracking: trackFireblocksProposals(this.db, target, {
+              connectionId: target.connectionId,
               walletId: wallet.walletId,
-              requestDelayMs: row.request_delay_ms ?? undefined,
-              proposalTracking: trackFireblocksProposals(this.db, target, {
-                connectionId: target.connectionId,
-                walletId: wallet.walletId,
-                sourceAddress: wallet.publicKey,
-                accountFingerprint: row.provider_account_fingerprint,
-                movement,
-                signingTimeoutMs: custodySigningTimeoutMs(this.env),
-              }),
+              sourceAddress: wallet.publicKey,
+              accountFingerprint: row.provider_account_fingerprint,
+              movement,
+              signingTimeoutMs: custodySigningTimeoutMs(this.env),
             }),
-            "fireblocks"
-          )
+          })
         : await createPrivySignerFromCredential(this.env, {
             ...secret,
             walletId: wallet.walletId,

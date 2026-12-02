@@ -1,6 +1,7 @@
 import { z } from "zod";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
+import { fireblocksTransactionSchema } from "./api";
 import { FireblocksApiError, fireblocksRequest } from "./http";
 
 export interface FireblocksTransferAccess {
@@ -19,60 +20,12 @@ export interface FireblocksTransferRequest {
   note: string;
 }
 
-/** Earn's admitted transaction waist uses sign-only proposals; SDP owns broadcast. */
-export interface FireblocksProgramCallRequest {
-  operation: "PROGRAM_CALL";
-  externalTxId: string;
-  assetId: string;
-  source: { type: "VAULT_ACCOUNT"; id: string };
-  extraParameters: { programCallData: string; signOnly: true; useDurableNonce: false };
-}
-
 const optionalText = z
   .string()
   .max(256)
   .nullish()
   .transform((value) => value ?? undefined);
-const optionalAmount = z
-  .string()
-  .max(100)
-  .regex(/^\d+(\.\d+)?$/)
-  .nullish()
-  .transform((value) => value ?? undefined);
-const transferResultSchema = z.object({
-  id: z.string().min(1).max(256),
-  status: z.string().regex(/^[A-Z0-9_]{1,100}$/),
-  subStatus: optionalText,
-  txHash: optionalText,
-  externalTxId: optionalText,
-  operation: optionalText,
-  assetId: optionalText,
-  source: z
-    .object({ type: z.string().max(256), id: z.string().max(256) })
-    .nullish()
-    .transform((value) => value ?? undefined),
-  destinationAddress: optionalText,
-  amountInfo: z
-    .object({ amount: optionalAmount, requestedAmount: optionalAmount, netAmount: optionalAmount })
-    .nullish()
-    .transform((value) => value ?? undefined),
-  feeCurrency: optionalText,
-  feeInfo: z
-    .object({ networkFee: optionalAmount })
-    .nullish()
-    .transform((value) => value ?? undefined),
-  signedMessages: z
-    .array(
-      z.object({
-        signature: z.object({ fullSig: z.string().regex(/^[a-fA-F0-9]{128}$/) }),
-      })
-    )
-    .max(16)
-    .nullish()
-    .transform((value) => value ?? undefined)
-    .optional(),
-});
-export type FireblocksTransferResult = z.infer<typeof transferResultSchema>;
+export type FireblocksTransferResult = z.infer<typeof fireblocksTransactionSchema>;
 const assetSchema = z.object({
   id: z.string().min(1).max(256),
   type: z.string(),
@@ -87,7 +40,7 @@ function invalid(): never {
   throw new SigningError("Invalid Fireblocks transfer response", "NETWORK_ERROR");
 }
 function result(value: unknown): FireblocksTransferResult {
-  const parsed = transferResultSchema.safeParse(value);
+  const parsed = fireblocksTransactionSchema.safeParse(value);
   return parsed.success ? parsed.data : invalid();
 }
 
@@ -155,23 +108,6 @@ export async function createFireblocksTransfer(
       method: "POST",
       uri: "/v1/transactions",
       body,
-    })
-  );
-}
-
-/** One POST behind the admitted Earn waist; external identity is persisted before this call. */
-export async function createFireblocksProgramCall(
-  runtime: CustodyProvisioningRuntime,
-  access: FireblocksTransferAccess,
-  body: FireblocksProgramCallRequest
-): Promise<FireblocksTransferResult> {
-  return result(
-    await fireblocksRequest(runtime, {
-      ...access,
-      method: "POST",
-      uri: "/v1/transactions",
-      body,
-      idempotencyKey: body.externalTxId,
     })
   );
 }

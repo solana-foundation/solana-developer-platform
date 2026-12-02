@@ -696,7 +696,7 @@ export async function advanceEarnOperation(
     }
     if (expired || observeOnly) {
       workerBudget.assertCanStart();
-      await proposer.cancel(binding);
+      await proposer.cancel({ binding, unsignedTransaction: built.unsigned_transaction });
     }
     return update({
       status: "awaiting_signature",

@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import {
-  createFireblocksAdapterFromCredential,
+  createFireblocksSignerFromCredential,
   createPrivySignerFromCredential,
   createSignerFromEncryptedConfig,
   type PrivyCredentialAdapterInput,
 } from "@/services/custody/signing/provider-adapter-factory";
+import type { ProposalTracking } from "@/services/custody/signing/sign-with-wallet";
 import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
@@ -113,9 +114,18 @@ describe("custody adapter factories and the release channel", () => {
     expect(read).not.toHaveBeenCalled();
   });
 
-  it("refuses a BYOK Fireblocks credential out of channel before reading it", () => {
+  it("refuses a BYOK Fireblocks credential out of channel before reading it", async () => {
     custodyReleaseChannel.outOfChannelMode = "byok";
     const read = vi.fn(() => "must not be read");
+    const tracking: ProposalTracking = {
+      create: vi.fn<ProposalTracking["create"]>(),
+      observe: vi.fn<ProposalTracking["observe"]>(),
+      stop: vi.fn<ProposalTracking["stop"]>(),
+      withhold: vi.fn<ProposalTracking["withhold"]>(),
+      failUnaccepted: vi.fn<ProposalTracking["failUnaccepted"]>(),
+      claimWithdrawal: vi.fn<ProposalTracking["claimWithdrawal"]>(),
+      recordWithdrawal: vi.fn<ProposalTracking["recordWithdrawal"]>(),
+    };
     const input = {
       get apiKey() {
         return read();
@@ -126,10 +136,10 @@ describe("custody adapter factories and the release channel", () => {
       get walletId() {
         return read();
       },
-      assetId: "SOL_TEST" as const,
+      tracking,
     };
 
-    expect(() => createFireblocksAdapterFromCredential(createEnv(), input)).toThrow(
+    await expect(createFireblocksSignerFromCredential(createEnv(), input)).rejects.toEqual(
       custodyProviderNotInReleaseChannel("fireblocks", "byok")
     );
     expect(read).not.toHaveBeenCalled();

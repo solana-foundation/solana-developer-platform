@@ -19,11 +19,6 @@
       "import": "./src/providers/dfns/keychain.adapter.ts",
       "default": "./src/providers/dfns/keychain.adapter.ts"
     },
-    "./providers/fireblocks/keychain.adapter": {
-      "types": "./src/providers/fireblocks/keychain.adapter.ts",
-      "import": "./src/providers/fireblocks/keychain.adapter.ts",
-      "default": "./src/providers/fireblocks/keychain.adapter.ts"
-    },
     "./providers/ibm-haven/keychain.adapter": {
       "types": "./src/providers/ibm-haven/keychain.adapter.ts",
       "import": "./src/providers/ibm-haven/keychain.adapter.ts",
@@ -154,11 +149,6 @@
       "import": "./src/providers/fireblocks/credential.ts",
       "default": "./src/providers/fireblocks/credential.ts"
     },
-    "./providers/fireblocks/proposals": {
-      "types": "./src/providers/fireblocks/proposals.ts",
-      "import": "./src/providers/fireblocks/proposals.ts",
-      "default": "./src/providers/fireblocks/proposals.ts"
-    },
     "./testing/fireblocks-proposal": {
       "types": "./src/test/fireblocks-proposal.ts",
       "import": "./src/test/fireblocks-proposal.ts",
@@ -208,6 +198,16 @@
       "types": "./src/providers/privy/sender.ts",
       "import": "./src/providers/privy/sender.ts",
       "default": "./src/providers/privy/sender.ts"
+    },
+    "./providers/fireblocks/sender": {
+      "types": "./src/providers/fireblocks/sender.ts",
+      "import": "./src/providers/fireblocks/sender.ts",
+      "default": "./src/providers/fireblocks/sender.ts"
+    },
+    "./providers/fireblocks/api": {
+      "types": "./src/providers/fireblocks/api.ts",
+      "import": "./src/providers/fireblocks/api.ts",
+      "default": "./src/providers/fireblocks/api.ts"
     }
   },
   "imports": {
@@ -230,7 +230,6 @@
     "@solana/codecs": "catalog:",
     "@solana/keychain-cdp": "1.4.0",
     "@solana/keychain-core": "1.4.0",
-    "@solana/keychain-fireblocks": "2.0.0",
     "@solana/keychain-para": "1.4.0",
     "@solana/keychain-turnkey": "1.4.0",
     "@solana/keychain-utila": "1.4.0",

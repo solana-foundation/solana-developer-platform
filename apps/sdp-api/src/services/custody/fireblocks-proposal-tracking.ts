@@ -1,13 +1,13 @@
-import type { FireblocksProposalTracking } from "@sdp/custody/providers/fireblocks/proposals";
-import { SigningError } from "@sdp/custody/signing";
-import { isFireblocksSignatureAccepted } from "@sdp/types/fireblocks";
+import { custodyClusterConfig } from "@sdp/custody/cluster-config";
+import { FIREBLOCKS_SIGN_ONLY_OPERATION } from "@sdp/custody/providers/fireblocks/api";
 import type { MovementId } from "@sdp/types/movements";
 import type { DatabaseClient } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksProposalScope } from "@/db/repositories/fireblocks-signing-proposal";
 import { getLogContext, getLogger } from "@/runtime/logger";
+import type { ProposalTracking } from "@/services/custody/signing/sign-with-wallet";
 
-/** Persist before proposing; a failed write prevents any provider POST. No signing material is stored. */
+/** Records a BYOK Fireblocks wallet's signing proposals. No signing material is stored. */
 export function trackFireblocksProposals(
   db: DatabaseClient,
   scope: FireblocksProposalScope,
@@ -19,43 +19,33 @@ export function trackFireblocksProposals(
     movement: MovementId;
     signingTimeoutMs: number;
   }
-): FireblocksProposalTracking {
+): ProposalTracking {
   const proposals = new FireblocksProposalsRepository(db, scope);
   return {
-    createExternalTxId: (request) =>
+    create: () =>
       proposals.create({
         ...wallet,
-        ...request,
+        operation: FIREBLOCKS_SIGN_ONLY_OPERATION,
+        assetId: custodyClusterConfig().fireblocks.nativeAsset,
         deadline: new Date(Date.now() + wallet.signingTimeoutMs).toISOString(),
         requestId: getLogContext().request_id ?? null,
       }),
-    onSigningStatus: async ({ externalTxId, providerTransactionId, status }) => {
-      const accepted = await proposals.observe(externalTxId, providerTransactionId, status);
-      if (!accepted && isFireblocksSignatureAccepted(status)) {
-        throw new SigningError(
-          "The signing request was stopped for this Fireblocks proposal",
-          "INVALID_REQUEST"
-        );
-      }
+    observe: (externalId, proposal) =>
+      proposals.observe(externalId, proposal.providerId, proposal.providerStatus),
+    stop: async (externalId) => {
+      await proposals.requestCancellation(externalId, "request_ended");
     },
-    onSigningFailure: async ({ externalTxId }) => {
-      // The keychain calls this only after an authenticated 404. An accepted
-      // transaction remains with reconciliation even if the request itself failed.
-      const closed = await proposals.failUnaccepted(externalTxId);
+    withhold: (externalId) => proposals.withholdSignature(externalId),
+    failUnaccepted: async (externalId) => {
+      const closed = await proposals.failUnaccepted(externalId);
       if (closed)
         getLogger().warn(
-          { event: "sdp_fireblocks_signing_proposal_failed", proposal_id: externalTxId },
+          { event: "sdp_fireblocks_signing_proposal_failed", proposal_id: externalId },
           "Fireblocks signing proposal failed before acceptance"
         );
     },
-    onSigningCleanup: async ({ externalTxId, providerTransactionId, cancelRequested }) => {
-      // The unchanged keychain hook reports its own cleanup attempt after I/O.
-      // Retain that evidence so the worker does not immediately send a duplicate.
-      await proposals.settleCleanup(
-        externalTxId,
-        providerTransactionId,
-        cancelRequested ? "cancel_accepted" : "cancel_ambiguous"
-      );
-    },
+    claimWithdrawal: (externalId, providerId) => proposals.claimWithdrawal(externalId, providerId),
+    recordWithdrawal: (externalId, attempt, cancellation) =>
+      proposals.recordCancellation(externalId, attempt, cancellation),
   };
 }

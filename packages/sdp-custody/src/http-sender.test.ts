@@ -6,7 +6,7 @@ import { stubProviderFetch } from "#/test/provider-fetch";
 
 const send = createHttpSender({
   origin: () => "https://provider.example",
-  headers: {},
+  headers: async () => ({}),
   idempotencyKeyHeader: "Idempotency-Key",
 });
 const REQUEST: ProviderRequest = { method: "GET", path: "/wallets/wallet-1" };

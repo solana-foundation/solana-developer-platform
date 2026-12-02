@@ -23,9 +23,10 @@ import {
   type ProviderCallRecord,
 } from "#/client";
 import { type Proposal, ProviderCallError, type SignResult } from "#/outcome";
-import type { CustodyProviderDefinition, ProviderRequest, Sender, SignRequest } from "#/provider";
+import type { CustodyProviderDefinition, Sender, SignRequest } from "#/provider";
 import { localProvider } from "#/providers/local/definition";
 import { createLocalSender } from "#/providers/local/sender";
+import { recordingSender } from "#/test/recording-sender";
 
 const seed = crypto.getRandomValues(new Uint8Array(32));
 const walletKeys = await createKeyPairFromPrivateKeyBytes(seed);
@@ -110,17 +111,6 @@ function fakeProvider(answers: ProviderAnswers): CustodyProviderDefinition {
         await send({ method: "POST", path: `/proposals/${providerId}/cancel` });
         return true;
       },
-    },
-  };
-}
-
-function recordingSender(answer: Sender): { sent: ProviderRequest[]; sender: Sender } {
-  const sent: ProviderRequest[] = [];
-  return {
-    sent,
-    sender: (request, signal) => {
-      sent.push(request);
-      return answer(request, signal);
     },
   };
 }

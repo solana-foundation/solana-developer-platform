@@ -122,8 +122,16 @@ export const CUSTODY_PROPOSAL_OBSERVED_PHASES = [
 export const CUSTODY_SIGNING_PHASES = ["pending", "signed", "failed", "cancelled"] as const;
 export type CustodySigningPhase = (typeof CUSTODY_SIGNING_PHASES)[number];
 
-/** Who ended a sign-only request without a signature: its policy, an approver, or the provider itself. */
-export const CUSTODY_SIGNING_FAILURE_REASONS = ["policy", "approver", "provider"] as const;
+/**
+ * Why a sign-only request ended without a signature: the wallet's policy refused it, the provider
+ * blocked it for another reason of its own setup, an approver ended it, or the provider failed.
+ */
+export const CUSTODY_SIGNING_FAILURE_REASONS = [
+  "policy",
+  "blocked",
+  "approver",
+  "provider",
+] as const;
 export type CustodySigningFailureReason = (typeof CUSTODY_SIGNING_FAILURE_REASONS)[number];
 
 /** System audit outcomes emitted by one successful proposal transition. */
@@ -202,6 +210,7 @@ export const custodyProposalEventSchema = z.discriminatedUnion("type", [
     reason: z.string().min(1),
     message: z.string().min(1),
   }),
+  z.strictObject({ type: z.literal("signature_withheld"), at: timestampSchema }),
   z.strictObject({ type: z.literal("cancel_requested"), at: timestampSchema }),
   z.strictObject({ type: z.literal("cancel_accepted"), at: timestampSchema }),
   z.strictObject({ type: z.literal("cancel_ambiguous"), at: timestampSchema }),
@@ -288,6 +297,7 @@ export const CUSTODY_PROPOSAL_AUTHORIZATION_TRANSITIONS = {
     observed: ["authorized"],
     observed_absent: ["authorized"],
     admission_refused: ["refused"],
+    signature_withheld: ["refused"],
   },
   refused: {
     ...continuingAuthorization("refused"),
@@ -437,7 +447,8 @@ export const CUSTODY_PROPOSAL_PROVIDER_TRANSITIONS_BY_KIND = {
       ...acceptedProviderTransitions("executing", "sign_only"),
       admission_refused: ["executing"],
     },
-    signed: { observed: ["signed"] },
+    // A request that ends while its signature is being recorded still withholds it.
+    signed: { observed: ["signed"], signature_withheld: ["signed"] },
     failed: { observed: ["failed"] },
     cancelled: { observed: ["cancelled"] },
     not_sent: {},
@@ -830,6 +841,19 @@ function reduceCustodyProposal(
           ...state,
           authorizationState: "refused",
           refusal: { at: event.at, reason: event.reason, message: event.message },
+        },
+        effects: [{ type: "audit", event: "proposal_refused" }],
+      };
+    case "signature_withheld":
+      return {
+        next: {
+          ...state,
+          authorizationState: "refused",
+          refusal: {
+            at: event.at,
+            reason: "request_ended",
+            message: "The signing request ended before its signature was returned",
+          },
         },
         effects: [{ type: "audit", event: "proposal_refused" }],
       };
