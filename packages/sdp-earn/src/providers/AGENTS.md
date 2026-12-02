@@ -230,12 +230,12 @@ prepares the first exit that works, instant before delayed, and the caller
 never picks. An exit joins by capability, never by provider name, so adding an
 instant or delayed one needs no planner, route or public-docs change.
 
-| Exit | Pays out | Implement | Route id | Today |
-| --- | --- | --- | --- | --- |
-| Instant | In the withdrawal's own transaction | `EarnVaultWithdrawProvider`; add `EarnVaultWithdrawQuoteProvider` to set a floor | `direct` | Kamino, Jupiter Lend, Ondo, Veda's teller |
-| Provider order | When the provider settles the order | The same, plus `vaultWithdrawalSettlement: "provider_order"` and `EarnProviderSettlementProvider` | `direct` | Plume, WisdomTree (pre-launch) |
-| Par redemption | When the operator redeems | `EarnVaultParRedemptionProvider` | `operator_redemption` | Hastra |
-| Solver queue | When a solver fills the escrowed request | `EarnVaultQueuedWithdrawProvider` | `solver_queue:<bps>:<secs>` | Veda |
+| Exit           | Pays out                                 | Implement                                                                                         | Route id                    | Today                                     |
+| -------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------- | --------------------------- | ----------------------------------------- |
+| Instant        | In the withdrawal's own transaction      | `EarnVaultWithdrawProvider`; add `EarnVaultWithdrawQuoteProvider` to set a floor                  | `direct`                    | Kamino, Jupiter Lend, Ondo, Veda's teller |
+| Provider order | When the provider settles the order      | The same, plus `vaultWithdrawalSettlement: "provider_order"` and `EarnProviderSettlementProvider` | `direct`                    | Plume, WisdomTree (pre-launch)            |
+| Par redemption | When the operator redeems                | `EarnVaultParRedemptionProvider`                                                                  | `operator_redemption`       | Hastra                                    |
+| Solver queue   | When a solver fills the escrowed request | `EarnVaultQueuedWithdrawProvider`                                                                 | `solver_queue:<bps>:<secs>` | Veda                                      |
 
 SDP tries them top to bottom and prepares the first that quotes and builds. It
 labels every route but an instant one `settlement: "delayed"` itself, so the
