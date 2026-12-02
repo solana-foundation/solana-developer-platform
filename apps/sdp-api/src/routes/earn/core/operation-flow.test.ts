@@ -1014,6 +1014,8 @@ describe("Earn core operation HTTP flow", () => {
        VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Existing holding', sdp_iso_now())`,
       [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
     );
+    mocks.withdrawalEnabled = true;
+    holdsShares();
     mocks.withdrawalChoices = true;
     mocks.directWithdrawalAvailable = false;
     const withdrawal = await readOperation(
