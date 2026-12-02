@@ -1,9 +1,10 @@
 import { MOVEMENTS } from "@sdp/types/movements";
 import { refreshOperationSchema, submitOperationSchema } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
 import { Hono } from "hono";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
-import { badRequest, conflict, internalError, notFound } from "@/lib/errors";
+import { badRequest, conflict, notFound } from "@/lib/errors";
 import { assertCallerWalletInScope, assertMoneyStartAdmitted } from "@/lib/money-admission";
 import { success } from "@/lib/response";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
@@ -89,10 +90,8 @@ async function authorizeRefresh(
       return { ...authorized, preparation: await authorizeEarnDeposit(c, prepareInput) };
     case "earn.withdraw":
       return { ...authorized, preparation: await authorizeEarnWithdrawal(c, prepareInput) };
-    default: {
-      const unreachable: never = kind;
-      throw internalError(`Unhandled operation intent ${JSON.stringify(unreachable)}`);
-    }
+    default:
+      return assertNever(kind);
   }
 }
 

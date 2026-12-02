@@ -83,7 +83,7 @@ export class OperationsService {
     );
   }
 
-  /** Creates the request; a row already holding the key returns unchecked (see `answerFromRecord`). */
+  /** Creates the request; a row already holding the key returns without a fingerprint check. */
   async prepare(
     scope: OperationScope,
     input: {

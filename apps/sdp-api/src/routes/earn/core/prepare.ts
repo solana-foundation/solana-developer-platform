@@ -4,6 +4,7 @@ import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { MovementOf } from "@sdp/types/movements";
 import type { OperationIntent, OperationNextAction, OperationTerms } from "@sdp/types/operations";
+import { assertNever } from "@sdp/types/payments";
 import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
 import { isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
@@ -609,10 +610,8 @@ export async function prepareEarnStrategyAction(
       return prepareDepositAction(c, resolved);
     case "earn.withdraw":
       return prepareWithdrawalAction(c, resolved, selectedOptionId);
-    default: {
-      const unreachable: never = resolved;
-      throw internalError(`Unhandled Earn preparation ${JSON.stringify(unreachable)}`);
-    }
+    default:
+      return assertNever(resolved);
   }
 }
 
@@ -683,10 +682,8 @@ async function recordPreparedOperation(
     // Lost the insert race to a same-key request.
     case "replayed":
       return answerFromRecord(c, earnOperationAnswer(c, resolved.actor, result.record));
-    default: {
-      const unreachable: never = result;
-      throw internalError(`Unhandled preparation result ${JSON.stringify(unreachable)}`);
-    }
+    default:
+      return assertNever(result);
   }
 }
 
