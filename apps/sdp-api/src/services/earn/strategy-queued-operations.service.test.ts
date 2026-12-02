@@ -161,7 +161,7 @@ describe("shared strategy withdrawal routes", () => {
       expect.objectContaining({
         id: "solver_queue",
         // The request's own terms ride in its label.
-        label: "Queued withdrawal (25 bps discount, 120s window)",
+        label: "Queued withdrawal (25 bps discount, 3600s window)",
         settlement: "delayed",
         // A solver may fill the request once it matures.
         estimatedSeconds: 600,
@@ -187,9 +187,34 @@ describe("shared strategy withdrawal routes", () => {
       mechanism: "solver_queue",
       shares: "2",
       discountBps: 25,
-      deadlineSeconds: 120,
+      // Three days for solvers, cut to the most this queue accepts.
+      deadlineSeconds: 3600,
     });
     expect(optionIds(selection)).toEqual(["solver_queue", "direct"]);
+  });
+
+  it("gives solvers three days to fill a request, never the queue's minimum", async () => {
+    queued.getWithdrawalOptions.mockResolvedValueOnce({
+      instant: true,
+      queued: true,
+      providerOrder: false,
+      withdrawAuthority: null,
+      queueState: null,
+      parRedemption: null,
+      queueAsset: {
+        assetMint: "token",
+        allowWithdrawals: true,
+        secondsToMaturity: 86400,
+        minimumSecondsToDeadline: 60,
+        maximumSecondsToDeadline: 30 * 86400,
+        minimumDiscountBps: 25,
+        maximumDiscountBps: 100,
+        minimumShares: "1",
+        shareDecimals: 6,
+      },
+    });
+    const selection = prepared(await route({ position, shares: "2" }, { id: "solver_queue" }));
+    expect(selection.choice.terms).toMatchObject({ deadlineSeconds: 3 * 86400 });
   });
 
   it("keeps direct-only exits available without queue capabilities", async () => {
