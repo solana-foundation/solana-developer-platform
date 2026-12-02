@@ -135,12 +135,13 @@ Keep live balance/precision/minimum checks in domain services, not only the UI.
 Each prepared version retains its identity. An accepted attempt and its signed
 bytes stay immutable until a definitive outcome is known; it cannot be refreshed.
 
-Swap-funded deposits return one atomic swap-and-deposit transaction. Retry an
-oversized composition once with a compact route; refuse if both legs still
-cannot fit. Never return a standalone funding swap or a deposit continuation.
+Swap-funded deposits return one atomic v0 transaction. Retry once with a
+compact route if the composition is oversized or Jupiter requires an
+intermediate token account. Refuse before signing if the retry cannot compose.
 Only providers that deliver the position asset in the deposit transaction
 support swap funding. The vault cap checks the exact deposit amount after
 sizing the swap, including when a compact route changes the minimum output.
+The final route supplies the quoted output and deposit amount in `terms.swap`.
 
 `nextAction: select_option` advertises withdrawal choices in `terms.options`.
 `POST /v1/operations/{operationId}/refresh` requires the current `actionId` and

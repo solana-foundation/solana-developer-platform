@@ -11,7 +11,8 @@ program creation and allocation configuration.
   `earn-response-schemas.ts` validates reads; shared operation schemas validate
   writes and polling. `earn-core-data.ts` owns dashboard transport and polling.
 - `earn-core-action-modal.tsx` collects intent, shows current operation terms,
-  then requires explicit submission. A funding swap and deposit are atomic.
+  then requires explicit submission. For a funding swap, show the quoted output
+  and encoded deposit amount from the current action's `terms.swap`.
 - `earn-core-operations.tsx` shows requested and verified settled amounts
   separately. Queue acceptance or Solana submission never means payout.
 - BFF routes under `src/app/api/dashboard/markets/earn` forward the five core
