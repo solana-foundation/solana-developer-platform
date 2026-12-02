@@ -55,7 +55,7 @@ export async function resolveEarnOperationBuild(
     const row = await requirePreparedQueuedStrategyTransaction(env, transactionScope, reference.id);
     const currentRelease = isCurrentRedemptionReleaseBuild(row);
     // A recovery runs only as the route the caller reviewed, never as a listed alternative.
-    const reviewed = preparedWithdrawalOption(claim.operation.terms);
+    const reviewed = preparedWithdrawalOption(claim.operation);
     const reviewedRecovery = currentRelease
       ? reviewed?.id === "release_current_redemption" &&
         reviewed.mechanism === "release_current_redemption" &&

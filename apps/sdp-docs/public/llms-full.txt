@@ -37713,7 +37713,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
             Not accepted yet. A withdrawal will be able to name the exit to prepare.
 
@@ -37821,7 +37821,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
@@ -38345,7 +38345,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
             Not accepted yet. A withdrawal will be able to name the exit to prepare.
 
@@ -38453,7 +38453,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
@@ -38989,7 +38989,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
             Not accepted yet. A withdrawal will be able to name the exit to prepare.
 
@@ -39097,7 +39097,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
@@ -39525,7 +39525,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
             Not accepted yet. A withdrawal will be able to name the exit to prepare.
 
@@ -39633,7 +39633,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
@@ -40005,7 +40005,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
             Not accepted yet. A withdrawal will be able to name the exit to prepare.
 
@@ -40113,7 +40113,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
@@ -40527,7 +40527,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
             Not accepted yet. A withdrawal will be able to name the exit to prepare.
 
@@ -40635,7 +40635,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
@@ -41056,7 +41056,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
-          - **`route`** · `string` · one of `direct`, `provider_order`, `operator_redemption`, `solver_queue`
+          - **`route`** · `string` · min length 1 · max length 256
 
             Not accepted yet. A withdrawal will be able to name the exit to prepare.
 
@@ -41164,7 +41164,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-        - **`route`** · `string | null` · min length 1 · max length 256
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 

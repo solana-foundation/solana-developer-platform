@@ -234,7 +234,7 @@ operations.post(
       preparation,
       body.optionId ??
         (record.operation.intent.kind === "earn.withdraw"
-          ? preparedWithdrawalOption(record.operation.terms)?.id
+          ? preparedWithdrawalOption(record.operation)?.id
           : undefined)
     );
     const evidence = proposalAttempt
