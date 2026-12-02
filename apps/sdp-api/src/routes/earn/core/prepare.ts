@@ -650,7 +650,12 @@ export function findEarnPreparationReplay(
   return findEarnOperationAnswer(c, input.authorized, recordKey);
 }
 
-function requireIdempotencyClaim(c: AppContext): { recordKey: string; fingerprint: string } {
+interface EarnIdempotencyClaim {
+  recordKey: string;
+  fingerprint: string;
+}
+
+function requireIdempotencyClaim(c: AppContext): EarnIdempotencyClaim {
   const recordKey = getIdempotencyRecordKey(c);
   const fingerprint = getIdempotencyFingerprint(c);
   if (recordKey === undefined || fingerprint === undefined)
@@ -661,7 +666,7 @@ function requireIdempotencyClaim(c: AppContext): { recordKey: string; fingerprin
 async function recordPreparedOperation(
   c: AppContext,
   resolved: AuthorizedEarnPreparation,
-  claim: { recordKey: string; fingerprint: string },
+  claim: EarnIdempotencyClaim,
   prepared: PreparedOperationAction
 ): Promise<Response> {
   const result = await createOperationsService(c.env).prepare(resolved.actor, {
