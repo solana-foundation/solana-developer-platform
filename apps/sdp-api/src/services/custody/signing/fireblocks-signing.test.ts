@@ -275,6 +275,38 @@ describe("signing a BYOK Fireblocks wallet at the custody waist", () => {
     }
   );
 
+  // A sign-only request on another vault: an answer about another request.
+  const OTHER_VAULT = { source: { type: "VAULT_ACCOUNT", id: "7" } };
+
+  it.each([
+    ["the lookup names it", { id: "proposal-1" }, [CANCEL], "cancel_acknowledged"],
+    ["the lookup names another proposal", { id: "proposal-2" }, [], "cancel_ambiguous"],
+    ["the lookup is about another request too", OTHER_VAULT, [], "cancel_ambiguous"],
+  ] as const)(
+    "after a read answered about another request, cancels the proposal only when its external id still names it: %s",
+    async (_case, lookup, cancels, authorizationState) => {
+      providerFetch
+        .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", {}))
+        .mockResolvedValueOnce(fireblocksAnswer("PENDING_AUTHORIZATION", OTHER_VAULT));
+      answerLookup("PENDING_AUTHORIZATION", lookup);
+      providerFetch.mockResolvedValueOnce(Response.json({ success: true }));
+      const transaction = await sponsoredTransaction("reverified");
+      const signer = await byokSigner();
+
+      const run = await onFakedClock(() => signer.signTransactions([transaction]));
+
+      await expect(run.signing).rejects.toMatchObject({ kind: "conflict" });
+      const proposal = await onlyProposal();
+      expect(sentRequests()).toEqual([
+        CREATE,
+        READ,
+        `GET /v1/transactions/external_tx_id/${proposal.id}`,
+        ...cancels,
+      ]);
+      expect(proposal.state.authorizationState).toBe(authorizationState);
+    }
+  );
+
   it("answers the signing timeout within the signing bound, with the proposal's cancellation already requested", async () => {
     holdPendingUntilCancelled();
     const transaction = await sponsoredTransaction("unapproved");
