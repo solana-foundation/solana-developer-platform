@@ -1187,7 +1187,7 @@ function useEarnOperationActions(
     if (action === "cancel" && !operation.canCancel) return;
     pending.current = true;
     setBusy(true);
-    if (!background) onPendingChange?.(true);
+    onPendingChange?.(true);
     setFailure(undefined);
     try {
       const fingerprint = JSON.stringify([
@@ -1214,7 +1214,7 @@ function useEarnOperationActions(
     } finally {
       pending.current = false;
       setBusy(false);
-      if (!background) onPendingChange?.(false);
+      onPendingChange?.(false);
     }
   }
 

@@ -27,6 +27,7 @@ import {
   createTransactionMessage,
   generateKeyPair,
   getAddressFromPublicKey,
+  getBase64Encoder,
   getTransactionEncoder,
   lamports,
   partiallySignTransaction,
@@ -1444,7 +1445,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.build).toHaveBeenCalledTimes(1);
     expect(solanaRpc.getTransactionNetworkFee).toHaveBeenCalledExactlyOnceWith(
       expect.anything(),
-      Buffer.from(unsigned, "base64"),
+      Uint8Array.from(getBase64Encoder().encode(unsigned)),
       "confirmed"
     );
     expect(mocks.build.mock.calls[0]?.[1]?.swap).toBeUndefined();

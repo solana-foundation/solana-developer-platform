@@ -902,6 +902,7 @@ describe("Earn operation review", () => {
         expect.any(String)
       );
       expect(screen.getByRole("button", { name: "submit" }).hasAttribute("disabled")).toBe(true);
+      expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(true);
       await act(async () => vi.advanceTimersByTimeAsync(25_000));
       expect(mocks.refresh).toHaveBeenCalledTimes(1);
 
@@ -922,6 +923,7 @@ describe("Earn operation review", () => {
       expect(screen.queryByText("0.000005001 SOL")).toBeNull();
       expect(screen.getByText("0.000005021 SOL")).toBeDefined();
       expect(screen.getByText("walletPaysNetworkFee")).toBeDefined();
+      expect(screen.getByRole("button", { name: "show" }).hasAttribute("disabled")).toBe(false);
       mocks.submit.mockResolvedValue(
         operation({ actionId: "renewed", version: 2, status: "queued" })
       );

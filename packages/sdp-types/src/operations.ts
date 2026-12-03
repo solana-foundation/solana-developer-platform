@@ -187,7 +187,7 @@ export const OPERATION_NETWORK_FEE_KIND = {
   wallet: "network_wallet",
   partner: "network_partner",
   sponsored: "network_sponsored",
-} as const;
+} as const satisfies Record<string, `network_${string}`>;
 
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({

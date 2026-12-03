@@ -5,17 +5,8 @@ const prepared: Operation = {
   status: "prepared",
   actionId: "opa_demo",
   version: 1,
-  terms: {
-    estimate: { mint: "demo-share-mint", value: "9.84" },
-    fees: [
-      {
-        kind: "network_wallet",
-        // biome-ignore lint/security/noSecrets: Public SOL mint in a standalone example.
-        mint: "So11111111111111111111111111111111111111112",
-        value: "0.000005",
-      },
-    ],
-  },
+  // The standalone dry run has no RPC quote.
+  terms: { estimate: { mint: "demo-share-mint", value: "9.84" }, fees: null },
   nextAction: { type: "sign_transaction", transaction: btoa("demo unsigned transaction") },
 };
 const states = ["queued", "submitted", "completed"];

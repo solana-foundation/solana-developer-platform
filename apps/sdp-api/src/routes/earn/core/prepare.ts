@@ -21,7 +21,7 @@ import {
 import { assertNever } from "@sdp/types/payments";
 import { earnDepositSlippagePolicy } from "@sdp/types/provider-access";
 import { SOL_DECIMALS, SOL_MINT } from "@sdp/types/well-known-tokens";
-import { isAddress } from "@solana/kit";
+import { getBase64Encoder, isAddress } from "@solana/kit";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow } from "@/db/repositories/earn.repository";
 import {
@@ -265,7 +265,7 @@ async function preparedTransactionAction(
   try {
     const { fee } = await getTransactionNetworkFee(
       createClusterRpc({ timeoutMs: 2_000 }),
-      Buffer.from(transaction, "base64"),
+      Uint8Array.from(getBase64Encoder().encode(transaction)),
       "confirmed"
     );
     terms.fees = [
