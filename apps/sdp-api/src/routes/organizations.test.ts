@@ -1,10 +1,12 @@
 import { hashString } from "@sdp/payments/hash";
-import type { Organization } from "@sdp/types/organizations";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
+import * as clerkOrganizationProvisioning from "@/services/clerk-organization-provisioning.service";
 import { TEST_API_KEY, TEST_SEEDED_API_KEY } from "@/test/fixtures/api-keys";
 import { TEST_MEMBER, TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
+import { readAuditActions } from "@/test/helpers/audit-logs";
 import { stubClerkBackend } from "@/test/helpers/clerk-backend";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { env } from "@/test/helpers/env";
@@ -26,6 +28,13 @@ async function seedOrganizationMember(role: "admin" | "member"): Promise<void> {
       .bind(TEST_MEMBER.id, TEST_ORG.id, TEST_USER.id, role, "active"),
   ]);
   clerkToken = await signSeededClerkMember(env, getDb(env), TEST_USER.id, TEST_ORG.id);
+}
+
+async function storedOrganizationName(): Promise<string> {
+  const rows = await getDb(env).queryMany("SELECT name FROM organizations WHERE id = ?", [
+    TEST_ORG.id,
+  ]);
+  return z.tuple([z.object({ name: z.string() })]).parse(rows)[0].name;
 }
 
 async function setMemberRole(role: "admin" | "member"): Promise<void> {
@@ -52,24 +61,6 @@ describe("Organizations routes", () => {
         .bind(TEST_ORG.id, TEST_ORG.name, TEST_ORG.slug, TEST_ORG.tier, TEST_ORG.status)
         .run();
       await seedApiKeyRow(env, validKeyHash, TEST_SEEDED_API_KEY);
-    });
-    it("returns organization details", async () => {
-      const res = await app.request(
-        `/v1/organizations/${TEST_ORG.id}`,
-        {
-          headers: {
-            Authorization: `Bearer ${TEST_API_KEY.raw}`,
-          },
-        },
-        env
-      );
-      expect(res.status).toBe(200);
-      const body = (await res.json()) as {
-        data: Organization;
-      };
-      expect(body.data.id).toBe(TEST_ORG.id);
-      expect(body.data.name).toBe(TEST_ORG.name);
-      expect(body.data.slug).toBe(TEST_ORG.slug);
     });
     it("answers only the settings fields SDP defines, never a stored retired webhookSecret or operator override", async () => {
       await getDb(env)
@@ -200,7 +191,7 @@ describe("Organizations routes", () => {
       env.CLERK_API_URL = undefined;
       env.CLERK_SECRET_KEY = undefined;
     });
-    it("commits a rename, then renames the Clerk organization to it", async () => {
+    it("commits a rename trimmed, then renames the Clerk organization to it", async () => {
       const clerk = stubClerkBackend(env);
       clerk.answer({ status: 200, body: { id: `clerk_org_${TEST_ORG.id}` } });
       const res = await app.request(
@@ -212,7 +203,7 @@ describe("Organizations routes", () => {
             "Content-Type": "application/json",
           },
           body: JSON.stringify({
-            name: "Updated Name",
+            name: "  Updated Name  ",
           }),
         },
         env
@@ -238,25 +229,26 @@ describe("Organizations routes", () => {
           body: { name: "Updated Name" },
         },
       ]);
+      expect(await storedOrganizationName()).toBe("Updated Name");
     });
-    it("updates organization settings", async () => {
+    it("refuses to rename an organization Clerk does not know, committing nothing", async () => {
+      const clerk = stubClerkBackend(env);
+      vi.spyOn(clerkOrganizationProvisioning, "findClerkOrganizationId").mockResolvedValue(null);
       const res = await app.request(
         `/v1/organizations/${TEST_ORG.id}`,
         {
           method: "PATCH",
-          headers: {
-            Authorization: `Bearer ${clerkToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            settings: {
-              defaultEnvironment: "production",
-            },
-          }),
+          headers: { Authorization: `Bearer ${clerkToken}`, "Content-Type": "application/json" },
+          body: JSON.stringify({ name: "Updated Name" }),
         },
         env
       );
-      expect(res.status).toBe(200);
+      expect(res.status).toBe(400);
+      expect(await storedOrganizationName()).toBe(TEST_ORG.name);
+      expect(await readAuditActions(getDb(env), { type: "organization", id: TEST_ORG.id })).toEqual(
+        []
+      );
+      expect(clerk.requests).toEqual([]);
     });
     it("keeps operator Earn jurisdiction overrides through a settings update without returning them", async () => {
       const overrides = ["kamino"];

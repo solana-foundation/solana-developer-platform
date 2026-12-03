@@ -6,7 +6,11 @@ import {
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
-import { saveOrganizationAlertEmails, saveOrganizationIpAllowlist } from "./organization-settings";
+import {
+  saveOrganizationAlertEmails,
+  saveOrganizationIpAllowlist,
+  saveOrganizationName,
+} from "./organization-settings";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -58,6 +62,23 @@ describe("organization settings saves", () => {
         method: "PATCH",
         idempotencyKey: "key_alerts_off",
         body: { settings: { alertEmails: false } },
+      },
+    ]);
+  });
+
+  it("patches the name alone and returns the name as stored", async () => {
+    const fetchMock = stubDashboardFetch(() => dashboardDataResponse(200, { name: "Acme Labs" }));
+
+    expect(await saveOrganizationName("org_sdp", " Acme Labs ", "key_rename")).toEqual({
+      ok: true,
+      value: "Acme Labs",
+    });
+    expect(sentDashboardRequests(fetchMock)).toEqual([
+      {
+        path: "/api/dashboard/organizations/org_sdp",
+        method: "PATCH",
+        idempotencyKey: "key_rename",
+        body: { name: " Acme Labs " },
       },
     ]);
   });

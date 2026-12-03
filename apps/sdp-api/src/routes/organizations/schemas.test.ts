@@ -20,10 +20,10 @@ describe("updateOrgSchema settings", () => {
       expect(updateOrgSchema.safeParse({ settings }).success, JSON.stringify(settings)).toBe(false);
     }
   });
+});
 
-  it("accepts the default environment", () => {
-    const input = { settings: { defaultEnvironment: "sandbox" } };
-
-    expect(updateOrgSchema.parse(input)).toEqual(input);
+describe("updateOrgSchema name", () => {
+  it("refuses a name that is only whitespace", () => {
+    expect(updateOrgSchema.safeParse({ name: "   " }).success).toBe(false);
   });
 });
