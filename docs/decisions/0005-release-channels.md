@@ -82,7 +82,8 @@ meaning per level:
   refuse the module's movements, starts and exits alike, from the live
   settings, so removing an organization from the allowlist closes everything,
   queued worker operations included, on the next request or signature.
-  Settle the organization's positions before revoking.
+  Grants and revokes are manual: a revoke can leave positions open, and an
+  operator allowlists the organization again if it needs to settle them.
 - The public OpenAPI document, docs, playground, Postman and `llms*.txt` never
   name a preview module: they publish `stable` modules only, as before.
 - The module's read-only crons register on a `stable` deployment but skip every
