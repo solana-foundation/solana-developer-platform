@@ -21,7 +21,7 @@ import { useId, useState } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import {
-  earnDetailLine,
+  earnUnbrokenDetailLine,
   formatBasisPoints,
   formatDurationSeconds,
   formatShareAmount,
@@ -119,7 +119,7 @@ export function EarnWithdrawalRouteRow({ operation }: { operation: Operation }) 
   if (prepared === null) return null;
   return (
     <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
-      {earnDetailLine([
+      {earnUnbrokenDetailLine([
         routeCopy(prepared, t).title,
         routeTiming(prepared, locale, t),
         ...routeTerms(prepared, locale, t),
@@ -298,7 +298,7 @@ function EarnWithdrawalRouteOptions({
                   ) : null}
                 </span>
                 <span className="mt-0.5 block text-meta text-primary">
-                  {earnDetailLine([
+                  {earnUnbrokenDetailLine([
                     routeTiming(option, locale, t),
                     ...routeTerms(option, locale, t),
                   ])}

@@ -722,9 +722,11 @@ describe("Earn operation review", () => {
     const direct = screen.getByRole("button", { name: /^direct/ });
     expect(direct.getAttribute("aria-pressed")).toBe("true");
     // A queue's card says what it costs and how long solvers have, before it's chosen.
-    expect(screen.getByRole("button", { name: /^solver_queue/ }).textContent).toContain(
-      "routePaysAfter · routeDiscount · routeFillWindow"
-    );
+    expect(
+      within(screen.getByRole("button", { name: /^solver_queue/ })).getByText(
+        "routePaysAfter · routeDiscount · routeFillWindow"
+      )
+    ).toBeDefined();
     // Pressing the prepared route again re-prepares nothing.
     await user.click(direct);
     expect(mocks.refresh).not.toHaveBeenCalled();

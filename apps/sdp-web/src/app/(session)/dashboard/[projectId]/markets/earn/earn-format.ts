@@ -173,6 +173,11 @@ export function earnDetailLine(parts: readonly string[]): string {
   return parts.join(" · ");
 }
 
+/** `earnDetailLine` with each part kept whole: a narrow line breaks only after a dot. */
+export function earnUnbrokenDetailLine(parts: readonly string[]): string {
+  return parts.map((part) => part.replaceAll(" ", "\u00a0")).join("\u00a0· ");
+}
+
 export function tokenSymbol(mint: string): string {
   return WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.symbol ?? truncateMiddle(mint, 4, 4);
 }
