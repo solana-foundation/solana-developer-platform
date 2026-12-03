@@ -3,6 +3,7 @@
 import { Badge } from "@sdp/ui/badge";
 import { cn } from "@sdp/ui/cn";
 import { useTranslations } from "@/i18n/provider";
+import { useEarnReceiptTokens } from "@/lib/earn-receipt-tokens";
 import { isUnknownMint } from "@/lib/unknown-mint";
 
 /**
@@ -18,7 +19,9 @@ export function UnknownMintBadge({
   className?: string;
 }) {
   const t = useTranslations();
-  if (!isUnknownMint(mint)) return null;
+  const receiptTokens = useEarnReceiptTokens();
+  // SDP's own Earn receipt tokens are not on the well-known list, but they are not unknown.
+  if (!isUnknownMint(mint) || receiptTokens.has(mint.trim())) return null;
   const address = mint.trim();
   return (
     <Badge

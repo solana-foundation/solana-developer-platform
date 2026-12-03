@@ -11,6 +11,7 @@ export function GET(request: Request) {
     "maxApy",
     "liquidityTerm",
     "cluster",
+    "includeCatalogueOnly",
     "page",
     "pageSize",
   ]);

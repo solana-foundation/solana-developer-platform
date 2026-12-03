@@ -24,6 +24,7 @@ import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
+import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 import { explorerTxUrl } from "@/lib/explorer";
 import { useOpenRow } from "@/lib/use-open-row";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
@@ -147,6 +148,7 @@ export function WalletActivityTable({
   const incoming = t("DashboardCustody.incoming");
   const outgoing = t("DashboardCustody.outgoing");
   const detailsLabel = t("DashboardCustody.walletActivityDetails");
+  const names = withReceiptTokenNames(symbols, useEarnReceiptTokens());
   return (
     <div className="overflow-x-auto -mx-3">
       <Table
@@ -179,7 +181,7 @@ export function WalletActivityTable({
           {rows.map((row, index) => {
             const sign =
               row.operationLabel === incoming ? "+" : row.operationLabel === outgoing ? "−" : "";
-            const token = row.token ? resolveTransferTokenLabel(row.token, symbols) : "";
+            const token = row.token ? resolveTransferTokenLabel(row.token, names) : "";
             const open = openRow.isOpen(row.id);
             const toggle = () => openRow.toggle(row.id);
             const detailId = `${detailsId}-${index}`;

@@ -13,6 +13,7 @@ import {
 import { TokenMark } from "@/components/token-mark";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { tokenActivityHref } from "./holdings-links";
 import { buildHoldingsRows } from "./holdings-rows";
@@ -32,8 +33,9 @@ export function HoldingsWorkspace({ balances }: { balances: CustodyWalletTokenBa
 
   // Balances carry their own symbols, so a token the catalogue has never heard of
   // is still named rather than falling back to a shortened mint.
-  const symbolsByMint = Object.fromEntries(
-    balances.map((balance) => [balance.mint, balance.token])
+  const symbolsByMint = withReceiptTokenNames(
+    Object.fromEntries(balances.map((balance) => [balance.mint, balance.token])),
+    useEarnReceiptTokens()
   );
 
   if (rows.length === 0) {

@@ -2,7 +2,11 @@
 
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+const receiptTokens = vi.hoisted(() => ({ current: new Map<string, string>() }));
+vi.mock("@/lib/earn-receipt-tokens", () => ({ useEarnReceiptTokens: () => receiptTokens.current }));
+
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
 import { isUnknownMint } from "@/lib/unknown-mint";
@@ -48,5 +52,14 @@ describe("UnknownMintBadge", () => {
   it("renders nothing for a well-known mint", () => {
     const { container } = renderBadge(USDC_MAINNET);
     expect(container.textContent).toBe("");
+  });
+});
+
+describe("UnknownMintBadge with SDP's Earn receipt tokens", () => {
+  it("leaves out a mint that is one of SDP's own vault receipt tokens", () => {
+    receiptTokens.current = new Map([[SPOOF_MINT, "Steakhouse USDC"]]);
+    const { container } = renderBadge(SPOOF_MINT);
+    expect(container.textContent).toBe("");
+    receiptTokens.current = new Map();
   });
 });

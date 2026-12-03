@@ -35,6 +35,8 @@ export interface EarnDiscoveryQuery {
   liquidityTerm?: string;
   /** Dashboard sessions only: the Treasury page's mainnet preview. API keys get a 400. */
   cluster?: SolanaCluster;
+  /** Also list indexed strategies that take no new deposits (a holding's off-shelf vault). */
+  includeCatalogueOnly?: boolean;
   page?: number;
   pageSize?: number;
 }

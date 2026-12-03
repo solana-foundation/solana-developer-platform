@@ -25,6 +25,7 @@ import {
   DASHBOARD_PAYMENTS_SUBNAV_HREFS,
   DASHBOARD_SIDE_NAV_HREFS,
 } from "@/lib/dashboard-navigation-loading";
+import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 import { explorerAddressUrl, explorerTxUrl } from "@/lib/explorer";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
@@ -482,6 +483,7 @@ function RecentActivity({
   const locale = useLocale();
   const cluster = useSolanaCluster();
   const href = useProjectHref();
+  const names = withReceiptTokenNames(symbolsByMint, useEarnReceiptTokens());
   return (
     <section
       aria-labelledby="overview-activity-title"
@@ -535,8 +537,7 @@ function RecentActivity({
                 const timeLabel = formatRelativeTime(row.createdAt, locale);
                 // `row.token` is resolved against issued tokens only; the balances carry the
                 // symbols for everything else.
-                const tokenSymbol =
-                  resolveTransferTokenLabel(row.tokenMint, symbolsByMint) ?? row.token;
+                const tokenSymbol = resolveTransferTokenLabel(row.tokenMint, names) ?? row.token;
                 const resolvedToken = row.tokenMint
                   ? resolveTokenByMint(row.tokenMint, issuedTokensByMint, tokenSymbol)
                   : null;
