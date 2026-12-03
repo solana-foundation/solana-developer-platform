@@ -1,12 +1,5 @@
 import { ArrowUpRightIcon } from "lucide-react";
-import {
-  type FormEvent,
-  type ReactNode,
-  useEffect,
-  useRef,
-  useState,
-} from "react";
-import { toast } from "sonner";
+import type { FormEvent, ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,75 +12,37 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import type {
-  DashboardController,
-  TransferDirection,
-} from "@/hooks/use-dashboard-controller";
+import {
+  type TransferActions,
+  type TransferFlow,
+  type TransferFlowState,
+  type TransferPhase,
+  useTransferFlow,
+} from "@/hooks/use-transfer-flow";
 import type { EarnOperation } from "@/lib/core-operation";
-import { addDecimals, isPositiveDecimal } from "@/lib/decimal";
+import { isPositiveDecimal } from "@/lib/decimal";
 import {
   currencyPrefix,
   formatAmount,
   formatApy,
   formatTokenAmount,
 } from "@/lib/format";
-import {
-  isTransferVisible,
-  requestedAmount,
-  transferProgress,
-} from "@/lib/transfer";
+import { strategyApy } from "@/lib/strategy";
+import { requestedAmount, transferProgress } from "@/lib/transfer";
 import { cn } from "@/lib/utils";
 import type { DashboardData } from "@/types";
 import { TransferBadge, TransferSteps } from "./transfer-status";
-
-export interface TransferFlow {
-  /** Increments on every open, so each one starts fresh. */
-  session: number;
-  direction: TransferDirection;
-  /** Opens an existing transfer on its progress instead of a new one. */
-  operationId?: string;
-}
-
-type Phase = "amount" | "review" | "progress";
-
-type TransferActions = Pick<
-  DashboardController,
-  "confirming" | "prepare" | "chooseRoute" | "discard" | "confirm"
->;
 
 const SHARE_DIGITS = new Intl.NumberFormat("en-US", {
   maximumFractionDigits: 4,
 });
 
-function errorMessage(cause: unknown, fallback: string): string {
-  return cause instanceof Error ? cause.message : fallback;
-}
-
-/** Re-renders when `expiresAt` passes, so expired terms can't be confirmed. */
-function useExpired(expiresAt: string | null): boolean {
-  const deadline = expiresAt === null ? null : Date.parse(expiresAt);
-  const [expired, setExpired] = useState(
-    () => deadline !== null && deadline <= Date.now()
-  );
-  useEffect(() => {
-    if (deadline === null) {
-      setExpired(false);
-      return;
-    }
-    const remaining = deadline - Date.now();
-    setExpired(remaining <= 0);
-    if (remaining <= 0) return;
-    const timer = window.setTimeout(() => setExpired(true), remaining);
-    return () => window.clearTimeout(timer);
-  }, [deadline]);
-  return expired;
-}
+type FormatAmount = (value: { mint: string; value: string }) => string;
 
 /**
  * One dialog for a whole transfer: the amount, SDP's live terms, then the
- * transfer's progress. Terms are prepared after the customer asks for them
- * and only an explicit confirmation signs. Closing never stops a transfer in
- * flight; the activity feed keeps showing it.
+ * transfer's progress. Closing never stops a transfer in flight; the activity
+ * feed keeps showing it.
  */
 export function TransferDialog({
   flow,
@@ -102,150 +57,34 @@ export function TransferDialog({
   data: DashboardData;
   actions: TransferActions;
 }) {
+  const state = useTransferFlow({ flow, open, onOpenChange, data, actions });
   const saving = flow.direction === "to-savings";
-  const { token, savings, checking } = data;
-  const { strategy } = savings;
-  const available = saving ? checking.balance : savings.balance;
-  const prefix = currencyPrefix(token.symbol);
-  const [phase, setPhase] = useState<Phase>(
-    flow.operationId ? "progress" : "amount"
-  );
-  const [amount, setAmount] = useState("");
-  const [operationId, setOperationId] = useState(flow.operationId);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  // Bumped whenever the customer leaves a review, so a late preparation is discarded.
-  const generation = useRef(0);
-  // A submission can fail after the customer closed the dialog.
-  const isOpen = useRef(open);
-  useEffect(() => {
-    isOpen.current = open;
-  }, [open]);
-
-  const operation =
-    operationId === undefined
-      ? undefined
-      : data.operations.find((item) => item.id === operationId);
-  const next = operation?.nextAction;
-  const expired = useExpired(operation?.terms.expiresAt ?? null);
-  const signable =
-    operation?.status === "prepared" &&
-    (next?.type === "sign_transaction" || next?.type === "submit");
-  const confirming = operation ? actions.confirming.has(operation.id) : false;
-  const format = (value: { mint: string; value: string }) =>
-    formatTokenAmount(value, token);
-  // A review whose submission SDP accepted after all (a lost response) is a transfer now.
-  const view: Phase =
-    phase === "review" && operation && isTransferVisible(operation, false)
-      ? "progress"
-      : phase;
-
-  const trimmed = amount.trim();
-  const amountValid = isPositiveDecimal(trimmed);
-  const overBalance =
-    amountValid &&
-    available !== undefined &&
-    addDecimals([available, `-${trimmed}`]).startsWith("-");
-
-  async function startReview() {
-    if (!amountValid || overBalance) return;
-    // New terms replace any earlier preparation, which is discarded.
-    abandonReview();
-    const ticket = generation.current;
-    setPhase("review");
-    setOperationId(undefined);
-    setError(undefined);
-    setBusy(true);
-    try {
-      const prepared = await actions.prepare(flow.direction, trimmed);
-      if (ticket !== generation.current) {
-        void actions.discard(prepared);
-        return;
-      }
-      setOperationId(prepared.id);
-    } catch (caught) {
-      if (ticket === generation.current)
-        setError(errorMessage(caught, "Could not get terms for this transfer"));
-    } finally {
-      if (ticket === generation.current) setBusy(false);
-    }
-  }
-
-  /** Walking away from a review discards its preparation, best effort. */
-  function abandonReview() {
-    generation.current += 1;
-    if (operation?.status === "prepared" && !confirming)
-      void actions.discard(operation);
-  }
-
-  function back() {
-    abandonReview();
-    setOperationId(undefined);
-    setError(undefined);
-    setBusy(false);
-    setPhase("amount");
-  }
-
-  async function chooseRoute(optionId: string) {
-    if (!operation || busy) return;
-    const ticket = generation.current;
-    setError(undefined);
-    setBusy(true);
-    try {
-      await actions.chooseRoute(operation, optionId);
-    } catch (caught) {
-      if (ticket === generation.current)
-        setError(errorMessage(caught, "Could not prepare this route"));
-    } finally {
-      if (ticket === generation.current) setBusy(false);
-    }
-  }
-
-  async function confirm() {
-    if (!operation || !signable || expired || busy) return;
-    setPhase("progress");
-    setError(undefined);
-    setBusy(true);
-    try {
-      await actions.confirm(operation);
-    } catch (caught) {
-      // Back to the terms, where confirming again retries the same saved action.
-      const message = errorMessage(caught, "Could not submit this transfer");
-      setPhase("review");
-      setError(message);
-      if (!isOpen.current)
-        toast.error("Transfer not submitted", { description: message });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  function changeOpen(nextOpen: boolean) {
-    if (!nextOpen && view === "review") abandonReview();
-    onOpenChange(nextOpen);
-  }
-
-  function submitAmount(event: FormEvent) {
-    event.preventDefault();
-    void startReview();
-  }
-
+  const { strategy } = data.savings;
+  const prefix = currencyPrefix(data.token.symbol);
+  const format: FormatAmount = (value) => formatTokenAmount(value, data.token);
   const shownAmount = withoutPrefix(
-    trimmed
-      ? formatAmount(trimmed, token.symbol)
-      : operation
-        ? requestedAmount(operation, format)
-        : "",
+    displayedAmount(state, data.token.symbol, format),
     prefix
   );
 
+  function submitAmount(event: FormEvent) {
+    event.preventDefault();
+    void state.startReview();
+  }
+
   return (
-    <Dialog open={open} onOpenChange={changeOpen}>
+    <Dialog open={open} onOpenChange={state.changeOpen}>
       <DialogContent className="max-h-[calc(100svh-2rem)] gap-5 overflow-y-auto sm:max-w-md">
         <form className="contents" onSubmit={submitAmount}>
           <DialogHeader>
             <DialogTitle>
-              {dialogTitle(view, saving, operation, shownAmount, prefix)}
+              {dialogTitle(
+                state.view,
+                saving,
+                state.operation,
+                shownAmount,
+                prefix
+              )}
             </DialogTitle>
             <DialogDescription>
               {saving
@@ -253,107 +92,183 @@ export function TransferDialog({
                 : `From ${strategy.name} to checking.`}
             </DialogDescription>
           </DialogHeader>
-
-          {view === "amount" ? (
-            <AmountInput
-              amount={amount}
-              available={available}
-              prefix={prefix}
-              invalid={overBalance}
-              onAmountChange={setAmount}
-            />
-          ) : (
-            <AmountDisplay prefix={prefix} value={shownAmount}>
-              {view === "review" ? (
-                <Button type="button" variant="ghost" size="sm" onClick={back}>
-                  Edit
-                </Button>
-              ) : operation ? (
-                <span aria-live="polite" className="flex">
-                  <TransferBadge operation={operation} />
-                </span>
-              ) : null}
-            </AmountDisplay>
-          )}
-
+          <TransferHero
+            state={state}
+            prefix={prefix}
+            shownAmount={shownAmount}
+          />
           {/* Every phase keeps this footprint, so the dialog never jumps. */}
           <div
-            key={view}
+            key={state.view}
             className="flex min-h-[138px] flex-col gap-3 animate-in fade-in-0 slide-in-from-bottom-1 duration-200 ease-out"
           >
-            {view === "amount" ? (
-              <AmountSummary
-                saving={saving}
-                available={available}
-                symbol={token.symbol}
-                overBalance={overBalance}
-                data={data}
-              />
-            ) : null}
-            {view === "review" ? (
-              <ReviewTerms
-                operation={operation}
-                loading={busy}
-                expired={expired}
-                saving={saving}
-                format={format}
-                shareMint={strategy.shareMint}
-                onChooseRoute={(optionId) => void chooseRoute(optionId)}
-              />
-            ) : null}
-            {view === "progress" && operation ? (
-              <TransferSteps
-                operation={operation}
-                detail={settledDetail(operation, format)}
-              />
-            ) : null}
-            {error ? (
-              <p className="text-sm text-destructive" role="alert">
-                {error}
-              </p>
-            ) : null}
-            {view === "progress" && operation?.error ? (
-              <p className="text-sm text-destructive" role="alert">
-                {operation.error.message}
-              </p>
-            ) : null}
+            <TransferBody
+              state={state}
+              data={data}
+              saving={saving}
+              format={format}
+            />
           </div>
-
           <DialogFooter className="sm:items-center">
-            {view === "amount" ? (
-              <>
-                <DialogClose asChild>
-                  <Button type="button" variant="outline">
-                    Cancel
-                  </Button>
-                </DialogClose>
-                <Button type="submit" disabled={!amountValid || overBalance}>
-                  Review
-                </Button>
-              </>
-            ) : null}
-            {view === "review" ? (
-              <ReviewActions
-                operation={operation}
-                busy={busy}
-                expired={expired}
-                signable={signable}
-                onBack={back}
-                onRetry={() => void startReview()}
-                onConfirm={() => void confirm()}
-              />
-            ) : null}
-            {view === "progress" ? (
-              <ProgressActions
-                operation={operation}
-                cluster={data.wallet.cluster}
-              />
-            ) : null}
+            <TransferFooter state={state} cluster={data.wallet.cluster} />
           </DialogFooter>
         </form>
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The typed amount once locked in, else the amount the transfer names. */
+function displayedAmount(
+  state: TransferFlowState,
+  symbol: string,
+  format: FormatAmount
+): string {
+  if (state.trimmed) return formatAmount(state.trimmed, symbol);
+  return state.operation ? requestedAmount(state.operation, format) : "";
+}
+
+/** The amount: an input while it is chosen, locked in the same box after. */
+function TransferHero({
+  state,
+  prefix,
+  shownAmount,
+}: {
+  state: TransferFlowState;
+  prefix: string;
+  shownAmount: string;
+}) {
+  if (state.view === "amount") {
+    return (
+      <AmountInput
+        amount={state.amount}
+        available={state.available}
+        prefix={prefix}
+        invalid={state.overBalance}
+        onAmountChange={state.setAmount}
+      />
+    );
+  }
+  return (
+    <AmountDisplay prefix={prefix} value={shownAmount}>
+      <HeroAccessory state={state} />
+    </AmountDisplay>
+  );
+}
+
+/** Beside the locked amount: a way back while reviewing, then the live status. */
+function HeroAccessory({ state }: { state: TransferFlowState }) {
+  if (state.view === "review")
+    return (
+      <Button type="button" variant="ghost" size="sm" onClick={state.back}>
+        Edit
+      </Button>
+    );
+  if (!state.operation) return null;
+  return (
+    <span aria-live="polite" className="flex">
+      <TransferBadge operation={state.operation} />
+    </span>
+  );
+}
+
+function TransferBody({
+  state,
+  data,
+  saving,
+  format,
+}: {
+  state: TransferFlowState;
+  data: DashboardData;
+  saving: boolean;
+  format: FormatAmount;
+}) {
+  const { view, operation, error } = state;
+  return (
+    <>
+      {view === "amount" ? (
+        <AmountSummary
+          saving={saving}
+          available={state.available}
+          symbol={data.token.symbol}
+          overBalance={state.overBalance}
+          data={data}
+        />
+      ) : null}
+      {view === "review" ? (
+        <ReviewTerms
+          operation={operation}
+          loading={state.busy}
+          expired={state.expired}
+          saving={saving}
+          format={format}
+          shareMint={data.savings.strategy.shareMint}
+          onChooseRoute={(optionId) => void state.chooseRoute(optionId)}
+        />
+      ) : null}
+      {view === "progress" && operation ? (
+        <TransferSteps
+          operation={operation}
+          detail={settledDetail(operation, format)}
+        />
+      ) : null}
+      {error ? (
+        <p className="text-sm text-destructive" role="alert">
+          {error}
+        </p>
+      ) : null}
+      {view === "progress" && operation?.error ? (
+        <p className="text-sm text-destructive" role="alert">
+          {operation.error.message}
+        </p>
+      ) : null}
+    </>
+  );
+}
+
+function TransferFooter({
+  state,
+  cluster,
+}: {
+  state: TransferFlowState;
+  cluster: DashboardData["wallet"]["cluster"];
+}) {
+  switch (state.view) {
+    case "amount":
+      return (
+        <>
+          <DialogClose asChild>
+            <Button type="button" variant="outline">
+              Cancel
+            </Button>
+          </DialogClose>
+          <Button
+            type="submit"
+            disabled={!state.amountValid || state.overBalance}
+          >
+            Review
+          </Button>
+        </>
+      );
+    case "review":
+      return (
+        <ReviewActions
+          operation={state.operation}
+          busy={state.busy}
+          expired={state.expired}
+          signable={state.signable}
+          onBack={state.back}
+          onRetry={() => void state.startReview()}
+          onConfirm={() => void state.confirm()}
+        />
+      );
+    case "progress":
+      return <ProgressActions operation={state.operation} cluster={cluster} />;
+    default: {
+      const unknownView: never = state.view;
+      throw new Error(`Unknown transfer phase: ${unknownView}`);
+    }
+  }
 }
 
 function withoutPrefix(value: string, prefix: string): string {
@@ -363,7 +278,7 @@ function withoutPrefix(value: string, prefix: string): string {
 }
 
 function dialogTitle(
-  phase: Phase,
+  phase: TransferPhase,
   saving: boolean,
   operation: EarnOperation | undefined,
   amount: string,
@@ -388,7 +303,7 @@ function dialogTitle(
 
 function settledDetail(
   operation: EarnOperation,
-  format: (value: { mint: string; value: string }) => string
+  format: FormatAmount
 ): string | undefined {
   const settled = operation.result?.settledAmount;
   return operation.status === "completed" && settled
@@ -523,20 +438,10 @@ function AmountSummary({
       </SummaryRow>
       {saving ? (
         <SummaryRow label="Earns">
-          {formatApy(
-            strategy.rate
-              ? (strategy.rate.value ?? undefined)
-              : strategy.currentApy
-          )}
+          {formatApy(strategyApy(strategy))}
         </SummaryRow>
       ) : (
-        <SummaryRow label="Arrives">
-          {strategy.liquidityTerm === "instant"
-            ? "Right away"
-            : strategy.redemptionDelayDays
-              ? `In about ${strategy.redemptionDelayDays} days`
-              : "When the provider pays out"}
-        </SummaryRow>
+        <SummaryRow label="Arrives">{arrivalLabel(strategy)}</SummaryRow>
       )}
     </dl>
   );
@@ -601,7 +506,7 @@ function ReviewTerms({
   }
   const share = (value: { mint: string; value: string }) =>
     shareMint !== undefined && value.mint === shareMint
-      ? `${SHARE_DIGITS.format(Number(value.value))} ${Number(value.value) === 1 ? "share" : "shares"}`
+      ? formatShares(value.value)
       : format(value);
   const { estimate, minimum, fees } = operation.terms;
   return (
@@ -618,13 +523,7 @@ function ReviewTerms({
         {minimum ? (
           <SummaryRow label="At least">{share(minimum)}</SummaryRow>
         ) : null}
-        <SummaryRow label="Fees">
-          {fees === null
-            ? "Not yet known"
-            : fees.length
-              ? fees.map(format).join(", ")
-              : "None"}
-        </SummaryRow>
+        <SummaryRow label="Fees">{feesLabel(fees, format)}</SummaryRow>
         {!saving && operation.terms.description ? (
           <SummaryRow label="Route">{operation.terms.description}</SummaryRow>
         ) : null}
@@ -655,28 +554,96 @@ function ReviewActions({
   onRetry: () => void;
   onConfirm: () => void;
 }) {
-  const failed = !busy && !operation;
   return (
     <>
       <Button type="button" variant="outline" onClick={onBack}>
         Back
       </Button>
-      {failed || (expired && signable) ? (
-        <Button type="button" onClick={onRetry}>
-          {failed ? "Try again" : "Get new terms"}
-        </Button>
-      ) : (
-        <Button
-          type="button"
-          disabled={busy || !signable}
-          aria-busy={busy}
-          onClick={onConfirm}
-        >
-          Confirm
-        </Button>
-      )}
+      <ReviewPrimaryAction
+        operation={operation}
+        busy={busy}
+        expired={expired}
+        signable={signable}
+        onRetry={onRetry}
+        onConfirm={onConfirm}
+      />
     </>
   );
+}
+
+/** When money reaches checking: the route's own timing, never a promise SDP did not make. */
+function arrivalLabel(strategy: DashboardData["savings"]["strategy"]): string {
+  switch (strategy.liquidityTerm) {
+    case "instant":
+      return "Right away";
+    case "delayed":
+      return strategy.redemptionDelayDays
+        ? `In about ${strategy.redemptionDelayDays} days`
+        : "When the provider pays out";
+    default: {
+      const unknownTerm: never = strategy.liquidityTerm;
+      throw new Error(`Unknown liquidity term: ${unknownTerm}`);
+    }
+  }
+}
+
+/** Quoted fees: unknown until SDP quotes them, then each fee or none. */
+function feesLabel(
+  fees: EarnOperation["terms"]["fees"],
+  format: FormatAmount
+): string {
+  if (fees === null) return "Not yet known";
+  if (fees.length === 0) return "None";
+  return fees.map(format).join(", ");
+}
+
+/**
+ * The review's primary action: retry a failed preparation, replace expired
+ * terms, or confirm the terms on screen.
+ */
+function ReviewPrimaryAction({
+  operation,
+  busy,
+  expired,
+  signable,
+  onRetry,
+  onConfirm,
+}: {
+  operation: EarnOperation | undefined;
+  busy: boolean;
+  expired: boolean;
+  signable: boolean;
+  onRetry: () => void;
+  onConfirm: () => void;
+}) {
+  if (!busy && !operation)
+    return (
+      <Button type="button" onClick={onRetry}>
+        Try again
+      </Button>
+    );
+  if (expired && signable)
+    return (
+      <Button type="button" onClick={onRetry}>
+        Get new terms
+      </Button>
+    );
+  return (
+    <Button
+      type="button"
+      disabled={busy || !signable}
+      aria-busy={busy}
+      onClick={onConfirm}
+    >
+      Confirm
+    </Button>
+  );
+}
+
+/** A strategy share count, as the review shows it. */
+function formatShares(value: string): string {
+  const count = Number(value);
+  return `${SHARE_DIGITS.format(count)} ${count === 1 ? "share" : "shares"}`;
 }
 
 function explorerUrl(

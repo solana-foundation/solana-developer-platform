@@ -12,9 +12,10 @@ import { useState } from "react";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TransferDirection } from "@/hooks/use-dashboard-controller";
+import type { TransferFlow } from "@/hooks/use-transfer-flow";
 import type { EarnOperation } from "@/lib/core-operation";
 import type { DashboardData, YieldStrategy } from "@/types";
-import { TransferDialog, type TransferFlow } from "./transfer-dialog";
+import { TransferDialog } from "./transfer-dialog";
 
 const strategy: YieldStrategy = {
   id: "strategy_1",

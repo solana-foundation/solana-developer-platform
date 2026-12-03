@@ -5,6 +5,7 @@ import {
   laterRead,
   mergeOperations,
   requestedAmount,
+  settledNotice,
   TRANSFER_STEP_COUNT,
   transferProgress,
   transferStatusLabel,
@@ -202,5 +203,33 @@ describe("requestedAmount", () => {
     expect(
       requestedAmount(withdrawal, (amount) => `${amount.value} ${amount.mint}`)
     ).toBe("0.75 usdc");
+  });
+});
+
+describe("settledNotice", () => {
+  it("never calls recovered shares money moved to checking", () => {
+    const recovered = operation({
+      kind: "earn.withdraw",
+      status: "completed",
+      result: {
+        positionId: "position",
+        signature: "signature",
+        settlementOutcome: "recovered",
+      },
+    });
+    expect(settledNotice(recovered, "All holdings")).toEqual({
+      tone: "success",
+      title: "Shares recovered",
+    });
+    expect(settledNotice(operation({ status: "completed" }), "$1.50")).toEqual({
+      tone: "success",
+      title: "Moved $1.50 to savings",
+    });
+  });
+
+  it("says nothing while a transfer still moves", () => {
+    expect(
+      settledNotice(operation({ status: "settling" }), "$1.50")
+    ).toBeNull();
   });
 });

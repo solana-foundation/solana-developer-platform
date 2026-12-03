@@ -3,7 +3,7 @@ import type { EarnOperation } from "./core-operation";
 type Status = EarnOperation["status"];
 
 /** How far along each status is. Every final status ranks last. */
-const STATUS_RANK: Record<Status, number> = {
+const STATUS_RANK = {
   prepared: 0,
   queued: 1,
   awaiting_signature: 2,
@@ -12,7 +12,7 @@ const STATUS_RANK: Record<Status, number> = {
   completed: 5,
   failed: 5,
   cancelled: 5,
-};
+} as const satisfies Record<Status, number>;
 
 /**
  * The later of two reads of one operation. Reads can land out of order (a
@@ -56,11 +56,18 @@ export function mergeOperations(
 /** Steps a transfer shows: approve, send, confirm, settle. */
 export const TRANSFER_STEP_COUNT = 4;
 
-export interface TransferProgress {
-  /** The step in progress or the one that failed; `TRANSFER_STEP_COUNT` once all are done. */
-  step: number;
-  outcome: "pending" | "completed" | "failed" | "cancelled";
-}
+/** A step still in progress: approve, send, confirm or settle. */
+export type PendingStep = 0 | 1 | 2 | 3;
+
+/**
+ * Where a transfer stands: the step in progress, the step it failed or was
+ * returned on, or every step done.
+ */
+export type TransferProgress =
+  | { outcome: "pending"; step: PendingStep }
+  | { outcome: "completed"; step: typeof TRANSFER_STEP_COUNT }
+  | { outcome: "failed"; step: 1 | 2 }
+  | { outcome: "cancelled"; step: 3 };
 
 /**
  * Where a transfer is in its four steps. A preparation on screen is one the
@@ -110,7 +117,12 @@ export function transferStepLabels(operation: EarnOperation): string[] {
   return ["Approved", "Sent to Solana", "Confirmed", destination];
 }
 
-const ACTIVE_LABELS = ["Approving", "Sending", "Confirming", "Settling"];
+const ACTIVE_LABELS = {
+  0: "Approving",
+  1: "Sending",
+  2: "Confirming",
+  3: "Settling",
+} as const satisfies Record<PendingStep, string>;
 
 /**
  * A transfer's state in one or two words, for its badge.
@@ -119,8 +131,8 @@ const ACTIVE_LABELS = ["Approving", "Sending", "Confirming", "Settling"];
  * @returns What it is doing now, or how it ended.
  */
 export function transferStatusLabel(operation: EarnOperation): string {
-  const { step, outcome } = transferProgress(operation);
-  switch (outcome) {
+  const progress = transferProgress(operation);
+  switch (progress.outcome) {
     case "completed":
       return operation.result?.settlementOutcome === "recovered"
         ? "Recovered"
@@ -132,10 +144,12 @@ export function transferStatusLabel(operation: EarnOperation): string {
     case "pending":
       return operation.nextAction?.type === "sign_in_provider"
         ? "Waiting for signature"
-        : (ACTIVE_LABELS[step] ?? "In progress");
+        : ACTIVE_LABELS[progress.step];
     default: {
-      const unknownOutcome: never = outcome;
-      throw new Error(`Unknown transfer outcome: ${unknownOutcome}`);
+      const unknownProgress: never = progress;
+      throw new Error(
+        `Unknown transfer progress: ${JSON.stringify(unknownProgress)}`
+      );
     }
   }
 }
@@ -179,4 +193,51 @@ export function requestedAmount(
   if (amount.kind === "shares" && amount.value) return `${amount.value} shares`;
   const input = operation.terms.inputAmount;
   return input ? format(input) : "Withdrawal";
+}
+
+export interface SettledNotice {
+  tone: "success" | "error" | "info";
+  title: string;
+  description?: string;
+}
+
+/**
+ * What to tell a customer who was not watching when a transfer ends.
+ * Recovered strategy shares are never described as money moved to checking.
+ *
+ * @param operation - The transfer, read after it ended.
+ * @param amount - The formatted amount it asked to move.
+ * @returns The notice, or `null` while the transfer is still moving.
+ */
+export function settledNotice(
+  operation: EarnOperation,
+  amount: string
+): SettledNotice | null {
+  const destination =
+    operation.kind === "earn.deposit" ? "savings" : "checking";
+  const progress = transferProgress(operation);
+  switch (progress.outcome) {
+    case "completed":
+      return operation.result?.settlementOutcome === "recovered"
+        ? { tone: "success", title: "Shares recovered" }
+        : { tone: "success", title: `Moved ${amount} to ${destination}` };
+    case "failed":
+      return operation.error
+        ? {
+            tone: "error",
+            title: "Transfer failed",
+            description: operation.error.message,
+          }
+        : { tone: "error", title: "Transfer failed" };
+    case "cancelled":
+      return { tone: "info", title: `Transfer to ${destination} returned` };
+    case "pending":
+      return null;
+    default: {
+      const unknownProgress: never = progress;
+      throw new Error(
+        `Unknown transfer progress: ${JSON.stringify(unknownProgress)}`
+      );
+    }
+  }
 }

@@ -237,3 +237,18 @@ it("stops asking to cancel abandoned preparations after the first refusal", asyn
   await act(() => result.current.discard({ ...prepared, id: "another" }));
   expect(mocks.cancel).toHaveBeenCalledTimes(1);
 });
+
+it("finishes a submission SDP answers as already completed with its balances", async () => {
+  const prepared = operation("prepared");
+  mocks.getDashboard
+    .mockResolvedValueOnce(dashboard("10", [prepared]))
+    .mockResolvedValueOnce(dashboard("8.5", [operation("completed")]));
+  mocks.submit.mockResolvedValue(operation("completed"));
+  const { result } = renderHook(() => useDashboardController());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+
+  await act(() => result.current.confirm(prepared));
+  expect(mocks.getDashboard).toHaveBeenCalledTimes(2);
+  expect(result.current.view?.operations[0]?.status).toBe("completed");
+  expect(result.current.view?.checking.balance).toBe("8.5");
+});

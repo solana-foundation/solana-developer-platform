@@ -19,6 +19,7 @@ import type {
   DashboardController,
   TransferDirection,
 } from "@/hooks/use-dashboard-controller";
+import type { TransferFlow } from "@/hooks/use-transfer-flow";
 import { useTweenedNumber } from "@/hooks/use-tweened-number";
 import {
   type EarnOperation,
@@ -34,16 +35,17 @@ import {
   roundsToZero,
   shortAddress,
 } from "@/lib/format";
-import { canDeposit } from "@/lib/strategy";
+import { canDeposit, strategyApy } from "@/lib/strategy";
 import {
   isTransferVisible,
   requestedAmount,
+  settledNotice,
   transferProgress,
 } from "@/lib/transfer";
 import { cn } from "@/lib/utils";
 import type { DashboardData } from "@/types";
 import { OperationActivity } from "./operation-activity";
-import { TransferDialog, type TransferFlow } from "./transfer-dialog";
+import { TransferDialog } from "./transfer-dialog";
 
 interface OverviewDashboardProps {
   data: DashboardData;
@@ -174,11 +176,7 @@ export function OverviewDashboard({
         <AccountCard
           icon={PiggyBankIcon}
           name="Savings"
-          badge={formatApy(
-            strategy.rate
-              ? (strategy.rate.value ?? undefined)
-              : strategy.currentApy
-          )}
+          badge={formatApy(strategyApy(strategy))}
           amount={
             savings.balance === undefined ? (
               "—"
@@ -256,18 +254,12 @@ function useSettledToasts(
         isOperationActive(operation)
       )
         continue;
-      const amount = requestedAmount(operation, (value) =>
-        formatTokenAmount(value, token)
+      const notice = settledNotice(
+        operation,
+        requestedAmount(operation, (value) => formatTokenAmount(value, token))
       );
-      const destination =
-        operation.kind === "earn.deposit" ? "savings" : "checking";
-      if (operation.status === "completed")
-        toast.success(`Moved ${amount} to ${destination}`);
-      else if (operation.status === "failed")
-        toast.error("Transfer failed", {
-          description: operation.error?.message,
-        });
-      else toast.info(`Transfer to ${destination} returned`);
+      if (notice)
+        toast[notice.tone](notice.title, { description: notice.description });
     }
   }, [operations, dialogOpen, token]);
 }

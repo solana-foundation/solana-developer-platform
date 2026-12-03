@@ -176,6 +176,7 @@ export function useDashboardController() {
   useEffect(() => {
     if (!watchedIds) return;
     const ids = watchedIds.split(",");
+    const watched = new Set(ids);
     let stopped = false;
     let running = false;
     let timer: number | undefined;
@@ -202,7 +203,7 @@ export function useDashboardController() {
     }
     async function readDashboard() {
       const next = await refresh();
-      if (next) note(next.operations.filter((item) => ids.includes(item.id)));
+      if (next) note(next.operations.filter((item) => watched.has(item.id)));
     }
     async function tick() {
       if (stopped || running) return;
@@ -295,7 +296,9 @@ export function useDashboardController() {
       setConfirming((current) => new Set(current).add(operation.id));
       try {
         const submitted = await submitPreparedOperation(operation);
-        observe([submitted]);
+        // A final answer waits for the dashboard read that carries its balances.
+        if (isOperationActive(submitted) || (await refresh()) === null)
+          observe([submitted]);
         return submitted;
       } finally {
         setConfirming((current) => {
@@ -305,7 +308,7 @@ export function useDashboardController() {
         });
       }
     },
-    [observe]
+    [observe, refresh]
   );
 
   const refreshDashboard = useCallback(() => {
