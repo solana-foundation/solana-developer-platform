@@ -1,5 +1,5 @@
 import type { CustodyConfigStatus } from "@sdp/types/custody";
-import type { PreparedStatement } from "@/db/client";
+import type { DatabaseExecutor, PreparedStatement } from "@/db/client";
 import type { SigningConfigRecord, SigningProviderType } from "@/services/adapters/signing";
 import type { SigningConfigStore } from "@/services/custody/signing.service";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
@@ -96,6 +96,16 @@ interface CustodyWalletLookupRow extends CustodyWalletRow {
 // Custody Config Store Implementation
 // ═══════════════════════════════════════════════════════════════════════════
 
+export type SavedProviderConfig = { configId: string; inserted: boolean };
+
+/**
+ * Runs a config write inside the transaction that records it, so the row and
+ * its audit entry commit together or not at all.
+ */
+export type ProviderConfigRecorder = (
+  save: (tx: DatabaseExecutor) => Promise<SavedProviderConfig>
+) => Promise<SavedProviderConfig>;
+
 export class CustodyConfigStore implements SigningConfigStore {
   private custodyCipher: CustodyCipher | null = null;
 
@@ -159,23 +169,26 @@ export class CustodyConfigStore implements SigningConfigStore {
   }
 
   /**
-   * Persist a provider configuration and (optionally) its wallet record in a
-   * single transaction: the config row never becomes readable with a partial
-   * payload, and the wallet lands together with the config that owns it.
+   * Persist a provider configuration and (optionally) its wallet record in the
+   * recorder's transaction: the config row never becomes readable with a partial
+   * payload, and the wallet and the config's audit entry land with it.
    */
-  async saveProviderConfig(params: {
-    orgId: string;
-    projectId: string;
-    provider: SigningProviderType;
-    configJson: object;
-    wallet?: CreateWalletParams;
-  }): Promise<{ configId: string; inserted: boolean }> {
+  async saveProviderConfig(
+    params: {
+      orgId: string;
+      projectId: string;
+      provider: SigningProviderType;
+      configJson: object;
+      wallet?: CreateWalletParams;
+    },
+    record: ProviderConfigRecorder
+  ): Promise<SavedProviderConfig> {
     const { encryptedConfig, encryptionVersion } = await this.encryptConfigJson(
       params.orgId,
       JSON.stringify(params.configJson)
     );
 
-    return this.db.transaction(async (tx) => {
+    return record(async (tx) => {
       const row = await tx
         .prepare(this.buildConfigUpsertSql())
         .bind(

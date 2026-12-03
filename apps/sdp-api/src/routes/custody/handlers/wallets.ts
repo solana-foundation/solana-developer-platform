@@ -49,7 +49,7 @@ import { withIssuedTokenLabels } from "@/routes/payments/token-accounts";
 import { resolveIssuedTokenLabelsByMint } from "@/routes/payments/token-labels";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import { logManagedProviderConnected } from "@/services/custody/provider-connected-audit";
+import { recordManagedProviderConnected } from "@/services/custody/provider-connected-audit";
 import {
   CustodyRuntimeTargets,
   type CustodyRuntimeWalletProjection,
@@ -321,8 +321,10 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
       label: body.label,
       purpose: body.purpose,
       idempotency,
-      onProviderConnected: (configId) =>
-        logManagedProviderConnected(c, { configId, provider: body.provider, projectId }),
+      recordProviderConnected: recordManagedProviderConnected(c, {
+        provider: body.provider,
+        projectId,
+      }),
     });
 
     const response: CustodyWalletResponse = {

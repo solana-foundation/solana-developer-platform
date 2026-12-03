@@ -10,7 +10,7 @@ import type { ValidatedBodyContext } from "@/middleware/validate";
 import { type AppContext, resolveActor } from "@/routes/custody/context";
 import { clearWalletCaches } from "@/routes/custody/handlers/wallets";
 import type { InitializeSigningRequest, initializeSigningSchema } from "@/routes/custody/schemas";
-import { logManagedProviderConnected } from "@/services/custody/provider-connected-audit";
+import { recordManagedProviderConnected } from "@/services/custody/provider-connected-audit";
 import { createSigningService } from "@/services/custody/signing.service";
 import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
 
@@ -33,17 +33,11 @@ export const initializeSigning = async (
   try {
     const result = await initializeProviderConnection(
       signingService,
-      c.env,
+      c,
       actor.organizationId,
       projectId,
       body
     );
-
-    await logManagedProviderConnected(c, {
-      configId: result.configId,
-      provider: body.provider,
-      projectId,
-    });
 
     clearWalletCaches();
 
@@ -55,12 +49,12 @@ export const initializeSigning = async (
 
 async function initializeProviderConnection(
   signingService: ReturnType<typeof createSigningService>,
-  env: AppContext["env"],
+  c: AppContext,
   organizationId: string,
   projectId: string,
   request: InitializeSigningRequest
 ): Promise<SigningInitializationResult> {
-  await assertCustodySetupAdmitted(env, getDb(env), {
+  await assertCustodySetupAdmitted(c.env, getDb(c.env), {
     organizationId,
     projectId,
     provider: request.provider,
@@ -68,6 +62,10 @@ async function initializeProviderConnection(
   });
   return signingService.initializeLocalSigning(organizationId, projectId, {
     walletLabel: request.walletLabel,
+    recordProviderConnected: recordManagedProviderConnected(c, {
+      provider: request.provider,
+      projectId,
+    }),
   });
 }
 

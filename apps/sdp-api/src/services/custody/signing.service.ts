@@ -57,6 +57,7 @@ import {
   CustodyConfigStore,
   type CustodyConfigWallet,
   type CustodyWalletIdempotency,
+  type ProviderConfigRecorder,
   type WalletPurpose,
 } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
@@ -90,6 +91,7 @@ export interface SigningConfiguration {
 export interface InitLocalSigningOptions {
   /** Optional label for the root wallet */
   walletLabel?: string;
+  recordProviderConnected: ProviderConfigRecorder;
 }
 
 /**
@@ -198,21 +200,25 @@ export class SigningService {
     walletId: string;
     publicKey: Address;
     walletLabel: string;
+    recordProviderConnected: ProviderConfigRecorder;
   }): Promise<InitSigningResult> {
     const provider = params.configJson.provider;
 
-    const { configId } = await this.configStore.saveProviderConfig({
-      orgId: params.orgId,
-      projectId: params.projectId,
-      provider,
-      configJson: params.configJson,
-      wallet: {
-        walletId: params.walletId,
-        publicKey: params.publicKey,
-        label: params.walletLabel,
-        purpose: "transfer",
+    const { configId } = await this.configStore.saveProviderConfig(
+      {
+        orgId: params.orgId,
+        projectId: params.projectId,
+        provider,
+        configJson: params.configJson,
+        wallet: {
+          walletId: params.walletId,
+          publicKey: params.publicKey,
+          label: params.walletLabel,
+          purpose: "transfer",
+        },
       },
-    });
+      params.recordProviderConnected
+    );
 
     return {
       configId,
@@ -235,7 +241,7 @@ export class SigningService {
   async initializeLocalSigning(
     orgId: string,
     projectId: string,
-    options?: InitLocalSigningOptions
+    options: InitLocalSigningOptions
   ): Promise<InitSigningResult> {
     assertLocalSigningAllowed(this.env);
     // Check if an active config already exists for this provider.
@@ -275,7 +281,8 @@ export class SigningService {
       configJson,
       walletId: keypair.address,
       publicKey: keypair.address,
-      walletLabel: options?.walletLabel ?? "Root Signing Wallet",
+      walletLabel: options.walletLabel ?? "Root Signing Wallet",
+      recordProviderConnected: options.recordProviderConnected,
     });
   }
 
@@ -295,9 +302,8 @@ export class SigningService {
    * @param params.purpose - What the wallet is for.
    * @param params.idempotency - A keyed request's derived request id (sent to
    *   providers that dedupe on one) and fingerprint, recorded on the row.
-   * @param params.onProviderConnected - Runs once, right after this create made the
-   *   config and before the provider call, so the config is audited even when the
-   *   rest of the create fails.
+   * @param params.recordProviderConnected - Runs the config write when this create makes
+   *   the config, so the config and its audit entry commit together, before the provider call.
    * @returns The persisted config wallet.
    */
   async createWallet(
@@ -308,7 +314,7 @@ export class SigningService {
       label?: string;
       purpose: WalletPurpose;
       idempotency?: CustodyWalletIdempotency | null;
-      onProviderConnected: (configId: string) => Promise<void>;
+      recordProviderConnected: ProviderConfigRecorder;
     }
   ): Promise<CustodyConfigWallet> {
     await this.assertManagedModeAdmitted({
@@ -320,7 +326,7 @@ export class SigningService {
       orgId,
       projectId,
       params.provider,
-      params.onProviderConnected
+      params.recordProviderConnected
     );
     await this.assertManagedProviderEnabled(config);
 
@@ -374,7 +380,7 @@ export class SigningService {
     orgId: string,
     projectId: string,
     provider: SigningConfiguration["provider"],
-    onProviderConnected: (configId: string) => Promise<void>
+    recordProviderConnected: ProviderConfigRecorder
   ): Promise<SigningConfigRecord> {
     const existing = await this.configStore.findActiveByProvider(orgId, projectId, provider);
     if (existing) {
@@ -393,15 +399,10 @@ export class SigningService {
       ProviderConfigRecord,
       { provider: ManagedCustodyProviderWithoutSetup }
     > = { provider };
-    const { configId, inserted } = await this.configStore.saveProviderConfig({
-      orgId,
-      projectId,
-      provider,
-      configJson,
-    });
-    if (inserted) {
-      await onProviderConnected(configId);
-    }
+    await this.configStore.saveProviderConfig(
+      { orgId, projectId, provider, configJson },
+      recordProviderConnected
+    );
     const config = await this.configStore.findActiveByProvider(orgId, projectId, provider);
     if (!config) {
       throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
