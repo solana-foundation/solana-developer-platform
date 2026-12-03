@@ -21,9 +21,8 @@ import {
   provisionTurnkeyPrivateKey,
   provisionUtilaWallet,
 } from "@/services/custody/provisioning";
-import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
-import type { ProviderConfigRecord } from "./provider-config";
+import { managedFireblocksCredential, type ProviderConfigRecord } from "./provider-config";
 
 export type ProvisionedProviderWallet = {
   walletId: string;
@@ -44,7 +43,6 @@ type WalletCreateContext<TParsed extends ProviderConfigRecord = ProviderConfigRe
     requestId?: string;
   };
   parsed: TParsed;
-  cipher?: CustodyCipher;
 };
 
 /**
@@ -70,23 +68,13 @@ type WalletLifecycleHandler<TParsed extends ProviderConfigRecord = ProviderConfi
 const providerWalletLifecycleRegistry = {
   local: {},
   fireblocks: {
-    create: async ({ env, orgId, parsed, cipher }) => {
-      if (!parsed.apiKey || !parsed.apiSecretEncrypted) {
-        throw new SigningError(
-          "Fireblocks configuration is missing API credentials",
-          "PROVIDER_NOT_CONFIGURED"
-        );
-      }
-
-      const apiSecretPem = await (cipher ?? createCustodyCipher(env)).decrypt(
-        orgId,
-        parsed.apiSecretEncrypted
-      );
+    create: async ({ env, orgId }) => {
+      const { apiKey, apiSecretPem } = managedFireblocksCredential(env);
       const provisioned = await withProvisioningError("Fireblocks", () =>
         provisionFireblocksVaultAccount(env, {
           orgId,
           orgSlug: orgId,
-          apiKey: parsed.apiKey,
+          apiKey,
           apiSecretPem,
         })
       );
@@ -213,11 +201,10 @@ const providerWalletLifecycleRegistry = {
     },
   },
   utila: {
-    create: async ({ env, params, parsed }) => {
+    create: async ({ env, params }) => {
       // Create a new Solana sub-wallet inside the configured Utila vault.
       const provisioned = await withProvisioningError("Utila", () =>
         provisionUtilaWallet(env, {
-          vaultId: parsed.vaultId,
           displayName: params.label,
         })
       );

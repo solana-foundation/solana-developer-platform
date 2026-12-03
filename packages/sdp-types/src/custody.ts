@@ -550,40 +550,29 @@ export interface FireblocksCustodyOptions {
 
 export interface PrivyCustodyOptions {
   provider: "privy";
-  requestDelayMs?: number;
-  walletId?: string;
 }
 
 export interface CoinbaseCdpCustodyOptions {
   provider: "coinbase_cdp";
-  walletAddress?: string;
   accountPolicy?: string;
 }
 
 export interface ParaCustodyOptions {
   provider: "para";
-  requestDelayMs?: number;
-  walletId?: string;
 }
 
 export interface TurnkeyCustodyOptions {
   provider: "turnkey";
-  requestDelayMs?: number;
-  privateKeyId?: string;
 }
 
 export interface DfnsCustodyOptions {
   provider: "dfns";
-  walletId?: string;
-  signingKeyId?: string;
 }
 
 // IBM Digital Asset Haven is a white-label deployment of the Dfns WaaS API, so it
 // reuses the Dfns request/signing surface with an IBM-hosted base URL.
 export interface IbmHavenCustodyOptions {
   provider: "ibm_haven";
-  walletId?: string;
-  signingKeyId?: string;
 }
 
 export interface UtilaCustodyOptions {

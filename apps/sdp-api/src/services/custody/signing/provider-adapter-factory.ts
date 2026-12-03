@@ -36,7 +36,11 @@ import {
   walletSignerFactory,
 } from "./admitted-signer";
 import { keychainSigner } from "./keychain-signer";
-import { type ProviderConfigRecord, parseConfigRecord } from "./provider-config";
+import {
+  managedFireblocksCredential,
+  type ProviderConfigRecord,
+  parseConfigRecord,
+} from "./provider-config";
 
 type AdapterFactoryContext<TParsed extends ProviderConfigRecord = ProviderConfigRecord> = {
   env: Env;
@@ -54,7 +58,7 @@ type SignerFactory<TParsed extends ProviderConfigRecord> = (
 ) => Promise<WalletSignerFactory>;
 
 const providerAdapterFactories = {
-  coinbase_cdp: async ({ env, parsed }) => {
+  coinbase_cdp: async ({ env }) => {
     const apiKeyId = env.COINBASE_CDP_API_KEY_ID;
     const apiKeySecret = env.COINBASE_CDP_API_KEY_SECRET;
     const walletSecret = env.COINBASE_CDP_WALLET_SECRET;
@@ -70,27 +74,21 @@ const providerAdapterFactories = {
       apiKeyId,
       apiKeySecret,
       walletSecret,
-      requestDelayMs: parsed.requestDelayMs,
     });
   },
-  para: async ({ env, parsed }) => {
+  para: async ({ env }) => {
     const apiKey = env.PARA_API_KEY;
-    const requestDelayMs = parsed.requestDelayMs;
 
     if (!apiKey) {
       throw new SigningError("Para configuration is missing API key", "PROVIDER_NOT_CONFIGURED");
     }
 
-    return new KeychainParaAdapter({
-      apiKey,
-      requestDelayMs,
-    });
+    return new KeychainParaAdapter({ apiKey });
   },
-  turnkey: async ({ env, parsed }) => {
+  turnkey: async ({ env }) => {
     const apiPublicKey = env.TURNKEY_API_PUBLIC_KEY;
     const apiPrivateKey = env.TURNKEY_API_PRIVATE_KEY;
-    const organizationId = parsed.organizationId ?? env.TURNKEY_ORGANIZATION_ID;
-    const requestDelayMs = parsed.requestDelayMs;
+    const organizationId = env.TURNKEY_ORGANIZATION_ID;
 
     if (!apiPublicKey || !apiPrivateKey || !organizationId) {
       throw new SigningError(
@@ -103,7 +101,6 @@ const providerAdapterFactories = {
       apiPublicKey,
       apiPrivateKey,
       organizationId,
-      requestDelayMs,
     });
   },
   dfns: async ({ env }) => {
@@ -116,12 +113,8 @@ const providerAdapterFactories = {
       client: await createIbmHavenApiClient(env),
     });
   },
-  utila: async ({ env, parsed }) => {
-    return new KeychainUtilaAdapter(
-      buildKeychainUtilaConfig(env, {
-        vaultId: parsed.vaultId,
-      })
-    );
+  utila: async ({ env }) => {
+    return new KeychainUtilaAdapter(buildKeychainUtilaConfig(env));
   },
 } satisfies {
   [K in Exclude<ProviderConfigRecord["provider"], DefinedCustodyProvider>]: AdapterFactory<
@@ -130,16 +123,9 @@ const providerAdapterFactories = {
 };
 
 const walletSignerFactories = {
-  fireblocks: async ({ orgId, parsed, cipher }) => {
-    if (!parsed.apiSecretEncrypted) {
-      throw new SigningError(
-        "Fireblocks config missing encrypted API secret",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-    const apiSecretPem = await cipher.decrypt(orgId, parsed.apiSecretEncrypted);
+  fireblocks: async ({ env }) => {
     return walletSignerFactory({
-      credential: { provider: "fireblocks", apiKey: parsed.apiKey, apiSecretPem },
+      credential: managedFireblocksCredential(env),
       custodyMode: "managed",
       requestDelayMs: 0,
       // A Managed wallet's proposals are waited on without a record.
@@ -161,8 +147,8 @@ const walletSignerFactories = {
       tracking: null,
     });
   },
-  privy: async ({ env, parsed }) => {
-    const appId = env.PRIVY_APP_ID ?? parsed.privyAppId;
+  privy: async ({ env }) => {
+    const appId = env.PRIVY_APP_ID;
     const appSecret = env.PRIVY_APP_SECRET;
     if (!appId || !appSecret) {
       throw new SigningError(
@@ -173,7 +159,7 @@ const walletSignerFactories = {
     return walletSignerFactory({
       credential: { provider: "privy", appId, appSecret },
       custodyMode: "managed",
-      requestDelayMs: parsed.requestDelayMs ?? 0,
+      requestDelayMs: 0,
       tracking: null,
     });
   },

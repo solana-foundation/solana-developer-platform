@@ -271,18 +271,6 @@ export class CustodyConfigStore implements SigningConfigStore {
     };
   }
 
-  /**
-   * Deactivate a custody config.
-   */
-  async deactivate(configId: string): Promise<void> {
-    await this.db
-      .prepare(
-        `UPDATE custody_configs SET status = 'inactive', updated_at = datetime('now') WHERE id = ?`
-      )
-      .bind(configId)
-      .run();
-  }
-
   // ═══════════════════════════════════════════════════════════════════════════
   // Wallet Management
   // ═══════════════════════════════════════════════════════════════════════════

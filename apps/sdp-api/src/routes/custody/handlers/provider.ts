@@ -1,4 +1,3 @@
-import { normalizePem } from "@sdp/custody/shared/common";
 import { SigningError } from "@sdp/custody/signing";
 import { redactCredentialString } from "@sdp/redaction/credentials";
 import type { InitializeSigningResponse } from "@sdp/types/custody";
@@ -12,14 +11,8 @@ import { type AppContext, resolveActor } from "@/routes/custody/context";
 import { clearWalletCaches } from "@/routes/custody/handlers/wallets";
 import type { InitializeSigningRequest, initializeSigningSchema } from "@/routes/custody/schemas";
 import { AuditService } from "@/services/audit.service";
-import { provisionFireblocksVaultAccount } from "@/services/custody/provisioning";
-import {
-  type FireblocksProviderConfig,
-  parseConfigRecord,
-} from "@/services/custody/signing/provider-config";
 import { createSigningService } from "@/services/custody/signing.service";
 import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
-import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 
 type SigningInitializationResult = {
   configId: string;
@@ -39,7 +32,6 @@ export const initializeSigning = async (
 
   try {
     const result = await initializeProviderConnection(
-      c,
       signingService,
       c.env,
       actor.organizationId,
@@ -69,7 +61,6 @@ export const initializeSigning = async (
 };
 
 async function initializeProviderConnection(
-  c: AppContext,
   signingService: ReturnType<typeof createSigningService>,
   env: AppContext["env"],
   organizationId: string,
@@ -88,38 +79,13 @@ async function initializeProviderConnection(
       return signingService.initializeLocalSigning(organizationId, projectId, {
         walletLabel: request.walletLabel,
       });
-    case "fireblocks": {
-      if (!env.FIREBLOCKS_API_KEY || !env.FIREBLOCKS_API_SECRET) {
-        throw badRequest("Fireblocks backend credentials are not configured");
-      }
-
-      const resolvedApiKey = env.FIREBLOCKS_API_KEY;
-      const resolvedApiSecretPem = normalizePem(env.FIREBLOCKS_API_SECRET);
-      const existingFireblocksConfig = await findScopeFireblocksConfig(
-        c,
-        organizationId,
-        projectId
-      );
-
-      const { vaultAccountId } = existingFireblocksConfig
-        ? { vaultAccountId: existingFireblocksConfig.vaultAccountId }
-        : await provisionFireblocksVaultAccount(env, {
-            orgId: organizationId,
-            orgSlug: organizationSlug,
-            apiKey: resolvedApiKey,
-            apiSecretPem: env.FIREBLOCKS_API_SECRET,
-          });
-
+    case "fireblocks":
       return signingService.initializeFireblocksSigning(organizationId, projectId, {
-        apiKey: resolvedApiKey,
-        apiSecretPem: resolvedApiSecretPem,
-        vaultAccountId,
+        orgSlug: organizationSlug,
         walletLabel: request.walletLabel,
       });
-    }
     case "privy":
       return signingService.initializePrivySigning(organizationId, projectId, {
-        requestDelayMs: request.requestDelayMs,
         walletLabel: request.walletLabel,
       });
     case "coinbase_cdp":
@@ -129,12 +95,10 @@ async function initializeProviderConnection(
       });
     case "para":
       return signingService.initializeParaSigning(organizationId, projectId, {
-        requestDelayMs: request.requestDelayMs,
         walletLabel: request.walletLabel,
       });
     case "turnkey":
       return signingService.initializeTurnkeySigning(organizationId, projectId, {
-        requestDelayMs: request.requestDelayMs,
         walletLabel: request.walletLabel,
       });
     case "dfns":
@@ -152,25 +116,6 @@ async function initializeProviderConnection(
     default:
       throw badRequest("Unsupported provider");
   }
-}
-
-async function findScopeFireblocksConfig(
-  c: AppContext,
-  organizationId: string,
-  projectId: string
-): Promise<FireblocksProviderConfig | null> {
-  const record = await new CustodyConfigStore(getDb(c.env), c.env).findByProvider(
-    organizationId,
-    projectId,
-    "fireblocks"
-  );
-  if (!record) {
-    return null;
-  }
-
-  const parsed = await parseConfigRecord(c.env, organizationId, record);
-
-  return parsed.provider === "fireblocks" ? parsed : null;
 }
 
 async function resolveOrganizationSlug(c: AppContext, organizationId: string): Promise<string> {

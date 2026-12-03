@@ -55,7 +55,6 @@ export type ProvisionTurnkeyOptions = CustodyProvisionTurnkeyOptions;
 export type ProvisionUtilaOptions = CustodyProvisionUtilaOptions & {
   serviceAccountEmail?: string;
   serviceAccountPrivateKeyPem?: string;
-  vaultId?: string;
 };
 
 export async function provisionFireblocksVaultAccount(
@@ -148,7 +147,7 @@ export async function provisionUtilaWallet(
       serviceAccountEmail: options.serviceAccountEmail ?? env.UTILA_SERVICE_ACCOUNT_EMAIL,
       serviceAccountPrivateKeyPem:
         options.serviceAccountPrivateKeyPem ?? env.UTILA_SERVICE_ACCOUNT_PRIVATE_KEY,
-      vaultId: options.vaultId ?? env.UTILA_VAULT_ID,
+      vaultId: env.UTILA_VAULT_ID,
     },
     options
   );

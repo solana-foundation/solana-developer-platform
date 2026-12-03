@@ -26,7 +26,6 @@ const initializeFireblocksSchema = z.strictObject({
 
 const initializePrivySchema = z.strictObject({
   provider: z.literal("privy"),
-  requestDelayMs: z.number().int().min(0).max(3000).optional(),
   walletLabel: z.string().max(100).optional(),
 });
 
@@ -41,13 +40,11 @@ const initializeCoinbaseCdpSchema = z.strictObject({
 
 const initializeParaSchema = z.strictObject({
   provider: z.literal("para"),
-  requestDelayMs: z.number().int().min(0).max(3000).optional(),
   walletLabel: z.string().max(100).optional(),
 });
 
 const initializeTurnkeySchema = z.strictObject({
   provider: z.literal("turnkey"),
-  requestDelayMs: z.number().int().min(0).max(3000).optional(),
   walletLabel: z.string().max(100).optional(),
 });
 
