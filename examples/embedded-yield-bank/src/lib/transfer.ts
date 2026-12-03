@@ -244,25 +244,24 @@ export interface SettledNotice {
 }
 
 /**
- * What to tell a customer who was not watching when a transfer ends.
- * Recovered strategy shares are never described as money moved to checking.
+ * What to tell a customer who was not watching when a transfer ends. It
+ * names only the amount SDP verified as settled, and recovered strategy
+ * shares are never described as money moved to checking.
  *
  * @param operation - The transfer, read after it ended.
- * @param amount - The formatted amount it asked to move.
+ * @param format - Formats a token amount.
  * @returns The notice, or `null` while the transfer is still moving.
  */
 export function settledNotice(
   operation: EarnOperation,
-  amount: string
+  format: (amount: { mint: string; value: string }) => string
 ): SettledNotice | null {
   const destination =
     operation.kind === "earn.deposit" ? "savings" : "checking";
   const progress = transferProgress(operation);
   switch (progress.outcome) {
     case "completed":
-      return operation.result?.settlementOutcome === "recovered"
-        ? { tone: "success", title: "Shares recovered" }
-        : { tone: "success", title: `Moved ${amount} to ${destination}` };
+      return completedNotice(operation, destination, format);
     case "failed":
       return operation.error
         ? {
@@ -282,4 +281,17 @@ export function settledNotice(
       );
     }
   }
+}
+
+function completedNotice(
+  operation: EarnOperation,
+  destination: string,
+  format: (amount: { mint: string; value: string }) => string
+): SettledNotice {
+  if (operation.result?.settlementOutcome === "recovered")
+    return { tone: "success", title: "Shares recovered" };
+  const settled = operation.result?.settledAmount;
+  return settled
+    ? { tone: "success", title: `Moved ${format(settled)} to ${destination}` }
+    : { tone: "success", title: `Transfer to ${destination} completed` };
 }

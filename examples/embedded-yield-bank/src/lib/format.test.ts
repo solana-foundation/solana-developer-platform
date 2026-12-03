@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { formatAmount, formatExactDecimal, roundsToZero } from "./format";
+import {
+  formatAmount,
+  formatExactDecimal,
+  formatExactShares,
+  formatTokenAmount,
+  roundsToZero,
+} from "./format";
 
 describe("Northstar money formatting", () => {
   it("never signs a figure that renders as zero", () => {
@@ -28,5 +34,18 @@ describe("Northstar money formatting", () => {
     expect(formatExactDecimal("0.123456")).toBe("0.123456");
     expect(formatExactDecimal("1234567.1")).toBe("1,234,567.10");
     expect(formatExactDecimal("007")).toBe("7.00");
+  });
+  it("never rounds a token amount or an enforced share count", () => {
+    const usdc = { mint: "usdc", symbol: "USDC" };
+    expect(formatTokenAmount({ mint: "usdc", value: "9.995" }, usdc)).toBe(
+      "$9.995"
+    );
+    expect(formatTokenAmount({ mint: "usdc", value: "1.5" }, usdc)).toBe(
+      "$1.50"
+    );
+    expect(formatExactShares("1.43185")).toBe("1.43185 shares");
+    expect(formatExactShares("0.00001")).toBe("0.00001 shares");
+    expect(formatExactShares("12345")).toBe("12,345 shares");
+    expect(formatExactShares("1")).toBe("1 share");
   });
 });

@@ -87,9 +87,9 @@ export function shortAddress(address: string): string {
 }
 
 /**
- * A token amount as money when it is the account's token. Anything else, such
- * as recovered strategy shares, keeps its raw value and mint so it never reads
- * as dollars.
+ * A token amount exactly as SDP reported it, never rounded: money in the
+ * account token, else its raw value and short mint, so recovered strategy
+ * shares never read as dollars.
  *
  * @param amount - The amount and its mint.
  * @param token - The account token.
@@ -99,9 +99,17 @@ export function formatTokenAmount(
   amount: { mint: string; value: string },
   token: { mint: string; symbol: string }
 ): string {
-  return amount.mint === token.mint
-    ? formatAmount(amount.value, token.symbol)
-    : `${amount.value} (${shortAddress(amount.mint)})`;
+  if (amount.mint !== token.mint)
+    return `${amount.value} (${shortAddress(amount.mint)})`;
+  const digits = formatExactDecimal(amount.value);
+  return USD_STABLECOINS.has(token.symbol)
+    ? `$${digits}`
+    : `${digits} ${token.symbol}`;
+}
+
+/** Thousands separators on a whole-number string, without leading zeros. */
+function groupWhole(whole: string): string {
+  return whole.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 }
 
 /**
@@ -113,7 +121,19 @@ export function formatTokenAmount(
  */
 export function formatExactDecimal(value: string): string {
   const [whole, fraction = ""] = value.split(".");
-  const digits = whole.replace(/^0+(?=\d)/, "");
-  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${grouped}.${fraction.padEnd(2, "0")}`;
+  return `${groupWhole(whole)}.${fraction.padEnd(2, "0")}`;
+}
+
+/**
+ * A share count exactly as given, for amounts a transaction enforces.
+ *
+ * @param value - An unsigned decimal string.
+ * @returns The grouped count with its unit.
+ */
+export function formatExactShares(value: string): string {
+  const [whole, fraction] = value.split(".");
+  const digits = fraction
+    ? `${groupWhole(whole)}.${fraction}`
+    : groupWhole(whole);
+  return `${digits} ${Number(value) === 1 ? "share" : "shares"}`;
 }

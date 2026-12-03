@@ -27,6 +27,7 @@ import {
   formatAmount,
   formatApy,
   formatExactDecimal,
+  formatExactShares,
   formatTokenAmount,
 } from "@/lib/format";
 import { strategyApy } from "@/lib/strategy";
@@ -247,6 +248,11 @@ function TransferBody({
           expired={state.expired && !state.submitFailed}
           saving={saving}
           format={format}
+          formatEstimate={(value) =>
+            value.mint === data.token.mint
+              ? formatAmount(value.value, data.token.symbol)
+              : format(value)
+          }
           shareMint={data.savings.strategy.shareMint}
           onChooseRoute={(optionId) => void state.chooseRoute(optionId)}
         />
@@ -380,7 +386,7 @@ function settledDetail(
 }
 
 const AMOUNT_BOX =
-  "relative flex h-14 w-full items-center rounded-xl text-2xl font-semibold tracking-tight tabular-nums";
+  "relative flex w-full items-center rounded-xl text-2xl font-semibold tracking-tight tabular-nums";
 
 function AmountInput({
   amount,
@@ -397,7 +403,7 @@ function AmountInput({
 }) {
   const canUseMax = available !== undefined && isPositiveDecimal(available);
   return (
-    <div className={AMOUNT_BOX}>
+    <div className={cn(AMOUNT_BOX, "h-14")}>
       {prefix ? (
         <span
           aria-hidden="true"
@@ -447,7 +453,7 @@ function AmountDisplay({
     <div
       className={cn(
         AMOUNT_BOX,
-        "justify-between border border-transparent bg-muted/60 pr-2.5",
+        "min-h-14 justify-between gap-3 border border-transparent bg-muted/60 py-2 pr-2.5",
         prefix ? "pl-8" : "pl-3.5"
       )}
     >
@@ -459,7 +465,7 @@ function AmountDisplay({
           {prefix}
         </span>
       ) : null}
-      <span className="min-w-0 truncate">{value}</span>
+      <span className="min-w-0 wrap-anywhere">{value}</span>
       {children}
     </div>
   );
@@ -473,9 +479,11 @@ function SummaryRow({
   children: ReactNode;
 }) {
   return (
-    <div className="flex items-center justify-between gap-4 text-sm">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="min-w-0 truncate text-right tabular-nums">{children}</dd>
+    <div className="flex items-start justify-between gap-4 text-sm">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 text-right tabular-nums wrap-anywhere">
+        {children}
+      </dd>
     </div>
   );
 }
@@ -521,6 +529,7 @@ function ReviewTerms({
   expired,
   saving,
   format,
+  formatEstimate,
   shareMint,
   onChooseRoute,
 }: {
@@ -528,7 +537,8 @@ function ReviewTerms({
   loading: boolean;
   expired: boolean;
   saving: boolean;
-  format: (value: { mint: string; value: string }) => string;
+  format: FormatAmount;
+  formatEstimate: FormatAmount;
   shareMint: string | undefined;
   onChooseRoute: (optionId: string) => void;
 }) {
@@ -572,10 +582,13 @@ function ReviewTerms({
       </fieldset>
     );
   }
-  const share = (value: { mint: string; value: string }) =>
-    shareMint !== undefined && value.mint === shareMint
-      ? formatShares(value.value)
-      : format(value);
+  const isShares = (value: { mint: string }) =>
+    shareMint !== undefined && value.mint === shareMint;
+  // An estimate is a quote, so it may round; the minimum is enforced, so it never does.
+  const approximate = (value: { mint: string; value: string }) =>
+    isShares(value) ? formatShares(value.value) : formatEstimate(value);
+  const exact = (value: { mint: string; value: string }) =>
+    isShares(value) ? formatExactShares(value.value) : format(value);
   const { estimate, minimum, fees } = operation.terms;
   return (
     <>
@@ -586,10 +599,10 @@ function ReviewTerms({
         )}
       >
         <SummaryRow label="You receive">
-          {estimate ? `≈ ${share(estimate)}` : "Not quoted"}
+          {estimate ? `≈ ${approximate(estimate)}` : "Not quoted"}
         </SummaryRow>
         {minimum ? (
-          <SummaryRow label="At least">{share(minimum)}</SummaryRow>
+          <SummaryRow label="At least">{exact(minimum)}</SummaryRow>
         ) : null}
         <SummaryRow label="Fees">{feesLabel(fees, format)}</SummaryRow>
         {!saving && operation.terms.description ? (

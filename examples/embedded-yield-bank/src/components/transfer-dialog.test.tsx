@@ -240,6 +240,23 @@ describe("TransferDialog", () => {
     expect(dialog.getByText("Sending")).toBeDefined();
   });
 
+  it.each(["1.43185", "0.00001"])(
+    "shows the enforced minimum of %s shares exactly",
+    async (value) => {
+      const { dialog } = renderDialog({
+        prepare: async () =>
+          operation({
+            terms: {
+              ...operation().terms,
+              minimum: { mint: "shares", value },
+            },
+          }),
+      });
+      await review(dialog);
+      expect(dialog.getByText(`${value} shares`)).toBeDefined();
+    }
+  );
+
   it("refuses an amount over the available balance before asking SDP", () => {
     const { mocks, dialog } = renderDialog({});
     fireEvent.change(dialog.getByLabelText("Amount"), {

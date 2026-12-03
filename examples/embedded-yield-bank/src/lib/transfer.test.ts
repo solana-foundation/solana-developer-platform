@@ -207,6 +207,35 @@ describe("requestedAmount", () => {
 });
 
 describe("settledNotice", () => {
+  const format = (amount: { mint: string; value: string }) =>
+    `$${amount.value}`;
+
+  it("names the verified settled amount, never the request", () => {
+    const withdrawal = operation({
+      kind: "earn.withdraw",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "token", mint: "usdc", value: "10" },
+      },
+      status: "completed",
+      result: {
+        positionId: "position",
+        signature: "signature",
+        settledAmount: { mint: "usdc", value: "9.95" },
+        settlementOutcome: "delivered",
+      },
+    });
+    expect(settledNotice(withdrawal, format)).toEqual({
+      tone: "success",
+      title: "Moved $9.95 to checking",
+    });
+    expect(settledNotice(operation({ status: "completed" }), format)).toEqual({
+      tone: "success",
+      title: "Transfer to savings completed",
+    });
+  });
+
   it("never calls recovered shares money moved to checking", () => {
     const recovered = operation({
       kind: "earn.withdraw",
@@ -214,22 +243,17 @@ describe("settledNotice", () => {
       result: {
         positionId: "position",
         signature: "signature",
+        settledAmount: { mint: "shares", value: "3" },
         settlementOutcome: "recovered",
       },
     });
-    expect(settledNotice(recovered, "All holdings")).toEqual({
+    expect(settledNotice(recovered, format)).toEqual({
       tone: "success",
       title: "Shares recovered",
-    });
-    expect(settledNotice(operation({ status: "completed" }), "$1.50")).toEqual({
-      tone: "success",
-      title: "Moved $1.50 to savings",
     });
   });
 
   it("says nothing while a transfer still moves", () => {
-    expect(
-      settledNotice(operation({ status: "settling" }), "$1.50")
-    ).toBeNull();
+    expect(settledNotice(operation({ status: "settling" }), format)).toBeNull();
   });
 });

@@ -261,9 +261,8 @@ function useSettledToasts(
           operation.id === shownId
         )
           continue;
-        const notice = settledNotice(
-          operation,
-          requestedAmount(operation, (value) => formatTokenAmount(value, token))
+        const notice = settledNotice(operation, (value) =>
+          formatTokenAmount(value, token)
         );
         if (notice)
           toast[notice.tone](notice.title, { description: notice.description });
