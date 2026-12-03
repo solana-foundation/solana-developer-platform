@@ -1,6 +1,5 @@
-import { type CustodyConfigStatus, UNARCHIVED_CUSTODY_CONFIG_STATUSES } from "@sdp/types/custody";
+import type { CustodyConfigStatus } from "@sdp/types/custody";
 import type { PreparedStatement } from "@/db/client";
-import { buildInClause } from "@/db/postgres-utils";
 import type { SigningConfigRecord, SigningProviderType } from "@/services/adapters/signing";
 import type { SigningConfigStore } from "@/services/custody/signing.service";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
@@ -120,29 +119,6 @@ export class CustodyConfigStore implements SigningConfigStore {
       .all<CustodyConfigRow>();
 
     return results.map((row) => this.mapConfigRow(row));
-  }
-
-  /**
-   * Find the project's config for a provider, active or inactive, so provider
-   * re-activation reuses it. Archived configs are retired and never returned.
-   */
-  async findByProvider(
-    orgId: string,
-    projectId: string,
-    provider: SigningProviderType
-  ): Promise<SigningConfigRecord | null> {
-    const row = await this.db
-      .prepare(
-        `SELECT id, organization_id, project_id, provider, config_encrypted, encryption_version, status, created_at, updated_at
-         FROM custody_configs
-         WHERE organization_id = ? AND project_id = ? AND provider = ?
-           AND status IN (${buildInClause(UNARCHIVED_CUSTODY_CONFIG_STATUSES.length)})
-         LIMIT 1`
-      )
-      .bind(orgId, projectId, provider, ...UNARCHIVED_CUSTODY_CONFIG_STATUSES)
-      .first<CustodyConfigRow>();
-
-    return row ? this.mapConfigRow(row) : null;
   }
 
   /**

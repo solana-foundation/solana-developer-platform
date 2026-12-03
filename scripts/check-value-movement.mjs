@@ -226,7 +226,7 @@ export const CAPABILITIES = [
   },
   {
     id: "provider-signer",
-    why: "A provider signer or API client builds signing authority from a stored credential; only the signing service, the adapter factory and the wallet lifecycle may use one.",
+    why: "A provider signer or API client builds signing authority from a stored credential; only the adapter factory and the wallet lifecycle may use one.",
     symbols: [
       ...readdirSync(path.join(REPO_ROOT, "packages/sdp-custody/src/providers/dfns"))
         .filter(
@@ -239,7 +239,6 @@ export const CAPABILITIES = [
     ],
     owners: [CUSTODY_PACKAGE],
     allow: [
-      `${API}/services/custody/signing.service.ts`,
       `${API}/services/custody/signing/provider-adapter-factory.ts`,
       `${API}/services/custody/signing/provider-wallet-lifecycle.ts`,
     ],

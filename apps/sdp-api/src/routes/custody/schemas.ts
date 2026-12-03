@@ -14,58 +14,12 @@ const custodyProviderSchema = z.enum(CUSTODY_PROVIDERS);
 // Initialize Signing
 // ═══════════════════════════════════════════════════════════════════════════
 
-const initializeLocalSchema = z.strictObject({
+// Local is the one Managed provider with a setup step: it generates and stores the
+// project's key. Every other Managed provider is set up by its first wallet create.
+export const initializeSigningSchema = z.strictObject({
   provider: z.literal("local"),
   walletLabel: z.string().max(100).optional(),
 });
-
-const initializePrivySchema = z.strictObject({
-  provider: z.literal("privy"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-const initializeCoinbaseCdpSchema = z.strictObject({
-  provider: z.literal("coinbase_cdp"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-const initializeParaSchema = z.strictObject({
-  provider: z.literal("para"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-const initializeTurnkeySchema = z.strictObject({
-  provider: z.literal("turnkey"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-const initializeDfnsSchema = z.strictObject({
-  provider: z.literal("dfns"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-const initializeIbmHavenSchema = z.strictObject({
-  provider: z.literal("ibm_haven"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-// Utila is platform-managed (single configured vault); connecting only needs an
-// optional label for the first wallet, like the other hosted providers.
-const initializeUtilaSchema = z.strictObject({
-  provider: z.literal("utila"),
-  walletLabel: z.string().max(100).optional(),
-});
-
-export const initializeSigningSchema = z.discriminatedUnion("provider", [
-  initializeLocalSchema,
-  initializePrivySchema,
-  initializeCoinbaseCdpSchema,
-  initializeParaSchema,
-  initializeTurnkeySchema,
-  initializeDfnsSchema,
-  initializeIbmHavenSchema,
-  initializeUtilaSchema,
-]);
 
 export type InitializeSigningRequest = z.infer<typeof initializeSigningSchema>;
 

@@ -66,42 +66,9 @@ async function initializeProviderConnection(
     provider: request.provider,
     mode: "managed",
   });
-  switch (request.provider) {
-    case "local":
-      return signingService.initializeLocalSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "privy":
-      return signingService.initializePrivySigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "coinbase_cdp":
-      return signingService.initializeCoinbaseCdpSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "para":
-      return signingService.initializeParaSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "turnkey":
-      return signingService.initializeTurnkeySigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "dfns":
-      return signingService.initializeDfnsSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "ibm_haven":
-      return signingService.initializeIbmHavenSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "utila":
-      return signingService.initializeUtilaSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    default:
-      throw badRequest("Unsupported provider");
-  }
+  return signingService.initializeLocalSigning(organizationId, projectId, {
+    walletLabel: request.walletLabel,
+  });
 }
 
 function toInitializeSigningResponse(

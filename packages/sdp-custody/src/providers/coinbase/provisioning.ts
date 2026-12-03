@@ -17,14 +17,11 @@ export interface ProvisionCoinbaseCdpOptions {
   orgId: string;
   /** null/undefined designates the organization-level scope. */
   projectId?: string | null;
-  /**
-   * Unique seed for additional wallets beyond the scope's root account.
-   * Omitted for the root account so retries resolve to the same slot.
-   */
-  walletSeed?: string;
+  /** Names the wallet's slot within the scope: one seed, one account. */
+  walletSeed: string;
   /**
    * Allow resolving a 409 name collision to the existing account. Only safe
-   * for deterministic identities (root account retries); the derived name
+   * when the seed is deterministic (a keyed create's retry); the derived name
    * encodes the full tenant scope, so the existing account can only belong to
    * the same scope. Defaults to false: collisions fail instead of silently
    * handing out an existing account.
