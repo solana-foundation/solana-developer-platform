@@ -1,6 +1,10 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type { WalletFaucetResponse, WalletFaucetStatus } from "@sdp/types/custody";
+import type {
+  WalletFaucetStatus,
+  WalletSolFaucetResponse,
+  WalletStablecoinFaucetResponse,
+} from "@sdp/types/custody";
 import {
   type Address,
   commitmentComparator,
@@ -12,7 +16,13 @@ import {
   sol,
   solToLamports,
 } from "@solana/kit";
-import { forbidden, solanaRpcError } from "@/lib/errors";
+import {
+  forbidden,
+  providerNotConfigured,
+  rateLimited,
+  serviceUnavailable,
+  solanaRpcError,
+} from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 
 const DEVNET_FAUCET_LAMPORTS = solToLamports(sol("1"));
@@ -32,14 +42,8 @@ const FAUCET_CONFIRMATION_POLL_MS = 1_000;
  */
 export async function requestDevnetFaucetAirdrop(
   walletAddress: Address
-): Promise<WalletFaucetResponse> {
-  const { cluster } = currentClusterScope();
-  if (cluster !== "devnet") {
-    throw forbidden("The faucet funds devnet wallets only", {
-      reason: "faucet_devnet_only",
-      cluster,
-    });
-  }
+): Promise<WalletSolFaucetResponse> {
+  assertDevnetScope();
 
   // SAFETY: the scope's cluster is devnet (checked above), whose nodes serve requestAirdrop. Kit
   // types the pooled client as the union of every cluster's client, mainnet's without the method.
@@ -57,10 +61,96 @@ export async function requestDevnetFaucetAirdrop(
   }
 
   return {
+    asset: "sol",
     signature,
     status: await waitForAirdropConfirmation(rpc, signature),
     lamports: DEVNET_FAUCET_LAMPORTS.toString(),
   };
+}
+
+/** Circle's testnet faucet API: one drip per asset, address and network every 2 hours. */
+const CIRCLE_FAUCET_URL = "https://api.circle.com/v1/faucet/drips";
+const CIRCLE_FAUCET_TIMEOUT_MS = 10_000;
+
+/**
+ * Asks Circle's testnet faucet to send devnet `asset` to `walletAddress`. Circle signs and sends
+ * the transfer itself and answers 204 with no transaction, so nothing here waits on chain. No
+ * RPC calls; one HTTPS request to Circle.
+ *
+ * @param walletAddress - The custody wallet to fund.
+ * @param asset - The Circle-issued stablecoin to request.
+ * @param apiKey - `CIRCLE_FAUCET_API_KEY`; unset or blank refuses the drip.
+ * @returns That Circle accepted the drip.
+ * @throws AppError FORBIDDEN (`faucet_devnet_only`) when the open cluster scope is not devnet.
+ * @throws AppError PROVIDER_NOT_CONFIGURED when no Circle faucet key is configured.
+ * @throws AppError RATE_LIMITED when Circle refuses because the wallet's window is not over.
+ * @throws AppError SERVICE_UNAVAILABLE when Circle cannot be reached or refuses otherwise.
+ */
+export async function requestDevnetStablecoinDrip(
+  walletAddress: Address,
+  asset: WalletStablecoinFaucetResponse["asset"],
+  apiKey: string | undefined
+): Promise<WalletStablecoinFaucetResponse> {
+  assertDevnetScope();
+  const key = apiKey?.trim();
+  if (!key) {
+    throw providerNotConfigured("Test stablecoins are not available on this deployment.");
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(CIRCLE_FAUCET_URL, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        address: walletAddress,
+        blockchain: "SOL-DEVNET",
+        usdc: asset === "usdc",
+        eurc: asset === "eurc",
+      }),
+      signal: AbortSignal.timeout(CIRCLE_FAUCET_TIMEOUT_MS),
+    });
+  } catch (error) {
+    getLogger().warn(
+      {
+        event: "wallet_faucet_circle_unreachable",
+        asset,
+        error: error instanceof Error ? error.name : typeof error,
+      },
+      "Circle faucet request failed"
+    );
+    throw serviceUnavailable("Circle's faucet did not answer. Try again later.");
+  }
+
+  if (response.ok) return { asset, status: "requested" };
+
+  // Circle's wording is not ours to show; its status decides the message, and the log keeps it.
+  const body = await response.text().catch(() => "");
+  getLogger().warn(
+    {
+      event: "wallet_faucet_circle_refused",
+      asset,
+      http_status: response.status,
+      circle_message: body.slice(0, 200),
+    },
+    "Circle faucet refused the drip"
+  );
+  if (response.status === 429 || /limit/i.test(body)) {
+    throw rateLimited(
+      "Circle's faucet sends each token to a wallet once every 2 hours. Try again later."
+    );
+  }
+  throw serviceUnavailable("Circle's faucet refused the request. Try again later.");
+}
+
+function assertDevnetScope(): void {
+  const { cluster } = currentClusterScope();
+  if (cluster !== "devnet") {
+    throw forbidden("The faucet funds devnet wallets only", {
+      reason: "faucet_devnet_only",
+      cluster,
+    });
+  }
 }
 
 /**

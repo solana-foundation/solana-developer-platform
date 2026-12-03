@@ -788,12 +788,32 @@ export interface SignerCheckResponse {
 export const WALLET_FAUCET_STATUSES = ["confirmed", "failed", "timeout"] as const;
 export type WalletFaucetStatus = (typeof WALLET_FAUCET_STATUSES)[number];
 
-export interface WalletFaucetResponse {
+/**
+ * What the devnet faucet can send a sandbox wallet. SOL is the cluster's own airdrop; the
+ * stablecoins come from their issuer's faucet (Circle), so SDP never holds or signs for them.
+ */
+export const WALLET_FAUCET_ASSETS = ["sol", "usdc", "eurc"] as const;
+export type WalletFaucetAsset = (typeof WALLET_FAUCET_ASSETS)[number];
+
+/** A devnet SOL airdrop, waited on (bounded) so the next balance read sees it. */
+export interface WalletSolFaucetResponse {
+  asset: "sol";
   signature: string;
   status: WalletFaucetStatus;
   /** The airdropped amount in lamports, as a decimal string. */
   lamports: string;
 }
+
+/**
+ * A stablecoin drip the issuer's faucet accepted. The issuer sends it on its own schedule and
+ * names no transaction, so there is no signature to wait on.
+ */
+export interface WalletStablecoinFaucetResponse {
+  asset: Exclude<WalletFaucetAsset, "sol">;
+  status: "requested";
+}
+
+export type WalletFaucetResponse = WalletSolFaucetResponse | WalletStablecoinFaucetResponse;
 
 /**
  * Lifecycle a custody Connection can be in. Counts of these are safe to publish

@@ -6,7 +6,7 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ArrowUpRightIcon } from "lucide-react";
 import Link from "next/link";
-import { Suspense, use } from "react";
+import { Suspense, use, useState } from "react";
 import {
   formatCurrencyAmount,
   formatDisplayAmount,
@@ -20,6 +20,7 @@ import {
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
 import { UnpricedHoldingsHint } from "@/app/(session)/dashboard/[projectId]/payments/unpriced-holdings-hint";
+import { GetTestFundsDialog } from "@/app/(session)/dashboard/[projectId]/wallets/get-test-funds-dialog";
 import { useWalletActions } from "@/app/(session)/dashboard/[projectId]/wallets/use-wallet-actions";
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import {
@@ -326,9 +327,10 @@ function TokensBlock({
   issuanceEnabled: boolean;
 }) {
   const t = useTranslations();
-  const { isBusy, offersDevnetSol, canRequestDevnetSol, requestDevnetSol } = useWalletActions({
+  const { offersDevnetSol, canRequestDevnetSol } = useWalletActions({
     walletId: wallet.walletId,
   });
+  const [isTestFundsOpen, setTestFundsOpen] = useState(false);
   // Offered to a wallet that can sign, and to an admin: funding is wallets.execute.
   const offersFaucet = offersDevnetSol && wallet.isRuntimeExecutionAllowed && canRequestDevnetSol;
   return (
@@ -336,15 +338,22 @@ function TokensBlock({
       title={t("DashboardCustody.walletTokens")}
       aside={
         offersFaucet ? (
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            loading={isBusy}
-            onClick={requestDevnetSol}
-          >
-            {t("DashboardCustody.requestDevnetSol")}
-          </Button>
+          <>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => setTestFundsOpen(true)}
+            >
+              {t("DashboardCustody.testFunds.open")}
+            </Button>
+            <GetTestFundsDialog
+              isOpen={isTestFundsOpen}
+              onClose={() => setTestFundsOpen(false)}
+              walletId={wallet.walletId}
+              walletAddress={wallet.publicKey}
+            />
+          </>
         ) : undefined
       }
     >

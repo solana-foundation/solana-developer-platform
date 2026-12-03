@@ -4,7 +4,8 @@ import { auth } from "@clerk/nextjs/server";
 import type {
   CustodyWalletResponse,
   InitializeSigningResponse,
-  WalletFaucetResponse,
+  WalletSolFaucetResponse,
+  WalletStablecoinFaucetResponse,
 } from "@sdp/types/custody";
 import { isIdempotencyErrorCode } from "@sdp/types/idempotency";
 import { decimalFixedPointToNumber, lamports, lamportsToSol } from "@solana/kit";
@@ -311,6 +312,10 @@ export type WalletSignerCheckActionResult =
       message: string;
     };
 
+export type WalletStablecoinFaucetActionResult =
+  | { status: "success"; asset: WalletStablecoinFaucetResponse["asset"] }
+  | { status: "error"; message: string };
+
 export type WalletFaucetActionResult =
   | {
       status: "success";
@@ -376,7 +381,7 @@ export async function requestDevnetSolanaFaucetAction(
 
     const client = await createSdpApiClient();
     // The API waits (bounded) for the airdrop to confirm, so revalidating next reads the funded balance.
-    const airdrop = await client.fetch<WalletFaucetResponse>(
+    const airdrop = await client.fetch<WalletSolFaucetResponse>(
       `/internal/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}/faucet`,
       { method: "POST" }
     );
@@ -400,5 +405,36 @@ export async function requestDevnetSolanaFaucetAction(
       status: "error",
       message: toApiActionErrorMessage(error, t),
     };
+  }
+}
+
+/**
+ * Asks the issuer's faucet (Circle) to send a devnet stablecoin to the wallet. Circle sends it on
+ * its own schedule, so there is no signature to show and the balance catches up on its next read.
+ */
+export async function requestDevnetStablecoinFaucetAction(
+  walletId: string,
+  asset: WalletStablecoinFaucetResponse["asset"]
+): Promise<WalletStablecoinFaucetActionResult> {
+  const t = await getTranslations();
+  const resolvedWalletId = walletId.trim();
+  if (!resolvedWalletId) {
+    return { status: "error", message: t("DashboardCustody.walletIdRequired") };
+  }
+
+  try {
+    const { orgId, userId } = await auth();
+    if (!userId || !orgId) {
+      return { status: "error", message: t("DashboardCustody.signInToRequestDevnetSol") };
+    }
+
+    const client = await createSdpApiClient();
+    const drip = await client.fetch<WalletStablecoinFaucetResponse>(
+      `/internal/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}/faucet`,
+      { method: "POST", body: JSON.stringify({ asset }) }
+    );
+    return { status: "success", asset: drip.asset };
+  } catch (error) {
+    return { status: "error", message: toApiActionErrorMessage(error, t) };
   }
 }

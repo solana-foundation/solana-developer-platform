@@ -868,6 +868,23 @@
     "providerPolicyMissingWalletBody": "This wallet has no matching provider policy. Configure transaction restrictions and approvals in {provider}. SDP still allows signing; policy checks repeat hourly.",
     "providerPolicyDeniedBody": "This credential cannot read policies. Ask an authorized operator to review the policy in {provider}. SDP still allows signing and will check again hourly.",
     "providerPolicyUnknownBody": "SDP cannot currently verify the provider policy. Review it in {provider} before sending funds. Checks repeat hourly; this warning does not block signing.",
-    "providerPolicyCheckedAt": "Last checked {at}"
+    "providerPolicyCheckedAt": "Last checked {at}",
+    "testFunds": {
+      "open": "Get test funds",
+      "title": "Get test funds",
+      "description": "Devnet tokens for testing payments from this wallet. They have no monetary value.",
+      "solDetail": "1 SOL · pays network fees",
+      "circleDetail": "From Circle · once every 2 hours",
+      "paxosDetail": "Paxos faucet · paste this wallet’s address",
+      "request": "Request",
+      "received": "Received",
+      "requested": "Requested",
+      "openFaucet": "Open faucet",
+      "walletAddress": "Wallet address",
+      "copyAddress": "Copy wallet address",
+      "addressCopied": "Wallet address copied.",
+      "done": "Done",
+      "stablecoinRequested": "Circle is sending {asset}. It can take a minute to show up."
+    }
   }
 }

@@ -10,7 +10,7 @@ import {
   signatureStatusesReply,
 } from "@/test/helpers/cluster-rpc";
 import { syntheticAddress, syntheticSignature } from "@/test/helpers/parsed-transactions";
-import { requestDevnetFaucetAirdrop } from "./devnet-faucet";
+import { requestDevnetFaucetAirdrop, requestDevnetStablecoinDrip } from "./devnet-faucet";
 
 const AIRDROP_SIGNATURE = syntheticSignature(1);
 const CONFIRMATION_WINDOW_MS = 15_000;
@@ -84,6 +84,7 @@ describe("requestDevnetFaucetAirdrop", () => {
     respondStatusPerRead((readNumber) => (readNumber === 1 ? PROCESSED_STATUS : CONFIRMED_STATUS));
 
     await expect(airdropThroughConfirmationWindow()).resolves.toEqual({
+      asset: "sol",
       signature: AIRDROP_SIGNATURE,
       status: "confirmed",
       lamports: "1000000000",
@@ -104,6 +105,7 @@ describe("requestDevnetFaucetAirdrop", () => {
     }));
 
     await expect(airdropThroughConfirmationWindow()).resolves.toEqual({
+      asset: "sol",
       signature: AIRDROP_SIGNATURE,
       status: "failed",
       lamports: "1000000000",
@@ -124,6 +126,7 @@ describe("requestDevnetFaucetAirdrop", () => {
     );
 
     await expect(airdropThroughConfirmationWindow()).resolves.toEqual({
+      asset: "sol",
       signature: AIRDROP_SIGNATURE,
       status: "confirmed",
       lamports: "1000000000",
@@ -135,11 +138,91 @@ describe("requestDevnetFaucetAirdrop", () => {
     respondStatusPerRead(() => PROCESSED_STATUS);
 
     await expect(airdropThroughConfirmationWindow()).resolves.toEqual({
+      asset: "sol",
       signature: AIRDROP_SIGNATURE,
       status: "timeout",
       lamports: "1000000000",
     });
     expect(airdropRequestCount()).toBe(1);
     expect(statusReads()).toHaveLength(14);
+  });
+});
+
+describe("requestDevnetStablecoinDrip", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function dripInSandbox(apiKey: string | undefined) {
+    return runInClusterScope({ projectId: "prj_devnet_drip_sandbox", environment: "sandbox" }, () =>
+      requestDevnetStablecoinDrip(syntheticAddress(1), "usdc", apiKey)
+    );
+  }
+
+  it("refuses a production scope before calling Circle", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      runInClusterScope(
+        { projectId: "prj_devnet_drip_production", environment: "production" },
+        () => requestDevnetStablecoinDrip(syntheticAddress(1), "usdc", "TEST_API_KEY:id:secret")
+      )
+    ).rejects.toMatchObject({ code: "FORBIDDEN", details: { reason: "faucet_devnet_only" } });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("refuses a blank key before calling Circle", async () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(dripInSandbox("  ")).rejects.toMatchObject({ code: "PROVIDER_NOT_CONFIGURED" });
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("sends the key as a bearer token and answers requested on 204", async () => {
+    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(dripInSandbox("TEST_API_KEY:id:secret")).resolves.toEqual({
+      asset: "usdc",
+      status: "requested",
+    });
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer TEST_API_KEY:id:secret");
+  });
+
+  it("maps Circle's limit refusal to RATE_LIMITED without echoing Circle's wording", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code: 5, message: "Limit Exceeded" }), { status: 400 })
+      )
+    );
+
+    const error = await dripInSandbox("TEST_API_KEY:id:secret").catch((caught: unknown) => caught);
+    expect(error).toMatchObject({ code: "RATE_LIMITED" });
+    expect((error as Error).message).not.toContain("Limit Exceeded");
+  });
+
+  it("maps any other refusal or an unreachable Circle to SERVICE_UNAVAILABLE", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("nope", { status: 401 }))
+    );
+    await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => {
+        throw new TypeError("fetch failed");
+      })
+    );
+    await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
+    });
   });
 });

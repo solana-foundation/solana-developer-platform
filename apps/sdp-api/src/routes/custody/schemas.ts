@@ -2,7 +2,7 @@
  * Wallet API Schemas
  */
 
-import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
+import { CUSTODY_PROVIDERS, WALLET_FAUCET_ASSETS } from "@sdp/types/custody";
 import { z } from "zod";
 
 const custodyProviderSchema = z.enum(CUSTODY_PROVIDERS);
@@ -147,5 +147,8 @@ export const walletIdParamsSchema = z.object({
   walletId: z.string().trim().min(1),
 });
 
-// The amount is the server's: a body naming one is refused.
-export const walletFaucetSchema = z.object({}).strict();
+// The asset is the caller's, the amount the server's: a body naming one is refused. No body
+// (or no asset) asks for SOL, as the route did before it sent stablecoins.
+export const walletFaucetSchema = z
+  .object({ asset: z.enum(WALLET_FAUCET_ASSETS).default("sol") })
+  .strict();
