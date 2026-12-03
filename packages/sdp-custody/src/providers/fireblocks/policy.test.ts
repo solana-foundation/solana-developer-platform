@@ -6,7 +6,9 @@ import {
   fireblocksRuleScope,
   fireblocksUngatedRuleJudged,
   inspectFireblocksPolicy,
+  inspectFireblocksSigningPolicy,
   readFireblocksPolicy,
+  worstPolicyResult,
 } from "./policy";
 
 /** A hand-built rule matching the envelope's own rule type. */
@@ -264,5 +266,110 @@ describe("Fireblocks rule scope", () => {
     expect(
       scope([operationRule("CONTRACT_CALL", { action: "2-TIER" }, "ETH"), rule([["42", "VAULT"]])])
     ).toBe("native");
+  });
+});
+
+const present = { status: "present", reason: "policy_detected" } as const;
+const missing = { status: "missing", reason: "no_policy" } as const;
+const unread = { status: "unknown", reason: "unsupported_response" } as const;
+const signer = { designatedSigners: { users: ["usr_sdp_api"] } };
+
+describe("Fireblocks Transfer ALLOW rules for unattended signing", () => {
+  const allow = (terms: Record<string, unknown>) =>
+    inspect([rule([["42", "VAULT"]], "SOL", { action: "ALLOW", ...terms })]);
+  it("counts an ALLOW with a designated signer and limited destinations as configured", () => {
+    expect(allow({ ...signer, dstAddressType: "WHITELISTED" })).toEqual(present);
+    expect(allow({ ...signer, dst: { ids: [["7", "EXTERNAL_WALLET"]] } })).toEqual(present);
+    expect(allow({ designatedSigner: "usr_sdp_api", dstAddressType: "WHITELISTED" })).toEqual(
+      present
+    );
+  });
+  it("keeps a bare ALLOW missing: no signer, or destinations that limit nothing", () => {
+    expect(allow({ dstAddressType: "WHITELISTED" })).toEqual(missing);
+    expect(allow({ ...signer })).toEqual(missing);
+    expect(allow({ ...signer, dst: { ids: [["*"]] } })).toEqual(missing);
+    expect(allow({ ...signer, dst: { ids: [["*", "EXTERNAL_WALLET"]] } })).toEqual(missing);
+    expect(allow({ ...signer, dst: { ids: [] } })).toEqual(missing);
+    expect(
+      allow({ designatedSigners: { users: [], groups: [] }, dstAddressType: "WHITELISTED" })
+    ).toEqual(missing);
+  });
+  it("keeps an ALLOW with a signer but unreadable destinations unknown", () => {
+    expect(allow({ ...signer, dst: { ids: "everywhere" } })).toEqual(unread);
+  });
+});
+
+describe("Fireblocks RAW and program-call policy", () => {
+  const signing = (rules: RuleFixture[]) =>
+    inspectFireblocksSigningPolicy({ policy: { rules } }, "42");
+  const vaultRule = (
+    transactionType: string,
+    terms: Record<string, unknown>,
+    ids = [["42", "VAULT"]]
+  ) => ({
+    type: "TRANSFER",
+    transactionType,
+    asset: "*",
+    src: { ids },
+    ...terms,
+  });
+  it("reports both operations missing when no rule governs them", () => {
+    expect(signing([rule([["42", "VAULT"]])])).toEqual({ raw: missing, program_call: missing });
+    expect(signing([])).toEqual({ raw: missing, program_call: missing });
+  });
+  it("judges each operation on its own rules", () => {
+    expect(signing([vaultRule("RAW", { action: "2-TIER" })])).toEqual({
+      raw: present,
+      program_call: missing,
+    });
+    expect(signing([vaultRule("PROGRAM_CALL", { action: "BLOCK" })])).toEqual({
+      raw: missing,
+      program_call: present,
+    });
+    // A wildcard transaction type governs both.
+    expect(signing([vaultRule("*", { action: "2-TIER" })])).toEqual({
+      raw: present,
+      program_call: present,
+    });
+  });
+  it("counts an ALLOW on this vault with a designated signer as configured", () => {
+    expect(signing([vaultRule("RAW", { action: "ALLOW", ...signer })]).raw).toEqual(present);
+    expect(
+      signing([vaultRule("PROGRAM_CALL", { action: "ALLOW", designatedSigner: "usr_sdp_api" })])
+        .program_call
+    ).toEqual(present);
+  });
+  it("keeps an ALLOW missing when it names any vault or no signer", () => {
+    expect(signing([vaultRule("RAW", { action: "ALLOW" })]).raw).toEqual(missing);
+    expect(signing([vaultRule("RAW", { action: "ALLOW", ...signer }, [["*"]])]).raw).toEqual(
+      missing
+    );
+    expect(
+      signing([vaultRule("RAW", { action: "ALLOW", ...signer }, [["*", "VAULT", "*"]])]).raw
+    ).toEqual(missing);
+    // A bare ALLOW wins over a configured rule for the same operation.
+    expect(
+      signing([
+        vaultRule("RAW", { action: "ALLOW", ...signer }),
+        vaultRule("RAW", { action: "ALLOW" }),
+      ]).raw
+    ).toEqual(missing);
+  });
+  it("ignores another vault's rules and keeps unreadable matching rules unknown", () => {
+    expect(signing([vaultRule("RAW", { action: "2-TIER" }, [["43", "VAULT"]])]).raw).toEqual(
+      missing
+    );
+    expect(signing([vaultRule("RAW", { action: "MAYBE" })]).raw).toEqual(unread);
+    expect(
+      signing([vaultRule("RAW", { action: "2-TIER" }, [["42", "VAULT", "FUTURE"]])]).raw
+    ).toEqual(unread);
+  });
+});
+
+describe("worstPolicyResult", () => {
+  it("reports missing over unknown over present", () => {
+    expect(worstPolicyResult([present, unread, missing])).toEqual(missing);
+    expect(worstPolicyResult([present, unread])).toEqual(unread);
+    expect(worstPolicyResult([present, present])).toEqual(present);
   });
 });

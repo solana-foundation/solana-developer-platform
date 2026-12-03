@@ -1,10 +1,14 @@
 import { denormalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import {
+  type FireblocksOperationResults,
+  type FireblocksPolicyEnvelope,
   fireblocksRuleScope,
   fireblocksUngatedRuleJudged,
   inspectFireblocksPolicy,
+  inspectFireblocksSigningPolicy,
   type PolicyResult,
   readFireblocksPolicy,
+  worstPolicyResult,
 } from "@sdp/custody/providers/fireblocks/policy";
 import { resolveFireblocksTransferAsset } from "@sdp/custody/providers/fireblocks/transfers";
 import { readPrivyWalletPolicy } from "@sdp/custody/providers/privy/policy";
@@ -28,11 +32,17 @@ import { parseByokCredential } from "./byok-credential";
 /** A batch claims up to 25 wallets; at most this many provider reads run at once. */
 const PROVIDER_READ_CONCURRENCY = 5;
 
+/**
+ * One wallet's observation. A Fireblocks wallet also carries each operation's own
+ * verdict, which the log and audit entry record; the wallet stores only the worst.
+ */
+type WalletPolicyResult = { result: PolicyResult; operations?: FireblocksOperationResults };
+
 /** All policy failures are observations, never permission to sign or reasons to block setup. */
 async function inspectBatch(
   env: Env,
   targets: PolicyCheckTarget[]
-): Promise<Array<{ target: PolicyCheckTarget; result: PolicyResult }>> {
+): Promise<Array<{ target: PolicyCheckTarget } & WalletPolicyResult>> {
   const credentials = new Map<string, ReturnType<typeof loadCredential>>();
   const policies = new Map<string, ReturnType<typeof readFireblocksPolicy>>();
   async function loadCredential(target: PolicyCheckTarget) {
@@ -47,7 +57,44 @@ async function inspectBatch(
     });
     return parseByokCredential(target.provider, payload);
   }
-  const inspect = async (target: PolicyCheckTarget): Promise<PolicyResult> => {
+  /** The Transfer verdict, with the USDC asset resolved only when a rule needs it. */
+  const transferVerdict = async (
+    policy: FireblocksPolicyEnvelope,
+    vaultId: string,
+    credential: Extract<Awaited<ReturnType<typeof loadCredential>>, { provider: "fireblocks" }>
+  ): Promise<PolicyResult> => {
+    // Rules naming the native asset (or any asset) decide the result on their
+    // own; the USDC asset id only matters when a rule names some other asset,
+    // which may be the USDC rule the wallet's coverage question turns on.
+    const native = inspectFireblocksPolicy(policy, vaultId, [credential.assetId]);
+    const scope = fireblocksRuleScope(policy, vaultId, [credential.assetId]);
+    if (scope === "native") return native;
+    if (scope === "unknown") {
+      // A rule the asset list cannot name may still let the credential move
+      // funds alone, so absence is not proven; re-judging without an asset
+      // list keeps every finding the readable rules prove.
+      return inspectFireblocksPolicy(policy, vaultId, null);
+    }
+    // An ungated rule the native list already judged (the native asset or a
+    // wildcard) proves the credential can move funds alone; no token catalogue
+    // can revise that finding, so report it before the optional USDC
+    // resolution can fail. A missing reading with no rule judged — an
+    // unrelated asset's allow rule — waits for the combined check.
+    if (fireblocksUngatedRuleJudged(policy, vaultId, [credential.assetId])) return native;
+    const mint = wellKnownMint("USDC", currentClusterScope().cluster);
+    if (!mint) throw new Error("No canonical USDC mint for this cluster");
+    const usdc = await resolveFireblocksTransferAsset(
+      proposalRuntime,
+      credential,
+      credential.assetId,
+      mint
+    );
+    // The native and USDC rules must be judged together: an allow rule without
+    // limits on either asset means the credential can move funds alone, and a
+    // gated rule on one asset must not hide an ungated rule on the other.
+    return inspectFireblocksPolicy(policy, vaultId, [credential.assetId, usdc.id]);
+  };
+  const inspect = async (target: PolicyCheckTarget): Promise<WalletPolicyResult> => {
     try {
       let credentialRead = credentials.get(target.provider_credential_id);
       if (!credentialRead) {
@@ -56,7 +103,7 @@ async function inspectBatch(
       }
       const credential = await credentialRead;
       if (credential.provider === "privy") {
-        return await readPrivyWalletPolicy(credential, target.wallet_id);
+        return { result: await readPrivyWalletPolicy(credential, target.wallet_id) };
       }
       let policyRead = policies.get(target.provider_credential_id);
       if (!policyRead) {
@@ -64,40 +111,17 @@ async function inspectBatch(
         policies.set(target.provider_credential_id, policyRead);
       }
       const policy = await policyRead;
-      if ("error" in policy) return policy.error;
+      if ("error" in policy) return { result: policy.error };
       // The read returns the parsed policy envelope; every judgement below walks
       // it without parsing the payload again.
       const vaultId = denormalizeFireblocksWalletId(target.wallet_id);
-      // Rules naming the native asset (or any asset) decide the result on their
-      // own; the USDC asset id only matters when a rule names some other asset,
-      // which may be the USDC rule the wallet's coverage question turns on.
-      const native = inspectFireblocksPolicy(policy.value, vaultId, [credential.assetId]);
-      const scope = fireblocksRuleScope(policy.value, vaultId, [credential.assetId]);
-      if (scope === "native") return native;
-      if (scope === "unknown") {
-        // A rule the asset list cannot name may still let the credential move
-        // funds alone, so absence is not proven; re-judging without an asset
-        // list keeps every finding the readable rules prove.
-        return inspectFireblocksPolicy(policy.value, vaultId, null);
-      }
-      // An ungated rule the native list already judged (the native asset or a
-      // wildcard) proves the credential can move funds alone; no token catalogue
-      // can revise that finding, so report it before the optional USDC
-      // resolution can fail. A missing reading with no rule judged — an
-      // unrelated asset's allow rule — waits for the combined check.
-      if (fireblocksUngatedRuleJudged(policy.value, vaultId, [credential.assetId])) return native;
-      const mint = wellKnownMint("USDC", currentClusterScope().cluster);
-      if (!mint) throw new Error("No canonical USDC mint for this cluster");
-      const usdc = await resolveFireblocksTransferAsset(
-        proposalRuntime,
-        credential,
-        credential.assetId,
-        mint
-      );
-      // The native and USDC rules must be judged together: an allow rule without
-      // approvers on either asset means the credential can move funds alone, and a
-      // gated rule on one asset must not hide an ungated rule on the other.
-      return inspectFireblocksPolicy(policy.value, vaultId, [credential.assetId, usdc.id]);
+      // Transfers, RAW signing and program calls are judged apart: SDP signs
+      // recurring payments, batches and Earn through the last two.
+      const operations: FireblocksOperationResults = {
+        transfer: await transferVerdict(policy.value, vaultId, credential),
+        ...inspectFireblocksSigningPolicy(policy.value, vaultId),
+      };
+      return { result: worstPolicyResult(Object.values(operations)), operations };
     } catch (error) {
       // The error's class tells a credential-store failure from a provider read
       // failure; provider bodies, credentials, secrets and policy contents are
@@ -114,25 +138,35 @@ async function inspectBatch(
         },
         "Custody provider policy inspection failed"
       );
-      return { status: "unknown", reason: "provider_unavailable" };
+      return { result: { status: "unknown", reason: "provider_unavailable" } };
     }
   };
   // One Privy read per wallet, one Fireblocks policy read per credential. The bound keeps
   // a slow provider from holding the whole batch open for minutes. The inspect closure
   // observes every failure, so the bounded map cannot reject.
   const results = await mapWithConcurrency(targets, PROVIDER_READ_CONCURRENCY, inspect);
-  return results.map((result, index) => ({
+  return results.map((observation, index) => ({
     // SAFETY: mapWithConcurrency returns one result per target in input order.
     target: targets[index] as PolicyCheckTarget,
-    result,
+    ...observation,
   }));
+}
+
+/** Each operation's status and reason, for the log line and the audit entry. */
+function operationStatuses(operations: FireblocksOperationResults) {
+  return Object.fromEntries(
+    Object.entries(operations).map(([operation, { status, reason }]) => [
+      operation,
+      { status, reason },
+    ])
+  );
 }
 
 async function checkPolicies(env: Env, scope: PolicyCheckScope) {
   const audit = createSystemAuditService(env);
   const targets = await new CustodyPolicyStore(getDb(env)).claim(scope, 25);
   const results = await inspectBatch(env, targets);
-  for (const { target, result } of results) {
+  for (const { target, result, operations } of results) {
     const check: ProviderPolicyCheck = { ...result, checkedAt: new Date().toISOString() };
     // The ledger keeps observations that change the picture: a changed
     // observation and its audit entry commit in one audited write, which holds
@@ -160,6 +194,7 @@ async function checkPolicies(env: Env, scope: PolicyCheckScope) {
                     provider: target.provider,
                     environment: scope.environment,
                     ...check,
+                    ...(operations ? { operations: operationStatuses(operations) } : {}),
                   },
                   status: "success",
                 }
@@ -180,6 +215,7 @@ async function checkPolicies(env: Env, scope: PolicyCheckScope) {
           policyStatus: check.status,
           policyMissing: check.status === "missing" ? 1 : 0,
           reason: check.reason,
+          ...(operations ? { operations: operationStatuses(operations) } : {}),
         },
         "Custody provider policy observation"
       );

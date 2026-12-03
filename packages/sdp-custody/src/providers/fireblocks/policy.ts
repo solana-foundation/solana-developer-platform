@@ -24,10 +24,12 @@ export function parseFireblocksPolicy(value: unknown): FireblocksPolicyEnvelope 
   const parsed = policySchema.safeParse(value);
   return parsed.success ? parsed.data : null;
 }
-/** A Transfer rule's asset selector is the provider's asset id or `*`. */
+/** A rule's asset selector is the provider's asset id or `*`. */
 const transferRuleSchema = z.object({
   asset: z.string(),
   src: z.unknown().optional(),
+  dst: z.unknown().optional(),
+  dstAddressType: z.string().optional(),
   action: z.string(),
   // Fireblocks keeps `type: TRANSFER` fixed and names the operation here instead;
   // absent is the legacy default (transfers between accounts).
@@ -35,32 +37,92 @@ const transferRuleSchema = z.object({
   authorizers: z.array(z.string()).optional(),
   authorizersCount: z.number().optional(),
   authorizationGroups: z.object({ groups: z.array(z.unknown()).optional() }).optional(),
+  designatedSigner: z.string().optional(),
+  designatedSigners: z
+    .object({ users: z.array(z.string()).optional(), groups: z.array(z.string()).optional() })
+    .optional(),
 });
+type PolicyRule = z.infer<typeof transferRuleSchema>;
 
 /**
- * Whether a parsed rule governs account transfers, the only operation this check
- * speaks about. A `transactionType` naming anything else (raw signing, contract
- * calls, staking, …) puts the rule out of scope rather than in the verdict; `*`
- * governs every operation, transfers included.
+ * The operations SDP signs through on a Fireblocks vault: direct transfers, and the
+ * sign-only RAW and program-call requests behind recurring payments, batches and Earn.
  */
-function isTransferOperation(rule: z.infer<typeof transferRuleSchema>): boolean {
-  return (
-    rule.transactionType === undefined ||
-    rule.transactionType === "TRANSFER" ||
-    rule.transactionType === "*"
-  );
+export const FIREBLOCKS_POLICY_OPERATIONS = ["transfer", "raw", "program_call"] as const;
+export type FireblocksPolicyOperation = (typeof FIREBLOCKS_POLICY_OPERATIONS)[number];
+
+/** Each operation's own verdict; the wallet reports the worst of them. */
+export type FireblocksOperationResults = Record<FireblocksPolicyOperation, PolicyResult>;
+
+/**
+ * Whether a parsed rule governs `operation`. A `transactionType` naming anything
+ * else (contract calls, staking, …) puts the rule out of scope rather than in the
+ * verdict; `*` governs every operation.
+ */
+function governs(rule: PolicyRule, operation: FireblocksPolicyOperation): boolean {
+  const type = rule.transactionType;
+  if (type === "*") return true;
+  switch (operation) {
+    case "transfer":
+      return type === undefined || type === "TRANSFER";
+    case "raw":
+      return type === "RAW";
+    case "program_call":
+      return type === "PROGRAM_CALL";
+    default: {
+      const exhaustive: never = operation;
+      throw new Error(`Unhandled Fireblocks policy operation: ${exhaustive}`);
+    }
+  }
+}
+
+/** Whether an `ALLOW` rule names who signs: a designated user or group. */
+function hasDesignatedSigner(rule: PolicyRule): boolean {
+  if (rule.designatedSigner?.trim()) return true;
+  const signers = rule.designatedSigners;
+  return (signers?.users?.length ?? 0) > 0 || (signers?.groups?.length ?? 0) > 0;
 }
 
 /**
- * Whether a matching rule stops SDP's credential from moving funds alone.
- * A `2-TIER` action requires approvers by definition and `BLOCK` allows nothing;
- * an `ALLOW` rule needs no additional approvals however its approver fields are
- * populated. Unrecognised action terms return `null` and keep the rule unknown.
+ * Whether a Transfer rule limits where funds may go: whitelisted addresses only, or
+ * destination selectors that name specific accounts. Absent or wildcard destinations
+ * limit nothing; destination selectors that cannot be read return `null`.
  */
-function ruleRequiresApproval(rule: z.infer<typeof transferRuleSchema>): boolean | null {
-  if (rule.action === "2-TIER" || rule.action === "BLOCK") return true;
-  if (rule.action === "ALLOW") return false;
-  return null;
+function limitsDestinations(rule: PolicyRule): boolean | null {
+  if (rule.dstAddressType === "WHITELISTED") return true;
+  if (rule.dst === undefined) return false;
+  const dst = z.object({ ids: z.array(sourceSchema) }).safeParse(rule.dst);
+  if (!dst.success) return null;
+  if (dst.data.ids.length === 0) return false;
+  return dst.data.ids.every((selector) => selector.length > 1 && selector[0] !== "*");
+}
+
+/** Whether every source selector names one specific account rather than any vault. */
+function namesSpecificSources(sources: string[][]): boolean {
+  return sources.every((source) => source.length > 1 && source[0] !== "*");
+}
+
+/**
+ * Whether a matching rule stops SDP's credential from acting without limits.
+ * A `2-TIER` action requires approvers and `BLOCK` allows nothing. An `ALLOW` rule
+ * needs no approval, so it counts only with the limits the policy read can show:
+ * a designated signer, plus, for a transfer, limited destinations, or, for RAW and
+ * program-call signing (whose payload the policy cannot inspect), a source that
+ * names this vault rather than any vault. A bare `ALLOW` is ungated however its
+ * approver fields are populated. Unrecognised terms return `null` and stay unknown.
+ */
+function ruleGate(
+  rule: PolicyRule,
+  operation: FireblocksPolicyOperation,
+  sources: string[][]
+): "gated" | "ungated" | null {
+  if (rule.action === "2-TIER" || rule.action === "BLOCK") return "gated";
+  if (rule.action !== "ALLOW") return null;
+  if (!hasDesignatedSigner(rule)) return "ungated";
+  if (operation !== "transfer") return namesSpecificSources(sources) ? "gated" : "ungated";
+  const destinations = limitsDestinations(rule);
+  if (destinations === null) return null;
+  return destinations ? "gated" : "ungated";
 }
 
 /** Whether a rule's source tuples select the vault. Unreadable selectors stay unknown. */
@@ -84,8 +146,8 @@ function sourceMatchesVault(
 
 /**
  * What a wallet's Transfer rules depend on, judged without the token catalogue.
- * Rules whose `transactionType` names another operation (raw signing, contract
- * calls, …) govern transfers' neighbors, not transfers, and are ignored.
+ * Rules for other operations (RAW and program-call signing are judged on their own,
+ * by {@link inspectFireblocksSigningPolicy}) do not enter this walk.
  * - `native`: every rule names `assets` (or `*`), another vault, or is plainly
  *   absent, so inspecting the native asset alone already decides the wallet.
  * - `outside`: a matching rule with a recognised action names an asset outside
@@ -141,7 +203,7 @@ function walkTransferRules(
       walk.unknownOutside = true;
       continue;
     }
-    if (!isTransferOperation(transfer.data)) continue;
+    if (!governs(transfer.data, "transfer")) continue;
     const ours =
       assets === null || transfer.data.asset === "*" || assets.includes(transfer.data.asset);
     const src = z.object({ ids: z.array(sourceSchema) }).safeParse(transfer.data.src);
@@ -156,8 +218,8 @@ function walkTransferRules(
       else walk.unknownOutside = true;
     }
     if (!source.matches) continue;
-    const approval = ruleRequiresApproval(transfer.data);
-    if (approval === null) {
+    const gate = ruleGate(transfer.data, "transfer", src.data.ids);
+    if (gate === null) {
       if (ours) walk.unknown = true;
       else walk.unknownOutside = true;
       continue;
@@ -166,43 +228,93 @@ function walkTransferRules(
       walk.outside = true;
       continue;
     }
-    if (approval) walk.gated = true;
+    if (gate === "gated") walk.gated = true;
     else walk.ungated = true;
   }
   return walk;
 }
 
-/**
- * The legacy active-policy API remains supported and returns all Transfer rules in one read.
- * Rules whose `transactionType` names another operation (raw signing, contract calls, …)
- * are out of scope and ignored: this check speaks for transfer coverage only.
- * Source tuples are [id, type, subtype], not [type, id]. Unrecognised selectors stay unknown.
- * A matching rule proves coverage only when it stops SDP's credential from moving funds
- * alone: it must require approval (a `2-TIER` action or a block) or block the
- * transfer. An `ALLOW` rule is ungated whatever approver fields it carries. A null
- * `assets` list judges every readable rule whatever asset it names, keeping proven
- * findings while refusing to report absence past an unreadable rule. Presence says
- * nothing about initiators, limits, destinations or rule order.
- */
-export function inspectFireblocksPolicy(
-  policy: FireblocksPolicyEnvelope,
-  vaultId: string,
-  assets: string[] | null
-): PolicyResult {
-  const walk = walkTransferRules(policy, vaultId, assets);
-  // An allow rule wins over any safer matching rule: the credential could move
-  // funds alone, so the wallet reports missing coverage.
+/** A walk's verdict: an ungated rule wins, then an unreadable one, then a gated one. */
+function verdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown" | "gated">): PolicyResult {
+  // An ungated rule wins over any safer matching rule: the credential could act
+  // without limits, so the operation reports missing coverage.
   if (walk.ungated) return { status: "missing", reason: "no_policy" };
-  // A matching rule that could not be read keeps the wallet's coverage unread,
-  // however the readable rules around it judge.
+  // A matching rule that could not be read keeps the coverage unread, however the
+  // readable rules around it judge.
   if (walk.unknown) return { status: "unknown", reason: "unsupported_response" };
   if (walk.gated) return { status: "present", reason: "policy_detected" };
   return { status: "missing", reason: "no_policy" };
 }
 
 /**
+ * The RAW and program-call verdicts for one vault. These operations sign whatever
+ * SDP sends, whatever asset it moves, so the rule's asset is not judged; a rule that
+ * matches the vault decides as {@link ruleGate} says.
+ */
+export function inspectFireblocksSigningPolicy(
+  policy: FireblocksPolicyEnvelope,
+  vaultId: string
+): Pick<FireblocksOperationResults, "raw" | "program_call"> {
+  const judge = (operation: "raw" | "program_call"): PolicyResult => {
+    const walk = { unknown: false, gated: false, ungated: false };
+    for (const rule of policy.policy.rules) {
+      if (rule.type !== "TRANSFER") continue;
+      const parsed = transferRuleSchema.safeParse(rule);
+      if (!parsed.success) {
+        walk.unknown = true;
+        continue;
+      }
+      if (!governs(parsed.data, operation)) continue;
+      const src = z.object({ ids: z.array(sourceSchema) }).safeParse(parsed.data.src);
+      if (!src.success) {
+        walk.unknown = true;
+        continue;
+      }
+      const source = sourceMatchesVault(src.data.ids, vaultId);
+      if (!source.interpretable) walk.unknown = true;
+      if (!source.matches) continue;
+      const gate = ruleGate(parsed.data, operation, src.data.ids);
+      if (gate === null) walk.unknown = true;
+      else if (gate === "gated") walk.gated = true;
+      else walk.ungated = true;
+    }
+    return verdictOf(walk);
+  };
+  return { raw: judge("raw"), program_call: judge("program_call") };
+}
+
+/** The wallet's one observation: any missing operation wins, then unknown, then present. */
+export function worstPolicyResult(results: PolicyResult[]): PolicyResult {
+  return (
+    results.find((result) => result.status === "missing") ??
+    results.find((result) => result.status === "unknown") ?? {
+      status: "present",
+      reason: "policy_detected",
+    }
+  );
+}
+
+/**
+ * The Transfer verdict for one vault. The legacy active-policy API returns every rule
+ * in one read; this walk judges the rules that govern transfers ({@link governs}).
+ * Source tuples are [id, type, subtype], not [type, id]. Unrecognised selectors stay
+ * unknown. A matching rule proves coverage when it requires approval (`2-TIER`),
+ * blocks, or is an `ALLOW` with a designated signer and limited destinations
+ * ({@link ruleGate}). A null `assets` list judges every readable rule whatever asset
+ * it names, keeping proven findings while refusing to report absence past an
+ * unreadable rule. Presence says nothing about initiators, amounts or rule order.
+ */
+export function inspectFireblocksPolicy(
+  policy: FireblocksPolicyEnvelope,
+  vaultId: string,
+  assets: string[] | null
+): PolicyResult {
+  return verdictOf(walkTransferRules(policy, vaultId, assets));
+}
+
+/**
  * Whether the walk for `assets` judged a rule that lets the credential move funds
- * alone (an `ALLOW` on a named asset or a wildcard). That missing
+ * without limits (a bare `ALLOW` on a named asset or a wildcard). That missing
  * reading is the one the token catalogue cannot revise: every other absence the
  * native-only judgement reports may still be overturned by a rule only the
  * catalogue can name.
