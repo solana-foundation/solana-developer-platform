@@ -92,6 +92,21 @@ export async function loadDashboard(): Promise<DashboardData> {
   };
 }
 
+/**
+ * Read known operations in one SDP request, for watching work in flight
+ * without the full dashboard read. SDP drops IDs the demo wallet does not own.
+ *
+ * @param ids - Operation IDs the page is watching, at most 100.
+ * @returns The demo wallet's operations among them.
+ */
+export async function loadOperations(ids: readonly string[]) {
+  const owner = await getDemoSigner();
+  return new EmbeddedYieldClient(getConfig()).listOperations(
+    owner.address,
+    ids
+  );
+}
+
 async function getTransactionSigners(): Promise<{
   owner: KeyPairSigner;
   feePayer: KeyPairSigner | undefined;

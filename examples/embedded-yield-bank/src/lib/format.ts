@@ -85,3 +85,21 @@ export function formatTime(value: string): string {
 export function shortAddress(address: string): string {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
+
+/**
+ * A token amount as money when it is the account's token. Anything else, such
+ * as recovered strategy shares, keeps its raw value and mint so it never reads
+ * as dollars.
+ *
+ * @param amount - The amount and its mint.
+ * @param token - The account token.
+ * @returns A display string.
+ */
+export function formatTokenAmount(
+  amount: { mint: string; value: string },
+  token: { mint: string; symbol: string }
+): string {
+  return amount.mint === token.mint
+    ? formatAmount(amount.value, token.symbol)
+    : `${amount.value} (${shortAddress(amount.mint)})`;
+}

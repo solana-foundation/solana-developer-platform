@@ -1,344 +1,92 @@
-import { LoaderCircleIcon } from "lucide-react";
-import { useState } from "react";
-import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import {
-  refreshPreparedOperation,
-  requestOperationCancellation,
-  submitPreparedOperation,
-} from "@/lib/core-api";
-import { type EarnOperation, isOperationActive } from "@/lib/core-operation";
-import { formatAmount, shortAddress } from "@/lib/format";
+import { LandmarkIcon, PiggyBankIcon } from "lucide-react";
+import type { EarnOperation } from "@/lib/core-operation";
+import { formatDate, formatTokenAmount } from "@/lib/format";
+import { isTransferVisible, requestedAmount } from "@/lib/transfer";
+import { TransferBadge, TransferProgressBar } from "./transfer-status";
 
-const STATUS: Record<EarnOperation["status"], string> = {
-  prepared: "Ready for review",
-  queued: "Queued for execution",
-  awaiting_signature: "Waiting for a signature",
-  submitted: "Submitted to Solana",
-  settling: "Waiting for provider settlement",
-  completed: "Completed",
-  failed: "Failed",
-  cancelled: "Cancelled",
-};
-
-const OUTCOME = {
-  delivered: "Delivered",
-  cancelled: "Returned",
-  recovered: "Recovered",
-} as const satisfies Record<
-  NonNullable<NonNullable<EarnOperation["result"]>["settlementOutcome"]>,
-  string
->;
-
-/** Operations retain pending signatures and settlement without inventing paid amounts. */
+/**
+ * Every transfer the customer approved, newest first, each showing where it is.
+ * Selecting one opens it in the transfer dialog.
+ */
 export function OperationActivity({
   operations,
-  strategyName,
-  symbol,
-  tokenMint,
-  onUpdated,
+  confirming,
+  token,
+  onOpen,
 }: {
-  operations: EarnOperation[];
-  strategyName: string;
-  symbol: string;
-  tokenMint: string;
-  onUpdated: () => void;
+  operations: readonly EarnOperation[];
+  confirming: ReadonlySet<string>;
+  token: { mint: string; symbol: string };
+  onOpen: (operation: EarnOperation) => void;
 }) {
-  if (operations.length === 0) return null;
+  const transfers = operations.filter((operation) =>
+    isTransferVisible(operation, confirming.has(operation.id))
+  );
+  if (transfers.length === 0) return null;
   return (
-    <section className="space-y-4">
-      <div className="space-y-1">
-        <h2 className="text-lg font-semibold">Earn activity</h2>
-        <p className="text-sm text-muted-foreground">{strategyName}</p>
-      </div>
-      <div className="divide-y rounded-xl border px-4">
-        {operations.map((operation) => (
-          <OperationRow
+    <section className="flex flex-col gap-3">
+      <h2 className="text-lg font-semibold">Activity</h2>
+      <ul className="divide-y overflow-hidden rounded-2xl border">
+        {transfers.map((operation) => (
+          <TransferRow
             key={operation.id}
             operation={operation}
-            symbol={symbol}
-            tokenMint={tokenMint}
-            onUpdated={onUpdated}
+            token={token}
+            onOpen={onOpen}
           />
         ))}
-      </div>
+      </ul>
     </section>
   );
 }
 
-function OperationRow({
+function TransferRow({
   operation,
-  symbol,
-  tokenMint,
-  onUpdated,
+  token,
+  onOpen,
 }: {
   operation: EarnOperation;
-  symbol: string;
-  tokenMint: string;
-  onUpdated: () => void;
+  token: { mint: string; symbol: string };
+  onOpen: (operation: EarnOperation) => void;
 }) {
-  const next = operation.nextAction;
-  const canSubmit =
-    next?.type === "sign_transaction" || next?.type === "submit";
-  const expired =
-    operation.terms.expiresAt !== null &&
-    Date.parse(operation.terms.expiresAt) <= Date.now();
-  const settled = operation.result?.settledAmount;
+  const deposit = operation.kind === "earn.deposit";
+  const Icon = deposit ? PiggyBankIcon : LandmarkIcon;
   const format = (amount: { mint: string; value: string }) =>
-    amount.mint === tokenMint
-      ? formatAmount(amount.value, symbol)
-      : `${amount.value} (${shortAddress(amount.mint)})`;
-
-  const { busy, act } = useOperationActions(operation, onUpdated);
-
-  const requested = requestedAmount(operation, format);
-
+    formatTokenAmount(amount, token);
+  // Completed rows show what settled; recovered shares never read as dollars.
+  const settled =
+    operation.status === "completed" ? operation.result?.settledAmount : null;
+  const amount =
+    settled && settled.mint === token.mint
+      ? format(settled)
+      : requestedAmount(operation, format);
   return (
-    <article className="space-y-3 py-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <span className="font-medium">
-          {operation.kind === "earn.deposit" ? "Deposit" : "Withdrawal"}:{" "}
-          {requested}
+    <li className="relative animate-in fade-in-0 slide-in-from-top-1 duration-300 ease-out">
+      <button
+        type="button"
+        className="flex w-full items-center gap-3 px-4 py-3.5 text-left outline-none transition-colors hover:bg-muted/60 focus-visible:bg-muted/60"
+        onClick={() => onOpen(operation)}
+      >
+        <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-muted">
+          <Icon className="size-4" />
         </span>
-        <span className="text-sm text-muted-foreground">
-          {STATUS[operation.status]}
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="truncate text-sm font-medium">
+            {deposit ? "To savings" : "To checking"}
+          </span>
+          <span className="truncate text-xs text-muted-foreground">
+            {formatDate(operation.createdAt)}
+          </span>
         </span>
+        <span className="flex shrink-0 flex-col items-end gap-1">
+          <span className="text-sm font-medium tabular-nums">{amount}</span>
+          <TransferBadge operation={operation} />
+        </span>
+      </button>
+      {/* Drawn over the row's padding, so it comes and goes without moving anything. */}
+      <div className="pointer-events-none absolute inset-x-4 bottom-1.5">
+        <TransferProgressBar operation={operation} />
       </div>
-      {operation.terms.description ? (
-        <p className="text-sm text-muted-foreground">
-          {operation.terms.description}
-        </p>
-      ) : null}
-      {settled ? (
-        <p className="text-sm">
-          {OUTCOME[operation.result?.settlementOutcome ?? "delivered"]}:{" "}
-          {format(settled)}
-        </p>
-      ) : null}
-      {canSubmit ? (
-        <OperationTerms operation={operation} format={format} />
-      ) : null}
-      {operation.status === "prepared" && next?.type === "select_option" ? (
-        <label className="flex flex-col gap-1 text-sm">
-          Withdrawal route
-          <select
-            className="rounded-md border bg-background p-2"
-            value=""
-            disabled={busy}
-            onChange={(event) => void act("refresh", event.target.value)}
-          >
-            <option value="" disabled>
-              Choose withdrawal route
-            </option>
-            {operation.terms.options.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-      ) : null}
-      <OperationProgress
-        operation={operation}
-        canSubmit={canSubmit}
-        expired={expired}
-      />
-      {operation.error ? (
-        <p className="text-sm text-destructive" role="alert">
-          {operation.error.message}
-        </p>
-      ) : null}
-      <OperationActions
-        operation={operation}
-        busy={busy}
-        expired={expired}
-        onAction={act}
-      />
-    </article>
+    </li>
   );
-}
-
-function OperationActions({
-  operation,
-  busy,
-  expired,
-  onAction,
-}: {
-  operation: EarnOperation;
-  busy: boolean;
-  expired: boolean;
-  onAction: (action: "submit" | "cancel" | "refresh") => Promise<void>;
-}) {
-  if (!isOperationActive(operation)) return null;
-  const next = operation.nextAction;
-  const canSubmit =
-    next?.type === "submit" || next?.type === "sign_transaction";
-  return (
-    <div className="flex flex-wrap justify-end gap-2">
-      {operation.canCancel ? (
-        <Button
-          variant="outline"
-          size="sm"
-          disabled={busy}
-          onClick={() => void onAction("cancel")}
-        >
-          Cancel
-        </Button>
-      ) : null}
-      {operation.status === "prepared" && next?.type === "refresh" ? (
-        <Button
-          size="sm"
-          disabled={busy}
-          onClick={() => void onAction("refresh")}
-        >
-          Refresh terms
-        </Button>
-      ) : null}
-      {canSubmit ? (
-        <Button
-          size="sm"
-          disabled={busy || expired}
-          aria-busy={busy}
-          onClick={() => void onAction("submit")}
-        >
-          {busy ? (
-            <LoaderCircleIcon className="animate-spin" aria-hidden="true" />
-          ) : null}
-          Confirm and submit
-        </Button>
-      ) : null}
-    </div>
-  );
-}
-
-type FormatAmount = (amount: { mint: string; value: string }) => string;
-
-function requestedAmount(
-  operation: EarnOperation,
-  format: FormatAmount
-): string {
-  const input = operation.terms.inputAmount;
-  if (input) return format(input);
-  if (operation.intent.kind === "earn.deposit")
-    return format(operation.intent.amount);
-  const { amount } = operation.intent;
-  if (amount.kind === "all") return "All holdings";
-  if (amount.kind === "shares") return `${amount.value} shares`;
-  return amount.mint && amount.value
-    ? format({ mint: amount.mint, value: amount.value })
-    : "Withdrawal";
-}
-
-function quotedFees(operation: EarnOperation, format: FormatAmount): string {
-  const { fees } = operation.terms;
-  if (fees === null) return "Not yet known";
-  return fees.length ? fees.map(format).join(", ") : "No quoted fees";
-}
-
-function OperationTerms({
-  operation,
-  format,
-}: {
-  operation: EarnOperation;
-  format: FormatAmount;
-}) {
-  return (
-    <dl className="space-y-1 text-sm text-muted-foreground">
-      {operation.terms.estimate ? (
-        <div className="flex justify-between">
-          <dt>Estimated proceeds</dt>
-          <dd>{format(operation.terms.estimate)}</dd>
-        </div>
-      ) : null}
-      {operation.terms.minimum ? (
-        <div className="flex justify-between">
-          <dt>Minimum proceeds</dt>
-          <dd>{format(operation.terms.minimum)}</dd>
-        </div>
-      ) : null}
-      <div className="flex justify-between">
-        <dt>Quoted fees</dt>
-        <dd>{quotedFees(operation, format)}</dd>
-      </div>
-    </dl>
-  );
-}
-
-function OperationProgress({
-  operation,
-  canSubmit,
-  expired,
-}: {
-  operation: EarnOperation;
-  canSubmit: boolean;
-  expired: boolean;
-}) {
-  const next = operation.nextAction;
-  return (
-    <>
-      {next?.type === "sign_in_provider" ? (
-        <p className="text-sm text-muted-foreground">{next.instructions}</p>
-      ) : null}
-      {next?.type === "wait" ? (
-        <p className="text-sm text-muted-foreground">{next.reason}</p>
-      ) : null}
-      {operation.status === "settling" ? (
-        <p className="text-sm text-muted-foreground">
-          A request has been submitted. The provider has not confirmed delivery.
-        </p>
-      ) : null}
-      {canSubmit && expired ? (
-        <p className="text-sm text-muted-foreground">
-          These terms expired. Wait for the operation to offer refreshed terms.
-        </p>
-      ) : null}
-    </>
-  );
-}
-
-function performOperationAction(
-  operation: EarnOperation,
-  action: "submit" | "cancel" | "refresh",
-  optionId: string | undefined
-): Promise<EarnOperation> {
-  switch (action) {
-    case "submit":
-      return submitPreparedOperation(operation);
-    case "refresh":
-      return refreshPreparedOperation(operation, optionId);
-    case "cancel":
-      return requestOperationCancellation(operation);
-    default: {
-      const unknownAction: never = action;
-      throw new Error(`Unknown operation action: ${unknownAction}`);
-    }
-  }
-}
-
-function useOperationActions(operation: EarnOperation, onUpdated: () => void) {
-  const [busy, setBusy] = useState(false);
-  async function act(
-    action: "submit" | "cancel" | "refresh",
-    optionId?: string
-  ) {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const updated = await performOperationAction(operation, action, optionId);
-      if (updated.status === "failed")
-        throw new Error(updated.error?.message ?? "Execution failed");
-      toast.info(STATUS[updated.status]);
-      onUpdated();
-    } catch (error) {
-      toast.error(
-        error instanceof Error
-          ? error.message
-          : "Could not update this operation"
-      );
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return { busy, act };
 }

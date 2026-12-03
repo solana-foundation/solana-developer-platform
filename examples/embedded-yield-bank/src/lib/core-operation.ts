@@ -104,3 +104,23 @@ export type EarnOperation = z.infer<typeof coreOperationSchema>;
 export function isOperationActive(operation: EarnOperation): boolean {
   return !["completed", "failed", "cancelled"].includes(operation.status);
 }
+
+const IN_FLIGHT_STATUSES: ReadonlySet<EarnOperation["status"]> = new Set([
+  "queued",
+  "awaiting_signature",
+  "submitted",
+  "settling",
+]);
+
+/**
+ * Whether a status is approved work SDP is still finishing. A preparation
+ * moves nothing until the customer confirms it, so it is never in flight.
+ */
+export function isInFlightStatus(status: EarnOperation["status"]): boolean {
+  return IN_FLIGHT_STATUSES.has(status);
+}
+
+/** Approved work SDP is still finishing. */
+export function isOperationInFlight(operation: EarnOperation): boolean {
+  return isInFlightStatus(operation.status);
+}

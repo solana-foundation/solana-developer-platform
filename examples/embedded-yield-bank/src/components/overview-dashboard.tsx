@@ -4,46 +4,82 @@ import {
   PiggyBankIcon,
   RefreshCwIcon,
 } from "lucide-react";
-import type { ComponentType, SVGProps } from "react";
+import {
+  type ComponentType,
+  type ReactNode,
+  type SVGProps,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { type EarnOperation, isOperationActive } from "@/lib/core-operation";
+import type {
+  DashboardController,
+  TransferDirection,
+} from "@/hooks/use-dashboard-controller";
+import { useTweenedNumber } from "@/hooks/use-tweened-number";
+import {
+  type EarnOperation,
+  isInFlightStatus,
+  isOperationActive,
+} from "@/lib/core-operation";
 import {
   formatAmount,
   formatApy,
   formatDate,
   formatTime,
+  formatTokenAmount,
   roundsToZero,
   shortAddress,
 } from "@/lib/format";
 import { canDeposit } from "@/lib/strategy";
+import {
+  isTransferVisible,
+  requestedAmount,
+  transferProgress,
+} from "@/lib/transfer";
 import { cn } from "@/lib/utils";
-import type { DashboardData, WithdrawalIntent } from "@/types";
+import type { DashboardData } from "@/types";
 import { OperationActivity } from "./operation-activity";
-import { TransferDialog } from "./transfer-dialog";
+import { TransferDialog, type TransferFlow } from "./transfer-dialog";
 
 interface OverviewDashboardProps {
   data: DashboardData;
   refreshing: boolean;
-  busy: boolean;
   onRefresh: () => void;
-  onDeposit: (amount: string) => Promise<void>;
-  onWithdraw: (input: WithdrawalIntent) => Promise<void>;
+  actions: Pick<
+    DashboardController,
+    "confirming" | "prepare" | "chooseRoute" | "discard" | "confirm"
+  >;
 }
 
 export function OverviewDashboard({
   data,
   refreshing,
-  busy,
   onRefresh,
-  onDeposit,
-  onWithdraw,
+  actions,
 }: OverviewDashboardProps) {
   const { token, checking, savings, wallet, connection } = data;
   const { strategy } = savings;
-  const settling = data.operations.filter(isOperationActive);
-  const earningsUpdating = settling.length > 0;
+  const [flow, setFlow] = useState<TransferFlow>();
+  const [open, setOpen] = useState(false);
+  const moving = data.operations.filter(
+    (operation) =>
+      isTransferVisible(operation, actions.confirming.has(operation.id)) &&
+      transferProgress(operation).outcome === "pending"
+  );
+  useSettledToasts(data.operations, open, token);
+
+  function openTransfer(direction: TransferDirection, operationId?: string) {
+    setFlow((current) => ({
+      session: (current?.session ?? 0) + 1,
+      direction,
+      operationId,
+    }));
+    setOpen(true);
+  }
 
   async function copyWalletAddress() {
     try {
@@ -94,33 +130,33 @@ export function OverviewDashboard({
             </button>
           </div>
           <span className="text-5xl font-semibold tracking-[-0.045em] tabular-nums sm:text-6xl">
-            {formatAmount(data.total ?? checking.balance, token.symbol)}
+            <TweenedAmount
+              value={data.total ?? checking.balance}
+              symbol={token.symbol}
+            />
           </span>
           {/* Fixed height so the buttons below never jump when this toggles. */}
-          <TotalBalanceStatus settling={settling} total={data.total} />
+          <TotalBalanceStatus
+            moving={moving}
+            total={data.total}
+            token={token}
+          />
         </div>
         <div className="flex flex-wrap gap-2">
-          <TransferDialog
-            direction="to-savings"
-            symbol={token.symbol}
-            available={checking.balance}
-            strategy={strategy}
-            busy={busy}
+          <TransferButton
+            label="Move to savings"
+            variant="default"
             disabledReason={depositDisabledReason(
               canDeposit(strategy),
               checking.balance
             )}
-            onSubmit={(input) => onDeposit(input.amount)}
+            onClick={() => openTransfer("to-savings")}
           />
-          <TransferDialog
-            direction="to-checking"
+          <TransferButton
+            label="Move to checking"
             variant="outline"
-            symbol={token.symbol}
-            available={savings.balance}
-            strategy={strategy}
-            busy={busy}
             disabledReason={withdrawDisabledReason(savings)}
-            onSubmit={onWithdraw}
+            onClick={() => openTransfer("to-checking")}
           />
         </div>
       </section>
@@ -129,7 +165,9 @@ export function OverviewDashboard({
         <AccountCard
           icon={LandmarkIcon}
           name="Checking"
-          amount={formatAmount(checking.balance, token.symbol)}
+          amount={
+            <TweenedAmount value={checking.balance} symbol={token.symbol} />
+          }
           detail="Available now"
           footer={`${token.symbol} on Solana`}
         />
@@ -141,18 +179,28 @@ export function OverviewDashboard({
               ? (strategy.rate.value ?? undefined)
               : strategy.currentApy
           )}
-          amount={savingsBalance(savings.balance, token.symbol)}
-          {...savingsDetail(savings, token.symbol, earningsUpdating)}
+          amount={
+            savings.balance === undefined ? (
+              "—"
+            ) : (
+              <TweenedAmount value={savings.balance} symbol={token.symbol} />
+            )
+          }
+          {...savingsDetail(savings, token.symbol, moving.length > 0)}
           footer={savingsFooter(savings)}
         />
       </section>
 
       <OperationActivity
         operations={data.operations}
-        strategyName={strategy.name}
-        symbol={token.symbol}
-        tokenMint={token.mint}
-        onUpdated={onRefresh}
+        confirming={actions.confirming}
+        token={token}
+        onOpen={(operation) =>
+          openTransfer(
+            operation.kind === "earn.deposit" ? "to-savings" : "to-checking",
+            operation.id
+          )
+        }
       />
 
       <footer className="flex flex-wrap items-center gap-x-2 border-t pt-5 text-xs text-muted-foreground">
@@ -163,23 +211,117 @@ export function OverviewDashboard({
         <Dot />
         Updated {formatTime(connection.checkedAt)}
       </footer>
+
+      {flow ? (
+        <TransferDialog
+          key={flow.session}
+          flow={flow}
+          open={open}
+          onOpenChange={setOpen}
+          data={data}
+          actions={actions}
+        />
+      ) : null}
     </div>
   );
 }
 
-function TotalBalanceStatus({
-  settling,
-  total,
+/** A balance that glides to each new reading. */
+function TweenedAmount({ value, symbol }: { value: string; symbol: string }) {
+  const shown = useTweenedNumber(Number(value));
+  return formatAmount(String(shown), symbol);
+}
+
+/**
+ * Tell the customer when a transfer they are not watching finishes. The open
+ * dialog already shows its own outcome.
+ */
+function useSettledToasts(
+  operations: readonly EarnOperation[],
+  dialogOpen: boolean,
+  token: DashboardData["token"]
+) {
+  const seen = useRef<Map<string, EarnOperation["status"]> | null>(null);
+  useEffect(() => {
+    const previous = seen.current;
+    seen.current = new Map(
+      operations.map((operation) => [operation.id, operation.status])
+    );
+    if (previous === null || dialogOpen) return;
+    for (const operation of operations) {
+      const before = previous.get(operation.id);
+      if (
+        before === undefined ||
+        !isInFlightStatus(before) ||
+        isOperationActive(operation)
+      )
+        continue;
+      const amount = requestedAmount(operation, (value) =>
+        formatTokenAmount(value, token)
+      );
+      const destination =
+        operation.kind === "earn.deposit" ? "savings" : "checking";
+      if (operation.status === "completed")
+        toast.success(`Moved ${amount} to ${destination}`);
+      else if (operation.status === "failed")
+        toast.error("Transfer failed", {
+          description: operation.error?.message,
+        });
+      else toast.info(`Transfer to ${destination} returned`);
+    }
+  }, [operations, dialogOpen, token]);
+}
+
+function TransferButton({
+  label,
+  variant,
+  disabledReason,
+  onClick,
 }: {
-  settling: EarnOperation[];
-  total?: string;
+  label: string;
+  variant?: "default" | "outline";
+  disabledReason: string | undefined;
+  onClick: () => void;
 }) {
-  if (settling.length) {
+  const button = (
+    <Button
+      type="button"
+      variant={variant}
+      size="lg"
+      className="px-4"
+      disabled={Boolean(disabledReason)}
+      onClick={onClick}
+    >
+      {label}
+    </Button>
+  );
+  return disabledReason ? (
+    <span className="inline-flex" title={disabledReason}>
+      {button}
+    </span>
+  ) : (
+    button
+  );
+}
+
+function TotalBalanceStatus({
+  moving,
+  total,
+  token,
+}: {
+  moving: EarnOperation[];
+  total?: string;
+  token: DashboardData["token"];
+}) {
+  if (moving.length) {
     return (
       <span className="flex min-h-5 items-center text-sm text-muted-foreground">
-        <Badge variant="outline" className="status-warning">
+        <Badge
+          variant="outline"
+          className="status-warning animate-in fade-in-0 duration-200"
+        >
           <span className="status-dot status-dot-live" />
-          {settlingCopy(settling)}
+          {movingCopy(moving, token)}
         </Badge>
       </span>
     );
@@ -193,6 +335,21 @@ function TotalBalanceStatus({
   );
 }
 
+function movingCopy(
+  moving: EarnOperation[],
+  token: DashboardData["token"]
+): string {
+  const [operation] = moving;
+  if (moving.length > 1 || !operation)
+    return `${moving.length} transfers in progress`;
+  const amount = requestedAmount(operation, (value) =>
+    formatTokenAmount(value, token)
+  );
+  return operation.kind === "earn.deposit"
+    ? `Moving ${amount} to savings`
+    : `Moving ${amount} to checking`;
+}
+
 function depositDisabledReason(
   depositsOpen: boolean,
   checkingBalance: string
@@ -200,10 +357,6 @@ function depositDisabledReason(
   if (!depositsOpen) return "Savings is not accepting deposits right now";
   if (checkingBalance === "0") return "Add funds to checking first";
   return undefined;
-}
-
-function savingsBalance(balance: string | undefined, symbol: string): string {
-  return balance === undefined ? "—" : formatAmount(balance, symbol);
 }
 
 function withdrawDisabledReason(
@@ -223,15 +376,6 @@ function savingsFooter(savings: DashboardData["savings"]): string {
     ? `observed ${formatDate(new Date(timestamp).toISOString())}`
     : "observation time unavailable";
   return `${strategy.name} · Provider-reported APY, ${observation}`;
-}
-
-function settlingCopy(pending: EarnOperation[]): string {
-  const [operation] = pending;
-  if (pending.length > 1 || !operation)
-    return `${pending.length} transfers in progress`;
-  return operation.kind === "earn.deposit"
-    ? "Transfer to savings in progress"
-    : "Transfer to checking in progress";
 }
 
 function Dot() {
@@ -271,13 +415,13 @@ function AccountCard({
   icon: ComponentType<SVGProps<SVGSVGElement>>;
   name: string;
   badge?: string;
-  amount: string;
+  amount: ReactNode;
   detail: string;
   positive?: boolean;
   footer: string;
 }) {
   return (
-    <div className="flex flex-col gap-6 rounded-2xl border p-5">
+    <div className="flex min-w-0 flex-col gap-6 rounded-2xl border p-5">
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <span className="flex size-8 items-center justify-center rounded-full bg-muted">
