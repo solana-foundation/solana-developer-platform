@@ -17,7 +17,6 @@ import { TableCell } from "@sdp/ui/table";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "@solana/design-system/table";
 import { ChevronRightIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { AnimatePresence, useReducedMotion } from "motion/react";
-import Link from "next/link";
 import { Fragment, type ReactNode, useMemo, useState } from "react";
 import { EmbeddedYieldPortfolioSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/markets/truncate-middle";
@@ -25,6 +24,7 @@ import {
   PAYMENTS_TABLE_CELL,
   PAYMENTS_TABLE_HEAD,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-table";
+import { DashboardTabLink } from "@/components/dashboard-tab-link";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { RecordBlock, RecordStack } from "@/components/refresh-record";
 import type { MessageKey } from "@/i18n/messages";
@@ -498,7 +498,14 @@ function PortfolioByStrategy({
   );
 }
 
-export function EmbeddedYieldDashboard({ configureHref }: { configureHref: string }) {
+/**
+ * Earn's Customers tab: the yield held in customer wallets, by strategy.
+ *
+ * @param props - The tab props.
+ * @param props.integrationHref - The Integration tab, where the empty state's Integrate leads.
+ * @returns The customers portfolio.
+ */
+export function EmbeddedYieldDashboard({ integrationHref }: { integrationHref: string }) {
   const t = useTranslations();
   const href = useProjectHref();
   const cluster = useSolanaCluster();
@@ -512,8 +519,7 @@ export function EmbeddedYieldDashboard({ configureHref }: { configureHref: strin
 
   let content: ReactNode;
   if (!summary) {
-    // No Integrate of its own: the header's stays on screen here, and only the zero-position
-    // state moves that action into its body (`hidesPageAction`).
+    // A failed read offers no Integrate: the Integration tab stays one click away in the header.
     content = (
       <ListEmptyState
         description={t("DashboardMarkets.embeddedYield.portfolioErrorDescription")}
@@ -530,13 +536,12 @@ export function EmbeddedYieldDashboard({ configureHref }: { configureHref: strin
         <ListEmptyState
           action={
             <Button asChild>
-              <Link href={href(configureHref)}>
+              <DashboardTabLink href={href(integrationHref)}>
                 {t("DashboardMarkets.embeddedYield.configureShort")}
-              </Link>
+              </DashboardTabLink>
             </Button>
           }
           description={t("DashboardMarkets.embeddedYield.introDescription")}
-          hidesPageAction
           message={t("DashboardMarkets.embeddedYield.introTitle")}
         />
       </div>

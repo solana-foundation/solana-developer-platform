@@ -530,7 +530,14 @@ function TreasuryWalletTile({
   );
 }
 
-function TreasuryWallets({
+/**
+ * Earn's Cash tab: the custody wallets that fund deposits, each with its cash and what it has
+ * deployed. Nothing renders where the deployment does not run custody.
+ *
+ * @param props - The block props.
+ * @returns The custody wallets block, or null without custody.
+ */
+export function TreasuryWallets({
   allocation,
   failed,
   isLoading,
@@ -1382,7 +1389,6 @@ function TreasuryStrategies({
 }
 
 interface TreasuryWorkspaceContentProps {
-  activeWallets: readonly EarnFundingWallet[];
   allocation: TreasuryAllocation;
   catalogueFailed: boolean;
   catalogueLoading: boolean;
@@ -1408,16 +1414,15 @@ interface TreasuryWorkspaceContentProps {
   balancesRefreshing: boolean;
   vaultDeposits: readonly TrackedVaultDeposit[];
   vaultWithdrawals: readonly TrackedVaultWithdrawal[];
-  walletsFailed: boolean;
-  walletsLoading: boolean;
+  /** The custody wallets, to name each position's wallet. */
+  wallets: readonly EarnFundingWallet[];
 }
 
 /**
- * Treasury's page, in the page column the shell titles: the summary, the custody wallets that
- * fund it, open positions and the strategies available to deposit into.
+ * Earn's Strategies tab, in the page column the shell titles: the summary, open positions and
+ * the strategies available to deposit into. The custody wallets that fund them are the Cash tab.
  */
 export function TreasuryWorkspaceContent({
-  activeWallets,
   allocation,
   catalogueFailed,
   catalogueLoading,
@@ -1440,8 +1445,7 @@ export function TreasuryWorkspaceContent({
   balancesRefreshing,
   vaultDeposits,
   vaultWithdrawals,
-  walletsFailed,
-  walletsLoading,
+  wallets,
 }: TreasuryWorkspaceContentProps) {
   return (
     <RecordStack>
@@ -1451,13 +1455,6 @@ export function TreasuryWorkspaceContent({
         isLoading={summaryLoading}
         refreshing={balancesRefreshing}
       />
-      <TreasuryWallets
-        allocation={allocation}
-        failed={walletsFailed}
-        isLoading={walletsLoading}
-        refreshing={balancesRefreshing}
-        wallets={activeWallets}
-      />
       <TreasuryPositions
         balanceOf={balanceOf}
         deposits={vaultDeposits}
@@ -1466,7 +1463,7 @@ export function TreasuryWorkspaceContent({
         onWithdraw={onWithdrawPosition}
         positions={positions}
         unrecordedShareMints={allocation.unrecordedShareMints}
-        wallets={activeWallets}
+        wallets={wallets}
         withdrawals={vaultWithdrawals}
       />
       <TreasuryStrategies

@@ -17,14 +17,12 @@ import {
   CurrentIssuanceDetailSkeleton,
   CurrentIssuancePageSkeleton,
 } from "@/app/(session)/dashboard/[projectId]/issuance/issuance-route-skeletons";
+import { EarnPageSkeleton } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-page-skeleton";
 import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
   DvpTradesSkeleton,
-  EarnIntegrationGuideSkeleton,
-  EmbeddedYieldPortfolioSkeleton,
   MarketsLandingFlagsSkeleton,
-  TreasurySolutionsSkeleton,
 } from "@/app/(session)/dashboard/[projectId]/markets/markets-route-skeletons";
 import {
   AccountPageSkeleton,
@@ -98,12 +96,8 @@ function resolveCurrentPageLoadingComponent(
       return PaymentsPageSkeleton;
     case "markets-landing":
       return MarketsLandingFlagsSkeleton;
-    case "treasury-solutions":
-      return TreasurySolutionsSkeleton;
-    case "embedded-yield-portfolio":
-      return EmbeddedYieldPortfolioSkeleton;
-    case "embedded-yield-configure":
-      return EarnIntegrationGuideSkeleton;
+    case "earn":
+      return EarnPageSkeleton;
     case "dvp-trades":
       return DvpTradesSkeleton;
     case "dvp-trade-create":

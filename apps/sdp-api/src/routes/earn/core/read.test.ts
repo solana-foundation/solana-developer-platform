@@ -289,7 +289,7 @@ describe("Earn core read contracts", () => {
       unallocated: { pct: "10" },
     };
     await cache.save("kamino", claim, composition);
-    // Only the Treasury page's dashboard session reads the mainnet preview.
+    // Only Earn's Strategies tab, a dashboard session, reads the mainnet preview.
     const response = await getAsDashboard(`discovery?id=${row.id}&cluster=mainnet-beta`);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
@@ -455,7 +455,7 @@ describe("Earn core read contracts", () => {
     ]);
     expect((await get("discovery?provider=kamino&cluster=mainnet-beta")).status).toBe(400);
 
-    // The Treasury page's mainnet preview: the mainnet shelf, never fundable from sandbox.
+    // The Strategies tab's mainnet preview: the mainnet shelf, never fundable from sandbox.
     const preview = await getAsDashboard("discovery?provider=kamino&cluster=mainnet-beta");
     expect(await ids(preview)).toEqual([{ id: mainnet, fundable: false }]);
   });

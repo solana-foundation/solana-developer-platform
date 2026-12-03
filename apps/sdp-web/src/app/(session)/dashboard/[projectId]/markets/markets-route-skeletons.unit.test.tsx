@@ -15,10 +15,12 @@ import {
   DvpCreateSkeleton,
   DvpTradeDetailSkeleton,
   DvpTradesSkeleton,
+  EarnCashSkeleton,
   EarnIntegrationGuideSkeleton,
+  EarnMovementsPageSkeleton,
+  EarnStrategiesSkeleton,
   EmbeddedYieldPortfolioSkeleton,
   MarketsLandingSkeleton,
-  TreasurySolutionsSkeleton,
 } from "./markets-route-skeletons";
 import {
   TREASURY_POSITIONS_BODY,
@@ -53,7 +55,9 @@ function textOutsideTags(markup: string): string {
 
 const SKELETONS = [
   ["MarketsLanding", () => <MarketsLandingSkeleton earn dvp />],
-  ["TreasurySolutions", TreasurySolutionsSkeleton],
+  ["EarnStrategies", EarnStrategiesSkeleton],
+  ["EarnCash", EarnCashSkeleton],
+  ["EarnMovements", EarnMovementsPageSkeleton],
   ["EmbeddedYieldPortfolio", EmbeddedYieldPortfolioSkeleton],
   ["EarnIntegrationGuide", EarnIntegrationGuideSkeleton],
   ["DvpTrades", DvpTradesSkeleton],
@@ -80,35 +84,46 @@ function occurrences(markup: string, needle: string): number {
   return markup.split(needle).length - 1;
 }
 
-// Treasury loads into the footprint it ends with: the same summary, tiles and tables the page
-// draws, so nothing under them moves when the reads land.
-describe("Treasury route skeleton", () => {
-  const html = renderToStaticMarkup(<TreasurySolutionsSkeleton />);
+// Each Earn tab loads into the footprint it ends with, so nothing under it moves when the reads
+// land: Strategies the summary and both tables, Cash the wallet tiles, Movements the list.
+describe("Earn tab skeletons", () => {
+  it("draws Strategies as the summary, then the positions and strategy tables", () => {
+    const html = renderToStaticMarkup(<EarnStrategiesSkeleton />);
 
-  it("draws the summary, the wallet tiles and both tables in the page column's stack", () => {
-    expect(html).toContain('data-loading-layout="treasury"');
+    expect(html).toContain('data-loading-layout="earn-strategies"');
     expect(html).toContain('data-earn-loading="summary"');
-    expect(html).toContain('data-treasury-loading="wallets"');
     expect(occurrences(html, 'data-earn-loading="table"')).toBe(2);
-    expect(html).not.toContain("max-w-[90rem]");
-  });
-
-  it("draws one wallet tile where tiles stack and two where they pair", () => {
-    const wallets = html.slice(html.indexOf('data-treasury-loading="wallets"'));
-    expect(occurrences(wallets, "rounded-card bg-surface-tile")).toBe(2);
-    expect(wallets).toContain("hidden @xl:flex");
-  });
-
-  it("holds each section's ready footprint", () => {
-    expect(html).toContain(TREASURY_WALLETS_BODY);
     expect(html).toContain(TREASURY_POSITIONS_BODY);
     expect(html).toContain(TREASURY_STRATEGIES_BODY);
     // The positions and strategies heads, five columns each.
     expect(occurrences(html, "<th ")).toBe(10);
+    // The wallets moved to Cash.
+    expect(html).not.toContain("data-treasury-loading");
+    expect(html).not.toContain("max-w-[90rem]");
+  });
+
+  it("draws Cash as one wallet tile where tiles stack and two where they pair", () => {
+    const html = renderToStaticMarkup(<EarnCashSkeleton />);
+
+    expect(html).toContain('data-loading-layout="earn-cash"');
+    expect(html).toContain(TREASURY_WALLETS_BODY);
+    const wallets = html.slice(html.indexOf('data-treasury-loading="wallets"'));
+    expect(occurrences(wallets, "rounded-card bg-surface-tile")).toBe(2);
+    expect(wallets).toContain("hidden @xl:flex");
+    expect(html).not.toContain("data-earn-loading");
+  });
+
+  it("draws Movements as the list's heading and Refresh over three ruled rows", () => {
+    const html = renderToStaticMarkup(<EarnMovementsPageSkeleton />);
+
+    expect(html).toContain('data-loading-layout="earn-movements"');
+    expect(html).toContain('data-earn-loading="movements"');
+    expect(html).toContain("h-[var(--button-height-md)]");
+    expect(occurrences(html, "border-b border-[var(--table-border)] pb-5")).toBe(3);
   });
 });
 
-// Embedded Yield loads into its populated footprint: the summary Treasury shares, then the
+// Embedded Yield loads into its populated footprint: the summary Strategies shares, then the
 // strategy table in the columns its rows render into.
 describe("Embedded Yield route skeleton", () => {
   const html = renderToStaticMarkup(<EmbeddedYieldPortfolioSkeleton />);

@@ -16,16 +16,21 @@ import { Loader2Icon } from "lucide-react";
 import dynamic from "next/dynamic";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
-import { EarnCoreOperations } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
+import {
+  EarnCoreOperations,
+  useEarnOperationStatusChanges,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import { RecordStack } from "@/components/refresh-record";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useTranslations } from "@/i18n/provider";
 import { type EarnOperationsFeed, isEarnOperationTerminal } from "@/lib/earn-core-data";
+import type { EarnTabId } from "@/lib/earn-routes";
 import {
   estimatedTreasuryApy,
   isOpenVaultPosition,
@@ -34,10 +39,13 @@ import {
   type VaultShareMintVocabulary,
 } from "./treasury-allocation";
 import type { VaultMovementBalanceState } from "./treasury-vault-balance";
-import { TreasuryWorkspaceContent } from "./treasury-workspace-content";
+import { TreasuryWallets, TreasuryWorkspaceContent } from "./treasury-workspace-content";
 import { useTreasuryBalances } from "./use-treasury-balances";
 
 const EMPTY_TREASURY_ACTIVITIES = [] as const;
+
+/** The Earn tabs this workspace draws: everything funded from the project's custody wallets. */
+export type TreasuryView = Extract<EarnTabId, "strategies" | "cash" | "movements">;
 
 export function EarnTransactionModalLoading() {
   const t = useTranslations();
@@ -255,10 +263,23 @@ function useTreasuryCatalogueShelves(sdpEnvironment: SdpEnvironment) {
   };
 }
 
+/**
+ * Earn's custody-wallet tabs over one set of reads. Switching between Strategies, Cash and
+ * Movements keeps this workspace mounted, so its reads, an open dialog and the completion watch
+ * carry across the switch; only the blocks drawn change.
+ *
+ * @param props - The workspace props.
+ * @param props.providerAccess - Which providers this deployment can deposit into, or null when
+ *   it could not be read.
+ * @param props.view - The tab to draw.
+ * @returns The tab's blocks and any open deposit or withdrawal dialog.
+ */
 export function TreasurySolutionsWorkspace({
   providerAccess,
+  view,
 }: {
   providerAccess: EarnProviderAccess | null;
+  view: TreasuryView;
 }) {
   const { sdpEnvironment } = useDashboardWorkspace();
   const {
@@ -347,6 +368,8 @@ export function TreasurySolutionsWorkspace({
     },
     [mutateCore, refreshOperation, refreshTreasuryBalances]
   );
+  // Every tab refreshes holdings when work finishes, not only the one that lists it.
+  useEarnOperationStatusChanges(onCoreUpdated);
 
   // A queued exit can escrow every share, which drops its position from the holdings table
   // while the provider request is open, including after it expires unfilled. Its activity row
@@ -416,40 +439,54 @@ export function TreasurySolutionsWorkspace({
   };
   return (
     <DashboardWorkspaceOverviewPanel>
-      <TreasuryWorkspaceContent
-        activeWallets={activeWallets}
-        allocation={allocation}
-        catalogueFailed={Boolean(catalogueError)}
-        catalogueLoading={catalogueLoading && catalogueStrategies === undefined}
-        catalogueStrategies={catalogueStrategies}
-        devnetCatalogueFailed={Boolean(devnetCatalogueError)}
-        devnetCatalogueLoading={devnetCatalogueLoading}
-        environment={sdpEnvironment}
-        mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
-        mainnetCatalogueLoading={mainnetCatalogueLoading}
-        onDeposit={setDepositStrategy}
-        onRefresh={refreshTreasury}
-        onWithdrawPosition={openVaultExit}
-        portfolioApy={portfolioApy}
-        positions={positions}
-        positionsFailed={Boolean(positionsError)}
-        positionsLoading={positionsLoading}
-        balanceOf={balanceOf}
-        providerAccess={providerAccess}
-        summaryLoading={summaryLoading}
-        balancesRefreshing={balancesRefreshing}
-        vaultDeposits={[]}
-        vaultWithdrawals={[]}
-        walletsFailed={Boolean(walletsError)}
-        walletsLoading={walletsLoading}
-      />
+      {view === "strategies" ? (
+        <TreasuryWorkspaceContent
+          allocation={allocation}
+          catalogueFailed={Boolean(catalogueError)}
+          catalogueLoading={catalogueLoading && catalogueStrategies === undefined}
+          catalogueStrategies={catalogueStrategies}
+          devnetCatalogueFailed={Boolean(devnetCatalogueError)}
+          devnetCatalogueLoading={devnetCatalogueLoading}
+          environment={sdpEnvironment}
+          mainnetCatalogueFailed={Boolean(mainnetCatalogueError)}
+          mainnetCatalogueLoading={mainnetCatalogueLoading}
+          onDeposit={setDepositStrategy}
+          onRefresh={refreshTreasury}
+          onWithdrawPosition={openVaultExit}
+          portfolioApy={portfolioApy}
+          positions={positions}
+          positionsFailed={Boolean(positionsError)}
+          positionsLoading={positionsLoading}
+          balanceOf={balanceOf}
+          providerAccess={providerAccess}
+          summaryLoading={summaryLoading}
+          balancesRefreshing={balancesRefreshing}
+          vaultDeposits={[]}
+          vaultWithdrawals={[]}
+          wallets={activeWallets}
+        />
+      ) : null}
 
-      <EarnCoreOperations
-        onUpdated={onCoreUpdated}
-        strategies={catalogueStrategies}
-        positions={positions}
-        withdrawalRecovery={withdrawalRecovery}
-      />
+      {view === "cash" ? (
+        <RecordStack>
+          <TreasuryWallets
+            allocation={allocation}
+            failed={Boolean(walletsError)}
+            isLoading={walletsLoading}
+            refreshing={balancesRefreshing}
+            wallets={activeWallets}
+          />
+        </RecordStack>
+      ) : null}
+
+      {view === "movements" ? (
+        <EarnCoreOperations
+          onUpdated={onCoreUpdated}
+          strategies={catalogueStrategies}
+          positions={positions}
+          withdrawalRecovery={withdrawalRecovery}
+        />
+      ) : null}
 
       {depositStrategy ? (
         <EarnCoreActionModal

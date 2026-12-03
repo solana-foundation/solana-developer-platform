@@ -27,9 +27,9 @@ describe("MarketsLanding", () => {
     markup = renderToStaticMarkup(await MarketsLanding());
   });
 
-  it("links each path to its existing subnav destination", () => {
-    expect(markup).toContain('href="/dashboard/prj_test_sandbox/markets/treasury-solutions"');
-    expect(markup).toContain('href="/dashboard/prj_test_sandbox/markets/embedded-yield"');
+  it("links each Earn path to its tab and settlement to DvP", () => {
+    expect(markup).toContain('href="/dashboard/prj_test_sandbox/markets/earn"');
+    expect(markup).toContain('href="/dashboard/prj_test_sandbox/markets/earn?tab=customers"');
     expect(markup).toContain('href="/dashboard/prj_test_sandbox/markets/dvp"');
   });
 
@@ -54,9 +54,10 @@ describe("MarketsLanding", () => {
     expect(markup).not.toContain("rounded-2xl border");
   });
 
-  it("titles the cards with the shared subnav labels so they cannot drift", () => {
-    expect(markup).toContain("Shared.dashboardShell.treasurySolutions");
-    expect(markup).toContain("Shared.dashboardShell.embeddedYield");
+  it("titles each Earn tile with the label of the tab it opens", () => {
+    expect(markup).toContain("DashboardMarkets.earn.tabs.strategies");
+    expect(markup).toContain("DashboardMarkets.earn.tabs.customers");
+    expect(markup).not.toContain("Shared.dashboardShell.treasurySolutions");
   });
 
   it("leaves out DvP where the release channel runs Earn without it", async () => {

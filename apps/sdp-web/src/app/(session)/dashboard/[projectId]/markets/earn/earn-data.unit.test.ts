@@ -109,7 +109,7 @@ function stubCatalogue(total: number, pageSize = 100) {
   return { calls, fetchMock };
 }
 
-beforeEach(() => setWindowPathname("/dashboard/prj_test_sandbox/markets/treasury-solutions"));
+beforeEach(() => setWindowPathname("/dashboard/prj_test_sandbox/markets/earn"));
 afterEach(() => {
   vi.unstubAllGlobals();
 });

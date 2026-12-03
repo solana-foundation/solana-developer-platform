@@ -27,9 +27,7 @@ describe("dashboard loading route", () => {
     ["/dashboard/payments/recurring/create", "recurring-payment-create"],
     ["/dashboard/payments/recurring/payment-1", "recurring-payment-detail"],
     ["/dashboard/markets", "markets-landing"],
-    ["/dashboard/markets/treasury-solutions", "treasury-solutions"],
-    ["/dashboard/markets/embedded-yield", "embedded-yield-portfolio"],
-    ["/dashboard/markets/embedded-yield/configure", "embedded-yield-configure"],
+    ["/dashboard/markets/earn", "earn"],
     ["/dashboard/tokens", "token-holdings"],
     ["/dashboard/api-keys", "api-keys-list"],
     ["/dashboard/api-keys/new", "api-key-new"],
@@ -55,6 +53,9 @@ describe("dashboard loading route", () => {
     "/dashboard/walletsmith",
     "/dashboard/accounts",
     "/dashboard/account/security",
+    // Removed when Earn became one page.
+    "/dashboard/markets/treasury-solutions",
+    "/dashboard/markets/embedded-yield",
     "/sign-in",
   ])("does not invent a fallback for unsupported route %s", (pathname) => {
     expect(resolveDashboardLoadingRoute(pathname)).toBeNull();
@@ -89,7 +90,7 @@ describe("integrations route", () => {
 });
 
 describe("dashboard navigation active state", () => {
-  it.each(["/dashboard/markets/treasury-solutions", "/dashboard/markets/embedded-yield"])(
+  it.each(["/dashboard/markets/earn", "/dashboard/markets/dvp"])(
     "keeps Markets active at %s",
     (pathname) => {
       expect(isDashboardNavItemActive(pathname, "/dashboard/markets")).toBe(true);
@@ -97,18 +98,12 @@ describe("dashboard navigation active state", () => {
   );
 
   it("keeps each Markets child active only on its own route", () => {
-    expect(
-      isDashboardNavItemActive(
-        "/dashboard/markets/treasury-solutions",
-        "/dashboard/markets/treasury-solutions"
-      )
-    ).toBe(true);
-    expect(
-      isDashboardNavItemActive(
-        "/dashboard/markets/embedded-yield",
-        "/dashboard/markets/treasury-solutions"
-      )
-    ).toBe(false);
+    expect(isDashboardNavItemActive("/dashboard/markets/earn", "/dashboard/markets/earn")).toBe(
+      true
+    );
+    expect(isDashboardNavItemActive("/dashboard/markets/dvp", "/dashboard/markets/earn")).toBe(
+      false
+    );
   });
 
   it("does not claim unrelated dashboard routes for Markets", () => {

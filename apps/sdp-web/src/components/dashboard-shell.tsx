@@ -17,7 +17,7 @@ import {
   getDashboardPageConfig,
   HeaderBackAction,
 } from "@/components/dashboard-header";
-import { DashboardHeaderTabs } from "@/components/dashboard-header-tabs";
+import { DashboardHeaderTabs, visibleDashboardTabs } from "@/components/dashboard-header-tabs";
 import {
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
@@ -43,6 +43,7 @@ import {
 } from "@/components/dashboard-page-title-context";
 import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import { DashboardRouteTabs } from "@/components/dashboard-route-tabs";
+import { ModuleMaturityBadge } from "@/components/module-maturity-badge";
 import { NetworkDebugPanel } from "@/components/network-debug-panel";
 import { SentryUserContext } from "@/components/sentry-user-context";
 import { SidebarUserMenu } from "@/components/sidebar-user-menu";
@@ -79,6 +80,15 @@ function SubNavItemLeading({ item }: { item: SubNavItem }) {
   return item.leading ? (
     <span aria-hidden="true" className="inline-flex shrink-0">
       {item.leading}
+    </span>
+  ) : null;
+}
+
+/** The row's maturity badge after its label, kept whole while a long label truncates. */
+function SubNavItemBadge({ item }: { item: SubNavItem }) {
+  return item.maturityBadge ? (
+    <span className="inline-flex shrink-0">
+      <ModuleMaturityBadge module={item.maturityBadge} />
     </span>
   ) : null;
 }
@@ -206,6 +216,7 @@ function SidebarGroup({
                           >
                             <SubNavItemLeading item={child} />
                             <span className="min-w-0 truncate">{child.label}</span>
+                            <SubNavItemBadge item={child} />
                             <LockIcon className="ml-auto h-3 w-3" />
                           </span>
                         ) : (
@@ -220,6 +231,7 @@ function SidebarGroup({
                           >
                             <SubNavItemLeading item={child} />
                             <span className="min-w-0 truncate">{child.label}</span>
+                            <SubNavItemBadge item={child} />
                           </Link>
                         )}
                       </div>
@@ -470,11 +482,11 @@ export function DashboardShell({
   const hiddenHeaderTabIdSet = new Set(hiddenHeaderTabIds);
   const headerTabs = pageConfig.headerTabs && {
     ...pageConfig.headerTabs,
-    tabs: pageConfig.headerTabs.tabs.filter(
-      (tab) =>
-        (!tab.capability || dashboardAccess.capabilities[tab.capability]) &&
-        !hiddenHeaderTabIdSet.has(tab.id)
-    ),
+    tabs: visibleDashboardTabs(
+      pageConfig.headerTabs.tabs,
+      dashboardAccess.capabilities,
+      flags
+    ).filter((tab) => !hiddenHeaderTabIdSet.has(tab.id)),
   };
   const routeTabs = pageConfig.routeTabs;
   const hasHeaderTabs = Boolean(headerTabs || routeTabs);
@@ -769,7 +781,15 @@ export function DashboardShell({
                       above={backAction}
                       mark={activeTitleOverride ? activeTitleOverride.mark : pageConfig.titleMark}
                       description={activeTitleOverride ? undefined : pageConfig.description}
-                      badge={activeTitleOverride?.badge}
+                      // A title the page sets (a record's, the in-shell 404's) brings its own
+                      // badge or none: the module's maturity belongs to the module's title.
+                      badge={
+                        activeTitleOverride ? (
+                          activeTitleOverride.badge
+                        ) : pageConfig.maturityBadge ? (
+                          <ModuleMaturityBadge module={pageConfig.maturityBadge} />
+                        ) : undefined
+                      }
                     />
                   </div>
 

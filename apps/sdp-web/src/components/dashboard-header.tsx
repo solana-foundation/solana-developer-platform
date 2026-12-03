@@ -1,5 +1,6 @@
 "use client";
 
+import type { SdpPreviewableModule } from "@sdp/types/release-channels";
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
@@ -31,6 +32,7 @@ import {
   DASHBOARD_FEEDBACK_HREF,
   DASHBOARD_MARKETS_SUBNAV_HREFS,
 } from "@/lib/dashboard-navigation-loading";
+import { EARN_TABS } from "@/lib/earn-routes";
 import {
   PAYMENT_REQUEST_NEW_HREF,
   PAYMENT_REQUESTS_HREF,
@@ -75,6 +77,8 @@ type DashboardPageConfig = {
   titleMark?: ReactNode;
   /** One line under a marked title saying what the page's subject is (a provider's purpose). */
   description?: string;
+  /** The module whose maturity badge sits after the title (Earn's Beta), from its release maturity. */
+  maturityBadge?: SdpPreviewableModule;
 };
 
 export type DashboardHeaderActionConfig = {
@@ -802,33 +806,21 @@ function getMarketsRoutePageConfig(
       contentWidthClass: "max-w-none",
     };
   }
-  if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.treasurySolutions) {
+  // One page for every Earn surface: its view tabs switch Strategies, Cash, Movements,
+  // Customers and Integration in place (`?tab=`).
+  if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.earn) {
     return {
-      title: t("Shared.dashboardShell.treasurySolutions"),
+      title: t("Shared.dashboardShell.earn"),
       titlePosition: "left",
+      maturityBadge: "earn",
       contentWidthClass: PAGE_WIDTH,
-    };
-  }
-  if (pathname === DASHBOARD_MARKETS_SUBNAV_HREFS.embeddedYield) {
-    return {
-      title: t("Shared.dashboardShell.embeddedYield"),
-      titlePosition: "left",
-      contentWidthClass: PAGE_WIDTH,
-      headerAction: {
-        label: t("DashboardMarkets.embeddedYield.configureShort"),
-        href: `${DASHBOARD_MARKETS_SUBNAV_HREFS.embeddedYield}/configure`,
-        variant: "primary",
-      },
-    };
-  }
-  // The integration guide: the way back to the portfolio over a left title.
-  if (pathname === `${DASHBOARD_MARKETS_SUBNAV_HREFS.embeddedYield}/configure`) {
-    return {
-      title: t("DashboardMarkets.embeddedYield.configureShort"),
-      contentWidthClass: PAGE_WIDTH,
-      backAction: {
-        href: DASHBOARD_MARKETS_SUBNAV_HREFS.embeddedYield,
-        label: t("Shared.dashboardShell.embeddedYield"),
+      headerTabs: {
+        tabs: EARN_TABS.map((tab) => ({
+          id: tab.id,
+          label: t(tab.labelKey),
+          flag: "flag" in tab ? tab.flag : undefined,
+        })),
+        hideOnMobile: false,
       },
     };
   }

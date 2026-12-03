@@ -9,7 +9,7 @@ import {
 
 const PROJECT_HEADERS = new Headers({ "x-project-id": "prj_test_sandbox" });
 
-beforeEach(() => setWindowPathname("/dashboard/prj_test_sandbox/markets/treasury-solutions"));
+beforeEach(() => setWindowPathname("/dashboard/prj_test_sandbox/markets/earn"));
 afterEach(() => {
   vi.unstubAllGlobals();
 });

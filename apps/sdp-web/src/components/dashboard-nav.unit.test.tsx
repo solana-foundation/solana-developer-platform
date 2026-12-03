@@ -62,19 +62,16 @@ describe("Markets dashboard navigation", () => {
   const findMarketsItem = (options: ReturnType<typeof navOptions>) =>
     findManageItem(options, "Shared.dashboardShell.markets");
 
-  it("adds the ordered Treasury and Embedded Yield destinations when enabled", () => {
+  it("lists Earn, with its maturity badge, when enabled", () => {
     const markets = findMarketsItem(navOptions({ marketsEnabled: true, earnEnabled: true }));
 
     expect(markets?.href).toBe("/dashboard/markets");
     expect(markets?.subnavKey).toBe("markets");
     expect(markets?.children).toEqual([
       {
-        label: "Shared.dashboardShell.treasurySolutions",
-        href: "/dashboard/markets/treasury-solutions",
-      },
-      {
-        label: "Shared.dashboardShell.embeddedYield",
-        href: "/dashboard/markets/embedded-yield",
+        label: "Shared.dashboardShell.earn",
+        href: "/dashboard/markets/earn",
+        maturityBadge: "earn",
       },
     ]);
   });
@@ -86,14 +83,12 @@ describe("Markets dashboard navigation", () => {
     expect(JSON.stringify(getNavSections(t, options))).not.toContain("dashboardShell.markets");
   });
 
-  it("still lists Treasury when every sub-module flag is off", () => {
+  it("hides Markets when every sub-module flag is off, so no row leads to a 404", () => {
     const markets = findMarketsItem(
       navOptions({ marketsEnabled: true, earnEnabled: false, dvpEnabled: false })
     );
 
-    expect(markets?.children?.map((child) => child.href)).toEqual([
-      "/dashboard/markets/treasury-solutions",
-    ]);
+    expect(markets).toBeUndefined();
   });
 
   it("shows Markets for a DvP-only organization", () => {
@@ -102,10 +97,7 @@ describe("Markets dashboard navigation", () => {
     );
 
     expect(markets).toBeDefined();
-    expect(markets?.children?.map((child) => child.href)).toEqual([
-      "/dashboard/markets/treasury-solutions",
-      "/dashboard/markets/dvp",
-    ]);
+    expect(markets?.children?.map((child) => child.href)).toEqual(["/dashboard/markets/dvp"]);
   });
 
   it("omits DvP from the sub-nav when its own flag is off", () => {

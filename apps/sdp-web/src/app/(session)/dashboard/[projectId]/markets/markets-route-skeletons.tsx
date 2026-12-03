@@ -26,6 +26,7 @@ import {
 
 const TREASURY_TILE_FIGURE_SKELETON_IDS = ["cash", "deployed"];
 const TREASURY_TABLE_SKELETON_ROW_IDS = ["one", "two", "three", "four"];
+const EARN_MOVEMENT_SKELETON_ROW_IDS = ["one", "two", "three"];
 const EARN_PATH_SKELETON_IDS = ["treasury", "program"];
 const DVP_PATH_SKELETON_IDS = ["dvp"];
 
@@ -203,16 +204,12 @@ function EarnSectionSkeleton({ children }: { children: ReactNode }) {
   );
 }
 
-export function TreasurySolutionsSkeleton() {
+/** Earn's Strategies tab while it loads: the summary, then the positions and strategy tables. */
+export function EarnStrategiesSkeleton() {
   return (
-    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="treasury">
+    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-strategies">
       <RecordStack>
         <EarnSummarySkeleton />
-        <EarnSectionSkeleton>
-          <div className={TREASURY_WALLETS_BODY}>
-            <TreasuryWalletTilesSkeleton />
-          </div>
-        </EarnSectionSkeleton>
         <EarnSectionSkeleton>
           <div className={TREASURY_POSITIONS_BODY}>
             <EarnTableSkeleton columns={TREASURY_POSITION_COLUMNS} rows={2} />
@@ -224,6 +221,60 @@ export function TreasurySolutionsSkeleton() {
           </div>
         </EarnSectionSkeleton>
       </RecordStack>
+    </DashboardWorkspaceOverviewPanel>
+  );
+}
+
+/** Earn's Cash tab while it loads: the custody wallets heading over the first row of tiles. */
+export function EarnCashSkeleton() {
+  return (
+    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-cash">
+      <RecordStack>
+        <EarnSectionSkeleton>
+          <div className={TREASURY_WALLETS_BODY}>
+            <TreasuryWalletTilesSkeleton />
+          </div>
+        </EarnSectionSkeleton>
+      </RecordStack>
+    </DashboardWorkspaceOverviewPanel>
+  );
+}
+
+/**
+ * Earn's movements while the feed loads, as the list sets them: the heading row with its
+ * Refresh button, then rows of a title over two lines, each closed by the table rule.
+ */
+export function EarnMovementsSkeleton() {
+  return (
+    <section aria-busy="true" className="space-y-4" data-earn-loading="movements">
+      <div className="flex items-center justify-between gap-3">
+        <div className="flex h-6 items-center">
+          <SkeletonBlock className="h-4 w-28" />
+        </div>
+        <SkeletonBlock className="h-[var(--button-height-md)] w-20 rounded-control" />
+      </div>
+      {EARN_MOVEMENT_SKELETON_ROW_IDS.map((id) => (
+        <div className="border-b border-[var(--table-border)] pb-5" key={id}>
+          <div className="flex h-6 items-center">
+            <SkeletonBlock className="h-3.5 w-36" />
+          </div>
+          <div className="mt-2 flex h-6 items-center">
+            <SkeletonBlock className="h-3.5 w-28" />
+          </div>
+          <div className="mt-2 flex h-6 items-center">
+            <SkeletonBlock className="h-3.5 w-24" />
+          </div>
+        </div>
+      ))}
+    </section>
+  );
+}
+
+/** Earn's Movements tab while it loads. */
+export function EarnMovementsPageSkeleton() {
+  return (
+    <DashboardWorkspaceOverviewPanel aria-busy="true" data-loading-layout="earn-movements">
+      <EarnMovementsSkeleton />
     </DashboardWorkspaceOverviewPanel>
   );
 }

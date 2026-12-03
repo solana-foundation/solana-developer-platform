@@ -7,6 +7,7 @@ import {
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
 } from "@/components/dashboard-header-tabs-trailing-context";
+import type { DashboardFlags } from "@/flags/dashboard";
 import type { DashboardCapabilities } from "@/lib/dashboard-access";
 import {
   selectActiveDashboardTab,
@@ -14,12 +15,40 @@ import {
   useDashboardUrlState,
 } from "@/lib/dashboard-url-state";
 
+/** What decides whether a member sees a tab: a capability they must hold, a flag that must be on. */
+interface DashboardTabVisibility {
+  capability?: keyof DashboardCapabilities;
+  flag?: keyof DashboardFlags;
+}
+
+/**
+ * The tabs a member sees, in order: a tab naming a capability needs the member to hold it, as a
+ * header action does, and a tab naming a flag needs the deployment to run that module. Shared by
+ * the header strip and the workspace that renders the active panel, so they never disagree.
+ *
+ * @param tabs - The route's tab entries in display order.
+ * @param capabilities - The member's capabilities.
+ * @param flags - The deployment's flag snapshot.
+ * @returns The visible tab entries, in the same order.
+ */
+export function visibleDashboardTabs<Tab extends { id: string } & DashboardTabVisibility>(
+  tabs: readonly Tab[],
+  capabilities: DashboardCapabilities,
+  flags: DashboardFlags
+): Tab[] {
+  return tabs.filter(
+    (tab) =>
+      (tab.capability === undefined || capabilities[tab.capability]) &&
+      (tab.flag === undefined || flags[tab.flag])
+  );
+}
+
 export interface DashboardHeaderTabsConfig {
   /**
    * Tab options in display order; the first tab is the default (no `?tab=` param). A tab naming
-   * a capability is left out for a member without it, as a header action is.
+   * a capability or a flag is left out where it does not apply (`visibleDashboardTabs`).
    */
-  tabs: readonly { id: string; label: string; capability?: keyof DashboardCapabilities }[];
+  tabs: readonly ({ id: string; label: string } & DashboardTabVisibility)[];
   /**
    * Hide the tab list on mobile viewports and snap back to the default tab.
    * Used by the Overview / API Playground pair, where the playground is
