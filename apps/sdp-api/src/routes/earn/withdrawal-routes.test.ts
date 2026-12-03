@@ -66,6 +66,23 @@ describe("withdrawals a later revision prepares", () => {
     expect(parsed.terms.selectedOptionId).toBe("solver_queue");
   });
 
+  it("parse with a queued option's discount and fill window", () => {
+    const queued: OperationOption = {
+      id: "solver_queue",
+      label: "Queued withdrawal",
+      settlement: "delayed",
+      estimatedSeconds: 86_400,
+      mechanism: "solver_queue",
+      discountBps: 25,
+      fillWindowSeconds: 259_200,
+    };
+    const parsed = operationSchema.parse({
+      ...example,
+      terms: { ...example.terms, options: [queued] },
+    });
+    expect(parsed.terms.options).toEqual([queued]);
+  });
+
   it("can't be requested with a route before preparation honors it", () => {
     const body = { positionId: intent.positionId, amount: { kind: "all" } };
     expect(prepareEarnWithdrawalSchema.safeParse(body).success).toBe(true);

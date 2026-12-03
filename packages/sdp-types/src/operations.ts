@@ -190,6 +190,21 @@ export const operationTermsSchema = z.strictObject({
         mechanism: identifier.optional(),
         amount: operationAmountSchema.optional(),
         minimum: operationAmountSchema.nullable().optional(),
+        // Optional: only a queued withdrawal will carry them.
+        discountBps: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe("Not returned yet. A queued withdrawal will carry its solver discount here."),
+        fillWindowSeconds: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe(
+            "Not returned yet. A queued withdrawal will carry how long solvers have to fill it here."
+          ),
       })
     )
     .max(32),

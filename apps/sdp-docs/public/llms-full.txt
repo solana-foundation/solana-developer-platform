@@ -37004,6 +37004,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
@@ -37635,6 +37643,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -38280,6 +38296,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
@@ -38816,6 +38840,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
           Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
@@ -39295,6 +39327,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -39817,6 +39857,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -40346,6 +40394,14 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
