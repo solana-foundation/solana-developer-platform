@@ -1,6 +1,6 @@
 "use client";
 
-import type { CustodyProvider } from "@sdp/types/custody";
+import type { ByokCustodyProvider } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { Input } from "@sdp/ui/input";
@@ -10,6 +10,7 @@ import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
 import { getCustodyProviderEntry } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { FireblocksCredentialFields } from "@/app/(session)/dashboard/[projectId]/wallets/setup/fireblocks-credential-fields";
+import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
 import { rotateCredentialsAction } from "./connection-actions";
 import type { CustodyCredentialLifecycle } from "./connection-detail.data";
@@ -20,7 +21,7 @@ import { useCustodyAction } from "./use-custody-action";
 /**
  * What a rotation leaves behind at the provider. SDP stops using the old credential but cannot
  * turn it off: it keeps working at the provider until the user deactivates it there. Rotation
- * runs for the two self-service providers only; the form below is Privy's unless Fireblocks.
+ * runs only on BYOK connections, so the table covers every provider a connection can name.
  */
 const OLD_CREDENTIAL_NOTICE = {
   fireblocks: {
@@ -31,7 +32,7 @@ const OLD_CREDENTIAL_NOTICE = {
     body: "DashboardCustody.rotateOldCredentialPrivy",
     consoleUrl: "https://dashboard.privy.io",
   },
-} as const;
+} as const satisfies Record<ByokCustodyProvider, { body: MessageKey; consoleUrl: string }>;
 
 /**
  * Replaces the credentials behind this provider account.
@@ -52,13 +53,12 @@ export function RotateCredentialsModal({
   isOpen: boolean;
   onClose: (preserveAttempt: boolean) => void;
   lifecycle: CustodyCredentialLifecycle;
-  provider: CustodyProvider;
+  provider: ByokCustodyProvider;
   connectionId: string;
   canRotate: boolean;
 }) {
   const t = useTranslations();
-  const noticeProvider = provider === "fireblocks" ? "fireblocks" : "privy";
-  const providerLabel = getCustodyProviderEntry(noticeProvider).label;
+  const providerLabel = getCustodyProviderEntry(provider).label;
   const { pending, run } = useCustodyAction();
   // Keep the attempt outside Modal's children, which unmount while it is hidden.
   const [childPending, setChildPending] = useState(false);
@@ -130,9 +130,9 @@ export function RotateCredentialsModal({
         <h2 className="text-lg font-medium text-primary">{t("DashboardCustody.rotateTitle")}</h2>
 
         <Callout variant="info" data-rotate-old-credential-notice>
-          {t(OLD_CREDENTIAL_NOTICE[noticeProvider].body)}{" "}
+          {t(OLD_CREDENTIAL_NOTICE[provider].body)}{" "}
           <a
-            href={OLD_CREDENTIAL_NOTICE[noticeProvider].consoleUrl}
+            href={OLD_CREDENTIAL_NOTICE[provider].consoleUrl}
             target="_blank"
             rel="noreferrer noopener"
             className="font-medium underline underline-offset-4"
