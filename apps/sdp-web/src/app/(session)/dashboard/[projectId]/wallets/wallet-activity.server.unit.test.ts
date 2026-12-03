@@ -183,14 +183,25 @@ describe("buildWalletActivityRows", () => {
         {
           token: { id: "tok_1", name: "Acme", symbol: "ACME", mintAddress: mint },
           transaction: {
-            id: "itx_1",
+            id: "ttx_1",
+            tokenId: "tok_1",
+            organizationId: "org_1",
             type: "mint",
             status: "confirmed",
+            idempotencyKey: null,
+            idempotencyFingerprint: null,
             signature: null,
+            serializedTx: null,
             params: {},
+            slot: null,
+            blockTime: null,
+            fee: null,
+            error: null,
+            initiatedByKeyId: null,
             createdAt: "2026-08-01T00:00:00.000Z",
+            updatedAt: "2026-08-01T00:00:00.000Z",
           },
-        } as unknown as TokenTransactionListItem,
+        } satisfies TokenTransactionListItem,
       ],
       t
     );
