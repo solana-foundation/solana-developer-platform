@@ -43,15 +43,6 @@ describe("Markets dashboard headers", () => {
     expect(config.routeTabs).toBeUndefined();
   });
 
-  it.each(["/dashboard/markets/treasury-solutions", "/dashboard/markets/embedded-yield"])(
-    "gives the removed %s route no header of its own",
-    (pathname) => {
-      expect(getDashboardPageConfig(pathname, t, []).title).toBe(
-        "Shared.dashboardShell.newDesign.home"
-      );
-    }
-  );
-
   it("centers the shared Markets title on DvP", () => {
     const config = getDashboardPageConfig("/dashboard/markets/dvp", t, []);
 

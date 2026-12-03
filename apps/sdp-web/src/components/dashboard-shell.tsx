@@ -495,6 +495,14 @@ export function DashboardShell({
   // wallet's page has both), as the design does.
   // A page holding work it cannot replay elsewhere locks every way off it, as a modal would.
   const navigationLocked = activeTitleOverride?.navigationLocked === true;
+  // A title the page sets (a record's, the in-shell 404's) brings its own badge or none: the
+  // module's maturity belongs to the module's title.
+  let titleBadge: ReactNode;
+  if (activeTitleOverride) {
+    titleBadge = activeTitleOverride.badge;
+  } else if (pageConfig.maturityBadge) {
+    titleBadge = <ModuleMaturityBadge module={pageConfig.maturityBadge} />;
+  }
   const backAction = pageConfig.backAction ? (
     <HeaderBackAction
       href={pageConfig.backAction.href}
@@ -782,15 +790,7 @@ export function DashboardShell({
                       above={backAction}
                       mark={activeTitleOverride ? activeTitleOverride.mark : pageConfig.titleMark}
                       description={activeTitleOverride ? undefined : pageConfig.description}
-                      // A title the page sets (a record's, the in-shell 404's) brings its own
-                      // badge or none: the module's maturity belongs to the module's title.
-                      badge={
-                        activeTitleOverride ? (
-                          activeTitleOverride.badge
-                        ) : pageConfig.maturityBadge ? (
-                          <ModuleMaturityBadge module={pageConfig.maturityBadge} />
-                        ) : undefined
-                      }
+                      badge={titleBadge}
                     />
                   </div>
 

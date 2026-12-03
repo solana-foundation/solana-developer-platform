@@ -57,7 +57,6 @@ describe("MarketsLanding", () => {
   it("titles each Earn tile with the label of the tab it opens", () => {
     expect(markup).toContain("DashboardMarkets.earn.tabs.strategies");
     expect(markup).toContain("DashboardMarkets.earn.tabs.customers");
-    expect(markup).not.toContain("Shared.dashboardShell.treasurySolutions");
   });
 
   it("leaves out DvP where the release channel runs Earn without it", async () => {

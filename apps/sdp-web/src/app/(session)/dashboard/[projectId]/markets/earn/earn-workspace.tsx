@@ -30,7 +30,8 @@ export function EarnWorkspace({
   providerAccess: EarnProviderAccess | null;
   strategyId: string | undefined;
 }) {
-  const activeTab = useActiveEarnTab(useDashboardWorkspace().flags);
+  const { dashboardAccess, flags } = useDashboardWorkspace();
+  const activeTab = useActiveEarnTab(dashboardAccess.capabilities, flags);
   switch (activeTab.id) {
     case "strategies":
     case "cash":

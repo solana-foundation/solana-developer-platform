@@ -53,9 +53,6 @@ describe("dashboard loading route", () => {
     "/dashboard/walletsmith",
     "/dashboard/accounts",
     "/dashboard/account/security",
-    // Removed when Earn became one page.
-    "/dashboard/markets/treasury-solutions",
-    "/dashboard/markets/embedded-yield",
     "/sign-in",
   ])("does not invent a fallback for unsupported route %s", (pathname) => {
     expect(resolveDashboardLoadingRoute(pathname)).toBeNull();

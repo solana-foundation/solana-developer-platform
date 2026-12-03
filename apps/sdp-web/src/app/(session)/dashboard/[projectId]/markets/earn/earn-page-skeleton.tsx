@@ -23,7 +23,10 @@ import { useActiveEarnTab } from "./use-active-earn-tab";
  */
 export function EarnPageSkeleton({ flags }: { flags?: DashboardFlags }) {
   const workspace = useOptionalDashboardWorkspace();
-  const tab = useActiveEarnTab(flags ?? workspace?.flags);
+  const tab = useActiveEarnTab(
+    workspace?.dashboardAccess.capabilities ?? null,
+    flags ?? workspace?.flags
+  );
   switch (tab.id) {
     case "strategies":
       return <EarnStrategiesSkeleton />;

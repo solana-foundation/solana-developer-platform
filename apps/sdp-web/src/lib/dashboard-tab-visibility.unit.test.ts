@@ -3,6 +3,7 @@ import type { DashboardFlags } from "@/flags/dashboard";
 import { type DashboardCapabilities, resolveDashboardAccess } from "@/lib/dashboard-access";
 import { dashboardFlagsAt } from "@/test/release-channel-flags";
 import { visibleDashboardTabs } from "./dashboard-tab-visibility";
+import { EARN_TABS } from "./earn-routes";
 
 const TABS = [
   { id: "all" },
@@ -32,5 +33,23 @@ describe("visibleDashboardTabs", () => {
 
   it("drops a tab whose flag is off", () => {
     expect(visibleIds("admin", false)).toEqual(["all", "keys"]);
+  });
+
+  it("drops a tab naming a capability while the member's access is unknown", () => {
+    const flags = { ...dashboardFlagsAt("experimental"), custody: true };
+
+    expect(visibleDashboardTabs(TABS, null, flags).map((tab) => tab.id)).toEqual([
+      "all",
+      "wallets",
+    ]);
+  });
+
+  it.each([
+    [true, ["strategies", "cash", "movements", "customers", "integration"]],
+    [false, ["strategies", "movements", "customers", "integration"]],
+  ])("offers Earn's Cash only while custody runs (custody %s)", (custody, ids) => {
+    const flags = { ...dashboardFlagsAt("beta"), custody };
+
+    expect(visibleDashboardTabs(EARN_TABS, null, flags).map((tab) => tab.id)).toEqual(ids);
   });
 });

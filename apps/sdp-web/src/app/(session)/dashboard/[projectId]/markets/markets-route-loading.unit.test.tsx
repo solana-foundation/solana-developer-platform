@@ -6,6 +6,7 @@ import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import * as workspace from "@/contexts/dashboard-workspace-context";
+import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { EARN_TABS, type EarnTabId } from "@/lib/earn-routes";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
@@ -72,7 +73,7 @@ describe("Earn route loading", () => {
   it("draws Strategies for ?tab=cash where custody is off, from the workspace's flags", () => {
     vi.mocked(vi.spyOn(workspace, "useOptionalDashboardWorkspace"), {
       partial: true,
-    }).mockReturnValue({ flags: NO_CUSTODY });
+    }).mockReturnValue({ dashboardAccess: resolveDashboardAccess("admin"), flags: NO_CUSTODY });
     window.history.replaceState(null, "", `${EARN_URL}?tab=cash`);
     const { container } = render(<EarnLoading />);
 

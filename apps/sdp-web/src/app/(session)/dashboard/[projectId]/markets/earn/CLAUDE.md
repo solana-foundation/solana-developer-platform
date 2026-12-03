@@ -54,8 +54,9 @@ The default activity view polls active work and the newest 50 history entries.
 Older pages load on demand and keep their snapshot while expanded; Refresh
 returns to the newest page. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
-either feed or detail must refresh holdings, whichever tab is open: the
-workspace watches the feed (`useEarnOperationStatusChanges`) on every view.
+either feed or detail must refresh holdings on Strategies, Cash and Movements
+alike: the holdings workspace watches the feed
+(`useEarnOperationStatusChanges`) whichever of the three is open.
 A transaction's View in Earn opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
 the loaded row whose operation id or `earn.movement` reference matches, and

@@ -14,7 +14,7 @@ import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { Modal } from "@sdp/ui/modal";
 import { Loader2Icon } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { useSWRConfig } from "swr";
 import {
   EarnCoreOperations,
@@ -368,7 +368,8 @@ export function TreasurySolutionsWorkspace({
     },
     [mutateCore, refreshOperation, refreshTreasuryBalances]
   );
-  // Every tab refreshes holdings when work finishes, not only the one that lists it.
+  // Strategies, Cash and Movements all refresh holdings when work finishes, not only Movements,
+  // which lists it.
   useEarnOperationStatusChanges(onCoreUpdated);
 
   // A queued exit can escrow every share, which drops its position from the holdings table
@@ -437,9 +438,10 @@ export function TreasurySolutionsWorkspace({
     refreshStrategies();
     if (catalogueCluster !== undefined) refreshCatalogue();
   };
-  return (
-    <DashboardWorkspaceOverviewPanel>
-      {view === "strategies" ? (
+  let panel: ReactNode;
+  switch (view) {
+    case "strategies":
+      panel = (
         <TreasuryWorkspaceContent
           allocation={allocation}
           catalogueFailed={Boolean(catalogueError)}
@@ -465,9 +467,10 @@ export function TreasurySolutionsWorkspace({
           vaultWithdrawals={[]}
           wallets={activeWallets}
         />
-      ) : null}
-
-      {view === "cash" ? (
+      );
+      break;
+    case "cash":
+      panel = (
         <RecordStack>
           <TreasuryWallets
             allocation={allocation}
@@ -477,16 +480,26 @@ export function TreasurySolutionsWorkspace({
             wallets={activeWallets}
           />
         </RecordStack>
-      ) : null}
-
-      {view === "movements" ? (
+      );
+      break;
+    case "movements":
+      panel = (
         <EarnCoreOperations
           onUpdated={onCoreUpdated}
           strategies={catalogueStrategies}
           positions={positions}
           withdrawalRecovery={withdrawalRecovery}
         />
-      ) : null}
+      );
+      break;
+    default: {
+      const exhaustive: never = view;
+      throw new Error(`Unhandled Earn holdings view: ${JSON.stringify(exhaustive)}`);
+    }
+  }
+  return (
+    <DashboardWorkspaceOverviewPanel>
+      {panel}
 
       {depositStrategy ? (
         <EarnCoreActionModal
