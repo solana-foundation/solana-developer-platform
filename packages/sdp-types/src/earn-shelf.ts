@@ -67,6 +67,9 @@ const EARN_SHELF = {
       // Kamino Institutional Commodity Yield: Kamino, USDC, $32M (not its USDG twin).
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "B5pjfZAiKjyUEuqB2694NHrsjcaM67uuJaWqjzTVtzR6",
+      // RockawayX RWA USDC: diversified RWA lending curated by RockawayX.
+      // biome-ignore lint/security/noSecrets: vault address constant, not a secret
+      "DWSXb18xZApz29vnQpgR2m6MynCT7PznaXt7Ut7M7KaP",
       // Sentora PYUSD: Sentora, PYUSD, $110M. Off 2026-09-14, back 2026-09-24.
       // biome-ignore lint/security/noSecrets: vault address constant, not a secret
       "A2wsxhA7pF4B2UKVfXocb6TAAP9ipfPJam6oMKgDE5BK",
@@ -85,8 +88,8 @@ const EARN_SHELF = {
     // Devnet lists only vaults that mirror a production pick and work on
     // devnet (2026-11-10: list only what works there; trimmed to one Kamino
     // vault 2026-12-01). Kamino's devnet program carries other house-named
-    // vaults (Allez, Gauntlet Frontier, RockawayX RWA, Kamino Vault USDC), but
-    // none is on the production shelf. The devnet PyUSDC vault
+    // vaults (Allez, Gauntlet Frontier, RockawayX RWA, Kamino Vault USDC)
+    // whose devnet deployments are off the shelf. The devnet PyUSDC vault
     // (`EHW185wryv6BrQX2bmEyMTRN9GjxcqszU6DjeJuFhf11`) is off since 2026-09-14.
     kamino: [
       // Steakhouse USDC: mirrors the production Steakhouse USDC pick; run end
