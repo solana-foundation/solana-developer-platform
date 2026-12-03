@@ -434,11 +434,14 @@ async function ensurePrivyCustodyWallet(): Promise<IntegrationCustodyWallet> {
         await runInClusterScope(
           { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
           () =>
-            signingService.initializePrivySigning(TEST_ORG.id, TEST_PROJECT.id, {
-              walletLabel: "Integration Root Wallet",
+            signingService.createWallet(TEST_ORG.id, TEST_PROJECT.id, {
+              provider: "privy",
+              label: "Integration Root Wallet",
+              purpose: "transfer",
+              onProviderConnected: async () => {},
             })
         )
-      ).configId;
+      ).custodyConfigId;
 
   const walletRows = await listActiveConfigWallets(configId);
   const [oldestWallet] = walletRows;

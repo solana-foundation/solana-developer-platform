@@ -89,6 +89,23 @@ const PRODUCTION_BYOK_PAIR_AVAILABILITY = availableCustodyProviders(
   })
 );
 
+/** Local signing, the one Managed provider the setup action sets up. */
+const LOCAL_FLOW: Partial<FlowProps> = {
+  connectedProviders: [],
+  custodyAvailability: availableCustodyProviders(
+    projectProviderAvailability({
+      project: SANDBOX_PROJECT,
+      custody: [{ provider: "local", modes: ["managed"] }],
+      connected: [],
+      compliance: [],
+      ramps: [],
+      earn: [],
+      rpc: [],
+    })
+  ),
+  initialProvider: "local",
+};
+
 /** A wallet inventory another feature reads; it counts how often it is read again. */
 const inventoryRead = vi.fn(async () => "Wallets");
 function InventoryReader() {
@@ -316,7 +333,7 @@ describe("one screen", () => {
   // Greptile (#2741): after a lost answer the dialog said no wallet was made, though the
   // request may have created one.
   it("says the wallet may exist when Cancel follows a request that went out", async () => {
-    initialize.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    createWallet.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
     typeLabel("Unsure");
     await act(async () => {
@@ -385,8 +402,8 @@ describe("details", () => {
     expect(dashboardRouter.refresh).not.toHaveBeenCalled();
   });
 
-  it("fixes a first wallet as a transfer wallet in the summary, with no picker", async () => {
-    renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
+  it("sets local signing up through the setup action, fixing its first wallet as a transfer wallet", async () => {
+    renderFlow(LOCAL_FLOW);
     expect(screen.queryByRole("combobox", { name: "Purpose" })).toBeNull();
     expect(within(createdWith()).getByText("Transfers")).toBeTruthy();
 
@@ -395,10 +412,11 @@ describe("details", () => {
       fireEvent.click(createButton());
     });
     expect(Object.fromEntries(submitted(initialize))).toEqual({
-      provider: "turnkey",
+      provider: "local",
       walletLabel: "Treasury",
       idempotencyKey: expect.any(String),
     });
+    expect(createWallet).not.toHaveBeenCalled();
     expect(dashboardRouter.push).toHaveBeenCalledWith(
       "/dashboard/prj_test_sandbox/wallets/wallet_initialized"
     );
@@ -423,7 +441,7 @@ describe("details", () => {
   // Jina (#2333): an uncertain or refused setup left the wallet inventory as it
   // was, so a wallet an earlier attempt created did not show up before a retry.
   it("refreshes the wallet inventory after an uncertain or refused setup and points to the list", async () => {
-    initialize.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    createWallet.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
     typeLabel("Unsure");
     await act(async () => {
@@ -432,7 +450,7 @@ describe("details", () => {
     expect(inventoryRead).toHaveBeenCalledTimes(1);
     expect(screen.getByRole("alert").textContent).toMatch(/Check your wallet list first/);
 
-    initialize.mockResolvedValueOnce({
+    createWallet.mockResolvedValueOnce({
       status: "error",
       message: "Provider rejected the request",
       answer: REFUSED,
@@ -445,7 +463,7 @@ describe("details", () => {
   });
 
   it("keeps the form and the key when the answer is lost, so Create wallet again resends the same key", async () => {
-    initialize.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    createWallet.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
     typeLabel("Lost answer treasury");
     await act(async () => {
@@ -459,17 +477,16 @@ describe("details", () => {
     await act(async () => {
       fireEvent.click(createButton());
     });
-    const firstKey = submitted(initialize, 0).get("idempotencyKey");
+    const firstKey = submitted(createWallet, 0).get("idempotencyKey");
     expect(firstKey).toEqual(expect.any(String));
-    expect(submitted(initialize, 1).get("idempotencyKey")).toBe(firstKey);
-    expect(createWallet).not.toHaveBeenCalled();
+    expect(submitted(createWallet, 1).get("idempotencyKey")).toBe(firstKey);
     expect(dashboardRouter.push).toHaveBeenCalledWith(
-      "/dashboard/prj_test_sandbox/wallets/wallet_initialized"
+      "/dashboard/prj_test_sandbox/wallets/wallet_created"
     );
   });
 
   it("gives the same setup in another project its own key, so it never settles this one's", async () => {
-    initialize.mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    createWallet.mockRejectedValueOnce(new TypeError("Failed to fetch"));
     const submit = async () => {
       renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
       typeLabel("Per-project treasury");
@@ -483,9 +500,9 @@ describe("details", () => {
     setDashboardUrl(`/dashboard/${PRODUCTION_PROJECT.id}/wallets/setup`, {});
     await submit();
 
-    const inSandbox = submitted(initialize, 0).get("idempotencyKey");
+    const inSandbox = submitted(createWallet, 0).get("idempotencyKey");
     expect(inSandbox).toEqual(expect.any(String));
-    expect(submitted(initialize, 1).get("idempotencyKey")).not.toBe(inSandbox);
+    expect(submitted(createWallet, 1).get("idempotencyKey")).not.toBe(inSandbox);
   });
 
   it("sends the same details under a new key once the API refused them", async () => {
@@ -509,12 +526,12 @@ describe("details", () => {
     expect(submitted(createWallet, 1).get("idempotencyKey")).not.toBe(refusedKey);
   });
 
-  it("points to adding a wallet when the provider was set up in the meantime", async () => {
+  it("points to adding a wallet when local signing was set up in the meantime", async () => {
     initialize.mockResolvedValueOnce({
       status: "provider_already_set_up",
       answer: { status: 409, replayed: false, code: null },
     });
-    renderFlow({ connectedProviders: [], initialProvider: "turnkey" });
+    renderFlow(LOCAL_FLOW);
     typeLabel("Ops");
     await act(async () => {
       fireEvent.click(createButton());
@@ -552,18 +569,24 @@ describe("whose account", () => {
     expect(createButton().disabled).toBe(true);
   });
 
-  it("sets SDP's account up with the label typed before the answer, naming it in the summary", async () => {
+  it("creates the first wallet in SDP's account through the create action, with the label typed before the answer", async () => {
     renderFlow({ connectedProviders: [], custodyAvailability: PRIVY_ONLY_AVAILABILITY });
     typeLabel("Treasury");
     fireEvent.click(managedAnswer());
 
     expect(within(createdWith()).getByText("SDP's Privy account")).toBeTruthy();
     expect(footerHint()).toBe("No wallet policy in SDP's Privy account.");
-    expect(createButton().disabled).toBe(false);
+    expect(screen.getByRole("combobox", { name: "Purpose" })).toBeTruthy();
     await act(async () => {
       fireEvent.click(createButton());
     });
-    expect(submitted(initialize).get("walletLabel")).toBe("Treasury");
+    expect(Object.fromEntries(submitted(createWallet))).toEqual({
+      provider: "privy",
+      label: "Treasury",
+      purpose: "transfer",
+      idempotencyKey: expect.any(String),
+    });
+    expect(initialize).not.toHaveBeenCalled();
   });
 
   it("puts the credential form under the question for the project's own account, keeping the label", async () => {
@@ -802,38 +825,6 @@ describe("whose account", () => {
     const formData = submitted(createWallet);
     expect(formData.get("provider")).toBe("privy");
     expect(formData.get("connectionId")).toBeNull();
-    expect(initialize).not.toHaveBeenCalled();
-  });
-
-  it("creates the first wallet in SDP's Fireblocks account through the create action, with its purpose", async () => {
-    renderFlow({
-      initialProvider: "fireblocks",
-      connectedProviders: [],
-      custodyAvailability: availableCustodyProviders(
-        projectProviderAvailability({
-          project: SANDBOX_PROJECT,
-          custody: [{ provider: "fireblocks", modes: ["managed", "byok"] }],
-          connected: [],
-          compliance: [],
-          ramps: [],
-          earn: [],
-          rpc: [],
-        })
-      ),
-    });
-    fireEvent.click(radio(/^SDP's Fireblocks account/));
-    typeLabel("Ops");
-    expect(screen.getByRole("combobox", { name: "Purpose" })).toBeTruthy();
-
-    await act(async () => {
-      fireEvent.click(createButton());
-    });
-    expect(Object.fromEntries(submitted(createWallet))).toEqual({
-      provider: "fireblocks",
-      label: "Ops",
-      purpose: "transfer",
-      idempotencyKey: expect.any(String),
-    });
     expect(initialize).not.toHaveBeenCalled();
   });
 
