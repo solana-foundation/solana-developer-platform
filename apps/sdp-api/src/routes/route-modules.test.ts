@@ -1,4 +1,5 @@
 import {
+  isModuleInPrivatePreview,
   SDP_MODULES,
   SDP_RAMP_PROVIDER_MATURITY,
   SDP_RELEASE_CHANNEL_NAMES,
@@ -93,10 +94,18 @@ describe("API route ownership", () => {
         // flag or a handler error), so every left-out module answers alike (HOO-2620).
         const parsed = refusalBodySchema.safeParse(await response.json());
         const error = parsed.success ? parsed.data.error : undefined;
+        // A private preview module is decided by authentication (earn.private-preview.test.ts),
+        // so an anonymous caller is refused there, before any handler, with a 401.
+        const owner = ownerOf(path);
+        const preview =
+          owner !== undefined &&
+          owner !== "core" &&
+          isModuleInPrivatePreview(releaseChannel, owner);
         const refused =
-          response.status === 403 &&
-          error?.code === "FORBIDDEN" &&
-          error.message.endsWith("is not available in this release channel.");
+          (response.status === 403 &&
+            error?.code === "FORBIDDEN" &&
+            error.message.endsWith("is not available in this release channel.")) ||
+          (preview && response.status === 401 && error?.code === "UNAUTHORIZED");
         if (!refused) served.push(`${method} ${path} -> ${response.status} ${error?.message}`);
       }
       expect(served).toEqual([]);

@@ -123,6 +123,19 @@ describe("GET /v1/transactions release channel", () => {
     });
   });
 
+  it("stable: refuses the Earn filter even for an organization allowlisted for its preview", async () => {
+    await getDb(env)
+      .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
+      .bind(JSON.stringify({ previewModules: ["earn"] }), TEST_ORG.id)
+      .run();
+    const response = await listTransactionsOn("stable", "?module=earn");
+    expect(response.status).toBe(403);
+    expect(errorResponseSchema.parse(await response.json()).error).toEqual({
+      code: "FORBIDDEN",
+      message: "The earn module is not available in this release channel.",
+    });
+  });
+
   it("stable: serves Payments, without ramp rows of providers outside the release channel", async () => {
     expect(await listedIds("stable", "?module=payments")).toEqual(["xfr_channel_listed"]);
   });

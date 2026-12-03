@@ -14,6 +14,14 @@ import {
   organizationStatusMayStartMoney,
 } from "@sdp/types/organizations";
 import type { ProjectEnvironment } from "@sdp/types/projects";
+import {
+  isModuleInPrivatePreview,
+  isModuleOpenToOrganization,
+  resolveSdpReleaseChannel,
+  SDP_RAMP_PROVIDER_MATURITY,
+  type SdpModule,
+  type SdpReleaseChannel,
+} from "@sdp/types/release-channels";
 import { normalizeOrganizationRole } from "@sdp/types/roles";
 import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
@@ -79,6 +87,7 @@ export type MoneyAdmissionRefusal =
   | "organization_inactive"
   | "production_not_enabled"
   | "sandbox_not_available"
+  | "module_not_available"
   | "principal_missing"
   | "principal_not_live"
   | "action_not_held"
@@ -129,6 +138,8 @@ export interface MoneyAdmissionFacts {
   productionProjectsAllowed: boolean;
   /** Whether this deployment admits sandbox projects at all (`SDP_ALLOW_SANDBOX_PROJECTS`). */
   sandboxProjectsAllowed: boolean;
+  /** The deployment's release channel, which decides whether the movement's module is a private preview. */
+  releaseChannel: SdpReleaseChannel;
   /** Operator-only project controls, read live for starts. */
   disabledMovements: readonly MovementId[];
   principal: MoneyPrincipalFacts;
@@ -137,7 +148,10 @@ export interface MoneyAdmissionFacts {
 }
 
 /** What the admission read takes from the process environment. */
-type AdmissionEnv = Pick<Env, "SDP_ALLOW_PRODUCTION_PROJECTS" | "SDP_ALLOW_SANDBOX_PROJECTS">;
+type AdmissionEnv = Pick<
+  Env,
+  "SDP_ALLOW_PRODUCTION_PROJECTS" | "SDP_ALLOW_SANDBOX_PROJECTS" | "SDP_RELEASE_CHANNEL"
+>;
 
 /** The organization half of {@link MoneyAdmissionFacts}. */
 export type OrganizationAdmissionFacts = Pick<
@@ -154,8 +168,12 @@ export type OrganizationAdmissionFacts = Pick<
  * its error reads like the route's own refusal.
  */
 export type MoneyAdmissionRefused =
-  | { admitted: false; reason: Exclude<MoneyAdmissionRefusal, "action_not_held"> }
-  | { admitted: false; reason: "action_not_held"; action: Action };
+  | { admitted: false; reason: PlainRefusal }
+  | { admitted: false; reason: "action_not_held"; action: Action }
+  | { admitted: false; reason: "module_not_available"; module: SdpModule };
+
+/** The refusals whose message names nothing beyond the reason. */
+type PlainRefusal = Exclude<MoneyAdmissionRefusal, "action_not_held" | "module_not_available">;
 
 export type MoneyAdmissionDecision = { admitted: true } | MoneyAdmissionRefused;
 
@@ -180,7 +198,7 @@ export interface MoneyStartContext {
   requiredAction?: Action;
 }
 
-const REFUSAL_MESSAGES: Record<Exclude<MoneyAdmissionRefusal, "action_not_held">, string> = {
+const REFUSAL_MESSAGES: Record<PlainRefusal, string> = {
   project_not_found: "Project not found",
   movement_disabled: "This movement is disabled for the project",
   organization_inactive: "Organization is not active",
@@ -195,13 +213,23 @@ const REFUSAL_MESSAGES: Record<Exclude<MoneyAdmissionRefusal, "action_not_held">
 };
 
 type RefusalArguments =
-  | [reason: Exclude<MoneyAdmissionRefusal, "action_not_held">]
-  | [reason: "action_not_held", action: Action];
+  | [reason: PlainRefusal]
+  | [reason: "action_not_held", action: Action]
+  | [reason: "module_not_available", module: SdpModule];
 
 function refusalErrorArguments(refusal: RefusalArguments): ConstructorParameters<typeof AppError> {
   if (refusal[0] === "action_not_held") {
     const action = refusal[1];
     return ["INSUFFICIENT_PERMISSIONS", `Missing action: ${action}`, { action }];
+  }
+  if (refusal[0] === "module_not_available") {
+    // A private preview the organization is not allowlisted for (ADR 0005): the edge's words.
+    const module = refusal[1];
+    return [
+      "FORBIDDEN",
+      `The ${module} module is not available in this release channel.`,
+      { reason: refusal[0] },
+    ];
   }
   return ["FORBIDDEN", REFUSAL_MESSAGES[refusal[0]], { reason: refusal[0] }];
 }
@@ -222,9 +250,14 @@ export class MoneyMovementRefusedError extends AppError {
 
   /** The error for a refused decision. */
   static of(decision: MoneyAdmissionRefused): MoneyMovementRefusedError {
-    return decision.reason === "action_not_held"
-      ? new MoneyMovementRefusedError(decision.reason, decision.action)
-      : new MoneyMovementRefusedError(decision.reason);
+    switch (decision.reason) {
+      case "action_not_held":
+        return new MoneyMovementRefusedError(decision.reason, decision.action);
+      case "module_not_available":
+        return new MoneyMovementRefusedError(decision.reason, decision.module);
+      default:
+        return new MoneyMovementRefusedError(decision.reason);
+    }
   }
 }
 
@@ -353,7 +386,7 @@ export function decideMoneyStart(facts: OrganizationAdmissionFacts | null): Mone
 
 const ADMITTED: MoneyAdmissionDecision = { admitted: true };
 
-function refuse(reason: Exclude<MoneyAdmissionRefusal, "action_not_held">): MoneyAdmissionDecision {
+function refuse(reason: PlainRefusal): MoneyAdmissionDecision {
   return { admitted: false, reason };
 }
 
@@ -526,6 +559,9 @@ export function decideMovement(
   subject: MoneyAdmissionSubject,
   requiredAction?: Action
 ): MoneyAdmissionDecision {
+  if (facts && !decideModuleOpen(movement, facts)) {
+    return { admitted: false, reason: "module_not_available", module: MOVEMENTS[movement].module };
+  }
   if (MOVEMENTS[movement].kind === "exit") {
     if (facts) return decidePrincipal(movement, facts, subject, requiredAction);
     return requiredAction === undefined ? ADMITTED : refuse("principal_missing");
@@ -537,6 +573,29 @@ export function decideMovement(
   const principal = decidePrincipal(movement, facts, subject, requiredAction);
   if (!principal.admitted) return principal;
   return facts.disabledMovements.includes(movement) ? refuse("movement_disabled") : ADMITTED;
+}
+
+/**
+ * Pure. Whether the movement's module is open to the organization: anything but a private
+ * preview (ADR 0005) is, and a preview only when the organization's allowlist, read live with
+ * the rest of the facts, names it. Starts and exits alike: a revoked preview closes the
+ * module's signing, so revocation stops a queued worker as well as a route. An exit with no
+ * principal reads no facts and is not decided here (a reconciler finishing what was signed).
+ */
+function decideModuleOpen(
+  movement: MovementId,
+  facts: Pick<MoneyAdmissionFacts, "releaseChannel" | "rawSettings" | "productionProjectsAllowed">
+): boolean {
+  const module = MOVEMENTS[movement].module;
+  // Only a private preview is decided here; every other module keeps its own gates.
+  if (!isModuleInPrivatePreview(facts.releaseChannel, module)) return true;
+  return isModuleOpenToOrganization(
+    facts.releaseChannel,
+    module,
+    parseOrganizationEntitlements(facts.rawSettings, facts.productionProjectsAllowed)
+      .previewModules,
+    SDP_RAMP_PROVIDER_MATURITY
+  );
 }
 
 /**
@@ -797,6 +856,7 @@ async function readMoneyAdmissionFactsWith(
         rawSettings: row.settings,
         productionProjectsAllowed: productionProjectsAllowed(env),
         sandboxProjectsAllowed: sandboxProjectsAllowed(env),
+        releaseChannel: resolveSdpReleaseChannel(env.SDP_RELEASE_CHANNEL),
         // A malformed control fails starts closed. Exits never consult it,
         // including when their credential still requires a live read.
         disabledMovements:

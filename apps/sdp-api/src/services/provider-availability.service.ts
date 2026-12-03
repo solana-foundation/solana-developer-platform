@@ -39,10 +39,15 @@ import {
   resolveOrganizationProviderEntitlements,
 } from "@sdp/types/provider-access";
 import {
+  isModuleOpenToOrganization,
+  resolveSdpReleaseChannel,
+  SDP_PREVIEWABLE_MODULES,
   SDP_RAMP_PROVIDER_MATURITY,
+  type SdpPreviewableModule,
   type SdpRampProviderMaturity,
 } from "@sdp/types/release-channels";
 import type { Context } from "hono";
+import { z } from "zod";
 import { type DatabaseExecutor, getDb } from "@/db/client";
 import { parsePostgresJson } from "@/db/postgres-utils";
 import { getAuth, requireProjectId } from "@/lib/auth";
@@ -50,7 +55,6 @@ import { AppError, forbidden } from "@/lib/errors";
 import {
   isCustodyProviderAvailable,
   isCustodyProviderOffered,
-  isEarnEnabled,
   isModuleAvailable,
   isRampProviderAvailable,
 } from "@/lib/feature-flags";
@@ -471,11 +475,49 @@ export function parseEarnJurisdictionOverridesFromClerkMetadata(
   return parsed.length > 0 ? parsed : undefined;
 }
 
+/**
+ * The private preview allowlist an operator set in Clerk
+ * (`private_metadata.sdp.previewModules`): module names a `stable` deployment
+ * serves this organization while they are `beta`. An entry that is not a
+ * module with a maturity of its own is dropped (and logged) rather than stored,
+ * so a typo grants nothing. Duplicates collapse; the order is canonical.
+ */
+export function parsePreviewModulesFromClerkMetadata(
+  source: unknown,
+  organizationId?: string
+): SdpPreviewableModule[] | undefined {
+  if (source === undefined) return undefined;
+  const entries = clerkPreviewModulesSchema.safeParse(source);
+  const named = new Set<SdpPreviewableModule>();
+  let dropped = !entries.success;
+  for (const entry of entries.success ? entries.data : []) {
+    const module = previewableModuleSchema.safeParse(entry);
+    if (module.success) {
+      named.add(module.data);
+    } else {
+      dropped = true;
+    }
+  }
+  if (dropped) {
+    logEvent("warn", {
+      event: "sdp_api_preview_modules_invalid",
+      clerk_organization_id: organizationId,
+    });
+  }
+  const parsed = SDP_PREVIEWABLE_MODULES.filter((module) => named.has(module));
+  return parsed.length > 0 ? parsed : undefined;
+}
+
+/** The Clerk value is a list; each entry is checked on its own, so one typo drops only itself. */
+const clerkPreviewModulesSchema = z.array(z.unknown());
+const previewableModuleSchema = z.enum(SDP_PREVIEWABLE_MODULES);
+
 export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizationWithMetadata): {
   tier: OrganizationTier;
   providerOverrides?: OrganizationProviderOverrides;
   enableProductionProject: boolean;
   earnJurisdictionOverrides?: EarnJurisdictionOverride[];
+  previewModules?: SdpPreviewableModule[];
 } {
   const privateMetadata = asRecord(organization.private_metadata);
   const sdp = asRecord(privateMetadata?.sdp);
@@ -487,6 +529,7 @@ export function parseClerkOrganizationTierMetadata(organization: ClerkOrganizati
     earnJurisdictionOverrides: parseEarnJurisdictionOverridesFromClerkMetadata(
       sdp?.earnJurisdictionOverrides
     ),
+    previewModules: parsePreviewModulesFromClerkMetadata(sdp?.previewModules, organization.id),
   };
 }
 
@@ -587,13 +630,47 @@ export async function getProviderAvailability(
   organizationId: string,
   options: ProviderAvailabilityOptions
 ): Promise<OrganizationProviderAvailabilityResponse> {
-  const organization = await getOrganizationTierState(db, organizationId);
+  return buildProviderAvailability(
+    env,
+    await getOrganizationTierState(db, organizationId),
+    options
+  );
+}
+
+/**
+ * Whether Earn is open to the organization on this deployment: the release channel runs it, or
+ * it is a private preview the organization's allowlist names (ADR 0005).
+ */
+function isEarnOpenToOrganization(env: Env, settings: OrganizationSettings | null): boolean {
+  return isModuleOpenToOrganization(
+    resolveSdpReleaseChannel(env.SDP_RELEASE_CHANNEL),
+    "earn",
+    settings?.previewModules,
+    SDP_RAMP_PROVIDER_MATURITY
+  );
+}
+
+function buildProviderAvailability(
+  env: Env,
+  organization: { tier: OrganizationTier; settings: OrganizationSettings | null },
+  options: ProviderAvailabilityOptions
+): OrganizationProviderAvailabilityResponse {
+  return resolveProviderAvailability(env, organization, options).availability;
+}
+
+/** The organization's provider access, and whether Earn is open to it (decided once). */
+function resolveProviderAvailability(
+  env: Env,
+  organization: { tier: OrganizationTier; settings: OrganizationSettings | null },
+  options: ProviderAvailabilityOptions
+): { availability: OrganizationProviderAvailabilityResponse; earnOpen: boolean } {
+  const earnOpen = isEarnOpenToOrganization(env, organization.settings);
   const entitlements = resolveOrganizationProviderEntitlements(
     organization.settings?.providerOverrides
   );
   const configured = getConfiguredProviders(env);
 
-  return {
+  const availability: OrganizationProviderAvailabilityResponse = {
     tier: organization.tier,
     providers: {
       custody: buildAvailabilityEntries(entitlements.custody, configured.custody, (provider) =>
@@ -605,9 +682,10 @@ export async function getProviderAvailability(
       ramps: buildAvailabilityEntries(entitlements.ramps, configured.ramps, (provider) =>
         isRampProviderAvailable(env, provider, options.rampProviderMaturity)
       ),
-      earn: buildAvailabilityEntries(entitlements.earn, configured.earn, () => isEarnEnabled(env)),
+      earn: buildAvailabilityEntries(entitlements.earn, configured.earn, () => earnOpen),
     },
   };
+  return { availability, earnOpen };
 }
 
 export function isCustodyProviderEntitled(
@@ -763,6 +841,8 @@ interface ProjectProviderFacts {
   scope: ProjectProviderScope;
   environment: SdpEnvironment;
   availability: OrganizationProviderAvailabilityResponse;
+  /** Whether Earn is open to the organization: in channel, or an allowlisted private preview. */
+  earnOpen: boolean;
 }
 
 const CUSTODY_MODE_LABELS = {
@@ -834,15 +914,12 @@ async function loadProjectProviderFacts(
   db: DatabaseExecutor,
   scope: ProjectProviderScope
 ): Promise<ProjectProviderFacts> {
+  const environment = await loadActiveProjectEnvironment(db, scope);
+  const organization = await getOrganizationTierState(db, scope.organizationId);
   return {
     scope: { organizationId: scope.organizationId, projectId: scope.projectId },
-    environment: await loadActiveProjectEnvironment(db, scope),
-    availability: await getProviderAvailability(
-      env,
-      db,
-      scope.organizationId,
-      MANIFEST_RAMP_MATURITY
-    ),
+    environment,
+    ...resolveProviderAvailability(env, organization, MANIFEST_RAMP_MATURITY),
   };
 }
 
@@ -1118,7 +1195,7 @@ function decideProjectProvider(
       });
     case "earn":
       return decideStagedProvider(facts, request, {
-        inReleaseChannel: isEarnEnabled(env),
+        inReleaseChannel: facts.earnOpen,
         offered: isEarnRequestOffered(request),
         entry: facts.availability.providers.earn[request.provider],
         configured: isProviderConfiguredForProject(env, facts, request.family, request.provider),
@@ -1620,6 +1697,8 @@ export async function syncProviderAccessFromClerk(
   settings: OrganizationSettings | null;
   /** Whether this sync turned mainnet on or off; the caller audits the change. */
   productionEntitlementChanged: boolean;
+  /** The preview allowlist before and after, when this sync changed it; the caller audits it. */
+  previewModulesChange: { from: SdpPreviewableModule[]; to: SdpPreviewableModule[] } | null;
 }> {
   const clerkMetadata = parseClerkOrganizationTierMetadata(params.clerkOrganization);
   const enableProductionProject =
@@ -1651,6 +1730,7 @@ export async function syncProviderAccessFromClerk(
       providerOverrides: _staleOverrides,
       enableProductionProject: _staleEnableProduction,
       earnJurisdictionOverrides: _staleEarnJurisdictionOverrides,
+      previewModules: _stalePreviewModules,
       clerkSyncedAt: _staleClerkSyncedAt,
       ...retainedSettings
     } = existing ?? {};
@@ -1663,6 +1743,9 @@ export async function syncProviderAccessFromClerk(
     };
     if (clerkMetadata.earnJurisdictionOverrides) {
       nextSettings.earnJurisdictionOverrides = clerkMetadata.earnJurisdictionOverrides;
+    }
+    if (clerkMetadata.previewModules) {
+      nextSettings.previewModules = clerkMetadata.previewModules;
     }
     if (snapshotAt !== undefined) nextSettings.clerkSyncedAt = snapshotAt;
 
@@ -1685,7 +1768,12 @@ export async function syncProviderAccessFromClerk(
       event: "sdp_api_clerk_sync_stale_snapshot",
       organization_id: params.organizationId,
     });
-    return { tier: outcome.tier, settings: outcome.existing, productionEntitlementChanged: false };
+    return {
+      tier: outcome.tier,
+      settings: outcome.existing,
+      productionEntitlementChanged: false,
+      previewModulesChange: null,
+    };
   }
   const { existingSettings, persistedSettings } = outcome;
 
@@ -1699,9 +1787,24 @@ export async function syncProviderAccessFromClerk(
     });
   }
 
+  const previewModulesBefore = existingSettings?.previewModules ?? [];
+  const previewModulesAfter = clerkMetadata.previewModules ?? [];
+  const previewModulesChange =
+    previewModulesBefore.join(",") === previewModulesAfter.join(",")
+      ? null
+      : { from: previewModulesBefore, to: previewModulesAfter };
+  if (previewModulesChange) {
+    logEvent("info", {
+      event: "sdp_api_organization_preview_modules_changed",
+      organization_id: params.organizationId,
+      preview_modules: previewModulesAfter.join(","),
+    });
+  }
+
   return {
     tier: clerkMetadata.tier,
     settings: persistedSettings,
     productionEntitlementChanged,
+    previewModulesChange,
   };
 }

@@ -9,7 +9,7 @@ import type { ApiKeyEnvironment } from "@sdp/types/api-keys";
 import type { EgressReadiness } from "@sdp/types/health";
 import type { OrganizationEntitlements } from "@sdp/types/organization-entitlements";
 import type { OrganizationRole } from "@sdp/types/roles";
-import type { SdpRampProviderMaturity } from "@sdp/types/release-channels";
+import type { SdpModule, SdpRampProviderMaturity } from "@sdp/types/release-channels";
 import type { ManagedRpcEnv } from "@sdp/rpc/types";
 import type { RequestGateContext } from "@/middleware/request-gate";
 import type { KVStoreSet } from "@/runtime/kv";
@@ -307,6 +307,9 @@ declare module "hono" {
     projectEnvironment?: ApiKeyEnvironment;
     // Loaded once by authentication for every actor; see lib/production-entitlement.ts
     organizationEntitlements: OrganizationEntitlements;
+    // Set by requireModule when the request reached a private preview module; authentication
+    // refuses it unless the organization is allowlisted (lib/private-preview.ts)
+    privatePreviewModule?: SdpModule;
     // Set by the one check that may let an organization a mainnet-only deployment does not admit
     // through (an Earn exit or read, a mainnet-access request); requireAction reads it
     organizationAdmissionExempt?: true;
