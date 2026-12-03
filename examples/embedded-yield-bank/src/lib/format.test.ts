@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatAmount, roundsToZero } from "./format";
+import { formatAmount, formatQueueTerms, roundsToZero } from "./format";
 
 describe("Northstar money formatting", () => {
   it("never signs a figure that renders as zero", () => {
@@ -22,5 +22,16 @@ describe("Northstar money formatting", () => {
     expect(roundsToZero("0.00005")).toBe(false);
     expect(roundsToZero("-0.01")).toBe(false);
     expect(roundsToZero("not a number")).toBe(false);
+  });
+});
+
+describe("a queued withdrawal's terms", () => {
+  it("reads the window in days, or in hours under a day", () => {
+    expect(formatQueueTerms(25, 259_200)).toBe(
+      "A solver takes a 0.25% discount and has 3 days to fill it."
+    );
+    expect(formatQueueTerms(100, 3_600)).toBe(
+      "A solver takes a 1% discount and has 1 hour to fill it."
+    );
   });
 });

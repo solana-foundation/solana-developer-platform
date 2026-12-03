@@ -98,12 +98,14 @@ const DIRECT_EXIT = {
 
 const QUEUED_EXIT = {
   id: "solver_queue",
-  label: "Queued withdrawal (25 bps discount, 3-day window)",
+  label: "Queued withdrawal",
   settlement: "delayed",
   estimatedSeconds: 86400,
   mechanism: "solver_queue",
   amount: { mint: USDC, value: "25.80" },
   minimum: null,
+  discountBps: 25,
+  fillWindowSeconds: 259200,
 } as const;
 
 /** SDP prepared the instant exit itself and lists the queue as the alternative. */

@@ -684,6 +684,8 @@ describe("Earn operation review", () => {
       mechanism: "solver_queue",
       amount: { mint: "token", value: "25.80" },
       minimum: null,
+      discountBps: 25,
+      fillWindowSeconds: 259200,
     };
     const prepared = operation({
       kind: "earn.withdraw",
@@ -719,6 +721,10 @@ describe("Earn operation review", () => {
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");
     const direct = screen.getByRole("button", { name: /^direct/ });
     expect(direct.getAttribute("aria-pressed")).toBe("true");
+    // A queue's card says what it costs and how long solvers have, before it's chosen.
+    expect(screen.getByRole("button", { name: /^solver_queue/ }).textContent).toContain(
+      "routePaysAfter · routeDiscount · routeFillWindow"
+    );
     // Pressing the prepared route again re-prepares nothing.
     await user.click(direct);
     expect(mocks.refresh).not.toHaveBeenCalled();
@@ -743,6 +749,9 @@ describe("Earn operation review", () => {
         })}
       />
     );
+    expect(
+      screen.getByText("solver_queue · routePaysAfter · routeDiscount · routeFillWindow")
+    ).toBeDefined();
     // The API lists the prepared route first; the cards keep their places and the dot moves.
     const cards = within(screen.getByRole("group", { name: "otherRoutes" })).getAllByRole("button");
     expect(cards.map((card) => card.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
@@ -750,7 +759,7 @@ describe("Earn operation review", () => {
   });
 
   it("keeps a description that says more than the prepared route's name", () => {
-    // The queue's discount and fill window ride only in its label.
+    // A queue prepared before its terms had fields carries them in its label.
     const queue = {
       id: "solver_queue",
       label: "Queued withdrawal (25 bps discount, 3-day window)",
@@ -785,6 +794,19 @@ describe("Earn operation review", () => {
     cleanup();
     render(<EarnOperationReview operation={preparedOn(release, consent)} />);
     expect(screen.getByText(consent)).toBeDefined();
+    cleanup();
+    // A current queue names only its route; its terms sit in the Route row.
+    const current = {
+      ...queue,
+      label: "Queued withdrawal",
+      discountBps: 25,
+      fillWindowSeconds: 259200,
+    };
+    render(<EarnOperationReview operation={preparedOn(current, current.label)} />);
+    expect(screen.queryByText("Queued withdrawal")).toBeNull();
+    expect(
+      screen.getByText("solver_queue · routePaysAfter · routeDiscount · routeFillWindow")
+    ).toBeDefined();
   });
 
   it("offers no switch where SDP can't replace the transaction or nothing else is open", () => {

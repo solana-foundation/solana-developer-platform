@@ -159,16 +159,20 @@ describe("shared strategy withdrawal routes", () => {
       }),
       expect.objectContaining({
         id: "solver_queue",
-        // The request's own terms ride in its label.
-        label: "Queued withdrawal (25 bps discount, 1-hour window)",
+        label: "Queued withdrawal",
         settlement: "delayed",
         // A solver may fill the request once it matures.
         estimatedSeconds: 600,
         mechanism: "solver_queue",
         amount: { mint: "token", value: "9.975" },
         minimum: null,
+        // The request's own terms, the ones its build commits to.
+        discountBps: 25,
+        fillWindowSeconds: 3600,
       }),
     ]);
+    expect(selection.options[0]).not.toHaveProperty("discountBps");
+    expect(selection.options[0]).not.toHaveProperty("fillWindowSeconds");
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(queued.getWithdrawalOptions).toHaveBeenCalledTimes(1);
     expect(queued.quoteQueuedWithdrawal).toHaveBeenCalledTimes(1);
@@ -214,6 +218,8 @@ describe("shared strategy withdrawal routes", () => {
     });
     const selection = prepared(await route({ position, shares: "2" }, { id: "solver_queue" }));
     expect(selection.choice.terms).toMatchObject({ deadlineSeconds: 3 * 86400 });
+    // The option tells the reviewer the same window the request commits to.
+    expect(selection.choice.option.fillWindowSeconds).toBe(3 * 86400);
   });
 
   it("keeps direct-only exits available without queue capabilities", async () => {

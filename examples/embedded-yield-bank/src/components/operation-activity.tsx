@@ -12,7 +12,7 @@ import {
   isOperationActive,
   preparedRoute,
 } from "@/lib/core-operation";
-import { formatAmount, shortAddress } from "@/lib/format";
+import { formatAmount, formatQueueTerms, shortAddress } from "@/lib/format";
 
 const STATUS: Record<EarnOperation["status"], string> = {
   prepared: "Ready for review",
@@ -85,9 +85,9 @@ function OperationRow({
   const canSubmit =
     next?.type === "sign_transaction" || next?.type === "submit";
   // SDP prepares the instant route when one is open; say so when it couldn't.
-  const delayed =
-    operation.kind === "earn.withdraw" &&
-    preparedRoute(operation)?.settlement === "delayed";
+  const route =
+    operation.kind === "earn.withdraw" ? preparedRoute(operation) : null;
+  const delayed = route?.settlement === "delayed";
   const expired =
     operation.terms.expiresAt !== null &&
     Date.parse(operation.terms.expiresAt) <= Date.now();
@@ -129,6 +129,10 @@ function OperationRow({
       {operation.status === "prepared" && delayed ? (
         <p className="text-sm text-muted-foreground">
           This route pays out later. The balance moves once the payout settles.
+          {route?.discountBps !== undefined &&
+          route.fillWindowSeconds !== undefined
+            ? ` ${formatQueueTerms(route.discountBps, route.fillWindowSeconds)}`
+            : null}
         </p>
       ) : null}
       {operation.status === "prepared" && next?.type === "select_option" ? (

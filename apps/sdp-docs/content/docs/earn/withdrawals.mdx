@@ -49,6 +49,11 @@ lists it first, then every other route open right now, each with its
 `settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
 start paying out, when the provider states one; otherwise it's `null`.
 
+A queued withdrawal also carries its terms. `discountBps` is the discount a
+solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
+how long solvers have once it matures. If none fills it in time, the request
+expires and its shares wait in escrow until you [recover them](#recoveries).
+
 ```json title="Prepared withdrawal terms (trimmed)"
 {
   "selectedOptionId": "direct",
@@ -62,10 +67,12 @@ start paying out, when the provider states one; otherwise it's `null`.
     },
     {
       "id": "solver_queue",
-      "label": "Queued withdrawal (25 bps discount, 3-day window)",
+      "label": "Queued withdrawal",
       "settlement": "delayed",
       "estimatedSeconds": 86400,
-      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" }
+      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" },
+      "discountBps": 25,
+      "fillWindowSeconds": 259200
     }
   ]
 }

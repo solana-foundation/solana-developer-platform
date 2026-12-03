@@ -34,7 +34,8 @@ affordances for the example.
 
 Preparing shows current estimates, minimum proceeds and fees. A withdrawal comes
 back already prepared on SDP's route, the instant one when it's open; a delayed
-route says it pays out later.
+route says it pays out later, and a queued one adds its `discountBps` and
+`fillWindowSeconds`.
 It does not sign or broadcast. **Confirm and submit** signs the exact transaction
 returned by SDP. The demo's server sends its base64-encoded `signedTransaction`
 with the reviewed action ID and version to `/v1/operations/{id}/submit`. Submit

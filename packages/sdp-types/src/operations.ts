@@ -210,20 +210,22 @@ export const operationTermsSchema = z.strictObject({
           ),
         amount: operationAmountSchema.optional(),
         minimum: operationAmountSchema.nullable().optional(),
-        // Optional: only a queued withdrawal will carry them.
+        // Optional: only a queued withdrawal carries them.
         discountBps: z
           .number()
           .int()
           .nonnegative()
           .optional()
-          .describe("Not returned yet. A queued withdrawal will carry its solver discount here."),
+          .describe(
+            "For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route."
+          ),
         fillWindowSeconds: z
           .number()
           .int()
           .nonnegative()
           .optional()
           .describe(
-            "Not returned yet. A queued withdrawal will carry how long solvers have to fill it here."
+            "For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route."
           ),
       })
     )

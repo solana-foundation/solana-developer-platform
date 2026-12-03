@@ -276,6 +276,13 @@ export function formatIntentAmount(
   }
 }
 
+/** A rate in basis points as a percentage: 25 is "0.25%". */
+export function formatBasisPoints(bps: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }).format(
+    bps / 10_000
+  );
+}
+
 /** Turn a provider duration into one short, human unit for product copy. */
 export function formatDurationSeconds(seconds: number, locale: string): string | undefined {
   if (!Number.isFinite(seconds) || seconds < 0) return undefined;

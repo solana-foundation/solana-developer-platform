@@ -1819,6 +1819,11 @@ lists it first, then every other route open right now, each with its
 `settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
 start paying out, when the provider states one; otherwise it's `null`.
 
+A queued withdrawal also carries its terms. `discountBps` is the discount a
+solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
+how long solvers have once it matures. If none fills it in time, the request
+expires and its shares wait in escrow until you [recover them](#recoveries).
+
 ```json title="Prepared withdrawal terms (trimmed)"
 {
   "selectedOptionId": "direct",
@@ -1832,10 +1837,12 @@ start paying out, when the provider states one; otherwise it's `null`.
     },
     {
       "id": "solver_queue",
-      "label": "Queued withdrawal (25 bps discount, 3-day window)",
+      "label": "Queued withdrawal",
       "settlement": "delayed",
       "estimatedSeconds": 86400,
-      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" }
+      "amount": { "mint": "<deposit-token-mint>", "value": "25.80" },
+      "discountBps": 25,
+      "fillWindowSeconds": 259200
     }
   ]
 }
@@ -37105,11 +37112,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`discountBps`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry its solver discount here.
+            For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route.
 
           - **`fillWindowSeconds`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+            For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -37759,11 +37766,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`discountBps`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry its solver discount here.
+            For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route.
 
           - **`fillWindowSeconds`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+            For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -38038,7 +38045,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           },
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal (25 bps discount, 3-day window)",
+            "label": "Queued withdrawal",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -38046,7 +38053,9 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
               "value": "25.80"
             },
-            "minimum": null
+            "minimum": null,
+            "discountBps": 25,
+            "fillWindowSeconds": 259200
           }
         ],
         "selectedOptionId": "direct"
@@ -38128,7 +38137,7 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           },
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal (25 bps discount, 3-day window)",
+            "label": "Queued withdrawal",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -38136,7 +38145,9 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
               "value": "25.80"
             },
-            "minimum": null
+            "minimum": null,
+            "discountBps": 25,
+            "fillWindowSeconds": 259200
           }
         ],
         "selectedOptionId": "direct"
@@ -38441,11 +38452,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`discountBps`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry its solver discount here.
+            For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route.
 
           - **`fillWindowSeconds`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+            For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -38660,7 +38671,7 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
             },
             {
               "id": "solver_queue",
-              "label": "Queued withdrawal (25 bps discount, 3-day window)",
+              "label": "Queued withdrawal",
               "settlement": "delayed",
               "estimatedSeconds": 86400,
               "mechanism": "solver_queue",
@@ -38668,7 +38679,9 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
                 "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
                 "value": "25.80"
               },
-              "minimum": null
+              "minimum": null,
+              "discountBps": 25,
+              "fillWindowSeconds": 259200
             }
           ],
           "selectedOptionId": "direct"
@@ -39005,11 +39018,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`discountBps`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry its solver discount here.
+            For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route.
 
           - **`fillWindowSeconds`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+            For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -39503,11 +39516,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`discountBps`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry its solver discount here.
+            For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route.
 
           - **`fillWindowSeconds`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+            For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -40045,11 +40058,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`discountBps`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry its solver discount here.
+            For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route.
 
           - **`fillWindowSeconds`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+            For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -40282,7 +40295,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
           "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
-        "description": "Queued withdrawal (25 bps discount, 3-day window)",
+        "description": "Queued withdrawal",
         "expiresAt": null,
         "estimate": {
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
@@ -40293,7 +40306,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
         "options": [
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal (25 bps discount, 3-day window)",
+            "label": "Queued withdrawal",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -40301,7 +40314,9 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
               "value": "25.80"
             },
-            "minimum": null
+            "minimum": null,
+            "discountBps": 25,
+            "fillWindowSeconds": 259200
           },
           {
             "id": "direct",
@@ -40599,11 +40614,11 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`discountBps`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry its solver discount here.
+            For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route.
 
           - **`fillWindowSeconds`** · `integer` · min 0
 
-            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+            For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route.
 
         - **`selectedOptionId`** · `string` · min length 1 · max length 256
 
@@ -40825,7 +40840,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
           "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs",
           "value": "25.42"
         },
-        "description": "Queued withdrawal (25 bps discount, 3-day window)",
+        "description": "Queued withdrawal",
         "expiresAt": null,
         "estimate": {
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
@@ -40836,7 +40851,7 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
         "options": [
           {
             "id": "solver_queue",
-            "label": "Queued withdrawal (25 bps discount, 3-day window)",
+            "label": "Queued withdrawal",
             "settlement": "delayed",
             "estimatedSeconds": 86400,
             "mechanism": "solver_queue",
@@ -40844,7 +40859,9 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
               "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
               "value": "25.80"
             },
-            "minimum": null
+            "minimum": null,
+            "discountBps": 25,
+            "fillWindowSeconds": 259200
           },
           {
             "id": "direct",

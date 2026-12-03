@@ -706,8 +706,8 @@ export function EarnOperationReview({
     onPendingChange
   );
 
-  // The Route row names the prepared route, so its description shows only when it says more
-  // than that name: a queue's discount and fill window, or a release's consent.
+  // The Route row names the prepared route and a queue's terms, so its description shows only
+  // when it says more than that name: a release's consent, or an older queue's label.
   const prepared = operation.kind === "earn.withdraw" ? preparedWithdrawalOption(operation) : null;
   const routeName =
     prepared === null ? undefined : (earnWithdrawalRouteOf(prepared)?.label ?? prepared.label);

@@ -74,6 +74,9 @@ export const coreOperationSchema = z.looseObject({
         id: z.string(),
         label: z.string(),
         settlement: z.enum(["instant", "delayed"]),
+        /** A queued withdrawal's terms: the solver's discount and fill window. */
+        discountBps: z.number().optional(),
+        fillWindowSeconds: z.number().optional(),
       })
     ),
     /** The option a prepared withdrawal takes; older API revisions leave it out. */
