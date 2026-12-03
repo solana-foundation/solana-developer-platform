@@ -1,6 +1,5 @@
 // @vitest-environment jsdom
 
-import type { EarnVaultPosition } from "@sdp/types/earn";
 import type { EarnCachedVaultComposition } from "@sdp/types/earn-composition";
 import type { Operation } from "@sdp/types/operations";
 import {
@@ -10,10 +9,10 @@ import {
 } from "@sdp/types/provider-access";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useEffect, useEffectEvent } from "react";
+import { type ReactNode, useEffect, useEffectEvent } from "react";
 import { SWRConfig, useSWRConfig } from "swr";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { EarnWithdrawalRecovery } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
+import * as coreOperations from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
@@ -91,14 +90,6 @@ const mocks = vi.hoisted(() => ({
         onUpdated?: (operation: Operation) => void;
       }
     | undefined,
-  coreFeed: undefined as
-    | {
-        onUpdated: (operation: Operation) => void;
-        withdrawalRecovery?: EarnWithdrawalRecovery<EarnVaultPosition>;
-      }
-    | undefined,
-  /** What the workspace's completion watch was handed: the same refresh the activity rows get. */
-  statusChange: undefined as ((operation: Operation) => void) | undefined,
   walletBalances: undefined as
     | Array<{
         token: string;
@@ -500,18 +491,6 @@ vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-action-mod
     );
   },
 }));
-vi.mock("@/app/(session)/dashboard/[projectId]/markets/earn/earn-core-operations", () => ({
-  EarnCoreOperations: (props: {
-    onUpdated: (operation: Operation) => void;
-    withdrawalRecovery?: EarnWithdrawalRecovery<EarnVaultPosition>;
-  }) => {
-    mocks.coreFeed = props;
-    return null;
-  },
-  useEarnOperationStatusChanges: (onChange: (operation: Operation) => void) => {
-    mocks.statusChange = onChange;
-  },
-}));
 
 function coreOperation(status: Operation["status"]): Operation {
   return {
@@ -547,22 +526,82 @@ function coreOperation(status: Operation["status"]): Operation {
   };
 }
 
+/** The activity list's props, read off the spy that stands in for it. */
+let coreFeed: Parameters<typeof coreOperations.EarnCoreOperations>[0] | undefined;
+
+/** What the shared operation feed's next active and history reads return. */
+const feed: { active: Operation[]; recent: Operation[] } = { active: [], recent: [] };
+
+/** Each test's SWR cache, so no feed read or operation observer carries into the next test. */
+let swrCache = new Map();
+
+/** The test cache's `mutate`, as the feed's own pollers revalidate with it. */
+let mutateCache: ReturnType<typeof useSWRConfig>["mutate"] | undefined;
+
+function CaptureMutate() {
+  const { mutate } = useSWRConfig();
+  useEffect(() => {
+    mutateCache = mutate;
+  }, [mutate]);
+  return null;
+}
+
+/** The operations an `earnCoreClient.operations` read of the stubbed feed returns. */
+function feedRead(query: Parameters<typeof earnCoreClient.operations>[0]): Operation[] {
+  let readCase: "selected" | "active" | "recent" = "recent";
+  if (query?.operationIds) readCase = "selected";
+  else if (query?.status === "active") readCase = "active";
+  switch (readCase) {
+    case "selected": {
+      const ids = new Set(query?.operationIds?.split(","));
+      return [...feed.active, ...feed.recent].filter(({ id }) => ids.has(id));
+    }
+    case "active":
+      return feed.active;
+    case "recent":
+      return feed.recent;
+    default: {
+      const unexpected: never = readCase;
+      throw new Error(`Unexpected operations read: ${unexpected}`);
+    }
+  }
+}
+
+/**
+ * Publishes `operation` through the shared feed, active until it is terminal, and has the feed
+ * read it, as a poll would: the workspace's completion watch sees what the feed sees.
+ */
+async function observe(operation: Operation) {
+  feed.active = isEarnOperationTerminal(operation) ? [] : [operation];
+  feed.recent = [operation];
+  const revalidate = mutateCache;
+  if (revalidate === undefined) throw new Error("Render the workspace before observing the feed");
+  await act(async () => {
+    await revalidate(earnQueryKeys.operations());
+  });
+}
+
 // A fresh element per call: React bails out of re-rendering a subtree handed
 // the identical element instance, which would leave the mocked hooks unread.
 // Rerendering with another view is a tab switch: the same workspace stays mounted.
-const workspaceElement = (view: TreasuryView = "strategies") => (
-  <EnglishTestI18n>
-    <TreasurySolutionsWorkspace
-      providerAccess={{
-        kamino: { entitled: true, configured: true, enabled: true },
-      }}
-      view={view}
-    />
-  </EnglishTestI18n>
+const workspaceElement = (view: TreasuryView = "strategies", beside?: ReactNode) => (
+  <SWRConfig value={{ provider: () => swrCache, dedupingInterval: 0 }}>
+    <CaptureMutate />
+    <EnglishTestI18n>
+      <TreasurySolutionsWorkspace
+        providerAccess={{
+          kamino: { entitled: true, configured: true, enabled: true },
+        }}
+        view={view}
+      />
+    </EnglishTestI18n>
+    {beside}
+  </SWRConfig>
 );
 
 function LiveOperationDetail({ operation }: { operation: Operation }) {
-  useEarnOperation(operation.id, operation, (updated) => mocks.statusChange?.(updated));
+  // The workspace watches the shared feed itself; this row only keeps the detail read going.
+  useEarnOperation(operation.id, operation, () => undefined);
   return null;
 }
 
@@ -622,14 +661,17 @@ const devnetStrategyRow = (name: string) =>
     .find((row) => row?.textContent?.includes("Devnet"));
 
 beforeEach(() => {
+  swrCache = new Map();
+  mutateCache = undefined;
+  coreFeed = undefined;
+  feed.active = [];
+  feed.recent = [];
   mocks.canWrite = true;
   mocks.positionsAfterMovementIds = [];
   mocks.canManageCustody = true;
   mocks.environment = "sandbox";
   mocks.strategiesClusterRequests = [];
   mocks.coreAction = undefined;
-  mocks.coreFeed = undefined;
-  mocks.statusChange = undefined;
   mocks.walletBalances = [
     { token: "USDC", mint: USDC_MINT, amount: "2500000000", uiAmount: "2500", decimals: 6 },
     // The vault receipt token the custody wallet actually holds on chain, for
@@ -656,6 +698,14 @@ beforeEach(() => {
   mocks.corruptStableShareMint = false;
   mocks.composition = undefined;
   vi.clearAllMocks();
+  vi.spyOn(coreOperations, "EarnCoreOperations").mockImplementation((props) => {
+    coreFeed = props;
+    return <div hidden />;
+  });
+  vi.spyOn(earnCoreClient, "operations").mockImplementation(async (query) => ({
+    operations: feedRead(query),
+    nextCursor: null,
+  }));
 });
 
 afterEach(() => {
@@ -666,23 +716,24 @@ afterEach(() => {
 describe("TreasurySolutionsWorkspace", () => {
   it("waits for an operation outcome before refreshing balances", async () => {
     renderWorkspace();
-    act(() => mocks.statusChange?.(coreOperation("submitted")));
+    await observe(coreOperation("submitted"));
     expect(mocks.refreshPositions).not.toHaveBeenCalled();
     expect(mocks.refreshWalletBalances).not.toHaveBeenCalled();
     expect(within(livePositionRow()).getByText("$125.25")).toBeTruthy();
-    await act(async () => mocks.statusChange?.(coreOperation("completed")));
+    await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledWith(["core-movement"]);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledWith(101, ["cwlt_live"]);
     expect(screen.queryByText("$225.25")).toBeNull();
-    await act(async () => mocks.statusChange?.(coreOperation("completed")));
+    await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
   });
 
   it("refreshes holdings when work finishes on a tab that does not list it", async () => {
     // Cash and Strategies draw no activity rows, so the workspace's own watch must refresh.
     renderWorkspace("cash");
-    expect(mocks.coreFeed).toBeUndefined();
-    await act(async () => mocks.statusChange?.(coreOperation("completed")));
+    expect(coreFeed).toBeUndefined();
+    await observe(coreOperation("submitted"));
+    await observe(coreOperation("completed"));
     expect(mocks.refreshPositions).toHaveBeenCalledWith(["core-movement"]);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledWith(101, ["cwlt_live"]);
   });
@@ -691,7 +742,8 @@ describe("TreasurySolutionsWorkspace", () => {
     renderWorkspace();
     const operation = coreOperation("settling");
     operation.resourceRef = { kind: "earn.withdrawal_request", id: "queued-request" };
-    await act(async () => mocks.statusChange?.(operation));
+    await observe({ ...operation, status: "submitted" });
+    await observe(operation);
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledTimes(1);
     expect(mocks.refreshStrategies).not.toHaveBeenCalled();
@@ -701,10 +753,8 @@ describe("TreasurySolutionsWorkspace", () => {
     renderWorkspace();
     const submitted = coreOperation("submitted");
     submitted.resourceRef = { kind: "earn.withdrawal_request", id: "queued-request" };
-    await act(async () => mocks.statusChange?.(submitted));
-    await act(async () =>
-      mocks.statusChange?.({ ...submitted, updatedAt: "2026-11-18T00:00:15Z" })
-    );
+    await observe(submitted);
+    await observe({ ...submitted, updatedAt: "2026-11-18T00:00:15Z" });
     expect(mocks.refreshPositions).not.toHaveBeenCalled();
     expect(mocks.refreshWalletBalances).not.toHaveBeenCalled();
     const settling = {
@@ -712,8 +762,8 @@ describe("TreasurySolutionsWorkspace", () => {
       status: "settling" as const,
       updatedAt: "2026-11-18T00:00:30Z",
     };
-    await act(async () => mocks.statusChange?.(settling));
-    await act(async () => mocks.statusChange?.({ ...settling, updatedAt: "2026-11-18T00:00:45Z" }));
+    await observe(settling);
+    await observe({ ...settling, updatedAt: "2026-11-18T00:00:45Z" });
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledTimes(1);
   });
@@ -732,7 +782,8 @@ describe("TreasurySolutionsWorkspace", () => {
       operation.result.settlementOutcome = "recovered";
       operation.result.settledAmount = { mint: SHARE_MINT, value: "10" };
     }
-    await act(async () => mocks.statusChange?.(operation));
+    await observe({ ...operation, status: "submitted" });
+    await observe(operation);
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledTimes(1);
     expect(screen.queryByText("$10.00")).toBeNull();
@@ -742,19 +793,12 @@ describe("TreasurySolutionsWorkspace", () => {
     renderWorkspace();
     const operation = coreOperation("settling");
     operation.resourceRef = { kind: "earn.withdrawal_request", id: "queued-request" };
-    await act(async () => mocks.statusChange?.(operation));
-    await act(async () =>
-      mocks.statusChange?.({ ...operation, updatedAt: "2026-11-18T00:00:15Z" })
-    );
+    await observe({ ...operation, status: "submitted" });
+    await observe(operation);
+    await observe({ ...operation, updatedAt: "2026-11-18T00:00:15Z" });
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(1);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledTimes(1);
-    await act(async () =>
-      mocks.statusChange?.({
-        ...operation,
-        status: "completed",
-        updatedAt: "2026-11-18T00:00:30Z",
-      })
-    );
+    await observe({ ...operation, status: "completed", updatedAt: "2026-11-18T00:00:30Z" });
     expect(mocks.refreshPositions).toHaveBeenCalledTimes(2);
     expect(mocks.refreshWalletBalances).toHaveBeenCalledTimes(2);
   });
@@ -789,18 +833,17 @@ describe("TreasurySolutionsWorkspace", () => {
       }
     });
     let poll: () => Promise<unknown> = async () => undefined;
-    const cache = new Map();
     try {
       render(
-        <SWRConfig value={{ provider: () => cache, dedupingInterval: 0 }}>
-          {workspaceElement()}
+        workspaceElement(
+          "strategies",
           <LiveOperationsFeed
             operationId={pending.id}
             onPollReady={(read) => {
               poll = read;
             }}
           />
-        </SWRConfig>
+        )
       );
       await act(() => vi.advanceTimersByTimeAsync(0));
       await act(() => poll());
@@ -935,8 +978,8 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(screen.queryByRole("button", { name: "Deposit" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Withdraw" })).toBeNull();
     view.rerender(workspaceElement("movements"));
-    expect(mocks.coreFeed).toBeDefined();
-    expect(mocks.coreFeed?.withdrawalRecovery).toBeUndefined();
+    expect(coreFeed).toBeDefined();
+    expect(coreFeed?.withdrawalRecovery).toBeUndefined();
   });
 
   it("keeps a position its par intermediate still funds and offers only its par redemption", async () => {
@@ -970,7 +1013,7 @@ describe("TreasurySolutionsWorkspace", () => {
 
     // The row still offers its own exit, so the activity feed offers no recovery for it.
     view.rerender(workspaceElement("movements"));
-    expect(mocks.coreFeed?.withdrawalRecovery?.positions).toEqual([]);
+    expect(coreFeed?.withdrawalRecovery?.positions).toEqual([]);
   });
 
   it("renders lean strategy columns with the provider under each strategy", () => {
@@ -1558,7 +1601,7 @@ describe("TreasurySolutionsWorkspace", () => {
     // The exited fixture holds no shares, so its row and exit are gone from the table.
     expect(screen.queryByText("Exited provider vault")).toBeNull();
     view.rerender(workspaceElement("movements"));
-    const recovery = mocks.coreFeed?.withdrawalRecovery;
+    const recovery = coreFeed?.withdrawalRecovery;
     const escrowed = recovery?.positions[0];
     if (!recovery || !escrowed) throw new Error("Expected a recoverable position");
     expect(recovery.positions.map(({ id }) => id)).toEqual(["earn_vault_position_exited"]);
@@ -1574,7 +1617,7 @@ describe("TreasurySolutionsWorkspace", () => {
     // Closing the dialog leaves the activity entry in place.
     act(() => mocks.coreAction?.onClose());
     expect(screen.queryByRole("dialog")).toBeNull();
-    expect(mocks.coreFeed?.withdrawalRecovery?.positions).toEqual([escrowed]);
+    expect(coreFeed?.withdrawalRecovery?.positions).toEqual([escrowed]);
 
     // A holding row's exit afterwards starts from an amount, not the recovery's All.
     view.rerender(workspaceElement("strategies"));
