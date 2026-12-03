@@ -314,7 +314,8 @@ export type WalletSignerCheckActionResult =
 
 export type WalletStablecoinFaucetActionResult =
   | { status: "success"; asset: WalletStablecoinFaucetResponse["asset"] }
-  | { status: "error"; message: string };
+  /** `unavailable`: the issuer's faucet is not open to this deployment, so link to its site. */
+  | { status: "error"; message: string; unavailable: boolean };
 
 export type WalletFaucetActionResult =
   | {
@@ -419,13 +420,17 @@ export async function requestDevnetStablecoinFaucetAction(
   const t = await getTranslations();
   const resolvedWalletId = walletId.trim();
   if (!resolvedWalletId) {
-    return { status: "error", message: t("DashboardCustody.walletIdRequired") };
+    return { status: "error", message: t("DashboardCustody.walletIdRequired"), unavailable: false };
   }
 
   try {
     const { orgId, userId } = await auth();
     if (!userId || !orgId) {
-      return { status: "error", message: t("DashboardCustody.signInToRequestDevnetSol") };
+      return {
+        status: "error",
+        message: t("DashboardCustody.signInToRequestDevnetSol"),
+        unavailable: false,
+      };
     }
 
     const client = await createSdpApiClient();
@@ -435,6 +440,10 @@ export async function requestDevnetStablecoinFaucetAction(
     );
     return { status: "success", asset: drip.asset };
   } catch (error) {
-    return { status: "error", message: toApiActionErrorMessage(error, t) };
+    return {
+      status: "error",
+      message: toApiActionErrorMessage(error, t),
+      unavailable: sdpApiAnswer(error).code === "PROVIDER_NOT_CONFIGURED",
+    };
   }
 }

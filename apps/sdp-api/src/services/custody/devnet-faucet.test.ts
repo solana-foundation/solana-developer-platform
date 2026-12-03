@@ -206,10 +206,23 @@ describe("requestDevnetStablecoinDrip", () => {
     expect((error as Error).message).not.toContain("Limit Exceeded");
   });
 
+  it("answers PROVIDER_NOT_CONFIGURED when Circle refuses the key (account not upgraded)", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(
+        async () => new Response(JSON.stringify({ code: 3, message: "Forbidden" }), { status: 403 })
+      )
+    );
+
+    await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
+      code: "PROVIDER_NOT_CONFIGURED",
+    });
+  });
+
   it("maps any other refusal or an unreachable Circle to SERVICE_UNAVAILABLE", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn(async () => new Response("nope", { status: 401 }))
+      vi.fn(async () => new Response("nope", { status: 500 }))
     );
     await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
@@ -224,5 +237,47 @@ describe("requestDevnetStablecoinDrip", () => {
     await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
     });
+  });
+});
+
+describe("requestDevnetStablecoinDrip from Paxos", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it.each([
+    ["pyusd", "PYUSD"],
+    ["usdg", "USDG"],
+  ] as const)("asks Paxos's faucet for %s with no key", async (asset, token) => {
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "transfer" })));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      runInClusterScope({ projectId: "prj_paxos_drip_sandbox", environment: "sandbox" }, () =>
+        requestDevnetStablecoinDrip(syntheticAddress(1), asset, undefined)
+      )
+    ).resolves.toEqual({ asset, status: "requested" });
+
+    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("https://api.sandbox.paxos.com/v2/treasury/faucet/transfers");
+    expect(new Headers(init.headers).has("Authorization")).toBe(false);
+    expect(JSON.parse(String(init.body))).toEqual({
+      token,
+      network: "SOLANA",
+      address: syntheticAddress(1),
+    });
+  });
+
+  it("maps Paxos's 429 to RATE_LIMITED", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response("", { status: 429 }))
+    );
+
+    await expect(
+      runInClusterScope({ projectId: "prj_paxos_drip_sandbox", environment: "sandbox" }, () =>
+        requestDevnetStablecoinDrip(syntheticAddress(1), "usdg", undefined)
+      )
+    ).rejects.toMatchObject({ code: "RATE_LIMITED" });
   });
 });

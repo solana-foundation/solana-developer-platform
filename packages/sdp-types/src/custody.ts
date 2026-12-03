@@ -790,9 +790,10 @@ export type WalletFaucetStatus = (typeof WALLET_FAUCET_STATUSES)[number];
 
 /**
  * What the devnet faucet can send a sandbox wallet. SOL is the cluster's own airdrop; the
- * stablecoins come from their issuer's faucet (Circle), so SDP never holds or signs for them.
+ * stablecoins come from their issuer's faucet (Circle for USDC and EURC, Paxos for PYUSD and
+ * USDG), so SDP never holds or signs for them.
  */
-export const WALLET_FAUCET_ASSETS = ["sol", "usdc", "eurc"] as const;
+export const WALLET_FAUCET_ASSETS = ["sol", "usdc", "eurc", "pyusd", "usdg"] as const;
 export type WalletFaucetAsset = (typeof WALLET_FAUCET_ASSETS)[number];
 
 /** A devnet SOL airdrop, waited on (bounded) so the next balance read sees it. */

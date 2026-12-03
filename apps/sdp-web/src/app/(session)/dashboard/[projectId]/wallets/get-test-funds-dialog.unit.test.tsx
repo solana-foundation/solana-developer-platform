@@ -74,7 +74,8 @@ describe("GetTestFundsDialog", () => {
   it("reports a refusal and leaves the row requestable", async () => {
     vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
       status: "error",
-      message: "Circle's faucet sends each token to a wallet once every 2 hours. Try again later.",
+      message: "The token's faucet has sent this wallet its limit for now. Try again later.",
+      unavailable: false,
     });
     const toastError = vi.spyOn(toast, "error").mockReturnValue("toast");
     const user = renderDialog();
@@ -84,19 +85,45 @@ describe("GetTestFundsDialog", () => {
     await waitFor(() =>
       expect(toastError).toHaveBeenCalledWith(
         "Devnet faucet failed.",
-        expect.objectContaining({ description: expect.stringContaining("every 2 hours") })
+        expect.objectContaining({ description: expect.stringContaining("its limit for now") })
       )
     );
     expect(within(row("EURC")).getByRole("button", { name: /^Request EURC/ })).toBeTruthy();
   });
 
-  it("links the Paxos stablecoins to Paxos's faucet", () => {
-    renderDialog();
+  it.each([
+    ["PYUSD", "pyusd"],
+    ["USDG", "usdg"],
+  ] as const)("requests %s from Paxos through the API", async (symbol, asset) => {
+    const drip = vi
+      .spyOn(custodyActions, "requestDevnetStablecoinFaucetAction")
+      .mockResolvedValue({ status: "success", asset });
+    vi.spyOn(toast, "success").mockReturnValue("toast");
+    const user = renderDialog();
 
-    for (const symbol of ["PYUSD", "USDG"]) {
-      expect(
-        within(row(symbol)).getByRole("link", { name: `Open faucet ${symbol}` }).getAttribute("href")
-      ).toBe("https://faucet.paxos.com");
-    }
+    await user.click(
+      within(row(symbol)).getByRole("button", { name: new RegExp(`^Request ${symbol}`) })
+    );
+
+    expect(drip.mock.calls).toEqual([["wallet_1", asset]]);
+    expect(await within(row(symbol)).findByText("Requested")).toBeTruthy();
+  });
+
+  it("turns a Circle row into a link to Circle's faucet when its API is closed to SDP", async () => {
+    vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
+      status: "error",
+      message: "Circle's faucet API is not available on this deployment.",
+      unavailable: true,
+    });
+    const toastError = vi.spyOn(toast, "error").mockReturnValue("toast");
+    const user = renderDialog();
+
+    await user.click(within(row("USDC")).getByRole("button", { name: /^Request USDC/ }));
+
+    const link = await within(row("USDC")).findByRole("link", { name: "Open faucet USDC" });
+    expect(link.getAttribute("href")).toBe("https://faucet.circle.com");
+    expect(toastError).not.toHaveBeenCalled();
+    // EURC asks for itself; one refusal does not close the other row.
+    expect(within(row("EURC")).getByRole("button", { name: /^Request EURC/ })).toBeTruthy();
   });
 });

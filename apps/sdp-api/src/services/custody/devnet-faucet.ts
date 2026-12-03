@@ -70,77 +70,120 @@ export async function requestDevnetFaucetAirdrop(
 
 /** Circle's testnet faucet API: one drip per asset, address and network every 2 hours. */
 const CIRCLE_FAUCET_URL = "https://api.circle.com/v1/faucet/drips";
-const CIRCLE_FAUCET_TIMEOUT_MS = 10_000;
+/**
+ * Paxos's testnet faucet: the unauthenticated endpoint faucet.paxos.com itself calls. Paxos
+ * documents the faucet as permissionless but not this endpoint, so a change on their side
+ * shows up as SERVICE_UNAVAILABLE here.
+ */
+const PAXOS_FAUCET_URL = "https://api.sandbox.paxos.com/v2/treasury/faucet/transfers";
+const ISSUER_FAUCET_TIMEOUT_MS = 10_000;
+
+type StablecoinAsset = WalletStablecoinFaucetResponse["asset"];
+
+const PAXOS_TOKENS = { pyusd: "PYUSD", usdg: "USDG" } as const satisfies Partial<
+  Record<StablecoinAsset, string>
+>;
 
 /**
- * Asks Circle's testnet faucet to send devnet `asset` to `walletAddress`. Circle signs and sends
- * the transfer itself and answers 204 with no transaction, so nothing here waits on chain. No
- * RPC calls; one HTTPS request to Circle.
+ * Asks the stablecoin's issuer faucet to send devnet `asset` to `walletAddress`: Circle for USDC
+ * and EURC, Paxos for PYUSD and USDG. The issuer signs and sends the transfer itself and names
+ * no transaction SDP could wait on. No RPC calls; one HTTPS request to the issuer.
  *
  * @param walletAddress - The custody wallet to fund.
- * @param asset - The Circle-issued stablecoin to request.
- * @param apiKey - `CIRCLE_FAUCET_API_KEY`; unset or blank refuses the drip.
- * @returns That Circle accepted the drip.
+ * @param asset - The stablecoin to request.
+ * @param circleApiKey - `CIRCLE_FAUCET_API_KEY`, needed for USDC and EURC only.
+ * @returns That the issuer accepted the drip.
  * @throws AppError FORBIDDEN (`faucet_devnet_only`) when the open cluster scope is not devnet.
- * @throws AppError PROVIDER_NOT_CONFIGURED when no Circle faucet key is configured.
- * @throws AppError RATE_LIMITED when Circle refuses because the wallet's window is not over.
- * @throws AppError SERVICE_UNAVAILABLE when Circle cannot be reached or refuses otherwise.
+ * @throws AppError PROVIDER_NOT_CONFIGURED when Circle's faucet is not open to this deployment:
+ *   no key, or a key Circle refuses (its faucet API needs a mainnet-upgraded account).
+ * @throws AppError RATE_LIMITED when the issuer refuses because the wallet's window is not over.
+ * @throws AppError SERVICE_UNAVAILABLE when the issuer cannot be reached or refuses otherwise.
  */
 export async function requestDevnetStablecoinDrip(
   walletAddress: Address,
-  asset: WalletStablecoinFaucetResponse["asset"],
-  apiKey: string | undefined
+  asset: StablecoinAsset,
+  circleApiKey: string | undefined
 ): Promise<WalletStablecoinFaucetResponse> {
   assertDevnetScope();
-  const key = apiKey?.trim();
-  if (!key) {
-    throw providerNotConfigured("Test stablecoins are not available on this deployment.");
+  if (asset === "pyusd" || asset === "usdg") {
+    await postIssuerFaucet("paxos", asset, PAXOS_FAUCET_URL, {
+      headers: {},
+      body: { token: PAXOS_TOKENS[asset], network: "SOLANA", address: walletAddress },
+    });
+    return { asset, status: "requested" };
   }
 
+  const key = circleApiKey?.trim();
+  if (!key) throw circleFaucetUnavailable();
+  await postIssuerFaucet("circle", asset, CIRCLE_FAUCET_URL, {
+    headers: { Authorization: `Bearer ${key}` },
+    body: {
+      address: walletAddress,
+      blockchain: "SOL-DEVNET",
+      usdc: asset === "usdc",
+      eurc: asset === "eurc",
+    },
+  });
+  return { asset, status: "requested" };
+}
+
+function circleFaucetUnavailable() {
+  return providerNotConfigured("Circle's faucet API is not available on this deployment.");
+}
+
+/**
+ * One POST to an issuer's faucet; a 2xx is acceptance. The issuer's own wording is not ours to
+ * show: its status decides the message, and the log keeps its words.
+ */
+async function postIssuerFaucet(
+  issuer: "circle" | "paxos",
+  asset: StablecoinAsset,
+  url: string,
+  request: { headers: Record<string, string>; body: Record<string, unknown> }
+): Promise<void> {
   let response: Response;
   try {
-    response = await fetch(CIRCLE_FAUCET_URL, {
+    response = await fetch(url, {
       method: "POST",
-      headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
-      body: JSON.stringify({
-        address: walletAddress,
-        blockchain: "SOL-DEVNET",
-        usdc: asset === "usdc",
-        eurc: asset === "eurc",
-      }),
-      signal: AbortSignal.timeout(CIRCLE_FAUCET_TIMEOUT_MS),
+      headers: { ...request.headers, "Content-Type": "application/json" },
+      body: JSON.stringify(request.body),
+      signal: AbortSignal.timeout(ISSUER_FAUCET_TIMEOUT_MS),
     });
   } catch (error) {
     getLogger().warn(
       {
-        event: "wallet_faucet_circle_unreachable",
+        event: "wallet_faucet_issuer_unreachable",
+        issuer,
         asset,
         error: error instanceof Error ? error.name : typeof error,
       },
-      "Circle faucet request failed"
+      "Issuer faucet request failed"
     );
-    throw serviceUnavailable("Circle's faucet did not answer. Try again later.");
+    throw serviceUnavailable("The token's faucet did not answer. Try again later.");
   }
 
-  if (response.ok) return { asset, status: "requested" };
+  if (response.ok) return;
 
-  // Circle's wording is not ours to show; its status decides the message, and the log keeps it.
   const body = await response.text().catch(() => "");
   getLogger().warn(
     {
-      event: "wallet_faucet_circle_refused",
+      event: "wallet_faucet_issuer_refused",
+      issuer,
       asset,
       http_status: response.status,
-      circle_message: body.slice(0, 200),
+      issuer_message: body.slice(0, 200),
     },
-    "Circle faucet refused the drip"
+    "Issuer faucet refused the drip"
   );
+  if (issuer === "circle" && (response.status === 401 || response.status === 403)) {
+    throw circleFaucetUnavailable();
+  }
   if (response.status === 429 || /limit/i.test(body)) {
     throw rateLimited(
-      "Circle's faucet sends each token to a wallet once every 2 hours. Try again later."
+      "The token's faucet has sent this wallet its limit for now. Try again later."
     );
   }
-  throw serviceUnavailable("Circle's faucet refused the request. Try again later.");
+  throw serviceUnavailable("The token's faucet refused the request. Try again later.");
 }
 
 function assertDevnetScope(): void {

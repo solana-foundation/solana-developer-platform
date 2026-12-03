@@ -875,7 +875,7 @@
       "description": "Devnet tokens for testing payments from this wallet. They have no monetary value.",
       "solDetail": "1 SOL · pays network fees",
       "circleDetail": "From Circle · once every 2 hours",
-      "paxosDetail": "Paxos faucet · paste this wallet’s address",
+      "paxosDetail": "From Paxos · 100 per request",
       "request": "Request",
       "received": "Received",
       "requested": "Requested",
@@ -884,7 +884,8 @@
       "copyAddress": "Copy wallet address",
       "addressCopied": "Wallet address copied.",
       "done": "Done",
-      "stablecoinRequested": "Circle is sending {asset}. It can take a minute to show up."
+      "stablecoinRequested": "{asset} is on its way. It can take a minute to show up.",
+      "circleUnavailable": "Circle’s faucet API isn’t open to SDP yet · paste this wallet’s address on Circle’s site"
     }
   }
 }
