@@ -383,6 +383,44 @@ describe("TransferDialog", () => {
     expect(mocks.confirm).toHaveBeenCalledWith(prepared);
   });
 
+  it("says a queued withdrawal pays out later, with its discount and fill window", async () => {
+    const queued = operation({
+      kind: "earn.withdraw",
+      intent: {
+        kind: "earn.withdraw",
+        positionId: "position",
+        amount: { kind: "token", mint: "usdc", value: "1.5" },
+      },
+      terms: {
+        description: "Queued withdrawal",
+        expiresAt: null,
+        estimate: { mint: "usdc", value: "1.49" },
+        minimum: null,
+        fees: null,
+        options: [
+          {
+            id: "solver_queue",
+            label: "Queued withdrawal",
+            settlement: "delayed",
+            discountBps: 25,
+            fillWindowSeconds: 259_200,
+          },
+        ],
+        selectedOptionId: "solver_queue",
+      },
+    });
+    const { dialog } = renderDialog({
+      flow: { session: 1, direction: "to-checking" },
+      prepare: async () => queued,
+    });
+    await review(dialog);
+    expect(
+      dialog.getByText(
+        "This route pays out later. The balance moves once the payout settles. A solver takes a 0.25% discount and has 3 days to fill it."
+      )
+    ).toBeDefined();
+  });
+
   it("after a failed submit offers only confirming again, never discarding or new terms", async () => {
     const { mocks, dialog } = renderDialog({
       confirm: vi
