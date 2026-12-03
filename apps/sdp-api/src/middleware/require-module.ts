@@ -56,6 +56,15 @@ export function isModuleInChannel(c: ReleaseChannelContext, module: SdpModule): 
 }
 
 /**
+ * Whether the deployment's release channel itself publishes `module`, never a private preview.
+ * Public responses whose published schema lists only the channel's modules use this
+ * (`GET /v1/integrations`, `GET /v1/transactions`; ADR 0005).
+ */
+export function isModulePublishedInChannel(c: ReleaseChannelContext, module: SdpModule): boolean {
+  return isModuleAvailable(c.env, module, rampProviderMaturity(c));
+}
+
+/**
  * Whether the release channel runs a project availability entry's provider:
  * ramp providers by their own stage, custody providers when offered in some
  * custody mode, every other family by its module.
@@ -68,9 +77,7 @@ export function isProjectProviderEntryInChannel(
   if (entry.family === "custody" && !isCustodyProviderOffered(c.env, entry.provider)) {
     return false;
   }
-  // The channel alone, never a private preview: `GET /v1/integrations` is public and its
-  // published schema lists only what the channel publishes (ADR 0005).
-  return isModuleAvailable(c.env, entry.family, rampProviderMaturity(c));
+  return isModulePublishedInChannel(c, entry.family);
 }
 
 /** Refuses a request that names a module it may not use (see {@link isModuleInChannel}). */

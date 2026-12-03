@@ -655,13 +655,22 @@ function buildProviderAvailability(
   organization: { tier: OrganizationTier; settings: OrganizationSettings | null },
   options: ProviderAvailabilityOptions
 ): OrganizationProviderAvailabilityResponse {
+  return resolveProviderAvailability(env, organization, options).availability;
+}
+
+/** The organization's provider access, and whether Earn is open to it (decided once). */
+function resolveProviderAvailability(
+  env: Env,
+  organization: { tier: OrganizationTier; settings: OrganizationSettings | null },
+  options: ProviderAvailabilityOptions
+): { availability: OrganizationProviderAvailabilityResponse; earnOpen: boolean } {
   const earnOpen = isEarnOpenToOrganization(env, organization.settings);
   const entitlements = resolveOrganizationProviderEntitlements(
     organization.settings?.providerOverrides
   );
   const configured = getConfiguredProviders(env);
 
-  return {
+  const availability: OrganizationProviderAvailabilityResponse = {
     tier: organization.tier,
     providers: {
       custody: buildAvailabilityEntries(entitlements.custody, configured.custody, (provider) =>
@@ -676,6 +685,7 @@ function buildProviderAvailability(
       earn: buildAvailabilityEntries(entitlements.earn, configured.earn, () => earnOpen),
     },
   };
+  return { availability, earnOpen };
 }
 
 export function isCustodyProviderEntitled(
@@ -909,8 +919,7 @@ async function loadProjectProviderFacts(
   return {
     scope: { organizationId: scope.organizationId, projectId: scope.projectId },
     environment,
-    availability: buildProviderAvailability(env, organization, MANIFEST_RAMP_MATURITY),
-    earnOpen: isEarnOpenToOrganization(env, organization.settings),
+    ...resolveProviderAvailability(env, organization, MANIFEST_RAMP_MATURITY),
   };
 }
 
