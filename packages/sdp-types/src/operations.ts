@@ -182,6 +182,13 @@ export const operationSwapTermsSchema = z.strictObject({
   ),
 });
 
+/** Network fee kinds identify the payer authorized in the prepared transaction. */
+export const OPERATION_NETWORK_FEE_KIND = {
+  wallet: "network_wallet",
+  partner: "network_partner",
+  sponsored: "network_sponsored",
+} as const satisfies Record<string, `network_${string}`>;
+
 /** Quote observations are distinct from enforceable minimums and nullable unknown fees. */
 export const operationTermsSchema = z.strictObject({
   inputAmount: operationAmountSchema.nullable().optional(),
@@ -191,9 +198,12 @@ export const operationTermsSchema = z.strictObject({
   minimum: operationAmountSchema.nullable(),
   swap: operationSwapTermsSchema.optional(),
   fees: z
-    .array(operationAmountSchema.extend({ kind: identifier.optional() }))
+    .array(operationAmountSchema.extend({ kind: z.enum(OPERATION_NETWORK_FEE_KIND).optional() }))
     .max(32)
-    .nullable(),
+    .nullable()
+    .describe(
+      "Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available."
+    ),
   options: z
     .array(
       z.strictObject({

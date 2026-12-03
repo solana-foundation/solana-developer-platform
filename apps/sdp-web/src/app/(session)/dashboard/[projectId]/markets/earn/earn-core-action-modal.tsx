@@ -11,11 +11,13 @@ import {
 } from "@sdp/types/earn-withdrawal-routes";
 import {
   isSdpProgressOperationStatus,
+  OPERATION_NETWORK_FEE_KIND,
   type Operation,
   type OperationIntent,
   operationIntentSchema,
   preparedWithdrawalOption,
 } from "@sdp/types/operations";
+import { SOL_DECIMALS } from "@sdp/types/well-known-tokens";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { DetailList, DetailRow } from "@sdp/ui/detail-list";
@@ -25,7 +27,7 @@ import { Modal } from "@sdp/ui/modal";
 import { SegmentedControl } from "@sdp/ui/segmented-control";
 import { Select, SelectItem } from "@sdp/ui/select";
 import { StatusText } from "@sdp/ui/status-text";
-import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useEffectEvent, useRef, useState } from "react";
 import { z } from "zod";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
@@ -60,6 +62,9 @@ import { hasStrategyDetails } from "./strategy-details-sections";
 import { useStrategyDisclosure } from "./use-strategy-disclosure";
 
 const operationKeys = createIdempotencyKeyStore("sdp:earn:core-actions:v1");
+
+/** Renew a reviewed custody transaction while the user is still on Review. */
+const REVIEW_REFRESH_MS = 25_000;
 
 const WITHDRAWAL_UNITS = ["token", "shares"] as const;
 const withdrawalUnitSchema = z.enum(WITHDRAWAL_UNITS);
@@ -417,6 +422,7 @@ function EarnCoreActionContent({
                 onDone={props.onClose}
                 onPendingChange={setReviewPending}
                 foreground
+                reviewVisible={!details.isOpen}
                 shareMint={
                   props.kind === "deposit" ? props.strategy.shareMint : props.position.shareMint
                 }
@@ -675,6 +681,7 @@ export function EarnOperationReview({
   onPendingChange,
   shareMint,
   foreground,
+  reviewVisible,
 }: {
   operation: Operation;
   onUpdated?: (operation: Operation) => void;
@@ -686,6 +693,8 @@ export function EarnOperationReview({
   shareMint?: string;
   /** Set by the dialog the viewer has open: its recent operation joins the shared one-second observation batch. */
   foreground?: boolean;
+  /** Enables automatic renewal while the Review pane is visible. */
+  reviewVisible?: boolean;
 }) {
   const t = useTranslations();
   const {
@@ -706,6 +715,8 @@ export function EarnOperationReview({
     refresh,
     onPendingChange
   );
+
+  const review = useEarnReviewRefresh(operation, reviewVisible === true, busy, act);
 
   // The Route row names the prepared route and a queue's terms, so its description shows only
   // when it says more than that name: a release's consent, or an older queue's label.
@@ -742,27 +753,33 @@ export function EarnOperationReview({
         operation={operation}
         busy={busy}
         expired={expired}
-        onAction={act}
+        renewalStage={review.stage}
+        onAction={review.act}
         onDone={onDone}
       />
     </div>
   );
 }
 
-function EarnOperationActions({
-  operation,
-  busy,
-  expired,
-  onAction,
-  onDone,
-}: {
+type EarnReviewRenewal =
+  | { type: "current" }
+  | { type: "renewing"; actionId: string }
+  | { type: "stale"; actionId: string };
+
+interface EarnOperationActionButtonProps {
   operation: Operation;
   busy: boolean;
   expired: boolean;
+  renewalStage: EarnReviewRenewal["type"];
   onAction: (action: "submit" | "cancel" | "refresh") => Promise<void>;
-  onDone?: () => void;
-}) {
+}
+
+function EarnOperationActions({
+  onDone,
+  ...actions
+}: EarnOperationActionButtonProps & { onDone?: () => void }) {
   const t = useTranslations();
+  const { operation } = actions;
   if (isEarnOperationTerminal(operation)) {
     return onDone ? (
       <div className="flex justify-end pt-4">
@@ -776,9 +793,11 @@ function EarnOperationActions({
       </div>
     ) : null;
   }
-  const nextAction = operation.nextAction;
-  const canRefresh = operation.status === "prepared" && nextAction?.type === "refresh";
-  if (operation.status !== "prepared" && !operation.canCancel && nextAction?.type !== "submit") {
+  if (
+    operation.status !== "prepared" &&
+    !operation.canCancel &&
+    operation.nextAction?.type !== "submit"
+  ) {
     // Accepted work with nothing left to decide: the dialog can close while it carries on.
     return onDone ? (
       <div className="flex items-center justify-between gap-3 pt-4">
@@ -789,6 +808,36 @@ function EarnOperationActions({
       </div>
     ) : null;
   }
+  return <EarnOperationActionButtons {...actions} />;
+}
+
+function reviewButtonState(stage: EarnReviewRenewal["type"], busy: boolean, expired: boolean) {
+  switch (stage) {
+    case "current":
+      return { offerRetry: false, submitDisabled: busy || expired, submitLoading: busy };
+    case "renewing":
+      return { offerRetry: false, submitDisabled: true, submitLoading: false };
+    case "stale":
+      return { offerRetry: !busy, submitDisabled: true, submitLoading: false };
+    default: {
+      const unhandled: never = stage;
+      throw new Error(`Unknown Earn review renewal stage: ${unhandled}`);
+    }
+  }
+}
+
+function EarnOperationActionButtons({
+  operation,
+  busy,
+  expired,
+  renewalStage,
+  onAction,
+}: EarnOperationActionButtonProps) {
+  const t = useTranslations();
+  const nextAction = operation.nextAction;
+  const buttons = reviewButtonState(renewalStage, busy, expired);
+  const canRefresh =
+    operation.status === "prepared" && (nextAction?.type === "refresh" || buttons.offerRetry);
   return (
     <div className="flex flex-wrap justify-end gap-3 pt-4">
       {operation.canCancel ? (
@@ -802,7 +851,11 @@ function EarnOperationActions({
         </Button>
       ) : null}
       {nextAction?.type === "submit" ? (
-        <Button loading={busy} disabled={expired} onClick={() => void onAction("submit")}>
+        <Button
+          loading={buttons.submitLoading}
+          disabled={buttons.submitDisabled}
+          onClick={() => void onAction("submit")}
+        >
           {t("DashboardEarn.core.submit")}
         </Button>
       ) : null}
@@ -853,9 +906,16 @@ function EarnOperationTerms({
           {formatOperationAmount(operation.terms.minimum, shareMint, locale, t)}
         </DetailRow>
       ) : null}
-      <DetailRow label={t("DashboardEarn.core.fees")}>
-        {quotedOperationFees(operation, locale, t)}
-      </DetailRow>
+      {operation.nextAction?.type !== "select_option" ? (
+        <>
+          <EarnNetworkFee fees={operation.terms.fees} />
+          {operation.status === "prepared" ? (
+            <DetailRow label={t("DashboardEarn.core.accountRent")} fit="wrap">
+              {t("DashboardEarn.core.accountRentSeparate")}
+            </DetailRow>
+          ) : null}
+        </>
+      ) : null}
     </DetailList>
   );
 }
@@ -981,15 +1041,51 @@ function requestedOperationAmount(
   return formatIntentAmount(operation.intent, locale, t);
 }
 
-function quotedOperationFees(
-  operation: Operation,
-  locale: string,
-  t: ReturnType<typeof useTranslations>
-): string {
-  const { fees } = operation.terms;
-  if (fees === null) return t("DashboardEarn.core.unknownFees");
-  if (fees.length === 0) return t("DashboardEarn.core.noFees");
-  return fees.map((fee) => formatTokenValue(fee.value, fee.mint, locale)).join(", ");
+function networkFeePayerLabel(kind?: string): MessageKey | undefined {
+  switch (kind) {
+    case OPERATION_NETWORK_FEE_KIND.wallet:
+      return "DashboardEarn.core.walletPaysNetworkFee";
+    case OPERATION_NETWORK_FEE_KIND.partner:
+      return "DashboardEarn.core.partnerPaysNetworkFee";
+    case OPERATION_NETWORK_FEE_KIND.sponsored:
+      return "DashboardEarn.core.sdpPaysNetworkFee";
+    default:
+      return undefined;
+  }
+}
+
+function EarnNetworkFee({ fees }: { fees: Operation["terms"]["fees"] }) {
+  const t = useTranslations();
+  const locale = useLocale();
+  const networkFee = fees?.find(({ kind }) => networkFeePayerLabel(kind) !== undefined);
+  const payer = networkFeePayerLabel(networkFee?.kind);
+  if (networkFee !== undefined && payer !== undefined) {
+    return (
+      <DetailRow label={t("DashboardEarn.core.networkFee")} fit="figure">
+        <span className="block tabular-nums">
+          {formatProviderAmount(
+            networkFee.value,
+            locale,
+            tokenSymbol(networkFee.mint),
+            SOL_DECIMALS
+          )}
+        </span>
+        <span className="block text-caption text-secondary">{t(payer)}</span>
+      </DetailRow>
+    );
+  }
+  if (fees !== null && fees.length > 0) {
+    return (
+      <DetailRow label={t("DashboardEarn.core.fees")}>
+        {fees.map((fee) => formatTokenValue(fee.value, fee.mint, locale)).join(", ")}
+      </DetailRow>
+    );
+  }
+  return (
+    <DetailRow label={t("DashboardEarn.core.networkFee")}>
+      {t("DashboardEarn.core.unknownFees")}
+    </DetailRow>
+  );
 }
 
 function EarnFundingSourceFields({
@@ -1038,6 +1134,75 @@ function EarnFundingSourceFields({
   );
 }
 
+/**
+ * Keep a visible custody review current with one versioned refresh at a time.
+ * An overdue click refreshes the terms and leaves submission to the next click.
+ */
+function useEarnReviewRefresh(
+  operation: Operation,
+  reviewVisible: boolean,
+  busy: boolean,
+  act: ReturnType<typeof useEarnOperationActions>["act"]
+) {
+  const { actionId, nextAction, status } = operation;
+  const enabled = reviewVisible && status === "prepared" && nextAction?.type === "submit";
+  const [renewal, setRenewal] = useState<EarnReviewRenewal>({ type: "current" });
+  const clock = useRef<{ actionId: string; refreshAt: number }>(undefined);
+  const stage: EarnReviewRenewal["type"] =
+    renewal.type !== "current" && renewal.actionId === actionId ? renewal.type : "current";
+
+  async function renew(background: boolean) {
+    setRenewal({ type: "renewing", actionId });
+    try {
+      await act("refresh", undefined, background);
+    } finally {
+      // A replacement action has a new id. The old action stays stale if renewal failed.
+      setRenewal((current) =>
+        current.type === "renewing" && current.actionId === actionId
+          ? { type: "stale", actionId }
+          : current
+      );
+    }
+  }
+
+  const refreshReview = useEffectEvent(() => {
+    if (!enabled || busy || stage !== "current") return;
+    void renew(true);
+  });
+  useEffect(() => {
+    if (!enabled || busy || stage !== "current") return;
+    if (clock.current?.actionId !== actionId) {
+      clock.current = { actionId, refreshAt: Date.now() + REVIEW_REFRESH_MS };
+    }
+    const { refreshAt } = clock.current;
+    function refreshVisibleReview() {
+      if (document.visibilityState === "visible" && Date.now() >= refreshAt) refreshReview();
+    }
+    const timer = setTimeout(refreshVisibleReview, Math.max(0, refreshAt - Date.now()));
+    document.addEventListener("visibilitychange", refreshVisibleReview);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", refreshVisibleReview);
+    };
+  }, [actionId, busy, enabled, stage]);
+
+  return {
+    stage,
+    act: (action: Parameters<typeof act>[0]) => {
+      if (action === "refresh" && stage === "stale") return renew(false);
+      if (
+        action === "submit" &&
+        enabled &&
+        clock.current?.actionId === actionId &&
+        Date.now() >= clock.current.refreshAt
+      ) {
+        return renew(false);
+      }
+      return act(action);
+    },
+  };
+}
+
 function useEarnOperationActions(
   operation: Operation,
   onUpdated: ((operation: Operation) => void) | undefined,
@@ -1047,17 +1212,23 @@ function useEarnOperationActions(
 ) {
   const t = useTranslations();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const [failure, setFailure] = useState<{ actionId: string; message: string }>();
+  const pending = useRef(false);
   const latestOperation = useRef(operation);
   useEffect(() => {
     latestOperation.current = operation;
   }, [operation]);
-  async function act(action: "submit" | "cancel" | "refresh", optionId?: string) {
-    if (busy) return;
+  async function act(
+    action: "submit" | "cancel" | "refresh",
+    optionId?: string,
+    background = false
+  ) {
+    if (pending.current) return;
     if (action === "cancel" && !operation.canCancel) return;
+    pending.current = true;
     setBusy(true);
     onPendingChange?.(true);
-    setError(undefined);
+    setFailure(undefined);
     try {
       const fingerprint = JSON.stringify([
         operation.id,
@@ -1068,18 +1239,28 @@ function useEarnOperationActions(
       ]);
       const key = durableKey(fingerprint);
       const updated = await sendOperationAction(operation, action, optionId, key);
-      if (action === "cancel") operationKeys.release(fingerprint, key);
+      if (action !== "submit") operationKeys.release(fingerprint, key);
       if (updated.version < latestOperation.current.version) return;
       onUpdated?.(updated);
       await update(updated);
-      await refresh();
+      if (!background) await refresh();
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : t("DashboardEarn.core.actionFailed"));
+      setFailure({
+        actionId: operation.actionId,
+        message: caught instanceof Error ? caught.message : t("DashboardEarn.core.actionFailed"),
+      });
+      // A stale request can mean another tab already refreshed or submitted this version.
+      if (action === "refresh") await refresh().catch(() => undefined);
     } finally {
+      pending.current = false;
       setBusy(false);
       onPendingChange?.(false);
     }
   }
 
-  return { busy, error, act };
+  return {
+    busy,
+    error: failure?.actionId === operation.actionId ? failure.message : undefined,
+    act,
+  };
 }

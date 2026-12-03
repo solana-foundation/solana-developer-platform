@@ -131,6 +131,9 @@ It quotes, derives protection floors and simulates without signing, opening a
 custody proposal or broadcasting. Token quantities carry a mint and decimal
 string; withdrawal quantities explicitly name all, shares, token or intermediate.
 Keep live balance/precision/minimum checks in domain services, not only the UI.
+Preparation and refresh call `getFeeForMessage` once for the final transaction.
+The quote identifies its resolved fee payer and excludes account rent. An
+unavailable quote leaves the fee unknown.
 
 Each prepared version retains its identity. An accepted attempt and its signed
 bytes stay immutable until a definitive outcome is known; it cannot be refreshed.

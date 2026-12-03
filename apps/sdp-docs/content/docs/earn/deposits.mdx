@@ -66,8 +66,8 @@ after SDP quotes and simulates the transaction. Show your customer:
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
-- `terms.fees`: `null` today. Earn doesn't itemize fees, and `null` doesn't
-  mean free.
+- `terms.fees` contains the [network fee and who pays it](/docs/earn/integration-details#fees-and-rates)
+  when Solana can price the prepared transaction. Account rent is separate.
 
 ## Sign and submit
 

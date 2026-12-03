@@ -5,6 +5,7 @@ const prepared: Operation = {
   status: "prepared",
   actionId: "opa_demo",
   version: 1,
+  // The standalone dry run has no RPC quote.
   terms: { estimate: { mint: "demo-share-mint", value: "9.84" }, fees: null },
   nextAction: { type: "sign_transaction", transaction: btoa("demo unsigned transaction") },
 };

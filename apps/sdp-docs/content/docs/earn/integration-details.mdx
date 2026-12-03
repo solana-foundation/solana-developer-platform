@@ -249,12 +249,18 @@ never replace its missing value with zero.
 
 | Cost | What you can know |
 | --- | --- |
-| Network fees and rent | For an owner address, the owner pays them unless you set a separate `feePayer`, which must also sign. SDP can sponsor an SDP custody wallet's fees. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
+| Solana network fee | `terms.fees` quotes the prepared transaction in SOL. The entry's `kind` names its payer: `network_wallet` for the source wallet, `network_partner` for the separate `feePayer`, or `network_sponsored` for SDP. |
+| Account rent | Rent can apply if the transaction creates accounts. The network fee excludes rent. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
 | Provider costs | Management, performance, swap and redemption charges depend on the strategy and route. Show the provider's metadata and the reviewed estimate. A queue discount also lowers proceeds. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
-`terms.fees` is `null` today, which doesn't mean free: Earn doesn't itemize
-transaction fees or ongoing provider costs.
+`terms.fees: null` means the prepared action has no fee quote. Refreshing a
+custody preparation returns a new action and fee quote when available. The SOL
+fee applies to that transaction. Submit the action version you reviewed.
+
+The dashboard refreshes custody terms while Review is visible. Confirmation
+pauses until the refreshed terms appear.
+
 `rate.value` is the APY the provider reports. It isn't a promise of returns
 after costs, and Earn doesn't normalize rates across providers into one net
 yield.

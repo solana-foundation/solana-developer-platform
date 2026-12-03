@@ -1022,7 +1022,7 @@ refusals when SDP configures a limit for your project.
       "terms": {
         "estimate": { "mint": "<share-mint>", "value": "9.84" },
         "minimum": null,
-        "fees": null
+        "fees": [{ "kind": "network_wallet", "mint": "So11111111111111111111111111111111111111112", "value": "0.000005" }]
       },
       "nextAction": {
         "type": "sign_transaction",
@@ -1375,7 +1375,7 @@ and every call after that returns its new state:
     "inputAmount": { "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU", "value": "100" },
     "estimate": { "mint": "F74v5TQDeAQB2rmS1dm6YTzPvaJ9pemd8aYVXaF9pcJs", "value": "98.41" },
     "minimum": null,
-    "fees": null,
+    "fees": [{ "kind": "network_wallet", "mint": "So11111111111111111111111111111111111111112", "value": "0.000005" }],
     "options": []
   },
   "canCancel": false,
@@ -1391,7 +1391,7 @@ and every call after that returns its new state:
 | `status` | Where it is, in the table below. |
 | `nextAction` | What to do next: sign, choose a route, or wait. See [next actions](/docs/earn/integration-details#next-actions). |
 | `actionId`, `version` | The exact transaction you were shown. Send both back with `/submit` or `/refresh`. |
-| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), `fees` (`null` today, which doesn't mean free), and route `options` for a withdrawal. For a swap-funded deposit, `swap` gives the quoted output and the amount encoded in the deposit. |
+| `terms` | What the customer agrees to: `inputAmount`, the quoted `estimate`, the enforced `minimum` (`null` when the strategy takes no floor), the [Solana network fee and its payer](/docs/earn/integration-details#fees-and-rates), and route `options` for a withdrawal. For a swap-funded deposit, `swap` gives the quoted output and the amount encoded in the deposit. |
 | `canCancel` | Whether `/cancel` works right now. |
 | `resourceRef` | The record SDP tracks, or `null` until there is one. An `earn.movement` `id` works as `afterMovementIds` on position reads. |
 | `result` | Once SDP tracks a transaction: `positionId` and `signature`. `settledAmount` and `settlementOutcome` stay `null` until the operation is final. |
@@ -1616,8 +1616,8 @@ after SDP quotes and simulates the transaction. Show your customer:
 - `terms.estimate`: the quoted shares, or `null` without a quote.
 - `terms.minimum`: the fewest shares the transaction accepts, or `null` when
   the strategy takes no floor.
-- `terms.fees`: `null` today. Earn doesn't itemize fees, and `null` doesn't
-  mean free.
+- `terms.fees` contains the [network fee and who pays it](/docs/earn/integration-details#fees-and-rates)
+  when Solana can price the prepared transaction. Account rent is separate.
 
 ## Sign and submit
 
@@ -1831,6 +1831,10 @@ lists it first, then every other route open right now, each with its
 `settlement` and estimated `amount`. A delayed route's `estimatedSeconds` is the soonest it can
 start paying out, when the provider states one; otherwise it's `null`.
 
+The prepared transaction's [network fee and payer](/docs/earn/integration-details#fees-and-rates)
+are in `terms.fees`. For a delayed exit this prices the transaction that opens
+the request or order. Final settlement happens later.
+
 A queued withdrawal also carries its terms. `discountBps` is the discount a
 solver takes to fill it, already off its `amount`, and `fillWindowSeconds` is
 how long solvers have once it matures. If none fills it in time, the request
@@ -1992,8 +1996,9 @@ API keys in the project share the allowance.
 1. List strategies with `GET /v1/earn/discovery` and show the ones that accept
    deposits.
 2. Prepare the deposit with the customer's wallet as `source.ownerAddress`.
-3. Show the [deposit terms](/docs/earn/deposits#review), including `terms.swap`
-   when present. Have the wallet sign `nextAction.transaction` and submit it.
+3. Show the [deposit terms](/docs/earn/deposits#review). Include the network fee
+   and payer from `terms.fees` when quoted, plus any amounts in `terms.swap`.
+   Have the wallet sign `nextAction.transaction` and submit it.
 4. Poll the operation until it's `completed`, `failed` or `cancelled`. Once
    it's `completed`, show the customer's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
@@ -2260,12 +2265,18 @@ never replace its missing value with zero.
 
 | Cost | What you can know |
 | --- | --- |
-| Network fees and rent | For an owner address, the owner pays them unless you set a separate `feePayer`, which must also sign. SDP can sponsor an SDP custody wallet's fees. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
+| Solana network fee | `terms.fees` quotes the prepared transaction in SOL. The entry's `kind` names its payer: `network_wallet` for the source wallet, `network_partner` for the separate `feePayer`, or `network_sponsored` for SDP. |
+| Account rent | Rent can apply if the transaction creates accounts. The network fee excludes rent. A full Kamino withdrawal leaves the empty share account open, so don't promise its rent back. |
 | Provider costs | Management, performance, swap and redemption charges depend on the strategy and route. Show the provider's metadata and the reviewed estimate. A queue discount also lowers proceeds. |
 | SDP pricing | Not part of the Earn response. Confirm SDP pricing separately, and don't read a missing field as zero. |
 
-`terms.fees` is `null` today, which doesn't mean free: Earn doesn't itemize
-transaction fees or ongoing provider costs.
+`terms.fees: null` means the prepared action has no fee quote. Refreshing a
+custody preparation returns a new action and fee quote when available. The SOL
+fee applies to that transaction. Submit the action version you reviewed.
+
+The dashboard refreshes custody terms while Review is visible. Confirmation
+pauses until the refreshed terms appear.
+
 `rate.value` is the APY the provider reports. It isn't a promise of returns
 after costs, and Earn doesn't normalize rates across providers into one net
 yield.
@@ -37063,11 +37074,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -37379,7 +37392,13 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
           "value": "98.41"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": []
       },
       "buildRef": {
@@ -37442,7 +37461,13 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/deposit",
           "value": "98.41"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": []
       },
       "buildRef": {
@@ -37735,11 +37760,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -38037,7 +38064,13 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
           "value": "25.68"
         },
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": [
           {
             "id": "direct",
@@ -38129,7 +38162,13 @@ r = requests.post("https://sdp-api.solana.com/v1/earn/withdraw",
           "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
           "value": "25.68"
         },
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": [
           {
             "id": "direct",
@@ -38439,11 +38478,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`fees`** · `object[] | null` · required · max items 32
 
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -38681,7 +38722,13 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
             "mint": "4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU",
             "value": "25.68"
           },
-          "fees": null,
+          "fees": [
+            {
+              "kind": "network_wallet",
+              "mint": "So11111111111111111111111111111111111111112",
+              "value": "0.000005"
+            }
+          ],
           "options": [
             {
               "id": "direct",
@@ -38759,7 +38806,13 @@ r = requests.get("https://sdp-api.solana.com/v1/operations",
             "value": "98.41"
           },
           "minimum": null,
-          "fees": null,
+          "fees": [
+            {
+              "kind": "network_wallet",
+              "mint": "So11111111111111111111111111111111111111112",
+              "value": "0.000005"
+            }
+          ],
           "options": []
         },
         "buildRef": {
@@ -39023,11 +39076,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         - **`fees`** · `object[] | null` · required · max items 32
 
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -39259,7 +39314,13 @@ r = requests.get("https://sdp-api.solana.com/v1/operations/operation_example",
           "value": "98.41"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": []
       },
       "buildRef": {
@@ -39539,11 +39600,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -39834,7 +39897,13 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/su
           "value": "98.41"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": []
       },
       "buildRef": {
@@ -39879,7 +39948,7 @@ Error responses use the [standard error shape](/docs/reference/conventions/error
 ### Refresh an operation
 Source: https://platform.solana.com/docs/reference/api/earn/refresh-operation
 
-> Prepares a new unsigned transaction and terms before submission.
+> Prepares a new unsigned transaction and terms before submission, including the new transaction's Solana network fee when available.
 
 > **Earn is under active development.** Features, API endpoints, and docs may change.
 
@@ -40099,11 +40168,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
         - **`fees`** · `object[] | null` · required · max items 32
 
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -40385,7 +40456,13 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/re
           "value": "25.80"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": [
           {
             "id": "solver_queue",
@@ -40673,11 +40750,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
         - **`fees`** · `object[] | null` · required · max items 32
 
+          Quoted fees for the prepared action. Solana network fees use network_wallet, network_partner or network_sponsored to identify who pays. They exclude account rent. Null means no fee quote is available.
+
           - **`mint`** · `string` · required · min length 1 · max length 256
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -40948,7 +41027,13 @@ r = requests.post("https://sdp-api.solana.com/v1/operations/operation_example/ca
           "value": "25.80"
         },
         "minimum": null,
-        "fees": null,
+        "fees": [
+          {
+            "kind": "network_wallet",
+            "mint": "So11111111111111111111111111111111111111112",
+            "value": "0.000005"
+          }
+        ],
         "options": [
           {
             "id": "solver_queue",
