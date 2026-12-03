@@ -581,7 +581,7 @@
     "walletSetupConnectionReplaceCredentials": "Replace credentials",
     "walletSetupConnectionCheckAgain": "Check again",
     "walletSetupConnectionOpen": "Open connection",
-    "walletSetupProviderAlreadySetUp": "This provider is already set up. Add a wallet instead.",
+    "walletSetupProviderAlreadySetUp": "Local signing is already set up for this project. Use its wallet.",
     "walletSetupOutcomeUnknown": "We couldn't confirm whether the wallet was created. Check your wallet list first; if it isn't there, press Create wallet again, which repeats the same request.",
     "walletSetupConnectionUnavailablePending": "Setup not finished",
     "walletSetupConnectionUnavailableFailed": "Needs attention",
