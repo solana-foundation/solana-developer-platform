@@ -768,7 +768,7 @@ export async function createFundedPrivyWallet(input: {
   fundLamports?: number;
 }): Promise<ApiTestCustodyWallet> {
   const signingService = createSigningService(env);
-  const wallet = await runInClusterScope(
+  const { wallet } = await runInClusterScope(
     { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
     () =>
       signingService.createWallet(TEST_ORG.id, TEST_PROJECT.id, {

@@ -805,6 +805,38 @@ describe("whose account", () => {
     expect(initialize).not.toHaveBeenCalled();
   });
 
+  it("creates the first wallet in SDP's Fireblocks account through the create action, with its purpose", async () => {
+    renderFlow({
+      initialProvider: "fireblocks",
+      connectedProviders: [],
+      custodyAvailability: availableCustodyProviders(
+        projectProviderAvailability({
+          project: SANDBOX_PROJECT,
+          custody: [{ provider: "fireblocks", modes: ["managed", "byok"] }],
+          connected: [],
+          compliance: [],
+          ramps: [],
+          earn: [],
+          rpc: [],
+        })
+      ),
+    });
+    fireEvent.click(radio(/^SDP's Fireblocks account/));
+    typeLabel("Ops");
+    expect(screen.getByRole("combobox", { name: "Purpose" })).toBeTruthy();
+
+    await act(async () => {
+      fireEvent.click(createButton());
+    });
+    expect(Object.fromEntries(submitted(createWallet))).toEqual({
+      provider: "fireblocks",
+      label: "Ops",
+      purpose: "transfer",
+      idempotencyKey: expect.any(String),
+    });
+    expect(initialize).not.toHaveBeenCalled();
+  });
+
   it("connects another account of the project's own from the list", () => {
     renderFlow({
       initialProvider: "privy",

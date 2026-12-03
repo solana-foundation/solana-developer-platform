@@ -749,15 +749,6 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
     });
   });
 
-  it("refuses a second setup for the project without a request to Fireblocks", async () => {
-    await expect(
-      createSigningService(managedEnv).initializeFireblocksSigning(ORGANIZATION_ID, PROJECT_ID, {
-        orgSlug: "fireblocks-signing",
-      })
-    ).rejects.toMatchObject({ code: "ALREADY_INITIALIZED" });
-    expect(providerFetch).not.toHaveBeenCalled();
-  });
-
   function managedSigner(signingEnv: Env) {
     return new CustodyRuntimeTargets(
       getDb(signingEnv),

@@ -241,23 +241,23 @@ describe("custody Config scoped upsert concurrency", () => {
     env.CUSTODY_ENCRYPTION_KEY = originalCustodyEncryptionKey;
   });
 
-  it("resolves concurrent project-level upserts to a single config row", async () => {
+  it("resolves concurrent project-level upserts to a single config row that one of them inserted", async () => {
     const store = new CustodyConfigStore(getDb(env), env);
 
-    const configIds = (
-      await Promise.all(
-        Array.from({ length: 8 }, () =>
-          store.saveProviderConfig({
-            orgId: ORGANIZATION_ID,
-            projectId: PROJECT_ID,
-            provider: "para",
-            configJson: { provider: "para" },
-          })
-        )
+    const saves = await Promise.all(
+      Array.from({ length: 8 }, () =>
+        store.saveProviderConfig({
+          orgId: ORGANIZATION_ID,
+          projectId: PROJECT_ID,
+          provider: "para",
+          configJson: { provider: "para" },
+        })
       )
-    ).map((saved) => saved.configId);
+    );
+    const configIds = saves.map((saved) => saved.configId);
 
     expect(new Set(configIds).size).toBe(1);
+    expect(saves.filter((saved) => saved.inserted)).toHaveLength(1);
     const rows = await getDb(env).queryMany<{ id: string; status: CustodyConfigStatus }>(
       `SELECT id, status FROM custody_configs
        WHERE organization_id = ? AND project_id = ? AND provider = 'para'`,

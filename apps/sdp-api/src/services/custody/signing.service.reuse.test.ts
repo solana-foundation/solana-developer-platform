@@ -199,7 +199,9 @@ function createService(params: {
     findByProvider: vi.fn().mockResolvedValue(params.configRecord),
     findActiveByProvider: vi.fn().mockResolvedValue(null),
     getById: vi.fn().mockResolvedValue(params.configRecord),
-    saveProviderConfig: vi.fn().mockResolvedValue({ configId: params.configRecord.id }),
+    saveProviderConfig: vi
+      .fn()
+      .mockResolvedValue({ configId: params.configRecord.id, inserted: false }),
     createWallet: vi.fn(),
     getWallets: vi.fn().mockResolvedValue(params.wallets),
     deactivateWalletIfNotLast: vi.fn(),

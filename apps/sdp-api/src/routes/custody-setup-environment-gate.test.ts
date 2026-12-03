@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
+import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { getLogger } from "@/runtime/logger";
 import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
 import * as custodyProvisioning from "@/services/custody/provisioning";
@@ -13,6 +14,8 @@ import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-k
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
+import { setOrganizationProviderOverrides } from "@/test/helpers/provider-overrides";
+import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -24,6 +27,10 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
 });
 
 const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWallet");
+const provisionFireblocksVaultMock = vi.spyOn(
+  custodyProvisioning,
+  "provisionFireblocksVaultAccount"
+);
 
 const ORGANIZATION_ID = "org_custody_setup_gate";
 const USER_ID = "usr_custody_setup_gate";
@@ -287,6 +294,8 @@ describe("Custody setup by project environment", () => {
   const original = {
     privyAppId: env.PRIVY_APP_ID,
     privyAppSecret: env.PRIVY_APP_SECRET,
+    fireblocksApiKey: env.FIREBLOCKS_API_KEY,
+    fireblocksApiSecret: env.FIREBLOCKS_API_SECRET,
     backend: env.CREDENTIAL_SECRET_STORE_BACKEND,
     encryptionKey: env.CUSTODY_ENCRYPTION_KEY,
     fingerprintPepper: env.CREDENTIAL_FINGERPRINT_PEPPER,
@@ -298,6 +307,8 @@ describe("Custody setup by project environment", () => {
     vi.clearAllMocks();
     env.PRIVY_APP_ID = "managed-privy-app-id";
     env.PRIVY_APP_SECRET = "managed-privy-app-secret";
+    env.FIREBLOCKS_API_KEY = "managed-fireblocks-key";
+    env.FIREBLOCKS_API_SECRET = "managed-fireblocks-secret";
     env.CREDENTIAL_SECRET_STORE_BACKEND = "encrypted_db";
     env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 13).toString("base64");
     env.CREDENTIAL_FINGERPRINT_PEPPER = "custody-setup-gate-fingerprint-pepper";
@@ -311,6 +322,8 @@ describe("Custody setup by project environment", () => {
     vi.unstubAllGlobals();
     env.PRIVY_APP_ID = original.privyAppId;
     env.PRIVY_APP_SECRET = original.privyAppSecret;
+    env.FIREBLOCKS_API_KEY = original.fireblocksApiKey;
+    env.FIREBLOCKS_API_SECRET = original.fireblocksApiSecret;
     env.CREDENTIAL_SECRET_STORE_BACKEND = original.backend;
     env.CUSTODY_ENCRYPTION_KEY = original.encryptionKey;
     env.CREDENTIAL_FINGERPRINT_PEPPER = original.fingerprintPepper;
@@ -433,6 +446,84 @@ describe("Custody setup by project environment", () => {
         status: "active",
       },
     ]);
+  });
+
+  it("makes Managed Fireblocks' config with the project's first wallet, recording provider_connected once", async () => {
+    provisionFireblocksVaultMock
+      .mockResolvedValueOnce({ vaultAccountId: "41", publicKey: TEST_SOLANA_ADDRESSES.wallet2 })
+      .mockResolvedValueOnce({ vaultAccountId: "42", publicKey: TEST_SOLANA_ADDRESSES.wallet3 });
+
+    const first = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-first");
+    const second = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-second");
+
+    expect([first.status, second.status]).toEqual([201, 201]);
+    const { wallet } = custodyWalletResponse.parse(await first.json()).data;
+    const configId = required(wallet.custodyConfigId);
+    expect(custodyWalletResponse.parse(await second.json()).data.wallet.custodyConfigId).toBe(
+      configId
+    );
+    expect(provisionFireblocksVaultMock).toHaveBeenCalledTimes(2);
+    expect(provisionFireblocksVaultMock).toHaveBeenCalledWith(
+      env,
+      expect.objectContaining({ orgId: ORGANIZATION_ID, apiKey: "managed-fireblocks-key" })
+    );
+    expect(
+      await getDb(env).queryMany("SELECT id, project_id, provider, status FROM custody_configs")
+    ).toEqual([
+      { id: configId, project_id: PROJECT_IDS.sandbox, provider: "fireblocks", status: "active" },
+    ]);
+    expect(
+      await getDb(env).queryMany(
+        "SELECT custody_config_id, wallet_id, public_key FROM custody_wallets ORDER BY wallet_id"
+      )
+    ).toEqual([
+      {
+        custody_config_id: configId,
+        wallet_id: "fb_41",
+        public_key: TEST_SOLANA_ADDRESSES.wallet2,
+      },
+      {
+        custody_config_id: configId,
+        wallet_id: "fb_42",
+        public_key: TEST_SOLANA_ADDRESSES.wallet3,
+      },
+    ]);
+    expect(
+      await getDb(env).queryMany(
+        `SELECT action, resource_id, metadata::jsonb AS metadata FROM audit_logs
+         WHERE resource_type = 'custody_config'`
+      )
+    ).toEqual([
+      {
+        action: "create",
+        resource_id: configId,
+        metadata: {
+          event: "provider_connected",
+          provider: "fireblocks",
+          projectId: PROJECT_IDS.sandbox,
+        },
+      },
+    ]);
+  });
+
+  it("refuses Managed Fireblocks' first wallet under the setup rule, before any row or Provider call", async () => {
+    await setOrganizationProviderOverrides(getDb(env), ORGANIZATION_ID, {
+      custody: { fireblocks: false },
+    });
+
+    const response = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-refused");
+
+    expect(response.status).toBe(403);
+    expect(await response.json()).toEqual({
+      error: {
+        code: "FORBIDDEN",
+        message: "Fireblocks is turned off for this organization.",
+        details: { reason: "provider_not_entitled" },
+      },
+      meta: { requestId: expect.any(String) },
+    });
+    expect(provisionFireblocksVaultMock).not.toHaveBeenCalled();
+    expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
   });
 
   describe("refusal logging", () => {
