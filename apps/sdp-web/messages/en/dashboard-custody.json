@@ -306,7 +306,6 @@
     "providerCredentialLabel": "Connection name",
     "providerCredentialLabelDescription": "How this connection is listed in the project.",
     "providerCredentialScope": "Credential scope",
-    "providerCredentialScopeDescription": "Organization credentials can be shared by reference; project credentials stay isolated to the selected project.",
     "providerCredentialScopeOrganization": "Organization",
     "providerCredentialScopeProject": "Project",
     "providerPrivyAppId": "App ID",
@@ -780,9 +779,7 @@
       }
     },
     "providerFireblocksApiKey": "API user ID",
-    "providerFireblocksApiKeyDescription": "Available in Developer Center → API Users after your new API user is approved.",
     "providerFireblocksVaultAccountId": "Vault account ID",
-    "providerFireblocksVaultAccountIdDescription": "Use an existing vault with a Solana wallet. Sandbox projects use SOL_TEST; production projects use SOL. Keep this vault when rotating credentials.",
     "providerFireblocksSigningDescription": "Allow this API user to propose TRANSFER payments under your Fireblocks approval and destination policies.",
     "fireblocksApiKeyPlaceholder": "API user ID from Fireblocks",
     "fireblocksRegisterTitle": "1. Register SDP in Fireblocks",

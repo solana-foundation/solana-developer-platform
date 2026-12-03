@@ -10,15 +10,27 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
+import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-tokens";
 
 interface BreakdownRow {
   mint: string;
   token: string;
+  issued: boolean;
   amount: number;
   usdValue: number | null;
 }
 
-function breakdownRows(wallet: PaymentsDashboardWallet): BreakdownRow[] {
+/**
+ * @param wallet - The selected wallet.
+ * @param issuedTokenSymbolsByMint - The project's issued tokens' symbols, by mint.
+ * @param receiptTokens - SDP's Earn receipt-token names, by mint; they name a receipt token over
+ * whatever symbol (or bare mint) its balance reports.
+ */
+function breakdownRows(
+  wallet: PaymentsDashboardWallet,
+  issuedTokenSymbolsByMint: Readonly<Record<string, string>>,
+  receiptTokens: ReadonlyMap<string, string>
+): BreakdownRow[] {
   const rows = (wallet.balances ?? []).flatMap((balance) => {
     if (!isHeldBalance(balance)) {
       return [];
@@ -27,8 +39,11 @@ function breakdownRows(wallet: PaymentsDashboardWallet): BreakdownRow[] {
       {
         mint: balance.mint,
         token:
-          resolveTransferTokenLabel(balance.mint, { [balance.mint]: balance.token }) ??
-          balance.mint,
+          resolveTransferTokenLabel(
+            balance.mint,
+            withReceiptTokenNames({ [balance.mint]: balance.token }, receiptTokens)
+          ) ?? balance.mint,
+        issued: balance.mint in issuedTokenSymbolsByMint,
         amount: Number(balance.uiAmount),
         usdValue: resolveUsdBalanceValue(balance),
       },
@@ -41,10 +56,16 @@ function formatTwoDecimals(value: number, locale: string): string {
   return value.toLocaleString(locale, { maximumFractionDigits: 2 });
 }
 
-export function WalletAssetBreakdown({ wallet }: { wallet: PaymentsDashboardWallet }) {
+export function WalletAssetBreakdown({
+  wallet,
+  issuedTokenSymbolsByMint,
+}: {
+  wallet: PaymentsDashboardWallet;
+  issuedTokenSymbolsByMint: Readonly<Record<string, string>>;
+}) {
   const t = useTranslations();
   const locale = useLocale();
-  const rows = breakdownRows(wallet);
+  const rows = breakdownRows(wallet, issuedTokenSymbolsByMint, useEarnReceiptTokens());
   if (rows.length === 0) {
     return null;
   }
@@ -83,7 +104,7 @@ export function WalletAssetBreakdown({ wallet }: { wallet: PaymentsDashboardWall
               <div className="flex items-center justify-between gap-4">
                 <div className="flex min-w-0 items-baseline gap-2">
                   <p className="text-base font-medium text-primary">{row.token}</p>
-                  <UnknownMintBadge mint={row.mint} className="self-center" />
+                  <UnknownMintBadge mint={row.mint} issued={row.issued} className="self-center" />
                   {row.usdValue !== null ? (
                     <p className="text-sm text-tertiary">
                       {formatCurrencyAmount(row.usdValue, locale)}

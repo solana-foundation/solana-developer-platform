@@ -283,7 +283,10 @@ function TokensTable({
                           data-wallet-token-mint
                         >
                           <span className="truncate">{truncateMiddle(balance.mint, 4, 4)}</span>
-                          <UnknownMintBadge mint={balance.mint} />
+                          <UnknownMintBadge
+                            mint={balance.mint}
+                            issued={issuedToken !== undefined}
+                          />
                           <span className="hidden @2xl:contents">
                             <WalletMetadataCopyButton
                               value={balance.mint}
@@ -406,6 +409,7 @@ function RecentActivityRows({
       <WalletActivityTable
         rows={rows.slice(0, RECENT_ACTIVITY)}
         symbols={symbolsByMint(balances, issued)}
+        issued={issued}
       />
     </>
   );

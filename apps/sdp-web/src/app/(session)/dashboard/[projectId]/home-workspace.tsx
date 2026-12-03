@@ -334,6 +334,7 @@ function BalanceSummary({
                           {t("Shared.SharedComponents.sdpMintedToken")}
                         </Badge>
                       ) : null}
+                      <UnknownMintBadge mint={balance.mint} issued={Boolean(resolved.tokenId)} />
                     </span>
                     <span className="block text-body text-secondary tabular-nums">
                       {formatTokenAmount(balance.uiAmount, locale)}
@@ -541,6 +542,7 @@ function RecentActivity({
                 const resolvedToken = row.tokenMint
                   ? resolveTokenByMint(row.tokenMint, issuedTokensByMint, tokenSymbol)
                   : null;
+                const issued = Boolean(row.tokenMint && row.tokenMint in issuedTokensByMint);
                 const status = activityStatusLabel(row, t, locale);
                 const tone = PAYMENT_STATUS_TONE[row.status];
                 const amount = activityAmountLabel(row, t, locale);
@@ -567,7 +569,9 @@ function RecentActivity({
                         </StatusText>
                         <span className="inline-flex shrink-0 items-center gap-1.5 text-primary tabular-nums">
                           {amount.missing ? amount.text : `${amount.text} ${tokenSymbol}`}
-                          {amount.missing ? null : <UnknownMintBadge mint={row.tokenMint} />}
+                          {amount.missing ? null : (
+                            <UnknownMintBadge mint={row.tokenMint} issued={issued} />
+                          )}
                         </span>
                       </div>
                     </TableCell>
@@ -587,7 +591,7 @@ function RecentActivity({
                         <span className="truncate" title={tokenSymbol}>
                           {tokenSymbol}
                         </span>
-                        <UnknownMintBadge mint={row.tokenMint} />
+                        <UnknownMintBadge mint={row.tokenMint} issued={issued} />
                       </span>
                     </TableCell>
                     <TableCell className="hidden text-right md:table-cell">

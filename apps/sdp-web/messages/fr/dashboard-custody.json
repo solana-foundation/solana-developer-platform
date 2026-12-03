@@ -246,7 +246,6 @@
     "providerCredentialLabel": "Libellé des identifiants",
     "providerCredentialLabelDescription": "Choisissez un nom modifiable pour ces identifiants de fournisseur.",
     "providerCredentialScope": "Portée des identifiants",
-    "providerCredentialScopeDescription": "Les identifiants de l’organisation peuvent être partagés par référence ; ceux du projet restent isolés dans le projet sélectionné.",
     "providerCredentialScopeOrganization": "Organisation",
     "providerCredentialScopeProject": "Projet",
     "providerPrivyAppId": "ID d’application Privy",

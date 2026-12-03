@@ -28,7 +28,7 @@ import { useEarnReceiptTokens, withReceiptTokenNames } from "@/lib/earn-receipt-
 import { explorerTxUrl } from "@/lib/explorer";
 import { useOpenRow } from "@/lib/use-open-row";
 import { useSolanaCluster } from "@/lib/use-solana-cluster";
-import { activityDisplayId } from "./wallet-detail.shared";
+import { activityDisplayId, type IssuedTokensByMint } from "./wallet-detail.shared";
 
 const SETTLED = new Set(["confirmed", "finalized", "completed", "succeeded", "success"]);
 const FAILED = new Set(["failed", "rejected", "canceled", "cancelled", "expired"]);
@@ -136,9 +136,12 @@ function WalletActivityDetails({ row }: { row: WalletActivityRow }) {
 export function WalletActivityTable({
   rows,
   symbols,
+  issued,
 }: {
   rows: readonly WalletActivityRow[];
   symbols: Record<string, string>;
+  /** The project's issued tokens by mint; their mints never read as unknown. */
+  issued: IssuedTokensByMint;
 }) {
   const t = useTranslations();
   const locale = useLocale();
@@ -214,7 +217,10 @@ export function WalletActivityTable({
                     {row.amount ? (
                       <span className="inline-flex max-w-full items-center justify-end gap-1.5">
                         <span className="truncate">{`${sign}${row.amount}${token ? ` ${token}` : ""}`}</span>
-                        <UnknownMintBadge mint={row.mint} />
+                        <UnknownMintBadge
+                          mint={row.mint}
+                          issued={Boolean(row.mint && row.mint in issued)}
+                        />
                       </span>
                     ) : (
                       <span className="text-tertiary">—</span>

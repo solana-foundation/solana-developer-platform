@@ -14,6 +14,7 @@ import { Fragment, Suspense } from "react";
 import { loadOrganizationProviderAccess } from "@/app/(session)/dashboard/[projectId]/payments/payments-provider-access.server";
 import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { getEnabledRampProviders, isRampsEnabled } from "@/flags/ramps";
 import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 import type { MessageKey } from "@/i18n/messages";
@@ -341,6 +342,7 @@ function ActivityRow({
   detail,
   status,
   amount,
+  mint,
   when,
 }: {
   href: string;
@@ -348,6 +350,8 @@ function ActivityRow({
   detail: string;
   status: { label: string; tone: StatusTone };
   amount: string | null;
+  /** The lead amount's mint and whether the project issued it; null when the lead is fiat. */
+  mint: { address: string; issued: boolean } | null;
   when: string | null;
 }) {
   return (
@@ -372,7 +376,10 @@ function ActivityRow({
           {status.label}
         </StatusText>
         <span className="col-start-2 row-start-1 min-w-0 text-right sm:col-start-3">
-          <span className="block text-body text-primary tabular-nums">{amount ?? "—"}</span>
+          <span className="flex items-center justify-end gap-1.5 text-body text-primary tabular-nums">
+            {amount ?? "—"}
+            {mint ? <UnknownMintBadge mint={mint.address} issued={mint.issued} /> : null}
+          </span>
           {when ? <span className="block text-meta text-tertiary">{when}</span> : null}
         </span>
       </Link>
@@ -485,6 +492,10 @@ function transferRow(
       tone: PAYMENT_STATUS_TONE[transfer.status],
     },
     amount,
+    mint:
+      transfer.amount && transfer.token
+        ? { address: transfer.token, issued: transfer.token in issuedTokenSymbolsByMint }
+        : null,
     when: formatElapsedShort(transfer.createdAt, locale, timeZone),
   };
 }
@@ -518,6 +529,10 @@ function batchRow(
       resolveTransferTokenLabel(batch.token, issuedTokenSymbolsByMint),
       locale
     ),
+    mint:
+      batch.totalAmount && batch.token
+        ? { address: batch.token, issued: batch.token in issuedTokenSymbolsByMint }
+        : null,
     when: formatElapsedShort(batch.createdAt, locale, timeZone),
   };
 }

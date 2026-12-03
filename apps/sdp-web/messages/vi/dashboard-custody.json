@@ -262,7 +262,6 @@
     "providerCredentialLabel": "Nhãn credential",
     "providerCredentialLabelDescription": "Chọn tên có thể sửa cho credential Provider này.",
     "providerCredentialScope": "Phạm vi credential",
-    "providerCredentialScopeDescription": "Credential tổ chức có thể chia sẻ theo tham chiếu; credential dự án chỉ thuộc dự án đã chọn.",
     "providerCredentialScopeOrganization": "Tổ chức",
     "providerCredentialScopeProject": "Dự án",
     "providerPrivyAppId": "App ID Privy",
