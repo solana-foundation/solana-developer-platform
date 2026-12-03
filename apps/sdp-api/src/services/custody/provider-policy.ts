@@ -116,29 +116,20 @@ async function inspectBatch(
       // it without parsing the payload again.
       const vaultId = denormalizeFireblocksWalletId(target.wallet_id);
       // Transfers, RAW signing and program calls are judged apart: SDP signs
-      // recurring payments, batches and Earn through the last two.
-      const operations: FireblocksOperationResults = {
-        transfer: await transferVerdict(policy.value, vaultId, credential),
-        ...inspectFireblocksSigningPolicy(policy.value, vaultId),
-      };
+      // recurring payments, batches and Earn through the last two. Their verdicts
+      // read only the policy already in hand, so a failed USDC catalogue read
+      // leaves Transfer unknown without hiding missing signing coverage.
+      const signing = inspectFireblocksSigningPolicy(policy.value, vaultId);
+      let transfer: PolicyResult;
+      try {
+        transfer = await transferVerdict(policy.value, vaultId, credential);
+      } catch (error) {
+        transfer = inspectionFailed(target, error);
+      }
+      const operations: FireblocksOperationResults = { transfer, ...signing };
       return { result: worstPolicyResult(Object.values(operations)), operations };
     } catch (error) {
-      // The error's class tells a credential-store failure from a provider read
-      // failure; provider bodies, credentials, secrets and policy contents are
-      // never logged.
-      getLogger().warn(
-        {
-          event: "sdp_api_custody_provider_policy_inspect_failed",
-          organizationId: target.organization_id,
-          projectId: target.project_id,
-          custodyConnectionId: target.custody_connection_id,
-          custodyWalletId: target.id,
-          provider: target.provider,
-          errorClass: error instanceof Error ? error.name : typeof error,
-        },
-        "Custody provider policy inspection failed"
-      );
-      return { result: { status: "unknown", reason: "provider_unavailable" } };
+      return { result: inspectionFailed(target, error) };
     }
   };
   // One Privy read per wallet, one Fireblocks policy read per credential. The bound keeps
@@ -150,6 +141,28 @@ async function inspectBatch(
     target: targets[index] as PolicyCheckTarget,
     ...observation,
   }));
+}
+
+/**
+ * A credential-store or provider read failure is an observation, not proof of
+ * absence. The error's class tells a credential-store failure from a provider
+ * read failure; provider bodies, credentials, secrets and policy contents are
+ * never logged.
+ */
+function inspectionFailed(target: PolicyCheckTarget, error: unknown): PolicyResult {
+  getLogger().warn(
+    {
+      event: "sdp_api_custody_provider_policy_inspect_failed",
+      organizationId: target.organization_id,
+      projectId: target.project_id,
+      custodyConnectionId: target.custody_connection_id,
+      custodyWalletId: target.id,
+      provider: target.provider,
+      errorClass: error instanceof Error ? error.name : typeof error,
+    },
+    "Custody provider policy inspection failed"
+  );
+  return { status: "unknown", reason: "provider_unavailable" };
 }
 
 /** Each operation's status and reason, for the log line and the audit entry. */
@@ -194,7 +207,7 @@ async function checkPolicies(env: Env, scope: PolicyCheckScope) {
                     provider: target.provider,
                     environment: scope.environment,
                     ...check,
-                    ...(operations ? { operations: operationStatuses(operations) } : {}),
+                    operations: operations ? operationStatuses(operations) : undefined,
                   },
                   status: "success",
                 }
@@ -215,7 +228,7 @@ async function checkPolicies(env: Env, scope: PolicyCheckScope) {
           policyStatus: check.status,
           policyMissing: check.status === "missing" ? 1 : 0,
           reason: check.reason,
-          ...(operations ? { operations: operationStatuses(operations) } : {}),
+          operations: operations ? operationStatuses(operations) : undefined,
         },
         "Custody provider policy observation"
       );
