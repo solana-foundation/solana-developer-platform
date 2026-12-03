@@ -68,12 +68,13 @@ type WalletLifecycleHandler<TParsed extends ProviderConfigRecord = ProviderConfi
 const providerWalletLifecycleRegistry = {
   local: {},
   fireblocks: {
-    create: async ({ env, orgId }) => {
+    create: async ({ env, orgId, params }) => {
       const { apiKey, apiSecretPem } = managedFireblocksCredential(env);
       const provisioned = await withProvisioningError("Fireblocks", () =>
         provisionFireblocksVaultAccount(env, {
           orgId,
           orgSlug: orgId,
+          idempotencyKey: params.requestId,
           apiKey,
           apiSecretPem,
         })

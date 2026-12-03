@@ -3,7 +3,7 @@ import { redactCredentialString } from "@sdp/redaction/credentials";
 import type { InitializeSigningResponse } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
 import { requireProjectId } from "@/lib/auth";
-import { AppError, badRequest } from "@/lib/errors";
+import { badRequest, conflict } from "@/lib/errors";
 import { created } from "@/lib/response";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { ValidatedBodyContext } from "@/middleware/validate";
@@ -140,7 +140,7 @@ function toInitializeSigningResponse(
 function handleSigningInitializationError(error: unknown): never {
   if (error instanceof SigningError) {
     if (error.code === "ALREADY_INITIALIZED") {
-      throw new AppError("CONFLICT", redactCredentialString(error.message));
+      throw conflict(redactCredentialString(error.message));
     }
     if (error.code === "NETWORK_ERROR" || error.code === "PROVIDER_NOT_CONFIGURED") {
       throw badRequest("Provider setup failed. Check provider configuration and try again.");

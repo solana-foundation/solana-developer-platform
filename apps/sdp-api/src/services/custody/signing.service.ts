@@ -29,6 +29,7 @@ import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/signers";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded } from "@/db/postgres-utils";
 import { AppError } from "@/lib/errors";
+import { deriveProviderRequestId } from "@/lib/idempotency";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
@@ -474,11 +475,16 @@ export class SigningService {
       );
     }
 
-    // Provisioned only after the check above, so a duplicate setup creates nothing at Fireblocks.
+    // Provisioned after the check above, under a key that is one per project: a retry after a
+    // crash, or a setup racing this one, gets the same vault back instead of a second one.
     const credential = managedFireblocksCredential(this.env);
     const { vaultAccountId } = await custodyProvisioning.provisionFireblocksVaultAccount(this.env, {
       orgId,
       orgSlug: options.orgSlug,
+      idempotencyKey: deriveProviderRequestId(
+        ["managed_fireblocks_setup", orgId, projectId],
+        "primary_vault"
+      ),
       apiKey: credential.apiKey,
       apiSecretPem: credential.apiSecretPem,
     });
