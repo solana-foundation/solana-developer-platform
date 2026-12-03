@@ -49,7 +49,7 @@ function parseRecipientAmount(amount: string, toBaseUnits: PaymentAmountConverte
 
 /**
  * Resolves the batch token into transfer parameters: native SOL, or an SPL
- * mint with its token program and the source wallet's token account.
+ * mint with its token program and the source wallet's associated token account.
  *
  * @param token - "SOL" or an SPL mint address.
  * @param sourceAddress - Source wallet address holding the token.
@@ -68,11 +68,10 @@ async function resolveTokenContext(token: string, sourceAddress: Address): Promi
 
   const mintAddress = assertValidAddress(token, "token");
   const { tokenProgram, decimals, toBaseUnits } = await loadPaymentMint(mintAddress);
-  const sourceTokenAccount = await resolveSourceTokenAccount(
-    sourceAddress,
-    mintAddress,
-    tokenProgram
-  );
+  const sourceTokenAccount = await resolveSourceTokenAccount(sourceAddress, mintAddress, {
+    tokenProgram,
+    decimals,
+  });
 
   return {
     kind: "spl",

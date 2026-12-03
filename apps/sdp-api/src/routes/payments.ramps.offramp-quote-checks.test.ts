@@ -1,10 +1,12 @@
 import { rampAmountOutOfRange } from "@sdp/payments/errors";
 import { RAMP_PROVIDER_CLIENTS } from "@sdp/payments/ramps";
+import { address } from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { installClusterRpcStub, tokenAccountsByOwnerResult } from "@/test/helpers/cluster-rpc";
+import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import {
   DEVNET_USDC_MINT,
@@ -15,6 +17,7 @@ import {
   TEST_ORG,
 } from "@/test/helpers/payments-routes";
 import { readErrorResponse } from "@/test/helpers/payments-transfers";
+import { tokenAccountInfoResult } from "@/test/helpers/token-mints";
 
 function requestOfframpQuote(fields: {
   counterpartyId: string;
@@ -85,19 +88,17 @@ describe("Payments routes: off-ramp quote checks before the sale", () => {
   installPaymentsRouteTestHooks();
   const rpc = installClusterRpcStub();
 
-  function walletHoldsUsdc(baseUnits: string) {
+  /** The source wallet's USDC ATA, as the one `getAccountInfo` the funding check makes reads it. */
+  function walletHoldsUsdc(baseUnits: string, frozen = false) {
     rpc.answer(
-      "getTokenAccountsByOwner",
-      tokenAccountsByOwnerResult(1, [
-        {
-          pubkey: TEST_SOLANA_ADDRESSES.wallet3,
-          mint: DEVNET_USDC_MINT,
-          amount: baseUnits,
-          decimals: 6,
-          uiAmountString: String(Number(baseUnits) / 1_000_000),
-          state: "initialized",
-        },
-      ])
+      "getAccountInfo",
+      tokenAccountInfoResult({
+        tokenProgram: TOKEN_PROGRAM_ADDRESS,
+        mint: address(DEVNET_USDC_MINT),
+        owner: address(TEST_SOLANA_ADDRESSES.wallet1),
+        amount: BigInt(baseUnits),
+        frozen,
+      })
     );
   }
 
@@ -121,7 +122,7 @@ describe("Payments routes: off-ramp quote checks before the sale", () => {
     expect(await readCounterpartySales(counterpartyId)).toEqual([
       { status: "pending", amount: "25", fiat_amount: "20.69", fiat_currency: "USD" },
     ]);
-    expect(chainReads()).toEqual(["getTokenAccountsByOwner"]);
+    expect(chainReads()).toEqual(["getAccountInfo"]);
   });
 
   it("refuses a sale under MoonPay's minimum with the minimum, writing no sale", async () => {
@@ -163,6 +164,45 @@ describe("Payments routes: off-ramp quote checks before the sale", () => {
       code: "INSUFFICIENT_TOKEN_BALANCE",
       message: "Source wallet holds 5 USDC; this sale needs 25 USDC",
       details: { held: "5", needed: "25" },
+    });
+    expect(await readCounterpartySales(counterpartyId)).toEqual([]);
+  });
+
+  it("counts a wallet with no USDC ATA as holding none, without scanning its accounts", async () => {
+    const counterpartyId = await seedCounterparty();
+    estimateAnswers({ fiatAmount: "20.69" });
+    rpc.answer("getAccountInfo", { context: { slot: 1 }, value: null });
+
+    const response = await requestOfframpQuote({
+      counterpartyId,
+      assetRail: "usdc.solana",
+      cryptoAmount: "25",
+    });
+
+    expect(response.status).toBe(400);
+    expect((await readErrorResponse(response)).error).toMatchObject({
+      code: "INSUFFICIENT_TOKEN_BALANCE",
+      details: { held: "0", needed: "25" },
+    });
+    expect(chainReads()).toEqual(["getAccountInfo"]);
+    expect(await readCounterpartySales(counterpartyId)).toEqual([]);
+  });
+
+  it("refuses a sale from a frozen USDC ATA, writing no sale", async () => {
+    const counterpartyId = await seedCounterparty();
+    estimateAnswers({ fiatAmount: "20.69" });
+    walletHoldsUsdc("25000000", true);
+
+    const response = await requestOfframpQuote({
+      counterpartyId,
+      assetRail: "usdc.solana",
+      cryptoAmount: "25",
+    });
+
+    expect(response.status).toBe(400);
+    expect((await readErrorResponse(response)).error).toMatchObject({
+      code: "ACCOUNT_FROZEN",
+      message: "Source wallet's USDC account is frozen",
     });
     expect(await readCounterpartySales(counterpartyId)).toEqual([]);
   });

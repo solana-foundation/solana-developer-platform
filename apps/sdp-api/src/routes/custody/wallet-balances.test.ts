@@ -1,6 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { SOL_MINT, SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { getAddressDecoder } from "@solana/kit";
+import { address, getAddressDecoder } from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
 import {
@@ -10,6 +11,7 @@ import {
   parseJsonRpcRequest,
 } from "@/test/helpers/cluster-rpc";
 import { required } from "@/test/helpers/required";
+import { associatedTokenAddress } from "@/test/helpers/token-mints";
 import {
   clearWalletBalanceCache,
   readWalletBalances,
@@ -79,9 +81,10 @@ function answerTokenReadsEmpty(tokenReads: ReturnType<typeof heldRpc>["tokenRead
   for (const read of tokenReads) read.resolve({ value: [] });
 }
 
-function usdcAccount(amount: string) {
+/** A USDC token account at `pubkey`, as `getTokenAccountsByOwner` lists it. */
+function usdcAccount(pubkey: string, amount: string) {
   return {
-    pubkey: ownerAddress(1_000),
+    pubkey,
     account: {
       data: {
         parsed: {
@@ -114,6 +117,11 @@ describe("readWalletBalances", () => {
   it("reads SOL for every missed wallet in one call and both token programs side by side", async () => {
     const { rpc, accountReads, tokenReads } = heldRpc();
     const wallets = [wallet(1), wallet(2), wallet(3)];
+    const usdcAta = await associatedTokenAddress(
+      address(ownerAddress(1)),
+      address(USDC_MINT),
+      TOKEN_PROGRAM_ADDRESS
+    );
 
     const result = readWalletBalances(rpc, SCOPE, wallets, "req_test");
     await flush();
@@ -136,7 +144,12 @@ describe("readWalletBalances", () => {
     for (const read of tokenReads) {
       const holdsUsdc =
         read.owner === ownerAddress(1) && read.programId === SPL_TOKEN_PROGRAMS["spl-token"];
-      read.resolve({ value: holdsUsdc ? [usdcAccount("1500000")] : [] });
+      // Only the ATA counts; another USDC token account the wallet owns does not.
+      read.resolve({
+        value: holdsUsdc
+          ? [usdcAccount(usdcAta, "1500000"), usdcAccount(ownerAddress(1_000), "9000000")]
+          : [],
+      });
     }
 
     const balances = await result;

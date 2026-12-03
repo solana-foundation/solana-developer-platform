@@ -15834,7 +15834,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/get-payment-wall
 
 `GET /v1/payments/wallets/{walletId}/balances`
 
-If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets.
+Each SPL balance is what the wallet's associated token account for that mint holds; tokens in any other token account the wallet owns are not counted. If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallets.read` action.
 
@@ -16413,7 +16413,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-
 
 `POST /v1/payments/transfers/execute`
 
-Requires an Idempotency-Key: a retry with the same key and request returns the original transfer instead of sending a second one. A 200 may return a processing transfer with its signature when broadcast or confirmation is still being reconciled; do not create a replacement transfer for that payment. A native SOL transfer is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when it pays less than the rent-exempt minimum to an address with no account or would leave the source wallet holding more than nothing but less than the minimum. When the source wallet's policy at its custody provider refuses to sign, the transfer fails with 422 `CUSTODY_POLICY_REFUSED` and nothing is signed or sent; the message names the provider whose policy to review. When the source wallet holds less SOL, or less of the token in its token account, than the amount, the transfer fails with 400 `TRANSACTION_FAILED` and is recorded `failed` with that reason in `error`; a retry with the same Idempotency-Key returns the same error, so fund the wallet and send again with a new key. A source wallet with no token account for the token is refused earlier with 400 `BAD_REQUEST`.
+Requires an Idempotency-Key: a retry with the same key and request returns the original transfer instead of sending a second one. A 200 may return a processing transfer with its signature when broadcast or confirmation is still being reconciled; do not create a replacement transfer for that payment. A native SOL transfer is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when it pays less than the rent-exempt minimum to an address with no account or would leave the source wallet holding more than nothing but less than the minimum. When the source wallet's policy at its custody provider refuses to sign, the transfer fails with 422 `CUSTODY_POLICY_REFUSED` and nothing is signed or sent; the message names the provider whose policy to review. An SPL transfer spends only from the source wallet's associated token account for the mint, never from another token account it owns. When the source wallet holds less SOL, or less of the token in its associated token account, than the amount, the transfer fails with 400 `TRANSACTION_FAILED` and is recorded `failed` with that reason in `error`; a retry with the same Idempotency-Key returns the same error, so fund the wallet and send again with a new key. A source wallet with no associated token account for the token is refused earlier with 400 `BAD_REQUEST`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.execute` action.
 
@@ -18301,7 +18301,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-
 
 `POST /v1/payments/transfer-batches/execute`
 
-Requires an Idempotency-Key: a retry with the same key and request returns the original batch without another on-chain submission. Recipient order does not change the request. A native SOL batch is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when a recipient whose address has no account gets less than the rent-exempt minimum (`details.recipientIndexes`) or the source wallet would be left holding more than nothing but less than the minimum (`details.sourceRemainder`). A token batch is refused with 409 `SPONSORED_RENT_OVER_CAP` when one recipient's new token account costs more rent than the sponsor funds in a transaction (`details.recipientIndex`). A recipient's counterparty account archived while the batch is being prepared returns 404, and one whose address changed returns 409 `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.counterpartyAccountIds`); either way nothing is written or sent, so the same request can be sent again. A chunk the source wallet cannot fund fails its recipients and transfer with the reason in `error` (the wallet does not have enough funds); the batch still returns 200. An `externalId` already used by a batch on the same project and source wallet never pays again: the same request from the same credential returns that batch, and any other returns `409 TRANSFER_BATCH_RUN_EXISTS` with its `batchId` in `error.details`. To finish a batch after a partial failure, call `POST /v1/payments/transfer-batches/{batchId}/retry`: it sends only the batch's `failed` recipients. Never resend the whole batch under a new Idempotency-Key, which pays the recipients that succeeded again.
+Requires an Idempotency-Key: a retry with the same key and request returns the original batch without another on-chain submission. Recipient order does not change the request. A native SOL batch is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when a recipient whose address has no account gets less than the rent-exempt minimum (`details.recipientIndexes`) or the source wallet would be left holding more than nothing but less than the minimum (`details.sourceRemainder`). A token batch is refused with 409 `SPONSORED_RENT_OVER_CAP` when one recipient's new token account costs more rent than the sponsor funds in a transaction (`details.recipientIndex`). A recipient's counterparty account archived while the batch is being prepared returns 404, and one whose address changed returns 409 `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.counterpartyAccountIds`); either way nothing is written or sent, so the same request can be sent again. A token batch pays every recipient from the source wallet's associated token account for the mint; a source wallet with no associated token account for it is refused with 400 `BAD_REQUEST` before anything is written or sent. A chunk the source wallet cannot fund fails its recipients and transfer with the reason in `error` (the wallet does not have enough funds); the batch still returns 200. An `externalId` already used by a batch on the same project and source wallet never pays again: the same request from the same credential returns that batch, and any other returns `409 TRANSFER_BATCH_RUN_EXISTS` with its `batchId` in `error.details`. To finish a batch after a partial failure, call `POST /v1/payments/transfer-batches/{batchId}/retry`: it sends only the batch's `failed` recipients. Never resend the whole batch under a new Idempotency-Key, which pays the recipients that succeeded again.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfer_batches.execute` action.
 
@@ -41982,7 +41982,7 @@ Source: https://platform.solana.com/docs/wallet-operations/balances
 
 > Per-wallet token balances with optional USD valuation via SDP.
 
-`GET /v1/payments/wallets/{walletId}/balances` returns a custody wallet's native **SOL** balance and every **SPL token** it holds, with raw and human-readable amounts, decimals, and a USD valuation where SDP has a price. SOL always comes first, as `token: "SOL"` with `mint: "So11111111111111111111111111111111111111112"`. Token accounts with a zero balance are left out.
+`GET /v1/payments/wallets/{walletId}/balances` returns a custody wallet's native **SOL** balance and every **SPL token** it holds, with raw and human-readable amounts, decimals, and a USD valuation where SDP has a price. SOL always comes first, as `token: "SOL"` with `mint: "So11111111111111111111111111111111111111112"`. Each token's balance is what the wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for that mint holds; tokens in any other token account are not counted. Zero balances are left out.
 
 ## Request
 
@@ -42081,7 +42081,7 @@ Use an executable quote for a trade and an independently verified valuation for 
 
 ## Compared with onchain RPC
 
-You can also list SPL token balances by calling `getTokenAccountsByOwner` on a Solana RPC node and decoding the token-account data. Use SDP's balances endpoint for:
+You can also list SPL token balances by calling `getTokenAccountsByOwner` on a Solana RPC node and decoding the token-account data. That call returns every token account the wallet owns, including any that are not its associated token account and that SDP does not count. Use SDP's balances endpoint for:
 
 - **Token resolution:** SDP resolves the mint to a symbol when it knows one; raw RPC returns mints only.
 - **USD pricing:** RPC has no prices.
@@ -42120,6 +42120,10 @@ Create wallets first: see [Set Up Wallets](/docs/guides/setup-wallets). A transf
 Pass `token` as `SOL` for native SOL, a well-known symbol such as `USDC`, or an SPL mint address. Pass a custom token by its mint. SDP resolves a symbol to its mint on your project's cluster and stores the mint on the transfer. The `token` filter on `GET /v1/payments/transfers` takes the same forms, and a well-known token matches whether you filter by symbol or by mint.
 
 Amounts are decimal strings in whole-token units: `"100.00"` is 100 tokens, whatever the mint's decimals. Every amount you send SDP takes this form, and SDP converts it to base units when it builds the transaction. Wallet balance responses return both forms: `amount` in base units and `uiAmount` as a decimal string.
+
+## Associated token accounts
+
+Payments reads and sends SPL tokens only through a wallet's associated token account: the one address derived from the wallet, the mint and the mint's token program (SPL Token or Token-2022). Wallet balances count that account, and transfers, payouts and off-ramp sales spend from it. Tokens in any other token account the wallet owns are left out of wallet balances and can't be sent through Payments. Move them into the associated token account first.
 
 ## Transfer execution
 
@@ -42354,9 +42358,11 @@ A Solana wallet holds either nothing or at least the rent-exempt minimum (about 
 
 ## Insufficient funds
 
-When the source wallet holds less SOL, or less of the token in its token account, than the amount, the transfer fails with `400 TRANSACTION_FAILED` and nothing is sent. The transfer is recorded `failed`, and its `error` says the wallet does not have enough funds. Fund the wallet, then send the payment again with a new `Idempotency-Key`: the failed key replays the same error.
+An SPL token payment spends from the source wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for the mint, never from another token account the wallet owns.
 
-A source wallet that has never held the token has no token account for it, so the request is refused earlier with `400 BAD_REQUEST` ("Source wallet has no token account for this mint").
+When the source wallet holds less SOL, or less of the token in its associated token account, than the amount, the transfer fails with `400 TRANSACTION_FAILED` and nothing is sent. The transfer is recorded `failed`, and its `error` says the wallet does not have enough funds. Fund the wallet, then send the payment again with a new `Idempotency-Key`: the failed key replays the same error.
+
+A source wallet with no associated token account for the mint is refused earlier with `400 BAD_REQUEST` ("Source wallet has no associated token account for this mint"), even if another of its token accounts holds the token.
 
 ## Deduplication
 
@@ -42522,6 +42528,8 @@ curl -X POST https://sdp-api.solana.com/v1/payments/transfer-batches/execute \
     ]
   }'
 ```
+
+A token batch pays every recipient from the source wallet's [associated token account](/docs/payments/concepts#associated-token-accounts) for the mint. A source wallet with no associated token account for the mint is refused with `400 BAD_REQUEST` before the batch is stored, even if another of its token accounts holds the token.
 
 Each recipient names a counterparty account (`cpacct_…`) that is an active `crypto_wallet` account in the project. `counterpartyId` is optional; if you pass it, it must be that account's counterparty. An unknown, archived or mismatched account returns `404`. An account whose address changes while the batch is being prepared returns `409 TRANSFER_BATCH_DESTINATION_CHANGED` naming it in `error.details.counterpartyAccountIds`; nothing is sent, so send the request again. A batch takes up to 500 recipients.
 
@@ -43313,7 +43321,7 @@ A Sandbox project uses the `MOONPAY_SANDBOX_*` keys, and a Production project th
 
 - Quotes return `deliveryMode: "hosted"`: send the customer to `quote.hostedUrl`.
 - An offramp quote without `fiatCurrency` pays out in `USD`.
-- An offramp quote checks the source wallet's balance first, and refuses a sale the wallet can't fund with `400 INSUFFICIENT_TOKEN_BALANCE`.
+- An offramp quote checks the source wallet's balance first (for a token, what its [associated token account](/docs/payments/concepts#associated-token-accounts) holds), and refuses a sale the wallet can't fund with `400 INSUFFICIENT_TOKEN_BALANCE`.
 - Send SDP's asset rails, such as `usdc.solana`. SDP maps them to MoonPay's currency codes, such as `usdc_sol`.
 
 ---

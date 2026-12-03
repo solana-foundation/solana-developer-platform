@@ -3,7 +3,11 @@ import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { RAMP_PROVIDERS, type RampProviderId } from "@sdp/types/provider-access";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { SOL_MINT, SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED } from "@solana/kit";
+import {
+  address,
+  SOLANA_ERROR__JSON_RPC__SERVER_ERROR_MIN_CONTEXT_SLOT_NOT_REACHED,
+} from "@solana/kit";
+import { TOKEN_PROGRAM_ADDRESS } from "@solana-program/token";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
 import { createApp } from "@/app";
@@ -44,6 +48,7 @@ import { seedDefaultProjects } from "@/test/helpers/projects";
 import { providerMaturity } from "@/test/helpers/provider-maturity";
 import { required } from "@/test/helpers/required";
 import { installStripeTestEnv } from "@/test/helpers/stripe-env";
+import { associatedTokenAddress } from "@/test/helpers/token-mints";
 import { seedRateLimit } from "@/test/mocks/kv";
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
@@ -432,6 +437,15 @@ describe("Payments routes — ramps", () => {
       async ({ environment, cluster }) => {
         const walletId = await BALANCE_WALLET_BY_ENVIRONMENT[environment]();
         const usdc = WELL_KNOWN_TOKENS.USDC.mints[cluster];
+        const walletAddress =
+          environment === "production"
+            ? TEST_SOLANA_ADDRESSES.wallet3
+            : TEST_SOLANA_ADDRESSES.wallet1;
+        const usdcAta = await associatedTokenAddress(
+          address(walletAddress),
+          address(usdc.address),
+          TOKEN_PROGRAM_ADDRESS
+        );
         rpc.answer("getAccountInfo", systemAccountInfoResult(101, 2_500_000_000));
         rpc.respond("getTokenAccountsByOwner", (request) => ({
           result: tokenAccountsByOwnerResult(
@@ -440,11 +454,20 @@ describe("Payments routes — ramps", () => {
               SPL_TOKEN_PROGRAMS["spl-token"]
               ? [
                   {
-                    pubkey: TEST_SOLANA_ADDRESSES.wallet1,
+                    pubkey: usdcAta,
                     mint: usdc.address,
                     amount: "12500000",
                     decimals: usdc.decimals,
                     uiAmountString: "12.5",
+                    state: "initialized",
+                  },
+                  // Another USDC token account the wallet owns: not its ATA, so not counted.
+                  {
+                    pubkey: TEST_SOLANA_ADDRESSES.wallet2,
+                    mint: usdc.address,
+                    amount: "7000000",
+                    decimals: usdc.decimals,
+                    uiAmountString: "7",
                     state: "initialized",
                   },
                 ]
