@@ -219,8 +219,10 @@ export class CustodyConfigStore implements SigningConfigStore {
       if (params.wallet) {
         await tx
           .prepare(
+            // A setup that raced this one under the same provider key already recorded this wallet.
             `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, label, purpose, status, updated_at)
-             VALUES (?, ?, ?, ?, ?, ?, 'active', STRFTIME('%Y-%m-%dT%H:%M:%fZ','now'))`
+             VALUES (?, ?, ?, ?, ?, ?, 'active', STRFTIME('%Y-%m-%dT%H:%M:%fZ','now'))
+             ON CONFLICT (custody_config_id, wallet_id) DO NOTHING`
           )
           .bind(
             `cwlt_${crypto.randomUUID()}`,
