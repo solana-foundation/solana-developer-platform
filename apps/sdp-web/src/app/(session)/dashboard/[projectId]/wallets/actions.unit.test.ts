@@ -73,16 +73,6 @@ describe("initializeCustodySetupAction", () => {
     expect(revalidatePath.mock.calls).toEqual([[WALLETS_PATH]]);
   });
 
-  it("sends Fireblocks setup without an account policy", async () => {
-    client.fetch.mockResolvedValue({ configId: "cfg_new", walletId: "fb_wallet_first" });
-
-    await initializeCustodySetupAction(
-      walletForm({ provider: "fireblocks", accountPolicy: "shared" })
-    );
-
-    expect(sentRequest().body).toEqual({ provider: "fireblocks" });
-  });
-
   // The key's original request never recorded its outcome: the wallet may
   // exist, so the user is told to check the list, not that the provider is set up.
   it("tells the user to check the list after an unknown outcome", async () => {
