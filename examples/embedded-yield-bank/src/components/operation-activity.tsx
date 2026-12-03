@@ -84,10 +84,6 @@ function OperationRow({
   const next = operation.nextAction;
   const canSubmit =
     next?.type === "sign_transaction" || next?.type === "submit";
-  // SDP prepares the instant route when one is open; say so when it couldn't.
-  const route =
-    operation.kind === "earn.withdraw" ? preparedRoute(operation) : null;
-  const delayed = route?.settlement === "delayed";
   const expired =
     operation.terms.expiresAt !== null &&
     Date.parse(operation.terms.expiresAt) <= Date.now();
@@ -126,15 +122,7 @@ function OperationRow({
       {canSubmit ? (
         <OperationTerms operation={operation} format={format} />
       ) : null}
-      {operation.status === "prepared" && delayed ? (
-        <p className="text-sm text-muted-foreground">
-          This route pays out later. The balance moves once the payout settles.
-          {route?.discountBps !== undefined &&
-          route.fillWindowSeconds !== undefined
-            ? ` ${formatQueueTerms(route.discountBps, route.fillWindowSeconds)}`
-            : null}
-        </p>
-      ) : null}
+      <DelayedRouteNote operation={operation} />
       {operation.status === "prepared" && next?.type === "select_option" ? (
         <label className="flex flex-col gap-1 text-sm">
           Choose how to withdraw
@@ -172,6 +160,22 @@ function OperationRow({
         onAction={act}
       />
     </article>
+  );
+}
+
+/** SDP prepares the instant route when one is open; say so when it couldn't, with a queue's terms. */
+function DelayedRouteNote({ operation }: { operation: EarnOperation }) {
+  const route =
+    operation.kind === "earn.withdraw" ? preparedRoute(operation) : null;
+  if (operation.status !== "prepared" || route?.settlement !== "delayed")
+    return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      This route pays out later. The balance moves once the payout settles.
+      {route.discountBps !== undefined && route.fillWindowSeconds !== undefined
+        ? ` ${formatQueueTerms(route.discountBps, route.fillWindowSeconds)}`
+        : null}
+    </p>
   );
 }
 
