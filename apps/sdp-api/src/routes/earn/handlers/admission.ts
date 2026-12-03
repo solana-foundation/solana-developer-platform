@@ -124,7 +124,8 @@ export function assertVaultDirectDepositStyle(provider: string): void {
  * Runs in order: the Earn shelf, deposit-style shape, provider registration, environment capability,
  * the project provider rule, catalogue admission and the organization's
  * jurisdiction. The builder checks the exposure cap once it knows the
- * amount in the vault's deposit token. Withdrawals bypass both checks.
+ * amount in the vault's deposit token. Withdrawal handlers must never call
+ * either deposit check (ADR 0002).
  *
  * Strategy RESOLUTION stays with the caller on purpose: the deposit route
  * resolves bare-by-id (browse policy never gates money).

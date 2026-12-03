@@ -23,7 +23,7 @@ import {
   type EarnWalletTransactionRow,
   generateEarnWalletTransactionId,
 } from "@/db/repositories/earn-wallet-transactions.repository";
-import { badRequest, internalError } from "@/lib/errors";
+import { AppError, badRequest, internalError } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
@@ -221,6 +221,8 @@ function rethrowProviderBuildFailure(error: unknown, operation: string): never {
   rethrowVaultProviderFailure(error);
 }
 
+type VaultSimulationFailure = Extract<Awaited<ReturnType<typeof simulateVaultPlan>>, { ok: false }>;
+
 /**
  * Map a failed simulation verdict to HTTP, shared by every build simulation
  * on this surface: a caller fault (broke owner or fee payer, program refusal)
@@ -229,23 +231,26 @@ function rethrowProviderBuildFailure(error: unknown, operation: string): never {
  * and surfaces as a 5xx so a client never treats it as a permanent request
  * error to stop retrying differently.
  */
-type VaultSimulationFailure = Extract<Awaited<ReturnType<typeof simulateVaultPlan>>, { ok: false }>;
-
 function throwSimulationRefusal(
   prefix: string,
   simulation: VaultSimulationFailure,
   swapFunded = false
 ): never {
-  const suffix = swapFunded ? " No funds were swapped or deposited." : "";
-  const detail = `${prefix}: ${simulation.error}`;
-  const message = swapFunded ? `No funds were swapped or deposited. ${detail}` : detail;
-  if (simulation.fault === "sponsor") throw internalError(message);
-  if (isSlippageSimulationFailure(simulation.error, simulation.logs)) {
+  const slippage =
+    simulation.fault === "caller" && isSlippageSimulationFailure(simulation.error, simulation.logs);
+  let message = `${prefix}: ${simulation.error}`;
+  if (slippage) {
     const explanation = swapFunded
       ? "The swap or deposit would return less than your minimum. Request a fresh quote and try again."
       : "The vault would return less than the request's slippage floor allows. Raise the slippage tolerance (or lower the floor) and try again.";
-    throw badRequest(`${prefix}. ${explanation}${suffix}`, { reason: "slippage_exceeded" });
+    message = `${prefix}. ${explanation}`;
   }
+  if (swapFunded) {
+    const punctuation = message.endsWith(".") ? "" : ".";
+    message += `${punctuation} No funds were swapped or deposited.`;
+  }
+  if (simulation.fault === "sponsor") throw internalError(message);
+  if (slippage) throw badRequest(message, { reason: "slippage_exceeded" });
   // The message is what a customer reads in the modal; the variant the chain
   // answered with rides in `details` so an operator can still grep for it.
   throw badRequest(message, rawSimulationDetails(simulation.raw));
@@ -253,10 +258,11 @@ function throwSimulationRefusal(
 
 function throwDepositSimulationRefusal(
   simulation: VaultSimulationFailure,
-  swapFunded: boolean
+  swapFunded: boolean,
+  stage: "probe" | "final"
 ): never {
   getLogger().error(
-    { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
+    { stage, error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
     "wallet deposit: simulation failed"
   );
   const prefix = swapFunded
@@ -386,15 +392,25 @@ export async function buildWalletDepositTransaction(
     let swapLeg: JupiterSwapLeg | undefined;
     let depositAmount = input.amount;
     if (input.swap) {
-      swapLeg = await fetchJupiterSwapLeg(env, deadline, {
-        inputMint: input.swap.sourceTokenMint,
-        outputMint: input.tokenMint,
-        sourceAmount: input.amount,
-        owner: input.ownerAddress,
-        payer: rentPayer,
-        slippageBps: input.swap.slippageBps,
-        ...(compact ? COMPACT_SWAP_ROUTE : undefined),
-      });
+      try {
+        swapLeg = await fetchJupiterSwapLeg(env, deadline, {
+          inputMint: input.swap.sourceTokenMint,
+          outputMint: input.tokenMint,
+          sourceAmount: input.amount,
+          owner: input.ownerAddress,
+          payer: rentPayer,
+          slippageBps: input.swap.slippageBps,
+          ...(compact ? COMPACT_SWAP_ROUTE : undefined),
+        });
+      } catch (error) {
+        if (error instanceof AppError && error.details?.reason === "swap_route_unavailable") {
+          throw badRequest(
+            `${error.message} You can also fund the wallet with the strategy's deposit token.`,
+            error.details
+          );
+        }
+        throw error;
+      }
       // Sized to the swap's guaranteed floor, never its quote: the deposit
       // instruction encodes a static amount, and an ExactIn swap only promises
       // the threshold. Output above it stays in the owner's token account.
@@ -477,7 +493,7 @@ export async function buildWalletDepositTransaction(
       owner: address(input.ownerAddress),
       fee,
     });
-    if (!simulation.ok) throwDepositSimulationRefusal(simulation, swapLeg !== undefined);
+    if (!simulation.ok) throwDepositSimulationRefusal(simulation, swapLeg !== undefined, "final");
 
     const unsigned = compileUnsignedVaultTransaction({
       deadline,
@@ -561,7 +577,7 @@ async function pinProbedComputeUnitLimit(input: {
     owner: address(input.ownerAddress),
     fee: input.fee,
   });
-  if (!probe.ok) throwDepositSimulationRefusal(probe, true);
+  if (!probe.ok) throwDepositSimulationRefusal(probe, true, "probe");
   return withComputeUnitLimit(input.plan, bufferedComputeUnitLimit(probe.unitsConsumed));
 }
 

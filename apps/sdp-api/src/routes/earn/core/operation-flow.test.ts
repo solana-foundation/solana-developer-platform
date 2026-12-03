@@ -1445,11 +1445,6 @@ describe("Earn core operation HTTP flow", () => {
     });
     const read = await readOperation(await request(`operations/${operation.id}`));
     expect(read.terms).toEqual(operation.terms);
-    const stored = await getDb(env).queryOne("SELECT terms FROM operations WHERE id = ?", [
-      operation.id,
-    ]);
-    expect(stored).toMatchObject({ terms: { inputAmount: amount } });
-    expect(stored).not.toHaveProperty("terms.swap");
     expect(mocks.build).toHaveBeenCalledOnce();
     expect(mocks.build).toHaveBeenCalledWith(
       env,

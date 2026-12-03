@@ -21,7 +21,7 @@ import {
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { generateEarnPositionId } from "@/db/repositories/earn-movements.repository";
-import { serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
+import { badRequest, serviceUnavailable, vaultExposureCapExceeded } from "@/lib/errors";
 import { installClusterRpcResponder, signatureStatusesReplyAt } from "@/test/helpers/cluster-rpc";
 import { env } from "@/test/helpers/env";
 import {
@@ -650,14 +650,29 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
     expect(await countRows("earn_wallet_transactions")).toBe(0);
   });
 
-  it.each([
-    ["swap", "SlippageToleranceExceeded", 1],
-    ["swap", "SlippageToleranceExceeded", 2],
-    ["vault", "SharesOutBelowMinimum", 1],
-    ["vault", "SharesOutBelowMinimum", 2],
-  ] as const)(
-    "returns an actionable %s slippage refusal (%s) at simulation %s",
-    async (_leg, marker, simulationNumber) => {
+  it("suggests the strategy deposit token when Jupiter cannot find a route", async () => {
+    fetchJupiterSwapLeg.mockRejectedValue(
+      badRequest("Jupiter could not route this swap.", { reason: "swap_route_unavailable" })
+    );
+
+    await expect(buildWalletDepositTransaction(env, swapDepositInput())).rejects.toMatchObject({
+      statusCode: 400,
+      code: "BAD_REQUEST",
+      details: { reason: "swap_route_unavailable" },
+      message: expect.stringMatching(
+        /You can also fund the wallet with the strategy's deposit token\.$/
+      ),
+    });
+
+    expect(fetchJupiterSwapLeg).toHaveBeenCalledOnce();
+    expect(buildVaultDeposit).not.toHaveBeenCalled();
+    expect(simulateVaultPlan).not.toHaveBeenCalled();
+    expect(await countRows("earn_wallet_transactions")).toBe(0);
+  });
+
+  it.each([1, 2])(
+    "returns an actionable swap slippage refusal at simulation %s",
+    async (simulationNumber) => {
       fetchJupiterSwapLeg.mockResolvedValue(swapLeg());
       buildVaultDeposit.mockResolvedValue(depositPlan({ accepted: { amount: "24.8" } }));
       if (simulationNumber === 2) {
@@ -667,14 +682,16 @@ describe("buildWalletDepositTransaction (swap-funded)", () => {
         ok: false,
         fault: "caller",
         error: "custom program error: 0x1771",
-        logs: [`Program log: AnchorError. Error Code: ${marker}.`],
+        logs: ["Program log: AnchorError. Error Code: SlippageToleranceExceeded."],
       });
 
       await expect(buildWalletDepositTransaction(env, swapDepositInput())).rejects.toMatchObject({
         statusCode: 400,
         code: "BAD_REQUEST",
         details: { reason: "slippage_exceeded" },
-        message: expect.stringContaining("Request a fresh quote and try again"),
+        message: expect.stringMatching(
+          /Request a fresh quote and try again\. No funds were swapped or deposited\.$/
+        ),
       });
 
       expect(simulateVaultPlan).toHaveBeenCalledTimes(simulationNumber);

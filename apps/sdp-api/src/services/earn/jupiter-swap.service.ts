@@ -1,6 +1,11 @@
 import { providerNotConfigured, providerUnavailable, SdpEarnError } from "@sdp/earn/errors";
 import type { EarnVaultInstruction, EarnVaultTransactionPlan } from "@sdp/earn/types";
-import { AmountError, formatDecimalAmount, parseTokenAmount } from "@sdp/solana/amount";
+import {
+  acceptTokenAmount,
+  formatDecimalAmount,
+  MAX_TOKEN_BASE_UNITS,
+  TokenAmountError,
+} from "@sdp/solana/amount";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
@@ -110,23 +115,22 @@ const SHARED_ACCOUNTS_ROUTE_V2_FIXED_BYTES = 8 + 1 + 8 + 8 + 2 + 2 + 2;
 const ROUTE_PLAN_LENGTH_BYTES = 4;
 const SLIPPAGE_BPS_DENOMINATOR = 10_000n;
 
-const MAX_TOKEN_ATOMS = (1n << 64n) - 1n;
-
 function isTokenAtoms(value: unknown): value is string {
-  return typeof value === "string" && /^\d{1,20}$/.test(value) && BigInt(value) <= MAX_TOKEN_ATOMS;
+  return (
+    typeof value === "string" && /^\d{1,20}$/.test(value) && BigInt(value) <= MAX_TOKEN_BASE_UNITS
+  );
 }
 
 function parseSwapInputAtoms(value: string, decimals: number): bigint {
   try {
-    const atoms = parseTokenAmount(value, decimals);
-    if (atoms > 0n) return atoms;
+    return acceptTokenAmount(value, decimals, { positive: true }).baseUnits;
   } catch (error) {
-    if (!(error instanceof AmountError)) throw error;
+    if (!(error instanceof TokenAmountError)) throw error;
+    throw badRequest(
+      `Enter a positive swap amount with at most ${decimals} decimal places that fits the input token's range.`,
+      { reason: "invalid_swap_amount" }
+    );
   }
-  throw badRequest(
-    `Enter a positive swap amount with at most ${decimals} decimal places that fits the funding token's range.`,
-    { reason: "invalid_swap_amount" }
-  );
 }
 
 /** Jupiter's ExactIn V2 program rounds the post-slippage floor up. */
@@ -175,9 +179,7 @@ export function withComputeUnitLimit(
   units: number
 ): EarnVaultTransactionPlan {
   if (plan.providerTransaction !== undefined)
-    throw badRequest(
-      "Provider-signed transactions cannot be recomposed; fund the wallet with USDC first"
-    );
+    throw badRequest("The compute budget of a provider-signed transaction cannot be changed.");
   const instructions = plan.instructions.filter((instruction) => {
     if (instruction.programAddress !== COMPUTE_BUDGET_PROGRAM_ID) return true;
     const data = Buffer.from(instruction.data, "base64");
@@ -765,8 +767,8 @@ export async function fetchJupiterSwapLeg(
   request: JupiterSwapRequest
 ): Promise<JupiterSwapLeg> {
   const { url, apiKey } = resolveJupiterSwapConfig(env);
-  const sourceToken = requireEarnSwapMintMetadata(request.inputMint, "funding token");
-  const destinationToken = requireEarnSwapMintMetadata(request.outputMint, "deposit token");
+  const sourceToken = requireEarnSwapMintMetadata(request.inputMint, "input token");
+  const destinationToken = requireEarnSwapMintMetadata(request.outputMint, "output token");
   const sourceDecimals = sourceToken.decimals;
   const depositDecimals = destinationToken.decimals;
 
@@ -895,8 +897,8 @@ export async function fetchJupiterSwapQuote(
   request: JupiterSwapQuoteRequest
 ): Promise<JupiterSwapQuoteResult> {
   const { url, apiKey } = resolveJupiterSwapConfig(env);
-  const sourceDecimals = requireEarnSwapMintMetadata(request.inputMint, "funding token").decimals;
-  const outputDecimals = requireEarnSwapMintMetadata(request.outputMint, "deposit token").decimals;
+  const sourceDecimals = requireEarnSwapMintMetadata(request.inputMint, "input token").decimals;
+  const outputDecimals = requireEarnSwapMintMetadata(request.outputMint, "output token").decimals;
 
   const amountAtoms = parseSwapInputAtoms(request.sourceAmount, sourceDecimals);
 
@@ -956,10 +958,9 @@ async function requireJupiterSwapResponse(
   if (response.ok) return;
   if (response.status === 400 || response.status === 422) {
     const detail = await readJupiterError(response);
-    throw badRequest(
-      `Jupiter could not ${action} this swap: ${detail}. Try a different amount or funding token.`,
-      { reason: "swap_route_unavailable" }
-    );
+    throw badRequest(`Jupiter could not ${action} this swap: ${detail}. Try a different amount.`, {
+      reason: "swap_route_unavailable",
+    });
   }
   getLogger().error({ status: response.status, action }, "jupiter swap request failed upstream");
   throw providerUnavailable("The swap service is temporarily unavailable. Try again shortly.", {
@@ -994,9 +995,7 @@ export function prependSwapLegToVaultPlan(
   leg: JupiterSwapLeg
 ): EarnVaultTransactionPlan {
   if (plan.providerTransaction !== undefined)
-    throw badRequest(
-      "Provider-signed transactions cannot be composed with a swap; fund the wallet with USDC first"
-    );
+    throw badRequest("A provider-signed transaction cannot be composed with a swap.");
   return {
     ...plan,
     instructions: [...leg.instructions, ...plan.instructions],

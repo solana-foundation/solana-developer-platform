@@ -143,6 +143,15 @@ support swap funding. The vault cap checks the exact deposit amount after
 sizing the swap, including when a compact route changes the minimum output.
 The final route supplies the quoted output and deposit amount in `terms.swap`.
 
+To verify rollback locally, start a mainnet Surfpool on loopback and run the
+proof with Docker available. It uses real Jupiter instructions and a disposable
+Postgres database. Every transaction is submitted to the fork.
+
+```bash
+surfpool start --rpc-url https://api.mainnet.solana.com --no-deploy --no-tui --no-studio
+EARN_SWAP_FORK_RPC_URL=http://127.0.0.1:8899 pnpm --filter @sdp/api verify:earn-swap:surfpool
+```
+
 `nextAction: select_option` advertises withdrawal choices in `terms.options`.
 `POST /v1/operations/{operationId}/refresh` requires the current `actionId` and
 `version`, plus `optionId` only for that selection. It prepares a new review

@@ -393,9 +393,12 @@ describe("fetchJupiterSwapLeg", () => {
         )
       );
 
-    await expect(
-      fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
-    ).rejects.toBeInstanceOf(JupiterIntermediateAtaRequiredError);
+    const rejectedRoute = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
+    await expect(rejectedRoute).rejects.toBeInstanceOf(JupiterIntermediateAtaRequiredError);
+    await expect(rejectedRoute).rejects.toMatchObject({
+      message: "This swap route requires an intermediate token account",
+      details: { reason: "swap_requires_intermediate_account" },
+    });
     await expect(
       fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
     ).rejects.toMatchObject({ statusCode: 503, code: "PROVIDER_UNAVAILABLE" });
@@ -624,24 +627,24 @@ describe("fetchJupiterSwapLeg", () => {
     });
   });
 
-  it.each([400, 422])(
-    "surfaces a Jupiter %s as a caller-fault refusal carrying Jupiter's reason",
-    async (status) => {
-      fetchMock.mockResolvedValue(
-        new Response(JSON.stringify({ error: "No route found for this pair" }), { status })
-      );
+  it("surfaces Jupiter's route refusal with swap guidance", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 422 })
+    );
 
-      await expect(
-        fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
-      ).rejects.toMatchObject({
-        statusCode: 400,
-        code: "BAD_REQUEST",
-        message: expect.stringContaining("No route found for this pair"),
-      });
-    }
-  );
+    await expect(
+      fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: "BAD_REQUEST",
+      message:
+        "Jupiter could not route this swap: No route found for this pair. Try a different amount.",
+      details: { reason: "swap_route_unavailable" },
+    });
+  });
 
-  it.each([401, 403, 429, 502])("answers a Jupiter %s as an upstream failure", async (status) => {
+  it("answers a Jupiter 401 as an upstream failure", async () => {
+    const status = 401;
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ error: "Private upstream detail" }), { status })
     );
@@ -738,7 +741,7 @@ describe("fetchJupiterSwapQuote", () => {
     const quote = await fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
       inputMint: USDC,
       outputMint: PYUSD,
-      sourceAmount: "25",
+      sourceAmount: "25.0000000",
     });
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];

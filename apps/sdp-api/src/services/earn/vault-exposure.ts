@@ -76,9 +76,7 @@ import type { Env } from "@/types/env";
  * Units: the vault's DEPOSIT-TOKEN units throughout (no price oracle; every V1
  * vault is a dollar stablecoin). The catalogue TVL is USD, so the share bound
  * compares token units against dollars, which for a stablecoin vault is the
- * same approximation. A swap-funded deposit's `amount` is in the SOURCE
- * stablecoin's units, one more dollar-for-dollar approximation of the same
- * kind. See `VaultExposureCap` for the full statement.
+ * same approximation. See `VaultExposureCap` for the full statement.
  */
 
 /**
