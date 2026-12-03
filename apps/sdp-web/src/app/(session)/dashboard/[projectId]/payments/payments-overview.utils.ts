@@ -443,7 +443,7 @@ export function countUnpricedHoldings(balances: CustodyWalletTokenBalance[]): nu
 
 /**
  * The rows a balance list shows: every holding, priced or not, so the list agrees with the
- * "Tokens held" count beside it. A row holding nothing (a spent token account) is dropped; a
+ * "Tokens" count beside it. A row holding nothing (a spent token account) is dropped; a
  * holding with no price feed, such as SOL off mainnet, stays and shows no dollar value.
  */
 export function normalizeAggregateBalances(

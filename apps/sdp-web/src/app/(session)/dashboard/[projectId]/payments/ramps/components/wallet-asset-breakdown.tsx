@@ -8,9 +8,11 @@ import {
   resolveTransferTokenLabel,
   resolveUsdBalanceValue,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
 
 interface BreakdownRow {
+  mint: string;
   token: string;
   amount: number;
   usdValue: number | null;
@@ -23,6 +25,7 @@ function breakdownRows(wallet: PaymentsDashboardWallet): BreakdownRow[] {
     }
     return [
       {
+        mint: balance.mint,
         token:
           resolveTransferTokenLabel(balance.mint, { [balance.mint]: balance.token }) ??
           balance.mint,
@@ -72,7 +75,7 @@ export function WalletAssetBreakdown({ wallet }: { wallet: PaymentsDashboardWall
             row.usdValue !== null && totalUsd > 0 ? (row.usdValue / totalUsd) * 100 : null;
           return (
             <motion.div
-              key={row.token}
+              key={row.mint}
               initial={{ opacity: 0, y: 6 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ duration: 0.25, ease: "easeOut", delay: index * 0.06 }}
@@ -80,6 +83,7 @@ export function WalletAssetBreakdown({ wallet }: { wallet: PaymentsDashboardWall
               <div className="flex items-center justify-between gap-4">
                 <div className="flex min-w-0 items-baseline gap-2">
                   <p className="text-base font-medium text-primary">{row.token}</p>
+                  <UnknownMintBadge mint={row.mint} className="self-center" />
                   {row.usdValue !== null ? (
                     <p className="text-sm text-tertiary">
                       {formatCurrencyAmount(row.usdValue, locale)}

@@ -16,6 +16,7 @@ import { DashboardQuickStart } from "@/components/dashboard-quick-start";
 import { ReadOnlyEmptyNote } from "@/components/read-only-empty-note";
 import { TokenMark } from "@/components/token-mark";
 import { ActionTile } from "@/components/ui/action-tile";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
@@ -563,8 +564,9 @@ function RecentActivity({
                         <StatusText tone={tone} className="truncate">
                           {status}
                         </StatusText>
-                        <span className="shrink-0 text-primary tabular-nums">
+                        <span className="inline-flex shrink-0 items-center gap-1.5 text-primary tabular-nums">
                           {amount.missing ? amount.text : `${amount.text} ${tokenSymbol}`}
+                          {amount.missing ? null : <UnknownMintBadge mint={row.tokenMint} />}
                         </span>
                       </div>
                     </TableCell>
@@ -584,6 +586,7 @@ function RecentActivity({
                         <span className="truncate" title={tokenSymbol}>
                           {tokenSymbol}
                         </span>
+                        <UnknownMintBadge mint={row.tokenMint} />
                       </span>
                     </TableCell>
                     <TableCell className="hidden text-right md:table-cell">

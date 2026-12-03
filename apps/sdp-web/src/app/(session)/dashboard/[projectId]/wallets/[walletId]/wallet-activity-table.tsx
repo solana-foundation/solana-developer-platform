@@ -20,6 +20,7 @@ import type { WalletActivityRow } from "@/app/(session)/dashboard/[projectId]/wa
 import { WalletMetadataCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { truncateMiddle } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-format-utils";
 import { RowDisclosureButton } from "@/components/row-disclosure-button";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -209,7 +210,10 @@ export function WalletActivityTable({
                     )}
                   >
                     {row.amount ? (
-                      `${sign}${row.amount}${token ? ` ${token}` : ""}`
+                      <span className="inline-flex max-w-full items-center justify-end gap-1.5">
+                        <span className="truncate">{`${sign}${row.amount}${token ? ` ${token}` : ""}`}</span>
+                        <UnknownMintBadge mint={row.token} />
+                      </span>
                     ) : (
                       <span className="text-tertiary">—</span>
                     )}

@@ -11,6 +11,7 @@ import {
   resolveTransferTokenLabel,
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-overview.utils";
 import { TokenMark } from "@/components/token-mark";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useProjectHref } from "@/lib/use-dashboard-project";
 import { tokenActivityHref } from "./holdings-links";
@@ -84,6 +85,7 @@ export function HoldingsWorkspace({ balances }: { balances: CustodyWalletTokenBa
                       >
                         <TokenMark mint={row.mint} symbol={symbol} size="sm" />
                         <span className="min-w-0 truncate font-medium text-primary">{symbol}</span>
+                        <UnknownMintBadge mint={row.mint} />
                       </Link>
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-secondary">

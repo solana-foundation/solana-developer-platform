@@ -34,6 +34,7 @@ import {
   StateBand,
 } from "@/components/refresh-record";
 import { TokenMark } from "@/components/token-mark";
+import { UnknownMintBadge } from "@/components/unknown-mint-badge";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import { useTimeZone } from "@/i18n/time-zone";
@@ -280,6 +281,7 @@ function TokensTable({
                           data-wallet-token-mint
                         >
                           <span className="truncate">{truncateMiddle(balance.mint, 4, 4)}</span>
+                          <UnknownMintBadge mint={balance.mint} />
                           <span className="hidden @2xl:contents">
                             <WalletMetadataCopyButton
                               value={balance.mint}

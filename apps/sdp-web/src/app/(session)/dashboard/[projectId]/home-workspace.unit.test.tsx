@@ -185,7 +185,7 @@ describe("Overview (HomeWorkspace)", () => {
     expect(scoped.getByText("SDP-Minted")).toBeTruthy();
     const wallets = scoped.getByRole("link", { name: "2 wallets" });
     expect(wallets.getAttribute("href")).toBe("/dashboard/prj_test_sandbox/wallets");
-    const tokens = scoped.getByRole("link", { name: "2 tokens held" });
+    const tokens = scoped.getByRole("link", { name: "2 tokens" });
     const volume = scoped.getByRole("link", { name: "$1,234.50 today’s volume" });
     // Wallets and tokens share a line and today's volume holds its own, so the volume figure
     // landing after the counts never rewraps them.
@@ -216,7 +216,7 @@ describe("Overview (HomeWorkspace)", () => {
     renderOverview({ walletCount: 1, balances: [at(BALANCES, 0)] });
     const balance = within(requireSection("balance"));
     expect(balance.getByText("wallet")).toBeTruthy();
-    expect(balance.getByText("token held")).toBeTruthy();
+    expect(balance.getByText("token")).toBeTruthy();
     expect(balance.getByText("—")).toBeTruthy();
   });
 
@@ -235,7 +235,7 @@ describe("Overview (HomeWorkspace)", () => {
   it("lists a holding with no price beside the count, and says the total leaves it out", () => {
     renderOverview({ balances: [at(BALANCES, 0), UNPRICED_SOL] });
     const balance = within(requireSection("balance"));
-    expect(balance.getByRole("link", { name: "2 tokens held" })).toBeTruthy();
+    expect(balance.getByRole("link", { name: "2 tokens" })).toBeTruthy();
     expect(balance.getByText("SOL")).toBeTruthy();
     expect(
       balance.getByRole("button", { name: "Excludes 1 token with no price feed." })
