@@ -53,12 +53,9 @@ function TransferRow({
   const Icon = deposit ? PiggyBankIcon : LandmarkIcon;
   const format = (amount: { mint: string; value: string }) =>
     formatTokenAmount(amount, token);
-  // Completed rows show what settled; recovered shares never read as dollars.
-  const settled =
-    operation.status === "completed" ? operation.result?.settledAmount : null;
   const amount =
-    settled && settled.mint === token.mint
-      ? format(settled)
+    operation.status === "completed"
+      ? settledLabel(operation, format)
       : requestedAmount(operation, format);
   return (
     <li className="relative animate-in fade-in-0 slide-in-from-top-1 duration-300 ease-out">
@@ -89,4 +86,16 @@ function TransferRow({
       </div>
     </li>
   );
+}
+
+/**
+ * What a completed transfer settled, or a dash while SDP has not observed it.
+ * Never the requested amount, and recovered shares never read as dollars.
+ */
+function settledLabel(
+  operation: EarnOperation,
+  format: (amount: { mint: string; value: string }) => string
+): string {
+  const settled = operation.result?.settledAmount;
+  return settled ? format(settled) : "—";
 }

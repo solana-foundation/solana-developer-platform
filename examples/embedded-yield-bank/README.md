@@ -86,11 +86,15 @@ recovery in [`src/lib/core-api.ts`](src/lib/core-api.ts).
   needs authenticated durable recovery across devices.
 - Work in flight is read with one `operationIds` request every two seconds,
   backing off to 10 and then 30 seconds once it stops moving, and again on
-  return to the tab. An API that refuses that read gets dashboard reads instead.
-- A finished transfer appears with the dashboard read that carries its
-  balances. The single-flight background dashboard read runs every 30 seconds
-  and pauses while a transfer moves, since the chain confirms before SDP
-  finishes it. HTTP 429 pauses polling for the server's retry interval.
+  return to the tab. An API that refuses that read (a 4xx) gets dashboard
+  reads instead; other failures retry on the next tick.
+- A finished transfer appears only with a dashboard read made after it, which
+  carries its balances; until one succeeds it stays in flight. The
+  single-flight background dashboard read runs every 30 seconds and pauses
+  while anything is in flight, since the chain confirms before SDP finishes.
+  HTTP 429 pauses polling for the server's retry interval.
+- A failed Confirm keeps its saved submission, so the dialog then offers only
+  **Confirm again** or closing; it never discards it or prepares new terms.
   The server caches discovery for five minutes; live balances are never inferred
   from requested transfer amounts.
 - A normal refresh reads operations and positions, plus the checking token

@@ -141,6 +141,7 @@ function Harness({
       flow={flow}
       open={open}
       onOpenChange={setOpen}
+      onOperation={vi.fn()}
       data={dashboard(list)}
       actions={{
         confirming,
@@ -347,7 +348,7 @@ describe("TransferDialog", () => {
     expect(mocks.confirm).toHaveBeenCalledWith(prepared);
   });
 
-  it("returns to the terms when submission fails, where confirming retries", async () => {
+  it("after a failed submit offers only confirming again, never discarding or new terms", async () => {
     const { mocks, dialog } = renderDialog({
       confirm: vi
         .fn<Mocks["confirm"]>()
@@ -359,12 +360,30 @@ describe("TransferDialog", () => {
       fireEvent.click(dialog.getByRole("button", { name: "Confirm" }))
     );
     expect(dialog.getByRole("alert").textContent).toBe("Network unavailable");
-    expect(dialog.getByText("Review transfer")).toBeDefined();
+    for (const name of ["Back", "Edit", "Get new terms", "Try again"])
+      expect(dialog.queryByRole("button", { name })).toBeNull();
     await act(async () =>
-      fireEvent.click(dialog.getByRole("button", { name: "Confirm" }))
+      fireEvent.click(dialog.getByRole("button", { name: "Confirm again" }))
     );
     expect(mocks.confirm).toHaveBeenCalledTimes(2);
     expect(mocks.confirm.mock.calls[1]).toEqual(mocks.confirm.mock.calls[0]);
+    expect(mocks.discard).not.toHaveBeenCalled();
+  });
+
+  it("closing after a failed submit keeps the transfer", async () => {
+    const { mocks, dialog } = renderDialog({
+      confirm: vi
+        .fn<Mocks["confirm"]>()
+        .mockRejectedValue(new Error("Network unavailable")),
+    });
+    await review(dialog);
+    await act(async () =>
+      fireEvent.click(dialog.getByRole("button", { name: "Confirm" }))
+    );
+    await act(async () =>
+      fireEvent.click(dialog.getAllByRole("button", { name: "Close" })[0])
+    );
+    expect(mocks.discard).not.toHaveBeenCalled();
   });
 
   it("tells the customer when a submission fails after they closed the dialog", async () => {

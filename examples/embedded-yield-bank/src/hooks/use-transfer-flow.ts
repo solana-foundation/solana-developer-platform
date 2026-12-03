@@ -19,7 +19,25 @@ export interface TransferFlow {
   operationId?: string;
 }
 
-export type TransferPhase = "amount" | "review" | "progress";
+/**
+ * Where the dialog is. Only reviewed terms can carry a submit failure: the
+ * saved submission may still go through, so that stage offers confirming
+ * again or closing, never discarding or new terms.
+ */
+export type TransferStage =
+  | { phase: "amount" }
+  | { phase: "preparing" }
+  | { phase: "unprepared"; error: string }
+  | {
+      phase: "terms";
+      operationId: string;
+      error?: string;
+      submitFailed: boolean;
+    }
+  | { phase: "progress"; operationId: string };
+
+/** What the dialog shows: the amount, the review, or the transfer's progress. */
+export type TransferView = "amount" | "review" | "progress";
 
 export type TransferActions = Pick<
   DashboardController,
@@ -42,6 +60,50 @@ function isSignable(operation: EarnOperation | undefined): boolean {
 /** Whether a valid amount asks for more than is available. */
 function exceedsBalance(amount: string, available: string | undefined) {
   return available !== undefined && compareDecimals(amount, available) > 0;
+}
+
+function stageOperationId(stage: TransferStage): string | undefined {
+  switch (stage.phase) {
+    case "terms":
+    case "progress":
+      return stage.operationId;
+    case "amount":
+    case "preparing":
+    case "unprepared":
+      return undefined;
+    default: {
+      const unknownStage: never = stage;
+      throw new Error(
+        `Unknown transfer stage: ${JSON.stringify(unknownStage)}`
+      );
+    }
+  }
+}
+
+function stageView(
+  stage: TransferStage,
+  operation: EarnOperation | undefined
+): TransferView {
+  switch (stage.phase) {
+    case "amount":
+      return "amount";
+    case "preparing":
+    case "unprepared":
+      return "review";
+    // Terms SDP accepted after all (a lost response) are a transfer now.
+    case "terms":
+      return operation && isTransferVisible(operation, false)
+        ? "progress"
+        : "review";
+    case "progress":
+      return "progress";
+    default: {
+      const unknownStage: never = stage;
+      throw new Error(
+        `Unknown transfer stage: ${JSON.stringify(unknownStage)}`
+      );
+    }
+  }
 }
 
 /** Re-renders when `expiresAt` passes, so expired terms can't be confirmed. */
@@ -67,33 +129,36 @@ function useExpired(expiresAt: string | null): boolean {
 /**
  * One transfer from amount to outcome. Terms are prepared only when the
  * customer asks for them, only `confirm` signs, and walking away from a review
- * discards its preparation.
+ * discards its preparation unless a submission was attempted.
  *
  * @param input - The flow being shown, whether the dialog is open, the
- * dashboard read and the controller's transfer actions.
- * @returns The phase to show, its data and the customer's actions.
+ * dashboard read, the controller's transfer actions, and a callback told which
+ * operation the dialog shows.
+ * @returns The stage and view, their data and the customer's actions.
  */
 export function useTransferFlow({
   flow,
   open,
   onOpenChange,
+  onOperation,
   data,
   actions,
 }: {
   flow: TransferFlow;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onOperation: (operationId: string | undefined) => void;
   data: DashboardData;
   actions: TransferActions;
 }) {
-  const [phase, setPhase] = useState<TransferPhase>(
-    flow.operationId ? "progress" : "amount"
+  const [stage, setStage] = useState<TransferStage>(() =>
+    flow.operationId
+      ? { phase: "progress", operationId: flow.operationId }
+      : { phase: "amount" }
   );
   const [amount, setAmount] = useState("");
-  const [operationId, setOperationId] = useState(flow.operationId);
-  // The request the dialog waits on; a newer request or Back takes it over.
+  // The request the dialog waits on; a newer request takes it over.
   const [pending, setPending] = useState<number | null>(null);
-  const [error, setError] = useState<string>();
   const tickets = useRef(0);
   // Bumped whenever the customer leaves a review, so a late preparation is discarded.
   const generation = useRef(0);
@@ -103,10 +168,12 @@ export function useTransferFlow({
     isOpen.current = open;
   }, [open]);
 
+  const operationId = stageOperationId(stage);
   const operation = data.operations.find((item) => item.id === operationId);
   const expired = useExpired(operation?.terms.expiresAt ?? null);
   const signable = isSignable(operation);
-  const busy = pending !== null;
+  const submitFailed = stage.phase === "terms" && stage.submitFailed;
+  const busy = pending !== null || stage.phase === "preparing";
   const trimmed = amount.trim();
   const amountValid = isPositiveDecimal(trimmed);
   const available =
@@ -114,21 +181,18 @@ export function useTransferFlow({
       ? data.checking.balance
       : data.savings.balance;
   const overBalance = amountValid && exceedsBalance(trimmed, available);
-  // A review whose submission SDP accepted after all (a lost response) is a transfer now.
-  const view: TransferPhase =
-    phase === "review" && operation && isTransferVisible(operation, false)
-      ? "progress"
-      : phase;
+  const view = stageView(stage, operation);
 
   function nextTicket(): number {
     tickets.current += 1;
     return tickets.current;
   }
 
-  /** Walking away from a review discards its preparation, best effort. */
+  /** Walking away from unsubmitted terms discards their preparation, best effort. */
   function abandonReview() {
     generation.current += 1;
     if (
+      !submitFailed &&
       operation?.status === "prepared" &&
       !actions.confirming.has(operation.id)
     )
@@ -136,67 +200,80 @@ export function useTransferFlow({
   }
 
   async function startReview() {
-    if (!amountValid || overBalance) return;
+    if (!amountValid || overBalance || submitFailed) return;
     // New terms replace any earlier preparation, which is discarded.
     abandonReview();
     const reviewing = generation.current;
-    const ticket = nextTicket();
-    setPhase("review");
-    setOperationId(undefined);
-    setError(undefined);
-    setPending(ticket);
+    setStage({ phase: "preparing" });
     try {
       const prepared = await actions.prepare(flow.direction, trimmed);
       if (reviewing !== generation.current) {
         void actions.discard(prepared);
         return;
       }
-      setOperationId(prepared.id);
+      setStage({
+        phase: "terms",
+        operationId: prepared.id,
+        submitFailed: false,
+      });
+      onOperation(prepared.id);
     } catch (cause) {
       if (reviewing === generation.current)
-        setError(errorMessage(cause, "Could not get terms for this transfer"));
-    } finally {
-      setPending((current) => (current === ticket ? null : current));
+        setStage({
+          phase: "unprepared",
+          error: errorMessage(cause, "Could not get terms for this transfer"),
+        });
     }
   }
 
   function back() {
+    if (submitFailed) return;
     abandonReview();
-    setOperationId(undefined);
-    setError(undefined);
     setPending(null);
-    setPhase("amount");
+    setStage({ phase: "amount" });
+    onOperation(undefined);
   }
 
   async function chooseRoute(optionId: string) {
-    if (!operation || busy) return;
+    if (!operation || busy || stage.phase !== "terms") return;
     const reviewing = generation.current;
     const ticket = nextTicket();
-    setError(undefined);
+    setStage({ ...stage, error: undefined });
     setPending(ticket);
     try {
       await actions.chooseRoute(operation, optionId);
     } catch (cause) {
       if (reviewing === generation.current)
-        setError(errorMessage(cause, "Could not prepare this route"));
+        setStage({
+          ...stage,
+          error: errorMessage(cause, "Could not prepare this route"),
+        });
     } finally {
       setPending((current) => (current === ticket ? null : current));
     }
   }
 
+  /**
+   * Sign and submit the terms on screen. After a failed attempt this retries
+   * the same saved submission, even past expiry: its signed bytes may already
+   * have been sent.
+   */
   async function confirm() {
-    if (!operation || !signable || expired || busy) return;
+    if (!operation || !signable || busy || stage.phase !== "terms") return;
+    if (expired && !stage.submitFailed) return;
     const ticket = nextTicket();
-    setPhase("progress");
-    setError(undefined);
+    setStage({ phase: "progress", operationId: operation.id });
     setPending(ticket);
     try {
       await actions.confirm(operation);
     } catch (cause) {
-      // Back to the terms, where confirming again retries the same saved action.
       const message = errorMessage(cause, "Could not submit this transfer");
-      setPhase("review");
-      setError(message);
+      setStage({
+        phase: "terms",
+        operationId: operation.id,
+        error: message,
+        submitFailed: true,
+      });
       if (!isOpen.current)
         toast.error("Transfer not submitted", { description: message });
     } finally {
@@ -210,6 +287,7 @@ export function useTransferFlow({
   }
 
   return {
+    stage,
     view,
     amount,
     trimmed,
@@ -219,9 +297,9 @@ export function useTransferFlow({
     overBalance,
     operation,
     busy,
-    error,
     expired,
     signable,
+    submitFailed,
     startReview,
     back,
     chooseRoute,

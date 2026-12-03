@@ -23,8 +23,8 @@ import type { TransferFlow } from "@/hooks/use-transfer-flow";
 import { useTweenedNumber } from "@/hooks/use-tweened-number";
 import {
   type EarnOperation,
-  isInFlightStatus,
   isOperationActive,
+  isOperationInFlight,
 } from "@/lib/core-operation";
 import {
   formatAmount,
@@ -67,12 +67,19 @@ export function OverviewDashboard({
   const { strategy } = savings;
   const [flow, setFlow] = useState<TransferFlow>();
   const [open, setOpen] = useState(false);
+  // The operation the dialog shows, so only its own outcome skips a toast.
+  const [shownId, setShownId] = useState<string>();
   const moving = data.operations.filter(
     (operation) =>
       isTransferVisible(operation, actions.confirming.has(operation.id)) &&
       transferProgress(operation).outcome === "pending"
   );
-  useSettledToasts(data.operations, open, token);
+  useSettledToasts(
+    data.operations,
+    actions.confirming,
+    open ? shownId : undefined,
+    token
+  );
 
   function openTransfer(direction: TransferDirection, operationId?: string) {
     setFlow((current) => ({
@@ -80,6 +87,7 @@ export function OverviewDashboard({
       direction,
       operationId,
     }));
+    setShownId(operationId);
     setOpen(true);
   }
 
@@ -216,6 +224,7 @@ export function OverviewDashboard({
           flow={flow}
           open={open}
           onOpenChange={setOpen}
+          onOperation={setShownId}
           data={data}
           actions={actions}
         />
@@ -231,37 +240,44 @@ function TweenedAmount({ value, symbol }: { value: string; symbol: string }) {
 }
 
 /**
- * Tell the customer when a transfer they are not watching finishes. The open
- * dialog already shows its own outcome.
+ * Tell the customer when a transfer finishes, unless the open dialog shows
+ * that transfer. A confirmed preparation that goes straight to a final status
+ * counts as moving.
  */
 function useSettledToasts(
   operations: readonly EarnOperation[],
-  dialogOpen: boolean,
+  confirming: ReadonlySet<string>,
+  shownId: string | undefined,
   token: DashboardData["token"]
 ) {
-  const seen = useRef<Map<string, EarnOperation["status"]> | null>(null);
+  const moving = useRef<ReadonlySet<string> | null>(null);
   useEffect(() => {
-    const previous = seen.current;
-    seen.current = new Map(
-      operations.map((operation) => [operation.id, operation.status])
-    );
-    if (previous === null || dialogOpen) return;
-    for (const operation of operations) {
-      const before = previous.get(operation.id);
-      if (
-        before === undefined ||
-        !isInFlightStatus(before) ||
-        isOperationActive(operation)
-      )
-        continue;
-      const notice = settledNotice(
-        operation,
-        requestedAmount(operation, (value) => formatTokenAmount(value, token))
-      );
-      if (notice)
-        toast[notice.tone](notice.title, { description: notice.description });
+    const before = moving.current;
+    if (before !== null) {
+      for (const operation of operations) {
+        if (
+          !before.has(operation.id) ||
+          isOperationActive(operation) ||
+          operation.id === shownId
+        )
+          continue;
+        const notice = settledNotice(
+          operation,
+          requestedAmount(operation, (value) => formatTokenAmount(value, token))
+        );
+        if (notice)
+          toast[notice.tone](notice.title, { description: notice.description });
+      }
     }
-  }, [operations, dialogOpen, token]);
+    moving.current = new Set(
+      operations
+        .filter(
+          (operation) =>
+            isOperationInFlight(operation) || confirming.has(operation.id)
+        )
+        .map((operation) => operation.id)
+    );
+  }, [operations, confirming, shownId, token]);
 }
 
 function TransferButton({

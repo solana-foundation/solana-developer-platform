@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { WithdrawalIntent } from "@/types";
+import { ApiError } from "./api";
 import { coreOperationSchema, type EarnOperation } from "./core-operation";
 
 const pendingKey = "northstar:pending-operation:v1";
@@ -40,7 +41,9 @@ async function request(
     const error = z
       .object({ error: z.object({ message: z.string() }) })
       .safeParse(result);
-    throw new Error(
+    // Keep the status, so a caller can tell a refusal from a failure.
+    throw new ApiError(
+      response.status,
       error.success
         ? error.data.error.message
         : `Request failed (${response.status})`

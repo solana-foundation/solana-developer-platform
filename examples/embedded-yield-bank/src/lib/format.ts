@@ -103,3 +103,17 @@ export function formatTokenAmount(
     ? formatAmount(amount.value, token.symbol)
     : `${amount.value} (${shortAddress(amount.mint)})`;
 }
+
+/**
+ * A decimal string exactly as given, with thousands separators and at least
+ * two decimals, never rounded: a typed amount reads back digit for digit.
+ *
+ * @param value - An unsigned decimal string.
+ * @returns The grouped digits, without currency.
+ */
+export function formatExactDecimal(value: string): string {
+  const [whole, fraction = ""] = value.split(".");
+  const digits = whole.replace(/^0+(?=\d)/, "");
+  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${grouped}.${fraction.padEnd(2, "0")}`;
+}

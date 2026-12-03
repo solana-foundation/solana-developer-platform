@@ -51,6 +51,31 @@ function pruneObserved(
     : Object.fromEntries(kept);
 }
 
+/** Release confirmations a dashboard read shows as submitted or settled. */
+function releaseConfirmed(
+  confirming: ReadonlySet<string>,
+  listed: readonly EarnOperation[]
+): ReadonlySet<string> {
+  const settled = listed.filter(
+    (operation) =>
+      confirming.has(operation.id) && operation.status !== "prepared"
+  );
+  if (settled.length === 0) return confirming;
+  const next = new Set(confirming);
+  for (const operation of settled) next.delete(operation.id);
+  return next;
+}
+
+/** The API refused the request itself, rather than failing to answer it. */
+function isRefusal(cause: unknown): boolean {
+  return (
+    cause instanceof ApiError &&
+    cause.status >= 400 &&
+    cause.status < 500 &&
+    cause.status !== 429
+  );
+}
+
 /**
  * Dashboard reads plus the transfers this page starts. Progress shows the
  * moment the customer acts; balances only ever come from reads, and a
@@ -64,15 +89,16 @@ export function useDashboardController() {
   const [observed, setObserved] = useState<
     Readonly<Record<string, EarnOperation>>
   >({});
-  // Preparations the customer confirmed whose submission is still in flight.
+  // Preparations the customer confirmed that no dashboard read shows as
+  // submitted yet: they stay visible and watched until one does.
   const [confirming, setConfirming] = useState<ReadonlySet<string>>(
     () => new Set()
   );
   const loaded = useRef(false);
   const pausedUntil = useRef(0);
   const dashboardRead = useRef<Promise<DashboardData | null> | null>(null);
-  // While a transfer moves, the chain confirms before SDP finishes it, so a
-  // background dashboard read would show its balances before its status.
+  // While anything is in flight, the chain confirms before SDP finishes it,
+  // so a background dashboard read would show balances before their status.
   const transferMoving = useRef(false);
   const cancelRefused = useRef(false);
 
@@ -97,6 +123,7 @@ export function useDashboardController() {
         setData(next);
         setError(undefined);
         setObserved((current) => pruneObserved(current, next.operations));
+        setConfirming((current) => releaseConfirmed(current, next.operations));
         return next;
       } catch (caught) {
         if (caught instanceof ApiError && caught.status === 429) {
@@ -114,6 +141,13 @@ export function useDashboardController() {
     })();
     return dashboardRead.current;
   }, []);
+
+  /** A dashboard read that starts after this call, never one already in flight. */
+  const refreshAfter = useCallback(async () => {
+    const inFlight = dashboardRead.current;
+    if (inFlight) await inFlight;
+    return refresh();
+  }, [refresh]);
 
   useEffect(() => {
     function refreshIdle() {
@@ -196,10 +230,9 @@ export function useDashboardController() {
       if (stopped) return;
       note(reads);
       observe(reads.filter(isOperationInFlight));
-      // A final status waits for the dashboard read that carries its balances.
-      if (reads.some((read) => !isOperationActive(read))) {
-        if ((await refresh()) === null && !stopped) observe(reads);
-      }
+      // A final status shows only with the dashboard read that carries its
+      // balances; until one succeeds the transfer stays in flight and watched.
+      if (reads.some((read) => !isOperationActive(read))) await refreshAfter();
     }
     async function readDashboard() {
       const next = await refresh();
@@ -218,17 +251,19 @@ export function useDashboardController() {
         if (caught instanceof ApiError && caught.status === 429) {
           pausedUntil.current =
             Date.now() + (caught.retryAfterMs ?? RATE_LIMIT_PAUSE_MS);
-        } else {
+        } else if (isRefusal(caught)) {
           lightReads = false;
           await readDashboard();
         }
+        // Anything else is transient: the next tick reads again.
       } finally {
         running = false;
       }
       if (stopped) return;
-      const delay = statusPollDelay(Date.now() - movedAt);
-      transferMoving.current = delay === FAST_POLL_MS;
-      timer = window.setTimeout(() => void tick(), delay);
+      timer = window.setTimeout(
+        () => void tick(),
+        statusPollDelay(Date.now() - movedAt)
+      );
     }
     // Back from another tab: time away is not time stalled, so read now.
     function returned() {
@@ -244,7 +279,7 @@ export function useDashboardController() {
       window.clearTimeout(timer);
       document.removeEventListener("visibilitychange", returned);
     };
-  }, [watchedIds, observe, refresh]);
+  }, [watchedIds, observe, refresh, refreshAfter]);
 
   const prepare = useCallback(
     async (direction: TransferDirection, amount: string) => {
@@ -282,9 +317,10 @@ export function useDashboardController() {
         return;
       try {
         observe([await requestOperationCancellation(operation)]);
-      } catch {
+      } catch (cause) {
         // It stays prepared, unsigned, and out of the activity feed.
-        cancelRefused.current = true;
+        if (cause instanceof ApiError && cause.status === 403)
+          cancelRefused.current = true;
       }
     },
     [observe]
@@ -294,21 +330,24 @@ export function useDashboardController() {
   const confirm = useCallback(
     async (operation: EarnOperation) => {
       setConfirming((current) => new Set(current).add(operation.id));
+      let release = true;
       try {
         const submitted = await submitPreparedOperation(operation);
-        // A final answer waits for the dashboard read that carries its balances.
-        if (isOperationActive(submitted) || (await refresh()) === null)
-          observe([submitted]);
+        if (isOperationActive(submitted)) observe([submitted]);
+        // A final answer shows only with a read made after it; until one
+        // succeeds the transfer stays confirming, visible and watched.
+        else release = (await refreshAfter()) !== null;
         return submitted;
       } finally {
-        setConfirming((current) => {
-          const next = new Set(current);
-          next.delete(operation.id);
-          return next;
-        });
+        if (release)
+          setConfirming((current) => {
+            const next = new Set(current);
+            next.delete(operation.id);
+            return next;
+          });
       }
     },
-    [observe, refresh]
+    [observe, refreshAfter]
   );
 
   const refreshDashboard = useCallback(() => {

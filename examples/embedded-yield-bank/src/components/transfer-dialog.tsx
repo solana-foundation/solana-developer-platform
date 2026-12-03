@@ -16,7 +16,8 @@ import {
   type TransferActions,
   type TransferFlow,
   type TransferFlowState,
-  type TransferPhase,
+  type TransferStage,
+  type TransferView,
   useTransferFlow,
 } from "@/hooks/use-transfer-flow";
 import type { EarnOperation } from "@/lib/core-operation";
@@ -25,10 +26,11 @@ import {
   currencyPrefix,
   formatAmount,
   formatApy,
+  formatExactDecimal,
   formatTokenAmount,
 } from "@/lib/format";
 import { strategyApy } from "@/lib/strategy";
-import { requestedAmount, transferProgress } from "@/lib/transfer";
+import { requestedQuantity, transferProgress } from "@/lib/transfer";
 import { cn } from "@/lib/utils";
 import type { DashboardData } from "@/types";
 import { TransferBadge, TransferSteps } from "./transfer-status";
@@ -48,24 +50,30 @@ export function TransferDialog({
   flow,
   open,
   onOpenChange,
+  onOperation,
   data,
   actions,
 }: {
   flow: TransferFlow;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onOperation: (operationId: string | undefined) => void;
   data: DashboardData;
   actions: TransferActions;
 }) {
-  const state = useTransferFlow({ flow, open, onOpenChange, data, actions });
+  const state = useTransferFlow({
+    flow,
+    open,
+    onOpenChange,
+    onOperation,
+    data,
+    actions,
+  });
   const saving = flow.direction === "to-savings";
   const { strategy } = data.savings;
-  const prefix = currencyPrefix(data.token.symbol);
   const format: FormatAmount = (value) => formatTokenAmount(value, data.token);
-  const shownAmount = withoutPrefix(
-    displayedAmount(state, data.token.symbol, format),
-    prefix
-  );
+  const shown = displayedAmount(state, data.token);
+  const prefix = shown.money ? currencyPrefix(data.token.symbol) : "";
 
   function submitAmount(event: FormEvent) {
     event.preventDefault();
@@ -82,8 +90,7 @@ export function TransferDialog({
                 state.view,
                 saving,
                 state.operation,
-                shownAmount,
-                prefix
+                `${prefix}${shown.text}`
               )}
             </DialogTitle>
             <DialogDescription>
@@ -94,8 +101,9 @@ export function TransferDialog({
           </DialogHeader>
           <TransferHero
             state={state}
+            inputPrefix={currencyPrefix(data.token.symbol)}
             prefix={prefix}
-            shownAmount={shownAmount}
+            shownAmount={shown.text}
           />
           {/* Every phase keeps this footprint, so the dialog never jumps. */}
           <div
@@ -118,23 +126,53 @@ export function TransferDialog({
   );
 }
 
-/** The typed amount once locked in, else the amount the transfer names. */
+interface ShownAmount {
+  text: string;
+  /** Whether it is account-token money shown after the box's currency sign. */
+  money: boolean;
+}
+
+/** An exact amount of the account token; dollar stablecoins take the box's "$". */
+function exactMoney(value: string, symbol: string): ShownAmount {
+  const digits = formatExactDecimal(value);
+  return currencyPrefix(symbol)
+    ? { text: digits, money: true }
+    : { text: `${digits} ${symbol}`, money: false };
+}
+
+/** The locked amount: exactly what was typed, else what the transfer names. */
 function displayedAmount(
   state: TransferFlowState,
-  symbol: string,
-  format: FormatAmount
-): string {
-  if (state.trimmed) return formatAmount(state.trimmed, symbol);
-  return state.operation ? requestedAmount(state.operation, format) : "";
+  token: DashboardData["token"]
+): ShownAmount {
+  if (state.trimmed) return exactMoney(state.trimmed, token.symbol);
+  if (!state.operation) return { text: "", money: false };
+  const quantity = requestedQuantity(state.operation);
+  switch (quantity.kind) {
+    case "token":
+      return quantity.amount.mint === token.mint
+        ? exactMoney(quantity.amount.value, token.symbol)
+        : { text: formatTokenAmount(quantity.amount, token), money: false };
+    case "all":
+      return { text: "All holdings", money: false };
+    case "shares":
+      return { text: `${quantity.value} shares`, money: false };
+    default: {
+      const unknownQuantity: never = quantity;
+      throw new Error(`Unknown quantity: ${JSON.stringify(unknownQuantity)}`);
+    }
+  }
 }
 
 /** The amount: an input while it is chosen, locked in the same box after. */
 function TransferHero({
   state,
+  inputPrefix,
   prefix,
   shownAmount,
 }: {
   state: TransferFlowState;
+  inputPrefix: string;
   prefix: string;
   shownAmount: string;
 }) {
@@ -143,7 +181,7 @@ function TransferHero({
       <AmountInput
         amount={state.amount}
         available={state.available}
-        prefix={prefix}
+        prefix={inputPrefix}
         invalid={state.overBalance}
         onAmountChange={state.setAmount}
       />
@@ -156,14 +194,19 @@ function TransferHero({
   );
 }
 
-/** Beside the locked amount: a way back while reviewing, then the live status. */
+/**
+ * Beside the locked amount: a way back while reviewing, then the live status.
+ * A failed submission may still go through, so it offers no way back.
+ */
 function HeroAccessory({ state }: { state: TransferFlowState }) {
-  if (state.view === "review")
+  if (state.view === "review") {
+    if (state.submitFailed) return null;
     return (
       <Button type="button" variant="ghost" size="sm" onClick={state.back}>
         Edit
       </Button>
     );
+  }
   if (!state.operation) return null;
   return (
     <span aria-live="polite" className="flex">
@@ -183,7 +226,8 @@ function TransferBody({
   saving: boolean;
   format: FormatAmount;
 }) {
-  const { view, operation, error } = state;
+  const { view, operation } = state;
+  const error = stageError(state.stage);
   return (
     <>
       {view === "amount" ? (
@@ -199,7 +243,7 @@ function TransferBody({
         <ReviewTerms
           operation={operation}
           loading={state.busy}
-          expired={state.expired}
+          expired={state.expired && !state.submitFailed}
           saving={saving}
           format={format}
           shareMint={data.savings.strategy.shareMint}
@@ -251,9 +295,15 @@ function TransferFooter({
         </>
       );
     case "review":
-      return (
+      return state.submitFailed ? (
+        <SubmitRetryActions
+          busy={state.busy}
+          signable={state.signable}
+          onConfirm={() => void state.confirm()}
+        />
+      ) : (
         <ReviewActions
-          operation={state.operation}
+          unprepared={state.stage.phase === "unprepared"}
           busy={state.busy}
           expired={state.expired}
           signable={state.signable}
@@ -271,18 +321,30 @@ function TransferFooter({
   }
 }
 
-function withoutPrefix(value: string, prefix: string): string {
-  return prefix && value.startsWith(prefix)
-    ? value.slice(prefix.length)
-    : value;
+/** The error a stage carries, if any. */
+function stageError(stage: TransferStage): string | undefined {
+  switch (stage.phase) {
+    case "unprepared":
+    case "terms":
+      return stage.error;
+    case "amount":
+    case "preparing":
+    case "progress":
+      return undefined;
+    default: {
+      const unknownStage: never = stage;
+      throw new Error(
+        `Unknown transfer stage: ${JSON.stringify(unknownStage)}`
+      );
+    }
+  }
 }
 
 function dialogTitle(
-  phase: TransferPhase,
+  phase: TransferView,
   saving: boolean,
   operation: EarnOperation | undefined,
-  amount: string,
-  prefix: string
+  amount: string
 ): string {
   const destination = saving ? "savings" : "checking";
   if (phase === "amount") return `Move to ${destination}`;
@@ -297,7 +359,7 @@ function dialogTitle(
     case "cancelled":
       return "Transfer returned";
     default:
-      return `Moving ${prefix}${amount} to ${destination}`;
+      return `Moving ${amount} to ${destination}`;
   }
 }
 
@@ -538,7 +600,7 @@ function ReviewTerms({
 }
 
 function ReviewActions({
-  operation,
+  unprepared,
   busy,
   expired,
   signable,
@@ -546,7 +608,7 @@ function ReviewActions({
   onRetry,
   onConfirm,
 }: {
-  operation: EarnOperation | undefined;
+  unprepared: boolean;
   busy: boolean;
   expired: boolean;
   signable: boolean;
@@ -560,7 +622,7 @@ function ReviewActions({
         Back
       </Button>
       <ReviewPrimaryAction
-        operation={operation}
+        unprepared={unprepared}
         busy={busy}
         expired={expired}
         signable={signable}
@@ -602,21 +664,21 @@ function feesLabel(
  * terms, or confirm the terms on screen.
  */
 function ReviewPrimaryAction({
-  operation,
+  unprepared,
   busy,
   expired,
   signable,
   onRetry,
   onConfirm,
 }: {
-  operation: EarnOperation | undefined;
+  unprepared: boolean;
   busy: boolean;
   expired: boolean;
   signable: boolean;
   onRetry: () => void;
   onConfirm: () => void;
 }) {
-  if (!busy && !operation)
+  if (unprepared)
     return (
       <Button type="button" onClick={onRetry}>
         Try again
@@ -646,12 +708,44 @@ function formatShares(value: string): string {
   return `${SHARE_DIGITS.format(count)} ${count === 1 ? "share" : "shares"}`;
 }
 
+/**
+ * After a failed submission only the same confirmation can run again: its
+ * saved, signed submission may still go through, so closing keeps it.
+ */
+function SubmitRetryActions({
+  busy,
+  signable,
+  onConfirm,
+}: {
+  busy: boolean;
+  signable: boolean;
+  onConfirm: () => void;
+}) {
+  return (
+    <>
+      <DialogClose asChild>
+        <Button type="button" variant="outline">
+          Close
+        </Button>
+      </DialogClose>
+      <Button
+        type="button"
+        disabled={busy || !signable}
+        aria-busy={busy}
+        onClick={onConfirm}
+      >
+        Confirm again
+      </Button>
+    </>
+  );
+}
+
 function explorerUrl(
   signature: string,
   cluster: DashboardData["wallet"]["cluster"]
 ): string {
   const query = cluster === "devnet" ? "?cluster=devnet" : "";
-  return `https://explorer.solana.com/tx/${signature}${query}`;
+  return `https://explorer.solana.com/tx/${encodeURIComponent(signature)}${query}`;
 }
 
 function ProgressActions({

@@ -178,20 +178,16 @@ it("reads every two seconds while a transfer moves, then backs off", async () =>
   expect(mocks.getOperations.mock.calls.length - still).toBe(6);
 });
 
-it("holds background dashboard reads while a transfer moves, so balances land with its status", async () => {
+it("holds background dashboard reads for as long as anything is in flight", async () => {
   mocks.getDashboard.mockResolvedValue(
-    dashboard("10", [operation("submitted")])
+    dashboard("10", [operation("settling")])
   );
-  mocks.getOperations.mockResolvedValue([operation("submitted")]);
+  mocks.getOperations.mockResolvedValue([operation("settling")]);
   renderHook(() => useDashboardController());
   await act(() => vi.advanceTimersByTimeAsync(0));
 
-  await act(() => vi.advanceTimersByTimeAsync(90_000));
+  await act(() => vi.advanceTimersByTimeAsync(5 * 60_000));
   expect(mocks.getDashboard).toHaveBeenCalledTimes(1);
-
-  // Stalled past the fast window: background reads resume.
-  await act(() => vi.advanceTimersByTimeAsync(90_000));
-  expect(mocks.getDashboard.mock.calls.length).toBeGreaterThan(1);
 });
 
 it("falls back to dashboard reads when the API refuses the light read", async () => {
@@ -226,16 +222,19 @@ it("pauses light reads for the interval a 429 asks for", async () => {
   expect(mocks.getOperations).toHaveBeenCalledTimes(2);
 });
 
-it("stops asking to cancel abandoned preparations after the first refusal", async () => {
+it("stops asking to cancel only once the key is refused", async () => {
   const prepared = { ...operation("prepared"), canCancel: true };
   mocks.getDashboard.mockResolvedValue(dashboard("10", [prepared]));
-  mocks.cancel.mockRejectedValue(new Error("Earn Manage is required"));
+  mocks.cancel
+    .mockRejectedValueOnce(new Error("Network unavailable"))
+    .mockRejectedValueOnce(new ApiError(403, "Earn Manage is required"));
   const { result } = renderHook(() => useDashboardController());
   await act(() => vi.advanceTimersByTimeAsync(0));
 
   await act(() => result.current.discard(prepared));
-  await act(() => result.current.discard({ ...prepared, id: "another" }));
-  expect(mocks.cancel).toHaveBeenCalledTimes(1);
+  await act(() => result.current.discard({ ...prepared, id: "second" }));
+  await act(() => result.current.discard({ ...prepared, id: "third" }));
+  expect(mocks.cancel).toHaveBeenCalledTimes(2);
 });
 
 it("finishes a submission SDP answers as already completed with its balances", async () => {
@@ -251,4 +250,84 @@ it("finishes a submission SDP answers as already completed with its balances", a
   expect(mocks.getDashboard).toHaveBeenCalledTimes(2);
   expect(result.current.view?.operations[0]?.status).toBe("completed");
   expect(result.current.view?.checking.balance).toBe("8.5");
+});
+
+it("keeps a finished transfer in flight until a dashboard read carries its balances", async () => {
+  mocks.getDashboard
+    .mockResolvedValueOnce(dashboard("10", [operation("settling")]))
+    .mockRejectedValueOnce(new ApiError(503, "Unavailable"))
+    .mockResolvedValueOnce(dashboard("8.5", [operation("completed")]));
+  mocks.getOperations.mockResolvedValue([operation("completed")]);
+  const { result } = renderHook(() => useDashboardController());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(result.current.view?.operations[0]?.status).toBe("settling");
+  expect(result.current.view?.checking.balance).toBe("10");
+
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(result.current.view?.operations[0]?.status).toBe("completed");
+  expect(result.current.view?.checking.balance).toBe("8.5");
+});
+
+it("keeps a confirmation watched when SDP answers final but the read fails", async () => {
+  const prepared = operation("prepared");
+  mocks.getDashboard
+    .mockResolvedValueOnce(dashboard("10", [prepared]))
+    .mockRejectedValueOnce(new ApiError(503, "Unavailable"))
+    .mockResolvedValueOnce(dashboard("8.5", [operation("completed")]));
+  mocks.submit.mockResolvedValue(operation("completed"));
+  mocks.getOperations.mockResolvedValue([operation("completed")]);
+  const { result } = renderHook(() => useDashboardController());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+
+  await act(() => result.current.confirm(prepared));
+  expect(result.current.confirming.has(prepared.id)).toBe(true);
+  expect(result.current.view?.checking.balance).toBe("10");
+
+  await act(() => vi.advanceTimersByTimeAsync(2_000));
+  expect(result.current.confirming.has(prepared.id)).toBe(false);
+  expect(result.current.view?.operations[0]?.status).toBe("completed");
+  expect(result.current.view?.checking.balance).toBe("8.5");
+});
+
+it("reads the dashboard after a final submit, not a read already in flight", async () => {
+  const prepared = operation("prepared");
+  let finishStaleRead: (value: DashboardData) => void = () => {};
+  mocks.getDashboard
+    .mockResolvedValueOnce(dashboard("10", [prepared]))
+    .mockReturnValueOnce(
+      new Promise<DashboardData>((resolve) => {
+        finishStaleRead = resolve;
+      })
+    )
+    .mockResolvedValueOnce(dashboard("8.5", [operation("completed")]));
+  mocks.submit.mockResolvedValue(operation("completed"));
+  const { result } = renderHook(() => useDashboardController());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+
+  act(() => result.current.refresh());
+  let confirmed: Promise<unknown> = Promise.resolve();
+  act(() => {
+    confirmed = result.current.confirm(prepared);
+  });
+  await act(async () => finishStaleRead(dashboard("10", [prepared])));
+  await act(() => confirmed);
+  expect(mocks.getDashboard).toHaveBeenCalledTimes(3);
+  expect(result.current.view?.checking.balance).toBe("8.5");
+});
+
+it("retries the light read after a transient failure instead of falling back", async () => {
+  mocks.getDashboard.mockResolvedValue(
+    dashboard("10", [operation("submitted")])
+  );
+  mocks.getOperations
+    .mockRejectedValueOnce(new Error("Network unavailable"))
+    .mockResolvedValue([operation("submitted")]);
+  renderHook(() => useDashboardController());
+  await act(() => vi.advanceTimersByTimeAsync(0));
+
+  await act(() => vi.advanceTimersByTimeAsync(4_000));
+  expect(mocks.getOperations).toHaveBeenCalledTimes(2);
+  expect(mocks.getDashboard).toHaveBeenCalledTimes(1);
 });

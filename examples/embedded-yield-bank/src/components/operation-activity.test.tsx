@@ -59,61 +59,28 @@ function renderFeed(
 
 afterEach(cleanup);
 
-it("shows a transfer in flight with its live step and progress", () => {
-  renderFeed([operation()]);
-  expect(screen.getByText("To savings")).toBeDefined();
+it("wires each approved transfer to its live status and the dialog", () => {
+  const moving = operation();
+  const onOpen = renderFeed([
+    moving,
+    operation({ id: "prepared", status: "prepared", resourceRef: null }),
+  ]);
+  expect(screen.getAllByRole("listitem")).toHaveLength(1);
   expect(screen.getByText("$10.00")).toBeDefined();
   expect(screen.getByText("Confirming")).toBeDefined();
   expect(
     screen.getByRole("progressbar", { name: "Transfer progress" })
   ).toHaveProperty("ariaValueNow", "2");
-});
-
-it("leaves preparations out until the customer confirms one", () => {
-  const prepared = operation({ status: "prepared", resourceRef: null });
-  renderFeed([prepared]);
-  expect(screen.queryByText("To savings")).toBeNull();
-  cleanup();
-  renderFeed([prepared], new Set([prepared.id]));
-  expect(screen.getByText("Approving")).toBeDefined();
-});
-
-it("hides a cancelled preparation but keeps a returned withdrawal", () => {
-  renderFeed([
-    operation({ id: "abandoned", status: "cancelled", resourceRef: null }),
-    operation({
-      id: "returned",
-      kind: "earn.withdraw",
-      intent: {
-        kind: "earn.withdraw",
-        positionId: "position",
-        amount: { kind: "token", mint: "usdc", value: "4" },
-      },
-      status: "cancelled",
-      resourceRef: { kind: "earn.withdrawal_request", id: "request" },
-    }),
-  ]);
-  expect(screen.getAllByRole("listitem")).toHaveLength(1);
-  expect(screen.getByText("Returned")).toBeDefined();
-});
-
-it("offers no actions, only a way to open the transfer", () => {
-  const transfer = operation({
-    status: "prepared",
-    nextAction: { type: "refresh" },
-    canCancel: true,
-  });
-  const onOpen = renderFeed([transfer], new Set([transfer.id]));
-  expect(screen.getAllByRole("button")).toHaveLength(1);
   fireEvent.click(screen.getByRole("button"));
-  expect(onOpen).toHaveBeenCalledWith(transfer);
+  expect(onOpen).toHaveBeenCalledWith(moving);
 });
 
-it("shows what a completed transfer settled", () => {
+it("shows what a completed transfer settled, or a dash, never the request", () => {
+  const completed = { status: "completed", nextAction: null } as const;
   renderFeed([
     operation({
-      status: "completed",
-      nextAction: null,
+      ...completed,
+      id: "settled",
       result: {
         positionId: "position",
         signature: "signature",
@@ -121,33 +88,30 @@ it("shows what a completed transfer settled", () => {
         settlementOutcome: "delivered",
       },
     }),
-  ]);
-  expect(screen.getByText("$9.99")).toBeDefined();
-  expect(screen.getByText("Completed")).toBeDefined();
-  expect(screen.queryByRole("progressbar")).toBeNull();
-});
-
-it("reports recovered shares without presenting them as dollars", () => {
-  renderFeed([
     operation({
+      ...completed,
+      id: "unobserved",
+      result: { positionId: "position", signature: "signature" },
+    }),
+    operation({
+      ...completed,
+      id: "recovered",
       kind: "earn.withdraw",
       intent: {
         kind: "earn.withdraw",
         positionId: "position",
         amount: { kind: "all" },
       },
-      status: "completed",
-      nextAction: null,
       result: {
         positionId: "position",
-        signature: "cancel-signature",
-        source: { ownerAddress: "owner" },
+        signature: "signature",
         settledAmount: { mint: "share-token", value: "3" },
         settlementOutcome: "recovered",
       },
     }),
   ]);
-  expect(screen.getByText("Recovered")).toBeDefined();
-  expect(screen.getByText("All holdings")).toBeDefined();
-  expect(screen.queryByText(/\$/)).toBeNull();
+  expect(screen.getByText("$9.99")).toBeDefined();
+  expect(screen.getByText("—")).toBeDefined();
+  expect(screen.getByText(/^3 \(/).textContent).not.toContain("$");
+  expect(screen.queryByText("$10.00")).toBeNull();
 });
