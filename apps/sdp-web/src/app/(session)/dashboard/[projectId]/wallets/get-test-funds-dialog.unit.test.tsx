@@ -4,10 +4,10 @@ import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClerkSession } from "@/test/clerk";
-import { resetDashboardNavigation } from "@/test/dashboard-navigation";
+import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 import * as custodyActions from "./actions";
-import { GetTestFundsDialog } from "./get-test-funds-dialog";
+import { BALANCE_WATCH_DELAYS_MS, GetTestFundsDialog } from "./get-test-funds-dialog";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
@@ -21,11 +21,11 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-function renderDialog() {
+function renderDialog(onClose: () => void = () => {}) {
   render(
     <GetTestFundsDialog
       isOpen
-      onClose={() => {}}
+      onClose={onClose}
       walletId="wallet_1"
       walletAddress={syntheticWalletAddress(1)}
     />,
@@ -62,6 +62,7 @@ describe("GetTestFundsDialog", () => {
       walletId: "wallet_1",
       signature: "sig_airdrop",
       amountSol: 1,
+      confirmed: true,
     });
     const user = renderDialog();
 
@@ -69,6 +70,86 @@ describe("GetTestFundsDialog", () => {
 
     expect(airdrop.mock.calls).toEqual([["wallet_1"]]);
     expect(await within(row("SOL")).findByText("Received")).toBeTruthy();
+  });
+
+  it("marks SOL requested, not received, when the airdrop outlived the API's wait", async () => {
+    vi.spyOn(custodyActions, "requestDevnetSolanaFaucetAction").mockResolvedValue({
+      status: "success",
+      walletId: "wallet_1",
+      signature: "sig_airdrop",
+      amountSol: 1,
+      confirmed: false,
+    });
+    const user = renderDialog();
+
+    await user.click(within(row("SOL")).getByRole("button", { name: /^Request SOL/ }));
+
+    expect(await within(row("SOL")).findByText("Requested")).toBeTruthy();
+    expect(within(row("SOL")).queryByText("Received")).toBeNull();
+  });
+
+  it("links out instead of staying pending when the server action rejects", async () => {
+    vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockRejectedValue(
+      new TypeError("Failed to fetch")
+    );
+    const user = renderDialog();
+
+    await user.click(within(row("USDG")).getByRole("button", { name: /^Request USDG/ }));
+
+    expect(await within(row("USDG")).findByRole("link", { name: "Open faucet USDG" })).toBeTruthy();
+    expect(within(row("USDG")).getByText(/The request did not reach SDP\./)).toBeTruthy();
+    // Nothing is left pending, so Done closes the dialog.
+    expect(screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")).toBe(false);
+  });
+
+  it("resets the rows on close, so reopening can request again", async () => {
+    vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
+      status: "success",
+      asset: "usdc",
+    });
+    vi.spyOn(toast, "success").mockReturnValue("toast");
+    const onClose = vi.fn();
+    const user = renderDialog(onClose);
+
+    await user.click(within(row("USDC")).getByRole("button", { name: /^Request USDC/ }));
+    await within(row("USDC")).findByText("Requested");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(within(row("USDC")).getByRole("button", { name: /^Request USDC/ })).toBeTruthy();
+  });
+
+  it("re-reads the page's balances on a bounded schedule after a drip", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
+        status: "success",
+        asset: "pyusd",
+      });
+      vi.spyOn(toast, "success").mockReturnValue("toast");
+      const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+      render(
+        <GetTestFundsDialog
+          isOpen
+          onClose={() => {}}
+          walletId="wallet_1"
+          walletAddress={syntheticWalletAddress(1)}
+        />,
+        { wrapper: walletsWorkspace("admin") }
+      );
+
+      await user.click(within(row("PYUSD")).getByRole("button", { name: /^Request PYUSD/ }));
+      await within(row("PYUSD")).findByText("Requested");
+      dashboardRouter.refresh.mockClear();
+
+      await vi.advanceTimersByTimeAsync(BALANCE_WATCH_DELAYS_MS.at(-1) ?? 0);
+      expect(dashboardRouter.refresh).toHaveBeenCalledTimes(BALANCE_WATCH_DELAYS_MS.length);
+
+      await vi.advanceTimersByTimeAsync(120_000);
+      expect(dashboardRouter.refresh).toHaveBeenCalledTimes(BALANCE_WATCH_DELAYS_MS.length);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it.each([

@@ -181,14 +181,14 @@ describe("requestDevnetStablecoinDrip", () => {
   });
 
   it("sends the key as a bearer token and answers requested on 204", async () => {
-    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(dripInSandbox("TEST_API_KEY:id:secret")).resolves.toEqual({
       asset: "usdc",
       status: "requested",
     });
-    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    const [, init = {}] = fetchMock.mock.calls[0] ?? [];
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer TEST_API_KEY:id:secret");
   });
 
@@ -201,9 +201,10 @@ describe("requestDevnetStablecoinDrip", () => {
       )
     );
 
-    const error = await dripInSandbox("TEST_API_KEY:id:secret").catch((caught: unknown) => caught);
-    expect(error).toMatchObject({ code: "RATE_LIMITED" });
-    expect((error as Error).message).not.toContain("Limit Exceeded");
+    await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
+      code: "RATE_LIMITED",
+      message: expect.not.stringContaining("Limit Exceeded"),
+    });
   });
 
   it("answers PROVIDER_NOT_CONFIGURED when Circle refuses the key (account not upgraded)", async () => {
@@ -249,7 +250,9 @@ describe("requestDevnetStablecoinDrip from Paxos", () => {
     ["pyusd", "PYUSD"],
     ["usdg", "USDG"],
   ] as const)("asks Paxos's faucet for %s with no key", async (asset, token) => {
-    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "transfer" })));
+    const fetchMock = vi.fn<typeof fetch>(
+      async () => new Response(JSON.stringify({ id: "transfer" }))
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     await expect(
@@ -258,8 +261,8 @@ describe("requestDevnetStablecoinDrip from Paxos", () => {
       )
     ).resolves.toEqual({ asset, status: "requested" });
 
-    const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("https://api.sandbox.paxos.com/v2/treasury/faucet/transfers");
+    const [url, init = {}] = fetchMock.mock.calls[0] ?? [];
+    expect(String(url)).toBe("https://api.sandbox.paxos.com/v2/treasury/faucet/transfers");
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
     expect(JSON.parse(String(init.body))).toEqual({
       token,

@@ -322,6 +322,8 @@ export type WalletFaucetActionResult =
       walletId: string;
       signature: string;
       amountSol: number;
+      /** False when the API stopped waiting before the airdrop confirmed: it may still land. */
+      confirmed: boolean;
     }
   | {
       status: "error";
@@ -399,6 +401,7 @@ export async function requestDevnetSolanaFaucetAction(
       walletId: resolvedWalletId,
       signature: airdrop.signature,
       amountSol: decimalFixedPointToNumber(lamportsToSol(lamports(BigInt(airdrop.lamports)))),
+      confirmed: airdrop.status === "confirmed",
     };
   } catch (error) {
     return {
@@ -409,8 +412,9 @@ export async function requestDevnetSolanaFaucetAction(
 }
 
 /**
- * Asks the issuer's faucet (Circle) to send a devnet stablecoin to the wallet. Circle sends it on
- * its own schedule, so there is no signature to show and the balance catches up on its next read.
+ * Asks the issuer's faucet (Circle or Paxos) to send a devnet stablecoin to the wallet. The issuer
+ * sends it on its own schedule, so there is no signature to show; the dialog re-reads the balance
+ * for a short while after.
  */
 export async function requestDevnetStablecoinFaucetAction(
   walletId: string,
@@ -432,6 +436,9 @@ export async function requestDevnetStablecoinFaucetAction(
     const drip = await client.fetch<WalletStablecoinFaucetResponse>(
       `/internal/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}/faucet`,
       { method: "POST", body: JSON.stringify({ asset }) }
+    );
+    revalidatePath(
+      await requestProjectHref(`/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}`)
     );
     return { status: "success", asset: drip.asset };
   } catch (error) {

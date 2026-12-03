@@ -22,6 +22,7 @@ import {
   createCustodySetupWalletAction,
   initializeCustodySetupAction,
   requestDevnetSolanaFaucetAction,
+  requestDevnetStablecoinFaucetAction,
 } from "./actions";
 
 const WALLETS_PATH = `/dashboard/${PRODUCTION_PROJECT.id}/wallets`;
@@ -258,6 +259,7 @@ describe("checkWalletSignerMemoAction", () => {
 describe("requestDevnetSolanaFaucetAction", () => {
   it("revalidates the wallet pages once the API has waited for the airdrop", async () => {
     client.fetch.mockResolvedValue({
+      asset: "sol",
       signature: "sig_airdrop",
       status: "confirmed",
       lamports: "1000000000",
@@ -270,6 +272,7 @@ describe("requestDevnetSolanaFaucetAction", () => {
       walletId: "wallet_one",
       signature: "sig_airdrop",
       amountSol: 1,
+      confirmed: true,
     });
     expect(client.fetch).toHaveBeenCalledWith("/internal/dashboard/wallets/wallet_one/faucet", {
       method: "POST",
@@ -291,5 +294,35 @@ describe("requestDevnetSolanaFaucetAction", () => {
       message: "DashboardCustody.devnetFaucetTransactionFailed",
     });
     expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("reports an airdrop that outlived the API's wait as unconfirmed", async () => {
+    client.fetch.mockResolvedValue({
+      asset: "sol",
+      signature: "sig_airdrop",
+      status: "timeout",
+      lamports: "1000000000",
+    });
+
+    await expect(requestDevnetSolanaFaucetAction("wallet_one")).resolves.toMatchObject({
+      status: "success",
+      confirmed: false,
+    });
+  });
+});
+
+describe("requestDevnetStablecoinFaucetAction", () => {
+  it("asks the API for the asset and revalidates the wallet page", async () => {
+    client.fetch.mockResolvedValue({ asset: "pyusd", status: "requested" });
+
+    await expect(requestDevnetStablecoinFaucetAction("wallet_one", "pyusd")).resolves.toEqual({
+      status: "success",
+      asset: "pyusd",
+    });
+    expect(client.fetch).toHaveBeenCalledWith("/internal/dashboard/wallets/wallet_one/faucet", {
+      method: "POST",
+      body: JSON.stringify({ asset: "pyusd" }),
+    });
+    expect(revalidatePath.mock.calls).toEqual([[`${WALLETS_PATH}/wallet_one`]]);
   });
 });

@@ -885,6 +885,7 @@
       "addressCopied": "Wallet address copied.",
       "done": "Done",
       "stablecoinRequested": "{asset} is on its way. It can take a minute to show up.",
+      "requestFailed": "The request did not reach SDP.",
       "useFaucetSite": "Request it on the faucet’s site with this wallet’s address."
     }
   }

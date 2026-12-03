@@ -216,7 +216,7 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
 
     it("asks Circle to send devnet USDC to the wallet's own address, with no RPC call", async () => {
       env.CIRCLE_FAUCET_API_KEY = "TEST_API_KEY:id:secret";
-      const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+      const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
       vi.stubGlobal("fetch", fetchMock);
 
       const response = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdc" });
@@ -227,8 +227,8 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
         meta: { requestId: expect.any(String), timestamp: expect.any(String) },
       });
       expect(fetchMock).toHaveBeenCalledTimes(1);
-      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-      expect(url).toBe("https://api.circle.com/v1/faucet/drips");
+      const [url, init = {}] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe("https://api.circle.com/v1/faucet/drips");
       expect(JSON.parse(String(init.body))).toEqual({
         address: TEST_SOLANA_ADDRESSES.wallet1,
         blockchain: "SOL-DEVNET",
@@ -251,15 +251,17 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
 
     it("asks Paxos for devnet PYUSD with no key configured", async () => {
       env.CIRCLE_FAUCET_API_KEY = undefined;
-      const fetchMock = vi.fn(async () => new Response(JSON.stringify({ id: "transfer" })));
+      const fetchMock = vi.fn<typeof fetch>(
+        async () => new Response(JSON.stringify({ id: "transfer" }))
+      );
       vi.stubGlobal("fetch", fetchMock);
 
       const response = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" });
 
       expect(response.status).toBe(200);
       expect((await response.json()).data).toEqual({ asset: "pyusd", status: "requested" });
-      const [url, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
-      expect(url).toBe("https://api.sandbox.paxos.com/v2/treasury/faucet/transfers");
+      const [url, init = {}] = fetchMock.mock.calls[0] ?? [];
+      expect(String(url)).toBe("https://api.sandbox.paxos.com/v2/treasury/faucet/transfers");
       expect(JSON.parse(String(init.body))).toEqual({
         token: "PYUSD",
         network: "SOLANA",

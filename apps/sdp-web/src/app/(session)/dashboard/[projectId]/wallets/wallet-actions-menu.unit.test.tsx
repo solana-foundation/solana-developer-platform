@@ -92,6 +92,7 @@ describe("WalletActionsMenu", () => {
       walletId: "wallet_1",
       signature: "sig_airdrop",
       amountSol: 1,
+      confirmed: true,
     });
     const card = vi.fn(async () => ({}));
     const page = vi.fn(async () => ({}));
