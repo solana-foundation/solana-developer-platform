@@ -110,6 +110,23 @@ describe("a withdrawal's route on the wire", () => {
     expect(parsed.terms.selectedOptionId).toBe("solver_queue");
   });
 
+  it("parses a queued option's discount and fill window", () => {
+    const queued: OperationOption = {
+      id: "solver_queue",
+      label: "Queued withdrawal",
+      settlement: "delayed",
+      estimatedSeconds: 86_400,
+      mechanism: "solver_queue",
+      discountBps: 25,
+      fillWindowSeconds: 259_200,
+    };
+    const parsed = operationSchema.parse({
+      ...example,
+      terms: { ...example.terms, options: [queued] },
+    });
+    expect(parsed.terms.options).toEqual([queued]);
+  });
+
   it("reads a stored route this revision doesn't declare", () => {
     const parsed = operationSchema.parse({
       ...example,
