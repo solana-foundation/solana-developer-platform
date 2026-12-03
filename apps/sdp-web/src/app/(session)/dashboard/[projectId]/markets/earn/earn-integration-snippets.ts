@@ -110,6 +110,7 @@ export async function submitEarnOperation(input: {
 // Submit without signedTransaction; SDP requests signing from its provider.
 // Submission returns 202 once durable work is accepted; signing and broadcast run asynchronously.
 // A funding swap and deposit share one atomic transaction, or preparation refuses the route.
+// Show the Solana network fee and its payer from terms.fees when quoted.
 // Show terms.swap.quotedOutput and terms.swap.depositAmount when present.
 // If nextAction.type is sign_in_provider, show its instructions and keep polling.`;
 
@@ -195,9 +196,10 @@ export async function refreshEarnOperation(input: {
 // Resume the same operation after reload. Do not create a replacement because
 // signing timed out or RPC history is missing. Once /submit is accepted,
 // cancellation and refresh are unavailable; track the same operation.
-// Only a prepared nextAction.type === "refresh" offers replacement terms.
-// A previously exposed wallet message needs authoritative reconciliation; expiry alone is not proof.
-// Refresh changes the message: review new terms and obtain a new signature.`;
+// Refresh an unsubmitted custody preparation with its current actionId and version.
+// A withdrawal keeps its reviewed route unless you pass an advertised optionId.
+// An owner can choose an option before SDP exposes a transaction to sign.
+// A refresh prepares a new transaction. Review its terms before submitting.`;
   return { client, deposit, portfolio, withdraw, asyncWithdraw };
 }
 

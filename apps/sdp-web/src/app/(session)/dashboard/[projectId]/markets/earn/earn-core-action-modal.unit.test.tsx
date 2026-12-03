@@ -965,6 +965,19 @@ describe("Earn operation review", () => {
     }
   });
 
+  it("stops automatic refresh when the review closes", async () => {
+    vi.useFakeTimers();
+    try {
+      const view = render(<EarnOperationReview operation={operation()} foreground />);
+      view.unmount();
+      await act(async () => vi.advanceTimersByTimeAsync(25_000));
+      fireEvent(document, new Event("visibilitychange"));
+      expect(mocks.refresh).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not replace a newer observed action with a late preparation response", async () => {
     let finishPreparation: ((value: Operation) => void) | undefined;
     mocks.refresh.mockReturnValue(

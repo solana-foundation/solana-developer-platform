@@ -757,22 +757,20 @@ export function EarnOperationReview({
   );
 }
 
-function EarnOperationActions({
-  operation,
-  busy,
-  expired,
-  reviewStale,
-  onAction,
-  onDone,
-}: {
+interface EarnOperationActionButtonProps {
   operation: Operation;
   busy: boolean;
   expired: boolean;
   reviewStale: boolean;
   onAction: (action: "submit" | "cancel" | "refresh") => Promise<void>;
-  onDone?: () => void;
-}) {
+}
+
+function EarnOperationActions({
+  onDone,
+  ...actions
+}: EarnOperationActionButtonProps & { onDone?: () => void }) {
   const t = useTranslations();
+  const { operation } = actions;
   if (isEarnOperationTerminal(operation)) {
     return onDone ? (
       <div className="flex justify-end pt-4">
@@ -786,10 +784,11 @@ function EarnOperationActions({
       </div>
     ) : null;
   }
-  const nextAction = operation.nextAction;
-  const canRefresh =
-    operation.status === "prepared" && (nextAction?.type === "refresh" || (reviewStale && !busy));
-  if (operation.status !== "prepared" && !operation.canCancel && nextAction?.type !== "submit") {
+  if (
+    operation.status !== "prepared" &&
+    !operation.canCancel &&
+    operation.nextAction?.type !== "submit"
+  ) {
     // Accepted work with nothing left to decide: the dialog can close while it carries on.
     return onDone ? (
       <div className="flex items-center justify-between gap-3 pt-4">
@@ -800,6 +799,20 @@ function EarnOperationActions({
       </div>
     ) : null;
   }
+  return <EarnOperationActionButtons {...actions} />;
+}
+
+function EarnOperationActionButtons({
+  operation,
+  busy,
+  expired,
+  reviewStale,
+  onAction,
+}: EarnOperationActionButtonProps) {
+  const t = useTranslations();
+  const nextAction = operation.nextAction;
+  const canRefresh =
+    operation.status === "prepared" && (nextAction?.type === "refresh" || (reviewStale && !busy));
   return (
     <div className="flex flex-wrap justify-end gap-3 pt-4">
       {operation.canCancel ? (
@@ -1122,17 +1135,14 @@ function useEarnReviewRefresh(
       clock.current = { actionId, refreshAt: Date.now() + REVIEW_REFRESH_MS };
     }
     const { refreshAt } = clock.current;
-    let timer: ReturnType<typeof setTimeout>;
-    function schedule() {
-      clearTimeout(timer);
-      if (document.visibilityState === "hidden") return;
-      timer = setTimeout(() => refreshReview(), Math.max(0, refreshAt - Date.now()));
+    function refreshVisibleReview() {
+      if (document.visibilityState === "visible" && Date.now() >= refreshAt) refreshReview();
     }
-    schedule();
-    document.addEventListener("visibilitychange", schedule);
+    const timer = setTimeout(refreshVisibleReview, Math.max(0, refreshAt - Date.now()));
+    document.addEventListener("visibilitychange", refreshVisibleReview);
     return () => {
       clearTimeout(timer);
-      document.removeEventListener("visibilitychange", schedule);
+      document.removeEventListener("visibilitychange", refreshVisibleReview);
     };
   }, [actionId, busy, enabled, stale]);
 
