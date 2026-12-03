@@ -53,6 +53,23 @@ describe("EmbeddedYieldClient", () => {
     ).rejects.toThrow("pagination made no progress");
   });
 
+  it("looks up a pinned strategy even if it is closed to new deposits", async () => {
+    const pinned = { id: "off-shelf", capabilities: { deposit: false } };
+    const fetchMock = vi.fn(async (_url: string) =>
+      Response.json({ data: { strategies: [pinned], total: 1 } })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new EmbeddedYieldClient({
+      ...config,
+      DEMO_STRATEGY_ID: pinned.id,
+    });
+    await expect(client.listStrategies()).resolves.toEqual([pinned]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "http://127.0.0.1:8787/v1/earn/discovery?page=1&pageSize=100&id=off-shelf&includeCatalogueOnly=true"
+    );
+  });
+
   it("bounds a changing catalogue even while every page makes progress", async () => {
     let page = 0;
     const fetchMock = vi.fn(async () => {

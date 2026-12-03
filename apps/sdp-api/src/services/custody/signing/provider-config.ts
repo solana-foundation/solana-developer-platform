@@ -55,11 +55,6 @@ export interface IbmHavenProviderConfig {
   signingKeyId?: string;
 }
 
-export interface AnchorageProviderConfig {
-  provider: "anchorage";
-  walletId?: string;
-}
-
 export interface UtilaProviderConfig {
   provider: "utila";
   vaultId?: string;
@@ -74,7 +69,6 @@ export type ProviderConfigRecord =
   | TurnkeyProviderConfig
   | DfnsProviderConfig
   | IbmHavenProviderConfig
-  | AnchorageProviderConfig
   | UtilaProviderConfig;
 
 export async function parseConfigRecord(

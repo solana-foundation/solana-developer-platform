@@ -1,17 +1,15 @@
 import "server-only";
 
-import { addDecimals, isPositiveDecimal } from "../src/lib/decimal";
-import type { TokenBalance, YieldPosition, YieldStrategy } from "../src/types";
+import { addDecimals, isPositiveDecimal } from "@/lib/decimal";
+import { canDeposit } from "@/lib/strategy";
+import type { TokenBalance, YieldPosition, YieldStrategy } from "@/types";
 import { type SolanaCluster, USDC_MINTS } from "./solana";
 
 /**
  * Northstar offers one savings product, backed by one Embedded Yield strategy.
- * `DEMO_STRATEGY_ID` pins it; otherwise the first active, fundable strategy on
- * the configured cluster that is DeFi and uses USDC as its direct deposit mint,
- * in catalogue order. Withdrawal routes are discovered from live provider
- * state when the customer exits; `liquidityTerm` is not a route selector.
- * Nothing else qualifies: an RWA strategy, another token, or another cluster
- * would silently change the checking-and-savings model.
+ * `DEMO_STRATEGY_ID` pins it. Otherwise pick the first DeFi strategy that
+ * accepts direct USDC deposits on the configured cluster. The API resolves
+ * withdrawal routes from live provider state when the customer exits.
  */
 export function pickSavingsStrategy(
   strategies: readonly YieldStrategy[],
@@ -35,22 +33,17 @@ export function pickSavingsStrategy(
 
   const strategy = strategies.find(
     (item) =>
-      item.fundable &&
-      item.status === "active" &&
+      canDeposit(item) &&
       item.hostCluster === cluster &&
       item.sourceKind === "defi" &&
       item.depositMints[0] === USDC_MINTS[cluster]
   );
   if (!strategy) {
     throw new Error(
-      `The SDP catalogue has no fundable ${cluster} DeFi strategy with a USDC deposit mint. Set DEMO_STRATEGY_ID to choose one explicitly.`
+      `The SDP catalogue has no ${cluster} DeFi strategy accepting USDC deposits. Set DEMO_STRATEGY_ID to choose one explicitly.`
     );
   }
   return strategy;
-}
-
-export function canDeposit(strategy: YieldStrategy): boolean {
-  return strategy.fundable && strategy.status === "active";
 }
 
 export function requireDepositMint(strategy: YieldStrategy): string {

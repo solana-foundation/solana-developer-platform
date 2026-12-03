@@ -145,10 +145,6 @@ async function initializeProviderConnection(
       return signingService.initializeIbmHavenSigning(organizationId, projectId, {
         walletLabel: request.walletLabel,
       });
-    case "anchorage":
-      return signingService.initializeAnchorageWalletLifecycle(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
     case "utila":
       return signingService.initializeUtilaSigning(organizationId, projectId, {
         walletLabel: request.walletLabel,

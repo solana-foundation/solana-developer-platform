@@ -49,7 +49,7 @@ import * as meteredQuota from "@/middleware/metered-quota";
 import * as admission from "@/routes/earn/handlers/admission";
 import * as catalogue from "@/routes/earn/strategy-catalogue";
 import { AuditService } from "@/services/audit.service";
-import { admittedSigner } from "@/services/custody/signing/admitted-signer";
+import { admissionCheck } from "@/services/custody/signing/signer-admission";
 import * as executionRegistry from "@/services/earn/execution-registry";
 import * as observationRpc from "@/services/earn/operation-observation-rpc";
 import * as partnerDepositLimits from "@/services/earn/partner-deposit-limits";
@@ -70,6 +70,7 @@ import * as operationsService from "@/services/operations.service";
 import * as signers from "@/services/solana/signer";
 import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
+import { keychainTestSigner } from "@/test/helpers/custody-signer";
 import {
   type EarnAuthzTenant,
   type EarnTestApiKey,
@@ -140,7 +141,7 @@ const mocks: FlowSwitches &
     | "recoveryBuild"
     | "releaseBuild"
     | "sign"
-    | "proposer"
+    | "transactionHandle"
     | "broadcast",
     Mock
   > = {
@@ -156,7 +157,7 @@ const mocks: FlowSwitches &
   withdrawalChoices: false,
   directWithdrawalAvailable: true,
   sign: vi.fn(),
-  proposer: vi.fn(),
+  transactionHandle: vi.fn(),
   broadcast: vi.fn(),
 };
 // Captured before any spy replaces them, so a fake can fall back to the real behavior.
@@ -279,8 +280,8 @@ function spyOnFlowBoundaries() {
     deep: true,
   }).mockImplementation(prepareFlowChoices);
   vi.spyOn(signers, "createOrgSignerForCustodyWallet").mockImplementation(mocks.sign);
-  vi.spyOn(signers, "createOrgTransactionProposerForCustodyWallet").mockImplementation(
-    mocks.proposer
+  vi.spyOn(signers, "createOrgTransactionHandleForCustodyWallet").mockImplementation(
+    mocks.transactionHandle
   );
   vi.spyOn(admission, "assertVaultDepositAdmissible").mockResolvedValue("kamino");
   vi.spyOn(admission, "assertRecordedStrategyDepositAdmitted").mockResolvedValue(undefined);
@@ -586,7 +587,7 @@ describe("Earn core operation HTTP flow", () => {
     });
     expect(mocks.build).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
 
     await getDb(env).execute("UPDATE earn_strategies SET status = 'deprecated' WHERE id = ?", [
@@ -644,7 +645,7 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect(mocks.broadcast).toHaveBeenCalledOnce();
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(await getDb(env).queryMany("SELECT provider, direction FROM earn_movements")).toEqual([
       { provider: "ondo", direction: "withdrawal" },
     ]);
@@ -703,7 +704,7 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ observation_only: true, signed_transaction: signed });
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(await unfinishedCounts()).toEqual({ movements: 0, positions: 0 });
   });
 
@@ -714,7 +715,7 @@ describe("Earn core operation HTTP flow", () => {
       await seedOperationScope("production");
       const walletId = await seedOperationCustodyWallet("production_entitlement", "production");
       mocks.withdrawalEnabled = true;
-      mocks.proposer.mockResolvedValue(null);
+      mocks.transactionHandle.mockResolvedValue({ kind: "signer" });
       const rawSigner = await createSignerFromKeyPair(keyPair);
       const providerSign = vi.fn(rawSigner.signTransactions);
       // Keep the actual custody admission wrapper and live database decision;
@@ -729,15 +730,18 @@ describe("Earn core operation HTTP flow", () => {
         ) => {
           const scope = { organizationId, projectId };
           const subject = { custodyWalletId };
-          return admittedSigner(
+          return keychainTestSigner(
             { address: rawSigner.address, signTransactions: providerSign },
-            async () =>
-              decideMovement(
-                movement,
-                await readMoneyAdmissionFacts(binding, scope, movement, subject),
-                subject
-              ),
-            { ...scope, ...subject, movement, provider: "privy", credential: null }
+            "privy",
+            admissionCheck(
+              async () =>
+                decideMovement(
+                  movement,
+                  await readMoneyAdmissionFacts(binding, scope, movement, subject),
+                  subject
+                ),
+              { ...scope, ...subject, movement, provider: "privy", credential: null }
+            )
           );
         }
       );
@@ -1351,7 +1355,7 @@ describe("Earn core operation HTTP flow", () => {
         count: 0,
       });
       expect(mocks.sign).not.toHaveBeenCalled();
-      expect(mocks.proposer).not.toHaveBeenCalled();
+      expect(mocks.transactionHandle).not.toHaveBeenCalled();
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );
@@ -1382,7 +1386,7 @@ describe("Earn core operation HTTP flow", () => {
       nextAction: { type: "wait" },
     });
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(await unfinishedCounts()).toEqual({ movements: 0, positions: 0 });
     const stored = await getDb(env).queryOne<{
@@ -1419,7 +1423,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(progressed.resourceRef?.kind).toBe("earn.movement");
     expect(mocks.broadcast).toHaveBeenCalledTimes(1);
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(await unfinishedCounts()).toEqual({ movements: 1, positions: 1 });
     expect(
       await getDb(env).queryOne("SELECT count(*)::int AS wallets FROM custody_wallets")
@@ -1454,7 +1458,7 @@ describe("Earn core operation HTTP flow", () => {
       })
     );
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
@@ -1541,7 +1545,7 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect(mocks.broadcast).toHaveBeenCalledOnce();
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(resolveLimit).not.toHaveBeenCalled();
     expect(
       await getDb(env).queryOne("SELECT count(*)::int AS wallets FROM custody_wallets")
@@ -1628,7 +1632,7 @@ describe("Earn core operation HTTP flow", () => {
       })
     );
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     const accepted = await request(
       `operations/${operation.id}/submit`,
       "POST",
@@ -1642,7 +1646,7 @@ describe("Earn core operation HTTP flow", () => {
     expect(await readOperation(accepted)).toMatchObject({ status: "queued", result: null });
     expect(await unfinishedCounts()).toEqual({ positions: 1, movements: 0 });
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
@@ -1789,7 +1793,7 @@ describe("Earn core operation HTTP flow", () => {
       )
     ).toEqual({ attempts: 0, submissions: 0 });
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
     const accepted = await request(
       `operations/${refreshed.id}/submit`,
@@ -1903,7 +1907,7 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual(before);
     expect(mocks.broadcast).toHaveBeenCalledTimes(1);
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
   });
 
   describe("unsent and refused submissions in the real operation store", () => {
@@ -1995,7 +1999,7 @@ describe("Earn core operation HTTP flow", () => {
 
     it("ends a custody deposit its wallet policy refused without asking the provider again", async () => {
       const walletId = await seedOperationCustodyWallet("policy_refused");
-      mocks.proposer.mockResolvedValue(null);
+      mocks.transactionHandle.mockResolvedValue({ kind: "signer" });
       const rawSigner = await createSignerFromKeyPair(keyPair);
       const providerSign = vi.fn<typeof rawSigner.signTransactions>(async () => {
         throw new SigningError("Blocked by wallet policy", "POLICY_REFUSED");
@@ -2010,15 +2014,18 @@ describe("Earn core operation HTTP flow", () => {
         ) => {
           const scope = { organizationId, projectId };
           const subject = { custodyWalletId };
-          return admittedSigner(
+          return keychainTestSigner(
             { address: rawSigner.address, signTransactions: providerSign },
-            async () =>
-              decideMovement(
-                movement,
-                await readMoneyAdmissionFacts(binding, scope, movement, subject),
-                subject
-              ),
-            { ...scope, ...subject, movement, provider: "privy", credential: null }
+            "privy",
+            admissionCheck(
+              async () =>
+                decideMovement(
+                  movement,
+                  await readMoneyAdmissionFacts(binding, scope, movement, subject),
+                  subject
+                ),
+              { ...scope, ...subject, movement, provider: "privy", credential: null }
+            )
           );
         }
       );
@@ -2138,7 +2145,7 @@ describe("Earn core operation HTTP flow", () => {
       )
     ).toEqual({ count: 1 });
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
     expect(await unfinishedCounts()).toEqual({ positions: 0, movements: 0 });
   });
@@ -2280,7 +2287,7 @@ describe("Earn core operation HTTP flow", () => {
       )
     ).toEqual({ count: 0 });
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
@@ -2304,7 +2311,7 @@ describe("Earn core operation HTTP flow", () => {
       await getDb(env).queryOne("SELECT * FROM operations WHERE id = ?", [operation.id])
     ).toEqual(before);
     expect(mocks.sign).not.toHaveBeenCalled();
-    expect(mocks.proposer).not.toHaveBeenCalled();
+    expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
   });
 
@@ -2368,7 +2375,7 @@ describe("Earn core operation HTTP flow", () => {
       ).toEqual(attempts);
       expect(mocks.build).toHaveBeenCalledOnce();
       expect(mocks.sign).not.toHaveBeenCalled();
-      expect(mocks.proposer).not.toHaveBeenCalled();
+      expect(mocks.transactionHandle).not.toHaveBeenCalled();
       expect(mocks.broadcast).not.toHaveBeenCalled();
     }
   );

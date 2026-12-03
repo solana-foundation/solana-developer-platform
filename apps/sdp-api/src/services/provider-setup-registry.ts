@@ -216,7 +216,6 @@ export const PROVIDER_SETUP_REGISTRY = {
     turnkey: { family: "custody", provider: "turnkey", setupMode: "platform_managed" },
     dfns: { family: "custody", provider: "dfns", setupMode: "contact" },
     ibm_haven: { family: "custody", provider: "ibm_haven", setupMode: "contact" },
-    anchorage: { family: "custody", provider: "anchorage", setupMode: "contact" },
     utila: { family: "custody", provider: "utila", setupMode: "contact" },
   },
   compliance: {

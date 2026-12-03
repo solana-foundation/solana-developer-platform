@@ -604,6 +604,7 @@ describe("custody proposal state transitions", () => {
         reason: "principal_revoked",
         message: "The key was revoked",
       },
+      signature_withheld: { type: "signature_withheld", at },
       cancel_requested: { type: "cancel_requested", at },
       cancel_accepted: { type: "cancel_accepted", at },
       cancel_ambiguous: { type: "cancel_ambiguous", at },
@@ -659,6 +660,49 @@ describe("sign-only lifecycle", () => {
       expect(hasUnalertedCustodyProposalRefusal(signed.next)).toBe(false);
     }
   );
+
+  it("withholds a recorded signature once when the request ends after it was recorded", () => {
+    const signed = transitionCustodyProposal("sign_only", pending(), observation("signed", LATER));
+    if ("rejected" in signed) throw new Error(signed.rejected);
+    const withheld = transitionCustodyProposal("sign_only", signed.next, {
+      type: "signature_withheld",
+      at: LAST,
+    });
+    if ("rejected" in withheld) throw new Error(withheld.rejected);
+    expect(withheld.next).toMatchObject({
+      providerPhase: "signed",
+      authorizationState: "refused",
+      refusal: { at: LAST, reason: "request_ended" },
+    });
+    expect(
+      transitionCustodyProposal("sign_only", withheld.next, {
+        type: "signature_withheld",
+        at: RETRY,
+      })
+    ).toHaveProperty("rejected");
+  });
+
+  it("rejects an operator or deadline stop on a recorded signature", () => {
+    const signed = transitionCustodyProposal("sign_only", pending(), observation("signed", LATER));
+    if ("rejected" in signed) throw new Error(signed.rejected);
+    const stopped = transitionCustodyProposal("sign_only", signed.next, {
+      type: "admission_refused",
+      at: LAST,
+      reason: "operator_cancelled",
+      message: "Signing stopped",
+    });
+    expect(stopped).toHaveProperty("rejected");
+  });
+
+  it("rejects withholding a signature on a transfer in any phase", () => {
+    for (const phase of CUSTODY_PROPOSAL_PROVIDER_PHASES) {
+      const state = productState(phase, "authorized");
+      expect(
+        transitionCustodyProposal("transfer", state, { type: "signature_withheld", at: LATER }),
+        phase
+      ).toHaveProperty("rejected");
+    }
+  });
 
   it("never emits a payment projection or intent closure for any sign-only outcome", () => {
     for (const phase of CUSTODY_PROPOSAL_OBSERVED_PHASES) {

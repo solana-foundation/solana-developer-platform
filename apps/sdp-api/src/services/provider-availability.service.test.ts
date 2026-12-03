@@ -32,6 +32,7 @@ import {
   seedDefaultProjects,
 } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
+import type { Env } from "@/types/env";
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
@@ -70,7 +71,6 @@ const providerEnvKeys = [
   "IBM_HAVEN_AUTH_TOKEN",
   "IBM_HAVEN_CREDENTIAL_ID",
   "IBM_HAVEN_PRIVATE_KEY",
-  "ANCHORAGE_API_KEY",
   "UTILA_SERVICE_ACCOUNT_EMAIL",
   "UTILA_SERVICE_ACCOUNT_PRIVATE_KEY",
   "UTILA_VAULT_ID",
@@ -91,22 +91,21 @@ const providerEnvKeys = [
   "JUPITER_SWAP_API_KEY",
   "WISDOMTREE_API_KEY",
   "WISDOMTREE_SANDBOX_API_KEY",
-] as const;
+] as const satisfies readonly (keyof Env)[];
 
-type ProviderEnvKey = (typeof providerEnvKeys)[number];
-type ProviderEnvSnapshot = Record<ProviderEnvKey, string | undefined>;
+type ProviderEnvSnapshot = Pick<Env, (typeof providerEnvKeys)[number]>;
 
 function readProviderEnv(): ProviderEnvSnapshot {
-  const record = env as unknown as Record<ProviderEnvKey, string | undefined>;
-  return Object.fromEntries(
-    providerEnvKeys.map((key) => [key, record[key]])
-  ) as ProviderEnvSnapshot;
+  const snapshot: ProviderEnvSnapshot = {};
+  for (const key of providerEnvKeys) {
+    snapshot[key] = env[key];
+  }
+  return snapshot;
 }
 
-function writeProviderEnv(values: Partial<ProviderEnvSnapshot>): void {
-  const record = env as unknown as Record<ProviderEnvKey, string | undefined>;
+function writeProviderEnv(values: ProviderEnvSnapshot): void {
   for (const key of providerEnvKeys) {
-    record[key] = values[key];
+    env[key] = values[key];
   }
 }
 
@@ -230,7 +229,6 @@ describe("provider-availability.service", () => {
       turnkey: true,
       dfns: true,
       ibm_haven: true,
-      anchorage: true,
       utila: true,
     });
     expect(resolved.compliance).toEqual({

@@ -1,14 +1,16 @@
 import type { WaistMovement } from "@sdp/types/movements";
 import type { SdpModule } from "@sdp/types/release-channels";
 import type { TransactionSigner } from "@solana/kit";
+import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
   CustodyProposalCanceller,
   CustodyProposalReader,
   CustodyProposalRecovery,
+  CustodyTransferHandle,
   CustodyTransferProposer,
   TransferProposalIntent,
-} from "@/services/custody/signing/admitted-proposer";
-import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
+} from "@/services/custody/signing/admitted-transfer-proposer";
+import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import { createSigningService } from "@/services/custody/signing.service";
 import type { Env } from "@/types/env";
 
@@ -36,15 +38,18 @@ export async function createOrgSignerForCustodyWallet<Module extends SdpModule =
   );
 }
 
-/** Earn's optional durable sign-only capability, resolved through the existing custody waist. */
-export async function createOrgTransactionProposerForCustodyWallet(
+/**
+ * How an Earn wallet signs a transaction SDP built, resolved through the custody waist: with
+ * {@link createOrgSignerForCustodyWallet}, or with a durable sign-only proposer.
+ */
+export async function createOrgTransactionHandleForCustodyWallet(
   env: Env,
   orgId: string,
   projectId: string,
   custodyWalletId: string,
   movement: WaistMovement<"earn">
-): Promise<CustodyTransactionProposer | null> {
-  return createSigningService(env).getTransactionProposerForWalletRecord(
+): Promise<CustodyTransactionHandle> {
+  return createSigningService(env).getTransactionHandleForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
@@ -53,24 +58,51 @@ export async function createOrgTransactionProposerForCustodyWallet(
 }
 
 /**
- * The same waist for a wallet whose provider builds and sends its own transfers (a Fireblocks
- * BYOK Connection): the same prelude and the same live admission on every proposal as a
- * signature gets. Returns `null` for every wallet that signs, which then uses
- * {@link createOrgSignerForCustodyWallet} (PRO-2435 D2).
+ * How a wallet makes a transfer, resolved through the same waist (PRO-2435 D2). A wallet whose
+ * provider builds and sends its own transfers (a Fireblocks BYOK Connection) gets a proposer, with
+ * the same prelude and the same live admission on every proposal as a signature gets. Every other
+ * wallet signs, with {@link createOrgSignerForCustodyWallet}.
  */
-export async function createOrgTransferProposerForCustodyWallet<Module extends SdpModule = never>(
+export async function createOrgTransferHandleForCustodyWallet<Module extends SdpModule = never>(
   env: Env,
   orgId: string,
   projectId: string,
   custodyWalletId: string,
   movement: WaistMovement<Module>
-): Promise<CustodyTransferProposer | null> {
-  return createSigningService(env).getTransferProposerForWalletRecord(
+): Promise<CustodyTransferHandle> {
+  return createSigningService(env).getTransferHandleForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
     movement
   );
+}
+
+export async function createOrgTransferDestinationCheckForCustodyWallet<
+  Module extends SdpModule = never,
+>(
+  env: Env,
+  orgId: string,
+  projectId: string,
+  custodyWalletId: string,
+  movement: WaistMovement<Module>
+): Promise<Pick<CustodyTransferProposer, "checkDestination"> | null> {
+  const handle = await createSigningService(env).getTransferHandleForWalletRecord(
+    orgId,
+    projectId,
+    custodyWalletId,
+    movement
+  );
+  switch (handle.kind) {
+    case "signer":
+      return null;
+    case "transfer_proposer":
+      return { checkDestination: handle.proposer.checkDestination };
+    default: {
+      const unhandled: never = handle;
+      throw new Error(`Unhandled transfer handle: ${JSON.stringify(unhandled)}`);
+    }
+  }
 }
 
 /** Read-only recovery for a recorded proposal, bound to its intent. It never creates a transfer. */
@@ -119,6 +151,38 @@ export async function createOrgTransferProposalCanceller(
   binding: TransferProposalIntent & { sourceAddress: string | null }
 ): Promise<CustodyProposalCanceller> {
   return createSigningService(env).getTransferProposalCancellerForWalletRecord(
+    orgId,
+    projectId,
+    custodyWalletId,
+    binding
+  );
+}
+
+export async function createOrgSigningProposalStatusReader(
+  env: Env,
+  orgId: string,
+  projectId: string,
+  custodyWalletId: string,
+  binding: TransferProposalIntent & { sourceAddress: string | null }
+): Promise<Pick<SigningProposalObserver, "status">> {
+  const { status } = await createSigningService(env).getSigningProposalObserverForWalletRecord(
+    orgId,
+    projectId,
+    custodyWalletId,
+    binding
+  );
+  return { status };
+}
+
+/** Read-and-cancel recovery for a recorded signing proposal. It never creates one or returns a signature. */
+export async function createOrgSigningProposalObserver(
+  env: Env,
+  orgId: string,
+  projectId: string,
+  custodyWalletId: string,
+  binding: TransferProposalIntent & { sourceAddress: string | null }
+): Promise<SigningProposalObserver> {
+  return createSigningService(env).getSigningProposalObserverForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,

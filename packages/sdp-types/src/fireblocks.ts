@@ -75,19 +75,6 @@ export const FIREBLOCKS_ADDRESS_STATUSES = [
 ] as const;
 export type FireblocksAddressStatus = (typeof FIREBLOCKS_ADDRESS_STATUSES)[number];
 
-/** COMPLETED requires verified settlement details; unfamiliar provider states remain pending. */
-export function fireblocksPaymentStatus(
-  status: string,
-  settlementVerified: boolean
-): "failed" | "confirmed" | "processing" {
-  switch (status) {
-    case "COMPLETED":
-      return settlementVerified ? "confirmed" : "processing";
-    default:
-      return isFireblocksTransactionFailed(status) ? "failed" : "processing";
-  }
-}
-
 /** Signing and provider-broadcast proposals share the same pre-broadcast cancellation rules. */
 export const FIREBLOCKS_CANCELLABLE_PROPOSAL_STATUSES = FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES;
 export function isFireblocksProposalCancellable(status: string): boolean {
@@ -101,12 +88,17 @@ export function isFireblocksSignatureAccepted(status: string): boolean {
   return signatureAccepted.has(status);
 }
 
+/** Statuses Fireblocks reports once it is broadcasting a transaction itself. */
+export const FIREBLOCKS_BROADCAST_STATUSES = ["BROADCASTING", "CONFIRMING", "COMPLETED"] as const;
+const broadcastStatuses: ReadonlySet<string> = new Set(FIREBLOCKS_BROADCAST_STATUSES);
+export function isFireblocksBroadcastStatus(status: string): boolean {
+  return broadcastStatuses.has(status);
+}
+
 /** Sign-only proposals stop polling once the signature is accepted or the transaction failed. */
 const signingFinished: ReadonlySet<string> = new Set([
   "SIGNED",
-  "BROADCASTING",
-  "CONFIRMING",
-  "COMPLETED",
+  ...FIREBLOCKS_BROADCAST_STATUSES,
   ...FIREBLOCKS_FAILED_TRANSACTION_STATUSES,
 ]);
 export function isFireblocksSigningFinished(status: string): boolean {

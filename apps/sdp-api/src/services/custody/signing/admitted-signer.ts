@@ -1,185 +1,214 @@
-import { SigningError } from "@sdp/custody/signing";
-import type { CustodyProvider } from "@sdp/types/custody";
-import type { MovementId } from "@sdp/types/movements";
 import {
-  assertIsTransactionSigner,
-  isMessageModifyingSigner,
-  isMessagePartialSigner,
-  isTransactionModifyingSigner,
-  isTransactionPartialSigner,
-  isTransactionSendingSigner,
+  type CustodyClient,
+  createCustodyClient,
+  type ProviderCallRecord,
+} from "@sdp/custody/client";
+import { ProviderCallError } from "@sdp/custody/outcome";
+import type { Sender, WalletRef } from "@sdp/custody/provider";
+import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
+import { SigningError } from "@sdp/custody/signing";
+import { currentClusterScope } from "@sdp/rpc/scope";
+import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
+import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
+import {
+  getAbortablePromise,
+  type SignatureDictionary,
+  type Transaction,
+  type TransactionPartialSigner,
   type TransactionSigner,
 } from "@solana/kit";
-import { conflict, custodyPolicyRefused } from "@/lib/errors";
-import { assertMovementAdmitted, type MoneyAdmissionDecision } from "@/lib/money-admission";
-import { getLogger } from "@/runtime/logger";
+import {
+  logVendorCallFailure,
+  logVendorCallSuccess,
+  type VendorCallDetails,
+} from "@/runtime/vendor-calls";
+import { type ProposalTracking, signingTimedOut, signWithWallet } from "./sign-with-wallet";
 
-/**
- * Rethrows a custody signing failure, as the API's `CUSTODY_POLICY_REFUSED` when the provider's
- * policy refused the signature and unchanged otherwise.
- *
- * @param error - What the custody signing call rejected with.
- * @param provider - The provider resolved for this custody wallet.
- * @returns Never; it always throws.
- */
-function rethrowPolicyRefusal(error: unknown, provider: CustodyProvider): never {
-  if (error instanceof SigningError && error.code === "POLICY_REFUSED") {
-    throw custodyPolicyRefused(error, provider);
+export interface WalletSignerInput {
+  wallet: WalletRef;
+  /** Runs before every signature and throws to refuse it. */
+  admit: () => Promise<void>;
+  /** How long one signing call, a whole batch, may take. */
+  timeoutMs: number;
+}
+
+/** What a resolved custody provider hands the signer waist: a Kit signer for one wallet. */
+export type WalletSignerFactory = (input: WalletSignerInput) => Promise<TransactionSigner>;
+
+export type DefinedCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
+
+export function hasCustodyDefinition(
+  provider: CustodyProvider
+): provider is DefinedCustodyProvider {
+  return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
+}
+
+interface WalletSignerSetup extends WalletSignerInput {
+  provider: DefinedCustodyProvider;
+  custodyMode: CustodyMode;
+  sender: Sender;
+  /** Spacing between the requests of one batch, as the provider's request delay asks. */
+  requestDelayMs: number;
+  /** Where this wallet's Custody Proposals are recorded, or null for a wallet signed for without a record. */
+  tracking: ProposalTracking | null;
+}
+
+function boundClient(
+  provider: DefinedCustodyProvider,
+  custodyMode: CustodyMode,
+  sender: Sender,
+  admit: () => Promise<void>
+): CustodyClient {
+  const details: VendorCallDetails = {
+    boundary: "adapter_operation",
+    cluster: currentClusterScope().cluster,
+    custody_mode: custodyMode,
+  };
+  return createCustodyClient(CUSTODY_PROVIDER_DEFINITIONS[provider], sender, {
+    admit,
+    onCall: (record) => logProviderCall(record, details),
+  });
+}
+
+export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;
+export type CustodyTransfers = NonNullable<CustodyClient["transfer"]>;
+
+interface HandlerSetup {
+  provider: DefinedCustodyProvider;
+  custodyMode: CustodyMode;
+  sender: Sender;
+  admit: () => Promise<void>;
+}
+
+/** A provider's transfer handlers, for a transfer the provider builds and sends itself. `admit` runs before every create. */
+export function custodyTransfers(setup: HandlerSetup): CustodyTransfers {
+  const { transfer } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
+  if (!transfer) {
+    throw new SigningError("Custody provider offers no transfers", "PROVIDER_NOT_CONFIGURED");
   }
-  throw error;
+  return transfer;
 }
 
 /**
- * The BYOK credential a Connection signer was built from: the Connection, the
- * credential row it pointed at, and that credential's version and secret
- * version.
+ * A provider's Custody Proposal handlers, for a flow that keeps a proposal across requests
+ * instead of waiting for its signature inside one. `admit` runs before every create.
  */
-export interface SignerCredentialBinding {
-  connectionId: string;
-  providerCredentialId: string;
-  credentialVersion: number;
-  secretVersionRef: string | null;
-}
-
-export interface AdmittedSignerContext {
-  movement: MovementId;
-  organizationId: string;
-  projectId: string;
-  custodyWalletId: string;
-  provider: CustodyProvider;
-  /**
-   * For a Connection (BYOK) wallet: the credential the signer was built from,
-   * and a read of the Connection's current usable credential (null when it has
-   * none). Null for Managed and Config wallets.
-   */
-  credential: {
-    bound: SignerCredentialBinding;
-    readCurrent: () => Promise<SignerCredentialBinding | null>;
-  } | null;
-}
-
-function isSameCredential(
-  bound: SignerCredentialBinding,
-  current: SignerCredentialBinding | null
-): boolean {
-  return (
-    current !== null &&
-    current.connectionId === bound.connectionId &&
-    current.providerCredentialId === bound.providerCredentialId &&
-    current.credentialVersion === bound.credentialVersion &&
-    current.secretVersionRef === bound.secretVersionRef
-  );
+export function custodyProposals(setup: HandlerSetup): CustodyProposals {
+  const { proposal } = boundClient(setup.provider, setup.custodyMode, setup.sender, setup.admit);
+  if (!proposal) {
+    throw new SigningError("Custody provider offers no proposals", "PROVIDER_NOT_CONFIGURED");
+  }
+  return proposal;
 }
 
 /**
- * The custody signer for one movement (HOO-1955, HOO-2099). Each time it is
- * asked to sign it decides admission again, from live rows, and refuses what
- * is no longer admitted: a start the organization may no longer make, or any
- * movement, exits included, the ambient credential may no longer make with
- * this wallet (revoked, out of its wallet scope). An exit never depends on the
- * organization, so a suspended one can always unwind. A flow that holds a
- * signer across slow calls (Private Channels' gateway reads, retries)
- * therefore cannot sign after a suspension or revocation landed in between.
- *
- * Deciding at signing rather than at resolution also keeps work that only
- * confirms an earlier signature working: several flows resolve a signer before
- * they know whether they still need one. The wrapper offers exactly the
- * signing kinds the real signer does, so the kit guards classify it the same.
- * It is also where a custody provider's policy refusal becomes the API's 422
- * `CUSTODY_POLICY_REFUSED` (HOO-2333), once, for every flow that signs, with
- * the provider's `SigningError` as its cause.
- *
- * A Connection signer also holds the BYOK credential it was built from, and
- * each signature checks that the Connection still uses that exact credential.
- * A signer resolved before the tenant rotated or revoked it at SDP refuses to
- * sign rather than keep using the old secret, which SDP cannot invalidate at
- * the provider.
+ * The Kit signer for one wallet, a thin layer over {@link signWithWallet}. It signs transactions
+ * only, under the wallet row's address, and holds one bound for a whole batch. Each provider call
+ * is admitted, bounded, logged once and verified by the client; a failed call becomes the API's
+ * error here, once.
  */
-export function admittedSigner(
-  signer: TransactionSigner,
-  decide: () => Promise<MoneyAdmissionDecision>,
-  context: AdmittedSignerContext
-): TransactionSigner {
-  const rethrow = (error: unknown): never => rethrowPolicyRefusal(error, context.provider);
-  const assertCredentialUnchanged = async () => {
-    const credential = context.credential;
-    if (!credential) return;
-    if (isSameCredential(credential.bound, await credential.readCurrent())) return;
-    getLogger().warn(
-      {
-        organizationId: context.organizationId,
-        projectId: context.projectId,
-        provider: context.provider,
-        connectionId: credential.bound.connectionId,
-        custodyWalletId: context.custodyWalletId,
-        movement: context.movement,
-      },
-      "custody_signer_credential_changed"
+export function walletSigner({
+  provider,
+  custodyMode,
+  sender,
+  requestDelayMs,
+  tracking,
+  wallet,
+  admit,
+  timeoutMs,
+}: WalletSignerSetup): TransactionPartialSigner {
+  const client = boundClient(provider, custodyMode, sender, admit);
+  // Direct Signing requests overlap, spaced apart. Proposals run one after another, so a wallet
+  // never has two requests waiting on its approvers from one call.
+  const overlapping = client.sign !== undefined;
+
+  return Object.freeze({
+    address: wallet.address,
+    async signTransactions(transactions, config): Promise<readonly SignatureDictionary[]> {
+      const startedAt = Date.now();
+      const batch = new AbortController();
+      const timer = setTimeout(() => batch.abort(signingTimedOut(timeoutMs)), timeoutMs);
+      const signal = config?.abortSignal
+        ? AbortSignal.any([config.abortSignal, batch.signal])
+        : batch.signal;
+      const spacing = (ms: number) =>
+        ms > 0
+          ? getAbortablePromise(new Promise<void>((resolve) => setTimeout(resolve, ms)), signal)
+          : Promise.resolve();
+      const sign = async (transaction: Transaction): Promise<SignatureDictionary> => ({
+        // Raced against the batch's bound, so a withdrawal that overruns never delays the answer.
+        [wallet.address]: await getAbortablePromise(
+          signWithWallet(
+            client,
+            { wallet, transaction },
+            { provider, admit, signal, startedAt, timeoutMs, tracking }
+          ),
+          signal
+        ),
+      });
+      try {
+        if (overlapping) {
+          return await Promise.all(
+            transactions.map(async (transaction, index) => {
+              await spacing(index * requestDelayMs);
+              return sign(transaction);
+            })
+          );
+        }
+        const signatures: SignatureDictionary[] = [];
+        for (const transaction of transactions) {
+          if (signatures.length > 0) await spacing(requestDelayMs);
+          signatures.push(await sign(transaction));
+        }
+        return signatures;
+      } catch (error) {
+        try {
+          throwApiError(error, signal);
+        } finally {
+          // The rest of the batch stops sending once one signature has failed.
+          batch.abort(error);
+        }
+      } finally {
+        clearTimeout(timer);
+      }
+    },
+  } satisfies TransactionPartialSigner);
+}
+
+/**
+ * Only a provider that did not answer in time becomes the signing timeout's `CUSTODY_ERROR`: the
+ * client's per-call deadline (a `no_answer` with no cause) or this batch's signal ending the
+ * send. A connection failure, and every other failure, answers as an unexpected error, as it did
+ * before SDP had its own client. Read before the batch is aborted.
+ */
+function throwApiError(cause: unknown, signal: AbortSignal): never {
+  if (
+    cause instanceof ProviderCallError &&
+    cause.kind === "no_answer" &&
+    (cause.cause === undefined || (signal.aborted && cause.cause === signal.reason))
+  ) {
+    throw new SigningError("The custody provider did not answer", "NETWORK_ERROR", cause);
+  }
+  throw cause;
+}
+
+/** A read that found no verdict yet: the request is still waiting, or the read carries none. */
+function isUndecidedRead(record: ProviderCallRecord & { outcome: "succeeded" }): boolean {
+  if (record.operation !== "proposal.read" && record.operation !== "transfer.read") return false;
+  return record.verdict === null || !isTerminalCustodyProposalPhase(record.verdict.phase);
+}
+
+function logProviderCall(record: ProviderCallRecord, details: VendorCallDetails): void {
+  const startedAt = Date.now() - record.durationMs;
+  if (record.outcome === "failed") {
+    logVendorCallFailure(record.provider, record.operation, record.cause, startedAt, details);
+  } else if (record.verdict?.phase === "failed") {
+    const refusal = new Error(
+      `Custody provider verdict: failed (${record.verdict.providerStatus})`
     );
-    throw conflict("Custody Connection credential changed after the signer was resolved", {
-      reason: "runtime_execution_unavailable",
-    });
-  };
-  const admit = async () => {
-    // Both reads are by primary key and independent, so they run together.
-    const [decision] = await Promise.all([decide(), assertCredentialUnchanged()]);
-    assertMovementAdmitted(decision, {
-      surface: "signer",
-      movement: context.movement,
-      organizationId: context.organizationId,
-      projectId: context.projectId,
-      subjectId: context.custodyWalletId,
-    });
-  };
-  const admitted = {
-    address: signer.address,
-    ...(isTransactionPartialSigner(signer)
-      ? {
-          signTransactions: async (...args: Parameters<typeof signer.signTransactions>) => {
-            await admit();
-            return signer.signTransactions(...args).catch(rethrow);
-          },
-        }
-      : {}),
-    ...(isTransactionModifyingSigner(signer)
-      ? {
-          modifyAndSignTransactions: async (
-            ...args: Parameters<typeof signer.modifyAndSignTransactions>
-          ) => {
-            await admit();
-            return signer.modifyAndSignTransactions(...args).catch(rethrow);
-          },
-        }
-      : {}),
-    ...(isTransactionSendingSigner(signer)
-      ? {
-          signAndSendTransactions: async (
-            ...args: Parameters<typeof signer.signAndSendTransactions>
-          ) => {
-            await admit();
-            return signer.signAndSendTransactions(...args).catch(rethrow);
-          },
-        }
-      : {}),
-    ...(isMessagePartialSigner(signer)
-      ? {
-          signMessages: async (...args: Parameters<typeof signer.signMessages>) => {
-            await admit();
-            return signer.signMessages(...args).catch(rethrow);
-          },
-        }
-      : {}),
-    ...(isMessageModifyingSigner(signer)
-      ? {
-          modifyAndSignMessages: async (
-            ...args: Parameters<typeof signer.modifyAndSignMessages>
-          ) => {
-            await admit();
-            return signer.modifyAndSignMessages(...args).catch(rethrow);
-          },
-        }
-      : {}),
-  };
-  assertIsTransactionSigner(admitted);
-  return admitted;
+    logVendorCallFailure(record.provider, record.operation, refusal, startedAt, details);
+  } else if (!isUndecidedRead(record)) {
+    // A proposal or transfer is read many times while it waits; only a read that decides it is logged.
+    logVendorCallSuccess(record.provider, record.operation, startedAt, details);
+  }
 }

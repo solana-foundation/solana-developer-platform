@@ -62,6 +62,10 @@ export class EmbeddedYieldClient {
         page: String(page),
         pageSize: String(pageSize),
       });
+      if (this.config.DEMO_STRATEGY_ID) {
+        query.set("id", this.config.DEMO_STRATEGY_ID);
+        query.set("includeCatalogueOnly", "true");
+      }
       const data = await this.request<{
         strategies: YieldStrategy[];
         total: number;

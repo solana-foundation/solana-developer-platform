@@ -15,7 +15,10 @@ const fakeFetch: typeof fetch = async (url, init) => {
   const path = new URL(String(url)).pathname;
   console.log(`${init?.method ?? "GET"} ${path}`);
   const status = path === "/v1/earn/deposit" ? "prepared" : (states.shift() ?? "completed");
-  const operation = status === "prepared" ? prepared : { ...prepared, status, nextAction: null };
+  const operation =
+    status === "prepared"
+      ? prepared
+      : { ...prepared, status, nextAction: status === "completed" ? null : { type: "wait" } };
   return Response.json({ data: { operation } }, { status: init?.method === "POST" ? 202 : 200 });
 };
 
