@@ -82,7 +82,7 @@ export function projectProviderAvailability(input: {
           ? { family: "ramps", provider, available: true }
           : { family: "ramps", provider, available: false, reason: "provider_not_entitled" }
     ),
-    ...EARN_PROVIDERS.filter((provider) => isEarnProviderOnShelf(provider)).map(
+    ...EARN_PROVIDERS.filter(isEarnProviderOnShelf).map(
       (provider): Integration =>
         input.earn.includes(provider)
           ? { family: "earn", provider, available: true }

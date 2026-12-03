@@ -4590,11 +4590,11 @@ Source: https://platform.solana.com/docs/reference/api/integrations
 ### List integrations
 Source: https://platform.solana.com/docs/reference/api/integrations/list-integrations
 
-> Lists every provider your environment knows about, whether you can use it, and for custody providers whether you have set one up.
+> Lists the providers this deployment publishes for your environment, whether you can use each one, and for custody providers whether you have set one up.
 
 `GET /v1/integrations`
 
-Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
+Earn lists only the providers SDP offers. Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
 

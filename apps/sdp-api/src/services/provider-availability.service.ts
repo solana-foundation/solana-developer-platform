@@ -1340,7 +1340,7 @@ function projectProviderEntries(
         stagedProviderEntry(env, facts, { family, provider })
       );
     case "earn":
-      return EARN_PROVIDERS.filter((provider) => isEarnProviderOnShelf(provider)).map((provider) =>
+      return EARN_PROVIDERS.filter(isEarnProviderOnShelf).map((provider) =>
         stagedProviderEntry(env, facts, { family, provider })
       );
     default: {
