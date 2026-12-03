@@ -276,6 +276,11 @@ caps or an unreadable exposure figure block new deposits.
 
 ## Fees and rates
 
+For a funding swap, compare `terms.inputAmount` with
+`terms.swap.quotedOutput` to show the quoted conversion. Show
+`terms.swap.depositAmount` as the amount the transaction sets aside for the
+deposit. A better-than-minimum swap leaves the excess in the wallet.
+
 A position can have a known `shares` balance while its `tokenValue` is absent.
 Treat an unavailable conversion rate, including a reset Hastra price, as unknown
 value. Keep the holding visible; never replace its missing value with zero.

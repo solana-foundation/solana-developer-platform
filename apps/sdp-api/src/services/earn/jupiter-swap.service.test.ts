@@ -1,18 +1,17 @@
-import { SdpEarnError } from "@sdp/earn/errors";
 import { OndoVaultDirectClient } from "@sdp/ondo/client";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
-import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { address } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppError } from "@/lib/errors";
 import { env } from "@/test/helpers/env";
 import type { Env } from "@/types/env";
 import {
   computeUnitLimitInstruction,
   fetchJupiterSwapLeg,
   fetchJupiterSwapQuote,
+  JupiterIntermediateAtaRequiredError,
   type JupiterSwapRequest,
   prependSwapLegToVaultPlan,
   requireEarnSwapMintMetadata,
@@ -275,17 +274,24 @@ describe("fetchJupiterSwapLeg", () => {
     expect(parsed.searchParams.get("slippageBps")).toBe("50");
     expect(parsed.searchParams.get("wrapAndUnwrapSol")).toBe("false");
     expect(parsed.searchParams.get("maxAccounts")).toBe("40");
+    expect(parsed.searchParams.has("maxBytes")).toBe(false);
     expect(parsed.searchParams.get("instructionVersion")).toBe("V2");
     expect((init.headers as Record<string, string>)["x-api-key"]).toBe("jup_test_key");
   });
 
-  it("forwards an explicit maxAccounts (the compact-route retry)", async () => {
+  it("forwards account and wire-size budgets on the compact-route retry", async () => {
     fetchMock.mockResolvedValue(okResponse(buildResponse()));
 
-    await fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request({ maxAccounts: 24 }));
+    await fetchJupiterSwapLeg(
+      swapEnv(),
+      createVaultDeadline(),
+      request({ maxAccounts: 24, maxBytes: 700 })
+    );
 
     const [url] = fetchMock.mock.calls[0] as [string];
-    expect(new URL(url).searchParams.get("maxAccounts")).toBe("24");
+    const { searchParams } = new URL(url);
+    expect(searchParams.get("maxAccounts")).toBe("24");
+    expect(searchParams.get("maxBytes")).toBe("700");
   });
 
   it("forwards and admits an explicit fee and ATA-rent payer", async () => {
@@ -346,6 +352,54 @@ describe("fetchJupiterSwapLeg", () => {
       fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request({ outputMint: OWNER }))
     ).rejects.toMatchObject({ code: "BAD_REQUEST" });
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it.each(["0", "0.0000001", "18446744073709.551616"])(
+    "refuses swap amount %s before asking Jupiter",
+    async (sourceAmount) => {
+      await expect(
+        fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request({ sourceAmount }))
+      ).rejects.toMatchObject({
+        statusCode: 400,
+        code: "BAD_REQUEST",
+        details: { reason: "invalid_swap_amount" },
+      });
+      expect(fetchMock).not.toHaveBeenCalled();
+    }
+  );
+
+  it("distinguishes an exact intermediate ATA create from a malformed setup", async () => {
+    const tokenProgram = SPL_TOKEN_PROGRAMS["spl-token"];
+    const [intermediateAta] = await findAssociatedTokenPda({
+      owner: address(OWNER),
+      mint: address(SOL_MINT),
+      tokenProgram: address(tokenProgram),
+    });
+    fetchMock
+      .mockResolvedValueOnce(
+        okResponse(
+          buildResponse({
+            setupInstructions: [ataCreateInstruction(SOL_MINT, intermediateAta, tokenProgram)],
+          })
+        )
+      )
+      .mockResolvedValueOnce(
+        okResponse(
+          buildResponse({
+            setupInstructions: [ataCreateInstruction(SOL_MINT, SOURCE_TOKEN_ACCOUNT, tokenProgram)],
+          })
+        )
+      );
+
+    const rejectedRoute = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
+    await expect(rejectedRoute).rejects.toBeInstanceOf(JupiterIntermediateAtaRequiredError);
+    await expect(rejectedRoute).rejects.toMatchObject({
+      message: "This swap route requires an intermediate token account",
+      details: { reason: "swap_requires_intermediate_account" },
+    });
+    await expect(
+      fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
+    ).rejects.toMatchObject({ statusCode: 503, code: "PROVIDER_UNAVAILABLE" });
   });
 
   it("refuses a setup instruction outside the exact owner ATA contract", async () => {
@@ -571,25 +625,35 @@ describe("fetchJupiterSwapLeg", () => {
     });
   });
 
-  it("surfaces a Jupiter 400 as a caller-fault refusal carrying Jupiter's own reason", async () => {
-    fetchMock.mockImplementation(
-      async () =>
-        new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 400 })
+  it("surfaces Jupiter's route refusal with swap guidance", async () => {
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 422 })
     );
 
-    const attempt = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
-    await expect(attempt).rejects.toBeInstanceOf(AppError);
     await expect(
       fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
-    ).rejects.toThrowError(/No route found for this pair/);
+    ).rejects.toMatchObject({
+      statusCode: 400,
+      code: "BAD_REQUEST",
+      message:
+        "Jupiter could not route this swap: No route found for this pair. Try a different amount.",
+      details: { reason: "swap_route_unavailable" },
+    });
   });
 
-  it("answers a Jupiter 5xx as an upstream failure, never a caller fault", async () => {
-    fetchMock.mockResolvedValue(new Response("oops", { status: 502 }));
+  it("answers a Jupiter 401 as an upstream failure", async () => {
+    const status = 401;
+    fetchMock.mockResolvedValue(
+      new Response(JSON.stringify({ error: "Private upstream detail" }), { status })
+    );
 
-    await expect(
-      fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
-    ).rejects.toBeInstanceOf(SdpEarnError);
+    const result = fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request());
+    await expect(result).rejects.toMatchObject({
+      statusCode: 503,
+      code: "PROVIDER_UNAVAILABLE",
+      details: { status },
+    });
+    await expect(result).rejects.not.toThrow("Private upstream detail");
   });
 
   it("refuses malformed amounts rather than scaling garbage", async () => {
@@ -599,7 +663,11 @@ describe("fetchJupiterSwapLeg", () => {
 
     await expect(
       fetchJupiterSwapLeg(swapEnv(), createVaultDeadline(), request())
-    ).rejects.toThrowError(/malformed amounts/);
+    ).rejects.toMatchObject({
+      statusCode: 503,
+      code: "PROVIDER_UNAVAILABLE",
+      message: expect.stringContaining("malformed amounts"),
+    });
   });
 
   it("refuses a zero post-slippage output instead of building a zero deposit", async () => {
@@ -671,7 +739,7 @@ describe("fetchJupiterSwapQuote", () => {
     const quote = await fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
       inputMint: USDC,
       outputMint: PYUSD,
-      sourceAmount: "25",
+      sourceAmount: "25.0000000",
     });
 
     const [url, init] = fetchMock.mock.calls[0] as [string, RequestInit];

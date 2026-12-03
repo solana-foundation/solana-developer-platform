@@ -76,11 +76,10 @@ stays a small enough fraction of any vault that its customers can always leave.
   Amounts and caps are in the vault's deposit-token units rather than USD (no
   price oracle; V1 vaults are dollar stablecoins), and the share bound compares
   them against the catalogue's USD TVL on that same dollar-for-dollar basis.
-- Enforced inside the single admission predicate
-  (`assertVaultDepositAdmissible`, `routes/earn/handlers/admission.ts`), so
-  the custody path and the wallet build meet it with no new gate
-  ordering. That admission check is the EARLY half: it runs before anything is
-  built or signed, on a fresh ledger read, but two deposits admitted a moment
+- The shared wallet builder checks exposure after resolving the amount in the
+  vault's deposit token and before building the vault instructions. For a
+  swap-funded deposit, both checks use the swap's minimum output. The early
+  check reads the latest ledger, but two deposits admitted a moment
   apart each see the same headroom. The LATE half decides again for custody
   deposits and wallet submits inside the ledger transaction that
   records the deposit's `requested` row

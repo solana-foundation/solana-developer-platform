@@ -421,32 +421,45 @@ beforeEach(async () => {
   unsigned = bytes.unsigned;
   signed = bytes.signed;
   mocks.broadcast.mockResolvedValue(undefined);
-  mocks.build.mockImplementation(async (binding: Env, input: WalletDepositBuildInput) => ({
-    kind: "built",
-    built: await createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
-      id: generateEarnWalletTransactionId(),
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      environment: currentClusterScope().environment,
-      provider: input.provider,
-      custodyWalletId: input.custodyWalletId,
-      strategyId: input.strategyId,
-      direction: "deposit",
-      ownerAddress: input.ownerAddress,
-      vaultAddress: input.providerReference,
-      tokenMint: input.tokenMint,
-      shareMint: input.shareMint,
-      label: input.label,
-      denomination: input.tokenMint,
-      amountRequested: input.amount,
-      minSharesOut: "1",
-      createsShareAccount: false,
-      unsignedTransaction: unsigned,
-      lastValidBlockHeight: "100",
-      createdBy: input.userId,
-      initiatedByKeyId: input.apiKeyId,
-    }),
-  }));
+  mocks.build.mockImplementation(async (binding: Env, input: WalletDepositBuildInput) => {
+    const swap = input.swap && {
+      instructions: [],
+      lookupTableAddresses: [],
+      sourceAmount: input.amount,
+      quotedAmount: "9.99",
+      minOutAmount: "9.98",
+      priceImpactPct: "0",
+      routeLabels: [],
+      slippageBps: input.swap.slippageBps,
+    };
+    return {
+      kind: "built",
+      swap,
+      built: await createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
+        id: generateEarnWalletTransactionId(),
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        environment: currentClusterScope().environment,
+        provider: input.provider,
+        custodyWalletId: input.custodyWalletId,
+        strategyId: input.strategyId,
+        direction: "deposit",
+        ownerAddress: input.ownerAddress,
+        vaultAddress: input.providerReference,
+        tokenMint: input.tokenMint,
+        shareMint: input.shareMint,
+        label: input.label,
+        denomination: input.tokenMint,
+        amountRequested: swap?.minOutAmount ?? input.amount,
+        minSharesOut: "1",
+        createsShareAccount: false,
+        unsignedTransaction: unsigned,
+        lastValidBlockHeight: "100",
+        createdBy: input.userId,
+        initiatedByKeyId: input.apiKeyId,
+      }),
+    };
+  });
   mocks.withdrawBuild.mockImplementation(async (binding: Env, input: WalletWithdrawalBuildInput) =>
     createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
       id: generateEarnWalletTransactionId(),
@@ -1462,7 +1475,7 @@ describe("Earn core operation HTTP flow", () => {
     ).toEqual({ wallets: 0 });
   });
 
-  it("infers an atomic swap from the funding mint and returns one signable deposit action", async () => {
+  it("infers an atomic swap and persists the reviewed amounts for one signable action", async () => {
     const amount = { mint: WELL_KNOWN_TOKENS.USDC.mints.devnet.address, value: "10" };
     const response = await request(
       "earn/deposit",
@@ -1477,10 +1490,18 @@ describe("Earn core operation HTTP flow", () => {
       status: "prepared",
       version: 1,
       intent: { amount },
-      terms: { inputAmount: amount },
+      terms: {
+        inputAmount: amount,
+        swap: {
+          quotedOutput: { mint: TOKEN, value: "9.99" },
+          depositAmount: { mint: TOKEN, value: "9.98" },
+        },
+      },
       nextAction: { type: "sign_transaction", transaction: unsigned },
       buildRef: { kind: "earn.strategy_transaction" },
     });
+    const read = await readOperation(await request(`operations/${operation.id}`));
+    expect(read.terms).toEqual(operation.terms);
     expect(mocks.build).toHaveBeenCalledOnce();
     expect(mocks.build).toHaveBeenCalledWith(
       env,

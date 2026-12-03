@@ -217,6 +217,13 @@ threshold and retries once at zero tolerance. It never signs or submits.
 A normal attempt still uses one quote and one build; a floor retry adds one
 build. Keep the core routes and operation worker for every new provider.
 
+The shared deposit builder enables swap funding only for atomic providers
+whose plans can be composed. A provider order can only accept its deposit
+token through this flow. Before offering a new swap-funded strategy, verify
+the composed deposit on a fork with the deployed programs. Force the deposit
+instruction to fail after the swap and check that the funding, deposit and
+share balances roll back.
+
 Pin program IDs and mints by cluster in `@sdp/types`. Plan-target checks and
 `sponsoredPrograms` must derive from the same deployment registry. A missing
 deployment remains unavailable; never substitute another cluster's addresses.

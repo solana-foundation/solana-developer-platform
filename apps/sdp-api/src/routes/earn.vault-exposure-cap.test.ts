@@ -1,25 +1,22 @@
+import { KaminoVaultDirectClient } from "@sdp/kamino/client";
 import { hashString } from "@sdp/payments/hash";
+import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { blockhash } from "@solana/kit";
+import { afterEach, beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { EarnStrategyRow, UpsertEarnStrategyInput } from "@/db/repositories/earn.repository";
 import { createPostgresEarnRepository } from "@/db/repositories/earn.repository.postgres";
 import * as earnMovements from "@/db/repositories/earn-movements.repository";
-import {
-  createPostgresEarnWalletTransactionsRepository,
-  generateEarnWalletTransactionId,
-} from "@/db/repositories/earn-wallet-transactions.repository";
 import { app } from "@/index";
-import type { WalletDepositBuildInput } from "@/services/earn/vault-wallet.service";
+import * as vaultExecution from "@/services/earn/vault-execution.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { admitToTestEarnShelf, resetTestEarnShelf } from "@/test/helpers/earn-shelf";
 import { env } from "@/test/helpers/env";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
-import type { Env } from "@/types/env";
 
 const logEvent = vi.hoisted(() => vi.fn());
-const build = vi.hoisted(() => vi.fn());
 vi.mock("@/runtime/money-path-events", async (original) => ({
   ...(await original<typeof import("@/runtime/money-path-events")>()),
   logEvent,
@@ -28,10 +25,6 @@ vi.mock("@sdp/types/earn-shelf", async (original) => {
   const { withTestEarnShelf } = await import("@/test/helpers/earn-shelf");
   return withTestEarnShelf(await original<typeof import("@sdp/types/earn-shelf")>());
 });
-vi.mock("@/services/earn/vault-wallet.service", async (original) => ({
-  ...(await original<typeof import("@/services/earn/vault-wallet.service")>()),
-  buildWalletDepositTransaction: build,
-}));
 
 const TEST_ORG = { id: "org_earn_cap", name: "Earn Cap Org", slug: "earn-cap" };
 const OTHER_ORG = { id: "org_earn_cap_other", name: "Earn Cap Other Org", slug: "earn-cap-other" };
@@ -60,6 +53,7 @@ const CUSTODY_WALLET_ID = "cwlt_earn_cap";
 const DEFAULT_CEILING = "5000000";
 
 let originalCapsEnforced: string | undefined;
+let build: MockInstance<KaminoVaultDirectClient["buildVaultDeposit"]>;
 
 async function seedAuth(): Promise<void> {
   const keyHash = await hashString(TEST_API_KEY.raw, env.API_KEY_PEPPER);
@@ -257,31 +251,27 @@ beforeEach(async () => {
   await seedTestDatabase(env);
   await clearKVStores(env);
   vi.resetAllMocks();
-  build.mockImplementation(async (binding: Env, input: WalletDepositBuildInput) => ({
-    kind: "built",
-    built: await createPostgresEarnWalletTransactionsRepository(getDb(binding)).create({
-      id: generateEarnWalletTransactionId(),
-      organizationId: input.organizationId,
-      projectId: input.projectId,
-      environment: "sandbox",
-      provider: input.provider,
-      strategyId: input.strategyId,
-      custodyWalletId: input.custodyWalletId,
-      direction: "deposit",
-      ownerAddress: input.ownerAddress,
-      vaultAddress: input.providerReference,
-      tokenMint: input.tokenMint,
-      shareMint: input.shareMint,
-      label: input.label,
-      denomination: input.tokenMint,
-      amountRequested: input.amount,
-      minSharesOut: "1",
-      createsShareAccount: false,
-      unsignedTransaction: "AQ==",
-      lastValidBlockHeight: "100",
-      createdBy: input.userId,
-      initiatedByKeyId: input.apiKeyId,
-    }),
+  vi.spyOn(KaminoVaultDirectClient.prototype, "quoteVaultDeposit").mockResolvedValue({
+    sharesOut: "1",
+    shareDecimals: 6,
+    blockingIssues: [],
+  });
+  build = vi.spyOn(KaminoVaultDirectClient.prototype, "buildVaultDeposit");
+  build.mockImplementation(async (_runtime, input) => ({
+    cluster: "devnet",
+    instructions: [{ programAddress: MEMO_PROGRAM_ADDRESS, accounts: [], data: "" }],
+    lookupTables: [],
+    assetIdentity: { depositTokenMint: USDC_MINT, shareMint: SHARE_MINT },
+    accepted: { amount: input.amount, minSharesOut: input.minSharesOut },
+  }));
+  vi.spyOn(vaultExecution, "simulateVaultPlan").mockImplementation(async ({ plan }) => ({
+    ok: true,
+    prepared: {
+      plan,
+      lookupTables: {},
+      blockhash: blockhash("11111111111111111111111111111111"),
+      lastValidBlockHeight: 100n,
+    },
   }));
 });
 afterEach(() => {

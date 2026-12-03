@@ -174,9 +174,9 @@ or expiry remains private worker safety; there is no public queued-withdrawal
 cancellation after submit.
 
 Compose funding swaps and deposits in one atomic transaction, sized to the
-swap's guaranteed minimum output. Retry oversized compositions with a compact
-route, then refuse before persisting a build. Do not return a standalone funding
-swap, a deposit continuation or a separate claim API.
+swap's guaranteed minimum output. The
+[Earn route guide](../../apps/sdp-api/src/routes/earn/CLAUDE.md) owns compact
+retries and pre-signing refusals.
 
 The old catalogue, program, preview, build and submission HTTP routes are
 removed. Current holdings and obligations use the core routes and shared operations. There are no compatibility HTTP routes or retirement stubs.

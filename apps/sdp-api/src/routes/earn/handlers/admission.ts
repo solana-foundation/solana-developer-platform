@@ -15,7 +15,6 @@ import { badRequest, forbidden } from "@/lib/errors";
 import type { AppContext } from "@/routes/earn/context";
 import { isStrategyRowOnShelf } from "@/routes/earn/strategy-catalogue";
 import { assertEarnJurisdictionAdmits } from "@/services/earn/jurisdiction-gate";
-import { assertVaultExposureWithinCap } from "@/services/earn/vault-exposure";
 import {
   assertProjectProviderAdmitted,
   assertProviderAvailable,
@@ -123,30 +122,17 @@ export function assertVaultDirectDepositStyle(provider: string): void {
 /**
  * Shared money-in admission for strategy preparation and execution adapters.
  * Runs in order: the Earn shelf, deposit-style shape, provider registration, environment capability,
- * the project provider rule, catalogue admission, the organization's jurisdiction,
- * and LAST, against the deposit `amount`, the SDP-wide vault
- * exposure cap (ADR 0004 layer 1, `services/earn/vault-exposure.ts`). Keep it shared: a second copy
- * is a second thing that can drift toward permissive.
- *
- * The custody deposit runs it in its request gate's `admit`, after the replay
- * lookup, so a same-key retry of a recorded deposit is answered from its row
- * whatever these gates say now (ADR 0009).
- *
- * The cap runs last on purpose: it is the only step that reads the ledger,
- * and a caller refused by a cheaper gate should hear that reason, not "the
- * vault is full".
- *
- * Money OUT never reaches this function (ADR 0002): withdrawals take none of
- * these gates, the exposure cap included. A vault over its cap is exit-only,
- * the same posture as `paused`.
+ * the project provider rule, catalogue admission and the organization's
+ * jurisdiction. The builder checks the exposure cap once it knows the
+ * amount in the vault's deposit token. Withdrawal handlers must never call
+ * either deposit check (ADR 0002).
  *
  * Strategy RESOLUTION stays with the caller on purpose: the deposit route
  * resolves bare-by-id (browse policy never gates money).
  */
 export async function assertVaultDepositAdmissible(
   c: AppContext,
-  strategy: EarnStrategyRow,
-  amount: string
+  strategy: EarnStrategyRow
 ): Promise<EarnProviderId> {
   const { environment } = currentClusterScope();
 
@@ -168,11 +154,6 @@ export async function assertVaultDepositAdmissible(
     { organizationId: auth.organizationId, projectId: requireProjectId(c) },
     { ...strategy, provider }
   );
-
-  // Deposits only. The withdrawal handlers never call this function, and
-  // must not start to: refusing an exit over a platform cap traps funds
-  // (ADR 0002), which is the one thing no cap may do.
-  await assertVaultExposureWithinCap(c, strategy, amount);
 
   return provider;
 }

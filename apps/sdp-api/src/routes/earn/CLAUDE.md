@@ -135,9 +135,22 @@ Keep live balance/precision/minimum checks in domain services, not only the UI.
 Each prepared version retains its identity. An accepted attempt and its signed
 bytes stay immutable until a definitive outcome is known; it cannot be refreshed.
 
-Swap-funded deposits return one atomic swap-and-deposit transaction. Retry an
-oversized composition once with a compact route; refuse if both legs still
-cannot fit. Never return a standalone funding swap or a deposit continuation.
+Swap-funded deposits return one atomic v0 transaction. Retry once with a
+compact route if the composition is oversized or Jupiter requires an
+intermediate token account. Refuse before signing if the retry cannot compose.
+Only providers that deliver the position asset in the deposit transaction
+support swap funding. The vault cap checks the exact deposit amount after
+sizing the swap, including when a compact route changes the minimum output.
+The final route supplies the quoted output and deposit amount in `terms.swap`.
+
+To verify rollback locally, start a mainnet Surfpool on loopback and run the
+proof with Docker available. It uses real Jupiter instructions and a disposable
+Postgres database. Every transaction is submitted to the fork.
+
+```bash
+surfpool start --rpc-url https://api.mainnet.solana.com --no-deploy --no-tui --no-studio
+EARN_SWAP_FORK_RPC_URL=http://127.0.0.1:8899 pnpm --filter @sdp/api verify:earn-swap:surfpool
+```
 
 Withdrawals follow ADR 0013. `planStrategyWithdrawal` reads and quotes every
 route once; `selectStrategyWithdrawal` is the one routing rule: a route the
