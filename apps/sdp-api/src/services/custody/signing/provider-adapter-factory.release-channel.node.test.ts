@@ -15,29 +15,25 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
 
 const ORGANIZATION_ID = "org_factory_release_channel";
 
-const FIREBLOCKS_RECORD: SigningConfigRecord = {
+const LOCAL_RECORD: SigningConfigRecord = {
   id: "cust_factory_release_channel",
   organizationId: ORGANIZATION_ID,
   projectId: "prj_factory_release_channel",
-  provider: "fireblocks",
-  config: JSON.stringify({
-    provider: "fireblocks",
-    apiKey: "fireblocks-api-key",
-    apiSecretEncrypted: "fireblocks-sealed-secret",
-    vaultAccountId: "vault_factory_release_channel",
-    assetId: "SOL_TEST",
-  }),
+  provider: "local",
+  config: JSON.stringify({ provider: "local", encryptedPrivateKey: "local-sealed-key" }),
   encryptionVersion: "v2",
   status: "active",
   createdAt: "2026-10-08T00:00:00.000Z",
   updatedAt: "2026-10-08T00:00:00.000Z",
 };
 
+// Self-hosted, so the release channel is the only gate between the record and its decrypt.
 function createEnv(): Env {
   return {
     ENVIRONMENT: "development",
     API_VERSION: "v1",
     SDP_RELEASE_CHANNEL: "beta",
+    SDP_DEPLOYMENT_MODE: "self_hosted",
   };
 }
 
@@ -59,11 +55,11 @@ describe("custody adapter factories and the release channel", () => {
     const decrypt = createRejectingDecrypt();
 
     await expect(
-      createSignerFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
+      createSignerFromEncryptedConfig(createEnv(), ORGANIZATION_ID, LOCAL_RECORD, {
         encrypt: vi.fn<CustodyCipher["encrypt"]>(),
         decrypt,
       })
-    ).rejects.toEqual(custodyProviderNotInReleaseChannel("fireblocks", "managed"));
+    ).rejects.toEqual(custodyProviderNotInReleaseChannel("local", "managed"));
     expect(decrypt).not.toHaveBeenCalled();
   });
 
@@ -72,11 +68,11 @@ describe("custody adapter factories and the release channel", () => {
     const decrypt = createRejectingDecrypt();
 
     await expect(
-      createSignerFromEncryptedConfig(createEnv(), ORGANIZATION_ID, FIREBLOCKS_RECORD, {
+      createSignerFromEncryptedConfig(createEnv(), ORGANIZATION_ID, LOCAL_RECORD, {
         encrypt: vi.fn<CustodyCipher["encrypt"]>(),
         decrypt,
       })
     ).rejects.toThrow("decrypt reached");
-    expect(decrypt).toHaveBeenCalledWith(ORGANIZATION_ID, "fireblocks-sealed-secret");
+    expect(decrypt).toHaveBeenCalledExactlyOnceWith(ORGANIZATION_ID, "local-sealed-key");
   });
 });

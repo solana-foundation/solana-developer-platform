@@ -273,7 +273,7 @@ describe("custody Config scoped upsert concurrency", () => {
       orgId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "privy",
-      configJson: { provider: "privy", privyAppId: "app_test" },
+      configJson: { provider: "privy" },
       wallet: {
         walletId: "wallet_atomic",
         publicKey: "public_atomic",
@@ -329,7 +329,7 @@ describe("custody Config scoped upsert concurrency", () => {
       orgId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "privy",
-      configJson: { provider: "privy", privyAppId: "app_reinitialize" },
+      configJson: { provider: "privy" },
     };
     const archived = await store.saveProviderConfig(configInput);
     await getDb(env)
