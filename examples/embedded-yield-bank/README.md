@@ -28,21 +28,22 @@ affordances for the example.
 | Savings holding         | `/v1/earn/positions?sourceType=address&ownerAddress=...&discover=true`, including verified pre-existing holdings in integrated strategies |
 | Move to savings         | `/v1/earn/deposit` prepares an operation for review                                                                                       |
 | Move to checking        | `/v1/earn/withdraw` prepares an operation using the position ID and token amount                                                          |
-| Submission and progress | `/v1/operations/{id}/submit`, then operation reads until verified completion                                                              |
-| Cancellation            | `/v1/operations/{id}/cancel` discards an unsubmitted preparation when `canCancel` is true                                                 |
+| Submission and progress | `/v1/operations/{id}/submit`, then `/v1/operations?operationIds=...` reads of work in flight until verified completion                    |
+| Cancellation            | `/v1/operations/{id}/cancel` discards a preparation the customer backs out of, when `canCancel` is true                                   |
 | Withdrawal route        | `/v1/operations/{id}/refresh` prepares the chosen route when SDP returns `select_option`                                                  |
 
-Preparing shows current estimates, minimum proceeds and fees. A withdrawal comes
-back already prepared on SDP's route, the instant one when it's open; a delayed
-route says it pays out later, and a queued one adds its `discountBps` and
-`fillWindowSeconds`.
-It does not sign or broadcast. **Confirm and submit** signs the exact transaction
-returned by SDP. The demo's server sends its base64-encoded `signedTransaction`
-with the reviewed action ID and version to `/v1/operations/{id}/submit`. Submit
-returns `202` when work is durably accepted. SDP broadcasts and tracks settlement
-asynchronously. A queue request escrows shares; completion requires a verified
-payout or return of shares. Returned shares show as recovery, with no payout
-to checking.
+One dialog takes the amount, shows SDP's live terms, then follows the transfer
+to completion. Closing it never stops a transfer; **Activity** keeps showing it,
+and selecting a row reopens it. Preparing shows current estimates, minimum
+proceeds and fees. A withdrawal comes back already prepared on SDP's route, the
+instant one when it's open; a delayed route says it pays out later, and a queued
+one adds its `discountBps` and `fillWindowSeconds`. Preparing does not sign or
+broadcast. **Confirm** signs the exact transaction returned by SDP. The demo's
+server sends its base64-encoded `signedTransaction` with the reviewed action ID
+and version to `/v1/operations/{id}/submit`. Submit returns `202` when work is
+durably accepted. SDP broadcasts and tracks settlement asynchronously. A queue
+request escrows shares; completion requires a verified payout or return of
+shares. Returned shares show as recovery, with no payout to checking.
 
 Checking is the wallet's observed token balance. Savings uses SDP's observed
 position value, with unavailable values left unknown. Discovery cannot establish
@@ -58,9 +59,11 @@ both use the same `/submit` endpoint and operation lifecycle.
 
 Cancellation and refresh are unavailable once `/submit` is accepted, including
 while waiting for a signature. Cancellation never revokes an onchain transaction
-or a provider withdrawal request. The UI follows SDP's `canCancel` value and
-advertised next action. A definitively failed operation stays terminal; a new
-intent needs a new deposit or withdrawal request.
+or a provider withdrawal request. Backing out of a review cancels its
+preparation when SDP's `canCancel` allows it. Otherwise the preparation stays
+unsigned, out of **Activity**, and never counts toward earnings. The UI follows
+SDP's advertised next action. A definitively failed operation stays terminal; a
+new intent needs a new deposit or withdrawal request.
 
 The HTTP client is in [`server/sdp-client.ts`](server/sdp-client.ts), server-side
 signing in [`server/embedded-yield.ts`](server/embedded-yield.ts), and operation
@@ -83,8 +86,18 @@ recovery in [`src/lib/core-api.ts`](src/lib/core-api.ts).
   A validated acknowledgement for that operation releases the local journal.
 - Browser storage is only the example's recovery journal. A production app
   needs authenticated durable recovery across devices.
-- Active dashboard reads are single-flight and poll every two seconds. Idle reads
-  run every 30 seconds. HTTP 429 pauses polling for the server's retry interval.
+- Work in flight is read with one `operationIds` request every two seconds,
+  backing off to 10 and then 30 seconds once it stops moving, and again on
+  return to the tab. An API that refuses that read (a 4xx) gets dashboard
+  reads instead; other failures retry on the next tick.
+- A finished transfer appears only with a dashboard read made after it, which
+  carries its balances; until one succeeds it stays in flight. The
+  single-flight background dashboard read runs every 30 seconds and pauses
+  while anything is in flight, since the chain confirms before SDP finishes.
+  HTTP 429 pauses polling for the server's retry interval.
+- A failed Confirm keeps its saved submission, so the dialog then offers only
+  **Confirm again** or closing; it never discards it or prepares new terms.
+  While recovery resends it, Activity keeps showing and watching it.
   The server caches discovery for five minutes; live balances are never inferred
   from requested transfer amounts.
 - A normal refresh reads operations and positions, plus the checking token
@@ -142,8 +155,9 @@ development configuration described in
    ```
 
 Open `http://127.0.0.1:4173` and enter the configured Basic auth credentials.
-Choose **Move to savings**, enter an amount and select **Review terms**.
-In **Earn activity**, select **Confirm and submit** and wait for **Completed**.
+Choose **Move to savings**, enter an amount and select **Review**. Check the
+terms, select **Confirm** and watch the transfer reach **Completed** in the
+same dialog.
 Then use **Move to checking** to test a withdrawal. If SDP offers a route
 choice, select one before confirming.
 

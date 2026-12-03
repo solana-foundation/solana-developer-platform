@@ -31,11 +31,21 @@ export const coreOperationSchema = z.looseObject({
     z.looseObject({
       kind: z.literal("earn.withdraw"),
       positionId: z.string(),
-      amount: z.object({
-        kind: z.string(),
-        value: z.string().optional(),
-        mint: z.string().optional(),
-      }),
+      // Mirrors SDP's withdrawal quantity: everything, shares, or a token amount.
+      amount: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("all") }),
+        z.object({ kind: z.literal("shares"), value: z.string() }),
+        z.object({
+          kind: z.literal("token"),
+          mint: z.string(),
+          value: z.string(),
+        }),
+        z.object({
+          kind: z.literal("intermediate"),
+          mint: z.string(),
+          value: z.string(),
+        }),
+      ]),
       feePayer: z.string().optional(),
     }),
   ]),
@@ -118,7 +128,49 @@ export function preparedRoute(operation: EarnOperation) {
   return only !== undefined && others.length === 0 ? only : null;
 }
 
-/** A queue request or chain submission remains active until verified settlement. */
+export type OperationStatus = EarnOperation["status"];
+
+/**
+ * Where a status sits: a preparation the customer has not confirmed, approved
+ * work SDP is still finishing, or a final outcome. A queue request or chain
+ * submission stays in flight until verified settlement.
+ *
+ * @param status - An operation status.
+ * @returns Its phase.
+ */
+export function statusPhase(
+  status: OperationStatus
+): "preparation" | "in_flight" | "final" {
+  switch (status) {
+    case "prepared":
+      return "preparation";
+    case "queued":
+    case "awaiting_signature":
+    case "submitted":
+    case "settling":
+      return "in_flight";
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return "final";
+    default: {
+      const unknownStatus: never = status;
+      throw new Error(`Unknown operation status: ${unknownStatus}`);
+    }
+  }
+}
+
+/** Not final yet: a preparation or work in flight. */
 export function isOperationActive(operation: EarnOperation): boolean {
-  return !["completed", "failed", "cancelled"].includes(operation.status);
+  return statusPhase(operation.status) !== "final";
+}
+
+/** Whether a status is approved work SDP is still finishing. */
+export function isInFlightStatus(status: OperationStatus): boolean {
+  return statusPhase(status) === "in_flight";
+}
+
+/** Approved work SDP is still finishing. */
+export function isOperationInFlight(operation: EarnOperation): boolean {
+  return isInFlightStatus(operation.status);
 }

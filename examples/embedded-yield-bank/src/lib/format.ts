@@ -113,3 +113,55 @@ export function formatTime(value: string): string {
 export function shortAddress(address: string): string {
   return `${address.slice(0, 4)}…${address.slice(-4)}`;
 }
+
+/**
+ * A token amount exactly as SDP reported it, never rounded: money in the
+ * account token, else its raw value and short mint, so recovered strategy
+ * shares never read as dollars.
+ *
+ * @param amount - The amount and its mint.
+ * @param token - The account token.
+ * @returns A display string.
+ */
+export function formatTokenAmount(
+  amount: { mint: string; value: string },
+  token: { mint: string; symbol: string }
+): string {
+  if (amount.mint !== token.mint)
+    return `${amount.value} (${shortAddress(amount.mint)})`;
+  const digits = formatExactDecimal(amount.value);
+  return USD_STABLECOINS.has(token.symbol)
+    ? `$${digits}`
+    : `${digits} ${token.symbol}`;
+}
+
+/** Thousands separators on a whole-number string, without leading zeros. */
+function groupWhole(whole: string): string {
+  return whole.replace(/^0+(?=\d)/, "").replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+}
+
+/**
+ * A decimal string exactly as given, with thousands separators and at least
+ * two decimals, never rounded: a typed amount reads back digit for digit.
+ *
+ * @param value - An unsigned decimal string.
+ * @returns The grouped digits, without currency.
+ */
+export function formatExactDecimal(value: string): string {
+  const [whole, fraction = ""] = value.split(".");
+  return `${groupWhole(whole)}.${fraction.padEnd(2, "0")}`;
+}
+
+/**
+ * A share count exactly as given, for amounts a transaction enforces.
+ *
+ * @param value - An unsigned decimal string.
+ * @returns The grouped count with its unit.
+ */
+export function formatExactShares(value: string): string {
+  const [whole, fraction] = value.split(".");
+  const digits = fraction
+    ? `${groupWhole(whole)}.${fraction}`
+    : groupWhole(whole);
+  return `${digits} ${Number(value) === 1 ? "share" : "shares"}`;
+}

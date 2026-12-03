@@ -190,6 +190,25 @@ describe("operation savings adapter", () => {
       ).earned
     ).toBeUndefined();
   });
+  it("never holds earnings back for an unconfirmed preparation", () => {
+    expect(
+      summarizeSavingsOperations(
+        { amount: "105" },
+        null,
+        [
+          operation("earn.deposit"),
+          operation("earn.withdraw"),
+          operation("earn.withdraw", {
+            id: "abandoned",
+            status: "prepared",
+            resourceRef: null,
+            result: null,
+          }),
+        ],
+        mint
+      )
+    ).toMatchObject({ earned: "5", total: "105" });
+  });
   it("does not count failed or cancelled exits as payouts", () => {
     expect(
       summarizeSavingsOperations(
