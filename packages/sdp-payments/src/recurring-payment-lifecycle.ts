@@ -9,6 +9,11 @@ import {
   RECURRING_PAYMENT_UPDATE_TRANSITION,
 } from "@sdp/types/payments";
 import { z } from "zod";
+import {
+  firstCollectionDueAfterMs,
+  minimumCollectionDueAtMs,
+  resolveCollectionScheduleMs,
+} from "./recurring-collection-timing";
 
 export const RECURRING_PAYMENT_OPERATION_STALE_AFTER_MS = 15 * 60 * 1000;
 
@@ -98,14 +103,32 @@ export function decideRecurringPaymentUpdateTransition(input: {
   return claimableStatuses.some((status) => status === input.status) ? "claimable" : "invalid";
 }
 
+/**
+ * One full period after `dueAt`. Delegates to the verified
+ * {@link minimumCollectionDueAtMs} for positive integral periods; anything
+ * else (a non-positive or fractional period, an unparseable date) keeps the
+ * pre-verification arithmetic unchanged, since the core's contract covers
+ * only positive integral periods over finite epoch-millisecond values.
+ */
 export function nextRecurringPaymentCollectionDueAt(dueAt: string, periodHours: number): string {
-  return new Date(new Date(dueAt).getTime() + periodHours * 60 * 60 * 1000).toISOString();
+  const periodMs = periodHours * 60 * 60 * 1000;
+  const dueMs = new Date(dueAt).getTime();
+  if (periodHours > 0 && Number.isInteger(periodMs) && Number.isFinite(dueMs)) {
+    return new Date(minimumCollectionDueAtMs(dueMs, periodMs)).toISOString();
+  }
+  return new Date(dueMs + periodMs).toISOString();
 }
 
 /**
  * The first collection boundary strictly after `now`, in whole periods from
  * `dueAt`. A skipped period is never caught up: the subscriptions program
  * forfeits an elapsed period's allowance too.
+ *
+ * Delegates to the verified {@link firstCollectionDueAfterMs} for positive
+ * integral periods over non-negative epoch-millisecond times (the properties
+ * proved there: strictly after now, on the period grid from `dueAt`, at
+ * least one full period after it); anything else keeps the pre-verification
+ * arithmetic unchanged, since the core's contract covers only that domain.
  */
 export function firstRecurringPaymentDueAfter(
   dueAt: string,
@@ -117,7 +140,15 @@ export function firstRecurringPaymentDueAfter(
   }
   const periodMs = periodHours * 60 * 60 * 1000;
   const dueMs = new Date(dueAt).getTime();
-  const periods = Math.max(1, Math.floor((now.getTime() - dueMs) / periodMs) + 1);
+  const nowMs = now.getTime();
+  if (
+    Number.isInteger(periodMs) &&
+    Number.isFinite(dueMs) && dueMs >= 0 &&
+    Number.isFinite(nowMs) && nowMs >= 0
+  ) {
+    return new Date(firstCollectionDueAfterMs(dueMs, periodMs, nowMs)).toISOString();
+  }
+  const periods = Math.max(1, Math.floor((nowMs - dueMs) / periodMs) + 1);
   return new Date(dueMs + periods * periodMs).toISOString();
 }
 
@@ -130,6 +161,18 @@ export function hasRecurringPaymentAdvancedPastDueAt(
   return Number.isFinite(nextDueTime) && Number.isFinite(dueTime) && nextDueTime > dueTime;
 }
 
+/**
+ * Decides a collection schedule against the minimum: a requested time at or
+ * after the minimum stands; one before it is refused (`too_early`) or pulled
+ * up to the minimum (`clamped`); a request for the next period slot takes the
+ * minimum.
+ *
+ * Delegates to the verified {@link resolveCollectionScheduleMs} for positive
+ * integral periods over finite dates (the property proved there: an admitted
+ * resolution never collects before the minimum); anything else keeps the
+ * pre-verification behavior unchanged, since the core's contract covers only
+ * that domain.
+ */
 export function resolveRecurringPaymentCollectionSchedule(input: {
   request: RecurringPaymentScheduleRequest;
   periodStartAt: string;
@@ -137,6 +180,32 @@ export function resolveRecurringPaymentCollectionSchedule(input: {
 }): RecurringPaymentScheduleResolution {
   const minimumDueAt = nextRecurringPaymentCollectionDueAt(input.periodStartAt, input.periodHours);
   const requested = input.request.kind === "requested" ? input.request.dueAt : minimumDueAt;
+  const periodMs = input.periodHours * 60 * 60 * 1000;
+  if (input.periodHours > 0 && Number.isInteger(periodMs)) {
+    const minimumDueAtMs = new Date(minimumDueAt).getTime();
+    const requestedMs = new Date(requested).getTime();
+    if (Number.isFinite(minimumDueAtMs) && Number.isFinite(requestedMs)) {
+      const schedule = resolveCollectionScheduleMs(
+        {
+          requestedDueAtMs: input.request.kind === "requested" ? requestedMs : null,
+          clampToMinimum: input.request.kind === "requested" ? input.request.clampToMinimum : false,
+        },
+        minimumDueAtMs
+      );
+      if (!schedule.admitted) {
+        return { kind: "too_early", minimumDueAt };
+      }
+      return {
+        kind: "scheduled",
+        nextCollectionDueAt: schedule.clamped ? minimumDueAt : requested,
+        minimumDueAt,
+        clamped: schedule.clamped,
+      };
+    }
+  }
+
+  // A non-positive or fractional period, or an unparseable date (NaN), keeps
+  // the pre-verification behavior below.
   if (new Date(requested).getTime() < new Date(minimumDueAt).getTime()) {
     if (input.request.kind === "requested" && input.request.clampToMinimum) {
       return {
