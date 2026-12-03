@@ -526,7 +526,7 @@ describe("details", () => {
     expect(submitted(createWallet, 1).get("idempotencyKey")).not.toBe(refusedKey);
   });
 
-  it("points to adding a wallet when local signing was set up in the meantime", async () => {
+  it("says local signing is already set up when it was set up in the meantime", async () => {
     initialize.mockResolvedValueOnce({
       status: "provider_already_set_up",
       answer: { status: 409, replayed: false, code: null },
@@ -537,7 +537,7 @@ describe("details", () => {
       fireEvent.click(createButton());
     });
     expect(screen.getByRole("alert").textContent).toBe(
-      "This provider is already set up. Add a wallet instead."
+      "Local signing is already set up for this project. Use its wallet."
     );
     expect(dashboardRouter.refresh).toHaveBeenCalledTimes(1);
     expect(dashboardRouter.push).not.toHaveBeenCalled();
