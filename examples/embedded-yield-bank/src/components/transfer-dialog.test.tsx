@@ -122,10 +122,13 @@ function Harness({
   flow,
   operations,
   mocks,
+  later = [],
 }: {
   flow: TransferFlow;
   operations: EarnOperation[];
   mocks: Mocks;
+  /** Reads that land after render, such as recovery submitting the transfer. */
+  later?: EarnOperation[];
 }) {
   const [list, setList] = useState(operations);
   const [open, setOpen] = useState(true);
@@ -143,7 +146,10 @@ function Harness({
       open={open}
       onOpenChange={setOpen}
       onOperation={vi.fn()}
-      data={dashboard(list)}
+      data={dashboard([
+        ...later,
+        ...list.filter((item) => !later.some((read) => read.id === item.id)),
+      ])}
       actions={{
         confirming,
         prepare: async (...args) => land(await mocks.prepare(...args)),
@@ -183,8 +189,19 @@ function renderDialog({
         (async (prepared) => ({ ...prepared, status: "queued" as const }))
     ),
   };
-  render(<Harness flow={flow} operations={operations} mocks={mocks} />);
-  return { mocks, dialog: within(screen.getByRole("dialog")) };
+  const view = render(
+    <Harness flow={flow} operations={operations} mocks={mocks} />
+  );
+  const land = (later: EarnOperation[]) =>
+    view.rerender(
+      <Harness
+        flow={flow}
+        operations={operations}
+        mocks={mocks}
+        later={later}
+      />
+    );
+  return { mocks, land, dialog: within(screen.getByRole("dialog")) };
 }
 
 async function review(dialog: ReturnType<typeof within>, amount = "1.5") {
@@ -390,6 +407,25 @@ describe("TransferDialog", () => {
       expect(dialog.queryAllByText(/retry automatically/)).toHaveLength(notes);
     }
   );
+
+  it("drops the retry note and stale error once recovery submits the transfer", async () => {
+    vi.spyOn(coreApi, "hasSavedSubmission").mockReturnValue(true);
+    const { dialog, land } = renderDialog({
+      confirm: vi
+        .fn<Mocks["confirm"]>()
+        .mockRejectedValue(new Error("Network unavailable")),
+    });
+    await review(dialog);
+    await act(async () =>
+      fireEvent.click(dialog.getByRole("button", { name: "Confirm" }))
+    );
+    expect(dialog.queryAllByText(/retry automatically/)).toHaveLength(1);
+
+    act(() => land([operation({ status: "queued" })]));
+    expect(dialog.queryAllByText(/retry automatically/)).toHaveLength(0);
+    expect(dialog.queryByRole("alert")).toBeNull();
+    expect(dialog.getByText("Sending")).toBeDefined();
+  });
 
   it("closing after a failed submit keeps the transfer", async () => {
     const { mocks, dialog } = renderDialog({

@@ -305,7 +305,8 @@ export function useTransferFlow({
     expired,
     signable,
     submitFailed,
-    retrying: failedSubmit?.retrying === true,
+    // Recovery that already submitted it has nothing left to retry.
+    retrying: view === "review" && failedSubmit?.retrying === true,
     startReview,
     back,
     chooseRoute,

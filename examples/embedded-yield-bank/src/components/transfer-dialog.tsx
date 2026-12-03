@@ -227,7 +227,8 @@ function TransferBody({
   format: FormatAmount;
 }) {
   const { view, operation } = state;
-  const error = stageError(state.stage);
+  // A stage's error belongs to its review; once SDP has the transfer, its own error shows.
+  const error = view === "review" ? stageError(state.stage) : undefined;
   return (
     <>
       {view === "amount" ? (
