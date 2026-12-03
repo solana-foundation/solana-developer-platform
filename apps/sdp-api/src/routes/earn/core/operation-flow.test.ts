@@ -1,5 +1,7 @@
 import { SigningError } from "@sdp/custody/signing";
+import * as rpcFactory from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
+import * as solanaRpc from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import * as earnShelf from "@sdp/types/earn-shelf";
 import {
@@ -8,7 +10,7 @@ import {
 } from "@sdp/types/earn-withdrawal-routes";
 import type { MovementId } from "@sdp/types/movements";
 import type { Operation } from "@sdp/types/operations";
-import { operationResponseSchema } from "@sdp/types/operations";
+import { OPERATION_NETWORK_FEE_KIND, operationResponseSchema } from "@sdp/types/operations";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   CLUSTER_BY_SDP_ENVIRONMENT,
@@ -26,6 +28,7 @@ import {
   generateKeyPair,
   getAddressFromPublicKey,
   getTransactionEncoder,
+  lamports,
   partiallySignTransaction,
   pipe,
   setTransactionMessageFeePayer,
@@ -398,6 +401,15 @@ beforeEach(async () => {
   await clearKVStores(env);
   vi.resetAllMocks();
   spyOnFlowBoundaries();
+  vi.spyOn(rpcFactory, "createClusterRpc").mockReturnValue(
+    solanaRpc.createRpcFromTransport(async () => {
+      throw new Error("Unexpected RPC request in the operation flow test");
+    })
+  );
+  vi.spyOn(solanaRpc, "getTransactionNetworkFee").mockResolvedValue({
+    fee: lamports(5_001n),
+    contextSlot: 40n,
+  });
   // Chain observations are this suite's boundary: nothing is seen landing or expiring.
   vi.spyOn(observationRpc, "createOperationObservationRpc").mockReturnValue({
     confirmedHeight: async () => 50n,
@@ -964,6 +976,10 @@ describe("Earn core operation HTTP flow", () => {
     } finally {
       quota.mockRestore();
     }
+    vi.mocked(solanaRpc.getTransactionNetworkFee).mockResolvedValueOnce({
+      fee: lamports(5_021n),
+      contextSlot: 41n,
+    });
     const retry = await request(
       `operations/${deposit.id}/refresh`,
       "POST",
@@ -971,6 +987,12 @@ describe("Earn core operation HTTP flow", () => {
       "metered-deposit-refresh"
     );
     expect(retry.status, await retry.clone().text()).toBe(202);
+    expect(await readOperation(retry)).toMatchObject({
+      version: deposit.version + 1,
+      terms: {
+        fees: [{ kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005021" }],
+      },
+    });
     expect(mocks.build).toHaveBeenCalledTimes(2);
   });
 
@@ -1409,6 +1431,9 @@ describe("Earn core operation HTTP flow", () => {
     const operation = await prepare();
     expect(operation.status).toBe("prepared");
     expect(operation.nextAction).toMatchObject({ type: "sign_transaction", transaction: unsigned });
+    expect(operation.terms.fees).toEqual([
+      { kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005001" },
+    ]);
     const replay = await request(
       "earn/deposit",
       "POST",
@@ -1417,6 +1442,11 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect((await readOperation(replay)).id).toBe(operation.id);
     expect(mocks.build).toHaveBeenCalledTimes(1);
+    expect(solanaRpc.getTransactionNetworkFee).toHaveBeenCalledExactlyOnceWith(
+      expect.anything(),
+      Buffer.from(unsigned, "base64"),
+      "confirmed"
+    );
     expect(mocks.build.mock.calls[0]?.[1]?.swap).toBeUndefined();
     const accepted = await request(
       `operations/${operation.id}/submit`,
@@ -1672,7 +1702,10 @@ describe("Earn core operation HTTP flow", () => {
       status: "prepared",
       nextAction: { type: "submit" },
       intent: { positionId },
-      terms: { estimate: { mint: TOKEN, value: "9.9" } },
+      terms: {
+        estimate: { mint: TOKEN, value: "9.9" },
+        fees: [{ kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005001" }],
+      },
     });
     expect(mocks.quoteWithdrawal).toHaveBeenCalledTimes(1);
     expect(mocks.withdrawBuild).toHaveBeenCalledWith(

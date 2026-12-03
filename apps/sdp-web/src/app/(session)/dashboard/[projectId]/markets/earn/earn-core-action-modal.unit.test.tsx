@@ -1,9 +1,13 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation, OperationOption } from "@sdp/types/operations";
+import {
+  OPERATION_NETWORK_FEE_KIND,
+  type Operation,
+  type OperationOption,
+} from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import { SOL_MINT, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -37,8 +41,8 @@ vi.mock("@/lib/earn-core-data", () => ({
     ["completed", "failed", "cancelled"].includes(operation.status),
   useEarnOperation: (_id: string, initial: Operation) => ({
     operation: initial,
-    refresh: vi.fn(),
-    update: vi.fn(),
+    refresh: async () => undefined,
+    update: async () => undefined,
   }),
 }));
 
@@ -870,6 +874,97 @@ describe("Earn operation review", () => {
     expect(screen.getByText("Confirming")).toBeDefined();
   });
 
+  it("refreshes the visible review once and submits only the replacement action", async () => {
+    vi.useFakeTimers();
+    try {
+      const initial = operation();
+      initial.terms.fees = [
+        { kind: OPERATION_NETWORK_FEE_KIND.sponsored, mint: SOL_MINT, value: "0.000005001" },
+      ];
+      mocks.deposit.mockResolvedValue(initial);
+      let finishRefresh: ((value: Operation) => void) | undefined;
+      mocks.refresh.mockReturnValue(
+        new Promise<Operation>((resolve) => {
+          finishRefresh = resolve;
+        })
+      );
+      render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);
+      fireEvent.change(screen.getByLabelText("amount"), { target: { value: "10" } });
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+      expect(screen.getByText("0.000005001 SOL")).toBeDefined();
+      expect(screen.getByText("sdpPaysNetworkFee")).toBeDefined();
+      expect(screen.getByText("accountRentSeparate")).toBeDefined();
+
+      await act(async () => vi.advanceTimersByTimeAsync(25_000));
+      expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
+        "operation",
+        { actionId: "action", version: 1 },
+        expect.any(String)
+      );
+      expect(screen.getByRole("button", { name: "submit" }).hasAttribute("disabled")).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(25_000));
+      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+
+      await act(async () =>
+        finishRefresh?.(
+          operation({
+            actionId: "renewed",
+            version: 2,
+            terms: {
+              ...initial.terms,
+              fees: [
+                { kind: OPERATION_NETWORK_FEE_KIND.wallet, mint: SOL_MINT, value: "0.000005021" },
+              ],
+            },
+          })
+        )
+      );
+      expect(screen.queryByText("0.000005001 SOL")).toBeNull();
+      expect(screen.getByText("0.000005021 SOL")).toBeDefined();
+      expect(screen.getByText("walletPaysNetworkFee")).toBeDefined();
+      mocks.submit.mockResolvedValue(
+        operation({ actionId: "renewed", version: 2, status: "queued" })
+      );
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "submit" })));
+      expect(mocks.submit).toHaveBeenCalledExactlyOnceWith(
+        "operation",
+        { actionId: "renewed", version: 2 },
+        expect.any(String)
+      );
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("leaves an expired review blocked and offers a retry after auto-refresh fails", async () => {
+    vi.useFakeTimers();
+    try {
+      const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+      mocks.refresh.mockRejectedValueOnce(new Error("Could not refresh the withdrawal"));
+      render(<EarnOperationReview operation={operation()} foreground />);
+      await act(async () => vi.advanceTimersByTimeAsync(25_000));
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      visibility.mockReturnValue("visible");
+      fireEvent(document, new Event("visibilitychange"));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+      expect(screen.getByText("Could not refresh the withdrawal")).toBeDefined();
+      expect(screen.getByRole("button", { name: "submit" }).hasAttribute("disabled")).toBe(true);
+      await act(async () => vi.advanceTimersByTimeAsync(60_000));
+      expect(mocks.refresh).toHaveBeenCalledTimes(1);
+      const key = mocks.refresh.mock.calls[0]?.[2];
+      mocks.refresh.mockResolvedValue(operation({ actionId: "reviewed", version: 2 }));
+      await act(async () => fireEvent.click(screen.getByRole("button", { name: "refreshTerms" })));
+      expect(mocks.refresh).toHaveBeenLastCalledWith(
+        "operation",
+        { actionId: "action", version: 1 },
+        key
+      );
+      expect(mocks.submit).not.toHaveBeenCalled();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("does not replace a newer observed action with a late preparation response", async () => {
     let finishPreparation: ((value: Operation) => void) | undefined;
     mocks.refresh.mockReturnValue(
@@ -1028,7 +1123,7 @@ describe("Earn operation review", () => {
   );
 
   it("blocks preparation when its retry key cannot be saved", async () => {
-    vi.spyOn(Storage.prototype, "setItem").mockImplementation(() => {
+    vi.spyOn(window.Storage.prototype, "setItem").mockImplementation(() => {
       throw new Error("Storage denied");
     });
     render(<EarnCoreActionModal kind="deposit" strategy={strategy} onClose={vi.fn()} />);

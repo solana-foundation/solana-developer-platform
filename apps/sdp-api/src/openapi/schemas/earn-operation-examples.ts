@@ -1,4 +1,9 @@
-import { type Operation, operationResponseSchema } from "@sdp/types/operations";
+import {
+  OPERATION_NETWORK_FEE_KIND,
+  type Operation,
+  operationResponseSchema,
+} from "@sdp/types/operations";
+import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { successResponseSchema, withOpenApi } from "./base";
 import {
   EARN_DEVNET_USDC_MINT,
@@ -11,6 +16,11 @@ import {
 const USDC = EARN_DEVNET_USDC_MINT;
 const SHARES = EARN_EXAMPLE_VAULT.shareMint;
 const OWNER = { ownerAddress: EARN_OWNER_ADDRESS_EXAMPLE };
+const OWNER_NETWORK_FEE = {
+  kind: OPERATION_NETWORK_FEE_KIND.wallet,
+  mint: SOL_MINT,
+  value: "0.000005",
+};
 
 /** An unsigned v0 transaction whose fee payer and signer is the example owner. */
 const UNSIGNED_TRANSACTION =
@@ -43,7 +53,7 @@ const DEPOSIT_PREPARED: Operation = {
     estimate: { mint: SHARES, value: "98.41" },
     // The example vault is devnet Kamino, whose program takes no share floor.
     minimum: null,
-    fees: null,
+    fees: [OWNER_NETWORK_FEE],
     options: [],
   },
   buildRef: {
@@ -129,7 +139,7 @@ const WITHDRAWAL_PREPARED: Operation = {
     expiresAt: null,
     estimate: DIRECT_EXIT.amount,
     minimum: DIRECT_EXIT.minimum,
-    fees: null,
+    fees: [OWNER_NETWORK_FEE],
     options: [DIRECT_EXIT, QUEUED_EXIT],
     selectedOptionId: DIRECT_EXIT.id,
   },
