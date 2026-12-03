@@ -492,11 +492,12 @@ function buildObservedTransferRows(
   parsedTransaction: ParsedTransactionResponse["result"],
   signatureInfo: SignatureHistoryEntry,
   context: ObservedTransferContext,
-  associatedTokenAccounts: ReadonlySet<string>
+  tokenAccounts: TransactionTokenAccounts
 ): TransferRow[] {
   if (!parsedTransaction) {
     return [];
   }
+  const { associated: associatedTokenAccounts, metadata: tokenAccountMetadata } = tokenAccounts;
 
   const signature = String(signatureInfo.signature);
   // A transaction confirmed on a minority fork can be dropped and re-land in a
@@ -512,42 +513,7 @@ function buildObservedTransferRows(
   const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? [])
     .map((accountKey) => resolveParsedAccountKey(accountKey))
     .filter((accountKey): accountKey is string => Boolean(accountKey));
-  const tokenAccountMetadata = new Map<
-    string,
-    { decimals: number | null; mint: string | null; owner: string | null }
-  >();
   const observedRows: TransferRow[] = [];
-  const preTokenBalances = parsedTransaction.meta?.preTokenBalances ?? [];
-  const postTokenBalances = parsedTransaction.meta?.postTokenBalances ?? [];
-
-  for (const balance of [...preTokenBalances, ...postTokenBalances]) {
-    if (typeof balance.accountIndex !== "number") {
-      continue;
-    }
-
-    const accountAddress = accountKeys[balance.accountIndex];
-    if (!accountAddress) {
-      continue;
-    }
-
-    const current = tokenAccountMetadata.get(accountAddress) ?? {
-      owner: null,
-      mint: null,
-      decimals: null,
-    };
-
-    tokenAccountMetadata.set(accountAddress, {
-      owner:
-        typeof balance.owner === "string" && balance.owner.trim() ? balance.owner : current.owner,
-      mint: typeof balance.mint === "string" && balance.mint.trim() ? balance.mint : current.mint,
-      decimals:
-        typeof balance.uiTokenAmount?.decimals === "number" &&
-        Number.isFinite(balance.uiTokenAmount.decimals) &&
-        Number.isInteger(balance.uiTokenAmount.decimals)
-          ? balance.uiTokenAmount.decimals
-          : current.decimals,
-    });
-  }
 
   for (const { instruction, position } of flattenParsedInstructions(parsedTransaction)) {
     const parsedType = instruction.parsed?.type;
@@ -830,32 +796,74 @@ function buildObservedTransferRows(
   return observedRows;
 }
 
+interface TokenAccountMetadata {
+  decimals: number | null;
+  mint: string | null;
+  owner: string | null;
+}
+
+interface TransactionTokenAccounts {
+  /** Token accounts that are the associated token account of the owner and mint in `metadata`. */
+  associated: ReadonlySet<string>;
+  /** Owner, mint and decimals per token account; the post-balance owner wins over the pre one. */
+  metadata: ReadonlyMap<string, TokenAccountMetadata>;
+}
+
 /**
- * The token accounts in a transaction that are their owner's associated token account, from its
- * token balances (account, owner and mint). Derives addresses; reads nothing.
+ * Each token account's owner, mint and decimals from a transaction's token balances, and which of
+ * them are their owner's associated token account. The ATA check uses the same owner and mint the
+ * rows are built from, so a legacy account that changes owners mid-transaction is judged against
+ * the owner it is attributed to. Derives addresses; reads nothing.
  */
-async function findAssociatedTokenAccounts(
+async function readTransactionTokenAccounts(
   parsedTransaction: ParsedTransactionResponse["result"]
-): Promise<ReadonlySet<string>> {
-  if (!parsedTransaction) return new Set();
-  const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? []).map(
-    (accountKey) => resolveParsedAccountKey(accountKey)
-  );
-  const balances = [
-    ...(parsedTransaction.meta?.preTokenBalances ?? []),
-    ...(parsedTransaction.meta?.postTokenBalances ?? []),
-  ];
+): Promise<TransactionTokenAccounts> {
+  if (!parsedTransaction) return { associated: new Set(), metadata: new Map() };
+  const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? [])
+    .map((accountKey) => resolveParsedAccountKey(accountKey))
+    .filter((accountKey): accountKey is string => Boolean(accountKey));
+  const tokenAccountMetadata = new Map<string, TokenAccountMetadata>();
+  const preTokenBalances = parsedTransaction.meta?.preTokenBalances ?? [];
+  const postTokenBalances = parsedTransaction.meta?.postTokenBalances ?? [];
+
+  for (const balance of [...preTokenBalances, ...postTokenBalances]) {
+    if (typeof balance.accountIndex !== "number") {
+      continue;
+    }
+
+    const accountAddress = accountKeys[balance.accountIndex];
+    if (!accountAddress) {
+      continue;
+    }
+
+    const current = tokenAccountMetadata.get(accountAddress) ?? {
+      owner: null,
+      mint: null,
+      decimals: null,
+    };
+
+    tokenAccountMetadata.set(accountAddress, {
+      owner:
+        typeof balance.owner === "string" && balance.owner.trim() ? balance.owner : current.owner,
+      mint: typeof balance.mint === "string" && balance.mint.trim() ? balance.mint : current.mint,
+      decimals:
+        typeof balance.uiTokenAmount?.decimals === "number" &&
+        Number.isFinite(balance.uiTokenAmount.decimals) &&
+        Number.isInteger(balance.uiTokenAmount.decimals)
+          ? balance.uiTokenAmount.decimals
+          : current.decimals,
+    });
+  }
+
   const associated = await Promise.all(
-    balances.map(async (balance) => {
-      const account =
-        typeof balance.accountIndex === "number" ? accountKeys[balance.accountIndex] : null;
-      if (!account || !balance.owner || !balance.mint) return null;
-      return (await isOwnersAssociatedTokenAccount(account, balance.owner, balance.mint))
-        ? account
-        : null;
-    })
+    [...tokenAccountMetadata].map(async ([account, { owner, mint }]) =>
+      owner && mint && (await isOwnersAssociatedTokenAccount(account, owner, mint)) ? account : null
+    )
   );
-  return new Set(associated.filter((account): account is string => account !== null));
+  return {
+    associated: new Set(associated.filter((account): account is string => account !== null)),
+    metadata: tokenAccountMetadata,
+  };
 }
 
 export async function buildObservedTransfersForSignatures(
@@ -877,13 +885,8 @@ export async function buildObservedTransfersForSignatures(
       // confirmationStatus is the current finality signal for the body gate.
       const isFinalized = signatureInfo.confirmationStatus === "finalized";
       const parsedTransaction = await fetchParsedTransaction(signatureInfo.signature, isFinalized);
-      const associatedTokenAccounts = await findAssociatedTokenAccounts(parsedTransaction);
-      return buildObservedTransferRows(
-        parsedTransaction,
-        signatureInfo,
-        context,
-        associatedTokenAccounts
-      );
+      const tokenAccounts = await readTransactionTokenAccounts(parsedTransaction);
+      return buildObservedTransferRows(parsedTransaction, signatureInfo, context, tokenAccounts);
     }
   );
 

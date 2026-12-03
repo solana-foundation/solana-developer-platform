@@ -305,4 +305,42 @@ describe("buildObservedTransfersForSignatures", () => {
 
     await expect(buildOnSandbox([observed])).resolves.toEqual([]);
   });
+
+  it("leaves out a legacy account that becomes the wallet's in the same transaction", async () => {
+    // The payer's USDC ATA, handed to the wallet with SetAuthority: it is an ATA for its
+    // pre-balance owner, but not for the wallet it ends up with, so it is not the wallet's.
+    const observed = signatureHistoryEntry(106, "confirmed");
+    const sender = syntheticAddress(7);
+    const reassignedAccount = await associatedTokenAddress(
+      PAYER,
+      address(USDC_MINT),
+      TOKEN_PROGRAM_ADDRESS
+    );
+    rpc.answer(
+      "getTransaction",
+      parsedTransactionResult({
+        signature: observed.signature,
+        slot: 43,
+        blockTime: 1700000000,
+        accountKeys: [PAYER, WALLET_ADDRESS, SOURCE_TOKEN_ACCOUNT, reassignedAccount],
+        instructions: [
+          parsedTransferChecked({
+            source: SOURCE_TOKEN_ACCOUNT,
+            destination: reassignedAccount,
+            mint: USDC_MINT,
+            authority: sender,
+            tokenAmount: { amount: "2500000", decimals: 6, uiAmountString: "2.5" },
+          }),
+        ],
+        innerInstructions: [],
+        preTokenBalances: [tokenBalance(2, sender, "2500000"), tokenBalance(3, PAYER, "0")],
+        postTokenBalances: [
+          tokenBalance(2, sender, "0"),
+          tokenBalance(3, WALLET_ADDRESS, "2500000"),
+        ],
+      })
+    );
+
+    await expect(buildOnSandbox([observed])).resolves.toEqual([]);
+  });
 });

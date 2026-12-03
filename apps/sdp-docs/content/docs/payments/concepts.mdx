@@ -19,7 +19,7 @@ Amounts are decimal strings in whole-token units: `"100.00"` is 100 tokens, what
 
 ## Associated token accounts
 
-SDP holds, reads and sends SPL tokens only through a wallet's associated token account: the one address derived from the wallet, the mint and the mint's token program (SPL Token or Token-2022). Balances count that account, and transfers, payouts and off-ramp sales spend from it. Tokens in any other token account the wallet owns are neither counted nor spendable through SDP. Move them into the associated token account first.
+Payments reads and sends SPL tokens only through a wallet's associated token account: the one address derived from the wallet, the mint and the mint's token program (SPL Token or Token-2022). Wallet balances count that account, and transfers, payouts and off-ramp sales spend from it. Tokens in any other token account the wallet owns are left out of wallet balances and can't be sent through Payments. Move them into the associated token account first.
 
 ## Transfer execution
 
