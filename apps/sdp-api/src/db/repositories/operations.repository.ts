@@ -200,7 +200,11 @@ const attemptRowSchema = z.object({
   proposal_binding: operationProposalBindingSchema.nullable(),
   resource_ref: operationReferenceSchema.nullable(),
 });
-const OPERATION_COLUMNS = `*,
+// Keep prepared SELECT and RETURNING result types stable during additive migrations.
+const OPERATION_COLUMNS = `id, organization_id, project_id, environment, kind, status,
+  intent, source, principal, action_principal, request_key, fingerprint, action_id,
+  action_version, action_purpose, next_action, terms, swap_terms, build_ref, resource_ref,
+  error, cancel_requested_at, claim_token, fence, created_at, updated_at,
   CASE WHEN claim_until IS NULL THEN NULL ELSE to_char(claim_until AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.MS"Z"') END AS claim_until,
   EXISTS (SELECT 1 FROM operation_attempts attempt
     WHERE attempt.operation_id = operations.id

@@ -1250,18 +1250,19 @@ describe("reconcileEarnVaultMovements", () => {
           confirmationStatus: "finalized",
         }))
       );
-      await vi.waitFor(() =>
-        expect(readKaminoDepositReceipt.mock.calls.length).toBeGreaterThanOrEqual(4)
-      );
-      const ownership = await getDb(env).queryMany<{ count: number }>(
-        "SELECT COUNT(*)::integer AS count FROM earn_movements WHERE organization_id = ? AND observation_claim_token IS NOT NULL GROUP BY observation_claim_token",
-        [ORG]
-      );
-      // SKIP LOCKED can split the first four rows between the two claimers.
-      expect(ownership.every(({ count }) => count > 0 && count <= 4)).toBe(true);
-      expect(ownership.reduce((sum, { count }) => sum + count, 0)).toBe(
-        readKaminoDepositReceipt.mock.calls.length
-      );
+      // A claim commits before its reducer reaches the deferred receipt read.
+      await vi.waitFor(async () => {
+        expect(readKaminoDepositReceipt.mock.calls.length).toBeGreaterThanOrEqual(4);
+        const ownership = await getDb(env).queryMany<{ count: number }>(
+          "SELECT COUNT(*)::integer AS count FROM earn_movements WHERE organization_id = ? AND observation_claim_token IS NOT NULL GROUP BY observation_claim_token",
+          [ORG]
+        );
+        // SKIP LOCKED can split the first four rows between the two claimers.
+        expect(ownership.every(({ count }) => count > 0 && count <= 4)).toBe(true);
+        expect(ownership.reduce((sum, { count }) => sum + count, 0)).toBe(
+          readKaminoDepositReceipt.mock.calls.length
+        );
+      });
     } finally {
       receipt.resolve({ amount: "1", sharesOut: "1" });
     }
