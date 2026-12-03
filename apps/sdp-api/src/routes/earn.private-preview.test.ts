@@ -42,20 +42,13 @@ function clientIp(): string {
 
 function call(route: string, headers: Record<string, string>, env: Env) {
   const [method, path] = route.split(" ") as [string, string];
-  const hasBody = method !== "GET" && method !== "DELETE";
-  return app.request(
-    path,
-    {
-      method,
-      headers: {
-        "x-forwarded-for": clientIp(),
-        ...(hasBody ? { "Content-Type": "application/json" } : {}),
-        ...headers,
-      },
-      ...(hasBody ? { body: "{}" } : {}),
-    },
-    env
-  );
+  const requestHeaders: Record<string, string> = { "x-forwarded-for": clientIp(), ...headers };
+  const init: RequestInit = { method, headers: requestHeaders };
+  if (method !== "GET" && method !== "DELETE") {
+    requestHeaders["Content-Type"] = "application/json";
+    init.body = "{}";
+  }
+  return app.request(path, init, env);
 }
 
 async function isModuleRefusal(response: Response): Promise<boolean> {
