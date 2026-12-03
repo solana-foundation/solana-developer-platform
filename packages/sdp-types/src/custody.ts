@@ -297,7 +297,8 @@ interface CustodyProviderCatalogEntryShape {
 /**
  * A BYOK custody provider takes self-service credentials by type, so the custody
  * setup gate's release-channel check (which admits `byok` only for
- * `BYOK_CUSTODY_PROVIDERS`) already implies self-service setup.
+ * `BYOK_CUSTODY_PROVIDERS`) already implies self-service setup. It also names the
+ * provider's own console, where the tenant manages the credentials they bring.
  */
 type CustodyProviderCatalogByIdShape = {
   [Provider in CustodyProvider]: CustodyProviderCatalogEntryShape & {
@@ -308,6 +309,7 @@ type CustodyProviderCatalogByIdShape = {
             CustodyProviderStoredCredentialSetup,
             { mode: "self_service" }
           >;
+          consoleUrl: string;
         }
       : unknown);
 };
@@ -328,6 +330,7 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
   privy: {
     id: "privy",
     label: "Privy",
+    consoleUrl: "https://dashboard.privy.io",
     descriptionKey: "DashboardCustody.providerPrivyDescription",
     category: "server",
     visible: true,
@@ -387,6 +390,7 @@ export const CUSTODY_PROVIDER_CATALOG_BY_ID = {
   fireblocks: {
     id: "fireblocks",
     label: "Fireblocks",
+    consoleUrl: "https://console.fireblocks.io",
     descriptionKey: "DashboardCustody.providerFireblocksDescription",
     category: "institutional",
     visible: true,

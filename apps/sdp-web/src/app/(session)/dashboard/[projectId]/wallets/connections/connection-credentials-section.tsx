@@ -1,10 +1,6 @@
 "use client";
 
-import {
-  type ByokCustodyProvider,
-  type CustodyProvider,
-  isByokCustodyProvider,
-} from "@sdp/types/custody";
+import type { ByokCustodyProvider, CustodyProvider } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
@@ -491,7 +487,7 @@ export function ConnectionCredentialsSection({
 }: {
   lifecycle: CustodyCredentialLifecycle | "restricted" | null;
   connection: CustodyInstallationConnection;
-  provider: CustodyProvider;
+  provider: ByokCustodyProvider;
   canManageCustody: boolean;
   rotation: RotationState;
   onRotationChange: (rotation: RotationState) => void;
@@ -500,17 +496,14 @@ export function ConnectionCredentialsSection({
 
   return (
     <>
-      {/* A connection only ever names a BYOK provider; this narrows the type for rotation. */}
-      {isByokCustodyProvider(provider) ? (
-        <RotationController
-          availableLifecycle={availableLifecycle}
-          canAct={canAct}
-          connectionId={connection.id}
-          provider={provider}
-          rotation={rotation}
-          onRotationChange={onRotationChange}
-        />
-      ) : null}
+      <RotationController
+        availableLifecycle={availableLifecycle}
+        canAct={canAct}
+        connectionId={connection.id}
+        provider={provider}
+        rotation={rotation}
+        onRotationChange={onRotationChange}
+      />
       <CredentialsContent
         canManageCustody={canManageCustody}
         connectionId={connection.id}

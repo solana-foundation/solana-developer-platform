@@ -1,4 +1,5 @@
 "use client";
+import { CUSTODY_PROVIDER_CATALOG_BY_ID } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { toast } from "sonner";
 import { useTranslations } from "@/i18n/provider";
@@ -16,7 +17,7 @@ export function FireblocksTransferPolicy({ enabled }: { enabled: boolean }) {
       </p>
       <div className="flex flex-wrap items-center gap-3">
         <a
-          href="https://console.fireblocks.io"
+          href={CUSTODY_PROVIDER_CATALOG_BY_ID.fireblocks.consoleUrl}
           target="_blank"
           rel="noreferrer"
           className="text-sm underline underline-offset-4"

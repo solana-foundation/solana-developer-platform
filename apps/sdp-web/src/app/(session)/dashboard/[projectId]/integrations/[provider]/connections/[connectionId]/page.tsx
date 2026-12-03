@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { isByokCustodyProvider } from "@sdp/types/custody";
 import { notFound, redirect } from "next/navigation";
 import {
   ConnectionDetailRequestError,
@@ -8,10 +9,7 @@ import {
   fetchCredentialLifecycle,
 } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connection-detail.data";
 import { ConnectionDetailView } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connection-detail-view";
-import {
-  isKnownCustodyProvider,
-  providerSupportsStoredCredentialSetup,
-} from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
+import { providerSupportsStoredCredentialSetup } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { offersCustodyMode } from "@/lib/provider-availability";
@@ -31,8 +29,9 @@ export default async function CustodyConnectionPage({
   const { provider, connectionId } = await params;
   // Same gate as the provider page's connections section: a provider with no
   // self-service credential install has no connections, so its `/connections/`
-  // subtree is not a route at all.
-  if (!isKnownCustodyProvider(provider) || !providerSupportsStoredCredentialSetup(provider)) {
+  // subtree is not a route at all. A connection only ever names a BYOK provider,
+  // so this is also where the provider is narrowed for everything below.
+  if (!isByokCustodyProvider(provider) || !providerSupportsStoredCredentialSetup(provider)) {
     notFound();
   }
 

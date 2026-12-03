@@ -1,6 +1,6 @@
 "use client";
 
-import type { ByokCustodyProvider } from "@sdp/types/custody";
+import { type ByokCustodyProvider, CUSTODY_PROVIDER_CATALOG_BY_ID } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { Input } from "@sdp/ui/input";
@@ -24,15 +24,9 @@ import { useCustodyAction } from "./use-custody-action";
  * runs only on BYOK connections, so the table covers every provider a connection can name.
  */
 const OLD_CREDENTIAL_NOTICE = {
-  fireblocks: {
-    body: "DashboardCustody.rotateOldCredentialFireblocks",
-    consoleUrl: "https://console.fireblocks.io",
-  },
-  privy: {
-    body: "DashboardCustody.rotateOldCredentialPrivy",
-    consoleUrl: "https://dashboard.privy.io",
-  },
-} as const satisfies Record<ByokCustodyProvider, { body: MessageKey; consoleUrl: string }>;
+  fireblocks: "DashboardCustody.rotateOldCredentialFireblocks",
+  privy: "DashboardCustody.rotateOldCredentialPrivy",
+} as const satisfies Record<ByokCustodyProvider, MessageKey>;
 
 /**
  * Replaces the credentials behind this provider account.
@@ -130,9 +124,9 @@ export function RotateCredentialsModal({
         <h2 className="text-lg font-medium text-primary">{t("DashboardCustody.rotateTitle")}</h2>
 
         <Callout variant="info" data-rotate-old-credential-notice>
-          {t(OLD_CREDENTIAL_NOTICE[provider].body)}{" "}
+          {t(OLD_CREDENTIAL_NOTICE[provider])}{" "}
           <a
-            href={OLD_CREDENTIAL_NOTICE[provider].consoleUrl}
+            href={CUSTODY_PROVIDER_CATALOG_BY_ID[provider].consoleUrl}
             target="_blank"
             rel="noreferrer noopener"
             className="font-medium underline underline-offset-4"
