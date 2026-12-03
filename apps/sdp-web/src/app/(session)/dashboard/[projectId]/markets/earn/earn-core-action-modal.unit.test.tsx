@@ -8,6 +8,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnApiError } from "@/lib/earn-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import { stubResizeObserver } from "@/test/resize-observer";
 import * as fundingWallets from "./deposit/earn-funding-wallets";
 import { EarnCoreActionModal, EarnOperationReview } from "./earn-core-action-modal";
 import type { StrategyForDetails } from "./strategy-details-sections";
@@ -23,15 +24,8 @@ vi.mock("@/i18n/provider", () => ({
   useLocale: () => "en",
   useTranslations: () => (key: string) => key.split(".").at(-1),
 }));
-// Other routes slide open through HeightReveal, which measures itself with a ResizeObserver
-// jsdom does not ship.
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    disconnect() {}
-  }
-);
+// Other routes slide open through HeightReveal, which measures itself with a ResizeObserver.
+stubResizeObserver();
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => ({ selectedProjectId: "project" }),
 }));
@@ -231,7 +225,7 @@ describe("Earn operation review", () => {
       new EarnApiError(400, "BAD_REQUEST", "The vault can't pay this withdrawal now", undefined, {
         reason: "withdrawal_route_unavailable",
         route: "direct",
-        routes: ["solver_queue", "not_a_route"],
+        routes: ["solver_queue"],
       })
     );
     mocks.withdraw.mockResolvedValueOnce(operation({ kind: "earn.withdraw" }));
@@ -245,7 +239,7 @@ describe("Earn operation review", () => {
     );
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(screen.getByText("The vault can't pay this withdrawal now")).toBeDefined();
-    // Only routes this build knows become buttons; SDP's refused pick isn't offered again.
+    // The open routes become buttons; SDP's refused pick isn't offered again.
     const offered = within(screen.getByRole("group", { name: "openRoutesLead" }));
     expect(offered.getAllByRole("button").map((button) => button.textContent)).toEqual([
       "solver_queue",

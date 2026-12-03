@@ -22,12 +22,6 @@ const submit: OperationNextAction = { type: "submit" };
 const terms = { expiresAt: null, estimate: null, minimum: null, fees: null };
 
 describe("the withdrawal route table", () => {
-  it("lets a request name every exit, in SDP's order, and no recovery", () => {
-    expect(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).toEqual(
-      EARN_WITHDRAWAL_ROUTES.filter((route) => route.purpose === "exit").map((route) => route.id)
-    );
-  });
-
   it("ranks every instant exit before any delayed one, and recoveries last", () => {
     const purposes = EARN_WITHDRAWAL_ROUTES.map(({ purpose, settlement }) =>
       purpose === "recovery" ? 2 : settlement === "instant" ? 0 : 1

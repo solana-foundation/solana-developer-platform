@@ -4,7 +4,9 @@ import { compareDecimalAmounts } from "@sdp/payments/decimal";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
   EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
+  type EarnWithdrawalExitRouteId,
   type EarnWithdrawalRouteUnavailable,
+  earnWithdrawalRouteOf,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { MovementOf } from "@sdp/types/movements";
 import type {
@@ -523,13 +525,15 @@ async function prepareWithdrawalAction(
     // A shortfall is the instant route's vault only once the owner's shares were read live; an
     // owner who asked for more shares than they hold, or a delayed order, keeps its balance error.
     const sharesHeld = intent.amount.kind !== "shares";
+    const tried = earnWithdrawalRouteOf(selected.option);
     if (
       !(cause instanceof WithdrawalTokenShortfall) ||
-      selected.option.settlement !== "instant" ||
+      tried?.purpose !== "exit" ||
+      tried.settlement !== "instant" ||
       !sharesHeld
     )
       throw cause;
-    throw instantRouteShort(cause, selected.id, selection.options);
+    throw instantRouteShort(cause, tried.id, selection.options);
   }
 }
 
@@ -539,13 +543,16 @@ async function prepareWithdrawalAction(
  */
 function instantRouteShort(
   shortfall: WithdrawalTokenShortfall,
-  route: string,
+  route: EarnWithdrawalExitRouteId,
   options: readonly OperationOption[]
 ): AppError {
   const details: EarnWithdrawalRouteUnavailable = {
     reason: EARN_WITHDRAWAL_ROUTE_UNAVAILABLE,
     route,
-    routes: options.map((option) => option.id).filter((id) => id !== route),
+    routes: options.flatMap((option) => {
+      const open = earnWithdrawalRouteOf(option);
+      return open?.purpose === "exit" && open.id !== route ? [open.id] : [];
+    }),
   };
   return badRequest(
     "The instant route can't pay this withdrawal right now: a token account in the transaction holds too few tokens.",

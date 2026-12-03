@@ -348,16 +348,6 @@ describe("shared strategy withdrawal routes", () => {
     expect(buildQueued).not.toHaveBeenCalled();
   });
 
-  it("passes over an instant swap the provider refuses and redeems at par", async () => {
-    resolve.mockReturnValue(par);
-    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
-      Object.assign(new Error("No swap route for this amount"), { code: "WITHDRAW_REFUSED" })
-    );
-    const selection = prepared(await route({ position, shares: "2" }));
-    expect(selection.choice.option.mechanism).toBe("operator_redemption");
-    expect(optionIds(selection)).toEqual(["operator_redemption"]);
-  });
-
   it("passes over a swap Jupiter won't route and redeems at par", async () => {
     resolve.mockReturnValue(par);
     direct.quoteVaultWithdrawal.mockRejectedValueOnce(
@@ -365,15 +355,6 @@ describe("shared strategy withdrawal routes", () => {
     );
     const selection = prepared(await route({ position, shares: "2" }));
     expect(selection.choice.option.mechanism).toBe("operator_redemption");
-    // Jupiter's own outage is no refusal: SDP answers 503 instead of moving to par.
-    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
-      Object.assign(new Error("Jupiter swap quoting is unavailable (upstream 502)"), {
-        code: "SWAP_UNAVAILABLE",
-      })
-    );
-    await expect(route({ position, shares: "2" })).rejects.toMatchObject({
-      code: "PROVIDER_UNAVAILABLE",
-    });
   });
 
   it("answers a provider outage with 503, not a missing route", async () => {

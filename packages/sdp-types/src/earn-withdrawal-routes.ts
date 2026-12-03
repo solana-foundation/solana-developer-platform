@@ -101,11 +101,12 @@ export const EARN_WITHDRAWAL_ROUTE_UNAVAILABLE = "withdrawal_route_unavailable";
  * That 400's `details`: the route that couldn't pay (a vault short of instant liquidity) and
  * the other exits open right now. The caller prepares again naming one of `routes` as `route`;
  * SDP never switches by itself. Other keys, such as the simulation's raw variant, may ride along.
+ * Both name exits from the table, so a refusal naming one this build doesn't declare won't parse.
  */
 export const earnWithdrawalRouteUnavailableSchema = z.object({
   reason: z.literal(EARN_WITHDRAWAL_ROUTE_UNAVAILABLE),
-  route: z.string().min(1),
-  routes: z.array(z.string().min(1)),
+  route: z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS),
+  routes: z.array(z.enum(EARN_WITHDRAWAL_EXIT_ROUTE_IDS)),
 });
 
 export type EarnWithdrawalRouteUnavailable = z.infer<typeof earnWithdrawalRouteUnavailableSchema>;

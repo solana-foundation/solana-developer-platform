@@ -280,7 +280,7 @@ function EarnWithdrawalRouteOptions({
               >
                 <span
                   className={cn(
-                    "size-2 rounded-full bg-primary transition-transform duration-200 ease-out motion-reduce:transition-none",
+                    "size-2 rounded-full bg-primary transition-transform duration-(--motion-duration-fast) ease-reveal",
                     checked ? "scale-100" : "scale-0"
                   )}
                 />
