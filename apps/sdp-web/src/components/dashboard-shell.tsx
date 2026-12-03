@@ -17,7 +17,7 @@ import {
   getDashboardPageConfig,
   HeaderBackAction,
 } from "@/components/dashboard-header";
-import { DashboardHeaderTabs, visibleDashboardTabs } from "@/components/dashboard-header-tabs";
+import { DashboardHeaderTabs } from "@/components/dashboard-header-tabs";
 import {
   DashboardHeaderTabsHideContext,
   DashboardHeaderTabsTrailingContext,
@@ -53,6 +53,7 @@ import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { useTranslations } from "@/i18n/provider";
 import { resolveDashboardLoadingRoute } from "@/lib/dashboard-navigation-loading";
+import { visibleDashboardTabs } from "@/lib/dashboard-tab-visibility";
 import {
   useDashboardUrlState,
   useSyncDashboardUrlStateWithRouter,

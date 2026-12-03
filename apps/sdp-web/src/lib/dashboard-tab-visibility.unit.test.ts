@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { DashboardFlags } from "@/flags/dashboard";
 import { type DashboardCapabilities, resolveDashboardAccess } from "@/lib/dashboard-access";
 import { dashboardFlagsAt } from "@/test/release-channel-flags";
-import { visibleDashboardTabs } from "./dashboard-header-tabs";
+import { visibleDashboardTabs } from "./dashboard-tab-visibility";
 
 const TABS = [
   { id: "all" },
