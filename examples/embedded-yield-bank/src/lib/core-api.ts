@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { WithdrawalIntent } from "@/types";
+import { ApiError } from "./api";
 import { coreOperationSchema, type EarnOperation } from "./core-operation";
 
 const pendingKey = "northstar:pending-operation:v1";
@@ -40,7 +41,9 @@ async function request(
     const error = z
       .object({ error: z.object({ message: z.string() }) })
       .safeParse(result);
-    throw new Error(
+    // Keep the status, so a caller can tell a refusal from a failure.
+    throw new ApiError(
+      response.status,
       error.success
         ? error.data.error.message
         : `Request failed (${response.status})`
@@ -116,6 +119,26 @@ export async function submitPreparedOperation(
     window.localStorage.setItem(pendingKey, JSON.stringify(action));
     return submitSaved(action);
   });
+}
+
+/**
+ * Whether the recovery journal holds this operation's submission, which
+ * `resumePendingOperation` resends until SDP acknowledges it.
+ *
+ * @param operationId - The operation a submission was attempted for.
+ * @returns `true` only when its saved action is waiting to be resent.
+ */
+export function hasSavedSubmission(operationId: string): boolean {
+  try {
+    const saved = window.localStorage.getItem(pendingKey);
+    return (
+      saved !== null &&
+      actionSchema.parse(JSON.parse(saved)).operationId === operationId
+    );
+  } catch {
+    // Unreadable storage holds nothing recovery could resend.
+    return false;
+  }
 }
 
 /** Resume the exact stored action after reload without preparing another transaction. */

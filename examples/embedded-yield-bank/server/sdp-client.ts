@@ -174,12 +174,20 @@ export class EmbeddedYieldClient {
     return coreOperationSchema.parse(data.operation);
   }
 
-  async listOperations(ownerAddress: string): Promise<EarnOperation[]> {
+  /**
+   * Read the owner's operations, or only the named ones (up to 100) when
+   * `operationIds` is given. SDP applies the owner filter to named reads too.
+   */
+  async listOperations(
+    ownerAddress: string,
+    operationIds?: readonly string[]
+  ): Promise<EarnOperation[]> {
     const operations: EarnOperation[] = [];
     const seen = new Set<string>();
     let before: string | undefined;
     for (let page = 0; page < 100; page += 1) {
       const query = new URLSearchParams({ ownerAddress, limit: "100" });
+      if (operationIds) query.set("operationIds", operationIds.join(","));
       if (before) query.set("cursor", before);
       const data = await this.request<{
         operations: unknown[];

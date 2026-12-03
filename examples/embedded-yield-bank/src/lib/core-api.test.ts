@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import {
+  hasSavedSubmission,
   prepareDepositOperation,
   refreshPreparedOperation,
   requestOperationCancellation,
@@ -270,4 +271,21 @@ it("retries lost preparation with its original key without submitting", async ()
   });
   expect(keys[0]).toBe(keys[1]);
   expect(paths).toEqual(["/api/deposits", "/api/deposits"]);
+});
+
+it("reports a saved submission only for the operation it belongs to", () => {
+  expect(hasSavedSubmission("operation")).toBe(false);
+  localStorage.setItem(
+    "northstar:pending-operation:v1",
+    JSON.stringify({
+      operationId: "operation",
+      actionId: "replacement",
+      version: 2,
+      idempotencyKey: "key",
+    })
+  );
+  expect(hasSavedSubmission("operation")).toBe(true);
+  expect(hasSavedSubmission("another")).toBe(false);
+  localStorage.setItem("northstar:pending-operation:v1", "{not json");
+  expect(hasSavedSubmission("operation")).toBe(false);
 });
