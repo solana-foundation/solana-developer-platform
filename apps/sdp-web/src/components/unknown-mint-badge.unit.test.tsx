@@ -5,7 +5,8 @@ import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { getMessages } from "@/i18n/messages";
 import { I18nProvider } from "@/i18n/provider";
-import { isUnknownMint, UnknownMintBadge } from "./unknown-mint-badge";
+import { isUnknownMint } from "@/lib/unknown-mint";
+import { UnknownMintBadge } from "./unknown-mint-badge";
 
 const SPOOF_MINT = "SpoofUsdc1111111111111111111111111111111111";
 const USDC_MAINNET = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
