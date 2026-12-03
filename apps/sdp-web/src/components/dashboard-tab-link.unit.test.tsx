@@ -1,17 +1,8 @@
 // @vitest-environment jsdom
 
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import type { ComponentProps } from "react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { DashboardTabLink } from "./dashboard-tab-link";
-
-vi.mock("next/link", () => ({
-  default: ({
-    children,
-    prefetch: _prefetch,
-    ...props
-  }: ComponentProps<"a"> & { prefetch?: boolean }) => <a {...props}>{children}</a>,
-}));
 
 const EARN = "/dashboard/prj_test_sandbox/markets/earn";
 

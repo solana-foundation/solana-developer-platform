@@ -1,48 +1,41 @@
 // @vitest-environment jsdom
 
 import { act, cleanup, render } from "@testing-library/react";
-import { useEffect } from "react";
+import { type ComponentProps, useEffect } from "react";
 import { hydrateRoot } from "react-dom/client";
 import { renderToString } from "react-dom/server";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import * as treasuryWorkspace from "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-solutions-workspace";
+import * as workspace from "@/contexts/dashboard-workspace-context";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { DashboardUrlStateProvider, replaceDashboardSearchParams } from "@/lib/dashboard-url-state";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
 import { dashboardFlagsAt } from "@/test/release-channel-flags";
-
-const mocks = vi.hoisted(() => ({ custody: true, treasuryMounts: 0 }));
+import * as integrationGuide from "./earn-integration-guide";
+import { EarnWorkspace } from "./earn-workspace";
+import * as embeddedYield from "./embedded-yield-dashboard";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
-vi.mock("@/contexts/dashboard-workspace-context", () => ({
-  useDashboardWorkspace: () => ({
-    dashboardAccess: resolveDashboardAccess("admin"),
-    flags: { ...dashboardFlagsAt("beta"), custody: mocks.custody },
-  }),
-}));
-vi.mock(
-  "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-solutions-workspace",
-  () => ({
-    TreasurySolutionsWorkspace: ({ view }: { view: string }) => {
-      useEffect(() => {
-        mocks.treasuryMounts += 1;
-      }, []);
-      return <div data-panel="treasury" data-view={view} />;
-    },
-  })
-);
-vi.mock("./embedded-yield-dashboard", () => ({
-  EmbeddedYieldDashboard: ({ integrationHref }: { integrationHref: string }) => (
-    <div data-panel="customers" data-href={integrationHref} />
-  ),
-}));
-vi.mock("./earn-integration-guide", () => ({
-  EarnIntegrationGuide: ({ strategyId }: { strategyId: string | undefined }) => (
-    <div data-panel="integration" data-strategy={strategyId} />
-  ),
-}));
+let treasuryMounts = 0;
 
-import { EarnWorkspace } from "./earn-workspace";
+/** The holdings workspace, as the view it was asked for, counting its mounts. */
+function TreasuryStub({
+  view,
+}: ComponentProps<typeof treasuryWorkspace.TreasurySolutionsWorkspace>) {
+  useEffect(() => {
+    treasuryMounts += 1;
+  }, []);
+  return <div data-panel="treasury" data-view={view} />;
+}
+
+/** The deployment's flags on beta, custody on or off. */
+function stubWorkspace(custody: boolean) {
+  vi.mocked(vi.spyOn(workspace, "useDashboardWorkspace"), { partial: true }).mockReturnValue({
+    dashboardAccess: resolveDashboardAccess("admin"),
+    flags: { ...dashboardFlagsAt("beta"), custody },
+  });
+}
 
 const EARN_URL = "/dashboard/prj_test_sandbox/markets/earn";
 
@@ -59,12 +52,20 @@ function panel(container: HTMLElement): Record<string, string | undefined> {
 }
 
 beforeEach(() => {
-  mocks.custody = true;
-  mocks.treasuryMounts = 0;
+  treasuryMounts = 0;
+  stubWorkspace(true);
+  vi.spyOn(treasuryWorkspace, "TreasurySolutionsWorkspace").mockImplementation(TreasuryStub);
+  vi.spyOn(embeddedYield, "EmbeddedYieldDashboard").mockImplementation(({ integrationHref }) => (
+    <div data-panel="customers" data-href={integrationHref} />
+  ));
+  vi.spyOn(integrationGuide, "EarnIntegrationGuide").mockImplementation(({ strategyId }) => (
+    <div data-panel="integration" data-strategy={strategyId} />
+  ));
 });
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   window.history.replaceState(null, "", "/");
   resetDashboardNavigation();
 });
@@ -80,7 +81,7 @@ describe("EarnWorkspace", () => {
   });
 
   it("falls back to Strategies on Cash where custody does not run, as the strip leaves it out", () => {
-    mocks.custody = false;
+    stubWorkspace(false);
 
     expect(panel(renderAt("?tab=cash"))).toEqual({ panel: "treasury", view: "strategies" });
   });
@@ -109,7 +110,7 @@ describe("EarnWorkspace", () => {
     act(() => replaceDashboardSearchParams({ tab: "movements" }));
     expect(panel(container)).toEqual({ panel: "treasury", view: "movements" });
 
-    expect(mocks.treasuryMounts).toBe(1);
+    expect(treasuryMounts).toBe(1);
   });
 
   // The server renders the tab the request names, so hydration never mounts the Strategies
@@ -136,7 +137,7 @@ describe("EarnWorkspace", () => {
     });
 
     expect(panel(container)).toEqual(expected);
-    expect(mocks.treasuryMounts).toBe(0);
+    expect(treasuryMounts).toBe(0);
     container.remove();
   });
 });
