@@ -24,6 +24,7 @@ const mocks = vi.hoisted(() => ({
   submit: vi.fn(),
   cancel: vi.fn(),
   refresh: vi.fn(),
+  observeForeground: vi.fn<(foreground?: boolean) => void>(),
 }));
 vi.mock("@/i18n/provider", () => ({
   useLocale: () => "en",
@@ -39,11 +40,19 @@ vi.mock("@/lib/earn-core-data", () => ({
   earnCoreClient: mocks,
   isEarnOperationTerminal: (operation: Operation) =>
     ["completed", "failed", "cancelled"].includes(operation.status),
-  useEarnOperation: (_id: string, initial: Operation) => ({
-    operation: initial,
-    refresh: async () => undefined,
-    update: async () => undefined,
-  }),
+  useEarnOperation: (
+    _id: string,
+    initial: Operation,
+    _onUpdated: unknown,
+    foreground?: boolean
+  ) => {
+    mocks.observeForeground(foreground);
+    return {
+      operation: initial,
+      refresh: async () => undefined,
+      update: async () => undefined,
+    };
+  },
 }));
 
 /** A schema-complete funding wallet: only `id` and `label` matter to these tests. */
@@ -895,7 +904,13 @@ describe("Earn operation review", () => {
       expect(screen.getByText("sdpPaysNetworkFee")).toBeDefined();
       expect(screen.getByText("accountRentSeparate")).toBeDefined();
 
+      fireEvent.click(screen.getByRole("button", { name: "show" }));
+      expect(mocks.observeForeground).toHaveBeenLastCalledWith(true);
       await act(async () => vi.advanceTimersByTimeAsync(25_000));
+      expect(mocks.refresh).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("backToDeposit"));
+      await act(async () => vi.advanceTimersByTimeAsync(1));
+
       expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
         "operation",
         { actionId: "action", version: 1 },
@@ -943,7 +958,7 @@ describe("Earn operation review", () => {
     try {
       const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
       mocks.refresh.mockRejectedValueOnce(new Error("Could not refresh the withdrawal"));
-      render(<EarnOperationReview operation={operation()} foreground />);
+      render(<EarnOperationReview operation={operation()} foreground reviewVisible />);
       await act(async () => vi.advanceTimersByTimeAsync(25_000));
       expect(mocks.refresh).not.toHaveBeenCalled();
       visibility.mockReturnValue("visible");
@@ -970,7 +985,7 @@ describe("Earn operation review", () => {
   it("stops automatic refresh when the review closes", async () => {
     vi.useFakeTimers();
     try {
-      const view = render(<EarnOperationReview operation={operation()} foreground />);
+      const view = render(<EarnOperationReview operation={operation()} foreground reviewVisible />);
       view.unmount();
       await act(async () => vi.advanceTimersByTimeAsync(25_000));
       fireEvent(document, new Event("visibilitychange"));

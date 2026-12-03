@@ -421,7 +421,8 @@ function EarnCoreActionContent({
                 }}
                 onDone={props.onClose}
                 onPendingChange={setReviewPending}
-                foreground={!details.isOpen}
+                foreground
+                reviewVisible={!details.isOpen}
                 shareMint={
                   props.kind === "deposit" ? props.strategy.shareMint : props.position.shareMint
                 }
@@ -680,6 +681,7 @@ export function EarnOperationReview({
   onPendingChange,
   shareMint,
   foreground,
+  reviewVisible,
 }: {
   operation: Operation;
   onUpdated?: (operation: Operation) => void;
@@ -691,6 +693,8 @@ export function EarnOperationReview({
   shareMint?: string;
   /** Set by the dialog the viewer has open: its recent operation joins the shared one-second observation batch. */
   foreground?: boolean;
+  /** Enables automatic renewal while the Review pane is visible. */
+  reviewVisible?: boolean;
 }) {
   const t = useTranslations();
   const {
@@ -712,7 +716,7 @@ export function EarnOperationReview({
     onPendingChange
   );
 
-  const review = useEarnReviewRefresh(operation, foreground === true, busy, act);
+  const review = useEarnReviewRefresh(operation, reviewVisible === true, busy, act);
 
   // The Route row names the prepared route and a queue's terms, so its description shows only
   // when it says more than that name: a release's consent, or an older queue's label.
@@ -749,7 +753,7 @@ export function EarnOperationReview({
         operation={operation}
         busy={busy}
         expired={expired}
-        reviewStale={review.stale}
+        renewalStage={review.stage}
         onAction={review.act}
         onDone={onDone}
       />
@@ -757,11 +761,16 @@ export function EarnOperationReview({
   );
 }
 
+type EarnReviewRenewal =
+  | { type: "current" }
+  | { type: "renewing"; actionId: string }
+  | { type: "stale"; actionId: string };
+
 interface EarnOperationActionButtonProps {
   operation: Operation;
   busy: boolean;
   expired: boolean;
-  reviewStale: boolean;
+  renewalStage: EarnReviewRenewal["type"];
   onAction: (action: "submit" | "cancel" | "refresh") => Promise<void>;
 }
 
@@ -802,17 +811,33 @@ function EarnOperationActions({
   return <EarnOperationActionButtons {...actions} />;
 }
 
+function reviewButtonState(stage: EarnReviewRenewal["type"], busy: boolean, expired: boolean) {
+  switch (stage) {
+    case "current":
+      return { offerRetry: false, submitDisabled: busy || expired, submitLoading: busy };
+    case "renewing":
+      return { offerRetry: false, submitDisabled: true, submitLoading: false };
+    case "stale":
+      return { offerRetry: !busy, submitDisabled: true, submitLoading: false };
+    default: {
+      const unhandled: never = stage;
+      throw new Error(`Unknown Earn review renewal stage: ${unhandled}`);
+    }
+  }
+}
+
 function EarnOperationActionButtons({
   operation,
   busy,
   expired,
-  reviewStale,
+  renewalStage,
   onAction,
 }: EarnOperationActionButtonProps) {
   const t = useTranslations();
   const nextAction = operation.nextAction;
+  const buttons = reviewButtonState(renewalStage, busy, expired);
   const canRefresh =
-    operation.status === "prepared" && (nextAction?.type === "refresh" || (reviewStale && !busy));
+    operation.status === "prepared" && (nextAction?.type === "refresh" || buttons.offerRetry);
   return (
     <div className="flex flex-wrap justify-end gap-3 pt-4">
       {operation.canCancel ? (
@@ -827,8 +852,8 @@ function EarnOperationActionButtons({
       ) : null}
       {nextAction?.type === "submit" ? (
         <Button
-          loading={busy && !reviewStale}
-          disabled={busy || expired || reviewStale}
+          loading={buttons.submitLoading}
+          disabled={buttons.submitDisabled}
           onClick={() => void onAction("submit")}
         >
           {t("DashboardEarn.core.submit")}
@@ -1115,22 +1140,37 @@ function EarnFundingSourceFields({
  */
 function useEarnReviewRefresh(
   operation: Operation,
-  foreground: boolean,
+  reviewVisible: boolean,
   busy: boolean,
   act: ReturnType<typeof useEarnOperationActions>["act"]
 ) {
   const { actionId, nextAction, status } = operation;
-  const enabled = foreground && status === "prepared" && nextAction?.type === "submit";
-  const [staleActionId, setStaleActionId] = useState<string>();
+  const enabled = reviewVisible && status === "prepared" && nextAction?.type === "submit";
+  const [renewal, setRenewal] = useState<EarnReviewRenewal>({ type: "current" });
   const clock = useRef<{ actionId: string; refreshAt: number }>(undefined);
-  const stale = enabled && staleActionId === actionId;
+  const stage: EarnReviewRenewal["type"] =
+    renewal.type !== "current" && renewal.actionId === actionId ? renewal.type : "current";
+
+  async function renew(background: boolean) {
+    setRenewal({ type: "renewing", actionId });
+    try {
+      await act("refresh", undefined, background);
+    } finally {
+      // A replacement action has a new id. The old action stays stale if renewal failed.
+      setRenewal((current) =>
+        current.type === "renewing" && current.actionId === actionId
+          ? { type: "stale", actionId }
+          : current
+      );
+    }
+  }
+
   const refreshReview = useEffectEvent(() => {
-    if (!enabled || busy || stale) return;
-    setStaleActionId(actionId);
-    void act("refresh", undefined, true);
+    if (!enabled || busy || stage !== "current") return;
+    void renew(true);
   });
   useEffect(() => {
-    if (!enabled || busy || stale) return;
+    if (!enabled || busy || stage !== "current") return;
     if (clock.current?.actionId !== actionId) {
       clock.current = { actionId, refreshAt: Date.now() + REVIEW_REFRESH_MS };
     }
@@ -1144,19 +1184,19 @@ function useEarnReviewRefresh(
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", refreshVisibleReview);
     };
-  }, [actionId, busy, enabled, stale]);
+  }, [actionId, busy, enabled, stage]);
 
   return {
-    stale,
+    stage,
     act: (action: Parameters<typeof act>[0]) => {
+      if (action === "refresh" && stage === "stale") return renew(false);
       if (
         action === "submit" &&
         enabled &&
         clock.current?.actionId === actionId &&
         Date.now() >= clock.current.refreshAt
       ) {
-        setStaleActionId(actionId);
-        return act("refresh");
+        return renew(false);
       }
       return act(action);
     },

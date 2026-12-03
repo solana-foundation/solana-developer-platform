@@ -1,7 +1,5 @@
 import { SigningError } from "@sdp/custody/signing";
-import * as rpcFactory from "@sdp/rpc/factory";
 import { currentClusterScope, runInClusterScope } from "@sdp/rpc/scope";
-import * as solanaRpc from "@sdp/rpc/solana";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import * as earnShelf from "@sdp/types/earn-shelf";
 import {
@@ -27,9 +25,7 @@ import {
   createTransactionMessage,
   generateKeyPair,
   getAddressFromPublicKey,
-  getBase64Encoder,
   getTransactionEncoder,
-  lamports,
   partiallySignTransaction,
   pipe,
   setTransactionMessageFeePayer,
@@ -79,6 +75,7 @@ import type {
 import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
 import * as signers from "@/services/solana/signer";
+import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { keychainTestSigner } from "@/test/helpers/custody-signer";
@@ -392,6 +389,8 @@ async function seedOperationScope(environment: SdpEnvironment) {
   strategyId = strategy.id;
 }
 
+const clusterRpc = installClusterRpcStub();
+
 afterEach(() => {
   vi.restoreAllMocks();
 });
@@ -402,15 +401,7 @@ beforeEach(async () => {
   await clearKVStores(env);
   vi.resetAllMocks();
   spyOnFlowBoundaries();
-  vi.spyOn(rpcFactory, "createClusterRpc").mockReturnValue(
-    solanaRpc.createRpcFromTransport(async () => {
-      throw new Error("Unexpected RPC request in the operation flow test");
-    })
-  );
-  vi.spyOn(solanaRpc, "getTransactionNetworkFee").mockResolvedValue({
-    fee: lamports(5_001n),
-    contextSlot: 40n,
-  });
+  clusterRpc.answer("getFeeForMessage", { context: { slot: 40 }, value: 5_001 });
   // Chain observations are this suite's boundary: nothing is seen landing or expiring.
   vi.spyOn(observationRpc, "createOperationObservationRpc").mockReturnValue({
     confirmedHeight: async () => 50n,
@@ -977,10 +968,7 @@ describe("Earn core operation HTTP flow", () => {
     } finally {
       quota.mockRestore();
     }
-    vi.mocked(solanaRpc.getTransactionNetworkFee).mockResolvedValueOnce({
-      fee: lamports(5_021n),
-      contextSlot: 41n,
-    });
+    clusterRpc.answer("getFeeForMessage", { context: { slot: 41 }, value: 5_021 });
     const retry = await request(
       `operations/${deposit.id}/refresh`,
       "POST",
@@ -1428,6 +1416,21 @@ describe("Earn core operation HTTP flow", () => {
     }
   );
 
+  it("keeps the prepared owner transaction when the network fee is unavailable", async () => {
+    clusterRpc.answer("getFeeForMessage", { context: { slot: 40 }, value: null });
+
+    const operation = await prepare();
+
+    expect(operation).toMatchObject({
+      status: "prepared",
+      version: 1,
+      terms: { fees: null },
+      nextAction: { type: "sign_transaction", transaction: unsigned, lastValidBlockHeight: "100" },
+    });
+    expect(await readOperation(await request(`operations/${operation.id}`))).toEqual(operation);
+    expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toHaveLength(1);
+  });
+
   it("prepares and submits with only an API key and owner signature, without registering a wallet", async () => {
     const operation = await prepare();
     expect(operation.status).toBe("prepared");
@@ -1443,11 +1446,9 @@ describe("Earn core operation HTTP flow", () => {
     );
     expect((await readOperation(replay)).id).toBe(operation.id);
     expect(mocks.build).toHaveBeenCalledTimes(1);
-    expect(solanaRpc.getTransactionNetworkFee).toHaveBeenCalledExactlyOnceWith(
-      expect.anything(),
-      Uint8Array.from(getBase64Encoder().encode(unsigned)),
-      "confirmed"
-    );
+    expect(clusterRpc.calls.filter(({ method }) => method === "getFeeForMessage")).toEqual([
+      { cluster: "devnet", method: "getFeeForMessage" },
+    ]);
     expect(mocks.build.mock.calls[0]?.[1]?.swap).toBeUndefined();
     const accepted = await request(
       `operations/${operation.id}/submit`,

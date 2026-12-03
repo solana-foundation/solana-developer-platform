@@ -37080,7 +37080,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -37766,7 +37766,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -38484,7 +38484,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -39082,7 +39082,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -39606,7 +39606,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -40174,7 +40174,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 
@@ -40756,7 +40756,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
 
-          - **`kind`** · `string` · min length 1 · max length 256
+          - **`kind`** · `string` · one of `network_wallet`, `network_partner`, `network_sponsored`
 
         - **`options`** · `object[]` · required · max items 32
 

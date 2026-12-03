@@ -198,7 +198,7 @@ export const operationTermsSchema = z.strictObject({
   minimum: operationAmountSchema.nullable(),
   swap: operationSwapTermsSchema.optional(),
   fees: z
-    .array(operationAmountSchema.extend({ kind: identifier.optional() }))
+    .array(operationAmountSchema.extend({ kind: z.enum(OPERATION_NETWORK_FEE_KIND).optional() }))
     .max(32)
     .nullable()
     .describe(
