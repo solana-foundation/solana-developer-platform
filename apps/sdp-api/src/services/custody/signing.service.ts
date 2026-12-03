@@ -180,12 +180,6 @@ export interface InitSigningResult {
   walletId: string;
 }
 
-export interface CreatedConfigWallet {
-  wallet: CustodyConfigWallet;
-  /** The config this create made for a provider with no setup step; `null` when it already existed. */
-  connectedConfigId: string | null;
-}
-
 type ReusableSigningProvider = "privy" | "coinbase_cdp" | "para" | "turnkey" | "utila";
 
 /** Full provider payload stored encrypted in custody_configs.config_encrypted. */
@@ -838,7 +832,10 @@ export class SigningService {
    * @param params.purpose - What the wallet is for.
    * @param params.idempotency - A keyed request's derived request id (sent to
    *   providers that dedupe on one) and fingerprint, recorded on the row.
-   * @returns The persisted config wallet, and the config's id when this create made it.
+   * @param params.onProviderConnected - Runs once, right after this create made the
+   *   config and before the provider call, so the config is audited even when the
+   *   rest of the create fails.
+   * @returns The persisted config wallet.
    */
   async createWallet(
     orgId: string,
@@ -848,17 +845,19 @@ export class SigningService {
       label?: string;
       purpose: WalletPurpose;
       idempotency?: CustodyWalletIdempotency | null;
+      onProviderConnected: (configId: string) => Promise<void>;
     }
-  ): Promise<CreatedConfigWallet> {
+  ): Promise<CustodyConfigWallet> {
     await this.assertManagedModeAdmitted({
       organizationId: orgId,
       projectId,
       provider: params.provider,
     });
-    const { config, connectedConfigId } = await this.resolveWalletConfig(
+    const config = await this.resolveWalletConfig(
       orgId,
       projectId,
-      params.provider
+      params.provider,
+      params.onProviderConnected
     );
     await this.assertManagedProviderEnabled(config);
 
@@ -905,17 +904,18 @@ export class SigningService {
       );
     }
 
-    return { wallet, connectedConfigId };
+    return wallet;
   }
 
   private async resolveWalletConfig(
     orgId: string,
     projectId: string,
-    provider: SigningConfiguration["provider"]
-  ): Promise<{ config: SigningConfigRecord; connectedConfigId: string | null }> {
+    provider: SigningConfiguration["provider"],
+    onProviderConnected: (configId: string) => Promise<void>
+  ): Promise<SigningConfigRecord> {
     const existing = await this.configStore.findActiveByProvider(orgId, projectId, provider);
     if (existing) {
-      return { config: existing, connectedConfigId: null };
+      return existing;
     }
     if (!isManagedCustodyProviderWithoutSetup(provider)) {
       throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
@@ -933,11 +933,14 @@ export class SigningService {
       provider,
       configJson,
     });
+    if (inserted) {
+      await onProviderConnected(configId);
+    }
     const config = await this.configStore.findActiveByProvider(orgId, projectId, provider);
     if (!config) {
       throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
     }
-    return { config, connectedConfigId: inserted ? configId : null };
+    return config;
   }
 
   /**

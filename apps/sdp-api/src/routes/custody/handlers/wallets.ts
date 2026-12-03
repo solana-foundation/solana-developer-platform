@@ -316,23 +316,14 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
       return created(c, { wallet } satisfies CustodyWalletResponse);
     }
 
-    const { wallet, connectedConfigId } = await signingService.createWallet(
-      actor.organizationId,
-      projectId,
-      {
-        provider: body.provider,
-        label: body.label,
-        purpose: body.purpose,
-        idempotency,
-      }
-    );
-    if (connectedConfigId !== null) {
-      await logManagedProviderConnected(c, {
-        configId: connectedConfigId,
-        provider: body.provider,
-        projectId,
-      });
-    }
+    const wallet = await signingService.createWallet(actor.organizationId, projectId, {
+      provider: body.provider,
+      label: body.label,
+      purpose: body.purpose,
+      idempotency,
+      onProviderConnected: (configId) =>
+        logManagedProviderConnected(c, { configId, provider: body.provider, projectId }),
+    });
 
     const response: CustodyWalletResponse = {
       wallet: {

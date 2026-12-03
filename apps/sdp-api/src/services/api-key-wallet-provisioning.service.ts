@@ -47,21 +47,16 @@ export async function provisionApiKeyWallet(
     });
   }
 
-  const { wallet, connectedConfigId } = await createSigningService(env).createWallet(
-    params.organizationId,
-    params.projectId,
-    {
-      provider: params.owner.provider,
-      label: params.label,
-      purpose: params.purpose,
-    }
-  );
-  if (connectedConfigId !== null) {
-    await logManagedProviderConnected(params.auditContext, {
-      configId: connectedConfigId,
-      provider: params.owner.provider,
-      projectId: params.projectId,
-    });
-  }
-  return wallet;
+  const { provider } = params.owner;
+  return createSigningService(env).createWallet(params.organizationId, params.projectId, {
+    provider,
+    label: params.label,
+    purpose: params.purpose,
+    onProviderConnected: (configId) =>
+      logManagedProviderConnected(params.auditContext, {
+        configId,
+        provider,
+        projectId: params.projectId,
+      }),
+  });
 }
