@@ -133,7 +133,7 @@ describe("MainnetAccessSection", () => {
     expect(screen.getAllByRole("button", { name: "Request mainnet access" })).toHaveLength(1);
   });
 
-  it("points a sandbox-only deployment at mainnet's own host instead of a request", async () => {
+  it("points sandbox-only settings directly to mainnet sign-up", async () => {
     await renderSection({
       state: "not_requested",
       available: false,
@@ -146,8 +146,13 @@ describe("MainnetAccessSection", () => {
 
     expect(screen.getByText("Mainnet is on platform.solana.com")).toBeTruthy();
     expect(
-      screen.getByRole("link", { name: "Go to platform.solana.com" }).getAttribute("href")
-    ).toBe("https://platform.solana.com");
+      screen.getByText(
+        "Mainnet uses a separate account. After signing in, an organization admin can request access."
+      )
+    ).toBeTruthy();
+    expect(screen.getByRole("link", { name: "Sign up for mainnet" }).getAttribute("href")).toBe(
+      "https://platform.solana.com/sign-up"
+    );
     expect(screen.queryByRole("button", { name: "Request mainnet access" })).toBeNull();
   });
 });

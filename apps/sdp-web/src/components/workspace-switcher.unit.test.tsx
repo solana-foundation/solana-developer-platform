@@ -148,16 +148,17 @@ describe("WorkspaceSwitcher", () => {
     );
   });
 
-  it("links a locked Production to the mainnet host where the deployment serves the sandbox only", async () => {
+  it("links sandbox members directly to mainnet sign-up on the hosted sandbox", async () => {
     mocks.workspace.productionProject = null;
     mocks.deployment.sandboxOnly = true;
+    mocks.member.role = "member";
     showProject(SANDBOX_PROJECT);
     await openSwitcher();
 
     const production = screen.getByRole("menuitem", { name: /^Production/ });
-    expect(within(production).getByText("Mainnet · platform.solana.com")).toBeDefined();
+    expect(within(production).getByText("Mainnet sign-up · platform.solana.com")).toBeDefined();
     expect(within(production).queryByText("Request access")).toBeNull();
-    expect(production.getAttribute("href")).toBe("https://platform.solana.com");
+    expect(production.getAttribute("href")).toBe("https://platform.solana.com/sign-up");
     expect(production.getAttribute("target")).toBe("_blank");
   });
 

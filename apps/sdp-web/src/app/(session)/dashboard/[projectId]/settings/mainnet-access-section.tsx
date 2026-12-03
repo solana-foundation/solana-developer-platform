@@ -1,7 +1,6 @@
 import { type CountryCode, countryByCode } from "@sdp/types/countries";
 import type { MainnetAccess } from "@sdp/types/mainnet-access";
 import { regionFlagEmoji } from "@sdp/types/payment-rails";
-import { DEFAULT_SDP_WEB_URL } from "@sdp/types/site";
 import { Button } from "@sdp/ui/button";
 import {
   RecordList,
@@ -11,6 +10,7 @@ import {
 } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
 import type { MessageKey } from "@/i18n/messages";
 import { getRequestLocale, getRequestTimeZone, getTranslations } from "@/i18n/server";
+import { MAINNET_SIGN_UP_URL } from "@/lib/clerk-config";
 import { formatDate } from "@/lib/date-format";
 import { loadMainnetAccess } from "./mainnet-access-load";
 import { MainnetAccessRequestHost, MainnetAccessResendButton } from "./mainnet-access-request";
@@ -105,7 +105,7 @@ function MainnetAccessRecord({
         {access.state === "pending" ? null : (
           <RecordRow
             label={t("Shared.mainnetAccess.statusLabel")}
-            help={statusHelp(access, organizationName, t)}
+            help={access.sandboxOnly ? undefined : statusHelp(access, organizationName, t)}
           >
             {t(statusLabelKey(access))}
           </RecordRow>
@@ -138,7 +138,7 @@ function MainnetAccessRecord({
 }
 
 /** Mainnet's own deployment, as a sandbox-only one names and links it. */
-const MAINNET_HOST = new URL(DEFAULT_SDP_WEB_URL).host;
+const MAINNET_HOST = new URL(MAINNET_SIGN_UP_URL).host;
 
 /**
  * Above the record: on a sandbox-only deployment, where mainnet is; else a request whose email did
@@ -158,16 +158,15 @@ function MainnetAccessBand({
   t: Translate;
 }) {
   if (access.sandboxOnly) {
-    const host = { host: MAINNET_HOST };
     return (
       <RecordStateBand
-        state={t("Shared.mainnetAccess.sandboxOnlyTitle", host)}
+        state={t("Shared.mainnetAccess.sandboxOnlyTitle", { host: MAINNET_HOST })}
         tone="neutral"
-        why={t("Shared.mainnetAccess.sandboxOnlyBody", host)}
+        why={t("Shared.mainnetAccess.sandboxOnlyBody")}
         action={
           <Button asChild variant="outline" size="sm">
-            <a href={DEFAULT_SDP_WEB_URL} target="_blank" rel="noreferrer">
-              {t("Shared.mainnetAccess.sandboxOnlyAction", host)}
+            <a href={MAINNET_SIGN_UP_URL} target="_blank" rel="noreferrer">
+              {t("Shared.mainnetAccess.sandboxOnlyAction")}
             </a>
           </Button>
         }
@@ -238,8 +237,6 @@ function statusHelp(access: MainnetAccess, organization: string, t: Translate): 
     case "pending":
       return t("Shared.mainnetAccess.pendingBody", { organization });
     case "not_requested":
-      if (access.sandboxOnly)
-        return t("Shared.mainnetAccess.sandboxOnlyBody", { host: MAINNET_HOST });
       if (!access.available) return t("Shared.mainnetAccess.unavailableBody");
       return access.mainnetOnly
         ? t("Shared.mainnetAccess.lockedDescription", { organization })
