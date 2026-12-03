@@ -7,6 +7,7 @@ import {
   address,
   createNoopSigner,
   fetchEncodedAccount,
+  isAddress,
   type JsonParsedTokenAccount,
   type TransactionSigner,
 } from "@solana/kit";
@@ -112,6 +113,25 @@ async function isAssociatedTokenAccount(
 }
 
 /**
+ * Whether `tokenAccount` is `owner`'s associated token account for `mint` under either token
+ * program. An account's address matches the derivation for its own program only, so checking
+ * both is exact without knowing which program owns it. Derives addresses; reads nothing.
+ */
+export async function isOwnersAssociatedTokenAccount(
+  tokenAccount: string,
+  owner: string,
+  mint: string
+): Promise<boolean> {
+  if (!isAddress(owner) || !isAddress(mint)) return false;
+  const matches = await Promise.all(
+    SPL_TOKEN_PROGRAM_IDS.map((programId) =>
+      isAssociatedTokenAccount(tokenAccount, address(owner), address(mint), programId)
+    )
+  );
+  return matches.includes(true);
+}
+
+/**
  * The owner's associated token accounts, from one `getTokenAccountsByOwner` per token program
  * (the reads discover the mints; independent, so neither waits). SDP holds tokens only in the
  * associated token account, so any other token account the owner holds is left out.
@@ -122,8 +142,9 @@ async function readOwnerAssociatedTokenAccounts(
   options?: { minContextSlot?: bigint; abortSignal?: AbortSignal }
 ): Promise<Array<{ tokenAccount: Address; info: JsonParsedTokenAccount }>> {
   const responses = await Promise.all(
-    SPL_TOKEN_PROGRAM_IDS.map((programId) =>
-      rpc
+    SPL_TOKEN_PROGRAM_IDS.map(async (programId) => ({
+      programId,
+      response: await rpc
         .getTokenAccountsByOwner(
           owner,
           { programId },
@@ -133,12 +154,12 @@ async function readOwnerAssociatedTokenAccounts(
             minContextSlot: options?.minContextSlot,
           }
         )
-        .send({ abortSignal: options?.abortSignal })
-    )
+        .send({ abortSignal: options?.abortSignal }),
+    }))
   );
-  const candidates = responses.flatMap((response, index) =>
+  const candidates = responses.flatMap(({ programId, response }) =>
     response.value.map((account) => ({
-      programId: SPL_TOKEN_PROGRAM_IDS[index] ?? SPL_TOKEN_PROGRAM_ID,
+      programId,
       pubkey: account.pubkey,
       info: account.account.data.parsed.info,
     }))

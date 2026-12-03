@@ -1,3 +1,4 @@
+import { createClusterRpc } from "@sdp/rpc/factory";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { SolanaRpc } from "@sdp/rpc/solana";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
@@ -9,6 +10,7 @@ import {
   TOKEN_2022_PROGRAM_ADDRESS,
 } from "@solana-program/token-2022";
 import { describe, expect, it } from "vitest";
+import { z } from "zod";
 import {
   installClusterRpcResponder,
   type JsonRpcResult,
@@ -260,6 +262,8 @@ describe("resolveSourceTokenAccount", () => {
 });
 
 describe("getSplTokenBalances and getSplTokenAccountAddresses", () => {
+  const clusterRpc = installClusterRpcResponder();
+
   it("count only the owner's ATA for each mint", async () => {
     const owner = syntheticAddress(41);
     const usdc = syntheticAddress(42);
@@ -292,20 +296,24 @@ describe("getSplTokenBalances and getSplTokenAccountAddresses", () => {
         ]),
       ],
     ]);
-    const rpc = {
-      getTokenAccountsByOwner: (_owner: Address, { programId }: { programId: string }) => ({
-        send: async () => byProgram.get(programId),
-      }),
-    } as unknown as SolanaRpc;
+    clusterRpc.respond("getTokenAccountsByOwner", (request) => {
+      const { programId } = z.object({ programId: z.string() }).parse(request.params[1]);
+      const result = byProgram.get(programId);
+      if (result === undefined) throw new Error(`No accounts stubbed for program ${programId}`);
+      return { result };
+    });
 
-    const balances = await getSplTokenBalances(rpc, owner);
-    expect(new Map(balances.map((balance) => [balance.mint, balance.amount]))).toEqual(
-      new Map([
-        [usdc, "5"],
-        [custom, "3"],
-      ])
-    );
-    await expect(getSplTokenAccountAddresses(rpc, owner)).resolves.toEqual([usdcAta, customAta]);
+    await runInClusterScope({ projectId: null, environment: "sandbox" }, async () => {
+      const rpc = createClusterRpc();
+      const balances = await getSplTokenBalances(rpc, owner);
+      expect(new Map(balances.map((balance) => [balance.mint, balance.amount]))).toEqual(
+        new Map([
+          [usdc, "5"],
+          [custom, "3"],
+        ])
+      );
+      await expect(getSplTokenAccountAddresses(rpc, owner)).resolves.toEqual([usdcAta, customAta]);
+    });
   });
 });
 

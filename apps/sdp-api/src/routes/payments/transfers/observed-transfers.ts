@@ -14,7 +14,10 @@ import type {
 } from "@/db/repositories/payments.repository";
 import { mapSettledWithConcurrency } from "@/lib/concurrency";
 import type { AppContext } from "@/routes/payments/context";
-import { getSplTokenAccountAddresses } from "@/routes/payments/token-accounts";
+import {
+  getSplTokenAccountAddresses,
+  isOwnersAssociatedTokenAccount,
+} from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
 
 export const SIGNATURE_HISTORY_LOOKUP_CONCURRENCY = 5;
@@ -94,12 +97,18 @@ interface ObservedTransferContext {
 
 type SignatureHistoryEntry = Awaited<ReturnType<typeof getSignaturesForAddress>>[number];
 
+/**
+ * The wallet a token account belongs to. An owner match counts only for the owner's associated
+ * token account: SDP holds tokens nowhere else, so a deposit into any other token account the
+ * wallet owns is not its activity, as balances leave it out too.
+ */
 function resolveWalletIdForTokenAccount(
   context: ObservedTransferContext,
   tokenAccountAddress: string,
-  ownerAddress: string | null
+  ownerAddress: string | null,
+  associatedTokenAccounts: ReadonlySet<string>
 ): string | null {
-  if (ownerAddress) {
+  if (ownerAddress && associatedTokenAccounts.has(tokenAccountAddress)) {
     const ownerWalletId = context.walletIdsByAddress.get(ownerAddress);
     if (ownerWalletId) return ownerWalletId;
   }
@@ -482,7 +491,8 @@ function observedFee(
 function buildObservedTransferRows(
   parsedTransaction: ParsedTransactionResponse["result"],
   signatureInfo: SignatureHistoryEntry,
-  context: ObservedTransferContext
+  context: ObservedTransferContext,
+  associatedTokenAccounts: ReadonlySet<string>
 ): TransferRow[] {
   if (!parsedTransaction) {
     return [];
@@ -634,7 +644,8 @@ function buildObservedTransferRows(
       const destinationWalletId = resolveWalletIdForTokenAccount(
         context,
         destinationTokenAccount,
-        destinationOwner
+        destinationOwner,
+        associatedTokenAccounts
       );
 
       if (!destinationWalletId) {
@@ -724,11 +735,17 @@ function buildObservedTransferRows(
     const destinationTokenMetadata = tokenAccountMetadata.get(destinationTokenAccount);
     const sourceOwner = sourceTokenMetadata?.owner ?? null;
     const destinationOwner = destinationTokenMetadata?.owner ?? null;
-    const sourceWalletId = resolveWalletIdForTokenAccount(context, sourceTokenAccount, sourceOwner);
+    const sourceWalletId = resolveWalletIdForTokenAccount(
+      context,
+      sourceTokenAccount,
+      sourceOwner,
+      associatedTokenAccounts
+    );
     const destinationWalletId = resolveWalletIdForTokenAccount(
       context,
       destinationTokenAccount,
-      destinationOwner
+      destinationOwner,
+      associatedTokenAccounts
     );
     const walletId = sourceWalletId ?? destinationWalletId;
 
@@ -813,6 +830,34 @@ function buildObservedTransferRows(
   return observedRows;
 }
 
+/**
+ * The token accounts in a transaction that are their owner's associated token account, from its
+ * token balances (account, owner and mint). Derives addresses; reads nothing.
+ */
+async function findAssociatedTokenAccounts(
+  parsedTransaction: ParsedTransactionResponse["result"]
+): Promise<ReadonlySet<string>> {
+  if (!parsedTransaction) return new Set();
+  const accountKeys = (parsedTransaction.transaction?.message?.accountKeys ?? []).map(
+    (accountKey) => resolveParsedAccountKey(accountKey)
+  );
+  const balances = [
+    ...(parsedTransaction.meta?.preTokenBalances ?? []),
+    ...(parsedTransaction.meta?.postTokenBalances ?? []),
+  ];
+  const associated = await Promise.all(
+    balances.map(async (balance) => {
+      const account =
+        typeof balance.accountIndex === "number" ? accountKeys[balance.accountIndex] : null;
+      if (!account || !balance.owner || !balance.mint) return null;
+      return (await isOwnersAssociatedTokenAccount(account, balance.owner, balance.mint))
+        ? account
+        : null;
+    })
+  );
+  return new Set(associated.filter((account): account is string => account !== null));
+}
+
 export async function buildObservedTransfersForSignatures(
   signatures: Array<Awaited<ReturnType<typeof getSignaturesForAddress>>[number]>,
   context: ObservedTransferContext
@@ -832,7 +877,13 @@ export async function buildObservedTransfersForSignatures(
       // confirmationStatus is the current finality signal for the body gate.
       const isFinalized = signatureInfo.confirmationStatus === "finalized";
       const parsedTransaction = await fetchParsedTransaction(signatureInfo.signature, isFinalized);
-      return buildObservedTransferRows(parsedTransaction, signatureInfo, context);
+      const associatedTokenAccounts = await findAssociatedTokenAccounts(parsedTransaction);
+      return buildObservedTransferRows(
+        parsedTransaction,
+        signatureInfo,
+        context,
+        associatedTokenAccounts
+      );
     }
   );
 
