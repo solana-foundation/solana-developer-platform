@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -71,24 +71,52 @@ describe("GetTestFundsDialog", () => {
     expect(await within(row("SOL")).findByText("Received")).toBeTruthy();
   });
 
-  it("reports a refusal and leaves the row requestable", async () => {
-    vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
+  it.each([
+    [
+      "EURC",
+      "https://faucet.circle.com",
+      "The token's faucet has sent this wallet its limit for now.",
+    ],
+    [
+      "USDC",
+      "https://faucet.circle.com",
+      "Circle's faucet API is not available on this deployment.",
+    ],
+    ["PYUSD", "https://faucet.paxos.com", "The token's faucet did not answer. Try again later."],
+  ] as const)(
+    "turns a refused %s request into a link to its own faucet, with the reason",
+    async (symbol, site, message) => {
+      vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
+        status: "error",
+        message,
+      });
+      const user = renderDialog();
+
+      await user.click(
+        within(row(symbol)).getByRole("button", { name: new RegExp(`^Request ${symbol}`) })
+      );
+
+      const link = await within(row(symbol)).findByRole("link", { name: `Open faucet ${symbol}` });
+      expect(link.getAttribute("href")).toBe(site);
+      expect(
+        within(row(symbol)).getByText(new RegExp(message.replace(/[.()]/g, "\\$&")))
+      ).toBeTruthy();
+      // One refusal leaves the other rows requestable.
+      expect(within(row("SOL")).getByRole("button", { name: /^Request SOL/ })).toBeTruthy();
+    }
+  );
+
+  it("sends a refused SOL airdrop to Solana's faucet", async () => {
+    vi.spyOn(custodyActions, "requestDevnetSolanaFaucetAction").mockResolvedValue({
       status: "error",
-      message: "The token's faucet has sent this wallet its limit for now. Try again later.",
-      unavailable: false,
+      message: "The devnet faucet refused the airdrop. Try again later.",
     });
-    const toastError = vi.spyOn(toast, "error").mockReturnValue("toast");
     const user = renderDialog();
 
-    await user.click(within(row("EURC")).getByRole("button", { name: /^Request EURC/ }));
+    await user.click(within(row("SOL")).getByRole("button", { name: /^Request SOL/ }));
 
-    await waitFor(() =>
-      expect(toastError).toHaveBeenCalledWith(
-        "Devnet faucet failed.",
-        expect.objectContaining({ description: expect.stringContaining("its limit for now") })
-      )
-    );
-    expect(within(row("EURC")).getByRole("button", { name: /^Request EURC/ })).toBeTruthy();
+    const link = await within(row("SOL")).findByRole("link", { name: "Open faucet SOL" });
+    expect(link.getAttribute("href")).toBe("https://faucet.solana.com");
   });
 
   it.each([
@@ -107,23 +135,5 @@ describe("GetTestFundsDialog", () => {
 
     expect(drip.mock.calls).toEqual([["wallet_1", asset]]);
     expect(await within(row(symbol)).findByText("Requested")).toBeTruthy();
-  });
-
-  it("turns a Circle row into a link to Circle's faucet when its API is closed to SDP", async () => {
-    vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
-      status: "error",
-      message: "Circle's faucet API is not available on this deployment.",
-      unavailable: true,
-    });
-    const toastError = vi.spyOn(toast, "error").mockReturnValue("toast");
-    const user = renderDialog();
-
-    await user.click(within(row("USDC")).getByRole("button", { name: /^Request USDC/ }));
-
-    const link = await within(row("USDC")).findByRole("link", { name: "Open faucet USDC" });
-    expect(link.getAttribute("href")).toBe("https://faucet.circle.com");
-    expect(toastError).not.toHaveBeenCalled();
-    // EURC asks for itself; one refusal does not close the other row.
-    expect(within(row("EURC")).getByRole("button", { name: /^Request EURC/ })).toBeTruthy();
   });
 });

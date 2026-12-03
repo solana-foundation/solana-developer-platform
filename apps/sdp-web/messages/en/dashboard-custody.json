@@ -885,7 +885,7 @@
       "addressCopied": "Wallet address copied.",
       "done": "Done",
       "stablecoinRequested": "{asset} is on its way. It can take a minute to show up.",
-      "circleUnavailable": "Circle’s faucet API isn’t open to SDP yet · paste this wallet’s address on Circle’s site"
+      "useFaucetSite": "Request it on the faucet’s site with this wallet’s address."
     }
   }
 }
