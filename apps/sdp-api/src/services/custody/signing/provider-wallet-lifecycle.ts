@@ -106,7 +106,7 @@ const providerWalletLifecycleRegistry = {
     },
   },
   coinbase_cdp: {
-    create: async ({ env, orgId, projectId, params, parsed }) => {
+    create: async ({ env, orgId, projectId, params }) => {
       // Additional wallets get a unique seed: every create provisions a fresh
       // account, and a name collision is an error rather than a silent reuse.
       // A keyed create seeds the name with its request id instead, so a retry
@@ -117,7 +117,6 @@ const providerWalletLifecycleRegistry = {
           orgId,
           projectId,
           walletSeed: params.requestId ?? crypto.randomUUID(),
-          accountPolicy: parsed.accountPolicy,
           idempotencyKey: params.requestId,
           reuseExisting: params.requestId !== undefined,
         })

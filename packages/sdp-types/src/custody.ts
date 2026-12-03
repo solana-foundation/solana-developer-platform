@@ -554,7 +554,6 @@ export interface PrivyCustodyOptions {
 
 export interface CoinbaseCdpCustodyOptions {
   provider: "coinbase_cdp";
-  accountPolicy?: string;
 }
 
 export interface ParaCustodyOptions {

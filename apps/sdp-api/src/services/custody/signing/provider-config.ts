@@ -20,7 +20,6 @@ export interface PrivyProviderConfig {
 
 export interface CoinbaseCdpProviderConfig {
   provider: "coinbase_cdp";
-  accountPolicy?: string;
 }
 
 export interface ParaProviderConfig {

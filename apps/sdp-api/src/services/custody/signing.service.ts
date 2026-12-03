@@ -137,7 +137,6 @@ export interface InitPrivySigningOptions {
  * Options for initializing org signing with Coinbase CDP provider.
  */
 export interface InitCoinbaseCdpSigningOptions {
-  accountPolicy?: string;
   walletLabel?: string;
 }
 
@@ -589,10 +588,7 @@ export class SigningService {
     const reusable = await this.findReusableProviderWallet(orgId, projectId, "coinbase_cdp");
 
     if (reusable) {
-      const configJson: CoinbaseCdpProviderConfig = {
-        provider: "coinbase_cdp",
-        accountPolicy: options.accountPolicy,
-      };
+      const configJson: CoinbaseCdpProviderConfig = { provider: "coinbase_cdp" };
 
       return this.persistReusedProvider(orgId, projectId, configJson, reusable);
     }
@@ -603,17 +599,13 @@ export class SigningService {
     const provisioned = await custodyProvisioning.provisionCoinbaseCdpAccount(this.env, {
       orgId,
       projectId,
-      accountPolicy: options.accountPolicy,
       reuseExisting: true,
     });
 
     const publicKey = provisioned.address as Address;
     const walletId = normalizeCoinbaseCdpWalletId(provisioned.address);
 
-    const configJson: CoinbaseCdpProviderConfig = {
-      provider: "coinbase_cdp",
-      accountPolicy: options.accountPolicy,
-    };
+    const configJson: CoinbaseCdpProviderConfig = { provider: "coinbase_cdp" };
 
     return this.persistInitializedProvider({
       orgId,

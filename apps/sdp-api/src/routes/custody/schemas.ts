@@ -31,10 +31,6 @@ const initializePrivySchema = z.strictObject({
 
 const initializeCoinbaseCdpSchema = z.strictObject({
   provider: z.literal("coinbase_cdp"),
-  accountPolicy: z
-    .string()
-    .regex(/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/)
-    .optional(),
   walletLabel: z.string().max(100).optional(),
 });
 

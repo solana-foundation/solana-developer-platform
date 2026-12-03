@@ -30,7 +30,6 @@ export interface ProvisionCoinbaseCdpOptions {
    * handing out an existing account.
    */
   reuseExisting?: boolean;
-  accountPolicy?: string;
   /**
    * Sent as CDP's `X-Idempotency-Key`, so a retried create is answered with
    * the account the first attempt made. A fresh UUID when omitted.
@@ -81,10 +80,7 @@ export async function provisionCoinbaseCdpAccount(
       apiKeySecret,
       walletSecret,
       idempotencyKey: options.idempotencyKey ?? crypto.randomUUID(),
-      body: {
-        name,
-        ...(options.accountPolicy ? { accountPolicy: options.accountPolicy } : {}),
-      },
+      body: { name },
     });
 
     const createdAddress = extractCoinbaseCdpAccountAddress(created);

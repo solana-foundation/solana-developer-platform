@@ -90,7 +90,6 @@ async function initializeProviderConnection(
       });
     case "coinbase_cdp":
       return signingService.initializeCoinbaseCdpSigning(organizationId, projectId, {
-        accountPolicy: request.accountPolicy,
         walletLabel: request.walletLabel,
       });
     case "para":
