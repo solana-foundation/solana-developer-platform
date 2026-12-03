@@ -11,6 +11,7 @@ import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey, type TestApiKeyMaterial } from "@/test/helpers/api-keys";
+import { refuseAuditInserts } from "@/test/helpers/audit-logs";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -551,6 +552,35 @@ describe("Custody setup by project environment", () => {
       configId
     );
     expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("fireblocks", configId)]);
+  });
+
+  it("leaves no Managed config when its provider_connected audit fails, and a retry commits the config with one audit", async () => {
+    const restore = await refuseAuditInserts(
+      getDb(env),
+      "test_refuse_provider_connected_audit",
+      "NEW.metadata::jsonb ->> 'event' = 'provider_connected'"
+    );
+
+    const refused = await createManagedWallet("sandbox", "privy", "gate-privy-audit-refused");
+
+    expect(refused.status).toBe(500);
+    expect(await refused.json()).toMatchObject({ error: { code: "INTERNAL_ERROR" } });
+    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+    expect(await custodyRows()).toEqual(NO_CUSTODY_ROWS);
+    expect(await custodyConfigAudits()).toEqual([]);
+
+    await restore();
+    provisionPrivyWalletMock.mockResolvedValueOnce({
+      walletId: "wallet_setup_gate_audited",
+      address: TEST_SOLANA_ADDRESSES.wallet2,
+    });
+    const retried = await createManagedWallet("sandbox", "privy", "gate-privy-audit-retried");
+
+    expect(retried.status).toBe(201);
+    const configId = required(
+      custodyWalletResponse.parse(await retried.json()).data.wallet.custodyConfigId
+    );
+    expect(await custodyConfigAudits()).toEqual([providerConnectedAudit("privy", configId)]);
   });
 
   it("refuses Managed Fireblocks' first wallet under the setup rule, before any row or Provider call", async () => {

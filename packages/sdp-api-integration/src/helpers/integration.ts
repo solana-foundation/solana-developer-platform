@@ -42,6 +42,7 @@ const {
   TEST_PROJECT_API_KEY,
   TEST_PROJECT_CACHED_KEY,
   TEST_USER,
+  unauditedConfigRecorder,
 } = apiTestSupport;
 
 const PRIVY_CONFIGURED = !!env.PRIVY_APP_ID && !!env.PRIVY_APP_SECRET;
@@ -438,7 +439,7 @@ async function ensurePrivyCustodyWallet(): Promise<IntegrationCustodyWallet> {
               provider: "privy",
               label: "Integration Root Wallet",
               purpose: "transfer",
-              onProviderConnected: async () => {},
+              recordProviderConnected: unauditedConfigRecorder(getDb(env)),
             })
         )
       ).custodyConfigId;
@@ -473,6 +474,7 @@ async function ensureLocalCustodyWallet(): Promise<IntegrationCustodyWallet> {
   if (!existing) {
     const initialized = await signingService.initializeLocalSigning(TEST_ORG.id, TEST_PROJECT.id, {
       walletLabel: "Integration Local Root Wallet",
+      recordProviderConnected: unauditedConfigRecorder(getDb(env)),
     });
     const initializedWallet = (await listActiveConfigWallets(initialized.configId)).find(
       (wallet) => wallet.wallet_id === initialized.walletId
@@ -778,8 +780,7 @@ export async function createFundedPrivyWallet(input: {
         provider: "privy",
         label: input.label,
         purpose: "transfer",
-        // Privy's config exists before any wallet is made.
-        onProviderConnected: async () => {},
+        recordProviderConnected: unauditedConfigRecorder(getDb(env)),
       })
   );
 

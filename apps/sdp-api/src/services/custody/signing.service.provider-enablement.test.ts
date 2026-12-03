@@ -3,6 +3,7 @@ import { forbidden } from "@/lib/errors";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { SigningService } from "@/services/custody/signing.service";
 import * as providerAvailability from "@/services/provider-availability.service";
+import type { ProviderConfigRecorder } from "@/services/stores/custody-config.store";
 import { env as testEnv } from "@/test/helpers/env";
 
 type ConfigStore = ConstructorParameters<typeof SigningService>[0];
@@ -55,7 +56,7 @@ describe("signing.service custody provider enablement", () => {
       service.createWallet(ORGANIZATION_ID, PROJECT_ID, {
         provider: "privy",
         purpose: "transfer",
-        onProviderConnected: async () => {},
+        recordProviderConnected: vi.fn<ProviderConfigRecorder>(),
       })
     ).rejects.toMatchObject({
       name: "SigningError",
