@@ -1,8 +1,6 @@
 import { auth } from "@clerk/nextjs/server";
-import {
-  fetchIssuedTokensByMint,
-  fetchPaymentsAggregate,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
+import { fetchIssuedTokensByMintWhenIssuanceEnabled } from "@/app/(session)/dashboard/[projectId]/payments/issued-tokens.server";
+import { fetchPaymentsAggregate } from "@/app/(session)/dashboard/[projectId]/payments/payments-page.data";
 import { getTranslations } from "@/i18n/server";
 import { createTimedTrace } from "@/lib/request-tracing";
 import { createSdpApiClient } from "@/lib/sdp-api";
@@ -24,7 +22,9 @@ export default async function TokenHoldingsPage() {
   // Issued tokens tell the unknown-mint badge which unlisted mints are the project's own.
   const [aggregateResult, issuedTokensByMint] = await Promise.all([
     trace.step("fetch_payments_aggregate", () => fetchPaymentsAggregate(apiClient.request)),
-    trace.step("fetch_issued_tokens", () => fetchIssuedTokensByMint(apiClient.request)),
+    trace.step("fetch_issued_tokens", () =>
+      fetchIssuedTokensByMintWhenIssuanceEnabled(apiClient.request)
+    ),
   ]);
 
   trace.log({ ok: aggregateResult.ok, hasAggregate: Boolean(aggregateResult.data?.balances) });

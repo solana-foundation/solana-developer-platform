@@ -252,6 +252,7 @@
     "providerCredentialLabel": "Rótulo da credencial",
     "providerCredentialLabelDescription": "Escolha um nome editável para esta credencial de provedor.",
     "providerCredentialScope": "Escopo da credencial",
+    "providerCredentialScopeDescription": "Credenciais de organização podem ser compartilhadas por referência; credenciais de projeto permanecem isoladas ao projeto selecionado.",
     "providerCredentialScopeOrganization": "Organização",
     "providerCredentialScopeProject": "Projeto",
     "providerPrivyAppId": "ID do app da Privy",

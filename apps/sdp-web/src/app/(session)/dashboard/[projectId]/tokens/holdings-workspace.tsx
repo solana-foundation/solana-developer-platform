@@ -37,6 +37,7 @@ export function HoldingsWorkspace({
   const locale = useLocale();
   const href = useProjectHref();
   const rows = buildHoldingsRows(balances);
+  const issued = new Set(issuedMints);
 
   // Balances carry their own symbols, so a token the catalogue has never heard of
   // is still named rather than falling back to a shortened mint.
@@ -94,7 +95,7 @@ export function HoldingsWorkspace({
                       >
                         <TokenMark mint={row.mint} symbol={symbol} size="sm" />
                         <span className="min-w-0 truncate font-medium text-primary">{symbol}</span>
-                        <UnknownMintBadge mint={row.mint} issued={issuedMints.includes(row.mint)} />
+                        <UnknownMintBadge mint={row.mint} issued={issued.has(row.mint)} />
                       </Link>
                     </TableCell>
                     <TableCell className="text-right tabular-nums text-secondary">
