@@ -956,13 +956,15 @@ To see the whole flow offline,
 
 You need a [devnet API key](https://platform-devnet.solana.com/dashboard?return_to=%2Fdashboard%2Fapi-keys%2Fnew)
 with the Earn **Execute** permission (`earn.execute`), which includes Read.
+Fund the signing wallet with the deposit token and devnet SOL for fees and
+account rent.
 Every `POST` also needs an `Idempotency-Key`. If a response gets lost, resend
 the same request with the same key. SDP answers with the same operation
 instead of making a second deposit.
 
 ## 1. Prepare
 
-Send `POST /v1/earn/deposit` with a strategy from
+Send `POST /v1/earn/deposit` with a strategy that accepts deposits from
 [discovery](/docs/earn/strategies), the wallet that will sign and own the
 position, and the amount. `value` is in whole tokens, so `"10"` is 10 USDC:
 
@@ -987,7 +989,12 @@ const prepared = await fetch(`${api}/v1/earn/deposit`, {
   body: JSON.stringify(deposit),
 });
 if (!prepared.ok) throw new Error(await prepared.text());
-const { operation } = (await prepared.json()).data;
+let { operation } = (await prepared.json()).data;
+if (prepared.headers.get("Idempotent-Replayed") === "true") {
+  const latest = await fetch(`${api}/v1/operations/${operation.id}`, { headers });
+  if (!latest.ok) throw new Error(await latest.text());
+  ({ operation } = (await latest.json()).data);
+}
 ```
 
 **curl**
@@ -1014,7 +1021,7 @@ refusals when SDP configures a limit for your project.
       "version": 1,
       "terms": {
         "estimate": { "mint": "<share-mint>", "value": "9.84" },
-        "minimum": { "mint": "<share-mint>", "value": "9.79" },
+        "minimum": null,
         "fees": null
       },
       "nextAction": {
@@ -1035,10 +1042,11 @@ strategy takes no floor.
 
 ## 2. Sign and submit
 
-Have the customer's wallet [sign](https://solana.com/docs/core/transactions)
-`nextAction.transaction`, a v0 transaction, without changing it. Sign within
-about 30 seconds, before the network passes `lastValidBlockHeight`. Don't
-broadcast it yourself. SDP does that after you submit.
+On a replayed preparation, read `GET /v1/operations/{operationId}` for the
+current state. When `nextAction.type` is `sign_transaction`, have the
+customer's wallet [sign](https://solana.com/docs/core/transactions) the exact
+v0 transaction in `nextAction.transaction` before the network passes
+`lastValidBlockHeight`. SDP broadcasts it after you submit.
 
 Send the signed transaction, base64-encoded, to
 `POST /v1/operations/{operationId}/submit` with the operation's `actionId` and
@@ -1055,15 +1063,21 @@ Send the signed transaction, base64-encoded, to
 **TypeScript**
 
 ```ts
-await fetch(`${api}/v1/operations/${operation.id}/submit`, {
-  method: "POST",
-  headers: { ...headers, "Idempotency-Key": submitKey },
-  body: JSON.stringify({
-    actionId: operation.actionId,
-    version: operation.version,
-    signedTransaction,
-  }),
-});
+let current = operation;
+const action = operation.nextAction?.type;
+if (action === "sign_transaction" || action === "submit") {
+  const submitted = await fetch(`${api}/v1/operations/${operation.id}/submit`, {
+    method: "POST",
+    headers: { ...headers, "Idempotency-Key": submitKey },
+    body: JSON.stringify({
+      actionId: operation.actionId,
+      version: operation.version,
+      ...(action === "sign_transaction" && { signedTransaction }),
+    }),
+  });
+  if (!submitted.ok) throw new Error(await submitted.text());
+  current = (await submitted.json()).data.operation;
+}
 ```
 
 **curl**
@@ -1076,18 +1090,19 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID/submit" 
   --data-binary @submission.json
 ```
 
-A `202` means the signed transaction matches the one SDP prepared. SDP
-broadcasts it and tracks the result.
+A `202` means SDP accepted the operation for processing. If the wallet
+signed, save the signed bytes so you can resend the exact body with the same
+key if the response is lost.
 
 ## 3. Poll
 
 **TypeScript**
 
 ```ts
-let current = operation;
-while (!["completed", "failed", "cancelled"].includes(current.status)) {
+while (current.nextAction?.type === "wait") {
   await new Promise((resolve) => setTimeout(resolve, 3000));
   const response = await fetch(`${api}/v1/operations/${operation.id}`, { headers });
+  if (!response.ok) throw new Error(await response.text());
   current = (await response.json()).data.operation;
 }
 ```
@@ -1102,8 +1117,8 @@ curl -sS "https://sdp-api-devnet.solana.com/v1/operations/$OPERATION_ID" \
 `completed` means SDP verified the deposit. Read the new position's ID from
 `result.positionId`. `failed` means the deposit didn't go through. Read
 `error`, then prepare a new deposit with a new key. `cancelled` means nothing
-was deposited. Any other status is still in progress, so keep polling and
-don't start another deposit.
+was deposited. Keep polling while `nextAction.type` is `wait`. See
+[next actions](/docs/earn/integration-details#next-actions) for other responses.
 
 ## Next steps
 
@@ -1115,9 +1130,9 @@ don't start another deposit.
 **Note**
 
 **Using an [SDP custody wallet](/docs/wallet-operations)?** Send
-`source: { "walletId": "<wallet-id>" }` instead of `ownerAddress`, and submit
-without `signedTransaction`. SDP gets the signature from the wallet's custody
-provider.
+`source: { "walletId": "<wallet-id>" }` instead of `ownerAddress`. When
+`nextAction.type` is `submit`, omit `signedTransaction` so SDP can request
+the signature from the custody provider.
 
 ---
 
@@ -1845,8 +1860,9 @@ Source: https://platform.solana.com/docs/guides/embedded-yield
 With Embedded Yield, customers browse strategies, deposit from their own
 wallets and track their balances inside your app. Your backend makes the SDP
 calls.
-[Run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
-to see the flow, then follow the [quickstart](/docs/earn/quickstart).
+Run the [offline quickstart example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
+for a single deposit or the [Northstar Bank example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/embedded-yield-bank)
+for devnet deposits and withdrawals in a Next.js app.
 
 ## Who does what
 
@@ -36880,6 +36896,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`route`** · `string` · min length 1 · max length 256
+
+            Not accepted yet. A withdrawal will be able to name the exit to prepare.
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -36983,6 +37003,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
+
+          Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
       - **`buildRef`** · `object | null` · required
 
@@ -37504,6 +37536,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`route`** · `string` · min length 1 · max length 256
+
+            Not accepted yet. A withdrawal will be able to name the exit to prepare.
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -37607,6 +37643,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
+
+          Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
       - **`buildRef`** · `object | null` · required
 
@@ -38140,6 +38188,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`route`** · `string` · min length 1 · max length 256
+
+            Not accepted yet. A withdrawal will be able to name the exit to prepare.
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -38243,6 +38295,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
+
+          Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
       - **`buildRef`** · `object | null` · required
 
@@ -38668,6 +38732,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`route`** · `string` · min length 1 · max length 256
+
+            Not accepted yet. A withdrawal will be able to name the exit to prepare.
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -38771,6 +38839,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
+
+          Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
       - **`buildRef`** · `object | null` · required
 
@@ -39140,6 +39220,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`route`** · `string` · min length 1 · max length 256
+
+            Not accepted yet. A withdrawal will be able to name the exit to prepare.
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -39243,6 +39327,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
+
+          Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
       - **`buildRef`** · `object | null` · required
 
@@ -39654,6 +39750,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`route`** · `string` · min length 1 · max length 256
+
+            Not accepted yet. A withdrawal will be able to name the exit to prepare.
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -39757,6 +39857,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.e
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
+
+          Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
       - **`buildRef`** · `object | null` · required
 
@@ -40175,6 +40287,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
 
           - **`feePayer`** · `string` · min length 1 · max length 256
 
+          - **`route`** · `string` · min length 1 · max length 256
+
+            Not accepted yet. A withdrawal will be able to name the exit to prepare.
+
       - **`actionId`** · `string` · required · min length 1 · max length 256
 
       - **`version`** · `integer` · required · greater than 0
@@ -40278,6 +40394,18 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.m
             - **`mint`** · `string` · required · min length 1 · max length 256
 
             - **`value`** · `string` · required · max length 128 · pattern `^\d+(?:\.\d+)?$`
+
+          - **`discountBps`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry its solver discount here.
+
+          - **`fillWindowSeconds`** · `integer` · min 0
+
+            Not returned yet. A queued withdrawal will carry how long solvers have to fill it here.
+
+        - **`selectedOptionId`** · `string` · min length 1 · max length 256
+
+          Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry.
 
       - **`buildRef`** · `object | null` · required
 

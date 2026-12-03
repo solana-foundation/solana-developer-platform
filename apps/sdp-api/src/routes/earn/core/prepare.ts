@@ -161,11 +161,23 @@ export async function authorizeEarnWithdrawal(
   input: AuthorizeInput
 ): Promise<AuthorizedEarnWithdrawal> {
   const body = prepareEarnWithdrawalSchema.parse(input.body);
+  return authorizeStoredEarnWithdrawal(c, { kind: "earn.withdraw", ...body });
+}
+
+/**
+ * Authorize a withdrawal intent. Refresh passes the one SDP stored: it was validated when it
+ * was written, and a later revision may store keys a request can't send yet, so it is never
+ * parsed again as a request.
+ */
+export async function authorizeStoredEarnWithdrawal(
+  c: AppContext,
+  intent: EarnWithdrawalIntent
+): Promise<AuthorizedEarnWithdrawal> {
   const actor = earnOperationActor(c);
   let position: EarnPositionRow | null;
   let source: EarnStrategySource;
-  if (body.positionId.startsWith(DISCOVERED_EARN_POSITION_PREFIX)) {
-    const selector = parseDiscoveredEarnPositionLocator(body.positionId);
+  if (intent.positionId.startsWith(DISCOVERED_EARN_POSITION_PREFIX)) {
+    const selector = parseDiscoveredEarnPositionLocator(intent.positionId);
     if (selector === null) throw notFound("Earn position");
     const { strategy } = await requireEarnStrategyForCaller(c, selector.strategyId);
     // Delisted strategies retain their authoritative instrument metadata. No
@@ -182,7 +194,7 @@ export async function authorizeEarnWithdrawal(
     position = await createPostgresEarnMovementsRepository(getDb(c.env)).getPositionById({
       organizationId: actor.organizationId,
       environment: actor.environment,
-      positionId: body.positionId,
+      positionId: intent.positionId,
     });
     if (position === null || position.kind !== "vault_direct") throw notFound("Earn position");
     if (position.custody_wallet_id !== null) {
@@ -194,11 +206,11 @@ export async function authorizeEarnWithdrawal(
     }
   }
   if (position === null) throw notFound("Earn position");
-  assertFeePayer(body.feePayer, source);
+  assertFeePayer(intent.feePayer, source);
   return {
     kind: "earn.withdraw",
     actor,
-    intent: { kind: "earn.withdraw", ...body },
+    intent,
     source,
     position,
   };

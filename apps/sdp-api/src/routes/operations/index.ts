@@ -1,5 +1,9 @@
 import { MOVEMENTS } from "@sdp/types/movements";
-import { refreshOperationSchema, submitOperationSchema } from "@sdp/types/operations";
+import {
+  preparedWithdrawalOption,
+  refreshOperationSchema,
+  submitOperationSchema,
+} from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
 import { Hono } from "hono";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
@@ -19,7 +23,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import {
   type AuthorizedEarnPreparation,
   authorizeEarnDeposit,
-  authorizeEarnWithdrawal,
+  authorizeStoredEarnWithdrawal,
   earnOperationActor,
   prepareEarnStrategyAction,
 } from "@/routes/earn/core/prepare";
@@ -84,15 +88,16 @@ async function authorizeRefresh(
 ): Promise<AuthorizedOperation> {
   const authorized = await authorizeOperation(c, true);
   if (isTerminalOperation(authorized.record.operation)) return authorized;
-  const { kind, ...body } = authorized.record.operation.intent;
-  const prepareInput = { ...input, body };
-  switch (kind) {
-    case "earn.deposit":
-      return { ...authorized, preparation: await authorizeEarnDeposit(c, prepareInput) };
+  const { intent } = authorized.record.operation;
+  switch (intent.kind) {
+    case "earn.deposit": {
+      const { kind: _, ...body } = intent;
+      return { ...authorized, preparation: await authorizeEarnDeposit(c, { ...input, body }) };
+    }
     case "earn.withdraw":
-      return { ...authorized, preparation: await authorizeEarnWithdrawal(c, prepareInput) };
+      return { ...authorized, preparation: await authorizeStoredEarnWithdrawal(c, intent) };
     default:
-      return assertNever(kind);
+      return assertNever(intent);
   }
 }
 
@@ -239,7 +244,7 @@ operations.post(
       preparation,
       body.optionId ??
         (record.operation.intent.kind === "earn.withdraw"
-          ? record.operation.terms.options[0]?.id
+          ? preparedWithdrawalOption(record.operation)?.id
           : undefined)
     );
     const evidence = proposalAttempt

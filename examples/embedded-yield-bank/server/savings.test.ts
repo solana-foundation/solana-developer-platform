@@ -9,13 +9,14 @@ import {
 import { USDC_MINTS } from "./solana";
 
 describe("savings strategy", () => {
-  it("picks the first fundable DeFi USDC strategy without inferring its exit route", () => {
+  it("picks the first active DeFi USDC strategy that accepts deposits", () => {
     const strategies = [
       strategy({ id: "rwa-usdc", sourceKind: "rwa" }),
+      strategy({ id: "unavailable", capabilities: { deposit: false } }),
+      strategy({ id: "paused", status: "paused" }),
       strategy({ id: "veda-delayed", liquidityTerm: "delayed" }),
       strategy({ id: "eurc-instant", depositMints: ["eurc"] }),
       strategy({ id: "mainnet", hostCluster: "mainnet-beta" }),
-      strategy({ id: "paused", status: "paused" }),
       strategy({ id: "kamino-usdc" }),
       strategy({ id: "steakhouse-usdc" }),
     ];
@@ -49,14 +50,14 @@ describe("savings strategy", () => {
     ];
 
     expect(() => pickSavingsStrategy(strategies, "devnet")).toThrow(
-      "with a USDC deposit mint"
+      "accepting USDC deposits"
     );
   });
 
-  it("honours DEMO_STRATEGY_ID even when it is paused for deposits", () => {
+  it("honours DEMO_STRATEGY_ID even when deposits are unavailable", () => {
     const strategies = [
       strategy({ id: "kamino-usdc" }),
-      strategy({ id: "veda-usdc", status: "paused" }),
+      strategy({ id: "veda-usdc", capabilities: { deposit: false } }),
     ];
 
     expect(pickSavingsStrategy(strategies, "devnet", "veda-usdc").id).toBe(
@@ -212,6 +213,7 @@ function strategy(overrides: Partial<YieldStrategy>): YieldStrategy {
     status: "active",
     hostCluster: "devnet",
     fundable: true,
+    capabilities: { deposit: true },
     depositSlippage: null,
     withdrawalSlippage: null,
     ...overrides,

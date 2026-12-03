@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { describe, it } from "node:test";
+import { runInNewContext } from "node:vm";
 import { operationIntentSchema, submitOperationSchema } from "@sdp/types/operations";
 
 /**
@@ -63,6 +64,45 @@ describe("Earn core guide examples", () => {
         // Replace only the documented placeholder; keep the base64 validator active.
         schema.parse(JSON.parse(body.replaceAll("<base64-signed-transaction>", "AQ==")));
       }
+    });
+  }
+});
+
+describe("Earn quickstart submission", () => {
+  for (const action of ["sign_transaction", "submit"] as const) {
+    it(`submits a ${action} action with the matching body`, async () => {
+      const guide = await readFile(
+        new URL("../content/docs/earn/quickstart.mdx", import.meta.url),
+        "utf8"
+      );
+      const snippet = [...guide.matchAll(/```ts\n([\s\S]*?)```/g)]
+        .map(([, code]) => code)
+        .find((code) => code.includes("/submit"));
+      assert.ok(snippet, "Expected the TypeScript submit example");
+
+      const operation = { id: "op_1", actionId: "opa_1", version: 1, nextAction: { type: action } };
+      const signature = action === "sign_transaction" ? { signedTransaction: "AQ==" } : {};
+      const queued = { ...operation, nextAction: { type: "wait" } };
+      const current: unknown = await runInNewContext(
+        `(async () => { ${snippet}\nreturn current; })()`,
+        {
+          api: "https://api.example.test",
+          headers: {},
+          submitKey: "submit-key",
+          operation,
+          ...signature,
+          fetch: async (url: string, init: { body: string }) => {
+            assert.equal(url, "https://api.example.test/v1/operations/op_1/submit");
+            assert.deepEqual(submitOperationSchema.parse(JSON.parse(init.body)), {
+              actionId: operation.actionId,
+              version: operation.version,
+              ...signature,
+            });
+            return Response.json({ data: { operation: queued } }, { status: 202 });
+          },
+        }
+      );
+      assert.deepEqual(current, queued);
     });
   }
 });

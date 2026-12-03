@@ -27,6 +27,7 @@ import {
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
 } from "@solana/kit";
+import pg from "pg";
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from "vitest";
 import { z } from "zod";
 import { getDb } from "@/db/client";
@@ -76,12 +77,36 @@ import {
   seedEarnApiKey,
   seedEarnAuthzTenant,
 } from "@/test/helpers/earn";
-import { env } from "@/test/helpers/env";
+import { adminDatabaseUrl, env } from "@/test/helpers/env";
 import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
 import { reconcileOperations } from "@/test/helpers/reconcile-operations";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 import type { Env } from "@/types/env";
+
+/**
+ * Rewrite a stored intent as only a later revision could have written it. The immutability
+ * trigger is off only inside this one transaction, on this worker's own database.
+ */
+async function storeLaterRevisionIntent(
+  operationId: string,
+  patch: Record<string, unknown>
+): Promise<void> {
+  const client = new pg.Client({ connectionString: adminDatabaseUrl });
+  await client.connect();
+  try {
+    await client.query("BEGIN");
+    await client.query("ALTER TABLE operations DISABLE TRIGGER operations_immutable_intent");
+    await client.query("UPDATE operations SET intent = intent || $2::jsonb WHERE id = $1", [
+      operationId,
+      JSON.stringify(patch),
+    ]);
+    await client.query("ALTER TABLE operations ENABLE TRIGGER operations_immutable_intent");
+    await client.query("COMMIT");
+  } finally {
+    await client.end();
+  }
+}
 
 /** The replay step's row lookup misses, as when a same-key request commits its row just after. */
 function missReplayStepLookup() {
@@ -1623,6 +1648,39 @@ describe("Earn core operation HTTP flow", () => {
     expect(mocks.sign).not.toHaveBeenCalled();
     expect(mocks.transactionHandle).not.toHaveBeenCalled();
     expect(mocks.broadcast).not.toHaveBeenCalled();
+  });
+
+  it("refreshes a withdrawal a later revision stored with a route", async () => {
+    mocks.withdrawalEnabled = true;
+    mocks.withdrawalChoices = true;
+    const walletId = await seedOperationCustodyWallet("stored_route");
+    const positionId = generateEarnPositionId();
+    await getDb(env).execute(
+      `INSERT INTO earn_positions (id, organization_id, project_id, environment, provider,
+       kind, custody_wallet_id, vault_address, share_mint, token_mint, label, activated_at)
+       VALUES (?, ?, ?, 'sandbox', 'kamino', 'vault_direct', ?, ?, ?, ?, 'Holding', sdp_iso_now())`,
+      [positionId, tenant.org.id, tenant.project.id, walletId, VAULT, SHARE, TOKEN]
+    );
+    const operation = await readOperation(
+      await request(
+        "earn/withdraw",
+        "POST",
+        { positionId, amount: { kind: "shares", value: "10" } },
+        "stored-route-prepare"
+      )
+    );
+    expect(operation.nextAction).toEqual({ type: "select_option" });
+    // The next revision stores the route a request names; a rollback here must still refresh it.
+    await storeLaterRevisionIntent(operation.id, { route: "direct" });
+    const refreshed = await request(
+      `operations/${operation.id}/refresh`,
+      "POST",
+      { actionId: operation.actionId, version: operation.version, optionId: "direct" },
+      "stored-route-refresh"
+    );
+    expect(refreshed.status, await refreshed.clone().text()).toBe(202);
+    expect((await readOperation(refreshed)).intent).toMatchObject({ route: "direct" });
+    expect(mocks.withdrawBuild).toHaveBeenCalledTimes(1);
   });
 
   it("selects and refreshes a withdrawal route without submitting or changing its authority", async () => {
