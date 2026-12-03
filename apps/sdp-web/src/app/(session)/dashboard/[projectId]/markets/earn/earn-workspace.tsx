@@ -1,13 +1,12 @@
 "use client";
 
 import { TreasurySolutionsWorkspace } from "@/app/(session)/dashboard/[projectId]/markets/treasury-solutions/treasury-solutions-workspace";
-import { visibleDashboardTabs } from "@/components/dashboard-header-tabs";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
-import { selectActiveDashboardTab, useDashboardTab } from "@/lib/dashboard-url-state";
-import { EARN_TABS, earnTabHref } from "@/lib/earn-routes";
+import { earnTabHref } from "@/lib/earn-routes";
 import type { EarnProviderAccess } from "./earn-deposit-availability";
 import { EarnIntegrationGuide } from "./earn-integration-guide";
 import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
+import { useActiveEarnTab } from "./use-active-earn-tab";
 
 /**
  * Earn's tabs switch in the browser (`?tab=` is shallow), so the server resolves what any tab
@@ -31,11 +30,7 @@ export function EarnWorkspace({
   providerAccess: EarnProviderAccess | null;
   strategyId: string | undefined;
 }) {
-  const { dashboardAccess, flags } = useDashboardWorkspace();
-  const activeTab = selectActiveDashboardTab(
-    visibleDashboardTabs(EARN_TABS, dashboardAccess.capabilities, flags),
-    useDashboardTab()
-  );
+  const activeTab = useActiveEarnTab(useDashboardWorkspace().flags);
   switch (activeTab.id) {
     case "strategies":
     case "cash":

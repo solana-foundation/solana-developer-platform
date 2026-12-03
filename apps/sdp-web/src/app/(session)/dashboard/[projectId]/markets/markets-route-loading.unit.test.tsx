@@ -5,9 +5,12 @@
 import { render } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import * as workspace from "@/contexts/dashboard-workspace-context";
 import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { EARN_TABS, type EarnTabId } from "@/lib/earn-routes";
 import { resetDashboardNavigation, setDashboardUrl } from "@/test/dashboard-navigation";
+import { dashboardFlagsAt } from "@/test/release-channel-flags";
+import { EarnPageSkeleton } from "./earn/earn-page-skeleton";
 import EarnLoading from "./earn/loading";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
@@ -25,6 +28,7 @@ const TAB_SKELETONS = [
 
 describe("Earn route loading", () => {
   afterEach(() => {
+    vi.restoreAllMocks();
     window.history.replaceState(null, "", "/");
     resetDashboardNavigation();
   });
@@ -59,5 +63,26 @@ describe("Earn route loading", () => {
 
     expect(markup).toContain('data-loading-layout="earn-movements"');
     expect(markup).not.toContain('data-loading-layout="earn-strategies"');
+  });
+
+  // The page leaves Cash out without custody, so its skeleton must too: `?tab=cash` lands on
+  // Strategies there.
+  const NO_CUSTODY = { ...dashboardFlagsAt("beta"), custody: false };
+
+  it("draws Strategies for ?tab=cash where custody is off, from the workspace's flags", () => {
+    vi.mocked(vi.spyOn(workspace, "useOptionalDashboardWorkspace"), {
+      partial: true,
+    }).mockReturnValue({ flags: NO_CUSTODY });
+    window.history.replaceState(null, "", `${EARN_URL}?tab=cash`);
+    const { container } = render(<EarnLoading />);
+
+    expect(container.querySelector('[data-loading-layout="earn-strategies"]')).not.toBeNull();
+  });
+
+  it("draws Strategies for ?tab=cash where custody is off, from a loading screen's flags", () => {
+    window.history.replaceState(null, "", `${EARN_URL}?tab=cash`);
+    const { container } = render(<EarnPageSkeleton flags={NO_CUSTODY} />);
+
+    expect(container.querySelector('[data-loading-layout="earn-strategies"]')).not.toBeNull();
   });
 });

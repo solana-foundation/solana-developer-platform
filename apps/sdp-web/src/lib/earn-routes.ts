@@ -17,6 +17,17 @@ export const EARN_TABS = [
 
 export type EarnTabId = (typeof EARN_TABS)[number]["id"];
 
+/**
+ * Earn's tabs the deployment runs, in display order, as the header strip lists them: a tab naming
+ * a flag needs that flag on. Earn's tabs name no capability, so a member's access removes none.
+ *
+ * @param flags - The deployment's flag snapshot.
+ * @returns The tabs to offer.
+ */
+export function visibleEarnTabs(flags: DashboardFlags) {
+  return EARN_TABS.filter((tab) => !("flag" in tab) || flags[tab.flag]);
+}
+
 /** The query parameter that names the movement a "View in Earn" link opens. */
 export const EARN_MOVEMENT_PARAM = "transaction";
 

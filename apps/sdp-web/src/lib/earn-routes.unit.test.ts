@@ -1,5 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { EARN_MOVEMENT_PARAM, EARN_STRATEGY_PARAM, earnTabHref } from "./earn-routes";
+import { dashboardFlagsAt } from "@/test/release-channel-flags";
+import {
+  EARN_MOVEMENT_PARAM,
+  EARN_STRATEGY_PARAM,
+  earnTabHref,
+  visibleEarnTabs,
+} from "./earn-routes";
 
 describe("earnTabHref", () => {
   it("opens the default tab with no query", () => {
@@ -26,5 +32,16 @@ describe("earnTabHref", () => {
     expect(earnTabHref("strategies", { [EARN_STRATEGY_PARAM]: "strat_1" })).toBe(
       "/dashboard/markets/earn?strategy=strat_1"
     );
+  });
+});
+
+describe("visibleEarnTabs", () => {
+  it.each([
+    [true, ["strategies", "cash", "movements", "customers", "integration"]],
+    [false, ["strategies", "movements", "customers", "integration"]],
+  ])("offers Cash only while custody runs (custody %s)", (custody, ids) => {
+    const tabs = visibleEarnTabs({ ...dashboardFlagsAt("beta"), custody });
+
+    expect(tabs.map((tab) => tab.id)).toEqual(ids);
   });
 });
