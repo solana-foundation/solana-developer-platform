@@ -69,8 +69,13 @@ that commit only on a press, never on an arrow key. An owner wallet that holds
 which prepares again with that `route`. Only the API can decide whether a
 message is safe to replace. A pending or uncertain provider outcome remains
 `wait`. Refresh prepares new terms only before submission acceptance, for separate
-review and submission. Definitively failed submissions stay terminal; a new
-intent needs a new deposit or withdrawal request.
+review and submission. An open custody review renews its action after 25
+seconds while visible. Use the same version-bound Refresh action as route
+selection and pause confirmation until the new terms arrive. Use the prepared
+fee entry to show the Solana network fee and payer. Account rent has its own row.
+
+Definitively failed submissions stay terminal. A new intent needs a new
+deposit or withdrawal request.
 
 A queued exit that escrows every share drops its position from the holdings
 table while the request stays open, expired included, and its operation stays
