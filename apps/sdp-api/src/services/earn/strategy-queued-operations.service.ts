@@ -12,7 +12,7 @@ import type {
 } from "@sdp/earn/types";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import { compareDecimalAmounts } from "@sdp/solana/amount";
-import type { OperationTerms } from "@sdp/types/operations";
+import type { OperationOption } from "@sdp/types/operations";
 import { earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
 import { getDb } from "@/db/client";
 import {
@@ -51,7 +51,7 @@ import type { VaultFeeMode } from "./vault-sponsorship";
 export interface PreparedStrategyWithdrawalChoice {
   id: string;
   kind: "direct" | "queued" | "recovery";
-  option: OperationTerms["options"][number];
+  option: OperationOption;
   terms?: AsyncWithdrawalTermsInput;
   recovery?: EarnVaultWithdrawalRequestRow;
   /** Reuse only the live proof from this call's choice planning. Never store it. */
@@ -64,7 +64,7 @@ export interface PreparedStrategyWithdrawalChoice {
 }
 
 export interface PreparedStrategyWithdrawalChoices {
-  options: OperationTerms["options"];
+  options: OperationOption[];
   choices: PreparedStrategyWithdrawalChoice[];
 }
 

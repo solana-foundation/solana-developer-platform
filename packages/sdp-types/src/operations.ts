@@ -148,6 +148,9 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     amount: operationWithdrawalAmountSchema,
     slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
     feePayer: identifier.optional(),
+    route: identifier
+      .optional()
+      .describe("Not accepted yet. A withdrawal will be able to name the exit to prepare."),
   }),
 ]);
 
@@ -187,10 +190,47 @@ export const operationTermsSchema = z.strictObject({
         mechanism: identifier.optional(),
         amount: operationAmountSchema.optional(),
         minimum: operationAmountSchema.nullable().optional(),
+        // Optional: only a queued withdrawal will carry them.
+        discountBps: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe("Not returned yet. A queued withdrawal will carry its solver discount here."),
+        fillWindowSeconds: z
+          .number()
+          .int()
+          .nonnegative()
+          .optional()
+          .describe(
+            "Not returned yet. A queued withdrawal will carry how long solvers have to fill it here."
+          ),
       })
     )
     .max(32),
+  // Optional: operations prepared before it hold their prepared option alone.
+  selectedOptionId: identifier
+    .optional()
+    .describe(
+      "Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry."
+    ),
 });
+
+/**
+ * The option a prepared withdrawal's transaction takes: the one `terms.selectedOptionId`
+ * names, or for an operation prepared before that field, its only option. A withdrawal
+ * waiting on `select_option` holds none.
+ */
+export function preparedWithdrawalOption(
+  operation: Pick<Operation, "nextAction" | "terms">
+): OperationOption | null {
+  const { nextAction, terms } = operation;
+  if (nextAction?.type === "select_option") return null;
+  if (terms.selectedOptionId !== undefined)
+    return terms.options.find((option) => option.id === terms.selectedOptionId) ?? null;
+  const [only, ...others] = terms.options;
+  return only !== undefined && others.length === 0 ? only : null;
+}
 
 /** The next explicit action; preparing or reading it never initiates signing. */
 export const operationNextActionSchema = z.discriminatedUnion("type", [
@@ -313,6 +353,7 @@ export type OperationStatusFilter = z.infer<typeof operationStatusFilterSchema>;
 export type OperationIntent = z.infer<typeof operationIntentSchema>;
 export type OperationSource = z.infer<typeof operationSourceSchema>;
 export type OperationTerms = z.infer<typeof operationTermsSchema>;
+export type OperationOption = OperationTerms["options"][number];
 export type OperationNextAction = z.infer<typeof operationNextActionSchema>;
 export type OperationReference = z.infer<typeof operationReferenceSchema>;
 export type SubmitOperation = z.infer<typeof submitOperationSchema>;
