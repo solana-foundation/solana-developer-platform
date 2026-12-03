@@ -20,7 +20,7 @@ import {
   type TransferView,
   useTransferFlow,
 } from "@/hooks/use-transfer-flow";
-import type { EarnOperation } from "@/lib/core-operation";
+import { type EarnOperation, preparedRoute } from "@/lib/core-operation";
 import { isPositiveDecimal } from "@/lib/decimal";
 import {
   currencyPrefix,
@@ -28,6 +28,7 @@ import {
   formatApy,
   formatExactDecimal,
   formatExactShares,
+  formatQueueTerms,
   formatTokenAmount,
 } from "@/lib/format";
 import { strategyApy } from "@/lib/strategy";
@@ -609,12 +610,28 @@ function ReviewTerms({
           <SummaryRow label="Route">{operation.terms.description}</SummaryRow>
         ) : null}
       </dl>
+      <DelayedRouteNote operation={operation} />
       {expired ? (
         <p className="text-sm text-muted-foreground">
           These terms expired. Get new ones to continue.
         </p>
       ) : null}
     </>
+  );
+}
+
+/** SDP prepares the instant route when one is open; say so when it couldn't, with a queue's terms. */
+function DelayedRouteNote({ operation }: { operation: EarnOperation }) {
+  const route =
+    operation.kind === "earn.withdraw" ? preparedRoute(operation) : null;
+  if (route?.settlement !== "delayed") return null;
+  return (
+    <p className="text-sm text-muted-foreground">
+      This route pays out later. The balance moves once the payout settles.
+      {route.discountBps !== undefined && route.fillWindowSeconds !== undefined
+        ? ` ${formatQueueTerms(route.discountBps, route.fillWindowSeconds)}`
+        : null}
+    </p>
   );
 }
 

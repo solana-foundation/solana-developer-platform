@@ -56,6 +56,34 @@ export function formatAmount(
     : `${sign}${digits} ${symbol}`;
 }
 
+const QUEUE_DISCOUNT = new Intl.NumberFormat("en-US", {
+  style: "percent",
+  maximumFractionDigits: 2,
+});
+const QUEUE_DAYS = new Intl.NumberFormat("en-US", {
+  style: "unit",
+  unit: "day",
+  unitDisplay: "long",
+  maximumFractionDigits: 1,
+});
+const QUEUE_HOURS = new Intl.NumberFormat("en-US", {
+  style: "unit",
+  unit: "hour",
+  unitDisplay: "long",
+  maximumFractionDigits: 1,
+});
+
+/** A queued withdrawal's terms: what a solver takes, and how long solvers have to fill it. */
+export function formatQueueTerms(
+  discountBps: number,
+  fillWindowSeconds: number
+): string {
+  const hours = fillWindowSeconds / 3_600;
+  const window =
+    hours >= 24 ? QUEUE_DAYS.format(hours / 24) : QUEUE_HOURS.format(hours);
+  return `A solver takes a ${QUEUE_DISCOUNT.format(discountBps / 10_000)} discount and has ${window} to fill it.`;
+}
+
 export function formatApy(value: string | undefined): string {
   const apy = Number(value);
   if (value === undefined || !Number.isFinite(apy)) return "Variable APY";

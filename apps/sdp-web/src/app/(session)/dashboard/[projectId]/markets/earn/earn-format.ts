@@ -173,6 +173,11 @@ export function earnDetailLine(parts: readonly string[]): string {
   return parts.join(" · ");
 }
 
+/** `earnDetailLine` with each part kept whole: a narrow line breaks only after a dot. */
+export function earnUnbrokenDetailLine(parts: readonly string[]): string {
+  return parts.map((part) => part.replaceAll(" ", "\u00a0")).join("\u00a0· ");
+}
+
 export function tokenSymbol(mint: string): string {
   return WELL_KNOWN_TOKEN_BY_MINT.get(mint)?.symbol ?? truncateMiddle(mint, 4, 4);
 }
@@ -274,6 +279,13 @@ export function formatIntentAmount(
       throw new Error(`Unknown withdrawal amount: ${JSON.stringify(unknownAmount)}`);
     }
   }
+}
+
+/** A rate in basis points as a percentage: 25 is "0.25%". */
+export function formatBasisPoints(bps: number, locale: string): string {
+  return new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 2 }).format(
+    bps / 10_000
+  );
 }
 
 /** Turn a provider duration into one short, human unit for product copy. */

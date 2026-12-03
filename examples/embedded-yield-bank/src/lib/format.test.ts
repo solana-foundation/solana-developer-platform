@@ -3,6 +3,7 @@ import {
   formatAmount,
   formatExactDecimal,
   formatExactShares,
+  formatQueueTerms,
   formatTokenAmount,
   roundsToZero,
 } from "./format";
@@ -47,5 +48,16 @@ describe("Northstar money formatting", () => {
     expect(formatExactShares("0.00001")).toBe("0.00001 shares");
     expect(formatExactShares("12345")).toBe("12,345 shares");
     expect(formatExactShares("1")).toBe("1 share");
+  });
+});
+
+describe("a queued withdrawal's terms", () => {
+  it("reads the window in days, or in hours under a day", () => {
+    expect(formatQueueTerms(25, 259_200)).toBe(
+      "A solver takes a 0.25% discount and has 3 days to fill it."
+    );
+    expect(formatQueueTerms(100, 3_600)).toBe(
+      "A solver takes a 1% discount and has 1 hour to fill it."
+    );
   });
 });

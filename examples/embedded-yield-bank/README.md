@@ -35,13 +35,15 @@ affordances for the example.
 One dialog takes the amount, shows SDP's live terms, then follows the transfer
 to completion. Closing it never stops a transfer; **Activity** keeps showing it,
 and selecting a row reopens it. Preparing shows current estimates, minimum
-proceeds, fees and withdrawal options. It does not sign or broadcast.
-**Confirm** signs the exact transaction returned by SDP. The demo's server sends
-its base64-encoded `signedTransaction` with the reviewed action ID and version
-to `/v1/operations/{id}/submit`. Submit returns `202` when work is durably
-accepted. SDP broadcasts and tracks settlement asynchronously. A queue request
-escrows shares; completion requires a verified payout or return of shares.
-Returned shares show as recovery, with no payout to checking.
+proceeds and fees. A withdrawal comes back already prepared on SDP's route, the
+instant one when it's open; a delayed route says it pays out later, and a queued
+one adds its `discountBps` and `fillWindowSeconds`. Preparing does not sign or
+broadcast. **Confirm** signs the exact transaction returned by SDP. The demo's
+server sends its base64-encoded `signedTransaction` with the reviewed action ID
+and version to `/v1/operations/{id}/submit`. Submit returns `202` when work is
+durably accepted. SDP broadcasts and tracks settlement asynchronously. A queue
+request escrows shares; completion requires a verified payout or return of
+shares. Returned shares show as recovery, with no payout to checking.
 
 Checking is the wallet's observed token balance. Savings uses SDP's observed
 position value, with unavailable values left unknown. Discovery cannot establish

@@ -1,5 +1,6 @@
 import { MOVEMENTS } from "@sdp/types/movements";
 import {
+  type OperationOption,
   preparedWithdrawalOption,
   refreshOperationSchema,
   submitOperationSchema,
@@ -49,6 +50,29 @@ import {
 interface AuthorizedOperation {
   record: OperationRecord;
   preparation: AuthorizedEarnPreparation | null;
+}
+
+/**
+ * The route a refresh prepares: the advertised option the caller picked, else the route the
+ * operation already holds. Picking is refused while nothing is advertised to pick from.
+ */
+function refreshedWithdrawalRoute(
+  record: OperationRecord,
+  optionId: string | undefined
+): OperationOption | undefined {
+  const { intent, nextAction, terms } = record.operation;
+  if (nextAction?.type === "select_option" && optionId === undefined)
+    throw badRequest("Choose one of the advertised withdrawal options");
+  if (optionId === undefined)
+    return intent.kind === "earn.withdraw"
+      ? (preparedWithdrawalOption(record.operation) ?? undefined)
+      : undefined;
+  const option =
+    intent.kind === "earn.withdraw"
+      ? terms.options.find((candidate) => candidate.id === optionId)
+      : undefined;
+  if (option === undefined) throw badRequest("Operation option is not advertised for selection");
+  return option;
 }
 
 /** The custody wallet that signs a stored operation, or null for an owner address. */
@@ -205,15 +229,7 @@ operations.post(
     assertReviewedOperationAction(record, body);
     const service = createOperationsService(c.env);
     await service.repository.requireRefreshablePreparation(record.scope, record.operation.id, body);
-    const choosingOption = record.operation.nextAction?.type === "select_option";
-    if (choosingOption && body.optionId === undefined)
-      throw badRequest("Choose one of the advertised withdrawal options");
-    if (
-      body.optionId !== undefined &&
-      (!choosingOption ||
-        !record.operation.terms.options.some((option) => option.id === body.optionId))
-    )
-      throw badRequest("Operation option is not advertised for selection");
+    const route = refreshedWithdrawalRoute(record, body.optionId);
     if (preparation === null) throw badRequest("Operation has no refreshable action");
     await admitOperationStart(c, record);
     const attempt = await service.repository.getAttempt(record.scope, record.operation.id);
@@ -239,14 +255,7 @@ operations.post(
     if (MOVEMENTS[record.operation.kind].kind === "start") {
       await enforceMeteredQuota(c, { name: "earn-provider-read", actorMax: 60, orgMax: 240 });
     }
-    const prepared = await prepareEarnStrategyAction(
-      c,
-      preparation,
-      body.optionId ??
-        (record.operation.intent.kind === "earn.withdraw"
-          ? preparedWithdrawalOption(record.operation)?.id
-          : undefined)
-    );
+    const prepared = await prepareEarnStrategyAction(c, preparation, route);
     const evidence = proposalAttempt
       ? { kind: "resolved_attempt" as const, resourceRef: reference }
       : { kind: "never_dispatched" as const };

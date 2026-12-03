@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SDP_ENVIRONMENTS } from "./api-keys";
 import { EARN_SWAP_MAX_SLIPPAGE_BPS } from "./earn";
+import { EARN_WITHDRAWAL_SETTLEMENTS } from "./earn-withdrawal-routes";
 import { normalizeDecimalString } from "./idempotency";
 
 /** Lifecycle of one economic intent, independent of its transaction attempts. */
@@ -148,9 +149,11 @@ export const operationIntentSchema = z.discriminatedUnion("kind", [
     amount: operationWithdrawalAmountSchema,
     slippageBps: z.number().int().min(0).max(EARN_SWAP_MAX_SLIPPAGE_BPS).optional(),
     feePayer: identifier.optional(),
+    // Any id parses here, so a row naming a route a later revision adds still reads; requests
+    // take the exit ids.
     route: identifier
       .optional()
-      .describe("Not accepted yet. A withdrawal will be able to name the exit to prepare."),
+      .describe("The exit the withdrawal request named, when it named one."),
   }),
 ]);
 
@@ -183,36 +186,58 @@ export const operationTermsSchema = z.strictObject({
   options: z
     .array(
       z.strictObject({
-        id: identifier,
+        id: identifier.describe(
+          "The route's id: pass it as optionId to /refresh, or an exit's id as route to POST /v1/earn/withdraw."
+        ),
         label: z.string().min(1).max(256),
-        settlement: z.enum(["instant", "delayed"]),
-        estimatedSeconds: z.number().int().nonnegative().nullable(),
-        mechanism: identifier.optional(),
+        settlement: z
+          .enum(EARN_WITHDRAWAL_SETTLEMENTS)
+          .describe(
+            "instant pays out in the withdrawal's own transaction. delayed files a request or order that pays out later."
+          ),
+        estimatedSeconds: z
+          .number()
+          .int()
+          .nonnegative()
+          .nullable()
+          .describe(
+            "The soonest a delayed route can start paying out, in seconds, when the provider states it. null when it doesn't."
+          ),
+        mechanism: identifier
+          .optional()
+          .describe(
+            "The kind of route: direct, provider_order, operator_redemption, solver_queue, recover_expired_escrow or release_current_redemption."
+          ),
         amount: operationAmountSchema.optional(),
         minimum: operationAmountSchema.nullable().optional(),
-        // Optional: only a queued withdrawal will carry them.
+        // Optional: only a queued withdrawal carries them.
         discountBps: z
           .number()
           .int()
           .nonnegative()
           .optional()
-          .describe("Not returned yet. A queued withdrawal will carry its solver discount here."),
+          .describe(
+            "For a queued withdrawal (solver_queue), the discount a solver takes to fill the request, in basis points: 25 is 0.25%. amount is already net of it. Absent for every other route."
+          ),
         fillWindowSeconds: z
           .number()
           .int()
           .nonnegative()
           .optional()
           .describe(
-            "Not returned yet. A queued withdrawal will carry how long solvers have to fill it here."
+            "For a queued withdrawal, how long solvers have to fill the request once it matures (estimatedSeconds after it lands), in seconds. An unfilled request then expires, and its shares come back through recover_expired_escrow. Absent for every other route."
           ),
       })
     )
-    .max(32),
+    .max(32)
+    .describe(
+      "For a withdrawal, every route it can take right now. A prepared withdrawal lists its own route first; the others are alternatives you can prepare instead."
+    ),
   // Optional: operations prepared before it hold their prepared option alone.
   selectedOptionId: identifier
     .optional()
     .describe(
-      "Not returned yet. Until it is, a prepared withdrawal's route is its only terms.options entry."
+      "For a prepared withdrawal, the id of the option its transaction takes. Absent while the withdrawal waits for you to choose (select_option)."
     ),
 });
 
@@ -252,7 +277,7 @@ export const operationNextActionSchema = z.discriminatedUnion("type", [
   z
     .strictObject({ type: z.literal("select_option") })
     .describe(
-      "Choose an id from terms.options and call /refresh with it as optionId and the current actionId and version. Review the returned transaction before submitting."
+      "The position holds a recovery (expired escrow or a pending redemption), which pays nothing, so SDP doesn't pick for you. Choose an id from terms.options and call /refresh with it as optionId and the current actionId and version. Review the returned transaction before submitting."
     ),
   z
     .strictObject({ type: z.literal("refresh") })
@@ -334,7 +359,13 @@ export const submitOperationSchema = z.strictObject({
 /** Preparation stays bound to the current review; route selection never submits. */
 export const refreshOperationSchema = submitOperationSchema
   .omit({ signedTransaction: true })
-  .extend({ optionId: identifier.optional() });
+  .extend({
+    optionId: identifier
+      .optional()
+      .describe(
+        "An id from terms.options: the route to prepare instead of the current one. Required while nextAction is select_option. An owner wallet that already holds the transaction can't switch here; prepare a new withdrawal with route instead."
+      ),
+  });
 
 /** Shared response for preparation, submission, refresh and cancellation. */
 export const operationResponseSchema = z.strictObject({ operation: operationSchema });

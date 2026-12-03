@@ -1,7 +1,8 @@
 "use client";
 
-import { motion, useIsPresent } from "motion/react";
+import { motion, useIsPresent, useReducedMotion } from "motion/react";
 import { type ReactNode, useLayoutEffect, useRef, useState } from "react";
+import { REVEAL_TRANSITION } from "./motion";
 
 interface HeightRevealProps {
   children: ReactNode;
@@ -16,12 +17,19 @@ interface HeightRevealProps {
 //   2. The actual content fades/slides in on its own layer via `transform`
 //      + `opacity` — both compositor-only properties — so the visible motion is
 //      GPU-driven rather than riding the height interpolation.
-export function HeightReveal({ children, durationSeconds = 0.3 }: HeightRevealProps) {
+export function HeightReveal({
+  children,
+  durationSeconds = REVEAL_TRANSITION.duration,
+}: HeightRevealProps) {
   const contentRef = useRef<HTMLDivElement>(null);
   const [contentHeight, setContentHeight] = useState(0);
   // AnimatePresence keeps closing content mounted through its exit, so `inert` keeps focus and
   // assistive technology out of controls that are about to unmount.
   const isPresent = useIsPresent();
+  // Under reduced motion the panel opens and closes at once.
+  const transition = useReducedMotion()
+    ? { duration: 0 }
+    : { duration: durationSeconds, ease: REVEAL_TRANSITION.ease };
 
   // Measure before paint (not `useEffect`) so the first open commits the real
   // target height in one render, instead of painting a clipped height-0 frame
@@ -43,15 +51,13 @@ export function HeightReveal({ children, durationSeconds = 0.3 }: HeightRevealPr
     return () => observer.disconnect();
   }, []);
 
-  const ease = [0.25, 0.1, 0.25, 1] as const;
-
   return (
     <motion.div
       initial={{ height: 0 }}
       animate={{ height: contentHeight }}
       exit={{ height: 0 }}
       inert={!isPresent}
-      transition={{ duration: durationSeconds, ease }}
+      transition={transition}
       // `contain` keeps the height change from reflowing siblings' internals;
       // `willChange` promotes the box so the browser can composite it.
       style={{ overflow: "hidden", contain: "layout paint", willChange: "height" }}
@@ -61,7 +67,7 @@ export function HeightReveal({ children, durationSeconds = 0.3 }: HeightRevealPr
         initial={{ opacity: 0, y: -8 }}
         animate={{ opacity: 1, y: 0 }}
         exit={{ opacity: 0, y: -8 }}
-        transition={{ duration: durationSeconds, ease }}
+        transition={transition}
         style={{ willChange: "transform, opacity" }}
       >
         {children}

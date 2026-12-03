@@ -2,9 +2,10 @@
 
 Execution adapter for Hastra PRIME on Solana. The catalogue half lives in
 `@sdp/earn`; this package owns live state validation, raw v0.0.6 Anchor
-instructions, positions, and both exit paths. The API exposes the
-operator-completed par redemption by default; the Jupiter DEX builder remains
-available only when the deployment opts in.
+instructions, positions, and both exit paths. By default the API offers only
+the operator-completed par redemption. A deployment that opts into the Jupiter
+DEX builder gets it as the instant route SDP prepares first (ADR 0013), with
+par redemption one `route` away.
 
 ## Layout
 
@@ -66,6 +67,7 @@ on failure. `resetHastraReadCaches()` is the test seam for both memories.
   bounded retry; Hastra retains amount parsing, instruction checks and errors.
   The API advertises and builds it only when `EARN_HASTRA_DEX_EXIT_ENABLED` is
   truthy and `JUPITER_SWAP_API_KEY` is configured; the flag is off by default.
+  Once on, it outranks par redemption as the instant route.
 - Default par redemption is a separate capability: PRIME -> wYLDS followed by
   `vault-mint.request_redeem`. Hastra delegates, rather than burns, wYLDS at
   request time. An operator later burns it and pays USDC. There is no

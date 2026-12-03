@@ -515,6 +515,25 @@ describe("buildWalletDepositTransaction", () => {
     });
   });
 
+  it.each([
+    ["SWAP_UNAVAILABLE", 503],
+    ["SWAP_REFUSED", 400],
+  ])("answers a deposit quote's %s with %i, as a build's", async (code, statusCode) => {
+    // A quote-capable vault-direct client, so the deposit quotes before it builds.
+    resolveVaultDirectClient.mockReturnValue({
+      buildVaultDeposit,
+      readVaultPositions: vi.fn(),
+      sponsoredPrograms: vi.fn(() => []),
+      quoteVaultDeposit: vi.fn(async () => {
+        throw Object.assign(new Error("Jupiter can't route this swap right now."), { code });
+      }),
+    });
+    await expect(
+      buildWalletDepositTransaction(env, depositInput({ slippageBps: 50 }))
+    ).rejects.toMatchObject({ statusCode });
+    expect(buildVaultDeposit).not.toHaveBeenCalled();
+  });
+
   it("refuses a failed simulation before persisting anything", async () => {
     simulateVaultPlan.mockResolvedValue({ ok: false, error: "InstructionError", logs: [] });
     await expect(buildWalletDepositTransaction(env, depositInput())).rejects.toMatchObject({
@@ -541,6 +560,44 @@ describe("buildWalletDepositTransaction", () => {
       });
     }
   );
+});
+
+describe("buildWalletWithdrawalTransaction", () => {
+  it("marks a token shortfall for preparation to classify, in its balance words", async () => {
+    simulateVaultPlan.mockResolvedValue({
+      ok: false,
+      error: "a token account does not hold enough tokens for this transaction.",
+      fault: "caller",
+      raw: '{"InstructionError":[1,{"Custom":1}]}',
+      logs: ["Program log: Error: insufficient funds"],
+    });
+    const attempt = buildWalletWithdrawalTransaction(
+      env,
+      withdrawalInput("discovered", { positionId: null, strategyId: "strategy_ext_test" })
+    );
+    await expect(attempt).rejects.toBeInstanceOf(service.WithdrawalTokenShortfall);
+    await expect(attempt).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message:
+        "Vault withdrawal simulation failed: a token account does not hold enough tokens for this transaction.",
+      details: { simulation: '{"InstructionError":[1,{"Custom":1}]}' },
+    });
+  });
+
+  it("leaves any other failed simulation an ordinary refusal", async () => {
+    simulateVaultPlan.mockResolvedValue({
+      ok: false,
+      error: "instruction at index 1 was rejected",
+      fault: "caller",
+      logs: [],
+    });
+    await expect(
+      buildWalletWithdrawalTransaction(
+        env,
+        withdrawalInput("discovered", { positionId: null, strategyId: "strategy_ext_test" })
+      )
+    ).rejects.toSatisfy((error: unknown) => !(error instanceof service.WithdrawalTokenShortfall));
+  });
 });
 
 describe("buildWalletDepositTransaction (swap-funded)", () => {

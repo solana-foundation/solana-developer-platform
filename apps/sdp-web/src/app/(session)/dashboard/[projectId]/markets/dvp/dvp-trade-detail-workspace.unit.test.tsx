@@ -12,6 +12,7 @@ import { fireEvent, render, waitFor, within } from "@testing-library/react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { stubResizeObserver } from "@/test/resize-observer";
 import {
   LEG_ESCROW_A,
   LEG_ESCROW_B,
@@ -28,14 +29,8 @@ import { DvpTradeDetailWorkspace } from "./dvp-trade-detail-workspace";
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
 // The on-chain details slide open through HeightReveal, which measures itself
-// with a ResizeObserver jsdom does not ship.
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    disconnect() {}
-  }
-);
+// with a ResizeObserver.
+stubResizeObserver();
 afterEach(() => {
   document.body.innerHTML = "";
   vi.restoreAllMocks();

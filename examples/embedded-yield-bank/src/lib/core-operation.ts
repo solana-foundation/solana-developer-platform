@@ -84,8 +84,13 @@ export const coreOperationSchema = z.looseObject({
         id: z.string(),
         label: z.string(),
         settlement: z.enum(["instant", "delayed"]),
+        /** A queued withdrawal's terms: the solver's discount and fill window. */
+        discountBps: z.number().optional(),
+        fillWindowSeconds: z.number().optional(),
       })
     ),
+    /** The option a prepared withdrawal takes; older API revisions leave it out. */
+    selectedOptionId: z.string().optional(),
   }),
   resourceRef: z.object({ kind: z.string(), id: z.string() }).nullable(),
   result: z
@@ -109,6 +114,19 @@ export const coreOperationSchema = z.looseObject({
 });
 
 export type EarnOperation = z.infer<typeof coreOperationSchema>;
+
+/**
+ * The option a prepared withdrawal takes: the one `terms.selectedOptionId` names, else the only
+ * option of one prepared before that field. A withdrawal waiting on `select_option` takes none.
+ */
+export function preparedRoute(operation: EarnOperation) {
+  if (operation.nextAction?.type === "select_option") return null;
+  const { options, selectedOptionId } = operation.terms;
+  if (selectedOptionId !== undefined)
+    return options.find((option) => option.id === selectedOptionId) ?? null;
+  const [only, ...others] = options;
+  return only !== undefined && others.length === 0 ? only : null;
+}
 
 export type OperationStatus = EarnOperation["status"];
 

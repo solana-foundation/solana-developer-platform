@@ -1,12 +1,14 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import type { Operation, OperationOption } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
-import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { EarnApiError } from "@/lib/earn-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import { stubResizeObserver } from "@/test/resize-observer";
 import * as fundingWallets from "./deposit/earn-funding-wallets";
 import { EarnCoreActionModal, EarnOperationReview } from "./earn-core-action-modal";
 import type { StrategyForDetails } from "./strategy-details-sections";
@@ -22,6 +24,8 @@ vi.mock("@/i18n/provider", () => ({
   useLocale: () => "en",
   useTranslations: () => (key: string) => key.split(".").at(-1),
 }));
+// Other routes slide open through HeightReveal, which measures itself with a ResizeObserver.
+stubResizeObserver();
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => ({ selectedProjectId: "project" }),
 }));
@@ -216,6 +220,44 @@ describe("Earn operation review", () => {
     expect(mocks.submit).toHaveBeenCalledOnce();
   });
 
+  it("offers the routes still open when SDP's own pick can't be built", async () => {
+    mocks.withdraw.mockRejectedValueOnce(
+      new EarnApiError(400, "BAD_REQUEST", "The vault can't pay this withdrawal now", undefined, {
+        reason: "withdrawal_route_unavailable",
+        route: "direct",
+        routes: ["solver_queue"],
+      })
+    );
+    mocks.withdraw.mockResolvedValueOnce(operation({ kind: "earn.withdraw" }));
+    render(
+      <EarnCoreActionModal
+        kind="withdraw"
+        position={escrowedPosition}
+        defaultWithdrawAll
+        onClose={vi.fn()}
+      />
+    );
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
+    expect(screen.getByText("The vault can't pay this withdrawal now")).toBeDefined();
+    // The open routes become buttons; SDP's refused pick isn't offered again.
+    const offered = within(screen.getByRole("group", { name: "openRoutesLead" }));
+    expect(offered.getAllByRole("button").map((button) => button.textContent)).toEqual([
+      "solver_queue",
+    ]);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "solver_queue" })));
+    expect(mocks.withdraw).toHaveBeenCalledTimes(2);
+    expect(mocks.withdraw.mock.calls[0]?.[0]).not.toHaveProperty("route");
+    expect(mocks.withdraw.mock.calls[1]?.[0]).toEqual({
+      positionId: "position",
+      amount: { kind: "all" },
+      slippageBps: 50,
+      route: "solver_queue",
+    });
+    // A named route is a different request, so it never reuses the refused one's key.
+    expect(mocks.withdraw.mock.calls[1]?.[1]).not.toBe(mocks.withdraw.mock.calls[0]?.[1]);
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
+
   it("keeps an intermediate-All body and key through live balance changes and remounts", async () => {
     mocks.withdraw.mockRejectedValue(new Error("Response outcome unknown"));
     const view = render(
@@ -356,10 +398,9 @@ describe("Earn operation review", () => {
       expect.any(String)
     );
     const user = userEvent.setup();
-    await user.click(screen.getByRole("combobox", { name: "route" }));
-    await user.click(
-      await screen.findByRole("option", { name: "Recover expired escrowed shares" })
-    );
+    // A recovery pays nothing, so it waits as an explicit choice even when it's the only route.
+    expect(screen.getByRole("group", { name: "chooseRoute" })).toBeDefined();
+    await user.click(screen.getByRole("button", { name: /^recover_expired_escrow/ }));
     expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
       "operation",
       { actionId: "action", version: 1, optionId: "recover_expired_escrow:request" },
@@ -509,6 +550,8 @@ describe("Earn operation review", () => {
     mocks.refresh.mockRejectedValueOnce(new Error("Preparation unavailable"));
     mocks.refresh.mockResolvedValueOnce(operation({ actionId: "selected", version: 2 }));
     const choice = operation({
+      kind: "earn.withdraw",
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
       nextAction: { type: "select_option" },
       terms: {
         expiresAt: null,
@@ -533,12 +576,12 @@ describe("Earn operation review", () => {
     });
     render(<EarnOperationReview operation={choice} />);
     const user = userEvent.setup();
-    await user.click(screen.getByRole("combobox", { name: "route" }));
-    await user.click(await screen.findByRole("option", { name: "Standard withdrawal" }));
+    await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(screen.getByText("Preparation unavailable")).toBeDefined();
-    expect(screen.getByRole("combobox", { name: "route" }).textContent).toContain("chooseRoute");
-    await user.click(screen.getByRole("combobox", { name: "route" }));
-    await user.click(await screen.findByRole("option", { name: "Standard withdrawal" }));
+    expect(
+      screen.getByRole("button", { name: /^Standard withdrawal/ }).getAttribute("aria-pressed")
+    ).toBe("false");
+    await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(mocks.refresh).toHaveBeenCalledTimes(2);
     expect(mocks.refresh.mock.calls[0]).toEqual(mocks.refresh.mock.calls[1]);
     expect(mocks.submit).not.toHaveBeenCalled();
@@ -580,15 +623,16 @@ describe("Earn operation review", () => {
     const view = render(<EarnOperationReview operation={choice} onUpdated={updated} />);
     expect(screen.queryByRole("button", { name: "submit" })).toBeNull();
     const user = userEvent.setup();
-    await user.click(screen.getByRole("combobox", { name: "route" }));
-    await user.click(await screen.findByRole("option", { name: "Standard withdrawal" }));
+    await user.click(screen.getByRole("button", { name: /^Standard withdrawal/ }));
     expect(mocks.refresh).toHaveBeenCalledWith(
       "operation",
       { actionId: "action", version: 1, optionId: "delayed" },
       expect.any(String)
     );
     expect(mocks.submit).not.toHaveBeenCalled();
-    expect(screen.getByRole("combobox", { name: "route" }).hasAttribute("disabled")).toBe(true);
+    expect(screen.getByRole("button", { name: /^Standard withdrawal/ }).matches(":disabled")).toBe(
+      true
+    );
     const prepared = operation({
       ...choice,
       actionId: "selected-action",
@@ -614,6 +658,195 @@ describe("Earn operation review", () => {
       { actionId: "selected-action", version: 2 },
       expect.any(String)
     );
+  });
+
+  it("names the route SDP prepared and keeps the other routes one quiet step away", async () => {
+    const instant = {
+      id: "direct",
+      label: "Instant withdrawal",
+      settlement: "instant" as const,
+      estimatedSeconds: null,
+      mechanism: "direct",
+      amount: { mint: "token", value: "25.81" },
+      minimum: { mint: "token", value: "25.68" },
+    };
+    const queue = {
+      id: "solver_queue",
+      label: "Queued withdrawal",
+      settlement: "delayed" as const,
+      estimatedSeconds: 86400,
+      mechanism: "solver_queue",
+      amount: { mint: "token", value: "25.80" },
+      minimum: null,
+      discountBps: 25,
+      fillWindowSeconds: 259200,
+    };
+    const prepared = operation({
+      kind: "earn.withdraw",
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      nextAction: { type: "submit" },
+      terms: {
+        description: "Instant withdrawal",
+        expiresAt: null,
+        estimate: instant.amount,
+        minimum: instant.minimum,
+        fees: null,
+        options: [instant, queue],
+        selectedOptionId: "direct",
+      },
+    });
+    mocks.refresh.mockResolvedValue(
+      operation({
+        ...prepared,
+        actionId: "queued-action",
+        version: 2,
+        terms: { ...prepared.terms, options: [queue, instant], selectedOptionId: "solver_queue" },
+      })
+    );
+    const view = render(<EarnOperationReview operation={prepared} />);
+    // The route row replaces the API's bare label, which isn't repeated above it.
+    expect(screen.getByText("direct · routePaysNow")).toBeDefined();
+    expect(screen.queryByText("Instant withdrawal")).toBeNull();
+    const disclosure = screen.getByRole("button", { name: "otherRoutes" });
+    expect(disclosure.getAttribute("aria-expanded")).toBe("false");
+    expect(screen.queryByRole("button", { name: /^solver_queue/ })).toBeNull();
+    const user = userEvent.setup();
+    await user.click(disclosure);
+    expect(disclosure.getAttribute("aria-expanded")).toBe("true");
+    const direct = screen.getByRole("button", { name: /^direct/ });
+    expect(direct.getAttribute("aria-pressed")).toBe("true");
+    // A queue's card says what it costs and how long solvers have, before it's chosen.
+    expect(
+      within(screen.getByRole("button", { name: /^solver_queue/ })).getByText(
+        "routePaysAfter · routeDiscount · routeFillWindow"
+      )
+    ).toBeDefined();
+    // Pressing the prepared route again re-prepares nothing.
+    await user.click(direct);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    // An arrow key only moves focus; a route commits on an explicit press.
+    direct.focus();
+    await user.keyboard("{ArrowDown}");
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    await user.click(screen.getByRole("button", { name: /^solver_queue/ }));
+    expect(mocks.refresh).toHaveBeenCalledExactlyOnceWith(
+      "operation",
+      { actionId: "action", version: 1, optionId: "solver_queue" },
+      expect.any(String)
+    );
+    expect(mocks.submit).not.toHaveBeenCalled();
+    view.rerender(
+      <EarnOperationReview
+        operation={operation({
+          ...prepared,
+          actionId: "queued-action",
+          version: 2,
+          terms: { ...prepared.terms, options: [queue, instant], selectedOptionId: "solver_queue" },
+        })}
+      />
+    );
+    expect(
+      screen.getByText("solver_queue · routePaysAfter · routeDiscount · routeFillWindow")
+    ).toBeDefined();
+    // The API lists the prepared route first; the cards keep their places and the dot moves.
+    const cards = within(screen.getByRole("group", { name: "otherRoutes" })).getAllByRole("button");
+    expect(cards.map((card) => card.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
+    expect(cards[1]?.textContent?.startsWith("solver_queue")).toBe(true);
+  });
+
+  it("keeps a description that says more than the prepared route's name", () => {
+    // A queue prepared before its terms had fields carries them in its label.
+    const queue = {
+      id: "solver_queue",
+      label: "Queued withdrawal (25 bps discount, 3-day window)",
+      settlement: "delayed" as const,
+      estimatedSeconds: 86400,
+      mechanism: "solver_queue",
+    };
+    const release = {
+      id: "release_current_redemption",
+      label: "Release current pending redemption",
+      settlement: "instant" as const,
+      estimatedSeconds: null,
+      mechanism: "release_current_redemption",
+    };
+    const consent = "Release the wallet's current pending redemption at execution.";
+    const preparedOn = (option: OperationOption, description: string) =>
+      operation({
+        kind: "earn.withdraw",
+        intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+        terms: {
+          description,
+          expiresAt: null,
+          estimate: null,
+          minimum: null,
+          fees: null,
+          options: [option],
+          selectedOptionId: option.id,
+        },
+      });
+    render(<EarnOperationReview operation={preparedOn(queue, queue.label)} />);
+    expect(screen.getByText(queue.label)).toBeDefined();
+    cleanup();
+    render(<EarnOperationReview operation={preparedOn(release, consent)} />);
+    expect(screen.getByText(consent)).toBeDefined();
+    cleanup();
+    // A current queue names only its route; its terms sit in the Route row.
+    const current = {
+      ...queue,
+      label: "Queued withdrawal",
+      discountBps: 25,
+      fillWindowSeconds: 259200,
+    };
+    render(<EarnOperationReview operation={preparedOn(current, current.label)} />);
+    expect(screen.queryByText("Queued withdrawal")).toBeNull();
+    expect(
+      screen.getByText("solver_queue · routePaysAfter · routeDiscount · routeFillWindow")
+    ).toBeDefined();
+  });
+
+  it("offers no switch where SDP can't replace the transaction or nothing else is open", () => {
+    const instant = {
+      id: "direct",
+      label: "Instant withdrawal",
+      settlement: "instant" as const,
+      estimatedSeconds: null,
+      mechanism: "direct",
+    };
+    const terms = {
+      expiresAt: null,
+      estimate: null,
+      minimum: null,
+      fees: null,
+      selectedOptionId: "direct",
+    };
+    const ownerHeld = operation({
+      kind: "earn.withdraw",
+      intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+      nextAction: {
+        type: "sign_transaction",
+        transaction: "AQ==",
+        lastValidBlockHeight: "100",
+        expiresAt: null,
+      },
+      terms: {
+        ...terms,
+        options: [instant, { ...instant, id: "solver_queue", mechanism: "solver_queue" }],
+      },
+    });
+    const view = render(<EarnOperationReview operation={ownerHeld} />);
+    expect(screen.queryByRole("button", { name: "otherRoutes" })).toBeNull();
+    view.rerender(
+      <EarnOperationReview
+        operation={operation({
+          ...ownerHeld,
+          nextAction: { type: "submit" },
+          terms: { ...terms, options: [instant] },
+        })}
+      />
+    );
+    expect(screen.getByText("direct · routePaysNow")).toBeDefined();
+    expect(screen.queryByRole("button", { name: "otherRoutes" })).toBeNull();
   });
 
   it("prepares live terms before a separate submission confirmation", async () => {

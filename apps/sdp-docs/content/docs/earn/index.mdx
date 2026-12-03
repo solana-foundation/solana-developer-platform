@@ -43,8 +43,8 @@ returns.
 | [`GET /v1/operations`](/docs/reference/api/earn/list-operations) | Lists a wallet's deposits and withdrawals. |
 | [`GET /v1/operations/{operationId}`](/docs/reference/api/earn/get-operation) | Reads one operation's status and next action. |
 | [`POST /v1/operations/{operationId}/submit`](/docs/reference/api/earn/submit-operation) | Sends the signed transaction. |
-| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Prepares the withdrawal route you choose, before you sign. |
-| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels a withdrawal that is still waiting for a route choice. |
+| [`POST /v1/operations/{operationId}/refresh`](/docs/reference/api/earn/refresh-operation) | Prepares new terms, or another withdrawal route, before you sign. |
+| [`POST /v1/operations/{operationId}/cancel`](/docs/reference/api/earn/cancel-operation) | Cancels a preparation before it's submitted, while `canCancel` is `true`. |
 
 ## Guides
 
@@ -76,7 +76,7 @@ returns.
 
 - [Withdraw funds](/docs/earn/withdrawals)
 
-  Choose an exit route and track the payout.
+  Withdraw on the best route, or take another, and track the payout.
 
 - [Embedded Yield](/docs/guides/embedded-yield)
 
