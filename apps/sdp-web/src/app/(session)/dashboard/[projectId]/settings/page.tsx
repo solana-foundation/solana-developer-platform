@@ -19,7 +19,7 @@ function resolveMembersPage(value: string | string[] | undefined): number {
 }
 
 /**
- * Organization settings, as tabs. General: the organization's name and ID, the quick start for
+ * Organization settings, as tabs. General: the organization's name and ID (admins rename it), the quick start for
  * API key managers, mainnet access and email alerts for admins, and leaving for everyone else.
  * Members, for admins: inviting and the member list. Security, for admins: the API-key IP
  * allowlist.
@@ -47,7 +47,7 @@ export default async function SettingsPage({
     <SettingsWorkspace
       general={
         <div className="@container flex w-full flex-col gap-2.5">
-          <OrganizationDetailsSection />
+          <OrganizationDetailsSection canRename={canManageOrgSettings} />
           {canManageApiKeys ? <DashboardQuickStart variant="settings" /> : null}
           {canManageOrgSettings ? <MainnetAccessSection /> : null}
           {canManageOrgSettings ? <OrganizationAlertEmailsSection /> : null}

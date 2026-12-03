@@ -713,6 +713,13 @@
     },
     "detailsTitle": "Details",
     "name": "Name",
+    "rename": "Rename",
+    "save": "Save",
+    "cancel": "Cancel",
+    "renamed": "Organization renamed",
+    "renamedSwitcherStale": "Organization renamed. Reload the page to see the new name in the organization switcher.",
+    "renameFailed": "Could not rename the organization: {error}",
+    "loadFailed": "Could not load the organization: {error}",
     "dangerZoneTitle": "Danger zone"
   },
   "account": {

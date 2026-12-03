@@ -127,6 +127,14 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
     throw badRequest("No valid updates provided");
   }
 
+  // Resolved before the transaction: an organization Clerk does not know is refused before
+  // anything commits, not after its rename already has.
+  const clerkOrganizationId =
+    body.name === undefined ? null : await findClerkOrganizationId(getDb(c.env), orgId);
+  if (body.name !== undefined && clerkOrganizationId === null) {
+    throw badRequest("Organization is not linked to Clerk");
+  }
+
   // Settings are one JSON column patched by read-merge-write. Unsynchronized,
   // the second commit silently drops the first — an unrelated edit could revert
   // a just-installed allowlist. The row lock makes concurrent merges compose.
@@ -196,11 +204,7 @@ export const updateOrganization = async (c: ValidatedBodyContext<typeof updateOr
 
   // SDP owns the name (ADR 0012); Clerk's copy only labels the session's
   // organization switcher, so it follows the committed rename.
-  if (body.name !== undefined) {
-    const clerkOrganizationId = await findClerkOrganizationId(getDb(c.env), orgId);
-    if (clerkOrganizationId === null) {
-      throw badRequest("Organization is not linked to Clerk");
-    }
+  if (clerkOrganizationId !== null) {
     await new ClerkOrganizationsService(c.env).updateOrganizationName({
       organizationId: clerkOrganizationId,
       name: org.name,

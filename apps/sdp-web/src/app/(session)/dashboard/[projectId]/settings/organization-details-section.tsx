@@ -1,28 +1,35 @@
-"use client";
+import { auth } from "@clerk/nextjs/server";
+import { RecordSection } from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
+import { getTranslations } from "@/i18n/server";
+import { OrganizationDetails } from "./organization-details";
+import { loadOrganizationName } from "./organization-settings-load";
 
-import { useOrganization } from "@clerk/nextjs";
-import {
-  RecordList,
-  RecordRow,
-  RecordSection,
-} from "@/app/(session)/dashboard/[projectId]/payments/payments-record";
-import { useTranslations } from "@/i18n/provider";
+/** The organization's name, as SDP stores it, and its ID. Admins rename it here. */
+export async function OrganizationDetailsSection({ canRename }: { canRename: boolean }) {
+  const [{ orgId }, t, organization] = await Promise.all([
+    auth(),
+    getTranslations(),
+    loadOrganizationName(),
+  ]);
 
-export function OrganizationDetailsSection() {
-  const t = useTranslations();
-  const { organization } = useOrganization();
-
-  if (!organization) {
+  if (!orgId) {
     return null;
   }
+  if (!organization.ok) {
+    return (
+      <RecordSection title={t("Shared.organizationSettings.detailsTitle")}>
+        <p className="text-body text-error" role="alert">
+          {t("Shared.organizationSettings.loadFailed", { error: organization.error })}
+        </p>
+      </RecordSection>
+    );
+  }
   return (
-    <RecordSection title={t("Shared.organizationSettings.detailsTitle")}>
-      <RecordList>
-        <RecordRow label={t("Shared.organizationSettings.name")}>{organization.name}</RecordRow>
-        <RecordRow label={t("Shared.SharedComponents.organizationId")} copy={organization.id}>
-          <span className="tabular-nums">{organization.id}</span>
-        </RecordRow>
-      </RecordList>
-    </RecordSection>
+    <OrganizationDetails
+      organizationId={organization.organizationId}
+      clerkOrganizationId={orgId}
+      initialName={organization.name}
+      canRename={canRename}
+    />
   );
 }
