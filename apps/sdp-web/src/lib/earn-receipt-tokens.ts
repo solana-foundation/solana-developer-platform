@@ -3,6 +3,7 @@
 import type { EarnDiscoveryResponse } from "@sdp/types/earn-core";
 import { useParams } from "next/navigation";
 import useSWR from "swr";
+import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { useOptionalDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import { earnCoreClient } from "./earn-core-data";
 
@@ -62,8 +63,7 @@ export function useEarnReceiptTokens(): ReadonlyMap<string, string> {
   const workspace = useOptionalDashboardWorkspace();
   const projectId = useParams<{ projectId?: string }>()?.projectId;
   const earnOpen = workspace?.flags.markets === true && workspace.flags.earn;
-  // Keyed by project: each project reads its own cluster's catalogue.
-  const key = earnOpen && projectId ? ["earn-receipt-tokens", projectId] : null;
+  const key = earnOpen && projectId ? earnQueryKeys.receiptTokens(projectId) : null;
   const { data } = useSWR(key, readReceiptTokens, {
     revalidateOnFocus: false,
     dedupingInterval: 10 * 60_000,
