@@ -10,6 +10,7 @@ import {
   signatureStatusesReply,
 } from "@/test/helpers/cluster-rpc";
 import { syntheticAddress, syntheticSignature } from "@/test/helpers/parsed-transactions";
+import { required } from "@/test/helpers/required";
 import { requestDevnetFaucetAirdrop, requestDevnetStablecoinDrip } from "./devnet-faucet";
 
 const AIRDROP_SIGNATURE = syntheticSignature(1);
@@ -188,7 +189,8 @@ describe("requestDevnetStablecoinDrip", () => {
       asset: "usdc",
       status: "requested",
     });
-    const [, init = {}] = fetchMock.mock.calls[0] ?? [];
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const init = required(required(fetchMock.mock.calls[0])[1]);
     expect(new Headers(init.headers).get("Authorization")).toBe("Bearer TEST_API_KEY:id:secret");
   });
 
@@ -261,7 +263,9 @@ describe("requestDevnetStablecoinDrip from Paxos", () => {
       )
     ).resolves.toEqual({ asset, status: "requested" });
 
-    const [url, init = {}] = fetchMock.mock.calls[0] ?? [];
+    expect(fetchMock).toHaveBeenCalledOnce();
+    const [url, options] = required(fetchMock.mock.calls[0]);
+    const init = required(options);
     expect(String(url)).toBe("https://api.sandbox.paxos.com/v2/treasury/faucet/transfers");
     expect(new Headers(init.headers).has("Authorization")).toBe(false);
     expect(JSON.parse(String(init.body))).toEqual({

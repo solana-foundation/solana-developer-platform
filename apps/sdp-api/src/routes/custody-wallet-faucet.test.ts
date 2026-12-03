@@ -16,6 +16,7 @@ import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { syntheticSignature } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
+import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
 
@@ -226,8 +227,9 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
         data: { asset: "usdc", status: "requested" },
         meta: { requestId: expect.any(String), timestamp: expect.any(String) },
       });
-      expect(fetchMock).toHaveBeenCalledTimes(1);
-      const [url, init = {}] = fetchMock.mock.calls[0] ?? [];
+      expect(fetchMock).toHaveBeenCalledOnce();
+      const [url, options] = required(fetchMock.mock.calls[0]);
+      const init = required(options);
       expect(String(url)).toBe("https://api.circle.com/v1/faucet/drips");
       expect(JSON.parse(String(init.body))).toEqual({
         address: TEST_SOLANA_ADDRESSES.wallet1,
@@ -260,7 +262,9 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
 
       expect(response.status).toBe(200);
       expect((await response.json()).data).toEqual({ asset: "pyusd", status: "requested" });
-      const [url, init = {}] = fetchMock.mock.calls[0] ?? [];
+      expect(fetchMock).toHaveBeenCalledOnce();
+      const [url, options] = required(fetchMock.mock.calls[0]);
+      const init = required(options);
       expect(String(url)).toBe("https://api.sandbox.paxos.com/v2/treasury/faucet/transfers");
       expect(JSON.parse(String(init.body))).toEqual({
         token: "PYUSD",
