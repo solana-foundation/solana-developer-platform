@@ -1,9 +1,8 @@
 import type { ProposalStatus } from "@sdp/custody/provider";
-import { proposalsOf } from "./admitted-signer";
 import {
+  connectionProposals,
   neverCreates,
   type ProposalAccess,
-  proposalClient,
   proposalWallet,
   refuseMismatchedAnswer,
 } from "./admitted-transfer-proposer";
@@ -30,8 +29,7 @@ export interface SigningProposalObserver {
 export function signingProposalObserver(
   loadAccess: () => Promise<ProposalAccess>
 ): SigningProposalObserver {
-  const proposalsFor = async (access: ProposalAccess) =>
-    proposalsOf(await proposalClient(access, neverCreates));
+  const proposalsFor = (access: ProposalAccess) => connectionProposals(access, neverCreates);
   return {
     async status(externalId) {
       const access = await loadAccess();

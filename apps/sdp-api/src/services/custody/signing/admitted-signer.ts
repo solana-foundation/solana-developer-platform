@@ -114,7 +114,7 @@ export function walletSignerFactory(
  * is admitted, bounded, logged once and verified by the client; a failed call becomes the API's
  * error here, once.
  */
-export async function walletSigner({
+async function walletSigner({
   credential,
   custodyMode,
   requestDelayMs,

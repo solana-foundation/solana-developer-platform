@@ -21,7 +21,13 @@ import { address } from "@solana/kit";
 import { z } from "zod";
 import { AppError, badRequest, conflict, serviceUnavailable } from "@/lib/errors";
 import { type MoneyAdmissionDecision, MoneyMovementRefusedError } from "@/lib/money-admission";
-import { type CustodyTransfers, custodyClient, transfersOf } from "./admitted-signer";
+import {
+  type CustodyProposals,
+  type CustodyTransfers,
+  custodyClient,
+  proposalsOf,
+  transfersOf,
+} from "./admitted-signer";
 import { assertWalletMovementAdmitted } from "./signer-admission";
 
 /**
@@ -318,8 +324,16 @@ export async function neverCreates(): Promise<void> {
   throw new Error("This custody handle cannot create at the provider");
 }
 
+/** The Custody Proposal handlers of a Connection's BYOK credential. `admit` runs before every create. */
+export async function connectionProposals(
+  access: ProposalAccess,
+  admit: () => Promise<void>
+): Promise<CustodyProposals> {
+  return proposalsOf(await proposalClient(access, admit));
+}
+
 /** The custody client for a Connection's proposals and transfers, under its BYOK credential. */
-export function proposalClient(
+function proposalClient(
   access: ProposalAccess,
   admit: () => Promise<void>
 ): Promise<CustodyClient> {
