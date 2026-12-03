@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import type { Operation, OperationOption } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -747,6 +747,44 @@ describe("Earn operation review", () => {
     const cards = within(screen.getByRole("group", { name: "otherRoutes" })).getAllByRole("button");
     expect(cards.map((card) => card.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
     expect(cards[1]?.textContent?.startsWith("solver_queue")).toBe(true);
+  });
+
+  it("keeps a description that says more than the prepared route's name", () => {
+    // The queue's discount and fill window ride only in its label.
+    const queue = {
+      id: "solver_queue",
+      label: "Queued withdrawal (25 bps discount, 3-day window)",
+      settlement: "delayed" as const,
+      estimatedSeconds: 86400,
+      mechanism: "solver_queue",
+    };
+    const release = {
+      id: "release_current_redemption",
+      label: "Release current pending redemption",
+      settlement: "instant" as const,
+      estimatedSeconds: null,
+      mechanism: "release_current_redemption",
+    };
+    const consent = "Release the wallet's current pending redemption at execution.";
+    const preparedOn = (option: OperationOption, description: string) =>
+      operation({
+        kind: "earn.withdraw",
+        intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+        terms: {
+          description,
+          expiresAt: null,
+          estimate: null,
+          minimum: null,
+          fees: null,
+          options: [option],
+          selectedOptionId: option.id,
+        },
+      });
+    render(<EarnOperationReview operation={preparedOn(queue, queue.label)} />);
+    expect(screen.getByText(queue.label)).toBeDefined();
+    cleanup();
+    render(<EarnOperationReview operation={preparedOn(release, consent)} />);
+    expect(screen.getByText(consent)).toBeDefined();
   });
 
   it("offers no switch where SDP can't replace the transaction or nothing else is open", () => {
