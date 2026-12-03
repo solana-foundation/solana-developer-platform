@@ -15,6 +15,7 @@ import {
   requestDevnetStablecoinFaucetAction,
 } from "@/app/(session)/dashboard/[projectId]/wallets/actions";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
+import { BALANCE_WATCH_DELAYS_MS } from "@/app/(session)/dashboard/[projectId]/wallets/test-funds-balance-watch";
 import { useTranslations } from "@/i18n/provider";
 
 /**
@@ -76,12 +77,6 @@ const INITIAL_ROWS: Record<WalletFaucetAsset, RowState> = {
 };
 
 /**
- * When to re-read the wallet's balances after a request SDP could not wait on: an issuer sends on
- * its own schedule, usually within a minute. Bounded, so an issuer that never delivers stops it.
- */
-export const BALANCE_WATCH_DELAYS_MS = [5_000, 15_000, 30_000, 60_000] as const;
-
-/**
  * Devnet funds for a sandbox wallet: SOL from the cluster's airdrop, USDC and EURC from Circle's
  * faucet, PYUSD and USDG from Paxos's, each requested by SDP. Each row keeps its own state, so
  * one asset's refusal leaves the others usable. A refused request, whatever the cause, turns
@@ -107,13 +102,17 @@ export function GetTestFundsDialog({
   const [watch, setWatch] = useState(0);
 
   useEffect(() => {
-    if (watch === 0) return;
-    const timers = BALANCE_WATCH_DELAYS_MS.map((delay) =>
-      setTimeout(() => {
-        router.refresh();
-        void mutate(custodyQueryKeys.isWalletLiveDataKey);
-      }, delay)
-    );
+    const timers: ReturnType<typeof setTimeout>[] = [];
+    if (watch > 0) {
+      for (const delay of BALANCE_WATCH_DELAYS_MS) {
+        timers.push(
+          setTimeout(() => {
+            router.refresh();
+            void mutate(custodyQueryKeys.isWalletLiveDataKey);
+          }, delay)
+        );
+      }
+    }
     return () => {
       for (const timer of timers) clearTimeout(timer);
     };

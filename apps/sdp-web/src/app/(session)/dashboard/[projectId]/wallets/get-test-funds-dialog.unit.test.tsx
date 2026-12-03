@@ -7,7 +7,8 @@ import { stubClerkSession } from "@/test/clerk";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
 import { syntheticWalletAddress, walletsWorkspace } from "@/test/wallets";
 import * as custodyActions from "./actions";
-import { BALANCE_WATCH_DELAYS_MS, GetTestFundsDialog } from "./get-test-funds-dialog";
+import { GetTestFundsDialog } from "./get-test-funds-dialog";
+import { BALANCE_WATCH_DELAYS_MS } from "./test-funds-balance-watch";
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 
