@@ -1313,11 +1313,15 @@ function stagedProviderEntry(
 
 /**
  * Every family's entries for a project, in each family's provider tuple order.
+ * Earn lists only the providers on the Earn shelf: SDP does not offer the
+ * others, so they are left out rather than listed as unavailable. The gates
+ * never read this list, so a position in a provider the shelf dropped still
+ * exits (ADR 0002).
  *
  * @param env - Process environment naming the release channel.
  * @param facts - The project's environment and its organization's provider access.
  * @param family - The provider family.
- * @returns One entry per provider the deployment knows in `family`.
+ * @returns One entry per provider the deployment knows in `family` (for Earn, per provider it offers).
  */
 function projectProviderEntries(
   env: Env,
@@ -1336,7 +1340,7 @@ function projectProviderEntries(
         stagedProviderEntry(env, facts, { family, provider })
       );
     case "earn":
-      return EARN_PROVIDERS.map((provider) =>
+      return EARN_PROVIDERS.filter(isEarnProviderOnShelf).map((provider) =>
         stagedProviderEntry(env, facts, { family, provider })
       );
     default: {
@@ -1348,8 +1352,9 @@ function projectProviderEntries(
 
 /**
  * Which providers a project can use, and how: every provider the deployment
- * knows, decided by the same rule every entry-point gate applies. Reads the
- * project's environment and its organization's entitlements itself.
+ * knows (for Earn, every provider on the Earn shelf), decided by the same rule
+ * every entry-point gate applies. Reads the project's environment and its
+ * organization's entitlements itself.
  *
  * @param env - Process environment naming the release channel.
  * @param db - Database client for the project and organization rows.

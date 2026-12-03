@@ -14,7 +14,8 @@ import { SOLANA_CLUSTERS, type SolanaCluster, WELL_KNOWN_TOKENS } from "./well-k
  *   under its cluster and provider, with a one-line reason.
  * - Hide one: delete its line. Existing positions keep reading and exiting.
  * - Offer a new provider: give it entries. A provider with no entries on any
- *   cluster is not offered at all (discovery, deposits, holding discovery).
+ *   cluster is not offered at all (discovery, deposits, holding discovery,
+ *   `GET /v1/integrations` and its public document).
  * - Takes effect on the next request after deploy: no sync, migration or cache.
  *
  * Rules:

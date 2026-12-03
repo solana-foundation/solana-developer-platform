@@ -4610,11 +4610,11 @@ Source: https://platform.solana.com/docs/reference/api/integrations
 ### List integrations
 Source: https://platform.solana.com/docs/reference/api/integrations/list-integrations
 
-> Lists every provider your environment knows about, whether you can use it, and for custody providers whether you have set one up.
+> Lists the providers this deployment publishes for your environment, whether you can use each one, and for custody providers whether you have set one up.
 
 `GET /v1/integrations`
 
-Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
+Earn lists only the providers SDP offers. Availability is decided by the same rule that gates each provider's entry point, so a provider reported available is never refused for availability there, and one reported unavailable is refused with 403, or 503 when the deployment does not hold its credentials.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `projects.read` action.
 
@@ -4624,7 +4624,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
   - **`data`** · `object` · required
 
-    Every provider this deployment's release channel publishes for your environment; a provider the channel leaves out is omitted, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` whether you already hold an active setup and in which mode. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
+    Every provider this deployment's release channel publishes for your environment. A provider the channel leaves out is omitted, and so is an Earn provider SDP does not offer, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` whether you already hold an active setup and in which mode. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
 
     - **`environment`** · `string` · required · one of `sandbox`, `production`
 
@@ -4712,7 +4712,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
           - **`family`** · `string` · required · always `earn`
 
-          - **`provider`** · `string` · required · one of `veda`, `upshift`, `perena`, `kamino`, `jupiter_lend`, `ondo`, `hastra`, `wisdomtree`, `plume`
+          - **`provider`** · `string` · required · one of `veda`, `kamino`, `jupiter_lend`
 
           - **`available`** · `boolean` · required · always `true`
 
@@ -4720,7 +4720,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
           - **`family`** · `string` · required · always `earn`
 
-          - **`provider`** · `string` · required · one of `veda`, `upshift`, `perena`, `kamino`, `jupiter_lend`, `ondo`, `hastra`, `wisdomtree`, `plume`
+          - **`provider`** · `string` · required · one of `veda`, `kamino`, `jupiter_lend`
 
           - **`available`** · `boolean` · required · always `false`
 
