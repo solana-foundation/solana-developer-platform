@@ -2,7 +2,7 @@
 
 import { useOrganization, useOrganizationList } from "@clerk/nextjs";
 import type { Project, ProjectEnvironment } from "@sdp/types/projects";
-import { DEFAULT_SDP_SANDBOX_WEB_URL, DEFAULT_SDP_WEB_URL } from "@sdp/types/site";
+import { DEFAULT_SDP_SANDBOX_WEB_URL } from "@sdp/types/site";
 import { cn } from "@sdp/ui/cn";
 import {
   DropdownMenu,
@@ -30,6 +30,7 @@ import { toast } from "sonner";
 import { useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
+import { MAINNET_SIGN_UP_URL } from "@/lib/clerk-config";
 import { DASHBOARD_SIDE_NAV_HREFS } from "@/lib/dashboard-navigation-loading";
 import { useDeploymentSandboxOnly } from "@/lib/deployment-sandbox-only";
 import { useProjectHref } from "@/lib/use-dashboard-project";
@@ -156,14 +157,13 @@ function LockedProductionItem({
 }) {
   const t = useTranslations();
   const projectHref = useProjectHref();
-  // A sandbox-only deployment (the hosted sandbox) takes no mainnet requests: mainnet is on its
-  // own host, so the row links there instead of to a request this deployment would refuse.
+  // The hosted sandbox uses a separate account from mainnet, where access requests happen.
   const sandboxOnly = useDeploymentSandboxOnly(organizationId);
   if (sandboxOnly) {
     return (
       <HostedEnvironmentItem
         environment="production"
-        url={DEFAULT_SDP_WEB_URL}
+        url={MAINNET_SIGN_UP_URL}
         detailKey="Shared.SharedComponents.environmentProductionHostedDetail"
         disabled={disabled}
       />
