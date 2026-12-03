@@ -258,6 +258,25 @@ async function auditRows() {
   ]);
 }
 
+async function custodyConfigAudits() {
+  return getDb(env).queryMany(
+    `SELECT action, resource_id, metadata::jsonb AS metadata FROM audit_logs
+     WHERE resource_type = 'custody_config'`
+  );
+}
+
+function fireblocksConnectedAudit(configId: string) {
+  return {
+    action: "create",
+    resource_id: configId,
+    metadata: {
+      event: "provider_connected",
+      provider: "fireblocks",
+      projectId: PROJECT_IDS.sandbox,
+    },
+  };
+}
+
 const NO_CUSTODY_ROWS = { configs: [], wallets: [], credentials: [], connections: [] };
 const REFUSAL_EVENT = "sdp_api_project_provider_refused";
 
@@ -488,22 +507,47 @@ describe("Custody setup by project environment", () => {
         public_key: TEST_SOLANA_ADDRESSES.wallet3,
       },
     ]);
-    expect(
-      await getDb(env).queryMany(
-        `SELECT action, resource_id, metadata::jsonb AS metadata FROM audit_logs
-         WHERE resource_type = 'custody_config'`
-      )
-    ).toEqual([
+    expect(await custodyConfigAudits()).toEqual([fireblocksConnectedAudit(configId)]);
+  });
+
+  it("records provider_connected for the config a failed first Managed Fireblocks wallet made, and not again on a later create", async () => {
+    provisionFireblocksVaultMock
+      .mockRejectedValueOnce(new Error("vault account create failed"))
+      .mockResolvedValueOnce({ vaultAccountId: "43", publicKey: TEST_SOLANA_ADDRESSES.wallet2 });
+
+    const failed = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-failed");
+
+    expect(failed.status).toBe(503);
+    expect(await failed.json()).toEqual({
+      error: {
+        code: "PROVIDER_UNAVAILABLE",
+        message: "Custody provider is temporarily unavailable",
+      },
+      meta: { requestId: expect.any(String) },
+    });
+    const configs = await getDb(env).queryMany(
+      "SELECT id, project_id, provider, status FROM custody_configs"
+    );
+    expect(configs).toEqual([
       {
-        action: "create",
-        resource_id: configId,
-        metadata: {
-          event: "provider_connected",
-          provider: "fireblocks",
-          projectId: PROJECT_IDS.sandbox,
-        },
+        id: expect.any(String),
+        project_id: PROJECT_IDS.sandbox,
+        provider: "fireblocks",
+        status: "active",
       },
     ]);
+    const configId = z.string().parse(required(configs[0]).id);
+    expect((await custodyRows()).wallets).toEqual([]);
+    expect(await custodyConfigAudits()).toEqual([fireblocksConnectedAudit(configId)]);
+
+    // The failed create's 503 is stored under its key, so the caller retries with a new one.
+    const retried = await createManagedWallet("sandbox", "fireblocks", "gate-fireblocks-retried");
+
+    expect(retried.status).toBe(201);
+    expect(custodyWalletResponse.parse(await retried.json()).data.wallet.custodyConfigId).toBe(
+      configId
+    );
+    expect(await custodyConfigAudits()).toEqual([fireblocksConnectedAudit(configId)]);
   });
 
   it("refuses Managed Fireblocks' first wallet under the setup rule, before any row or Provider call", async () => {

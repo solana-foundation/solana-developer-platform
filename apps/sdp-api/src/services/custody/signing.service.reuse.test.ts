@@ -160,7 +160,11 @@ describe("signing.service custody provider enablement", () => {
       .mockRejectedValue(forbidden("Privy is turned off for this organization."));
 
     await expect(
-      service.createWallet(orgId, PROJECT_ID, { provider: "privy", purpose: "transfer" })
+      service.createWallet(orgId, PROJECT_ID, {
+        provider: "privy",
+        purpose: "transfer",
+        onProviderConnected: async () => {},
+      })
     ).rejects.toMatchObject({
       name: "SigningError",
       code: "INVALID_REQUEST",
