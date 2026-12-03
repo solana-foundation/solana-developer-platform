@@ -8,6 +8,7 @@ import type { Context } from "hono";
 import { z } from "zod";
 import { parsePostgresJson } from "@/db/postgres-utils";
 import { forbidden } from "@/lib/errors";
+import { assertPrivatePreviewAdmitted } from "@/lib/private-preview";
 import type { Env } from "@/types/env";
 
 /**
@@ -115,7 +116,10 @@ export function parseOrganizationEntitlements(
   return honoured;
 }
 
-/** Records the entitlements authentication loaded for this request's organization. */
+/**
+ * Records the entitlements authentication loaded for this request's organization, then refuses
+ * the request if it reached a private preview module the organization is not allowlisted for.
+ */
 export function recordOrganizationEntitlements(
   c: Context<{ Bindings: Env }>,
   rawSettings: string | null
@@ -124,6 +128,7 @@ export function recordOrganizationEntitlements(
     "organizationEntitlements",
     parseOrganizationEntitlements(rawSettings, productionProjectsAllowed(c.env))
   );
+  assertPrivatePreviewAdmitted(c);
 }
 
 /** Whether this request's organization may act on production (APE-351). */

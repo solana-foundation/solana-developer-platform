@@ -10,6 +10,7 @@ import type { OperationRecord, OperationScope } from "@/db/repositories/operatio
 import { getAuth } from "@/lib/auth";
 import { badRequest, conflict, notFound } from "@/lib/errors";
 import { assertCallerWalletInScope, assertMoneyStartAdmitted } from "@/lib/money-admission";
+import { requireModuleForOrganization } from "@/lib/private-preview";
 import { success } from "@/lib/response";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { type AuthorizeInput, authorize, getAuthorized } from "@/middleware/authorize";
@@ -122,6 +123,8 @@ const movementContext = projectContextMiddleware({
 /** A shared URL retains each stored operation family's own money grants. */
 export const operations = new Hono<{ Bindings: Env }>();
 operations.use("*", unifiedAuthMiddleware());
+// Operations are Earn's; nothing below runs for an organization Earn is not open to.
+operations.use("*", requireModuleForOrganization("earn"));
 
 operations.get(
   "/",

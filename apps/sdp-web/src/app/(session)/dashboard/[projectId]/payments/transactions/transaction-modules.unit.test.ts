@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   enabledPaymentTransactionKinds,
   enabledTransactionModules,
@@ -48,6 +48,16 @@ describe("enabledTransactionModules", () => {
       "issuance",
       "rings",
     ]);
+  });
+});
+
+describe("enabledTransactionModules on stable", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("leaves out a private preview module even when its flag is on (ADR 0005)", () => {
+    vi.stubEnv("SDP_RELEASE_CHANNEL", "stable");
+    expect(enabledTransactionModules(ALL_ON)).not.toContain("earn");
+    expect(enabledTransactionModules(ALL_ON)).toContain("payments");
   });
 });
 

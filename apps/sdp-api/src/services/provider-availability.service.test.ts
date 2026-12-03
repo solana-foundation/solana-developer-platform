@@ -21,6 +21,7 @@ import {
   getProviderAvailability,
   parseClerkOrganizationTierMetadata,
   parseEarnJurisdictionOverridesFromClerkMetadata,
+  parsePreviewModulesFromClerkMetadata,
   parseProviderOverridesFromClerkMetadata,
   syncProviderAccessFromClerk,
 } from "@/services/provider-availability.service";
@@ -650,6 +651,45 @@ describe("provider-availability.service", () => {
       })
     ).toEqual({ ramps: { moonpay: false } });
     expect(parseProviderOverridesFromClerkMetadata({ earn: { veda: true } })).toBeUndefined();
+  });
+
+  it("parsePreviewModulesFromClerkMetadata keeps only modules with a maturity of their own", () => {
+    expect(parsePreviewModulesFromClerkMetadata(["dvp", "earn", "earn"])).toEqual(["earn", "dvp"]);
+    expect(
+      parsePreviewModulesFromClerkMetadata(["*", "Earn", "markets", "custody", "ramps", 1, "earn"])
+    ).toEqual(["earn"]);
+    expect(parsePreviewModulesFromClerkMetadata({ earn: true })).toBeUndefined();
+    expect(parsePreviewModulesFromClerkMetadata([])).toBeUndefined();
+    expect(parsePreviewModulesFromClerkMetadata(undefined)).toBeUndefined();
+  });
+
+  it("syncs previewModules into settings, strips them when removed in Clerk, and reports each change", async () => {
+    const sync = (updatedAt: number, previewModules?: unknown) =>
+      syncProviderAccessFromClerk(getDb(env), {
+        productionProjectsAllowed: true,
+        organizationId: TEST_ORG_ID,
+        clerkOrganization: {
+          id: "org_clerk_preview_test",
+          updated_at: updatedAt,
+          private_metadata: { sdp: { previewModules } },
+        },
+      });
+    const stored = async () => {
+      const row = await getDb(env)
+        .prepare("SELECT settings FROM organizations WHERE id = ?")
+        .bind(TEST_ORG_ID)
+        .first<{ settings: string | null }>();
+      return row?.settings ? JSON.parse(row.settings).previewModules : undefined;
+    };
+
+    expect((await sync(1, ["earn"])).previewModulesChange).toEqual({ from: [], to: ["earn"] });
+    expect(await stored()).toEqual(["earn"]);
+    expect((await sync(2, ["earn"])).previewModulesChange).toBeNull();
+    expect((await sync(3)).previewModulesChange).toEqual({ from: ["earn"], to: [] });
+    expect(await stored()).toBeUndefined();
+    // A late snapshot read before the revocation cannot restore the grant.
+    expect((await sync(2, ["earn"])).previewModulesChange).toBeNull();
+    expect(await stored()).toBeUndefined();
   });
 
   it("syncs enableProductionProject into settings when true and strips it when absent, preserving unrelated keys", async () => {

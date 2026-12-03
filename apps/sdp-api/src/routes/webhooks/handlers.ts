@@ -68,24 +68,65 @@ async function syncOrganization(c: AppContext, data: OrganizationJSON) {
       organization: current,
       productionProjectsAllowed: productionProjectsAllowed(c.env),
     });
+    if (!synced) return { entry: null, result: undefined };
+    // A preview change is recorded on its own entry, or beside a mainnet change in the same one,
+    // so every grant and revocation of a private preview has an audit record (ADR 0005).
+    const previewChange = synced.previewModulesChange
+      ? {
+          previewModules: synced.previewModulesChange.to,
+          previousPreviewModules: synced.previewModulesChange.from,
+        }
+      : null;
+    const event = entitlementAuditEvent(entitlementChangeOf(synced));
     return {
-      entry:
-        synced && synced.productionEntitlementChangedTo !== null
-          ? {
-              action: "update",
-              resourceType: "organization",
-              resourceId: synced.organizationId,
-              organizationId: synced.organizationId,
-              metadata: {
-                event: "production_entitlement_changed",
-                enabled: synced.productionEntitlementChangedTo,
-                source: "clerk",
-              },
-            }
-          : null,
+      entry: event
+        ? {
+            action: "update",
+            resourceType: "organization",
+            resourceId: synced.organizationId,
+            organizationId: synced.organizationId,
+            metadata: { ...event, ...previewChange, source: "clerk" },
+          }
+        : null,
       result: undefined,
     };
   });
+}
+
+/** What a Clerk sync changed, for its audit entry: the mainnet entitlement wins the event name. */
+type EntitlementChange =
+  | { kind: "production"; enabled: boolean }
+  | { kind: "preview" }
+  | { kind: "none" };
+
+function entitlementChangeOf(
+  synced: Pick<
+    NonNullable<Awaited<ReturnType<typeof syncClerkOrganization>>>,
+    "productionEntitlementChangedTo" | "previewModulesChange"
+  >
+): EntitlementChange {
+  if (synced.productionEntitlementChangedTo !== null) {
+    return { kind: "production", enabled: synced.productionEntitlementChangedTo };
+  }
+  if (synced.previewModulesChange !== null) return { kind: "preview" };
+  return { kind: "none" };
+}
+
+function entitlementAuditEvent(
+  change: EntitlementChange
+): { event: string; enabled?: boolean } | null {
+  switch (change.kind) {
+    case "production":
+      return { event: "production_entitlement_changed", enabled: change.enabled };
+    case "preview":
+      return { event: "preview_modules_changed" };
+    case "none":
+      return null;
+    default: {
+      const exhaustive: never = change;
+      throw new Error(`Unknown entitlement change: ${JSON.stringify(exhaustive)}`);
+    }
+  }
 }
 
 /**

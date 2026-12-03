@@ -1,14 +1,15 @@
 import type { RampProviderId } from "@sdp/types/provider-access";
 import {
-  isModuleInReleaseChannel,
+  isModuleOpenToOrganization,
   isRampProviderInReleaseChannel,
   type SdpModule,
+  type SdpPreviewableModule,
   type SdpRampProviderMaturity,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import type { Adapter, Identify } from "flags";
 import { flag } from "flags/next";
-import { capAdapterToReleaseChannel } from "./release-channel";
+import { capAdapterToReleaseChannel, previewAllowlistIfNeeded } from "./release-channel";
 
 export type DashboardFlagEntities = {
   user?: {
@@ -40,6 +41,11 @@ export interface DashboardFlagDependencies {
   vercel: () => Adapter<boolean, DashboardFlagEntities>;
   /** Resolves the entities targeting rules match against. */
   identify: Identify<DashboardFlagEntities>;
+  /**
+   * The signed-in organization's private preview allowlist, as the API reports it (ADR 0005).
+   * Read only for a module that is a private preview on this deployment; empty when unknown.
+   */
+  previewModules: () => Promise<readonly SdpPreviewableModule[]>;
 }
 
 /**
@@ -52,12 +58,24 @@ export function defineDashboardFlags({
   rampProviderMaturity,
   vercel,
   identify,
+  previewModules,
 }: DashboardFlagDependencies) {
-  function moduleAdapter(module: Exclude<SdpModule, "ramps">) {
-    return capAdapterToReleaseChannel(
-      () => isModuleInReleaseChannel(releaseChannel(), module, rampProviderMaturity),
-      vercel()
+  /**
+   * The module's release channel cap: in channel for everyone; a private preview only for an
+   * organization whose allowlist names it, asked of the API just for that case.
+   */
+  async function isModuleOpen(module: Exclude<SdpModule, "ramps">): Promise<boolean> {
+    const channel = releaseChannel();
+    return isModuleOpenToOrganization(
+      channel,
+      module,
+      await previewAllowlistIfNeeded(channel, [module], previewModules),
+      rampProviderMaturity
     );
+  }
+
+  function moduleAdapter(module: Exclude<SdpModule, "ramps">) {
+    return capAdapterToReleaseChannel(() => isModuleOpen(module), vercel());
   }
 
   function rampProviderAdapter(provider: RampProviderId) {

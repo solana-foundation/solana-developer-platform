@@ -5,6 +5,7 @@
 import type { CustodyProvider } from "./custody";
 import type { EarnJurisdictionOverride } from "./organization-entitlements";
 import type { OrganizationProviderOverrides } from "./provider-access";
+import type { SdpPreviewableModule } from "./release-channels";
 import type { OrganizationRole } from "./roles";
 
 export const ORGANIZATION_TIERS = ["individual", "enterprise"] as const;
@@ -143,6 +144,13 @@ export interface OrganizationSettings {
    * See `earnJurisdictionOverrideSchema`.
    */
   earnJurisdictionOverrides?: EarnJurisdictionOverride[];
+  /**
+   * Set from Clerk org `private_metadata.sdp.previewModules` by the Clerk webhook
+   * sync: the `beta` modules a `stable` deployment serves this organization as a
+   * private preview. The organization reads it in its own settings; no request writes it.
+   * See `organizationEntitlementsSchema`.
+   */
+  previewModules?: SdpPreviewableModule[];
   /**
    * Clerk's `updated_at` for the organization snapshot the last Clerk sync
    * stored. A sync whose snapshot is older (read before a newer edit, but

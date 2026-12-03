@@ -6,7 +6,7 @@ import {
   fetchApiKeyForAuthoring,
 } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring.data";
 import { ApiKeyAuthoringWorkspace } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring-workspace";
-import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
+import { organizationModulePredicate } from "@/flags/organization-preview";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { createSdpApiClient, requestMemberRole, requestProjectHref } from "@/lib/sdp-api";
 
@@ -34,7 +34,7 @@ export default async function EditApiKeyPage({ params }: { params: Promise<{ key
     <ApiKeyAuthoringWorkspace
       mode="edit"
       wallets={wallets}
-      offeredActions={grantableActionsInChannel(isModuleInDeploymentReleaseChannel)}
+      offeredActions={grantableActionsInChannel(await organizationModulePredicate())}
       initialKey={apiKey}
     />
   );
