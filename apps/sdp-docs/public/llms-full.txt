@@ -1208,14 +1208,12 @@ lists the program on each cluster. Once the transaction confirms, it shows the
 shares the owner received. SDP runs the same checks against the strategy or
 position every time it builds a transaction.
 
-Some funds work through orders instead of a vault. A WisdomTree subscription
-sends USDC to a wallet the issuer operates. The issuer's transfer agent delivers
-the fund tokens later. A redemption sends the fund tokens back to an
-issuer wallet and waits for USDC. Earn doesn't mint those tokens or control
-their backing. The
-[fund and compliance-program registry](https://github.com/solana-foundation/solana-developer-platform/blob/main/packages/sdp-types/src/wisdomtree-programs.ts)
-lists the supported mints and transfer hook. Check how each strategy works
-instead of assuming every real-world asset is a vault.
+Some funds work through orders instead of a vault. A subscription sends the
+deposit token to a wallet the issuer operates, and the issuer delivers the fund
+tokens later. A redemption sends the fund tokens back to an issuer wallet and
+waits for the payout. Earn doesn't mint those tokens or control their backing.
+Check how each strategy works instead of assuming every real-world asset is a
+vault.
 
 ## One integration, many customers
 
@@ -1927,7 +1925,7 @@ While the withdrawal waits for your choice, `canCancel` is `true` and
 permission (`earn.manage`).
 [Recover expired escrow](/docs/earn/integration-details#recover-expired-withdrawal-escrow)
 and
-[release a pending redemption](/docs/earn/integration-details#release-a-pending-hastra-redemption)
+[release a pending redemption](/docs/earn/integration-details#release-a-pending-redemption)
 cover what each one does.
 
 ## Sign, submit and track
@@ -2020,19 +2018,17 @@ Source: https://platform.solana.com/docs/earn/integration-details
 ## Vault composition, liquidity and timing
 
 `GET /v1/earn/discovery` includes an optional `composition` for mainnet Kamino
-and approved Plume vaults after their first successful refresh. It describes
-how the vault's reported assets are allocated:
+vaults after their first successful refresh. It describes how the vault's
+reported assets are allocated:
 
-- `allocations[].marketName` names the lending market or underlying asset;
-  `reserve` is its provider identifier (a reserve address, an asset slug, or
-  `off-chain` for the vault's reported off-chain holdings).
+- `allocations[].marketName` names the lending market; `reserve` is the
+  reserve's address.
 - `allocations[].actualPct` is that holding's percentage of reported vault assets.
   `"90"` means 90%, not a target weight, utilization rate or APY.
 - `unallocated.pct` is the percentage held as liquid assets. For Kamino this is
-  idle capital; for Plume it spans the vault's chains and does not mean instant
-  redemption liquidity on Solana.
-- `asOf` is the provider observation time, or the start of SDP's read when the
-  provider supplies no observation time (Plume). `fetchedAt` is SDP's last successful fetch.
+  idle capital.
+- `asOf` is the provider's observation time. `fetchedAt` is SDP's last
+  successful fetch.
 
 SDP refreshes the database cache about every five minutes. Discovery reads the
 cache without calling the provider. The dashboard's mainnet preview in sandbox uses
@@ -2041,42 +2037,6 @@ retains the last successful snapshot and both timestamps, so check `asOf` before
 presenting it as recent. An absent field means no snapshot is available, not
 zero allocation. These figures explain the vault; deposits and withdrawals
 still use their live preparation terms.
-
-### Plume redemption details
-
-Plume's composition includes reported holdings and pending asset transfers,
-with percentages computed from their combined values. A failed or partial
-provider read retains the previous complete snapshot, including its timestamps.
-Single-asset vaults can show one holding at 100%; multi-asset vaults show the
-reported breakdown rather than assuming all exposure is to one RWA.
-
-The optional `composition.liquiditySchedule` lists Plume's cumulative USD
-redemption commitments for the whole vault. Each tier contains `date`,
-`businessDays` and `liquidityUsd`. Use the supplied business-day tier directly;
-do not calculate it from the date. A null `businessDays` denotes a date-based
-deadline. Dates follow US Eastern business-day and holiday rules. Amounts are
-shared across investors, not additive and not a personal withdrawal quote.
-
-The schedule may omit an instant tier or stop before later tiers; do not invent
-zeroes or interpolate missing deadlines. An empty schedule has no published tiers.
-
-The optional `composition.withdrawalMinimumHours` is Plume's minimum waiting
-period for its default USDC standard redemption window; it is absent when that
-window is unavailable. It establishes eligibility,
-not guaranteed settlement. Actual withdrawal completion depends on liquidity
-and cross-chain delivery of USDC to Solana; automatic settlement needs no
-separate claim transaction. SDP's core API and dashboard currently use the
-standard withdrawal route; Plume's instant redemption mode is not exposed
-as a selectable SDP withdrawal option.
-
-SDP deposits use Plume's standard bridge finality. Plume's fast-route timing
-estimate does not apply to this route; there is no published fixed end-to-end
-deposit estimate.
-
-Sources: [Plume liquidity and redemptions](https://app.plume.org/docs/about/liquidity-and-redemptions),
-[liquidity schedule](https://app.plume.org/docs/developers/api/reference/vaults/slug/liquidity-schedule/get),
-[redemption windows](https://app.plume.org/docs/developers/api/reference/vaults/slug/redemption-windows/get),
-and [cross-chain settlement](https://app.plume.org/docs/about/cross-chain).
 
 ## Next actions
 
@@ -2189,25 +2149,25 @@ Recovery doesn't reopen the original operation, and its `/cancel` stays
 unavailable. Expiry alone doesn't make shares recoverable, and neither does a
 missing provider request.
 
-## Release a pending Hastra redemption
+## Release a pending redemption
 
-If a tracked Hastra position has a pending operator redemption on record, send
-the same `POST /v1/earn/withdraw` with `amount: { "kind": "all" }`. SDP checks
-the current provider request and offers **Release current pending redemption**
-(`release_current_redemption`), even when the wallet holds no free PRIME or
-wYLDS. Select it with `/refresh`, review the transaction, then sign and submit
-as usual.
+If a tracked position has a pending redemption at par (`operator_redemption`)
+on record, send the same `POST /v1/earn/withdraw` with
+`amount: { "kind": "all" }`. SDP checks the current provider request and offers
+**Release current pending redemption** (`release_current_redemption`), even
+when the wallet holds no free shares or intermediate token. Select it with
+`/refresh`, review the transaction, then sign and submit as usual.
 
-The release closes whichever Hastra request is current **when the transaction
+The release closes whichever request is current **when the transaction
 executes**, including a replacement created after you reviewed it. It revokes
-Hastra's burn delegation if it's still there and leaves other delegates alone.
-Hastra's instruction can't target an earlier request cycle or guarantee an
-unlocked amount, so review that before signing.
+the provider's burn delegation if it's still there and leaves other delegates
+alone. The provider's instruction can't target an earlier request cycle or
+guarantee an unlocked amount, so review that before signing.
 
-A release doesn't mint PRIME or deliver USDC. Once SDP verifies the cancellation
-transaction, the result is `settlementOutcome: "recovered"` with
-`settledAmount: null`. Read the position's `parIntermediate` for its current
-wYLDS balance. An issuer freeze can still block a release.
+A release doesn't return shares or deliver the deposit token. Once SDP verifies
+the cancellation transaction, the result is `settlementOutcome: "recovered"`
+with `settledAmount: null`. Read the position's `parIntermediate` for its
+current intermediate token balance. An issuer freeze can still block a release.
 
 The earlier redemption's financial record doesn't change. Its operation ends
 `failed` with `REDEMPTION_SUPERSEDED`, with no settled amount or settlement
@@ -2295,8 +2255,8 @@ For a funding swap, compare `terms.inputAmount` with
 deposit. A better-than-minimum swap leaves the excess in the wallet.
 
 A position can have a known `shares` balance while its `tokenValue` is absent.
-Treat an unavailable conversion rate, including a reset Hastra price, as unknown
-value. Keep the holding visible; never replace its missing value with zero.
+Treat an unavailable conversion rate as unknown value. Keep the holding visible;
+never replace its missing value with zero.
 
 | Cost | What you can know |
 | --- | --- |
@@ -2312,11 +2272,10 @@ yield.
 
 ## Permissioned tokens and transfer hooks
 
-Earn supports specific provider instruments and their token programs.
-WisdomTree fund tokens, for example, use Token-2022 with an issuer compliance
-hook. Earn pins that program and adds the hook's accounts to the transaction.
-The signing wallet must allow every program and instruction in the transaction
-you reviewed.
+Earn supports specific provider instruments and their token programs. When a
+fund token uses Token-2022 with an issuer compliance hook, Earn pins that
+program and adds the hook's accounts to the transaction. The signing wallet
+must allow every program and instruction in the transaction you reviewed.
 
 That doesn't make Earn compatible with every transfer hook, gated mint or Token
 ACL policy. A listing doesn't prove an arbitrary token can be deposited or
@@ -2346,16 +2305,10 @@ signing. A refusal stops new broadcasts while Earn keeps observing any exposed
 signed transaction. Provider outages leave the operation retryable. Eligibility
 can still change before issuer delivery.
 
-WisdomTree requires a customer mapping in the same project, an approved wallet
-and access to the selected fund. Its onboarding (KYC/KYB, documents and
-wallet registration) is a separate issuer workflow. Only an active business
-customer can register a wallet. A retail application alone doesn't make a
-wallet eligible.
-
-For other providers, screen customers yourself and confirm the issuer's terms
-before you offer a strategy. Earn adds no eligibility check to withdrawals, but
-issuer hooks, freezes, liquidity and redemption decisions can still delay or
-block a payout.
+Where a provider has no eligibility check, screen customers yourself and confirm
+the issuer's terms before you offer a strategy. Earn adds no eligibility check
+to withdrawals, but issuer hooks, freezes, liquidity and redemption decisions
+can still delay or block a payout.
 
 ---
 
@@ -35841,7 +35794,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`composition`** · `object`
 
-        Cached actual vault holdings. Available for mainnet Kamino and approved Plume vaults after a successful refresh. Plume also includes a cumulative vault-wide liquiditySchedule and withdrawalMinimumHours for its default standard redemption window; neither guarantees an individual payout or cross-chain delivery time. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote.
+        Cached actual vault holdings. Available for mainnet Kamino vaults after a successful refresh. Uses a five-minute refresh schedule; asOf and fetchedAt remain unchanged during an outage. Not an execution quote.
 
         - **`asOf`** · `string` · required · format `date-time`
 
@@ -35873,7 +35826,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`date`** · `string` · required · format `date`
 
-            Provider settlement deadline, in US Eastern time for Plume.
+            Provider settlement deadline, on its business calendar.
 
           - **`businessDays`** · `integer | null` · required · min 0
 
@@ -35895,7 +35848,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
         Curator and risk framework metadata, as published by the provider. Curators publish heterogeneous frameworks, so this is an open shape.
 
-        - **`curator`** · `string` · example `allez`
+        - **`curator`** · `string` · example `jupiter`
 
         - **`riskTier`** · `string`
 
@@ -36252,13 +36205,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-        Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
+        Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable. Shares remain visible when only their value is unavailable.
 
       - **`parIntermediate`** · `object`
 
-        The operator redemption's intermediate token the wallet holds outside any open request, such as Hastra wYLDS after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
+        The operator redemption's intermediate token the wallet holds outside any open request, such as after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
 
-        - **`mint`** · `string` · required · example `8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih`
+        - **`mint`** · `string` · required
 
         - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36370,13 +36323,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
           - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-            Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
+            Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable. Shares remain visible when only their value is unavailable.
 
           - **`parIntermediate`** · `object`
 
-            The operator redemption's intermediate token the wallet holds outside any open request, such as Hastra wYLDS after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
+            The operator redemption's intermediate token the wallet holds outside any open request, such as after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
 
-            - **`mint`** · `string` · required · example `8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih`
+            - **`mint`** · `string` · required
 
             - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -36670,13 +36623,13 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`tokenValue`** · `string` · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
-      Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda and Ondo quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable, including an uninitialized or reset Hastra price. Shares remain visible when only their value is unavailable.
+      Live value of the position in the deposit token (`tokenMint`), as the provider reports it. Rate-based strategies multiply shares by the rate. Quote-based providers such as Veda quote a withdrawal of the whole position, which already includes spread and price impact, so it doesn't scale to other share amounts. It's a deposit-token amount, not a share count or a USD value. Absent when the live read or conversion rate is unavailable. Shares remain visible when only their value is unavailable.
 
     - **`parIntermediate`** · `object`
 
-      The operator redemption's intermediate token the wallet holds outside any open request, such as Hastra wYLDS after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
+      The operator redemption's intermediate token the wallet holds outside any open request, such as after a canceled operator redemption. It belongs to this position and is not included in `tokenValue`. Present only while non-zero.
 
-      - **`mint`** · `string` · required · example `8fr7WGTVFszfyNWRMXj6fRjZZAnDwmXwEpCrtzmUkdih`
+      - **`mint`** · `string` · required
 
       - **`amount`** · `string` · required · max length 128 · pattern `^\d+(\.\d+)?$` · example `25.42`
 
@@ -37540,7 +37493,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/prepare-earn-withdra
 
 `POST /v1/earn/withdraw`
 
-The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked Hastra operator redemption can offer release_current_redemption, even with no free PRIME or wYLDS. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves available wYLDS in the wallet, pays out no PRIME or USDC, and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
+The position sets the strategy and the owner. amount.kind is all, shares, token or intermediate. With amount.kind token, an amount above the position's live value, worth less than one share unit, or outside the supported range or precision returns 400 BAD_REQUEST. SDP prepares the best open route itself: the instant exit, else a delayed one (a provider order, a redemption at par or a queued withdrawal). terms.selectedOptionId names it, and intent.route keeps what the request asked for. terms.options lists it first, then every other route open right now, each with its settlement and estimate. To take another route, send its id as route (direct, provider_order, operator_redemption or solver_queue), or for an SDP custody wallet call POST /v1/operations/\{operationId\}/refresh with it as optionId. A named route that's closed returns 400 with its reason, and SDP never swaps in another. When the instant route's build finds the vault can't pay it right now, for any amount.kind but shares, the 400 has details.reason withdrawal_route_unavailable, details.route (the route tried) and details.routes, the other open routes to name instead. An exit SDP can't read returns 503 rather than falling back to a slower one. nextAction is select_option only when the position holds a recovery, which pays nothing, so SDP doesn't pick for you. With amount.kind all, an expired solver escrow can offer a recovery option, even at a zero share balance. Recovery prepares a new transaction that returns the escrowed shares. Once it lands, the original withdrawal reads cancelled, with no payout. It checks up to three recorded requests, oldest first, and offers the first live escrow that can still be recovered, skipping closed requests and requests that are no longer expired. If all three are stale and more remain, the recovery option is left out and the other withdrawal routes still work. Preparation returns 503 SERVICE_UNAVAILABLE only when no route is left. A tracked operator_redemption request can offer release_current_redemption, even with no free shares or intermediate token. SDP never selects it for you, even when it's the only option. Selecting it authorizes releasing the wallet's current pending redemption when the transaction executes, including any replacement request. The release leaves the intermediate token available in the wallet, returns no shares, pays out no deposit token and never rewrites an older withdrawal. Its completed result has settlementOutcome recovered and settledAmount null, and position.parIntermediate reports the live balances. A release that never lands fails with TRANSACTION_EXPIRED once its blockhash expires. Preparing never signs or broadcasts anything. A queued request is not a payout, so track the operation through settlement.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.execute` action.
 
@@ -38874,7 +38827,7 @@ Source: https://platform.solana.com/docs/reference/api/earn/get-operation
 
 `GET /v1/operations/{operationId}`
 
-Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A Hastra current-redemption release reports settledAmount null, so read the position for the live available wYLDS. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
+Poll it after you submit. nextAction says what to do next. sign_transaction means the owner signs, select_option means the position holds a recovery and you choose a route with refresh, and wait means keep polling the same attempt. queued, awaiting_signature, submitted and settling are in progress. For a queued withdrawal, submitted means its request is still confirming, and settling means the provider hasn't paid out yet. Provider-order operations stay settling after opening-transfer finality until correlated finalized delivery is verified. A finalized receipt with a conflicting owner, token account or program, no credit despite complete token metadata, an observed non-positive owner credit, or a delivery slot at or before the finalized source slot holds the operation in settling with error PROVIDER_SETTLEMENT_MISMATCH; automatic provider settlement checks stop pending investigation. Conflicting mutable issuer reports, including reported output amounts, remain retryable and emit diagnostics. Do not resubmit the original transaction. Missing orders, delivery hashes, execution metadata, token-balance ownership or finalized source history remain unresolved; a provider refusal or refund alone never proves payout or nonexecution. completed means SDP verified delivery. For a selected recovery, result.settlementOutcome recovered means assets were released, not that withdrawal proceeds were paid. A release_current_redemption recovery reports settledAmount null, so read the position's parIntermediate for the intermediate token it left available. An earlier redemption operation covered by a finalized release ends failed with REDEMPTION_SUPERSEDED, with no settled amount or settlement outcome. That ends tracking, but it doesn't prove the redemption never ran or that it paid out, so never retry that original withdrawal automatically. cancelled means SDP verified the cancellation. canCancel says whether the preparation can still be cancelled, which also needs earn.manage. cancelRequestedAt on its own is only a pending request. result fields stay null until SDP knows their values. Requires earn.read and visibility of the operation's source.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.read` action.
 
