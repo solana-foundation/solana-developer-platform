@@ -261,6 +261,11 @@ function TransferBody({
           {error}
         </p>
       ) : null}
+      {state.retrying ? (
+        <p className="text-sm text-muted-foreground">
+          It will retry automatically, so you can close this.
+        </p>
+      ) : null}
       {view === "progress" && operation?.error ? (
         <p className="text-sm text-destructive" role="alert">
           {operation.error.message}

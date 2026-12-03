@@ -13,6 +13,7 @@ import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TransferDirection } from "@/hooks/use-dashboard-controller";
 import type { TransferFlow } from "@/hooks/use-transfer-flow";
+import * as coreApi from "@/lib/core-api";
 import type { EarnOperation } from "@/lib/core-operation";
 import type { DashboardData, YieldStrategy } from "@/types";
 import { TransferDialog } from "./transfer-dialog";
@@ -369,6 +370,26 @@ describe("TransferDialog", () => {
     expect(mocks.confirm.mock.calls[1]).toEqual(mocks.confirm.mock.calls[0]);
     expect(mocks.discard).not.toHaveBeenCalled();
   });
+
+  it.each([
+    [true, 1],
+    [false, 0],
+  ] as const)(
+    "says a failed submit retries only when it is saved (%s)",
+    async (saved, notes) => {
+      vi.spyOn(coreApi, "hasSavedSubmission").mockReturnValue(saved);
+      const { dialog } = renderDialog({
+        confirm: vi
+          .fn<Mocks["confirm"]>()
+          .mockRejectedValue(new Error("Network unavailable")),
+      });
+      await review(dialog);
+      await act(async () =>
+        fireEvent.click(dialog.getByRole("button", { name: "Confirm" }))
+      );
+      expect(dialog.queryAllByText(/retry automatically/)).toHaveLength(notes);
+    }
+  );
 
   it("closing after a failed submit keeps the transfer", async () => {
     const { mocks, dialog } = renderDialog({

@@ -121,6 +121,26 @@ export async function submitPreparedOperation(
   });
 }
 
+/**
+ * Whether the recovery journal holds this operation's submission, which
+ * `resumePendingOperation` resends until SDP acknowledges it.
+ *
+ * @param operationId - The operation a submission was attempted for.
+ * @returns `true` only when its saved action is waiting to be resent.
+ */
+export function hasSavedSubmission(operationId: string): boolean {
+  try {
+    const saved = window.localStorage.getItem(pendingKey);
+    return (
+      saved !== null &&
+      actionSchema.parse(JSON.parse(saved)).operationId === operationId
+    );
+  } catch {
+    // Unreadable storage holds nothing recovery could resend.
+    return false;
+  }
+}
+
 /** Resume the exact stored action after reload without preparing another transaction. */
 export async function resumePendingOperation(): Promise<EarnOperation | null> {
   return withOperationLock(async () => {

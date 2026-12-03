@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { ApiError, getDashboard, getOperations } from "@/lib/api";
 import {
+  hasSavedSubmission,
   prepareDepositOperation,
   prepareWithdrawalOperation,
   refreshPreparedOperation,
@@ -338,6 +339,10 @@ export function useDashboardController() {
         // succeeds the transfer stays confirming, visible and watched.
         else release = (await refreshAfter()) !== null;
         return submitted;
+      } catch (cause) {
+        // Recovery resends a saved submission, so it stays visible and watched.
+        release = !hasSavedSubmission(operation.id);
+        throw cause;
       } finally {
         if (release)
           setConfirming((current) => {

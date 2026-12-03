@@ -95,6 +95,7 @@ recovery in [`src/lib/core-api.ts`](src/lib/core-api.ts).
   HTTP 429 pauses polling for the server's retry interval.
 - A failed Confirm keeps its saved submission, so the dialog then offers only
   **Confirm again** or closing; it never discards it or prepares new terms.
+  While recovery resends it, Activity keeps showing and watching it.
   The server caches discovery for five minutes; live balances are never inferred
   from requested transfer amounts.
 - A normal refresh reads operations and positions, plus the checking token

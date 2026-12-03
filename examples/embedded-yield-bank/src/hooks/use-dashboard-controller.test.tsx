@@ -22,6 +22,7 @@ function spyOnReads() {
       .spyOn(coreApi, "requestOperationCancellation")
       .mockRejectedValue(unstubbed),
     resume: vi.spyOn(coreApi, "resumePendingOperation").mockResolvedValue(null),
+    saved: vi.spyOn(coreApi, "hasSavedSubmission").mockReturnValue(false),
   };
 }
 
@@ -331,3 +332,18 @@ it("retries the light read after a transient failure instead of falling back", a
   expect(mocks.getOperations).toHaveBeenCalledTimes(2);
   expect(mocks.getDashboard).toHaveBeenCalledTimes(1);
 });
+
+it.each([true, false])(
+  "after a failed submit, keeps the transfer confirming only when it is saved (%s)",
+  async (saved) => {
+    const prepared = operation("prepared");
+    mocks.getDashboard.mockResolvedValue(dashboard("10", [prepared]));
+    mocks.submit.mockRejectedValue(new Error("Network unavailable"));
+    mocks.saved.mockReturnValue(saved);
+    const { result } = renderHook(() => useDashboardController());
+    await act(() => vi.advanceTimersByTimeAsync(0));
+
+    await act(() => result.current.confirm(prepared).catch(() => undefined));
+    expect(result.current.confirming.has(prepared.id)).toBe(saved);
+  }
+);

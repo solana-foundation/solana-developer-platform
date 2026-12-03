@@ -6,6 +6,7 @@ import type {
   DashboardController,
   TransferDirection,
 } from "@/hooks/use-dashboard-controller";
+import { hasSavedSubmission } from "@/lib/core-api";
 import type { EarnOperation } from "@/lib/core-operation";
 import { compareDecimals, isPositiveDecimal } from "@/lib/decimal";
 import { isTransferVisible } from "@/lib/transfer";
@@ -32,7 +33,8 @@ export type TransferStage =
       phase: "terms";
       operationId: string;
       error?: string;
-      submitFailed: boolean;
+      /** Set once a submission failed; `retrying` when recovery resends it. */
+      failedSubmit?: { retrying: boolean };
     }
   | { phase: "progress"; operationId: string };
 
@@ -172,7 +174,8 @@ export function useTransferFlow({
   const operation = data.operations.find((item) => item.id === operationId);
   const expired = useExpired(operation?.terms.expiresAt ?? null);
   const signable = isSignable(operation);
-  const submitFailed = stage.phase === "terms" && stage.submitFailed;
+  const failedSubmit = stage.phase === "terms" ? stage.failedSubmit : undefined;
+  const submitFailed = failedSubmit !== undefined;
   const busy = pending !== null || stage.phase === "preparing";
   const trimmed = amount.trim();
   const amountValid = isPositiveDecimal(trimmed);
@@ -211,11 +214,7 @@ export function useTransferFlow({
         void actions.discard(prepared);
         return;
       }
-      setStage({
-        phase: "terms",
-        operationId: prepared.id,
-        submitFailed: false,
-      });
+      setStage({ phase: "terms", operationId: prepared.id });
       onOperation(prepared.id);
     } catch (cause) {
       if (reviewing === generation.current)
@@ -260,7 +259,7 @@ export function useTransferFlow({
    */
   async function confirm() {
     if (!operation || !signable || busy || stage.phase !== "terms") return;
-    if (expired && !stage.submitFailed) return;
+    if (expired && !stage.failedSubmit) return;
     const ticket = nextTicket();
     setStage({ phase: "progress", operationId: operation.id });
     setPending(ticket);
@@ -268,14 +267,20 @@ export function useTransferFlow({
       await actions.confirm(operation);
     } catch (cause) {
       const message = errorMessage(cause, "Could not submit this transfer");
+      const retrying = hasSavedSubmission(operation.id);
       setStage({
         phase: "terms",
         operationId: operation.id,
         error: message,
-        submitFailed: true,
+        failedSubmit: { retrying },
       });
       if (!isOpen.current)
-        toast.error("Transfer not submitted", { description: message });
+        toast.error(
+          retrying ? "Transfer will retry" : "Transfer not submitted",
+          {
+            description: message,
+          }
+        );
     } finally {
       setPending((current) => (current === ticket ? null : current));
     }
@@ -300,6 +305,7 @@ export function useTransferFlow({
     expired,
     signable,
     submitFailed,
+    retrying: failedSubmit?.retrying === true,
     startReview,
     back,
     chooseRoute,
