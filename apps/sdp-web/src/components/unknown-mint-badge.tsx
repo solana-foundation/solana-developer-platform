@@ -23,7 +23,7 @@ export function UnknownMintBadge({
   return (
     <Badge
       variant="warning"
-      className={cn("shrink-0 whitespace-nowrap px-1.5 py-0 text-[10px] leading-4", className)}
+      className={cn("shrink-0 whitespace-nowrap px-1.5 py-0 text-xs", className)}
       title={t("Shared.SharedComponents.unknownMintHint", { mint: address })}
       data-unknown-mint={address}
     >

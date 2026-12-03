@@ -212,7 +212,7 @@ export function WalletActivityTable({
                     {row.amount ? (
                       <span className="inline-flex max-w-full items-center justify-end gap-1.5">
                         <span className="truncate">{`${sign}${row.amount}${token ? ` ${token}` : ""}`}</span>
-                        <UnknownMintBadge mint={row.token} />
+                        <UnknownMintBadge mint={row.mint} />
                       </span>
                     ) : (
                       <span className="text-tertiary">—</span>

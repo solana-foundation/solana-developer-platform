@@ -1,6 +1,11 @@
+import type { TokenTransactionListItem } from "@sdp/types/tokens";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { Translate, WalletActivityPayload } from "./wallet-activity.data";
+import {
+  buildWalletActivityRows,
+  type Translate,
+  type WalletActivityPayload,
+} from "./wallet-activity.data";
 
 const flags = vi.hoisted(() => ({ issuance: vi.fn() }));
 
@@ -166,5 +171,30 @@ describe("loadWalletActivity windows", () => {
       activityNotice: "DashboardCustody.paymentsActivityUnavailable",
       hasMore: false,
     });
+  });
+});
+
+describe("buildWalletActivityRows", () => {
+  it("carries an issuance row's mint address apart from its symbol", () => {
+    const mint = WELL_KNOWN_TOKENS.USDC.mints["mainnet-beta"].address;
+    const [row] = buildWalletActivityRows(
+      [],
+      [
+        {
+          token: { id: "tok_1", name: "Acme", symbol: "ACME", mintAddress: mint },
+          transaction: {
+            id: "itx_1",
+            type: "mint",
+            status: "confirmed",
+            signature: null,
+            params: {},
+            createdAt: "2026-08-01T00:00:00.000Z",
+          },
+        } as unknown as TokenTransactionListItem,
+      ],
+      t
+    );
+    expect(row?.token).toBe("ACME");
+    expect(row?.mint).toBe(mint);
   });
 });

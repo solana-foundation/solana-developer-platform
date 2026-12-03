@@ -1,7 +1,5 @@
 import { WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
-
-/** Base58 Solana addresses are 32 to 44 characters; anything shorter is a symbol, not a mint. */
-const MINT_ADDRESS_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
+import { isAddress } from "@solana/kit";
 
 /**
  * Whether a mint address is outside SDP's well-known registry. Decided by the
@@ -16,6 +14,6 @@ const MINT_ADDRESS_PATTERN = /^[1-9A-HJ-NP-Za-km-z]{32,44}$/;
  */
 export function isUnknownMint(mint: string | null | undefined): mint is string {
   const trimmed = mint?.trim();
-  if (!trimmed || !MINT_ADDRESS_PATTERN.test(trimmed)) return false;
+  if (!trimmed || !isAddress(trimmed)) return false;
   return !WELL_KNOWN_TOKEN_BY_MINT.has(trimmed);
 }
