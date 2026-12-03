@@ -8,6 +8,7 @@ import { Label } from "@sdp/ui/label";
 import { Modal } from "@sdp/ui/modal";
 import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
+import { getCustodyProviderEntry } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { FireblocksCredentialFields } from "@/app/(session)/dashboard/[projectId]/wallets/setup/fireblocks-credential-fields";
 import { useTranslations } from "@/i18n/provider";
 import { rotateCredentialsAction } from "./connection-actions";
@@ -15,6 +16,22 @@ import type { CustodyCredentialLifecycle } from "./connection-detail.data";
 import { CredentialImpactList } from "./credential-impact-list";
 import { SecretField } from "./secret-field";
 import { useCustodyAction } from "./use-custody-action";
+
+/**
+ * What a rotation leaves behind at the provider. SDP stops using the old credential but cannot
+ * turn it off: it keeps working at the provider until the user deactivates it there. Rotation
+ * runs for the two self-service providers only; the form below is Privy's unless Fireblocks.
+ */
+const OLD_CREDENTIAL_NOTICE = {
+  fireblocks: {
+    body: "DashboardCustody.rotateOldCredentialFireblocks",
+    consoleUrl: "https://console.fireblocks.io",
+  },
+  privy: {
+    body: "DashboardCustody.rotateOldCredentialPrivy",
+    consoleUrl: "https://dashboard.privy.io",
+  },
+} as const;
 
 /**
  * Replaces the credentials behind this provider account.
@@ -40,6 +57,8 @@ export function RotateCredentialsModal({
   canRotate: boolean;
 }) {
   const t = useTranslations();
+  const noticeProvider = provider === "fireblocks" ? "fireblocks" : "privy";
+  const providerLabel = getCustodyProviderEntry(noticeProvider).label;
   const { pending, run } = useCustodyAction();
   // Keep the attempt outside Modal's children, which unmount while it is hidden.
   const [childPending, setChildPending] = useState(false);
@@ -77,6 +96,7 @@ export function RotateCredentialsModal({
       successDescription: t("DashboardCustody.rotateSuccessDescription", {
         connections: connectionCount,
         projects: lifecycle.impact.projects.length,
+        provider: providerLabel,
       }),
       failedTitle: t("DashboardCustody.rotateFailedTitle"),
       unknownTitle: t("DashboardCustody.rotateUnknownTitle"),
@@ -108,6 +128,20 @@ export function RotateCredentialsModal({
     >
       <form onSubmit={handleSubmit} className="space-y-5 p-6" data-custody-rotate-form>
         <h2 className="text-lg font-medium text-primary">{t("DashboardCustody.rotateTitle")}</h2>
+
+        <Callout variant="info" data-rotate-old-credential-notice>
+          {t(OLD_CREDENTIAL_NOTICE[noticeProvider].body)}{" "}
+          <a
+            href={OLD_CREDENTIAL_NOTICE[noticeProvider].consoleUrl}
+            target="_blank"
+            rel="noreferrer noopener"
+            className="font-medium underline underline-offset-4"
+          >
+            {t("DashboardCustody.rotateOpenProviderConsole", {
+              provider: providerLabel,
+            })}
+          </a>
+        </Callout>
 
         <CredentialImpactList impact={lifecycle.impact} provider={provider} />
 
