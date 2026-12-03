@@ -246,6 +246,11 @@ interface EarnVaultQueuedWithdrawProvider extends EarnVaultDirectProvider {
 
 ### 2. Never auto-select a route
 
+> **Superseded** by [ADR 0013](0013-earn-withdrawal-routes.md) (2026-12-02):
+> SDP now prepares the best open route itself, instant before delayed, and
+> lists the rest for a caller who names one. The text below is the original
+> decision.
+
 `getWithdrawalOptions()` is surfaced to the caller — instant available, queued
 available, and the reason when neither is. SDP picks neither. The two have
 materially different outcomes for a holder (immediate settlement at the current

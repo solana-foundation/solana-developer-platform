@@ -9,10 +9,12 @@ const TEST_SCOPE = createTenantScope({ organizationId: "org_1", projectId: "prj_
 const EXPERIMENTAL: ApiKeyGrantChannel = {
   releaseChannel: "experimental",
   rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY,
+  previewModules: undefined,
 };
 const STABLE: ApiKeyGrantChannel = {
   releaseChannel: "stable",
   rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY,
+  previewModules: undefined,
 };
 
 type RunCall = { sql: string; values: unknown[] };
@@ -139,6 +141,27 @@ describe("ApiKeyService grants outside the release channel", () => {
     });
 
     expect(db.runs).toHaveLength(0);
+  });
+
+  it("lets an organization allowlisted for a private preview grant its actions, and nothing more", async () => {
+    const db = new RecordingDb();
+    const service = new ApiKeyService(db, TEST_SCOPE);
+
+    await expect(
+      service.createApiKey({
+        organizationId: "org_1",
+        projectId: "prj_1",
+        actorRole: "admin",
+        grantChannel: { ...STABLE, previewModules: ["earn"] },
+        createdByUserId: "usr_1",
+        name: "earn preview",
+        grants: ["transfers.read", "issuance.execute", "earn.execute"],
+        walletScope: { scope: "all" },
+      })
+    ).rejects.toMatchObject({
+      code: "BAD_REQUEST",
+      message: "Grants outside this deployment's stable release channel: issuance.execute",
+    });
   });
 
   it("refuses an update adding one, and writes nothing", async () => {

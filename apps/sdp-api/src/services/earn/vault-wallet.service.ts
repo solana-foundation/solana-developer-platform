@@ -52,7 +52,7 @@ import {
 import { assertVaultExposureWithinCap } from "./vault-exposure";
 import { isSlippageSimulationFailure } from "./vault-intent-execution.service";
 import { rethrowVaultProviderFailure } from "./vault-refusals";
-import { rawSimulationDetails } from "./vault-simulation-error";
+import { ranTokenAccountShort, rawSimulationDetails } from "./vault-simulation-error";
 import { type VaultFeeMode, vaultRentPayer } from "./vault-sponsorship";
 
 async function quotePreparedStrategyDeposit(
@@ -68,10 +68,15 @@ async function quotePreparedStrategyDeposit(
     if (policy !== null) throw notImplemented(input.provider, "protected strategy deposit quotes");
     return { minSharesOut: input.minSharesOut };
   }
-  const quote = await client.quoteVaultDeposit(runtime, {
-    providerReference: input.providerReference,
-    amount,
-  });
+  let quote: EarnVaultDepositQuote;
+  try {
+    quote = await client.quoteVaultDeposit(runtime, {
+      providerReference: input.providerReference,
+      amount,
+    });
+  } catch (cause) {
+    rethrowVaultProviderFailure(cause);
+  }
   if (quote.blockingIssues.length > 0) {
     throw badRequest(quote.blockingIssues.map((issue) => issue.message).join("; "));
   }
@@ -211,6 +216,18 @@ export type WalletDepositBuildInput = WalletBuildContext & {
     slippageBps: number;
   };
 };
+
+/**
+ * A withdrawal whose simulation moved more tokens than an account held, in the build's own
+ * balance words. Only preparation knows whether the owner's shares were read live, so it
+ * decides whether this is the instant route's vault coming up short.
+ */
+export class WithdrawalTokenShortfall extends AppError {
+  constructor(message: string, details: Record<string, unknown> | undefined) {
+    super("BAD_REQUEST", message, details);
+    this.name = "WithdrawalTokenShortfall";
+  }
+}
 
 /**
  * Normalize a provider build failure, shared by both directions: a refused
@@ -695,6 +712,11 @@ export async function buildWalletWithdrawalTransaction(
         { error: simulation.error, raw: simulation.raw, logs: simulation.logs.slice(-5) },
         "wallet withdrawal: simulation failed"
       );
+      if (simulation.fault === "caller" && ranTokenAccountShort(simulation.logs))
+        throw new WithdrawalTokenShortfall(
+          `Vault withdrawal simulation failed: ${simulation.error}`,
+          rawSimulationDetails(simulation.raw)
+        );
       throwSimulationRefusal("Vault withdrawal simulation failed", simulation);
     }
 

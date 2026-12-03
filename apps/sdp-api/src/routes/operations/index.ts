@@ -1,11 +1,17 @@
 import { MOVEMENTS } from "@sdp/types/movements";
-import { refreshOperationSchema, submitOperationSchema } from "@sdp/types/operations";
+import {
+  type OperationOption,
+  preparedWithdrawalOption,
+  refreshOperationSchema,
+  submitOperationSchema,
+} from "@sdp/types/operations";
 import { assertNever } from "@sdp/types/payments";
 import { Hono } from "hono";
 import type { OperationRecord, OperationScope } from "@/db/repositories/operations.repository";
 import { getAuth } from "@/lib/auth";
 import { badRequest, conflict, notFound } from "@/lib/errors";
 import { assertCallerWalletInScope, assertMoneyStartAdmitted } from "@/lib/money-admission";
+import { requireModuleForOrganization } from "@/lib/private-preview";
 import { success } from "@/lib/response";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { type AuthorizeInput, authorize, getAuthorized } from "@/middleware/authorize";
@@ -18,7 +24,7 @@ import { type AppContext, requireEarnStrategyForCaller } from "@/routes/earn/con
 import {
   type AuthorizedEarnPreparation,
   authorizeEarnDeposit,
-  authorizeEarnWithdrawal,
+  authorizeStoredEarnWithdrawal,
   earnOperationActor,
   prepareEarnStrategyAction,
 } from "@/routes/earn/core/prepare";
@@ -44,6 +50,29 @@ import {
 interface AuthorizedOperation {
   record: OperationRecord;
   preparation: AuthorizedEarnPreparation | null;
+}
+
+/**
+ * The route a refresh prepares: the advertised option the caller picked, else the route the
+ * operation already holds. Picking is refused while nothing is advertised to pick from.
+ */
+function refreshedWithdrawalRoute(
+  record: OperationRecord,
+  optionId: string | undefined
+): OperationOption | undefined {
+  const { intent, nextAction, terms } = record.operation;
+  if (nextAction?.type === "select_option" && optionId === undefined)
+    throw badRequest("Choose one of the advertised withdrawal options");
+  if (optionId === undefined)
+    return intent.kind === "earn.withdraw"
+      ? (preparedWithdrawalOption(record.operation) ?? undefined)
+      : undefined;
+  const option =
+    intent.kind === "earn.withdraw"
+      ? terms.options.find((candidate) => candidate.id === optionId)
+      : undefined;
+  if (option === undefined) throw badRequest("Operation option is not advertised for selection");
+  return option;
 }
 
 /** The custody wallet that signs a stored operation, or null for an owner address. */
@@ -83,15 +112,16 @@ async function authorizeRefresh(
 ): Promise<AuthorizedOperation> {
   const authorized = await authorizeOperation(c, true);
   if (isTerminalOperation(authorized.record.operation)) return authorized;
-  const { kind, ...body } = authorized.record.operation.intent;
-  const prepareInput = { ...input, body };
-  switch (kind) {
-    case "earn.deposit":
-      return { ...authorized, preparation: await authorizeEarnDeposit(c, prepareInput) };
+  const { intent } = authorized.record.operation;
+  switch (intent.kind) {
+    case "earn.deposit": {
+      const { kind: _, ...body } = intent;
+      return { ...authorized, preparation: await authorizeEarnDeposit(c, { ...input, body }) };
+    }
     case "earn.withdraw":
-      return { ...authorized, preparation: await authorizeEarnWithdrawal(c, prepareInput) };
+      return { ...authorized, preparation: await authorizeStoredEarnWithdrawal(c, intent) };
     default:
-      return assertNever(kind);
+      return assertNever(intent);
   }
 }
 
@@ -117,6 +147,8 @@ const movementContext = projectContextMiddleware({
 /** A shared URL retains each stored operation family's own money grants. */
 export const operations = new Hono<{ Bindings: Env }>();
 operations.use("*", unifiedAuthMiddleware());
+// Operations are Earn's; nothing below runs for an organization Earn is not open to.
+operations.use("*", requireModuleForOrganization("earn"));
 
 operations.get(
   "/",
@@ -197,15 +229,7 @@ operations.post(
     assertReviewedOperationAction(record, body);
     const service = createOperationsService(c.env);
     await service.repository.requireRefreshablePreparation(record.scope, record.operation.id, body);
-    const choosingOption = record.operation.nextAction?.type === "select_option";
-    if (choosingOption && body.optionId === undefined)
-      throw badRequest("Choose one of the advertised withdrawal options");
-    if (
-      body.optionId !== undefined &&
-      (!choosingOption ||
-        !record.operation.terms.options.some((option) => option.id === body.optionId))
-    )
-      throw badRequest("Operation option is not advertised for selection");
+    const route = refreshedWithdrawalRoute(record, body.optionId);
     if (preparation === null) throw badRequest("Operation has no refreshable action");
     await admitOperationStart(c, record);
     const attempt = await service.repository.getAttempt(record.scope, record.operation.id);
@@ -231,14 +255,7 @@ operations.post(
     if (MOVEMENTS[record.operation.kind].kind === "start") {
       await enforceMeteredQuota(c, { name: "earn-provider-read", actorMax: 60, orgMax: 240 });
     }
-    const prepared = await prepareEarnStrategyAction(
-      c,
-      preparation,
-      body.optionId ??
-        (record.operation.intent.kind === "earn.withdraw"
-          ? record.operation.terms.options[0]?.id
-          : undefined)
-    );
+    const prepared = await prepareEarnStrategyAction(c, preparation, route);
     const evidence = proposalAttempt
       ? { kind: "resolved_attempt" as const, resourceRef: reference }
       : { kind: "never_dispatched" as const };

@@ -13,6 +13,7 @@ import {
   type SubmitOperation,
 } from "@sdp/types/operations";
 import type { SolanaCluster } from "@sdp/types/well-known-tokens";
+import { z } from "zod";
 import {
   earnCorePositionSchema,
   earnDiscoveryResponseSchema,
@@ -73,7 +74,9 @@ export class EarnApiError extends Error {
     readonly status: number,
     readonly code: string | undefined,
     message: string,
-    readonly retryAfterSeconds?: number
+    readonly retryAfterSeconds?: number,
+    /** The API's `error.details`, such as the routes still open after a refused withdrawal. */
+    readonly details?: Readonly<Record<string, unknown>>
   ) {
     super(message);
     this.name = "EarnApiError";
@@ -88,15 +91,14 @@ function queryPath(path: string, query: object): string {
   return params.size === 0 ? path : `${path}?${params}`;
 }
 
-function errorDetails(body: unknown): { code?: string; message?: string } {
-  if (!body || typeof body !== "object" || !("error" in body)) return {};
-  const error = body.error;
-  if (!error || typeof error !== "object") return {};
-  return {
-    code: "code" in error && typeof error.code === "string" ? error.code : undefined,
-    message: "message" in error && typeof error.message === "string" ? error.message : undefined,
-  };
-}
+/** The API's error envelope. A body that isn't one leaves the status to speak for itself. */
+const errorEnvelopeSchema = z.object({
+  error: z.object({
+    code: z.string().optional(),
+    message: z.string().optional(),
+    details: z.record(z.string(), z.unknown()).optional(),
+  }),
+});
 
 /**
  * The dashboard's typed Earn contract, shared by its data hooks and action dialogs.
@@ -107,13 +109,15 @@ export function createEarnClient(transport: EarnTransport) {
     const response = await transport(path, init);
     const body: unknown = await response.json().catch(() => undefined);
     if (!response.ok) {
-      const error = errorDetails(body);
+      const envelope = errorEnvelopeSchema.safeParse(body);
+      const error = envelope.success ? envelope.data.error : undefined;
       const retry = Number(response.headers.get("Retry-After"));
       throw new EarnApiError(
         response.status,
-        error.code,
-        error.message ?? `SDP request failed (${response.status})`,
-        Number.isFinite(retry) && retry > 0 ? retry : undefined
+        error?.code,
+        error?.message ?? `SDP request failed (${response.status})`,
+        Number.isFinite(retry) && retry > 0 ? retry : undefined,
+        error?.details
       );
     }
     if (!body || typeof body !== "object" || !("data" in body)) {

@@ -1,4 +1,3 @@
-import { SdpEarnError } from "@sdp/earn/errors";
 import { OndoVaultDirectClient } from "@sdp/ondo/client";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { ONDO_DEPLOYMENTS } from "@sdp/types/ondo-programs";
@@ -6,7 +5,6 @@ import { SOL_MINT, SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKENS } from "@sdp/types/well
 import { address } from "@solana/kit";
 import { findAssociatedTokenPda } from "@solana-program/token-2022";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
-import { AppError } from "@/lib/errors";
 import { env } from "@/test/helpers/env";
 import type { Env } from "@/types/env";
 import {
@@ -764,7 +762,7 @@ describe("fetchJupiterSwapQuote", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("maps an upstream 4xx to a caller-readable refusal", async () => {
+  it("answers a swap Jupiter won't route as a refusal, in one fixed sentence", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 400 })
     );
@@ -774,11 +772,36 @@ describe("fetchJupiterSwapQuote", () => {
         outputMint: PYUSD,
         sourceAmount: "25",
       })
-    ).rejects.toSatisfy(
-      (error: unknown) =>
-        error instanceof AppError && String(error.message).includes("No route found")
-    );
+    ).rejects.toMatchObject({
+      code: "SWAP_REFUSED",
+      message: "Jupiter can't route this swap right now.",
+    });
   });
+
+  it("answers a timeout or a dropped connection as unavailable", async () => {
+    fetchMock.mockRejectedValue(new DOMException("The operation timed out.", "TimeoutError"));
+    await expect(
+      fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
+        inputMint: USDC,
+        outputMint: PYUSD,
+        sourceAmount: "25",
+      })
+    ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
+  });
+
+  it.each([401, 403, 404, 408, 429, 502])(
+    "answers an upstream %i as unavailable, never a refusal",
+    async (status) => {
+      fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "nope" }), { status }));
+      await expect(
+        fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
+          inputMint: USDC,
+          outputMint: PYUSD,
+          sourceAmount: "25",
+        })
+      ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
+    }
+  );
 
   it("refuses a quote outside the requested contract", async () => {
     fetchMock.mockResolvedValue(okResponse(quoteResponse({ inAmount: "1" })));
@@ -806,7 +829,7 @@ describe("fetchJupiterSwapQuote", () => {
   );
 
   it.each([null, 24990000, "0", "18446744073709551616"])(
-    "refuses invalid output %s instead of publishing an inaccurate valuation",
+    "answers invalid output %s as unavailable instead of publishing an inaccurate valuation",
     async (outAmount) => {
       fetchMock.mockResolvedValue(okResponse(quoteResponse({ outAmount })));
       await expect(
@@ -815,11 +838,11 @@ describe("fetchJupiterSwapQuote", () => {
           outputMint: PYUSD,
           sourceAmount: "25",
         })
-      ).rejects.toBeInstanceOf(SdpEarnError);
+      ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
     }
   );
 
-  it("refuses malformed amounts from upstream", async () => {
+  it("answers malformed amounts from upstream as unavailable", async () => {
     fetchMock.mockResolvedValue(okResponse(quoteResponse({ outAmount: "not-a-number" })));
     await expect(
       fetchJupiterSwapQuote(swapEnv(), createVaultDeadline(), {
@@ -827,7 +850,7 @@ describe("fetchJupiterSwapQuote", () => {
         outputMint: PYUSD,
         sourceAmount: "25",
       })
-    ).rejects.toBeInstanceOf(SdpEarnError);
+    ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
   });
 });
 

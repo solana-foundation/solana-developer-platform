@@ -1,4 +1,5 @@
 import {
+  isModuleInPrivatePreview,
   SDP_MODULES,
   SDP_RAMP_PROVIDER_MATURITY,
   SDP_RELEASE_CHANNEL_NAMES,
@@ -8,6 +9,7 @@ import {
 } from "@sdp/types/release-channels";
 import { describe, expect, it } from "vitest";
 import { createApp } from "@/app";
+import { routeOwnerOf } from "@/routes/route-modules";
 import { env as baseEnv } from "@/test/helpers/env";
 
 // One request per module, into a route that module owns. A module joins a
@@ -84,10 +86,18 @@ describe("release channels at the API", () => {
     const included = SDP_RELEASE_CHANNELS[releaseChannel];
     const excluded = SDP_MODULES.filter((module) => !included.includes(module));
 
-    it.each(excluded)(`${releaseChannel}: refuses every %s route with 403`, async (module) => {
-      for (const response of await probe(releaseChannel, module)) {
-        expect(response.status).toBe(403);
-      }
+    it.each(excluded)(`${releaseChannel}: refuses every %s route`, async (module) => {
+      // A private preview is decided by authentication, so an anonymous probe gets its 401
+      // before any handler (earn.private-preview.test.ts covers organizations).
+      const responses = await probe(releaseChannel, module);
+      MODULE_PROBES[module].forEach(([method, path], index) => {
+        const owner = routeOwnerOf(path);
+        const preview =
+          owner !== undefined &&
+          owner !== "core" &&
+          isModuleInPrivatePreview(releaseChannel, owner);
+        expect(responses[index]?.status, `${method} ${path}`).toBe(preview ? 401 : 403);
+      });
     });
   }
 

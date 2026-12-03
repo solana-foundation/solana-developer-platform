@@ -79,6 +79,11 @@
       "import": "./src/earn-shelf.ts",
       "default": "./src/earn-shelf.ts"
     },
+    "./earn-withdrawal-routes": {
+      "types": "./src/earn-withdrawal-routes.ts",
+      "import": "./src/earn-withdrawal-routes.ts",
+      "default": "./src/earn-withdrawal-routes.ts"
+    },
     "./earn-wire": {
       "types": "./src/earn-wire.ts",
       "import": "./src/earn-wire.ts",

@@ -12,8 +12,9 @@ import * as withdrawalRepositories from "@/db/repositories/earn-vault-withdrawal
 import { env } from "@/test/helpers/env";
 import * as executionRegistry from "./execution-registry";
 import {
+  planStrategyWithdrawal,
   prepareQueuedStrategyRecovery,
-  prepareStrategyWithdrawalChoices,
+  selectStrategyWithdrawal,
 } from "./strategy-queued-operations.service";
 import {
   assertExpiredStrategyEscrow,
@@ -25,6 +26,12 @@ import {
   buildCurrentRedemptionRelease,
   buildWalletQueuedWithdrawalRecovery,
 } from "./vault-queued-withdraw.service";
+
+/** One withdrawal preparation's routing: the plan, then SDP's rule. */
+async function routeWithdrawal(...args: Parameters<typeof planStrategyWithdrawal>) {
+  const planned = await planStrategyWithdrawal(...args);
+  return { options: selectStrategyWithdrawal(planned).options, choices: [...planned.recoveries] };
+}
 
 let mocks: ReturnType<typeof spyOnCollaborators>;
 
@@ -413,7 +420,7 @@ describe("expired strategy escrow recovery", () => {
     configureShareWithdrawal(true);
 
     const choices = await inScope(() =>
-      prepareStrategyWithdrawalChoices(env, {
+      routeWithdrawal(env, {
         position,
         shares: "10",
         recovery: { actor },
@@ -435,7 +442,7 @@ describe("expired strategy escrow recovery", () => {
 
       await expect(
         inScope(() =>
-          prepareStrategyWithdrawalChoices(env, {
+          routeWithdrawal(env, {
             position,
             shares: hasShares ? "10" : undefined,
             recovery: { actor },
@@ -482,7 +489,7 @@ describe("expired strategy escrow recovery", () => {
 
       await expect(
         inScope(() =>
-          prepareStrategyWithdrawalChoices(env, {
+          routeWithdrawal(env, {
             position,
             shares: "10",
             recovery: { actor },
@@ -495,9 +502,7 @@ describe("expired strategy escrow recovery", () => {
   );
 
   it("advertises returned shares with no wallet balance or provider payout", async () => {
-    const choices = await inScope(() =>
-      prepareStrategyWithdrawalChoices(env, { position, recovery: { actor } })
-    );
+    const choices = await inScope(() => routeWithdrawal(env, { position, recovery: { actor } }));
     expect(choices.options).toEqual([
       expect.objectContaining({
         mechanism: "recover_expired_escrow",
@@ -546,9 +551,7 @@ describe("expired strategy escrow recovery", () => {
   });
 
   it("reuses only the current planning proof and reads fresh evidence on a later preparation", async () => {
-    const choices = await inScope(() =>
-      prepareStrategyWithdrawalChoices(env, { position, recovery: { actor } })
-    );
+    const choices = await inScope(() => routeWithdrawal(env, { position, recovery: { actor } }));
     const selected = choices.choices[0];
     const currentRequest = selected?.recovery;
     const currentProof = selected?.recoveryProof;
@@ -572,7 +575,7 @@ describe("expired strategy escrow recovery", () => {
     });
     await expect(
       inScope(() =>
-        prepareStrategyWithdrawalChoices(env, {
+        routeWithdrawal(env, {
           position,
           recovery: { actor },
         })

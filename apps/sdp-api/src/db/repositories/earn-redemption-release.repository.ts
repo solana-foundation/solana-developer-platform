@@ -185,6 +185,10 @@ async function requireAttempt(
        AND operation.intent ->> 'positionId' = build.position_id
        AND operation.intent -> 'amount' ->> 'kind' = 'all'
        AND operation.terms -> 'options' @> '[{"id":"release_current_redemption","mechanism":"release_current_redemption"}]'::jsonb
+       -- As preparedWithdrawalOption reads it: the stored route, else the only option.
+       AND CASE WHEN operation.terms -> 'selectedOptionId' IS NOT NULL
+         THEN operation.terms ->> 'selectedOptionId' = 'release_current_redemption'
+         ELSE jsonb_array_length(operation.terms -> 'options') = 1 END
        AND ((build.custody_wallet_id IS NULL AND operation.source ->> 'ownerAddress' = build.owner_address)
          OR (build.custody_wallet_id IS NOT NULL AND operation.source ->> 'walletId' = build.custody_wallet_id))
      FOR UPDATE OF operation, attempt, build`,

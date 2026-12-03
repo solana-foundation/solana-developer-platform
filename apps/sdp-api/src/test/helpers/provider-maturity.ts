@@ -86,9 +86,21 @@ export function mockReleaseChannelMaturity(
     }
     return original.isModuleInReleaseChannel(releaseChannel, module, stages);
   };
+  // The organization predicate composes the overridden channel check with the real private
+  // preview: a module the override leaves out stays out unless a preview opens it.
+  const isModuleOpenToOrganization: ReleaseChannelsModule["isModuleOpenToOrganization"] = (
+    releaseChannel,
+    module,
+    previewModules,
+    stages
+  ) =>
+    isModuleInReleaseChannel(releaseChannel, module, stages) ||
+    (original.isModuleOpenToOrganization(releaseChannel, module, previewModules, stages) &&
+      !original.isModuleInReleaseChannel(releaseChannel, module, stages));
   return {
     ...original,
     SDP_RAMP_PROVIDER_MATURITY: rampProviderMaturity,
     isModuleInReleaseChannel,
+    isModuleOpenToOrganization,
   };
 }

@@ -91,8 +91,10 @@ returns its deterministic request PDA, reads open/request state, builds
 post-deadline cancellation, and parses requested/cancelled/fulfilled events.
 Veda's solver owns fulfilment; SDP observes that landed account/event truth and
 never treats the SDK preview in `expectedRequest` as settlement. Both
-capabilities are reported independently, and SDP never silently substitutes one
-for the other.
+capabilities are reported independently. SDP prepares the instant exit while
+the vault allows it and the queue only when it doesn't, labelled `delayed`, or
+when the caller names it (ADR 0013); it never substitutes one for the other
+on an outage.
 
 Durable single-request and open-request reads use `finalized` commitment.
 Reconciliation preserves their nonce, quote, and timing as landed terms, so a

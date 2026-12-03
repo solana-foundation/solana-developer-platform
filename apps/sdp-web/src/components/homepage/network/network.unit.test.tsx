@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Rise } from "@/components/homepage/rise";
 import { EnglishI18n } from "@/test/i18n";
 import { setReducedMotion, stubMatchMedia } from "@/test/media-queries";
+import { stubResizeObserver } from "@/test/resize-observer";
 import { intersect, stubIntersectionObserver } from "@/test/visibility";
 import { CountUp, countAt } from "./count-up";
 import {
@@ -20,13 +21,7 @@ beforeEach(() => {
   stubMatchMedia();
   setReducedMotion(false);
   stubIntersectionObserver();
-  vi.stubGlobal(
-    "ResizeObserver",
-    class {
-      observe() {}
-      disconnect() {}
-    }
-  );
+  stubResizeObserver();
 });
 
 afterEach(() => {

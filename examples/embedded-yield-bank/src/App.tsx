@@ -13,51 +13,24 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { Toaster } from "@/components/ui/sonner";
-import { useDashboardController } from "@/hooks/use-dashboard-controller";
-import type { DashboardData, WithdrawalIntent } from "@/types";
+import {
+  type DashboardController,
+  useDashboardController,
+} from "@/hooks/use-dashboard-controller";
 
 export function App() {
   const dashboard = useDashboardController();
 
   return (
     <>
-      <BankShell
-        loading={dashboard.loading}
-        error={dashboard.error}
-        view={dashboard.view}
-        refreshing={dashboard.refreshing}
-        busy={dashboard.busy}
-        onRetry={dashboard.retry}
-        onRefresh={dashboard.refresh}
-        onDeposit={dashboard.deposit}
-        onWithdraw={dashboard.withdraw}
-      />
+      <BankShell dashboard={dashboard} />
       <Toaster richColors position="bottom-right" />
     </>
   );
 }
 
-function BankShell({
-  loading,
-  error,
-  view,
-  refreshing,
-  busy,
-  onRetry,
-  onRefresh,
-  onDeposit,
-  onWithdraw,
-}: {
-  loading: boolean;
-  error?: string;
-  view?: DashboardData;
-  refreshing: boolean;
-  busy: boolean;
-  onRetry: () => void;
-  onRefresh: () => void;
-  onDeposit: (amount: string) => Promise<void>;
-  onWithdraw: (input: WithdrawalIntent) => Promise<void>;
-}) {
+function BankShell({ dashboard }: { dashboard: DashboardController }) {
+  const { loading, error, view } = dashboard;
   return (
     <div className="min-h-svh bg-app lg:flex lg:h-svh lg:overflow-hidden">
       <BankSidebar />
@@ -65,15 +38,15 @@ function BankShell({
         <MobileHeader />
         <main className="min-h-[calc(100svh-57px)] bg-background lg:h-full lg:overflow-y-auto lg:rounded-2xl lg:border lg:border-foreground/5">
           {loading ? <DashboardSkeleton /> : null}
-          {error ? <SetupError message={error} onRetry={onRetry} /> : null}
+          {error ? (
+            <SetupError message={error} onRetry={dashboard.retry} />
+          ) : null}
           {view ? (
             <OverviewDashboard
               data={view}
-              refreshing={refreshing}
-              busy={busy}
-              onRefresh={onRefresh}
-              onDeposit={onDeposit}
-              onWithdraw={onWithdraw}
+              refreshing={dashboard.refreshing}
+              onRefresh={dashboard.refresh}
+              actions={dashboard}
             />
           ) : null}
         </main>

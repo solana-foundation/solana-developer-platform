@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { addDecimals, formatAtoms, isPositiveDecimal } from "./decimal";
+import {
+  addDecimals,
+  compareDecimals,
+  formatAtoms,
+  isPositiveDecimal,
+} from "./decimal";
 
 describe("exact decimal arithmetic", () => {
   it("formats token atoms and sums unequal decimal scales", () => {
@@ -17,5 +22,11 @@ describe("exact decimal arithmetic", () => {
     for (const amount of ["0", "-1", "NaN", "1e2", "1."])
       expect(isPositiveDecimal(amount)).toBe(false);
     expect(() => addDecimals(["1e2"])).toThrow("Invalid decimal");
+  });
+  it("compares amounts exactly across scales", () => {
+    expect(compareDecimals("18.31", "18.310")).toBe(0);
+    expect(compareDecimals("18.3100001", "18.31")).toBe(1);
+    expect(compareDecimals("0.000001", "1")).toBe(-1);
+    expect(compareDecimals("9007199254740993", "9007199254740992")).toBe(1);
   });
 });

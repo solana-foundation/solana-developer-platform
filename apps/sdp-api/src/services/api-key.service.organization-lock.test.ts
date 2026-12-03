@@ -26,6 +26,7 @@ const INPUT: CreateApiKeyInput = {
   grantChannel: {
     releaseChannel: "experimental",
     rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY,
+    previewModules: undefined,
   },
   name: "Racing key",
   grants: ["transfers.read"],

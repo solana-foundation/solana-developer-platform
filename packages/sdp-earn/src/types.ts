@@ -234,6 +234,8 @@ export type VaultProviderErrorCode =
   | "REQUEST_UNREADABLE"
   /** The owner's position could not be read. */
   | "POSITION_UNREADABLE"
+  /** The swap a deposit or exit depends on won't route (no route for the pair or amount). */
+  | "SWAP_REFUSED"
   /** The swap a deposit or exit depends on came back unusable. */
   | "SWAP_UNAVAILABLE"
   /** SDP has no confirmed deployment for the cluster in play. */

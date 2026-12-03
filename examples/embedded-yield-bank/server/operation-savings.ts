@@ -31,21 +31,19 @@ export function operationsForSavingsStrategy(
   );
 }
 
-/** Where an operation stands in the savings ledger; cancelled ones never reach it. */
+/** Where an operation stands in the savings ledger; preparations and cancellations never reach it. */
 function ledgerStatus(
-  status: EarnOperation["status"]
+  status: Exclude<EarnOperation["status"], "prepared" | "cancelled">
 ): SavingsLedgerEntry["status"] {
   switch (status) {
     case "completed":
       return "completed";
     case "failed":
       return "failed";
-    case "prepared":
     case "queued":
     case "awaiting_signature":
     case "submitted":
     case "settling":
-    case "cancelled":
       return "pending";
     default: {
       const unknownStatus: never = status;
@@ -69,7 +67,9 @@ export function summarizeSavingsOperations(
   let pendingWithdrawal = false;
   for (const operation of cashFlows) {
     // A cancelled exit returns its original asset; it is never an earnings payout.
-    if (operation.status === "cancelled") continue;
+    // An unconfirmed preparation moved nothing, so it never holds earnings back.
+    if (operation.status === "cancelled" || operation.status === "prepared")
+      continue;
     const active = isOperationActive(operation);
     if (
       active &&

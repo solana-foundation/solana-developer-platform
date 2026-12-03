@@ -263,7 +263,7 @@ export class OndoVaultDirectClient
   /**
    * The live quote a deposit floor derives from (`supportsVaultDepositQuote`):
    * what the market pays for `amount` USDC right now, in USDY. A READ; a pair
-   * Jupiter cannot route right now surfaces as `SWAP_UNAVAILABLE` upstream
+   * Jupiter cannot route right now surfaces as the swap port's `SWAP_REFUSED`
    * rather than as blocking issues, because there is no vault to report a
    * pause in its own words.
    */

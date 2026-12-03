@@ -11,7 +11,10 @@ const config: DemoConfig = {
 };
 
 describe("EmbeddedYieldClient", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it("loads the complete strategy catalogue instead of stopping at page one", async () => {
     const first = Array.from({ length: 100 }, (_, index) => ({
@@ -153,6 +156,18 @@ describe("EmbeddedYieldClient", () => {
       ).rejects.toThrow("cursor did not advance");
       expect(fetchMock).toHaveBeenCalledTimes(3);
     }
+  });
+
+  it("reads named operations in one owner-scoped request", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        Response.json({ data: { operations: [], nextCursor: null } })
+      );
+    await new EmbeddedYieldClient(config).listOperations("owner", ["a", "b"]);
+    expect(fetchSpy.mock.calls.map((call) => call[0])).toEqual([
+      "http://127.0.0.1:8787/v1/operations?ownerAddress=owner&limit=100&operationIds=a%2Cb",
+    ]);
   });
 
   it("does not silently erase history on authorization or availability errors", async () => {

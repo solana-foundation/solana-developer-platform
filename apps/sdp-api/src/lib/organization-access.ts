@@ -299,6 +299,7 @@ export function projectOrganizationSettings(settings: OrganizationSettings): Org
     legacyAllowedIpAddresses: settings.legacyAllowedIpAddresses,
     providerOverrides: settings.providerOverrides,
     enableProductionProject: settings.enableProductionProject,
+    previewModules: settings.previewModules,
     customRateLimits: settings.customRateLimits,
     alertEmails: settings.alertEmails,
   };

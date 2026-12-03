@@ -142,8 +142,9 @@ export function isEarnEnabled(env: Pick<Env, "SDP_RELEASE_CHANNEL">): boolean {
 
 /**
  * Whether the rollout switch for Hastra's optional PRIME -> wYLDS -> Jupiter
- * -> USDC exit is on. Off by default: Hastra's operator-settled par redemption
- * remains the default exit rail and is intentionally independent from it.
+ * -> USDC exit is on. Off by default, so par redemption is Hastra's only route.
+ * When on, this instant exit becomes the route SDP prepares first (ADR 0013)
+ * and operator-settled par redemption stays independent, one `route` away.
  */
 export function isEarnHastraDexExitEnabled(
   env: Pick<Env, "EARN_HASTRA_DEX_EXIT_ENABLED">

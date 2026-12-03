@@ -72,7 +72,7 @@ Every operation says what to do next in `nextAction`:
 | `nextAction.type` | What to do |
 | --- | --- |
 | `sign_transaction` | Have the owner, and any `feePayer`, sign `transaction` unchanged. Call `/submit` with `signedTransaction` and the current `actionId` and `version`. |
-| `select_option` | Choose an `id` from `terms.options` and call `/refresh` with it as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
+| `select_option` | A recovery is on record, and it pays nothing, so you choose. Call `/refresh` with an `id` from `terms.options` as `optionId`, plus the current `actionId` and `version`. Review the new transaction. |
 | `wait` | Keep polling. `reason` says what SDP is waiting for. |
 | `submit` | SDP custody wallets only. Call `/submit` with the current `actionId` and `version` and no `signedTransaction`. SDP requests the custody provider's signature. |
 | `sign_in_provider` | SDP custody wallets only. Sign at the custody provider by following `instructions`, or `handoffUrl` when present, then keep polling. Don't call `/submit` again. |
@@ -122,10 +122,12 @@ treat the hold as proof of nonexecution.
 ## Refresh and cancel
 
 For an owner address, both work only while an operation waits for a route
-choice (`select_option`), before SDP gives you a transaction to sign:
+choice (`select_option`), before SDP gives you a transaction to sign. For an
+SDP custody wallet, both work on any preparation until it's submitted:
 
-- **Refresh** picks a withdrawal route and prepares its transaction. It doesn't
-  sign, send or cancel anything. The chosen route stays fixed.
+- **Refresh** prepares new terms, or the route you name as `optionId`. It
+  doesn't sign, send or cancel anything. Without `optionId` the withdrawal
+  keeps its route, and refresh returns `400` if that route has closed.
 - **Cancel** stops the operation while `canCancel` is `true`, and needs the
   `earn.manage` grant. Check `canCancel` instead of inferring it from `status`
   or time.

@@ -1,3 +1,11 @@
+/**
+ * How a disclosure's panel opens and closes: the design's slow duration on its ease-out curve
+ * (`--motion-duration-slow` and `--motion-ease-out` in `@sdp/design-tokens`, which JavaScript
+ * can't read, so they're mirrored here). `HeightReveal` runs it; a chevron turning with the
+ * panel takes `duration-(--motion-duration-slow)` and `ease-reveal`, the same tokens in CSS.
+ */
+export const REVEAL_TRANSITION = { duration: 0.24, ease: [0.22, 1, 0.36, 1] } as const;
+
 /** A dialog's or a step's entrance: short and ease-out, so it never holds up the next action. */
 const ENTRANCE_TIMING: KeyframeAnimationOptions = { duration: 150, easing: "ease-out" };
 
