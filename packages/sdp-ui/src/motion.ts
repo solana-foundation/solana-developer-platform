@@ -1,8 +1,8 @@
 /**
  * How a disclosure's panel opens and closes: the design's slow duration on its ease-out curve
  * (`--motion-duration-slow` and `--motion-ease-out` in `@sdp/design-tokens`, which JavaScript
- * can't read, so they're mirrored here). `HeightReveal` runs it, and `RevealTurn` turns a
- * chevron on it, so the two move as one.
+ * can't read, so they're mirrored here). `HeightReveal` runs it; a chevron turning with the
+ * panel takes `duration-(--motion-duration-slow)` and `ease-reveal`, the same tokens in CSS.
  */
 export const REVEAL_TRANSITION = { duration: 0.24, ease: [0.22, 1, 0.36, 1] } as const;
 

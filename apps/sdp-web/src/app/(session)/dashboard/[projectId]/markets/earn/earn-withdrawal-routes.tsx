@@ -14,13 +14,19 @@ import {
 import { Button } from "@sdp/ui/button";
 import { cn } from "@sdp/ui/cn";
 import { DetailRow } from "@sdp/ui/detail-list";
-import { HeightReveal, RevealTurn } from "@sdp/ui/height-reveal";
+import { HeightReveal } from "@sdp/ui/height-reveal";
 import { ChevronRightIcon } from "lucide-react";
 import { AnimatePresence } from "motion/react";
 import { useId, useState } from "react";
 import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
-import { formatDurationSeconds, formatShareAmount, formatTokenValue } from "./earn-format";
+import {
+  earnUnbrokenDetailLine,
+  formatBasisPoints,
+  formatDurationSeconds,
+  formatShareAmount,
+  formatTokenValue,
+} from "./earn-format";
 
 /** Every route's name and one-line promise, so the dashboard never shows the API's English. */
 const ROUTE_COPY = {
@@ -82,8 +88,26 @@ function routeTiming(option: OperationOption, locale: string, t: Translate): str
     : t("DashboardEarn.core.routePaysAfter", { duration });
 }
 
+/** A queued route's own terms: the discount a solver takes and how long solvers have to fill it. */
+function routeTerms(option: OperationOption, locale: string, t: Translate): string[] {
+  const terms: string[] = [];
+  if (option.discountBps !== undefined)
+    terms.push(
+      t("DashboardEarn.core.routeDiscount", {
+        discount: formatBasisPoints(option.discountBps, locale),
+      })
+    );
+  const window =
+    option.fillWindowSeconds === undefined
+      ? undefined
+      : formatDurationSeconds(option.fillWindowSeconds, locale);
+  if (window !== undefined) terms.push(t("DashboardEarn.core.routeFillWindow", { window }));
+  return terms;
+}
+
 /**
- * The route a prepared withdrawal takes, as one summary row: its name, then when it pays.
+ * The route a prepared withdrawal takes, as one summary row: its name, when it pays, then a
+ * queue's own terms.
  *
  * @param props.operation - A withdrawal operation; anything else renders nothing.
  */
@@ -95,7 +119,11 @@ export function EarnWithdrawalRouteRow({ operation }: { operation: Operation }) 
   if (prepared === null) return null;
   return (
     <DetailRow label={t("DashboardEarn.core.route")} fit="wrap">
-      {`${routeCopy(prepared, t).title} · ${routeTiming(prepared, locale, t)}`}
+      {earnUnbrokenDetailLine([
+        routeCopy(prepared, t).title,
+        routeTiming(prepared, locale, t),
+        ...routeTerms(prepared, locale, t),
+      ])}
     </DetailRow>
   );
 }
@@ -164,9 +192,14 @@ export function EarnWithdrawalRoutePicker({
         onClick={() => setOpen((value) => !value)}
       >
         {t("DashboardEarn.core.otherRoutes")}
-        <RevealTurn open={open}>
-          <ChevronRightIcon className="size-4" />
-        </RevealTurn>
+        {/* The panel's own duration and token curve, so the chevron turns as it opens. */}
+        <ChevronRightIcon
+          aria-hidden="true"
+          className={cn(
+            "size-4 transition-transform duration-(--motion-duration-slow) ease-reveal",
+            open && "rotate-90"
+          )}
+        />
       </button>
       <div id={panelId}>
         <AnimatePresence initial={false}>
@@ -247,7 +280,7 @@ function EarnWithdrawalRouteOptions({
               >
                 <span
                   className={cn(
-                    "size-2 rounded-full bg-primary transition-transform duration-200 ease-out motion-reduce:transition-none",
+                    "size-2 rounded-full bg-primary transition-transform duration-(--motion-duration-fast) ease-reveal",
                     checked ? "scale-100" : "scale-0"
                   )}
                 />
@@ -265,7 +298,10 @@ function EarnWithdrawalRouteOptions({
                   ) : null}
                 </span>
                 <span className="mt-0.5 block text-meta text-primary">
-                  {routeTiming(option, locale, t)}
+                  {earnUnbrokenDetailLine([
+                    routeTiming(option, locale, t),
+                    ...routeTerms(option, locale, t),
+                  ])}
                 </span>
                 <span className="mt-0.5 block text-meta text-secondary">{copy.note}</span>
               </span>

@@ -77,11 +77,9 @@ describe("turnkey adapter", () => {
         // ECDH exports the scalar without leading zeroes; Turnkey needs all 32 bytes.
         apiPrivateKey: apiKey.getPrivateKey("hex").padStart(64, "0"),
         organizationId: "org-id",
-        defaultWalletId: "turnkey_private-key-id",
-        defaultWalletPublicKey: wallet.address,
       });
 
-      const signer = await adapter.getTransactionSigner();
+      const signer = await adapter.getTransactionSigner("turnkey_private-key-id", wallet.address);
       const signatures = await signer.signTransactions([transaction]);
 
       expect(signatures).toEqual([{ [wallet.address]: expected[wallet.address] }]);

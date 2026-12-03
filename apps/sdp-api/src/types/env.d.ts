@@ -9,7 +9,7 @@ import type { ApiKeyEnvironment } from "@sdp/types/api-keys";
 import type { EgressReadiness } from "@sdp/types/health";
 import type { OrganizationEntitlements } from "@sdp/types/organization-entitlements";
 import type { OrganizationRole } from "@sdp/types/roles";
-import type { SdpRampProviderMaturity } from "@sdp/types/release-channels";
+import type { SdpModule, SdpRampProviderMaturity } from "@sdp/types/release-channels";
 import type { ManagedRpcEnv } from "@sdp/rpc/types";
 import type { RequestGateContext } from "@/middleware/request-gate";
 import type { KVStoreSet } from "@/runtime/kv";
@@ -148,7 +148,6 @@ export interface Env extends ManagedRpcEnv {
   SOLANA_MOCK?: string;
   RUN_INTEGRATION_TESTS?: string;
 
-  // Signing provider (custody backend via @solana/keychain)
   SIGNING_PROVIDER?:
   | "local"
   | "fireblocks"
@@ -158,17 +157,13 @@ export interface Env extends ManagedRpcEnv {
   | "turnkey"
   | "dfns"
   | "ibm_haven"
-  | "anchorage"
   | "utila";
 
-  // Fireblocks configuration (@solana/keychain-fireblocks)
   FIREBLOCKS_API_KEY?: string;
   FIREBLOCKS_API_SECRET?: string;
 
-  // Privy configuration (@solana/keychain-privy)
   PRIVY_APP_ID?: string;
   PRIVY_APP_SECRET?: string;
-  PRIVY_WALLET_ID?: string;
 
   // Coinbase CDP Server Wallet configuration (Solana)
   COINBASE_CDP_API_KEY_ID?: string;
@@ -194,14 +189,10 @@ export interface Env extends ManagedRpcEnv {
   IBM_HAVEN_CREDENTIAL_ID?: string;
   IBM_HAVEN_PRIVATE_KEY?: string;
 
-  // Anchorage wallet lifecycle configuration
-  ANCHORAGE_API_KEY?: string;
-
   // Utila Server Wallet configuration (Solana)
   UTILA_SERVICE_ACCOUNT_EMAIL?: string;
   UTILA_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
   UTILA_VAULT_ID?: string;
-  UTILA_WALLET_ID?: string;
   UTILA_POLL_INTERVAL_MS?: string;
   UTILA_MAX_POLL_ATTEMPTS?: string;
   UTILA_DESIGNATED_SIGNERS?: string;
@@ -316,6 +307,9 @@ declare module "hono" {
     projectEnvironment?: ApiKeyEnvironment;
     // Loaded once by authentication for every actor; see lib/production-entitlement.ts
     organizationEntitlements: OrganizationEntitlements;
+    // Set by requireModule when the request reached a private preview module; authentication
+    // refuses it unless the organization is allowlisted (lib/private-preview.ts)
+    privatePreviewModule?: SdpModule;
     // Set by the one check that may let an organization a mainnet-only deployment does not admit
     // through (an Earn exit or read, a mainnet-access request); requireAction reads it
     organizationAdmissionExempt?: true;

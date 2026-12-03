@@ -33,8 +33,6 @@ export interface DepositOptions {
   maxPolls?: number;
 }
 
-const FINAL_STATUSES = new Set(["completed", "failed", "cancelled"]);
-
 /** Prepares, signs, submits and polls one Earn deposit, returning the last operation read. */
 export async function deposit({
   apiUrl,
@@ -46,7 +44,7 @@ export async function deposit({
   pollIntervalMs = 2_000,
   maxPolls = 60,
 }: DepositOptions): Promise<Operation> {
-  async function call(path: string, write?: { body: object; key: string }): Promise<Operation> {
+  async function call(path: string, write?: { body: object; key: string }) {
     const response = await send(new URL(path, apiUrl), {
       method: write ? "POST" : "GET",
       headers: {
@@ -57,25 +55,35 @@ export async function deposit({
     });
     if (!response.ok)
       throw new Error(`SDP ${response.status} on ${path}: ${await response.text()}`);
-    return ((await response.json()) as { data: { operation: Operation } }).data.operation;
+    const { operation } = ((await response.json()) as { data: { operation: Operation } }).data;
+    return { operation, replayed: response.headers.get("Idempotent-Replayed") === "true" };
   }
 
-  let operation = await call("/v1/earn/deposit", { body, key: `${idempotencyKey}:prepare` });
-  // Within 24 hours a retry replays the first response, so it signs and resubmits
-  // under the same keys. Later, SDP returns the operation's current state, and a
-  // submitted one skips straight to polling.
+  const prepared = await call("/v1/earn/deposit", {
+    body,
+    key: `${idempotencyKey}:prepare`,
+  });
+  let operation = prepared.operation;
+  const path = `/v1/operations/${encodeURIComponent(operation.id)}`;
+  // The replay can contain a signing prompt for work SDP has already accepted.
+  if (prepared.replayed && operation.nextAction?.type === "sign_transaction") {
+    operation = (await call(path)).operation;
+  }
+
   const next = operation.nextAction;
   if (next?.type === "sign_transaction" && next.transaction !== undefined) {
-    const { id, actionId, version } = operation;
+    const { actionId, version } = operation;
     const signedTransaction = await sign(next.transaction, operation);
-    operation = await call(`/v1/operations/${encodeURIComponent(id)}/submit`, {
-      body: { actionId, version, signedTransaction },
-      key: `${idempotencyKey}:submit`,
-    });
+    operation = (
+      await call(`${path}/submit`, {
+        body: { actionId, version, signedTransaction },
+        key: `${idempotencyKey}:submit`,
+      })
+    ).operation;
   }
-  for (let poll = 0; poll < maxPolls && !FINAL_STATUSES.has(operation.status); poll += 1) {
+  for (let poll = 0; poll < maxPolls && operation.nextAction?.type === "wait"; poll += 1) {
     await new Promise((resolve) => setTimeout(resolve, pollIntervalMs));
-    operation = await call(`/v1/operations/${encodeURIComponent(operation.id)}`);
+    operation = (await call(path)).operation;
   }
   return operation;
 }

@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
 
 import type { EarnVaultPosition } from "@sdp/types/earn";
-import type { Operation } from "@sdp/types/operations";
+import type { Operation, OperationOption } from "@sdp/types/operations";
 import { earnStrategyParticipation } from "@sdp/types/provider-access";
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { EarnApiError } from "@/lib/earn-client";
 import { resetIdempotencyKeyStoresForTests } from "@/lib/idempotency-key-store";
+import { stubResizeObserver } from "@/test/resize-observer";
 import * as fundingWallets from "./deposit/earn-funding-wallets";
 import { EarnCoreActionModal, EarnOperationReview } from "./earn-core-action-modal";
 import type { StrategyForDetails } from "./strategy-details-sections";
@@ -23,15 +24,8 @@ vi.mock("@/i18n/provider", () => ({
   useLocale: () => "en",
   useTranslations: () => (key: string) => key.split(".").at(-1),
 }));
-// Other routes slide open through HeightReveal, which measures itself with a ResizeObserver
-// jsdom does not ship.
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    disconnect() {}
-  }
-);
+// Other routes slide open through HeightReveal, which measures itself with a ResizeObserver.
+stubResizeObserver();
 vi.mock("@/contexts/dashboard-workspace-context", () => ({
   useOptionalDashboardWorkspace: () => ({ selectedProjectId: "project" }),
 }));
@@ -231,7 +225,7 @@ describe("Earn operation review", () => {
       new EarnApiError(400, "BAD_REQUEST", "The vault can't pay this withdrawal now", undefined, {
         reason: "withdrawal_route_unavailable",
         route: "direct",
-        routes: ["solver_queue", "not_a_route"],
+        routes: ["solver_queue"],
       })
     );
     mocks.withdraw.mockResolvedValueOnce(operation({ kind: "earn.withdraw" }));
@@ -245,7 +239,7 @@ describe("Earn operation review", () => {
     );
     await act(async () => fireEvent.click(screen.getByRole("button", { name: "review" })));
     expect(screen.getByText("The vault can't pay this withdrawal now")).toBeDefined();
-    // Only routes this build knows become buttons; SDP's refused pick isn't offered again.
+    // The open routes become buttons; SDP's refused pick isn't offered again.
     const offered = within(screen.getByRole("group", { name: "openRoutesLead" }));
     expect(offered.getAllByRole("button").map((button) => button.textContent)).toEqual([
       "solver_queue",
@@ -684,6 +678,8 @@ describe("Earn operation review", () => {
       mechanism: "solver_queue",
       amount: { mint: "token", value: "25.80" },
       minimum: null,
+      discountBps: 25,
+      fillWindowSeconds: 259200,
     };
     const prepared = operation({
       kind: "earn.withdraw",
@@ -719,6 +715,12 @@ describe("Earn operation review", () => {
     expect(disclosure.getAttribute("aria-expanded")).toBe("true");
     const direct = screen.getByRole("button", { name: /^direct/ });
     expect(direct.getAttribute("aria-pressed")).toBe("true");
+    // A queue's card says what it costs and how long solvers have, before it's chosen.
+    expect(
+      within(screen.getByRole("button", { name: /^solver_queue/ })).getByText(
+        "routePaysAfter · routeDiscount · routeFillWindow"
+      )
+    ).toBeDefined();
     // Pressing the prepared route again re-prepares nothing.
     await user.click(direct);
     expect(mocks.refresh).not.toHaveBeenCalled();
@@ -743,10 +745,64 @@ describe("Earn operation review", () => {
         })}
       />
     );
+    expect(
+      screen.getByText("solver_queue · routePaysAfter · routeDiscount · routeFillWindow")
+    ).toBeDefined();
     // The API lists the prepared route first; the cards keep their places and the dot moves.
     const cards = within(screen.getByRole("group", { name: "otherRoutes" })).getAllByRole("button");
     expect(cards.map((card) => card.getAttribute("aria-pressed"))).toEqual(["false", "true"]);
     expect(cards[1]?.textContent?.startsWith("solver_queue")).toBe(true);
+  });
+
+  it("keeps a description that says more than the prepared route's name", () => {
+    // A queue prepared before its terms had fields carries them in its label.
+    const queue = {
+      id: "solver_queue",
+      label: "Queued withdrawal (25 bps discount, 3-day window)",
+      settlement: "delayed" as const,
+      estimatedSeconds: 86400,
+      mechanism: "solver_queue",
+    };
+    const release = {
+      id: "release_current_redemption",
+      label: "Release current pending redemption",
+      settlement: "instant" as const,
+      estimatedSeconds: null,
+      mechanism: "release_current_redemption",
+    };
+    const consent = "Release the wallet's current pending redemption at execution.";
+    const preparedOn = (option: OperationOption, description: string) =>
+      operation({
+        kind: "earn.withdraw",
+        intent: { kind: "earn.withdraw", positionId: "position", amount: { kind: "all" } },
+        terms: {
+          description,
+          expiresAt: null,
+          estimate: null,
+          minimum: null,
+          fees: null,
+          options: [option],
+          selectedOptionId: option.id,
+        },
+      });
+    render(<EarnOperationReview operation={preparedOn(queue, queue.label)} />);
+    expect(screen.getByText(queue.label)).toBeDefined();
+    cleanup();
+    render(<EarnOperationReview operation={preparedOn(release, consent)} />);
+    expect(screen.getByText(consent)).toBeDefined();
+    cleanup();
+    // A current queue names only its route; its terms sit in the Route row.
+    const current = {
+      ...queue,
+      label: "Queued withdrawal",
+      discountBps: 25,
+      fillWindowSeconds: 259200,
+    };
+    render(<EarnOperationReview operation={preparedOn(current, current.label)} />);
+    expect(screen.queryByText("Queued withdrawal")).toBeNull();
+    expect(
+      screen.getByText("solver_queue · routePaysAfter · routeDiscount · routeFillWindow")
+    ).toBeDefined();
   });
 
   it("offers no switch where SDP can't replace the transaction or nothing else is open", () => {

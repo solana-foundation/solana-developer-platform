@@ -1,4 +1,5 @@
 import { SigningError } from "@sdp/custody/signing";
+import { isSignatureOver } from "@sdp/custody/solana";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash, simulateTransaction } from "@sdp/rpc/solana";
@@ -6,18 +7,14 @@ import type { SignerCheckResponse } from "@sdp/types/custody";
 import { MEMO_PROGRAM_ADDRESS } from "@sdp/types/well-known-programs";
 import {
   AccountRole,
-  type Address,
   addSignersToTransactionMessage,
   appendTransactionMessageInstructions,
   createTransactionMessage,
-  getAddressEncoder,
   getBase58Decoder,
   getTransactionEncoder,
   pipe,
-  type SignatureBytes,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
-  verifySignature,
 } from "@solana/kit";
 import { partiallySignTransactionMessageWithSigners } from "@solana/signers";
 import { getDb } from "@/db/client";
@@ -35,28 +32,6 @@ import {
   resolveSponsoredFeePayer,
 } from "@/services/sponsorship.service";
 import { findProjectOperationalWallet } from "./wallets";
-
-/**
- * Whether `signature` is the custody wallet's own valid Ed25519 signature over
- * the compiled check message. The custody adapter returning bytes is not the
- * same as the custody adapter returning a WORKING signature, and this check
- * exists to answer the second question.
- */
-async function isValidWalletSignature(
-  walletAddress: Address,
-  signature: SignatureBytes,
-  messageBytes: Uint8Array
-): Promise<boolean> {
-  const publicKeyBytes = getAddressEncoder().encode(walletAddress);
-  const publicKey = await crypto.subtle.importKey(
-    "raw",
-    new Uint8Array(publicKeyBytes),
-    "Ed25519",
-    true,
-    ["verify"]
-  );
-  return verifySignature(publicKey, signature, messageBytes);
-}
 
 export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSchema>) => {
   const body = c.req.valid("json");
@@ -136,10 +111,11 @@ export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSche
         "Custody signer did not produce a signature for the check message"
       );
     }
-    const signatureValid = await isValidWalletSignature(
+    // The custody signer returning bytes is not the same as it returning a working signature.
+    const signatureValid = await isSignatureOver(
       signer.address,
       walletSignature,
-      new Uint8Array(partiallySigned.messageBytes)
+      partiallySigned.messageBytes
     );
     if (!signatureValid) {
       throw new AppError(

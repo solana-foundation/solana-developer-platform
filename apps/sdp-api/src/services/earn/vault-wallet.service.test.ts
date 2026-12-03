@@ -515,6 +515,25 @@ describe("buildWalletDepositTransaction", () => {
     });
   });
 
+  it.each([
+    ["SWAP_UNAVAILABLE", 503],
+    ["SWAP_REFUSED", 400],
+  ])("answers a deposit quote's %s with %i, as a build's", async (code, statusCode) => {
+    // A quote-capable vault-direct client, so the deposit quotes before it builds.
+    resolveVaultDirectClient.mockReturnValue({
+      buildVaultDeposit,
+      readVaultPositions: vi.fn(),
+      sponsoredPrograms: vi.fn(() => []),
+      quoteVaultDeposit: vi.fn(async () => {
+        throw Object.assign(new Error("Jupiter can't route this swap right now."), { code });
+      }),
+    });
+    await expect(
+      buildWalletDepositTransaction(env, depositInput({ slippageBps: 50 }))
+    ).rejects.toMatchObject({ statusCode });
+    expect(buildVaultDeposit).not.toHaveBeenCalled();
+  });
+
   it("refuses a failed simulation before persisting anything", async () => {
     simulateVaultPlan.mockResolvedValue({ ok: false, error: "InstructionError", logs: [] });
     await expect(buildWalletDepositTransaction(env, depositInput())).rejects.toMatchObject({

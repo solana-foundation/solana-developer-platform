@@ -1,7 +1,3 @@
-// ═══════════════════════════════════════════════════════════════════════════
-// Utila Configuration
-// ═══════════════════════════════════════════════════════════════════════════
-
 export interface KeychainUtilaConfig {
   /** Utila service account email */
   serviceAccountEmail: string;
@@ -20,12 +16,4 @@ export interface KeychainUtilaConfig {
 
   /** Optional automated Utila designated signer resource IDs */
   designatedSigners?: readonly string[];
-
-  /**
-   * Default wallet identifier. Used when the caller doesn't specify which wallet
-   * to use.
-   *
-   * For Utila, SDP stores wallet IDs as `utila_<walletId>` in the database.
-   */
-  defaultWalletId?: string;
 }

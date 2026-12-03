@@ -75,22 +75,3 @@ export function HeightReveal({
     </motion.div>
   );
 }
-
-/**
- * Turns its child, a disclosure's chevron, a quarter turn as the panel opens, on the panel's own
- * transition, so the two move as one. It stays still under reduced motion, as `HeightReveal` does.
- */
-export function RevealTurn({ open, children }: { open: boolean; children: ReactNode }) {
-  const reduceMotion = useReducedMotion();
-  return (
-    <motion.span
-      aria-hidden="true"
-      className="flex"
-      initial={false}
-      animate={{ rotate: open ? 90 : 0 }}
-      transition={reduceMotion ? { duration: 0 } : REVEAL_TRANSITION}
-    >
-      {children}
-    </motion.span>
-  );
-}

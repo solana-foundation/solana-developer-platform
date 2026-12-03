@@ -7,7 +7,6 @@ import { type EarnAuthzTenant, seedEarnAuthzTenant } from "@/test/helpers/earn";
 import { env } from "@/test/helpers/env";
 import { seedTestDatabase } from "@/test/mocks/db";
 import {
-  EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
   planStrategyWithdrawal,
   prepareQueuedStrategyWithdrawal,
   type StrategyWithdrawalSelection,
@@ -160,16 +159,20 @@ describe("shared strategy withdrawal routes", () => {
       }),
       expect.objectContaining({
         id: "solver_queue",
-        // The request's own terms ride in its label.
-        label: "Queued withdrawal (25 bps discount, 3600s window)",
+        label: "Queued withdrawal",
         settlement: "delayed",
         // A solver may fill the request once it matures.
         estimatedSeconds: 600,
         mechanism: "solver_queue",
         amount: { mint: "token", value: "9.975" },
         minimum: null,
+        // The request's own terms, the ones its build commits to.
+        discountBps: 25,
+        fillWindowSeconds: 3600,
       }),
     ]);
+    expect(selection.options[0]).not.toHaveProperty("discountBps");
+    expect(selection.options[0]).not.toHaveProperty("fillWindowSeconds");
     expect(resolve).toHaveBeenCalledTimes(1);
     expect(queued.getWithdrawalOptions).toHaveBeenCalledTimes(1);
     expect(queued.quoteQueuedWithdrawal).toHaveBeenCalledTimes(1);
@@ -215,6 +218,8 @@ describe("shared strategy withdrawal routes", () => {
     });
     const selection = prepared(await route({ position, shares: "2" }, { id: "solver_queue" }));
     expect(selection.choice.terms).toMatchObject({ deadlineSeconds: 3 * 86400 });
+    // The option tells the reviewer the same window the request commits to.
+    expect(selection.choice.option.fillWindowSeconds).toBe(3 * 86400);
   });
 
   it("keeps direct-only exits available without queue capabilities", async () => {
@@ -254,13 +259,19 @@ describe("shared strategy withdrawal routes", () => {
     expect(optionIds(selection)).toEqual(["solver_queue"]);
     expect(direct.quoteVaultWithdrawal).not.toHaveBeenCalled();
     expect(log).toHaveBeenCalledWith("info", {
-      event: EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT,
+      event: "sdp_api_earn_withdrawal_route_closed",
       provider: "veda",
       route: "direct",
       reason: "The vault isn't taking instant withdrawals right now",
     });
-    await expect(route({ position, shares: "2" }, { id: "direct" })).resolves.toMatchObject({
-      kind: "prepare",
+    // Still closed, the instant exit a caller names answers its reason; SDP never swaps it.
+    queued.getWithdrawalOptions.mockImplementationOnce(async () => ({
+      ...(await original()),
+      instant: false,
+    }));
+    await expect(route({ position, shares: "2" }, { id: "direct" })).rejects.toMatchObject({
+      statusCode: 400,
+      message: "The vault isn't taking instant withdrawals right now",
     });
   });
 
@@ -337,16 +348,6 @@ describe("shared strategy withdrawal routes", () => {
     expect(buildQueued).not.toHaveBeenCalled();
   });
 
-  it("passes over an instant swap the provider refuses and redeems at par", async () => {
-    resolve.mockReturnValue(par);
-    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
-      Object.assign(new Error("No swap route for this amount"), { code: "WITHDRAW_REFUSED" })
-    );
-    const selection = prepared(await route({ position, shares: "2" }));
-    expect(selection.choice.option.mechanism).toBe("operator_redemption");
-    expect(optionIds(selection)).toEqual(["operator_redemption"]);
-  });
-
   it("passes over a swap Jupiter won't route and redeems at par", async () => {
     resolve.mockReturnValue(par);
     direct.quoteVaultWithdrawal.mockRejectedValueOnce(
@@ -354,15 +355,6 @@ describe("shared strategy withdrawal routes", () => {
     );
     const selection = prepared(await route({ position, shares: "2" }));
     expect(selection.choice.option.mechanism).toBe("operator_redemption");
-    // Jupiter's own outage is no refusal: SDP answers 503 instead of moving to par.
-    direct.quoteVaultWithdrawal.mockRejectedValueOnce(
-      Object.assign(new Error("Jupiter swap quoting is unavailable (upstream 502)"), {
-        code: "SWAP_UNAVAILABLE",
-      })
-    );
-    await expect(route({ position, shares: "2" })).rejects.toMatchObject({
-      code: "PROVIDER_UNAVAILABLE",
-    });
   });
 
   it("answers a provider outage with 503, not a missing route", async () => {

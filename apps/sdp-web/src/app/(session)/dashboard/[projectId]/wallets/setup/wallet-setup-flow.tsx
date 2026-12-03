@@ -79,7 +79,6 @@ const PROVIDER_SUMMARY_KEYS = {
   turnkey: "DashboardCustody.walletSetupProviderSummaries.turnkey",
   dfns: "DashboardCustody.walletSetupProviderSummaries.dfns",
   ibm_haven: "DashboardCustody.walletSetupProviderSummaries.ibmHaven",
-  anchorage: "DashboardCustody.walletSetupProviderSummaries.anchorage",
   utila: "DashboardCustody.walletSetupProviderSummaries.utila",
 } as const satisfies Record<KnownCustodyProvider, MessageKey>;
 

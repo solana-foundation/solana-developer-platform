@@ -694,7 +694,7 @@ describe("fetchJupiterSwapQuote", () => {
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it("answers a swap Jupiter won't route as a refusal, in Jupiter's words", async () => {
+  it("answers a swap Jupiter won't route as a refusal, in one fixed sentence", async () => {
     fetchMock.mockResolvedValue(
       new Response(JSON.stringify({ error: "No route found for this pair" }), { status: 400 })
     );
@@ -721,7 +721,7 @@ describe("fetchJupiterSwapQuote", () => {
     ).rejects.toMatchObject({ code: "SWAP_UNAVAILABLE" });
   });
 
-  it.each([401, 403, 408, 429, 502])(
+  it.each([401, 403, 404, 408, 429, 502])(
     "answers an upstream %i as unavailable, never a refusal",
     async (status) => {
       fetchMock.mockResolvedValue(new Response(JSON.stringify({ error: "nope" }), { status }));

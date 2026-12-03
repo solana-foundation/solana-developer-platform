@@ -3,6 +3,7 @@ import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { dedupe } from "flags/next";
 import { getSdpAuth } from "@/lib/sdp-auth";
 import { type DashboardFlagEntities, defineDashboardFlags } from "./definitions";
+import { organizationPreviewModules } from "./organization-preview";
 import { deploymentReleaseChannel } from "./release-channel";
 
 /**
@@ -40,6 +41,7 @@ const flags = defineDashboardFlags({
   rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY,
   vercel: () => vercelAdapter<boolean, DashboardFlagEntities>(),
   identify: identifyDashboardEntities,
+  previewModules: organizationPreviewModules,
 });
 
 export const {

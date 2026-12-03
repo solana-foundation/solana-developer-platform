@@ -1126,6 +1126,8 @@
       "routePaysAfter": "Can pay out after {duration}",
       "routePaysLater": "Pays out later",
       "routeReturnsHeld": "Returns held assets",
+      "routeDiscount": "{discount} discount",
+      "routeFillWindow": "{window} to fill",
       "operations": "Earn activity",
       "operation": "Operation",
       "resume": "Review",

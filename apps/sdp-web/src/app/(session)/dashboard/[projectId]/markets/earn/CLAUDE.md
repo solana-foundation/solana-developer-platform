@@ -53,8 +53,12 @@ Render `nextAction` explicitly: `submit`, `sign_transaction`, `select_option`,
 `sign_in_provider`, `wait` or `refresh`. A withdrawal arrives on the API's
 route; `earn-withdrawal-routes.tsx` shows it as the review's Route row, copy
 keyed by route id (`core.routes`, `core.routeNotes`), never the API's English
-label. For a custody wallet (`submit`), "Other ways to withdraw" lists the
-other open routes; `select_option` (a recovery on record) lists them all.
+label. A queue's card and Route row add its `discountBps` and
+`fillWindowSeconds` (`core.routeDiscount`, `core.routeFillWindow`). The review
+drops `terms.description` only where it repeats the route's name, so a
+release's consent stays above the terms. For a custody wallet (`submit`),
+"Other ways to withdraw" lists the other open routes; `select_option` (a
+recovery on record) lists them all.
 Choosing one re-prepares the same operation through version-bound refresh,
 followed by separate review and submission, so route cards are toggle buttons
 that commit only on a press, never on an arrow key. An owner wallet that holds

@@ -16,10 +16,9 @@ import { currentClusterScope } from "@sdp/rpc/scope";
 import { compareDecimalAmounts } from "@sdp/solana/amount";
 import {
   EARN_WITHDRAWAL_ROUTE_BY_ID,
-  EARN_WITHDRAWAL_ROUTES,
   type EarnWithdrawalRoute,
-  type EarnWithdrawalRouteId,
   earnWithdrawalRouteOf,
+  earnWithdrawalRouteRank,
 } from "@sdp/types/earn-withdrawal-routes";
 import type { OperationOption } from "@sdp/types/operations";
 import { type EarnProviderId, earnWithdrawSlippageFloor } from "@sdp/types/provider-access";
@@ -120,7 +119,7 @@ export type StrategyWithdrawalSelection =
 export type WithdrawalRouteRequest = Pick<OperationOption, "id" | "mechanism">;
 
 /** Logged whenever SDP passes over a closed exit, so a slower payout is never silent. */
-export const EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT = "sdp_api_earn_withdrawal_route_closed";
+const EARN_WITHDRAWAL_ROUTE_CLOSED_EVENT = "sdp_api_earn_withdrawal_route_closed";
 
 function requireWithdrawalQuantity(input: {
   shares?: string;
@@ -134,11 +133,6 @@ function requireWithdrawalQuantity(input: {
       input.recovery === undefined)
   )
     throw badRequest("Choose strategy shares, held intermediate or tracked recovery");
-}
-
-/** A route's row in `EARN_WITHDRAWAL_ROUTES`; the table declares every id the planner names. */
-function declaredRoute(id: EarnWithdrawalRouteId): EarnWithdrawalRoute {
-  return EARN_WITHDRAWAL_ROUTE_BY_ID[id];
 }
 
 /** An option as the API returns it: name and settlement come from the route table. */
@@ -198,7 +192,7 @@ async function prepareRecoveryChoices(
     // Like a pending release, a recorded escrow SDP can't read fails closed.
     rethrowVaultProviderFailure(error);
   }
-  const route = declaredRoute("recover_expired_escrow");
+  const route = EARN_WITHDRAWAL_ROUTE_BY_ID.recover_expired_escrow;
   const choices = recoveries.map<PreparedStrategyWithdrawalChoice>(({ request, proof }) => {
     const id = `${route.id}:${request.id}`;
     const shares = { mint: request.share_mint, value: request.shares };
@@ -254,7 +248,7 @@ async function prepareCurrentRedemptionReleaseChoice(
     if (vaultProviderErrorCode(error) === "REDEMPTION_REFUSED") return [];
     rethrowVaultProviderFailure(error);
   }
-  const route = declaredRoute("release_current_redemption");
+  const route = EARN_WITHDRAWAL_ROUTE_BY_ID.release_current_redemption;
   return [
     {
       id: route.id,
@@ -357,7 +351,7 @@ export async function planStrategyWithdrawal(
     supportsVaultWithdraw(client)
   ) {
     const providerOrder = supportsVaultProviderOrderWithdraw(client);
-    const route = declaredRoute(providerOrder ? "provider_order" : "direct");
+    const route = EARN_WITHDRAWAL_ROUTE_BY_ID[providerOrder ? "provider_order" : "direct"];
     plan(route, async () => {
       // A queue-capable vault states separately whether its own exit is open.
       if (queueClient !== null && !providerOrder) {
@@ -399,7 +393,7 @@ export async function planStrategyWithdrawal(
   }
 
   if (shares !== undefined && queueClient !== null) {
-    const route = declaredRoute("solver_queue");
+    const route = EARN_WITHDRAWAL_ROUTE_BY_ID.solver_queue;
     plan(route, async () => {
       if (queueRead.status === "rejected") return failedExit(queueRead.reason);
       const queueAsset = queueRead.value?.queueAsset;
@@ -432,15 +426,16 @@ export async function planStrategyWithdrawal(
             amount: { mint: quote.assetMint, value: quote.assets },
             minimum: null,
           }),
-          // The request's own terms, as a caller reviewing it needs them.
-          label: `${route.label} (${terms.discountBps} bps discount, ${terms.deadlineSeconds}s window)`,
+          // The request's own terms, the ones its build commits to.
+          discountBps: terms.discountBps,
+          fillWindowSeconds: terms.deadlineSeconds,
         },
       });
     });
   }
 
   if (parClient !== null && (shares !== undefined || intermediateAmount !== undefined)) {
-    const route = declaredRoute("operator_redemption");
+    const route = EARN_WITHDRAWAL_ROUTE_BY_ID.operator_redemption;
     plan(route, async () => {
       if (parRead.status === "rejected") return failedExit(parRead.reason);
       const par = parRead.value;
@@ -480,7 +475,7 @@ export async function planStrategyWithdrawal(
     provider,
     exits: planned.sort(
       (left, right) =>
-        EARN_WITHDRAWAL_ROUTES.indexOf(left.route) - EARN_WITHDRAWAL_ROUTES.indexOf(right.route)
+        earnWithdrawalRouteRank(left.route.id) - earnWithdrawalRouteRank(right.route.id)
     ),
     recoveries: [...escrowRecoveries.choices, ...currentRedemptionReleases],
     deferred: escrowRecoveries.deferred,

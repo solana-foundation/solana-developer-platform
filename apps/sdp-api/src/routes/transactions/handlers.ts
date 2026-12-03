@@ -11,13 +11,10 @@ import { getDb } from "@/db/client";
 import { createPostgresUnifiedTransactionsRepository } from "@/db/repositories/unified-transactions.repository.postgres";
 import { getAuth } from "@/lib/auth";
 import { missingAction } from "@/lib/errors";
+import { moduleNotAvailable } from "@/lib/private-preview";
 import { success } from "@/lib/response";
 import { callerMayPerform } from "@/middleware/require-action";
-import {
-  assertModuleInChannel,
-  isModuleInChannel,
-  isRampProviderInChannel,
-} from "@/middleware/require-module";
+import { isModulePublishedInChannel, isRampProviderInChannel } from "@/middleware/require-module";
 import type { ValidatedContext } from "@/middleware/validate";
 import type { Env } from "@/types/env";
 import {
@@ -34,7 +31,10 @@ export async function listUnifiedTransactions(
   const auth = getAuth(c);
   const query: UnifiedTransactionsQuery = c.req.valid("query");
   if (query.module !== undefined) {
-    assertModuleInChannel(c, UNIFIED_TRANSACTION_SDP_MODULES[query.module]);
+    const sdpModule = UNIFIED_TRANSACTION_SDP_MODULES[query.module];
+    if (!isModulePublishedInChannel(c, sdpModule)) {
+      throw moduleNotAvailable(sdpModule);
+    }
   }
   const grantedModules = permittedUnifiedTransactionModules((action) =>
     callerMayPerform(c, action)
@@ -51,10 +51,11 @@ export async function listUnifiedTransactions(
   if (query.module === "payments" && query.kind !== undefined) {
     assertPaymentKindPermitted(query.kind, paymentKinds);
   }
-  // Rows of a module the release channel leaves out are not listed (ADR 0005).
+  // Rows of a module the release channel leaves out are not listed, private previews included:
+  // the published response schema names only the channel's modules (ADR 0005).
   const permittedModules = grantedModules.filter(
     (module) =>
-      isModuleInChannel(c, UNIFIED_TRANSACTION_SDP_MODULES[module]) &&
+      isModulePublishedInChannel(c, UNIFIED_TRANSACTION_SDP_MODULES[module]) &&
       (module !== "payments" || paymentKinds.length > 0)
   );
   if (permittedModules.length === 0) {
@@ -76,7 +77,7 @@ export async function listUnifiedTransactions(
 }
 
 function isActionInChannel(c: Context<{ Bindings: Env }>, action: Action): boolean {
-  return isActionInReleaseChannel(action, (module) => isModuleInChannel(c, module));
+  return isActionInReleaseChannel(action, (module) => isModulePublishedInChannel(c, module));
 }
 
 const paymentTransactionKindSchema = z.enum(PAYMENT_TRANSACTION_KINDS);

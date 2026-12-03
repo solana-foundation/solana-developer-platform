@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SDP_PREVIEWABLE_MODULES } from "./release-channels";
 
 const providerFlagsSchema = z.record(z.string(), z.boolean());
 
@@ -31,6 +32,14 @@ export const organizationEntitlementsSchema = z.object({
     })
     .optional(),
   earnJurisdictionOverrides: z.array(earnJurisdictionOverrideSchema).optional(),
+  /**
+   * The `beta` modules this organization may use on a `stable` deployment, its private
+   * preview allowlist (`private_metadata.sdp.previewModules` in Clerk). The release channel
+   * decides whether a listed module is in preview at all (`isModuleInPrivatePreview`), so an
+   * entry for a `stable` or `experimental` module grants nothing. Removing the entry in Clerk
+   * closes every route of the module for the organization.
+   */
+  previewModules: z.array(z.enum(SDP_PREVIEWABLE_MODULES)).optional(),
 });
 
 export type OrganizationEntitlements = z.infer<typeof organizationEntitlementsSchema>;

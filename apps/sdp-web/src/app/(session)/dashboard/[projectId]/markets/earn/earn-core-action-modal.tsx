@@ -706,13 +706,13 @@ export function EarnOperationReview({
     onPendingChange
   );
 
-  // A prepared route's description is its label, which the route row already names. Only a
-  // release says more, the consent it asks for, so its description stays.
+  // The Route row names the prepared route and a queue's terms, so its description shows only
+  // when it says more than that name: a release's consent, or an older queue's label.
   const prepared = operation.kind === "earn.withdraw" ? preparedWithdrawalOption(operation) : null;
+  const routeName =
+    prepared === null ? undefined : (earnWithdrawalRouteOf(prepared)?.label ?? prepared.label);
   const description =
-    prepared !== null && earnWithdrawalRouteOf(prepared)?.id !== "release_current_redemption"
-      ? undefined
-      : operation.terms.description;
+    operation.terms.description === routeName ? undefined : operation.terms.description;
   const statusKey = `DashboardEarn.core.status.${operation.status}` as const;
   const statusTone = EARN_OPERATION_STATUS_TONE[operation.status];
   return (

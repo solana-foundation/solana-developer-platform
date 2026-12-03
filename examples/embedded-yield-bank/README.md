@@ -5,8 +5,7 @@ Northstar is a self-contained Next.js App Router example of a bank that offers
 The React UI and its server routes deploy together, while SDP builds the
 transactions and tracks each operation through signing, submission and settlement.
 
-This is a real integration, not a fixture UI. It defaults to a sandbox project
-on devnet and can run a controlled production-project canary on mainnet.
+Run the demo with a sandbox project on devnet.
 Checking is the demo wallet's token balance read from the configured Solana
 cluster. Savings is the customer's position in the featured strategy, valued
 by SDP. Moving money between the two builds, signs, and submits real
@@ -25,23 +24,26 @@ affordances for the example.
 
 | Northstar               | SDP                                                                                                                                       |
 | ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| Savings strategy        | `/v1/earn/discovery`, selected by `DEMO_STRATEGY_ID` or the first fundable DeFi USDC strategy on the configured cluster                   |
+| Savings strategy        | `/v1/earn/discovery`, using `DEMO_STRATEGY_ID` or the first active DeFi strategy that accepts direct USDC deposits                        |
 | Savings holding         | `/v1/earn/positions?sourceType=address&ownerAddress=...&discover=true`, including verified pre-existing holdings in integrated strategies |
 | Move to savings         | `/v1/earn/deposit` prepares an operation for review                                                                                       |
 | Move to checking        | `/v1/earn/withdraw` prepares an operation using the position ID and token amount                                                          |
-| Submission and progress | `/v1/operations/{id}/submit`, then operation reads until verified completion                                                              |
-| Cancellation            | `/v1/operations/{id}/cancel` discards an unsubmitted preparation when `canCancel` is true                                                 |
-| Updated terms           | `/v1/operations/{id}/refresh` updates advertised terms, or picks a recovery route when the withdrawal asks, before submission             |
+| Submission and progress | `/v1/operations/{id}/submit`, then `/v1/operations?operationIds=...` reads of work in flight until verified completion                    |
+| Cancellation            | `/v1/operations/{id}/cancel` discards a preparation the customer backs out of, when `canCancel` is true                                   |
+| Withdrawal route        | `/v1/operations/{id}/refresh` prepares the chosen route when SDP returns `select_option`                                                  |
 
-Preparing shows current estimates, minimum proceeds and fees. A withdrawal comes
-back already prepared on SDP's route, the instant one when it's open; a delayed
-route says it pays out later.
-It does not sign or broadcast. **Confirm and submit** signs the exact transaction
-returned by SDP. The demo's server sends its base64-encoded `signedTransaction`
-with the reviewed action ID and version to `/v1/operations/{id}/submit`. Submit
-returns `202` when work is durably accepted. SDP broadcasts and tracks settlement
-asynchronously. A queue request escrows shares; completion requires a verified
-payout or return of shares.
+One dialog takes the amount, shows SDP's live terms, then follows the transfer
+to completion. Closing it never stops a transfer; **Activity** keeps showing it,
+and selecting a row reopens it. Preparing shows current estimates, minimum
+proceeds and fees. A withdrawal comes back already prepared on SDP's route, the
+instant one when it's open; a delayed route says it pays out later, and a queued
+one adds its `discountBps` and `fillWindowSeconds`. Preparing does not sign or
+broadcast. **Confirm** signs the exact transaction returned by SDP. The demo's
+server sends its base64-encoded `signedTransaction` with the reviewed action ID
+and version to `/v1/operations/{id}/submit`. Submit returns `202` when work is
+durably accepted. SDP broadcasts and tracks settlement asynchronously. A queue
+request escrows shares; completion requires a verified payout or return of
+shares. Returned shares show as recovery, with no payout to checking.
 
 Checking is the wallet's observed token balance. Savings uses SDP's observed
 position value, with unavailable values left unknown. Discovery cannot establish
@@ -57,9 +59,11 @@ both use the same `/submit` endpoint and operation lifecycle.
 
 Cancellation and refresh are unavailable once `/submit` is accepted, including
 while waiting for a signature. Cancellation never revokes an onchain transaction
-or a provider withdrawal request. The UI follows SDP's `canCancel` value and
-advertised next action. A definitively failed operation stays terminal; a new
-intent needs a new deposit or withdrawal request.
+or a provider withdrawal request. Backing out of a review cancels its
+preparation when SDP's `canCancel` allows it. Otherwise the preparation stays
+unsigned, out of **Activity**, and never counts toward earnings. The UI follows
+SDP's advertised next action. A definitively failed operation stays terminal; a
+new intent needs a new deposit or withdrawal request.
 
 The HTTP client is in [`server/sdp-client.ts`](server/sdp-client.ts), server-side
 signing in [`server/embedded-yield.ts`](server/embedded-yield.ts), and operation
@@ -82,8 +86,18 @@ recovery in [`src/lib/core-api.ts`](src/lib/core-api.ts).
   A validated acknowledgement for that operation releases the local journal.
 - Browser storage is only the example's recovery journal. A production app
   needs authenticated durable recovery across devices.
-- Active dashboard reads are single-flight and poll every two seconds. Idle reads
-  run every 30 seconds. HTTP 429 pauses polling for the server's retry interval.
+- Work in flight is read with one `operationIds` request every two seconds,
+  backing off to 10 and then 30 seconds once it stops moving, and again on
+  return to the tab. An API that refuses that read (a 4xx) gets dashboard
+  reads instead; other failures retry on the next tick.
+- A finished transfer appears only with a dashboard read made after it, which
+  carries its balances; until one succeeds it stays in flight. The
+  single-flight background dashboard read runs every 30 seconds and pauses
+  while anything is in flight, since the chain confirms before SDP finishes.
+  HTTP 429 pauses polling for the server's retry interval.
+- A failed Confirm keeps its saved submission, so the dialog then offers only
+  **Confirm again** or closing; it never discards it or prepares new terms.
+  While recovery resends it, Activity keeps showing and watching it.
   The server caches discovery for five minutes; live balances are never inferred
   from requested transfer amounts.
 - A normal refresh reads operations and positions, plus the checking token
@@ -112,65 +126,47 @@ development configuration described in
    The example has its own lockfile so it stays copyable and does not add
    demo-only packages to the production workspace.
 
-2. Add these local-only overrides to `apps/sdp-api/.env.local`:
-
-   ```dotenv
-   DATABASE_URL=postgresql://sdp:sdp@127.0.0.1:5432/sdp
-   REDIS_URL=redis://127.0.0.1:6379
-   ```
-
-   The local `experimental` release channel runs Earn in both apps.
-
-3. Start the local SDP stack:
+2. Start the local SDP stack:
 
    ```bash
    pnpm dev
    ```
 
-   This starts local Postgres and Redis, applies migrations, and serves the SDP
-   API at `http://127.0.0.1:8787` and dashboard at `http://localhost:3000`. The
-   API syncs the Earn strategy catalogue at startup and hourly afterward, so a
-   fresh database lists strategies within a few seconds.
+   The stack defaults to local Postgres, Redis and the `experimental` release
+   channel. Use the dashboard and API URLs printed at startup. The usual API
+   URL is `http://127.0.0.1:8787`. Wait for the worker to populate discovery on
+   a fresh database.
 
-4. In the local SDP dashboard, select a sandbox project and create an API key
-   from **API keys** in the sidebar. Grant **Earn** Read, Execute and Manage
-   (Manage permits cancellation of an unsubmitted preparation).
-   Northstar signs outside SDP and does not need an SDP wallet. Copy the full key
-   when it is shown.
+3. Select a sandbox project in the SDP dashboard and create an API key with
+   **Earn Execute**, which includes Read. Add **Earn Manage** to test
+   cancellation. The demo uses its own wallet.
 
-5. Generate the demo customer's wallet:
+4. Fund a dedicated devnet wallet with SOL and USDC using the
+   [Solana faucet](https://faucet.solana.com/) and
+   [Circle faucet](https://faucet.circle.com/).
 
-   ```bash
-   pnpm --filter @sdp/api keygen:local
-   ```
-
-   Save `PUBLIC_KEY` for funding and `CUSTODY_PRIVATE_KEY` for the example.
-
-6. Create the example environment file and fill in the values:
-
-   ```bash
-   cp examples/embedded-yield-bank/.env.example examples/embedded-yield-bank/.env.local
-   ```
-
-7. Fund `PUBLIC_KEY` with SOL and official USDC on `SOLANA_CLUSTER`. For the
-   default devnet configuration, use the [Solana faucet](https://faucet.solana.com/)
-   and [Circle faucet](https://faucet.circle.com/). The USDC balance is the
-   customer's checking account.
-
-8. Start Northstar from the repository root:
+5. Set the server environment using [the example configuration](./.env.example).
+   Inject `SDP_API_KEY`, `DEMO_WALLET_PRIVATE_KEY` and `DEMO_ACCESS_PASSWORD`
+   from your secret store. Set `SDP_API_BASE_URL` to the URL from step 2.
+   Start Northstar from the repository root in that environment:
 
    ```bash
    pnpm dev:example:embedded-yield
    ```
 
 Open `http://127.0.0.1:4173` and enter the configured Basic auth credentials.
+Choose **Move to savings**, enter an amount and select **Review**. Check the
+terms, select **Confirm** and watch the transfer reach **Completed** in the
+same dialog.
+Then use **Move to checking** to test a withdrawal. If SDP offers a route
+choice, select one before confirming.
 
 ## Deploy to Vercel
 
 1. Import this repository into Vercel.
 2. Set the project root directory to `examples/embedded-yield-bank`. Vercel
    detects Next.js automatically.
-3. Add every variable from `.env.example` to the intended Vercel environment.
+3. Set the required variables from `.env.example` in the intended environment.
    Use a long random `DEMO_ACCESS_PASSWORD`.
 4. Set `SDP_API_BASE_URL` to an SDP endpoint reachable from Vercel. A loopback
    URL such as `127.0.0.1` only works locally.
@@ -207,53 +203,20 @@ uncommitted changes ship too. Run the [validation](#validation) commands before 
 
 ## Configuration
 
-| Variable                     | Required | Purpose                                                                                                                                                                    |
-| ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `SDP_API_BASE_URL`           | No       | SDP API origin. Defaults to local port `8787`; Vercel needs a reachable origin.                                                                                            |
-| `SDP_API_KEY`                | Yes      | Project key with Earn read and execute grants; manage is needed for cancellation. Use a sandbox key for devnet or production key for mainnet.                              |
-| `DEMO_ACCESS_USERNAME`       | No       | HTTP Basic username. Defaults to `northstar`.                                                                                                                              |
-| `DEMO_ACCESS_PASSWORD`       | Yes      | HTTP Basic password protecting the page and all API routes.                                                                                                                |
-| `DEMO_WALLET_PRIVATE_KEY`    | Yes      | Base58 or JSON-array Solana keypair used only by the server. Its token balance is checking.                                                                                |
-| `DEMO_FEE_PAYER_PRIVATE_KEY` | No       | Different funded keypair on `SOLANA_CLUSTER` that co-signs and pays network fees and account rent. This is the partner fee-payer path and does not use Kora.               |
-| `DEMO_STRATEGY_ID`           | No       | Catalogue id of the strategy behind savings. Otherwise the first fundable DeFi USDC strategy on `SOLANA_CLUSTER`; with none qualifying, every page load fails until fixed. |
-| `SOLANA_CLUSTER`             | No       | `devnet` by default, or `mainnet-beta` for a controlled production-project canary.                                                                                         |
-| `SOLANA_RPC_URL`             | No       | RPC used for direct wallet balance reads and transaction submission. Its genesis hash must match `SOLANA_CLUSTER`.                                                         |
+| Variable                     | Required | Purpose                                                                                                                                                                          |
+| ---------------------------- | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `SDP_API_BASE_URL`           | No       | SDP API origin. Defaults to local port `8787`; Vercel needs a reachable origin.                                                                                                  |
+| `SDP_API_KEY`                | Yes      | Sandbox key with Earn Execute. Add Earn Manage for cancellation.                                                                                                                 |
+| `DEMO_ACCESS_USERNAME`       | No       | HTTP Basic username. Defaults to `northstar`.                                                                                                                                    |
+| `DEMO_ACCESS_PASSWORD`       | Yes      | HTTP Basic password protecting the page and all API routes.                                                                                                                      |
+| `DEMO_WALLET_PRIVATE_KEY`    | Yes      | Base58 or JSON-array Solana keypair used only by the server. Its token balance is checking.                                                                                      |
+| `DEMO_FEE_PAYER_PRIVATE_KEY` | No       | Different funded keypair on `SOLANA_CLUSTER` that co-signs and pays network fees and account rent. This is the partner fee-payer path and does not use Kora.                     |
+| `DEMO_STRATEGY_ID`           | No       | Pins one indexed strategy, including catalogue-only strategies that still support withdrawals. Otherwise picks the first active DeFi strategy that accepts direct USDC deposits. |
+| `SOLANA_CLUSTER`             | No       | Defaults to `devnet`.                                                                                                                                                            |
+| `SOLANA_RPC_URL`             | No       | RPC for wallet balance reads. Its genesis hash must match `SOLANA_CLUSTER`.                                                                                                      |
 
-## Controlled mainnet canary
-
-Mainnet mode uses real assets and broadcasts real transactions. Use dedicated
-low-balance keys and the smallest provider-supported amount.
-
-1. Run SDP locally with a dedicated local Postgres database and Redis, a
-   mainnet RPC, a production project, and Earn enabled.
-2. Keep `EARN_VAULT_FEE_SPONSORSHIP_ENABLED=false` and Kora URLs unset. Treasury
-   deposits then use the custody wallet as fee payer. Northstar uses
-   `DEMO_FEE_PAYER_PRIVATE_KEY` as the explicit partner fee payer.
-3. Configure Northstar with `SOLANA_CLUSTER=mainnet-beta`, the same mainnet RPC,
-   and an `sk_live_` key from that local production project.
-4. Fund only the dedicated Treasury wallet and Northstar owner/fee-payer
-   addresses. Prepare and review a tiny USDC deposit, approve execution, then
-   verify the completed operation and position. Prepare a withdrawal, review its
-   current terms and verify final settlement. For a queue canary, also verify
-   request restoration and post-deadline share recovery.
-
-The app verifies the RPC genesis hash before reading balances or building a
-transaction. It also refuses to select a strategy from the wrong cluster.
-
-## Local end-to-end notes
-
-- Run SDP through a root Doppler-wrapped command such as `pnpm dev`.
-- Keep the SDP database and Redis overrides pointed at `127.0.0.1` for local
-  development.
-- Keep the local `experimental` release channel, which runs Earn.
-- Use an API key from the exact sandbox project selected in the SDP dashboard.
-- Restart Northstar after changing `.env.local`.
-- Positions in strategies other than the featured one are hidden. Set
-  `DEMO_STRATEGY_ID` to the strategy you deposited into if a balance seems to
-  be missing.
-- Wait for an operation to show `Completed` before treating the payout as
-  delivered. Approval, submission and provider settlement remain separate states.
-  Refreshing or closing the page does not cancel accepted work.
+Northstar shows one strategy. Pin `DEMO_STRATEGY_ID` to the strategy you
+deposited into to keep showing that position if the default changes.
 
 ## Validation
 
@@ -266,6 +229,5 @@ pnpm -C examples/embedded-yield-bank lint
 pnpm -C examples/embedded-yield-bank build
 ```
 
-Basic auth protects the demo from casual public access, but the in-process
-private-key signer is demonstration infrastructure, not production custody.
-Mainnet mode is intended only for a tightly controlled readiness canary.
+Use devnet keys with the demo signer. A mainnet integration needs your
+production wallet signing flow.

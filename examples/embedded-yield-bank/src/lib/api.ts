@@ -1,4 +1,6 @@
+import { z } from "zod";
 import type { ApiErrorBody, DashboardData } from "@/types";
+import { coreOperationSchema, type EarnOperation } from "./core-operation";
 
 export class ApiError extends Error {
   readonly status: number;
@@ -15,6 +17,21 @@ export class ApiError extends Error {
 
 export function getDashboard(): Promise<DashboardData> {
   return request<DashboardData>("/api/dashboard");
+}
+
+/**
+ * Read the named operations, for watching work in flight cheaply.
+ *
+ * @param ids - Operation IDs to read, at most 100.
+ * @returns The ones the demo wallet owns, in SDP's order.
+ */
+export async function getOperations(
+  ids: readonly string[]
+): Promise<EarnOperation[]> {
+  const query = new URLSearchParams({ ids: ids.join(",") });
+  const data = await request<unknown>(`/api/operations?${query}`);
+  return z.object({ operations: z.array(coreOperationSchema) }).parse(data)
+    .operations;
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {

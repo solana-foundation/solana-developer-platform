@@ -4,6 +4,7 @@ import {
   isRampProviderInReleaseChannel,
   SDP_RAMP_PROVIDER_MATURITY,
   type SdpModule,
+  type SdpPreviewableModule,
   type SdpReleaseChannel,
 } from "@sdp/types/release-channels";
 import type { Adapter } from "flags";
@@ -41,13 +42,15 @@ const vercelServesOn: Adapter<boolean, DashboardFlagEntities> = {
 
 function defineFlags(
   releaseChannel: SdpReleaseChannel,
-  rampProviderMaturity: Record<RampProviderId, SdpReleaseChannel> = SDP_RAMP_PROVIDER_MATURITY
+  rampProviderMaturity: Record<RampProviderId, SdpReleaseChannel> = SDP_RAMP_PROVIDER_MATURITY,
+  previewModules: readonly SdpPreviewableModule[] = []
 ) {
   return defineDashboardFlags({
     releaseChannel: () => releaseChannel,
     rampProviderMaturity,
     vercel: () => vercelServesOn,
     identify: () => ({}),
+    previewModules: async () => previewModules,
   });
 }
 
@@ -97,6 +100,38 @@ describe("defineDashboardFlags", () => {
   it.each(EXCLUDED_FROM_STABLE)("serves %s off on stable whatever Vercel says", async (name) => {
     const values = await decideAll(defineFlags("stable"));
     expect(values[name]).toBe(false);
+  });
+
+  it("serves a private preview module on stable only to an organization allowlisted for it", async () => {
+    const allowlisted = await decideAll(
+      defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY, ["earn", "issuance"])
+    );
+    expect({ earn: allowlisted.earn, markets: allowlisted.markets }).toEqual({
+      earn: true,
+      markets: true,
+    });
+    // An experimental module is never a preview, whatever the allowlist names.
+    expect(allowlisted.issuance).toBe(false);
+    expect(allowlisted.dvp).toBe(false);
+
+    const other = await decideAll(defineFlags("stable", SDP_RAMP_PROVIDER_MATURITY, ["dvp"]));
+    expect({ earn: other.earn, markets: other.markets }).toEqual({ earn: false, markets: false });
+  });
+
+  it("never asks for the allowlist where nothing is a private preview", async () => {
+    let asked = 0;
+    const flags = defineDashboardFlags({
+      releaseChannel: () => "experimental",
+      rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY,
+      vercel: () => vercelServesOn,
+      identify: () => ({}),
+      previewModules: async () => {
+        asked += 1;
+        return [];
+      },
+    });
+    await decideAll(flags);
+    expect(asked).toBe(0);
   });
 
   it("keeps uncapped flags on Vercel's decision on stable", async () => {

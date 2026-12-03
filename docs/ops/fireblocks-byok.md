@@ -79,7 +79,7 @@ Discovery uses the project's generated signing key and API user ID to call the r
 50-vault pagination. It returns only IDs, names, and Solana availability. It does not consume
 the CSR or persist the API user ID. Only configured server endpoints are contacted; provider
 pagination URLs are never followed. Up to 20 vaults can be selected per connection. Completion
-re-reads their names, verifies every address through solana-keychain, and imports the entire
+re-reads their names, verifies every address through SDP's custody client, and imports the entire
 selection atomically under one credential. Vaults already connected in the project are refused.
 
 The API accepts only a generated signing-key reference, API user ID, and selected vault IDs. Generation
@@ -100,14 +100,14 @@ credential submissions cannot override the asset. The API user must belong to a 
 that endpoint serves: a Developer Sandbox workspace for sandbox projects, a Mainnet workspace
 for production projects.
 
-Verification reads each vault address using `FireblocksSigner` from
-`@solana/keychain-fireblocks` and attaches those existing wallets. It does not create a vault,
+Verification reads each vault address through SDP's custody client and attaches those
+existing wallets. It does not create a vault,
 propose a transaction, or transfer funds. Later wallet creation uses the same connection's
 credentials to create another vault and Solana asset wallet.
 
 Rotation and rollback verify the pinned primary vault, network, and every attached wallet's
 Solana address, including inactive wallets. Each distinct vault is read once through
-solana-keychain using the replacement credential. Missing permissions or changed addresses
+SDP's custody client using the replacement credential. Missing permissions or changed addresses
 leave the current credential in place; temporary provider failures remain retryable. Before
 committing, SDP locks and rechecks the wallet set so a concurrent import or address change
 cannot bypass verification. API user keys may change, but a credential cannot silently
@@ -128,7 +128,7 @@ USDC is resolved by its exact Solana mint (`issuerAddress`) and `nativeAsset` in
 asset catalogue, never by symbol alone. The Pay token picker offers only native SOL and the
 current network's canonical USDC mint for Fireblocks BYOK. Other tokens and ramp-deposit
 reuse are rejected by this direct-payment path. Managed Fireblocks wallets retain their existing sponsored
-signing path. Batch and custom-program signing use sign-only PROGRAM_CALL through solana-keychain;
+signing path. Batch and custom-program signing use sign-only PROGRAM_CALL through SDP's custody client;
 they have not been converted to native transfers.
 
 SDP sends the exact selected address using `ONE_TIME_ADDRESS`. Fireblocks resolves matching
@@ -158,13 +158,13 @@ does for a signed payment; acceptance alone is never audited as success.
 
 The payment goes through the same custody waist as every signed payment (ADR 0007). The
 waist resolves a Fireblocks BYOK wallet to a proposer rather than a signer
-(`services/custody/signing/admitted-proposer.ts`), with the same checks at resolution: runtime
+(`services/custody/signing/admitted-transfer-proposer.ts`), with the same checks at resolution: runtime
 availability, wallet purpose and provider entitlement. Immediately before the provider POST, the
 proposer re-reads the wallet row and Connection, checks connection, account, vault, source address
 and network against the stored intent, and makes the same live money-admission decision a signature
 makes. A local refusal marks the intent failed without a POST. Credentials never leave the waist,
 and previously decrypted credentials are never carried from preparation into submission. Only the
-proposer may call `createFireblocksTransfer` (`pnpm check:value-movement`). This adds no Fireblocks
+proposer may call `createFireblocksTransfersFromCredential` (`pnpm check:value-movement`). This adds no Fireblocks
 or Solana RPC requests.
 The request returns `processing` while approval is pending. Dashboard transfer
 reads reconcile with GET by external ID. The recovery worker can also POST a
@@ -188,28 +188,31 @@ and exact decimal payment/net amounts match the stored intent. Missing or mismat
 stay processing for reconciliation. The existing chain-finality job checks finalization.
 Terminal provider failures record their reason. A policy block (`BLOCKED` with
 `BLOCKED_BY_POLICY`) records the custody policy refusal instead: the message a refused signature
-gets and `CUSTODY_POLICY_REFUSED`, which a replay of the key answers with 422 (HOO-2478). RAW and PROGRAM_CALL
-signing answer the same block with 422 `CUSTODY_POLICY_REFUSED`; a `BLOCKED` without that
-sub-status keeps the 400 `SIGNING_BLOCKED` operation-policy hint. The transaction details page
+gets and `CUSTODY_POLICY_REFUSED`, which a replay of the key answers with 422 (HOO-2478). Sign-only
+signing answers the same block with 422 `CUSTODY_POLICY_REFUSED`; a `BLOCKED` without that
+sub-status answers 400 `SIGNING_BLOCKED`. The transaction details page
 refreshes every 15 seconds while pending. The bounded local signing timeout described below does not apply
 to these intents.
 Existing failed RAW attempts remain failed and are never retried by this implementation.
 
 ## Arbitrary transaction proposals and local deadlines
 
-BYOK uses `@solana/keychain-fireblocks@2.0.0` through the existing custody signing
-waist. Its `PROGRAM_CALL` contains the entire legacy or v0 wire transaction, including
+BYOK and managed Fireblocks wallets sign through SDP's own custody client behind the existing
+custody signing waist. Its `PROGRAM_CALL` contains the entire legacy or v0 wire transaction, including
 existing signatures, with `signOnly: true` and `useDurableNonce: false`. No provider
 specific instructions or yield-provider allowlist are needed. Fireblocks approvals
 must permit the actual programs and accounts. The workspace must support program calls
 and use a hot wallet; see the [Fireblocks program-call contract](https://developers.fireblocks.com/reference/interact-with-solana-programs).
 
-The SDK accepts `SIGNED`, verifies the Ed25519 signature against the exact local message
+The client accepts `SIGNED`, verifies the Ed25519 signature against the exact local message
 and vault address, and returns only the signature. It does not rebuild the message,
-refresh its blockhash or fall back to RAW. Unexpected broadcasting states fail with
-`SIGNER_BROADCAST_UNCONFIRMED`; SDP must not submit a replacement. SDP's existing flow
-owns admission, sponsorship, blockhash validation and broadcast. Off-chain messages
-remain RAW. Managed Fireblocks retains its existing RAW mode.
+refresh its blockhash or fall back to RAW. A transaction Fireblocks went on to broadcast
+(`BROADCASTING`, `CONFIRMING`, `COMPLETED` or a transaction hash) fails the signing request;
+SDP must not submit a replacement. A status SDP does not recognise stays pending. SDP's
+existing flow owns admission, sponsorship, blockhash validation and broadcast. Fireblocks
+wallets sign transactions only; SDP sends no RAW requests and no off-chain message signing.
+Managed Fireblocks uses the same sign-only `PROGRAM_CALL` proposals as BYOK, without a
+proposal row.
 
 This is a **bounded signing operation**, not a durable asynchronous proposal API:
 
@@ -217,24 +220,33 @@ This is a **bounded signing operation**, not a durable asynchronous proposal API
   **75 seconds**: the default 60 × 1-second poll budget plus 15 seconds for requests.
   Configuration can raise that bound, capped at **90 seconds**. These are not five-minute
   approval windows. Some workflows have shorter deadlines.
-- The SDK makes at most 60 status polls, one second apart by default. Provider response
-  time is additional; the outer custody bound aborts in-flight signing at its deadline.
-- Poll exhaustion or an abort triggers one best-effort cancel POST, using a separate
-  five-second cleanup signal. If create was interrupted before returning an ID, cleanup
-  first attempts one GET by external ID. It never resubmits the proposal. An outer timeout
-  can return before cleanup finishes; process termination can interrupt cleanup.
-- Every RAW and PROGRAM_CALL proposal has a unique caller-supplied `externalTxId`.
+- The create is sent once. SDP then reads the proposal once a second until Fireblocks
+  decides or the wait ends. The wait ends before the signing bound, leaving room inside
+  it to withdraw the proposal.
+- A wait that ends without Fireblocks' verdict (the bound, an abort, a failed read, or a
+  proposal Fireblocks no longer holds) withdraws the proposal, using a separate 10-second
+  provider signal. If the create never returned an ID, withdrawal first attempts one GET by
+  external ID. A proposal already decided is recorded without a cancel, and a signature it
+  carries is recorded as withheld. A proposal Fireblocks does not show is recorded as never
+  accepted only when Fireblocks refused the create; otherwise the row is stopped and stays
+  open for reconciliation. A pending proposal gets one best-effort cancel POST. Withdrawal
+  never resubmits the proposal. A withdrawal that overruns does not delay the request's answer;
+  process termination can interrupt it.
+- Every PROGRAM_CALL proposal has a unique caller-supplied `externalTxId`.
   BYOK IDs are the `fbp_` proposal row ID, minted per request before the provider POST;
-  the row records its request ID, project, exact wallet, connection, account and vault. The `sdp_fireblocks_signing_timeout` event records the
-  external ID, sanitized Fireblocks ID when known, and `cancel_requested`. Request log
-  context and the durable proposal row link it to the SDP request.
+  the row records its request ID, project, exact wallet, connection, account and vault.
+  Every withdrawal emits `sdp_custody_signing_withdrawn` with `proposal_id` (the external
+  ID) and `outcome`: `cancel_accepted`, `cancel_ambiguous`, `decided`, `never_accepted`,
+  `not_found` or `unknown`. A withdrawal whose record cannot be written emits
+  `sdp_custody_signing_withdrawal_failed` instead. Request log context and the durable
+  proposal row link it to the SDP request.
 - A successful cancel response only acknowledges the request. It does not prove
   `CANCELLED`; failures and unknown results remain ambiguous. Operators must inspect
   Fireblocks before retrying. Late approval can race cancellation. A sign-only proposal
   cannot independently broadcast, and SDP discards a signature after its local timeout.
 
-A caller deadline that does not forward an abort signal cannot interrupt the SDK early;
-its own polling limit still performs cleanup. The wallet proposal list refreshes pending
+The signer holds its own bound, so a caller that forwards no abort signal still gets the
+withdrawal when the wait ends. The wallet proposal list refreshes pending
 provider status on demand. The `reconcile-fireblocks-proposals` cron (every 30 seconds)
 reconciles status only for these sign-only rows — the same read-and-record path the page
 uses; it never resumes, retries or submits a signing request. Native TRANSFER intents
@@ -277,7 +289,7 @@ requests beyond the lifetime check above. There is no automatic rebuild or signi
 ## Opt-in live tests on local mainnet
 
 `scripts/fireblocks-live.mjs` exercises a running local SDP API using an SDP API key. The
-`signer` reaches Fireblocks sign-only PROGRAM_CALL through solana-keychain; `payment` uses native TRANSFER through SDP;
+`signer` reaches Fireblocks sign-only PROGRAM_CALL through SDP's custody client; `payment` uses native TRANSFER through SDP;
 the runner never receives or exports a Fireblocks private key. These commands do not run in CI.
 
 Before testing:
@@ -339,13 +351,13 @@ it is not evidence of a successful live Fireblocks integration. Report live chec
 ## Verification
 
 CSR tests independently verify RSA-4096 PKCS#10 signatures with OpenSSL and check that the
-actual keychain JWT verifies against the generated CSR public key. Route tests exercise tenant
+JWT SDP signs for Fireblocks requests verifies against the generated CSR public key. Route tests exercise tenant
 and project isolation, idempotent generation, expiry, key retirement, encrypted storage, replay,
 network pinning, provider isolation, signed paginated vault discovery, multi-vault imports,
 provider and database failure rollback, duplicate-vault rejection,
 credential rejection, rotation and rollback, wallet ownership, additional vault provisioning,
-and GCP cleanup reservations against PostgreSQL. The signing test uses the actual keychain
-implementation with mocked Fireblocks HTTP responses and a locally generated Ed25519 signature.
+and GCP cleanup reservations against PostgreSQL. The signing test uses SDP's custody client
+with mocked Fireblocks HTTP responses and a locally generated Ed25519 signature.
 Dashboard tests cover submission, rotation, and the existing Privy lifecycle. These tests do not
 replace an approval-policy check against a real Fireblocks workspace.
 

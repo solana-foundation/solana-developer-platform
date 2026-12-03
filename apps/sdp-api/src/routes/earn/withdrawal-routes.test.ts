@@ -22,12 +22,6 @@ const submit: OperationNextAction = { type: "submit" };
 const terms = { expiresAt: null, estimate: null, minimum: null, fees: null };
 
 describe("the withdrawal route table", () => {
-  it("lets a request name every exit, in SDP's order, and no recovery", () => {
-    expect(EARN_WITHDRAWAL_EXIT_ROUTE_IDS).toEqual(
-      EARN_WITHDRAWAL_ROUTES.filter((route) => route.purpose === "exit").map((route) => route.id)
-    );
-  });
-
   it("ranks every instant exit before any delayed one, and recoveries last", () => {
     const purposes = EARN_WITHDRAWAL_ROUTES.map(({ purpose, settlement }) =>
       purpose === "recovery" ? 2 : settlement === "instant" ? 0 : 1
@@ -108,6 +102,23 @@ describe("a withdrawal's route on the wire", () => {
     });
     expect(parsed.intent).toMatchObject({ kind: "earn.withdraw", route: "solver_queue" });
     expect(parsed.terms.selectedOptionId).toBe("solver_queue");
+  });
+
+  it("parses a queued option's discount and fill window", () => {
+    const queued: OperationOption = {
+      id: "solver_queue",
+      label: "Queued withdrawal",
+      settlement: "delayed",
+      estimatedSeconds: 86_400,
+      mechanism: "solver_queue",
+      discountBps: 25,
+      fillWindowSeconds: 259_200,
+    };
+    const parsed = operationSchema.parse({
+      ...example,
+      terms: { ...example.terms, options: [queued] },
+    });
+    expect(parsed.terms.options).toEqual([queued]);
   });
 
   it("reads a stored route this revision doesn't declare", () => {

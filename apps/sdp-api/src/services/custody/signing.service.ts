@@ -6,8 +6,8 @@
  */
 
 import {
-  normalizeAnchorageWalletId,
   normalizeCoinbaseCdpWalletId,
+  normalizeFireblocksWalletId,
   normalizeIbmHavenWalletId,
   normalizeParaWalletId,
   normalizePrivyWalletId,
@@ -19,8 +19,7 @@ import {
   createIbmHavenApiClient,
   normalizeDfnsWalletId,
 } from "@sdp/custody/providers/dfns/client";
-import { KeychainFireblocksAdapter } from "@sdp/custody/providers/fireblocks/keychain.adapter";
-import type { SigningPort } from "@sdp/custody/signing";
+import { readFireblocksVaultAddress } from "@sdp/custody/providers/fireblocks/credential";
 import { SigningError } from "@sdp/custody/signing";
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
@@ -34,18 +33,18 @@ import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import * as custodyProvisioning from "@/services/custody/provisioning";
+import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
+import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
   CustodyProposalCanceller,
   CustodyProposalReader,
   CustodyProposalRecovery,
-  CustodyTransferProposer,
+  CustodyTransferHandle,
   TransferProposalIntent,
-} from "@/services/custody/signing/admitted-proposer";
-import type { CustodyTransactionProposer } from "@/services/custody/signing/admitted-transaction-proposer";
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createAdapterFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
+import { createSignerFromEncryptedConfig } from "@/services/custody/signing/provider-adapter-factory";
 import {
-  type AnchorageProviderConfig,
   type CoinbaseCdpProviderConfig,
   type DfnsProviderConfig,
   type FireblocksProviderConfig,
@@ -61,6 +60,7 @@ import {
   createProviderWallet,
   deleteProviderWallet,
 } from "@/services/custody/signing/provider-wallet-lifecycle";
+import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import {
   assertCustodyProviderCanCreateWallet,
@@ -81,10 +81,6 @@ import {
 import type { Env } from "@/types/env";
 
 const base58 = getBase58Codec();
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Types
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Store interface for signing configuration records.
@@ -180,15 +176,6 @@ export interface InitIbmHavenSigningOptions {
 }
 
 /**
- * Options for initializing org signing with Anchorage provider.
- *
- * Anchorage currently supports wallet lifecycle only (create/delete), not signing.
- */
-export interface InitAnchorageSigningOptions {
-  walletLabel?: string;
-}
-
-/**
  * Options for initializing org signing with Utila provider.
  *
  * Utila is platform-managed: SDP creates a new Solana sub-wallet inside the
@@ -220,19 +207,14 @@ type ProviderConfigJson =
   | TurnkeyProviderConfig
   | DfnsProviderConfig
   | IbmHavenProviderConfig
-  | AnchorageProviderConfig
   | UtilaProviderConfig;
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Service Implementation
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Domain service for signing operations.
  * Manages provider resolution, initialization, and async signing coordination.
  */
 export class SigningService {
-  private providerCache = new Map<string, SigningPort>();
+  private providerCache = new Map<string, WalletSignerFactory>();
   private custodyCipher: CustodyCipher | null = null;
   private readonly runtimeTargets: CustodyRuntimeTargets;
 
@@ -421,10 +403,6 @@ export class SigningService {
     };
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // Organization Signing Initialization
-  // ═══════════════════════════════════════════════════════════════════════════
-
   /**
    * Initialize signing for an organization with the local provider.
    *
@@ -517,15 +495,11 @@ export class SigningService {
       vaultAccountId: options.vaultAccountId,
     };
 
-    // Create the adapter to get the public key
-    const adapter = new KeychainFireblocksAdapter({
-      apiKey: options.apiKey,
-      apiSecretPem: options.apiSecretPem,
-      vaultAccountId: options.vaultAccountId,
-    });
-
-    const publicKey = await adapter.getPublicKey();
-    const walletId = `fb_${options.vaultAccountId}`;
+    const publicKey = await readFireblocksVaultAddress(
+      { apiKey: options.apiKey, apiSecretPem: options.apiSecretPem },
+      options.vaultAccountId
+    );
+    const walletId = normalizeFireblocksWalletId(options.vaultAccountId);
 
     return this.persistInitializedProvider({
       orgId,
@@ -894,56 +868,6 @@ export class SigningService {
   }
 
   /**
-   * Initialize wallet lifecycle for an organization with Anchorage provider.
-   *
-   * Anchorage does not currently support transaction signing in SDP.
-   */
-  async initializeAnchorageWalletLifecycle(
-    orgId: string,
-    projectId: string,
-    options: InitAnchorageSigningOptions
-  ): Promise<InitSigningResult> {
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "anchorage");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    const provisioned = await custodyProvisioning.provisionAnchorageWallet(this.env, {
-      walletLabel: options.walletLabel,
-    });
-
-    const walletId = normalizeAnchorageWalletId(provisioned.walletId);
-    const publicKey = provisioned.address as Address;
-    const configJson: AnchorageProviderConfig = {
-      provider: "anchorage",
-      walletId: provisioned.walletId,
-    };
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "Anchorage Wallet",
-    });
-  }
-
-  /**
-   * @deprecated Use initializeAnchorageWalletLifecycle.
-   */
-  async initializeAnchorageSigning(
-    orgId: string,
-    projectId: string,
-    options: InitAnchorageSigningOptions
-  ): Promise<InitSigningResult> {
-    return this.initializeAnchorageWalletLifecycle(orgId, projectId, options);
-  }
-
-  /**
    * Initialize signing for an organization with Utila provider.
    *
    * Utila is platform-managed: SDP creates a new Solana sub-wallet inside the
@@ -1163,14 +1087,10 @@ export class SigningService {
     }
   }
 
-  // ═══════════════════════════════════════════════════════════════════════════
-  // Provider Resolution
-  // ═══════════════════════════════════════════════════════════════════════════
-
-  private async getAdapterForConfig(
+  private async getSignerForConfig(
     orgId: string,
     config: SigningConfigRecord
-  ): Promise<SigningPort> {
+  ): Promise<WalletSignerFactory> {
     await this.assertManagedConfigUsable(config);
 
     const cacheKey = config.id;
@@ -1180,20 +1100,20 @@ export class SigningService {
       return cached;
     }
 
-    const adapter = await createAdapterFromEncryptedConfig(
+    const makeSigner = await createSignerFromEncryptedConfig(
       this.env,
       orgId,
       config,
       this.getCustodyCipher()
     );
 
-    this.providerCache.set(cacheKey, adapter);
-    return adapter;
+    this.providerCache.set(cacheKey, makeSigner);
+    return makeSigner;
   }
 
   /**
    * The public key of one of the project's active Managed config wallets. The
-   * config's adapter is built first, so a provider the release channel or the
+   * config's signer is built first, so a provider the release channel or the
    * organization's entitlements leave out is refused before the key is answered.
    *
    * @param orgId - The organization that owns the project.
@@ -1227,7 +1147,7 @@ export class SigningService {
       throw new SigningError("Custody configuration not found", "WALLET_NOT_FOUND");
     }
 
-    await this.getAdapterForConfig(orgId, config);
+    await this.getSignerForConfig(orgId, config);
     return walletRow.wallet_public_key as Address;
   }
 
@@ -1254,18 +1174,18 @@ export class SigningService {
       projectId,
       custodyWalletId,
       movement,
-      (organizationId, config) => this.getAdapterForConfig(organizationId, config)
+      (organizationId, config) => this.getSignerForConfig(organizationId, config)
     );
   }
 
-  /** The proposing half of the custody waist; `null` for a wallet that signs (PRO-2435 D2). */
-  async getTransactionProposerForWalletRecord(
+  /** How this wallet signs a transaction SDP built: its signer, or a sign-only proposer. */
+  async getTransactionHandleForWalletRecord(
     orgId: string,
     projectId: string,
     custodyWalletId: string,
     movement: WaistMovement<"earn">
-  ): Promise<CustodyTransactionProposer | null> {
-    return this.runtimeTargets.getTransactionProposerForWalletRecord(
+  ): Promise<CustodyTransactionHandle> {
+    return this.runtimeTargets.getTransactionHandleForWalletRecord(
       orgId,
       projectId,
       custodyWalletId,
@@ -1273,14 +1193,14 @@ export class SigningService {
     );
   }
 
-  /** The proposing half of the custody waist; `null` for a wallet that signs (PRO-2435 D2). */
-  async getTransferProposerForWalletRecord(
+  /** How this wallet makes a transfer: its signer, or a transfer proposer (PRO-2435 D2). */
+  async getTransferHandleForWalletRecord(
     orgId: string,
     projectId: string,
     custodyWalletId: string,
     movement: MovementId
-  ): Promise<CustodyTransferProposer | null> {
-    return this.runtimeTargets.getTransferProposerForWalletRecord(
+  ): Promise<CustodyTransferHandle> {
+    return this.runtimeTargets.getTransferHandleForWalletRecord(
       orgId,
       projectId,
       custodyWalletId,
@@ -1335,6 +1255,20 @@ export class SigningService {
     );
   }
 
+  async getSigningProposalObserverForWalletRecord(
+    orgId: string,
+    projectId: string,
+    custodyWalletId: string,
+    binding: TransferProposalIntent & { sourceAddress: string | null }
+  ): Promise<SigningProposalObserver> {
+    return this.runtimeTargets.getSigningProposalObserverForWalletRecord(
+      orgId,
+      projectId,
+      custodyWalletId,
+      binding
+    );
+  }
+
   /**
    * The project's active Managed custody configs, most recently updated first.
    *
@@ -1346,10 +1280,6 @@ export class SigningService {
     return this.configStore.listActive(orgId, projectId);
   }
 }
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Factory Function
-// ═══════════════════════════════════════════════════════════════════════════
 
 /**
  * Create a SigningService instance from environment bindings.
@@ -1378,19 +1308,20 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
     "initializeTurnkeySigning",
     "initializeDfnsSigning",
     "initializeIbmHavenSigning",
-    "initializeAnchorageWalletLifecycle",
-    "initializeAnchorageSigning",
     "initializeUtilaSigning",
     "createWallet",
     "deleteWallet",
     "getPublicKey",
     "admitRuntimeExecution",
     "getTransactionSignerForWalletRecord",
-    "getTransferProposerForWalletRecord",
-    "getTransactionProposerForWalletRecord",
+    "getTransferHandleForWalletRecord",
+    "getTransactionHandleForWalletRecord",
     "getTransferProposalReaderForWalletRecord",
     // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
     "getTransferProposalRecoveryForWalletRecord",
+    "getTransferProposalCancellerForWalletRecord",
+    // biome-ignore lint/security/noSecrets: tenant-scoped method name, not a credential.
+    "getSigningProposalObserverForWalletRecord",
     "getConfigurations",
   ]);
 

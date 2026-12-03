@@ -188,7 +188,6 @@ const SANDBOX_INTEGRATIONS: Integrations = {
     custody("turnkey", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("dfns", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("ibm_haven", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
-    custody("anchorage", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     custody("utila", [], SANDBOX_UNCONFIGURED_CUSTODY_MODES, NOT_CONNECTED),
     ...COMPLIANCE_INTEGRATIONS,
     { family: "ramps", provider: "moonpay", available: true },
@@ -208,7 +207,6 @@ const PRODUCTION_INTEGRATIONS: Integrations = {
     custody("turnkey", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("dfns", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("ibm_haven", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
-    custody("anchorage", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     custody("utila", [], PRODUCTION_UNOFFERED_CUSTODY_MODES, NOT_CONNECTED),
     ...COMPLIANCE_INTEGRATIONS,
     { family: "ramps", provider: "moonpay", available: false, reason: "provider_not_configured" },
@@ -241,6 +239,19 @@ async function privyIn(environment: SdpEnvironment, deployment: Env) {
 
 async function setProviderOverrides(overrides: OrganizationProviderOverrides): Promise<void> {
   await setOrganizationProviderOverrides(getDb(env), ORGANIZATION_ID, overrides);
+}
+
+async function setPreviewModules(previewModules: string[]): Promise<void> {
+  const db = getDb(env);
+  const row = await db
+    .prepare("SELECT settings FROM organizations WHERE id = ?")
+    .bind(ORGANIZATION_ID)
+    .first<{ settings: string | null }>();
+  const settings = row?.settings ? JSON.parse(row.settings) : {};
+  await db
+    .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
+    .bind(JSON.stringify({ ...settings, previewModules }), ORGANIZATION_ID)
+    .run();
 }
 
 async function seedActivePrivyConnection(environment: SdpEnvironment): Promise<void> {
@@ -403,6 +414,19 @@ describe("GET /v1/integrations", () => {
       // The public document for this channel names no ramp or Earn provider it
       // leaves out (openapi/release-channel-values.ts), so the response omits them.
       expect(providers.filter((entry) => entry.family === "ramps")).toEqual([]);
+      expect(providers.filter((entry) => entry.family === "earn")).toEqual([]);
+    });
+
+    // A private preview never reaches this public endpoint: its published schema lists only
+    // what the channel publishes (ADR 0005).
+    it("omits Earn providers on stable even for an organization allowlisted for its preview", async () => {
+      await setPreviewModules(["earn"]);
+
+      const { providers } = await readIntegrations(
+        "sandbox",
+        deploymentEnv({ SDP_RELEASE_CHANNEL: "stable" })
+      );
+
       expect(providers.filter((entry) => entry.family === "earn")).toEqual([]);
     });
 

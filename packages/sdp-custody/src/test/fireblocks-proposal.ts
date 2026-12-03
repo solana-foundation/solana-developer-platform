@@ -22,15 +22,19 @@ import {
   type TransactionPartialSigner,
 } from "@solana/kit";
 import { z } from "zod";
-import { KeychainFireblocksAdapter } from "#/providers/fireblocks/keychain.adapter";
+import { createCustodyClient } from "#/client";
+import { fireblocksProvider } from "#/providers/fireblocks/definition";
+import { createFireblocksSender } from "#/providers/fireblocks/sender";
 import { inClusterScope } from "#/test/cluster-scope";
 
 const rsa = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const VAULT_ACCOUNT_ID = "42";
+const EXTERNAL_ID = "sdp-proposal-1";
 const proposalSchema = z
   .object({
     operation: z.literal("PROGRAM_CALL"),
     assetId: z.enum(["SOL", "SOL_TEST"]),
-    source: z.object({ type: z.literal("VAULT_ACCOUNT"), id: z.literal("42") }),
+    source: z.object({ type: z.literal("VAULT_ACCOUNT"), id: z.literal(VAULT_ACCOUNT_ID) }),
     extraParameters: z
       .object({
         programCallData: z.string(),
@@ -38,8 +42,7 @@ const proposalSchema = z
         useDurableNonce: z.literal(false),
       })
       .strict(),
-    // The patched SDK always sends a caller-supplied or self-minted external ID.
-    externalTxId: z.string(),
+    externalTxId: z.literal(EXTERNAL_ID),
   })
   .strict();
 /** The host and native asset a Fireblocks proposal on each cluster must use. */
@@ -59,7 +62,7 @@ interface ProposalPlan {
 }
 
 /**
- * Send an actual provider build through the real Fireblocks SDK with HTTP stubbed.
+ * Send an actual provider build through SDP's Fireblocks provider with HTTP stubbed.
  * Recorded chain fixtures have no private keys: replace only their owner account
  * with a local test key before compiling. Every program, instruction payload,
  * other account and signer role is retained. This proves proposal compatibility,
@@ -104,71 +107,78 @@ export async function assertFireblocksProposal(
   await assertFireblocksTransaction(transaction, wallet, plan.cluster);
 }
 
-/** Also exercises immutable provider transactions with existing protocol signatures. */
+/**
+ * Proposes `transaction` for sign-only signing on a Fireblocks vault and reads it back signed.
+ * Also exercises immutable provider transactions with existing protocol signatures.
+ */
 export async function assertFireblocksTransaction(
   transaction: Parameters<TransactionPartialSigner["signTransactions"]>[0][number],
   wallet: TransactionPartialSigner,
   cluster: SolanaCluster
 ): Promise<void> {
-  const publicKey = wallet.address;
   const { host, assetId } = FIREBLOCKS_BY_CLUSTER[cluster];
   const [expected] = await wallet.signTransactions([transaction]);
-  const expectedSignature = Buffer.from(expected[publicKey]);
+  const expectedSignature = expected[wallet.address];
+  const answers = [
+    Response.json({ id: "proposal", status: "PENDING_AUTHORIZATION" }),
+    Response.json({
+      id: "proposal",
+      status: "SIGNED",
+      externalTxId: EXTERNAL_ID,
+      operation: "PROGRAM_CALL",
+      assetId,
+      source: { type: "VAULT_ACCOUNT", id: VAULT_ACCOUNT_ID },
+      signedMessages: [{ signature: { fullSig: Buffer.from(expectedSignature).toString("hex") } }],
+    }),
+  ];
+  // Swapped by hand and put back as found: a caller's suite may hold its own fetch stub.
   const previousFetch = globalThis.fetch;
-  const requests: { url: string; init: RequestInit | undefined }[] = [];
+  const requests: Request[] = [];
   try {
     globalThis.fetch = async (input, init) => {
-      const url = String(input);
-      requests.push({ url, init });
-      if (requests.length === 1) return Response.json({ addresses: [{ address: publicKey }] });
-      if (requests.length === 2) {
-        return Response.json({ id: "proposal", status: "PENDING_AUTHORIZATION" });
-      }
-      return Response.json({
-        id: "proposal",
-        status: "SIGNED",
-        signedMessages: [{ signature: { fullSig: expectedSignature.toString("hex") } }],
-      });
+      const request = new Request(input, init);
+      requests.push(request);
+      const answer = answers[requests.length - 1];
+      assert(answer, `Unexpected Fireblocks request: ${request.method} ${request.url}`);
+      return answer;
     };
-    const adapter = new KeychainFireblocksAdapter({
-      apiKey: "tenant-key",
-      apiSecretPem: rsa.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
-      vaultAccountId: "42",
-      useProgramCall: true,
+    const { proposal } = createCustodyClient(
+      fireblocksProvider,
+      await createFireblocksSender({
+        apiKey: "tenant-key",
+        apiSecretPem: rsa.privateKey.export({ type: "pkcs8", format: "pem" }).toString(),
+      }),
+      { admit: async () => {}, onCall: () => {} }
+    );
+    assert(proposal, "Fireblocks signs through Custody Proposals");
+    const signed = {
+      wallet: { walletId: `fb_${VAULT_ACCOUNT_ID}`, address: wallet.address },
+      transaction,
+    };
+    const read = await inClusterScope(cluster, async () => {
+      const created = await proposal.create({ ...signed, externalId: EXTERNAL_ID });
+      return proposal.read({ by: "provider_id", id: created.providerId }, signed);
     });
-    const signer = await inClusterScope(cluster, () => adapter.getTransactionSigner("fb_42"));
-    const [signatures] = await inClusterScope(cluster, () =>
-      signer.signTransactions([transaction])
-    );
-    assert.deepEqual(Buffer.from(signatures[publicKey]), expectedSignature);
-    assert.equal(
-      requests.length,
-      3,
-      "One address read, one proposal and one signature poll; no broadcast"
-    );
+    assert(read?.phase === "signed", "Expected the proposal to read back signed");
+    assert.deepEqual(Buffer.from(read.signature), Buffer.from(expectedSignature));
     assert.deepEqual(
-      requests.map(({ url, init }) => `${init?.method} ${url}`),
-      [
-        `GET ${host}/v1/vault/accounts/42/${assetId}/addresses_paginated`,
-        `POST ${host}/v1/transactions`,
-        `GET ${host}/v1/transactions/proposal`,
-      ]
+      requests.map(({ method, url }) => `${method} ${url}`),
+      [`POST ${host}/v1/transactions`, `GET ${host}/v1/transactions/proposal`],
+      "One sign-only proposal and one read; no broadcast"
     );
-    for (const { init } of requests)
-      assert.equal(new Headers(init?.headers).get("X-API-Key"), "tenant-key");
-    const body = requests[1].init?.body;
-    assert(typeof body === "string");
-    const proposal = proposalSchema.parse(JSON.parse(body));
-    assert.equal(proposal.assetId, assetId);
+    for (const request of requests) assert.equal(request.headers.get("X-API-Key"), "tenant-key");
+    const [create] = requests;
+    assert(create);
+    const body = proposalSchema.parse(await create.json());
+    assert.equal(body.assetId, assetId);
     assert.equal(
-      proposal.extraParameters.programCallData,
+      body.extraParameters.programCallData,
       getBase64EncodedWireTransaction(transaction)
     );
     const decoded = getTransactionDecoder().decode(
-      getBase64Encoder().encode(proposal.extraParameters.programCallData)
+      getBase64Encoder().encode(body.extraParameters.programCallData)
     );
     assert.deepEqual(Buffer.from(decoded.messageBytes), Buffer.from(transaction.messageBytes));
-    assert.equal("signAndSendTransactions" in signer, false);
   } finally {
     globalThis.fetch = previousFetch;
   }

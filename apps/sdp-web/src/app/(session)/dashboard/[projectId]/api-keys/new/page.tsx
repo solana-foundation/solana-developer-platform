@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { grantableActionsInChannel } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring";
 import { fetchApiKeyAuthoringWallets } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring.data";
 import { ApiKeyAuthoringWorkspace } from "@/app/(session)/dashboard/[projectId]/api-keys/api-key-authoring-workspace";
-import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
+import { organizationModulePredicate } from "@/flags/organization-preview";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { createSdpApiClient, requestMemberRole, requestProjectHref } from "@/lib/sdp-api";
 
@@ -24,7 +24,7 @@ export default async function NewApiKeyPage() {
     <ApiKeyAuthoringWorkspace
       mode="create"
       wallets={wallets}
-      offeredActions={grantableActionsInChannel(isModuleInDeploymentReleaseChannel)}
+      offeredActions={grantableActionsInChannel(await organizationModulePredicate())}
     />
   );
 }

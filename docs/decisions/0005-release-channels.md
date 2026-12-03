@@ -53,6 +53,44 @@ A module or ramp provider is promoted by changing its maturity: `experimental` t
 the release channel is what keeps a module under validation on stage out of
 production.
 
+**Amended 2026-12-02: private preview.** A release channel used to answer two
+questions at once: whether a module's code is fit to run on a deployment, and
+who may use it there. A `stable` deployment now serves `beta` modules as a
+private preview: only to organizations an operator allowlisted, following
+Google Cloud's Private Preview and Chrome's origin trials. Maturity keeps one
+meaning per level:
+
+| Maturity       | On a `stable` deployment                         | Public surfaces |
+| -------------- | ------------------------------------------------ | --------------- |
+| `stable`       | every organization                               | documented      |
+| `beta`         | allowlisted organizations only (private preview) | none            |
+| `experimental` | nobody                                           | none            |
+- The allowlist is Clerk organization `private_metadata.sdp.previewModules`
+  (module names), synced into `organizations.settings` by the Clerk webhook
+  like the mainnet entitlement. Each change writes an audit entry
+  (`preview_modules_changed`); Clerk's webhook log shows its delivery. No
+  request writes the field.
+- `isModuleOpenToOrganization` is the one predicate. It fails closed: no
+  organization, no allowlist, or an allowlist naming another module is a
+  refusal identical to a module outside the channel. A preview never reaches an
+  `experimental` module, and on `beta` and `experimental` deployments nothing
+  changes.
+- The API enforces it at every entry point: authentication refuses a
+  non-allowlisted organization as soon as it loads its entitlements; the
+  module's routers refuse again after their own authentication; provider
+  admission and API key grants follow the allowlist; and the signing waists
+  refuse the module's movements, starts and exits alike, from the live
+  settings, so removing an organization from the allowlist closes everything,
+  queued worker operations included, on the next request or signature.
+  Settle the organization's positions before revoking.
+- The public OpenAPI document, docs, playground, Postman and `llms*.txt` never
+  name a preview module: they publish `stable` modules only, as before.
+- The module's read-only crons register on a `stable` deployment but skip every
+  run until an active organization is allowlisted.
+- Because a `beta` module can now move mainnet money for allowlisted
+  organizations, its money paths pass security review before the first
+  organization is allowlisted on mainnet, not at its `stable` promotion.
+
 Release channel names describe maturity rather than network, because one
 deployment serves both devnet and mainnet projects. They also avoid
 environment names: `dev` and `stage` already name SDP environments, so

@@ -24,6 +24,7 @@ export function admittedMoneyFacts(
     rawSettings: null,
     productionProjectsAllowed: true,
     sandboxProjectsAllowed: true,
+    releaseChannel: "experimental",
     disabledMovements: [],
     principal: LIVE_KEY_PRINCIPAL_FACTS,
     readAt: Date.now(),

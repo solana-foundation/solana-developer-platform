@@ -12,7 +12,7 @@ const prepared: Operation = {
 };
 
 /** Answers each path from a queue of operations and records every request. */
-function fakeApi(responses: Record<string, Array<Partial<Operation>>>) {
+function fakeApi(responses: Record<string, Array<Partial<Operation> & { replayed?: boolean }>>) {
   const requests: Array<{ method: string; path: string; headers: Headers; body: unknown }> = [];
   const send: typeof fetch = async (url, init) => {
     const path = new URL(String(url)).pathname;
@@ -25,7 +25,14 @@ function fakeApi(responses: Record<string, Array<Partial<Operation>>>) {
     });
     const next = responses[path]?.shift();
     if (next === undefined) return Response.json({ error: { code: "NOT_FOUND" } }, { status: 404 });
-    return Response.json({ data: { operation: { ...prepared, ...next } } }, { status: 202 });
+    const { replayed, ...fields } = next;
+    return Response.json(
+      { data: { operation: { ...prepared, ...fields } } },
+      {
+        status: init?.method === "POST" ? 202 : 200,
+        headers: replayed ? { "Idempotent-Replayed": "true" } : undefined,
+      }
+    );
   };
   return { requests, send };
 }
@@ -49,8 +56,11 @@ function options(send: typeof fetch, sign: DepositOptions["sign"]): DepositOptio
 test("prepares, signs the exact transaction, submits and polls to completion", async () => {
   const api = fakeApi({
     "/v1/earn/deposit": [{}],
-    "/v1/operations/op%2Fone/submit": [{ status: "queued", nextAction: null }],
-    "/v1/operations/op%2Fone": [{ status: "submitted" }, { status: "completed", nextAction: null }],
+    "/v1/operations/op%2Fone/submit": [{ status: "queued", nextAction: { type: "wait" } }],
+    "/v1/operations/op%2Fone": [
+      { status: "submitted", nextAction: { type: "wait" } },
+      { status: "completed", nextAction: null },
+    ],
   });
   const signed: string[] = [];
   const result = await deposit(
@@ -85,10 +95,13 @@ test("prepares, signs the exact transaction, submits and polls to completion", a
   assert.equal(poll?.headers.get("Idempotency-Key"), null);
 });
 
-test("a retry answered with an already submitted operation polls without signing again", async () => {
+test("a stale prepare replay reads the current operation before asking the wallet to sign", async () => {
   const api = fakeApi({
-    "/v1/earn/deposit": [{ status: "queued", nextAction: null }],
-    "/v1/operations/op%2Fone": [{ status: "completed", nextAction: null }],
+    "/v1/earn/deposit": [{ replayed: true }],
+    "/v1/operations/op%2Fone": [
+      { status: "queued", nextAction: { type: "wait" } },
+      { status: "completed", nextAction: null },
+    ],
   });
   const result = await deposit(
     options(api.send, async () => assert.fail("must not sign a submitted operation"))
@@ -96,8 +109,17 @@ test("a retry answered with an already submitted operation polls without signing
   assert.equal(result.status, "completed");
   assert.deepEqual(
     api.requests.map(({ method, path }) => `${method} ${path}`),
-    ["POST /v1/earn/deposit", "GET /v1/operations/op%2Fone"]
+    ["POST /v1/earn/deposit", "GET /v1/operations/op%2Fone", "GET /v1/operations/op%2Fone"]
   );
+});
+
+test("an unsupported next action returns control without signing or polling", async () => {
+  const api = fakeApi({
+    "/v1/earn/deposit": [{ nextAction: { type: "refresh" } }],
+  });
+  const operation = await deposit(options(api.send, async () => assert.fail("must not sign")));
+  assert.equal(operation.nextAction?.type, "refresh");
+  assert.equal(api.requests.length, 1);
 });
 
 test("an API error stops the flow and reports the response", async () => {

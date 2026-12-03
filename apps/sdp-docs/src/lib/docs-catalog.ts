@@ -130,7 +130,6 @@ export const DOCS_CUSTODY_PROVIDERS = {
     name: "IBM Digital Asset Haven",
     description: "Institutional custody on IBM Digital Asset Haven",
   },
-  anchorage: { name: "Anchorage", description: "Regulated institutional crypto custody" },
   utila: { name: "Utila", description: "Vault-backed wallet signing through service accounts" },
 } as const satisfies Record<ManagedCustodyProvider, CustodyProviderEntry>;
 

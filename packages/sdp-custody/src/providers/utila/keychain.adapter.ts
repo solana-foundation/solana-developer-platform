@@ -1,24 +1,23 @@
-/**
- * Keychain Utila Adapter
- *
- * Wraps @solana/keychain-utila to implement SigningPort.
- * Utila provides transaction signing for existing Solana wallets in Utila vaults.
- */
-
-import type { SolanaSigner } from "@solana/keychain-core";
 import { createUtilaSigner } from "@solana/keychain-utila";
-import type { Address, TransactionSigner } from "@solana/kit";
+import type {
+  Address,
+  MessagePartialSigner,
+  TransactionPartialSigner,
+  TransactionSigner,
+} from "@solana/kit";
 import { custodyClusterConfig } from "#/cluster-config";
 import { denormalizeUtilaWalletId } from "#/provider-wallet-ids";
 import { BaseKeychainAdapter } from "#/providers/base-keychain.adapter";
 import { SigningError } from "#/signing";
 import type { KeychainUtilaConfig } from "./keychain-config";
 
+type UtilaSigner = TransactionPartialSigner & MessagePartialSigner;
+
 export class KeychainUtilaAdapter extends BaseKeychainAdapter {
   readonly providerId = "utila";
 
   private readonly config: KeychainUtilaConfig;
-  private readonly signerByWalletId = new Map<string, Promise<SolanaSigner>>();
+  private readonly signerByWalletId = new Map<string, Promise<UtilaSigner>>();
 
   constructor(config: KeychainUtilaConfig) {
     super();
@@ -32,13 +31,12 @@ export class KeychainUtilaAdapter extends BaseKeychainAdapter {
     return this.getUtilaSigner(walletId);
   }
 
-  private getUtilaSigner(walletId?: string): Promise<SolanaSigner> {
-    const normalizedWalletId = walletId ?? this.config.defaultWalletId;
-    if (!normalizedWalletId) {
+  private getUtilaSigner(walletId?: string): Promise<UtilaSigner> {
+    if (!walletId) {
       throw new SigningError("Utila wallet ID is required", "PROVIDER_NOT_CONFIGURED");
     }
 
-    const cacheKey = normalizedWalletId;
+    const cacheKey = walletId;
     const existing = this.signerByWalletId.get(cacheKey);
     if (existing) {
       return existing;
@@ -48,7 +46,7 @@ export class KeychainUtilaAdapter extends BaseKeychainAdapter {
       serviceAccountEmail: this.config.serviceAccountEmail,
       serviceAccountPrivateKeyPem: this.config.serviceAccountPrivateKeyPem,
       vaultId: this.config.vaultId,
-      walletId: denormalizeUtilaWalletId(normalizedWalletId),
+      walletId: denormalizeUtilaWalletId(walletId),
       network: custodyClusterConfig().utila.network,
       pollIntervalMs: this.config.pollIntervalMs,
       maxPollAttempts: this.config.maxPollAttempts,

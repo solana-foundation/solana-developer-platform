@@ -32,10 +32,6 @@
     "reason": "Provider brand name"
   },
   {
-    "candidate": "src/app/(session)/dashboard/[projectId]/wallets/provider-catalog.ts:121:5:Anchorage",
-    "reason": "Provider brand name"
-  },
-  {
     "candidate": "src/app/(session)/dashboard/[projectId]/wallets/provider-catalog.ts:130:5:Utila",
     "reason": "Provider brand name"
   },

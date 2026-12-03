@@ -85,7 +85,7 @@ export function isVaultProviderRefusal(cause: unknown): cause is Error {
  * Whether the provider or its RPC could not be read, or its swap answer could
  * not be used, which `rethrowVaultProviderFailure` answers with a retryable 503.
  */
-export function isVaultProviderUnavailable(error: unknown): boolean {
+function isVaultProviderUnavailable(error: unknown): boolean {
   return (
     vaultProviderFailure(error)?.answer === "unavailable" ||
     error instanceof RpcUnavailableError ||

@@ -1,5 +1,7 @@
 import { importPKCS8, SignJWT } from "jose";
+import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
+import type { ProviderResponse } from "#/provider";
 import { parseJsonResponse, sha256Hex } from "#/shared/common";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
@@ -17,6 +19,35 @@ export class FireblocksApiError extends SigningError {
   }
 }
 
+const fireblocksErrorCodeSchema = z.object({
+  code: z.union([
+    z.number(),
+    z
+      .string()
+      .regex(/^-?\d{1,10}$/)
+      .transform(Number),
+  ]),
+});
+
+/** Fireblocks' numeric error code in an answer, never its text. */
+export function fireblocksErrorCode(response: ProviderResponse): number | undefined {
+  const parsed = fireblocksErrorCodeSchema.safeParse(response.body);
+  return parsed.success && Number.isSafeInteger(parsed.data.code) ? parsed.data.code : undefined;
+}
+
+/** Fireblocks' limit on an idempotency key. */
+const MAX_IDEMPOTENCY_KEY_LENGTH = 40;
+
+/**
+ * The idempotency key Fireblocks is sent for one of SDP's. A longer key is hashed whole, so
+ * retries stay stable and distinct keys stay distinct; a key that fits is sent as it is.
+ */
+export async function fireblocksIdempotencyKey(key: string): Promise<string> {
+  return key.length > MAX_IDEMPOTENCY_KEY_LENGTH
+    ? (await sha256Hex(key)).slice(0, MAX_IDEMPOTENCY_KEY_LENGTH)
+    : key;
+}
+
 interface FireblocksRequestParams {
   apiKey: string;
   apiSecretPem: string;
@@ -31,13 +62,10 @@ export async function fireblocksRequest<T>(
   runtime: CustodyProvisioningRuntime,
   params: FireblocksRequestParams
 ): Promise<T> {
-  // Fireblocks limits Idempotency-Key to 40 characters. Hash the complete key
-  // (including operation suffixes) so retries stay stable and steps stay distinct.
-  // Preserve previously valid keys, including existing payment externalTxIds.
   const idempotencyKey =
-    params.idempotencyKey && params.idempotencyKey.length > 40
-      ? (await sha256Hex(params.idempotencyKey)).slice(0, 40)
-      : params.idempotencyKey;
+    params.idempotencyKey === undefined
+      ? undefined
+      : await fireblocksIdempotencyKey(params.idempotencyKey);
   const bodyStr = params.body ? JSON.stringify(params.body) : "";
   const token = await createFireblocksJwt(
     runtime,
@@ -64,17 +92,10 @@ export async function fireblocksRequest<T>(
   if (!response.ok && !(params.allowStatuses ?? []).includes(response.status)) {
     // Keep diagnostic identifiers, never arbitrary provider text or response bodies.
     const error = await response.json().catch(() => null);
-    const rawCode = error && typeof error === "object" && "code" in error ? error.code : undefined;
-    const code =
-      typeof rawCode === "number"
-        ? rawCode
-        : typeof rawCode === "string" && /^-?\d{1,10}$/.test(rawCode)
-          ? Number(rawCode)
-          : undefined;
     const requestId = response.headers.get("x-request-id");
     throw new FireblocksApiError(
       response.status,
-      Number.isSafeInteger(code) ? code : undefined,
+      fireblocksErrorCode({ status: response.status, body: error }),
       requestId && /^[a-zA-Z0-9:_-]{1,128}$/.test(requestId) ? requestId : undefined
     );
   }
@@ -89,10 +110,30 @@ async function createFireblocksJwt(
   uri: string,
   body: string
 ): Promise<string> {
-  const privateKey = await importPKCS8(privateKeyPem, "RS256");
+  return signFireblocksJwt(
+    await importFireblocksKey(privateKeyPem),
+    apiKey,
+    uri,
+    body,
+    runtime.now()
+  );
+}
+
+export function importFireblocksKey(privateKeyPem: string): Promise<CryptoKey> {
+  return importPKCS8(privateKeyPem, "RS256");
+}
+
+/** The token one Fireblocks request carries: it names the path and the hash of the exact body sent. */
+export async function signFireblocksJwt(
+  privateKey: CryptoKey,
+  apiKey: string,
+  uri: string,
+  body: string,
+  nowMs: number
+): Promise<string> {
   const bodyHash = await sha256Hex(body);
   const nonce = crypto.randomUUID();
-  const now = Math.floor(runtime.now() / 1000);
+  const now = Math.floor(nowMs / 1000);
 
   return new SignJWT({ bodyHash, nonce, uri })
     .setProtectedHeader({ alg: "RS256" })

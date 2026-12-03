@@ -4,12 +4,12 @@ import {
 } from "@sdp/types/custody-proposals";
 import type { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
-import { conflict } from "@/lib/errors";
+import { AppError, conflict } from "@/lib/errors";
 import { getLogger } from "@/runtime/logger";
 import { describeError } from "@/runtime/money-path-events";
 import {
-  createOrgTransferProposalCanceller,
-  createOrgTransferProposalReader,
+  createOrgSigningProposalObserver,
+  createOrgSigningProposalStatusReader,
 } from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 
@@ -21,15 +21,16 @@ export async function readFireblocksSigningProposal(
   repo: FireblocksProposalsRepository,
   row: FireblocksSigningProposalRow
 ) {
-  const reader = await createOrgTransferProposalReader(
+  const reader = await createOrgSigningProposalStatusReader(
     env,
     row.organization_id,
     row.project_id,
     row.custody_wallet_id,
     row.binding
   );
-  const result = await reader.read(row.id);
-  if (!result) {
+  // The read refuses a transaction that is not this wallet's sign-only request under this id.
+  const status = await reader.status(row.id);
+  if (!status) {
     if (
       row.state.providerTransactionId === null &&
       Date.now() - Date.parse(row.created_at) >= FIREBLOCKS_UNACCEPTED_PROPOSAL_MAX_AGE_MS
@@ -38,16 +39,12 @@ export async function readFireblocksSigningProposal(
     return null;
   }
   if (
-    result.externalTxId !== row.id ||
-    result.operation !== row.binding.operation ||
-    result.assetId !== row.binding.assetId ||
-    result.source?.type !== "VAULT_ACCOUNT" ||
-    result.source.id !== row.binding.vaultAccountId ||
-    (row.state.providerTransactionId !== null && row.state.providerTransactionId !== result.id)
+    row.state.providerTransactionId !== null &&
+    row.state.providerTransactionId !== status.providerId
   )
     throw conflict("Fireblocks proposal identity changed");
-  await repo.observe(row.id, result.id, result.status);
-  return result;
+  await repo.observe(row.id, status.providerId, status.providerStatus);
+  return status;
 }
 
 /**
@@ -67,7 +64,7 @@ export async function cancelFireblocksSigningProposal(
   const current = await repo.require(row.id);
   if (!canRequestCustodyProposalCancellation(current.state, new Date().toISOString()))
     return { attempted: false, acknowledged: false };
-  const canceller = await createOrgTransferProposalCanceller(
+  const observer = await createOrgSigningProposalObserver(
     env,
     current.organization_id,
     current.project_id,
@@ -76,7 +73,7 @@ export async function cancelFireblocksSigningProposal(
   );
   // A credential, binding or KMS failure never sent the POST: it throws here, before the claim
   // consumes an attempt, so the next reconciliation tick can retry immediately.
-  const access = await canceller.prepare();
+  const access = await observer.prepare();
   const claimed = await repo.claimCancellation(row.id);
   if (!claimed) return { attempted: false, acknowledged: false };
   const providerId = claimed.state.providerTransactionId;
@@ -85,7 +82,7 @@ export async function cancelFireblocksSigningProposal(
   try {
     // Only the provider POST can fail here: its result may have been accepted, so it alone
     // records cancel_ambiguous.
-    acknowledged = await canceller.cancel(providerId, access);
+    acknowledged = await observer.cancel(providerId, access);
   } catch (error) {
     await repo.recordCancellation(row.id, claimed.state.cancelAttempt, "cancel_ambiguous");
     getLogger().warn(
@@ -124,13 +121,27 @@ export async function pollFireblocksSigningProposal(
   if (isTerminalCustodyProposalPhase(row.state.providerPhase))
     return { row: await repo.require(row.id), polled: false };
   await repo.expire(row.id);
-  // A dashboard viewer's status-read lease only dedups the provider read; cancellation
-  // keeps its own claim, so an open page cannot starve a stopped request's cancellation.
-  const readRan = await repo.claimPoll(row.id);
+  // A dashboard viewer's status-read lease only dedups the provider read. A due cancellation
+  // still reads for itself without the lease, so an open page cannot starve it and every
+  // cancellation follows its own read of the request.
+  const leased = await repo.claimPoll(row.id);
+  if (
+    !leased &&
+    !canRequestCustodyProposalCancellation(
+      (await repo.require(row.id)).state,
+      new Date().toISOString()
+    )
+  )
+    return { row: await repo.require(row.id), polled: false };
   try {
-    if (readRan) await readFireblocksSigningProposal(env, repo, row);
-  } finally {
-    await cancelFireblocksSigningProposal(env, repo, row);
+    await readFireblocksSigningProposal(env, repo, row);
+  } catch (error) {
+    // A provider that could not be read still lets a stopped request be cancelled. An answer
+    // that is not about this request does not: nothing is cancelled on a record in doubt.
+    if (!(error instanceof AppError && error.code === "CONFLICT"))
+      await cancelFireblocksSigningProposal(env, repo, row);
+    throw error;
   }
-  return { row: await repo.require(row.id), polled: readRan };
+  await cancelFireblocksSigningProposal(env, repo, row);
+  return { row: await repo.require(row.id), polled: true };
 }

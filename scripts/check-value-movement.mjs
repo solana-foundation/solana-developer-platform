@@ -59,9 +59,7 @@ const FEE_PAYMENT_PACKAGE = `${FEE_PAYMENT}/`;
 /** Provider keychain SDKs: each export can hold a provider secret and sign. */
 const KEYCHAIN_SDKS = [
   "@solana/keychain-cdp",
-  "@solana/keychain-fireblocks",
   "@solana/keychain-para",
-  "@solana/keychain-privy",
   "@solana/keychain-turnkey",
   "@solana/keychain-utila",
 ];
@@ -81,46 +79,30 @@ const KEYCHAIN_SDKS = [
 export const CAPABILITIES = [
   {
     id: "earn-transaction-proposal",
-    why: "Creates one sign-only Earn transaction proposal; the implemented admission waist owns account and authority checks.",
+    why: "Creates, reads and cancels sign-only proposals; only Earn's admitted proposer and the signing proposal recovery may.",
     symbols: [
       {
-        file: "packages/sdp-custody/src/providers/fireblocks/transfers.ts",
-        name: "createFireblocksProgramCall",
+        file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
+        name: "createFireblocksProposalsFromCredential",
       },
     ],
-    owners: [CUSTODY_PACKAGE],
-    allow: [`${API}/services/custody/signing/admitted-transaction-proposer.ts`],
+    owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
+    allow: [
+      `${API}/services/custody/signing/admitted-transaction-proposer.ts`,
+      `${API}/services/custody/signing/signing-proposal-observer.ts`,
+    ],
   },
   {
     id: "fireblocks-native-transfer",
-    why: "Creates a provider-signed payment; only the custody waist's proposer may (PRO-2435 D2).",
+    why: "Creates and cancels provider-signed payments; only the custody waist's proposer and its recovery may (PRO-2435 D2, D4).",
     symbols: [
       {
-        file: "packages/sdp-custody/src/providers/fireblocks/transfers.ts",
-        name: "createFireblocksTransfer",
+        file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
+        name: "createFireblocksTransfersFromCredential",
       },
     ],
-    owners: [CUSTODY_PACKAGE],
-    allow: [`${API}/services/custody/signing/admitted-proposer.ts`],
-  },
-  {
-    id: "fireblocks-transfer-cancellation",
-    why: "Cancels a provider transaction; only the account-bound custody waist may (PRO-2435 D4).",
-    symbols: [
-      {
-        file: "packages/sdp-custody/src/providers/fireblocks/transfers.ts",
-        name: "cancelFireblocksTransfer",
-      },
-      {
-        file: "packages/sdp-custody/src/providers/fireblocks/transfers.ts",
-        name: "cancelFireblocksTransaction",
-      },
-    ],
-    owners: [CUSTODY_PACKAGE],
-    allow: [
-      `${API}/services/custody/signing/admitted-proposer.ts`,
-      `${API}/services/custody/signing/admitted-transaction-proposer.ts`,
-    ],
+    owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
+    allow: [`${API}/services/custody/signing/admitted-transfer-proposer.ts`],
   },
   {
     id: "custody-proposal-recovery",
@@ -135,20 +117,33 @@ export const CAPABILITIES = [
     id: "custody-proposal-recovery-construction",
     why: "Builds cancellation authority from retained access; only the custody runtime waist may.",
     symbols: [
-      { file: `${API}/services/custody/signing/admitted-proposer.ts`, name: "proposalRecovery" },
-      { file: `${API}/services/custody/signing/admitted-proposer.ts`, name: "proposalCanceller" },
+      {
+        file: `${API}/services/custody/signing/admitted-transfer-proposer.ts`,
+        name: "proposalRecovery",
+      },
+      {
+        file: `${API}/services/custody/signing/admitted-transfer-proposer.ts`,
+        name: "proposalCanceller",
+      },
+      {
+        file: `${API}/services/custody/signing/signing-proposal-observer.ts`,
+        name: "signingProposalObserver",
+      },
     ],
-    owners: [`${API}/services/custody/signing/admitted-proposer.ts`],
+    owners: [
+      `${API}/services/custody/signing/admitted-transfer-proposer.ts`,
+      `${API}/services/custody/signing/signing-proposal-observer.ts`,
+    ],
     allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
   },
   {
     id: "config-signing-adapter",
-    why: "Builds a signing adapter from an encrypted custody config; only the custody signer waist may.",
+    why: "Builds what signs from an encrypted custody config; only the custody signer waist may.",
     symbols: [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
         // biome-ignore lint/security/noSecrets: a function name, not a secret.
-        name: "createAdapterFromEncryptedConfig",
+        name: "createSignerFromEncryptedConfig",
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
@@ -156,19 +151,69 @@ export const CAPABILITIES = [
   },
   {
     id: "credential-signing-adapter",
-    why: "Builds a signing adapter from a BYOK provider credential; only the custody signer waist may.",
+    why: "Builds what signs from a BYOK provider credential; only the custody signer waist may.",
     symbols: [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
-        name: "createPrivyAdapterFromCredential",
+        name: "createPrivySignerFromCredential",
       },
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
-        name: "createFireblocksAdapterFromCredential",
+        name: "createFireblocksSignerFromCredential",
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
     allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
+  },
+  {
+    id: "custody-client",
+    why: "Binds a provider definition to a sender; only the custody signer, which admits every signature, may.",
+    symbols: [{ file: "packages/sdp-custody/src/client.ts", name: "createCustodyClient" }],
+    owners: [CUSTODY_PACKAGE],
+    allow: [`${API}/services/custody/signing/admitted-signer.ts`],
+  },
+  {
+    id: "admitted-signer",
+    why: "Builds a custody signer from a resolved sender; only the signer factory, whose signers the custody signer waist admits, may.",
+    symbols: [
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "walletSigner" },
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "custodyProposals" },
+      { file: `${API}/services/custody/signing/admitted-signer.ts`, name: "custodyTransfers" },
+    ],
+    owners: [`${API}/services/custody/signing/admitted-signer.ts`],
+    allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
+  },
+  {
+    id: "sign-with-wallet",
+    why: "Obtains a signature through a custody client; only the wallet signer, which admits every signature, may.",
+    symbols: [
+      { file: `${API}/services/custody/signing/sign-with-wallet.ts`, name: "signWithWallet" },
+    ],
+    owners: [`${API}/services/custody/signing/sign-with-wallet.ts`],
+    allow: [`${API}/services/custody/signing/admitted-signer.ts`],
+  },
+  {
+    id: "custody-provider-sender",
+    why: "Holds a provider credential and carries requests to the provider; only the sender choice may build one.",
+    symbols: [
+      { file: "packages/sdp-custody/src/providers/local/sender.ts", name: "createLocalSender" },
+      { file: "packages/sdp-custody/src/providers/privy/sender.ts", name: "createPrivySender" },
+      {
+        file: "packages/sdp-custody/src/providers/fireblocks/sender.ts",
+        name: "createFireblocksSender",
+      },
+    ],
+    owners: [CUSTODY_PACKAGE],
+    allow: [`${API}/services/custody/signing/custody-sender.ts`],
+  },
+  {
+    id: "custody-sender-choice",
+    why: "Turns a resolved credential into a provider sender; only the signer factory may.",
+    symbols: [
+      { file: `${API}/services/custody/signing/custody-sender.ts`, name: "createCustodySender" },
+    ],
+    owners: [`${API}/services/custody/signing/custody-sender.ts`],
+    allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
     id: "fee-payment-adapter",
@@ -182,17 +227,13 @@ export const CAPABILITIES = [
   },
   {
     id: "keychain-signing-adapter",
-    why: "Holds a provider secret and can sign; only the adapter factory and the wallet lifecycle may build one.",
+    why: "Holds a provider secret and can sign; only the adapter factory may build one.",
     symbols: readdirSync(path.join(REPO_ROOT, KEYCHAIN), { recursive: true })
       .filter((file) => file.endsWith(".adapter.ts") && !file.endsWith(".test.ts"))
       .sort()
       .map((file) => ({ file: `${KEYCHAIN}/${file}`, name: "*" })),
     owners: [CUSTODY_PACKAGE],
-    allow: [
-      `${API}/services/custody/signing.service.ts`,
-      `${API}/services/custody/signing/provider-adapter-factory.ts`,
-      `${API}/services/custody/signing/provider-wallet-lifecycle.ts`,
-    ],
+    allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
     id: "provider-signer",
@@ -284,7 +325,7 @@ export const CAPABILITIES = [
     allow: [
       `${API}/services/custody/signing.service.ts`,
       // Each builds the keypair inside a constructor that is pinned itself.
-      `${KEYCHAIN}/local/keychain.adapter.ts`,
+      "packages/sdp-custody/src/providers/local/sender.ts",
     ],
   },
 ];

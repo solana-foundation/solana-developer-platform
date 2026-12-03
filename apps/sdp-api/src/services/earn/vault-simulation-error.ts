@@ -135,9 +135,7 @@ const INSUFFICIENT_TOKENS_LOG = "Error: insufficient funds";
 
 /**
  * Whether a failed simulation moved more tokens than an account held. On an instant
- * withdrawal that is the vault without enough of the asset it pays out.
- *
- * @param logs - The simulation's program logs.
+ * withdrawal that is most often the vault without enough of the asset it pays out.
  */
 export function ranTokenAccountShort(logs: readonly string[]): boolean {
   return logs.some((line) => line.includes(INSUFFICIENT_TOKENS_LOG));

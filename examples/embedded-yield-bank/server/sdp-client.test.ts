@@ -11,7 +11,10 @@ const config: DemoConfig = {
 };
 
 describe("EmbeddedYieldClient", () => {
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
 
   it("loads the complete strategy catalogue instead of stopping at page one", async () => {
     const first = Array.from({ length: 100 }, (_, index) => ({
@@ -51,6 +54,23 @@ describe("EmbeddedYieldClient", () => {
     await expect(
       new EmbeddedYieldClient(config).listStrategies()
     ).rejects.toThrow("pagination made no progress");
+  });
+
+  it("looks up a pinned strategy even if it is closed to new deposits", async () => {
+    const pinned = { id: "off-shelf", capabilities: { deposit: false } };
+    const fetchMock = vi.fn(async (_url: string) =>
+      Response.json({ data: { strategies: [pinned], total: 1 } })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    const client = new EmbeddedYieldClient({
+      ...config,
+      DEMO_STRATEGY_ID: pinned.id,
+    });
+    await expect(client.listStrategies()).resolves.toEqual([pinned]);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      "http://127.0.0.1:8787/v1/earn/discovery?page=1&pageSize=100&id=off-shelf&includeCatalogueOnly=true"
+    );
   });
 
   it("bounds a changing catalogue even while every page makes progress", async () => {
@@ -136,6 +156,18 @@ describe("EmbeddedYieldClient", () => {
       ).rejects.toThrow("cursor did not advance");
       expect(fetchMock).toHaveBeenCalledTimes(3);
     }
+  });
+
+  it("reads named operations in one owner-scoped request", async () => {
+    const fetchSpy = vi
+      .spyOn(globalThis, "fetch")
+      .mockResolvedValue(
+        Response.json({ data: { operations: [], nextCursor: null } })
+      );
+    await new EmbeddedYieldClient(config).listOperations("owner", ["a", "b"]);
+    expect(fetchSpy.mock.calls.map((call) => call[0])).toEqual([
+      "http://127.0.0.1:8787/v1/operations?ownerAddress=owner&limit=100&operationIds=a%2Cb",
+    ]);
   });
 
   it("does not silently erase history on authorization or availability errors", async () => {
