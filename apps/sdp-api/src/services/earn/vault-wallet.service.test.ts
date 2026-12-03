@@ -524,7 +524,12 @@ describe("buildWalletDepositTransaction", () => {
   });
 
   it("refuses a failed simulation before persisting anything", async () => {
-    simulateVaultPlan.mockResolvedValue({ ok: false, error: "InstructionError", logs: [] });
+    simulateVaultPlan.mockResolvedValue({
+      ok: false,
+      fault: "caller",
+      error: "InstructionError",
+      logs: [],
+    });
     await expect(buildWalletDepositTransaction(env, depositInput())).rejects.toMatchObject({
       code: "BAD_REQUEST",
     });
@@ -539,6 +544,7 @@ describe("buildWalletDepositTransaction", () => {
     async (marker) => {
       simulateVaultPlan.mockResolvedValue({
         ok: false,
+        fault: "caller",
         error: "custom program error: 0x1771",
         logs: [`Program log: AnchorError. Error Code: ${marker}.`],
       });
