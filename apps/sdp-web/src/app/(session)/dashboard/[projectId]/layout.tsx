@@ -9,6 +9,7 @@ import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { type DashboardCacheScope, getDashboardCacheScopeKey } from "@/lib/dashboard-cache-scope";
 import { parseDashboardPathname, projectHref } from "@/lib/dashboard-project-path";
 import { resolveProjectFromList } from "@/lib/dashboard-project-selection";
+import { DashboardUrlStateProvider } from "@/lib/dashboard-url-state";
 import { loadQuickStartStatus } from "@/lib/quick-start-server";
 import { listSdpProjects, requestMemberRole } from "@/lib/sdp-api";
 import { getSdpAuth } from "@/lib/sdp-auth";
@@ -50,19 +51,22 @@ export default async function ProjectLayout({
     const dashboardCacheScope = { orgId, userId } satisfies DashboardCacheScope;
     const dashboardAccess = resolveDashboardAccess(await requestMemberRole());
     return (
-      <DashboardWorkspaceProvider
-        key={getDashboardCacheScopeKey(dashboardCacheScope)}
-        scopeRefreshFallback={<DashboardScopeLoadingScreen />}
-        dashboardAccess={dashboardAccess}
-        initialQuickStartStatus={initialQuickStartStatus}
-        flags={flags}
-        serverDashboardCacheScope={dashboardCacheScope}
-        projects={projects}
-      >
-        <NetworkDebugProvider>
-          <DashboardShell flags={flags}>{children}</DashboardShell>
-        </NetworkDebugProvider>
-      </DashboardWorkspaceProvider>
+      // Above the workspace, which reads the URL store too.
+      <DashboardUrlStateProvider>
+        <DashboardWorkspaceProvider
+          key={getDashboardCacheScopeKey(dashboardCacheScope)}
+          scopeRefreshFallback={<DashboardScopeLoadingScreen />}
+          dashboardAccess={dashboardAccess}
+          initialQuickStartStatus={initialQuickStartStatus}
+          flags={flags}
+          serverDashboardCacheScope={dashboardCacheScope}
+          projects={projects}
+        >
+          <NetworkDebugProvider>
+            <DashboardShell flags={flags}>{children}</DashboardShell>
+          </NetworkDebugProvider>
+        </DashboardWorkspaceProvider>
+      </DashboardUrlStateProvider>
     );
   }
 
