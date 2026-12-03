@@ -25,13 +25,6 @@ function emitTraceLog(event: string, payload: Record<string, unknown>): void {
   );
 }
 
-export function getTraceHeaders(context: TraceContext): Record<string, string> {
-  return {
-    [TRACE_ID_HEADER]: context.traceId,
-    [TRACE_SOURCE_HEADER]: context.source,
-  };
-}
-
 function resolveTraceContext(source: string, _request?: Request): TraceContext {
   return {
     // A caller-controlled header must not become a log correlation key.

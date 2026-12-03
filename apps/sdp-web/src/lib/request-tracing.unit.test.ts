@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createTimedTrace, getTraceHeaders } from "./request-tracing";
+import { createTimedTrace } from "./request-tracing";
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -14,7 +14,6 @@ describe("request tracing", () => {
     trace.log();
 
     expect(trace.traceId).toMatch(/^web_[0-9a-f]{32}$/);
-    expect(getTraceHeaders(trace)["X-SDP-Trace-ID"]).toBe(trace.traceId);
     expect(info.mock.calls.join(" ")).not.toContain("sk_live_exposed");
   });
 });

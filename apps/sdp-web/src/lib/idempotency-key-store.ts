@@ -102,8 +102,7 @@ const memoryEntries = new Map<string, readonly StoredEntry[]>();
  * still work, the asymmetric failure a quota produces. Memory is written first
  * on every save, so after a failed write the readable storage is stale and
  * memory is preferred until a write lands again. While storage is healthy it
- * stays the authority, so an external clear genuinely clears. The `FloorMemo`
- * stores below share this set under their own keys.
+ * stays the authority, so an external clear genuinely clears.
  */
 const storageDivergedKeys = new Set<string>();
 
@@ -357,117 +356,6 @@ export function settleMoneyIdempotencyKey(
   if (!moneyAnswerRetiresKey(answer)) return false;
   store.release(fingerprint, key);
   return true;
-}
-
-/**
- * A per-tab memo of the floor each kept fingerprint's key was MINTED with. The
- * fingerprint deliberately carries the user's TOLERANCE, not the quote-derived
- * floor (a floor moves with the live rate, and a fingerprint must be
- * reproducible from user input after a reload) — but the API's own idempotency
- * fingerprint includes the floor and refuses a replay whose floor changed, so a
- * kept key must resubmit the exact floor it first carried. Same tiers as the
- * key store: `sessionStorage` so it survives the reload the kept key survives,
- * and memory when storage is refused. Like the keys, a floor is never evicted;
- * it is forgotten when its key retires.
- */
-export interface FloorMemo {
-  /** Record the floor `fingerprint`'s key is being submitted with. */
-  remember(fingerprint: string, floor: string | null): void;
-  /**
-   * A string floor, `null` for "deliberately none", or `undefined` when
-   * nothing is remembered (evicted, another tab, storage refused) — the caller
-   * then falls back to a fresh derivation, and the server's own fingerprint
-   * remains the last line.
-   */
-  recall(fingerprint: string): string | null | undefined;
-  /** Drop a retired key's floor so the next fresh derivation cannot inherit it. */
-  forget(fingerprint: string): void;
-  /** Test-only. @internal */
-  resetForTests(): void;
-}
-
-/**
- * One per money flow, each under its own versioned `sessionStorage` key.
- *
- * Reads and writes honour the same quota-divergence rule as the key store
- * above: a floor `setItem()` that throws while `getItem()` still answers is a
- * PARTIAL write — the readable storage is now behind the memory snapshot the
- * write did reach, and serving it would un-remember the floor a live key was
- * just minted with (the retry then reads `unavailable` and stops). So a failed write flips this storage key to memory-preferred until
- * a later write lands and re-synchronizes the full snapshot — including
- * `forget()`, whose removal must not resurface from stale storage.
- */
-export function createFloorMemo(unscopedKey: string): FloorMemo {
-  type Entries = Record<string, string | null>;
-  const memories = new Map<string, Entries>();
-
-  function read(storageKey: string): Entries {
-    const memory = memories.get(storageKey) ?? {};
-    if (storageDivergedKeys.has(storageKey)) {
-      // Storage is behind memory for this key (a write failed after the page
-      // loaded), so the readable state is stale by construction.
-      return { ...memory };
-    }
-    try {
-      const raw = window.sessionStorage.getItem(storageKey);
-      if (raw === null) return {};
-      const parsed: unknown = JSON.parse(raw);
-      if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-      const entries: Entries = {};
-      for (const [key, value] of Object.entries(parsed)) {
-        if (typeof value === "string" || value === null) entries[key] = value;
-      }
-      return entries;
-    } catch {
-      return { ...memory };
-    }
-  }
-
-  function write(storageKey: string, entries: Entries): void {
-    memories.set(storageKey, { ...entries });
-    try {
-      window.sessionStorage.setItem(storageKey, JSON.stringify(entries));
-      // Storage has caught up with memory; it is the authority again.
-      storageDivergedKeys.delete(storageKey);
-    } catch {
-      // Quota or a refusing store. The memory tier above still serves this
-      // tab's lifetime — and since a readable storage is now BEHIND it, this
-      // key is memory-preferred until a write lands (see the divergence rule
-      // on this store).
-      storageDivergedKeys.add(storageKey);
-    }
-  }
-
-  return {
-    remember(fingerprint, floor) {
-      const storageKey = scopedKey(unscopedKey);
-      const entries = read(storageKey);
-      delete entries[fingerprint];
-      entries[fingerprint] = floor;
-      write(storageKey, entries);
-    },
-    recall(fingerprint) {
-      const entries = read(scopedKey(unscopedKey));
-      return fingerprint in entries ? entries[fingerprint] : undefined;
-    },
-    forget(fingerprint) {
-      const storageKey = scopedKey(unscopedKey);
-      const entries = read(storageKey);
-      if (!(fingerprint in entries)) return;
-      delete entries[fingerprint];
-      write(storageKey, entries);
-    },
-    resetForTests() {
-      const storageKey = scopedKey(unscopedKey);
-      memories.clear();
-      storageDivergedKeys.delete(storageKey);
-      try {
-        window.sessionStorage.removeItem(storageKey);
-      } catch {
-        // No storage in this environment; the memory tier is already clear.
-      }
-    },
-  };
 }
 
 export interface ActionMemo<T> {
