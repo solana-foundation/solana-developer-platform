@@ -16,7 +16,7 @@ import { mapWithConcurrency } from "@/lib/concurrency";
 import { getLogger } from "@/runtime/logger";
 import { createSystemAuditService } from "@/services/audit.service";
 import { createCredentialSecretStore } from "@/services/credential-secret-store";
-import { proposalRuntime } from "@/services/custody/signing/admitted-proposer";
+import { proposalRuntime } from "@/services/custody/signing/admitted-transfer-proposer";
 import {
   CustodyPolicyStore,
   type PolicyCheckScope,
@@ -56,7 +56,7 @@ async function inspectBatch(
       }
       const credential = await credentialRead;
       if (credential.provider === "privy") {
-        return await readPrivyWalletPolicy(proposalRuntime, credential, target.wallet_id);
+        return await readPrivyWalletPolicy(credential, target.wallet_id);
       }
       let policyRead = policies.get(target.provider_credential_id);
       if (!policyRead) {

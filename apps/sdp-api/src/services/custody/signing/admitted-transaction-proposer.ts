@@ -1,15 +1,9 @@
+import type { Proposal } from "@sdp/custody/outcome";
+import type { SignRequest } from "@sdp/custody/provider";
+import { normalizeFireblocksWalletId } from "@sdp/custody/provider-wallet-ids";
 import { isFireblocksNativeAsset } from "@sdp/custody/providers/fireblocks/native-asset";
-import {
-  cancelFireblocksTransaction,
-  createFireblocksProgramCall,
-  type FireblocksTransferResult,
-  readFireblocksTransfer,
-} from "@sdp/custody/providers/fireblocks/transfers";
-import {
-  isFireblocksTransactionCancellable,
-  isFireblocksTransactionCancelled,
-  isFireblocksTransactionFailed,
-} from "@sdp/types/fireblocks";
+import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
+import { isFireblocksTransactionCancellable } from "@sdp/types/fireblocks";
 import type { WaistMovement } from "@sdp/types/movements";
 import {
   type OperationProposalBinding,
@@ -17,65 +11,43 @@ import {
 } from "@sdp/types/operations";
 import {
   address,
-  getBase16Encoder,
   getBase64EncodedWireTransaction,
   getBase64Encoder,
-  getPublicKeyFromAddress,
   getTransactionDecoder,
-  signatureBytes,
-  verifySignature,
 } from "@solana/kit";
 import { badRequest, conflict } from "@/lib/errors";
-import { assertMovementAdmitted, type MoneyAdmissionDecision } from "@/lib/money-admission";
+import type { MoneyAdmissionDecision } from "@/lib/money-admission";
+import type { CustodyProposals } from "./admitted-signer";
 import {
   type ProposalAccess,
   ProposalNotSentError,
-  proposalRuntime,
+  refuseMismatchedAnswer,
   rethrowProposalAdmissionError,
-} from "./admitted-proposer";
+} from "./admitted-transfer-proposer";
+import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
+import { assertWalletMovementAdmitted } from "./signer-admission";
 
 /** Normalized progress for a sign-only transaction proposal; chain settlement is elsewhere. */
 export interface TransactionProposalObservation {
   providerTransactionId: string;
   status: string;
-  phase: "pending" | "signed" | "failed" | "cancelled";
+  phase: CustodySigningPhase;
   signedTransaction: string | null;
 }
 
-/** The Fireblocks response fields needed to verify a signature over the stored message. */
-export interface TransactionProposalResult
-  extends Pick<FireblocksTransferResult, "id" | "status">,
-    Partial<Omit<FireblocksTransferResult, "id" | "status">> {
-  signedMessages?: Array<{ signature: { fullSig: string } }>;
-}
+/**
+ * The custody client's proposal calls for a Connection's credential, which never leaves it. Every
+ * answer is the client's verdict: a signature is already verified against the wallet and
+ * transaction, and a proposal that is not the recorded sign-only request throws.
+ */
+export type ProposalsForAccess = (access: ProposalAccess) => Promise<CustodyProposals>;
 
-const fireblocksPort: TransactionProposalPort = {
-  propose: (access, request) =>
-    createFireblocksProgramCall(proposalRuntime, access, {
-      operation: "PROGRAM_CALL",
-      externalTxId: request.binding.externalId,
-      assetId: request.binding.assetId,
-      source: { type: "VAULT_ACCOUNT", id: request.binding.vaultAccountId },
-      extraParameters: {
-        programCallData: request.unsignedTransaction,
-        signOnly: true,
-        useDurableNonce: false,
-      },
-    }),
-  read: (access, externalId) => readFireblocksTransfer(proposalRuntime, access, externalId),
-  cancel: (access, providerTransactionId) =>
-    cancelFireblocksTransaction(proposalRuntime, access, providerTransactionId),
-};
-
-/** Provider I/O is injected behind the admission boundary; credentials never leave it. */
-export interface TransactionProposalPort {
-  propose(
-    access: ProposalAccess,
-    request: { binding: OperationProposalBinding; unsignedTransaction: string }
-  ): Promise<TransactionProposalResult>;
-  read(access: ProposalAccess, externalId: string): Promise<TransactionProposalResult | null>;
-  cancel(access: ProposalAccess, providerTransactionId: string): Promise<boolean>;
-}
+const fireblocksProposals: ProposalsForAccess = (access) =>
+  createFireblocksProposalsFromCredential(
+    { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
+    // The proposer decides admission from live rows immediately before each create.
+    async () => {}
+  );
 
 /** Provider-neutral transaction proposal capability. It never broadcasts. */
 export interface CustodyTransactionProposer {
@@ -90,9 +62,20 @@ export interface CustodyTransactionProposer {
     binding: OperationProposalBinding;
     unsignedTransaction: string;
   }): Promise<TransactionProposalObservation | null>;
-  cancel(binding: OperationProposalBinding): Promise<boolean>;
+  cancel(request: {
+    binding: OperationProposalBinding;
+    unsignedTransaction: string;
+  }): Promise<boolean>;
   admit(binding: OperationProposalBinding): Promise<void>;
 }
+
+/**
+ * How a custody wallet signs a transaction SDP built: its signer answers within the call, or its
+ * provider takes a sign-only proposal that is followed until its approvers decide.
+ */
+export type CustodyTransactionHandle =
+  | { kind: "signer" }
+  | { kind: "transaction_proposer"; proposer: CustodyTransactionProposer };
 
 /** Earn's existing named movements are the only initial consumers of this capability. */
 export interface AdmittedTransactionContext {
@@ -124,73 +107,54 @@ function requireOwner(unsignedTransaction: string, sourceAddress: string) {
   return transaction;
 }
 
-async function observe(
-  result: TransactionProposalResult,
-  binding: OperationProposalBinding,
-  unsignedTransaction: string,
-  detailed: boolean
-): Promise<TransactionProposalObservation> {
-  if (
-    detailed &&
-    (result.externalTxId !== binding.externalId ||
-      result.operation !== "PROGRAM_CALL" ||
-      result.assetId !== binding.assetId ||
-      result.source?.type !== "VAULT_ACCOUNT" ||
-      result.source.id !== binding.vaultAccountId)
-  )
-    throw conflict("Provider proposal does not match its recorded transaction identity");
-  if (result.txHash !== undefined && result.txHash !== "")
-    throw conflict("Sign-only custody proposal unexpectedly attempted broadcast");
-  if (result.status === "SIGNED") {
-    if (result.signedMessages?.length !== 1)
-      throw conflict("Provider did not return exactly one Solana signature");
-    const message = result.signedMessages[0];
-    if (message === undefined) throw conflict("Provider signature is missing");
-    const transaction = requireOwner(unsignedTransaction, binding.sourceAddress);
-    const signature = signatureBytes(getBase16Encoder().encode(message.signature.fullSig));
-    const owner = address(binding.sourceAddress);
-    if (
-      !(await verifySignature(
-        await getPublicKeyFromAddress(owner),
-        signature,
-        transaction.messageBytes
-      ))
-    )
-      throw conflict("Provider signature does not sign the prepared transaction");
-    return {
-      providerTransactionId: result.id,
-      status: result.status,
-      phase: "signed",
-      signedTransaction: getBase64EncodedWireTransaction({
-        ...transaction,
-        signatures: { ...transaction.signatures, [owner]: signature },
-      }),
-    };
-  }
+/** The wallet and transaction a proposal is for, as the custody client names them. */
+function signRequest(binding: OperationProposalBinding, unsignedTransaction: string): SignRequest {
   return {
-    providerTransactionId: result.id,
-    status: result.status,
-    phase: unsignedProposalPhase(result.status),
-    signedTransaction: null,
+    wallet: {
+      walletId: normalizeFireblocksWalletId(binding.vaultAccountId),
+      address: address(binding.sourceAddress),
+    },
+    transaction: requireOwner(unsignedTransaction, binding.sourceAddress),
   };
 }
 
-/**
- * Where an unsigned Fireblocks proposal stands. Fireblocks' status set is open, so any status
- * it adds stays pending: an unrecognized one never ends or broadcasts the operation.
- */
-function unsignedProposalPhase(
-  status: string
-): Exclude<TransactionProposalObservation["phase"], "signed"> {
-  switch (status) {
-    case "BROADCASTING":
-    case "CONFIRMING":
-    case "COMPLETED":
-      throw conflict("Sign-only custody proposal unexpectedly attempted broadcast");
-    default:
-      if (isFireblocksTransactionCancelled(status)) return "cancelled";
-      return isFireblocksTransactionFailed(status) ? "failed" : "pending";
+function observation(proposal: Proposal, { wallet, transaction }: SignRequest) {
+  const observed = { providerTransactionId: proposal.providerId, status: proposal.providerStatus };
+  switch (proposal.phase) {
+    case "signed":
+      return {
+        ...observed,
+        phase: proposal.phase,
+        signedTransaction: getBase64EncodedWireTransaction({
+          ...transaction,
+          signatures: { ...transaction.signatures, [wallet.address]: proposal.signature },
+        }),
+      } satisfies TransactionProposalObservation;
+    case "pending":
+    case "failed":
+    case "cancelled":
+      return {
+        ...observed,
+        phase: proposal.phase,
+        signedTransaction: null,
+      } satisfies TransactionProposalObservation;
+    default: {
+      const unhandled: never = proposal;
+      throw new Error(`Unhandled proposal phase: ${JSON.stringify(unhandled)}`);
+    }
   }
+}
+
+/**
+ * A provider answer that is not the recorded sign-only request, shows a broadcast, or carries a
+ * signature that is not the wallet's one signature over the prepared transaction is a conflict.
+ */
+function answered<T>(call: Promise<T>): Promise<T> {
+  return refuseMismatchedAnswer(
+    call,
+    ["conflict", "invalid_signature"],
+    "Provider proposal does not match its recorded transaction"
+  );
 }
 
 /**
@@ -206,18 +170,11 @@ export function admittedTransactionProposer(
   },
   decide: () => Promise<MoneyAdmissionDecision>,
   context: AdmittedTransactionContext,
-  port: TransactionProposalPort = fireblocksPort
+  proposalsFor: ProposalsForAccess = fireblocksProposals
 ): CustodyTransactionProposer {
   const admit = async (binding: OperationProposalBinding): Promise<ProposalAccess> => {
     try {
-      const decision = await decide();
-      assertMovementAdmitted(decision, {
-        surface: "signer",
-        movement: context.movement,
-        organizationId: context.organizationId,
-        projectId: context.projectId,
-        subjectId: context.custodyWalletId,
-      });
+      assertWalletMovementAdmitted(await decide(), context);
       const live = await access.live();
       assertAccount(live, operationProposalBindingSchema.parse(binding));
       if (live.publicKey !== context.address) throw conflict("Custody source wallet changed");
@@ -246,42 +203,43 @@ export function admittedTransactionProposer(
     },
     async propose(request) {
       let live: ProposalAccess;
+      let signed: SignRequest;
       try {
         live = await admit(request.binding);
-        requireOwner(request.unsignedTransaction, request.binding.sourceAddress);
+        signed = signRequest(request.binding, request.unsignedTransaction);
       } catch (cause) {
         throw new ProposalNotSentError(cause);
       }
-      return observe(
-        await port.propose(live, request),
-        request.binding,
-        request.unsignedTransaction,
-        false
+      return observation(
+        await answered(
+          (await proposalsFor(live)).create({ ...signed, externalId: request.binding.externalId })
+        ),
+        signed
       );
     },
     async read(request) {
       const current = await access.recovery(request.binding);
       assertAccount(current, request.binding);
-      const result = await port.read(current, request.binding.externalId);
-      return result === null
-        ? null
-        : observe(result, request.binding, request.unsignedTransaction, true);
+      const signed = signRequest(request.binding, request.unsignedTransaction);
+      const proposal = await answered(
+        (await proposalsFor(current)).read(
+          { by: "external_id", id: request.binding.externalId },
+          signed
+        )
+      );
+      return proposal === null ? null : observation(proposal, signed);
     },
-    async cancel(binding) {
+    async cancel({ binding, unsignedTransaction }) {
       const current = await access.recovery(binding);
       assertAccount(current, binding);
-      const result = await port.read(current, binding.externalId);
-      if (result === null) return false;
-      if (
-        result.externalTxId !== binding.externalId ||
-        result.operation !== "PROGRAM_CALL" ||
-        result.assetId !== binding.assetId ||
-        result.source?.id !== binding.vaultAccountId ||
-        result.source.type !== "VAULT_ACCOUNT"
-      )
-        throw conflict("Provider cancellation target does not match the recorded proposal");
-      if (!isFireblocksTransactionCancellable(result.status)) return false;
-      return port.cancel(current, result.id);
+      const signed = signRequest(binding, unsignedTransaction);
+      const proposals = await proposalsFor(current);
+      const proposal = await answered(
+        proposals.read({ by: "external_id", id: binding.externalId }, signed)
+      );
+      if (proposal === null) return false;
+      if (!isFireblocksTransactionCancellable(proposal.providerStatus)) return false;
+      return proposals.cancel(proposal.providerId);
     },
     async admit(binding) {
       await admit(binding);

@@ -281,6 +281,19 @@ describe("Fireblocks read-only address book", () => {
     expect((await bookRequest({}, `${PROJECT_ID}_production`)).status).toBe(404);
     expect(calls).toHaveLength(0);
   });
+  it("refuses the advisory for a wallet that may not execute, before provider calls", async () => {
+    await ready();
+    await getDb(env).execute("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?", [
+      walletId,
+    ]);
+    const response = await bookRequest();
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toMatchObject({
+      code: "CONFLICT",
+      message: "Custody Connection is unavailable",
+    });
+    expect(calls).toEqual([]);
+  });
   it("rejects API keys on the internal dashboard book endpoint", async () => {
     await ready();
     const raw = `sk_test_${crypto.randomUUID().replaceAll("-", "")}`;

@@ -1,9 +1,12 @@
+import type { FireblocksTransaction } from "@sdp/custody/providers/fireblocks/api";
+import { fireblocksIdempotencyKey } from "@sdp/custody/providers/fireblocks/http";
 import { runInClusterScope } from "@sdp/rpc/scope";
 import type { Action } from "@sdp/types/actions";
 import {
   CUSTODY_PROPOSAL_AUTHORIZATION_STATES,
   CUSTODY_PROPOSAL_PROVIDER_PHASES,
 } from "@sdp/types/custody-proposals";
+import { PAYMENT_TRANSFER_STATUSES } from "@sdp/types/payments";
 import { SDP_RAMP_PROVIDER_MATURITY } from "@sdp/types/release-channels";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { Hono } from "hono";
@@ -182,14 +185,33 @@ const FIREBLOCKS_POLICY_REFUSAL =
 const paymentApp = createApp({
   rampProviderMaturity: SDP_RAMP_PROVIDER_MATURITY,
 });
+/** The create body as sent, keeping any field SDP should not send so a test can see it. */
+const createBodySchema = z.looseObject({
+  operation: z.string(),
+  externalTxId: z.string(),
+  assetId: z.string(),
+  source: z.looseObject({ type: z.string(), id: z.string() }),
+  destination: z.looseObject({
+    type: z.string(),
+    oneTimeAddress: z.looseObject({ address: z.string() }),
+  }),
+  amount: z.string(),
+  treatAsGrossAmount: z.boolean(),
+  note: z.string(),
+});
 let walletId: string;
-let createBody: import("@sdp/custody/providers/fireblocks/transfers").FireblocksTransferRequest;
+let createBody: z.infer<typeof createBodySchema>;
 let providerStatus: string;
 let lostResponse = false;
 let readMissing = false;
 let createStatus = 200;
-let createResultPatch: Record<string, unknown> = {};
-let settlementPatch: Record<string, unknown> = {};
+const answerFieldSchema = z.json();
+/** Fields a fake Fireblocks answer overrides, including values Fireblocks should never send. */
+type FireblocksAnswerPatch = {
+  [Field in keyof FireblocksTransaction | "note"]?: z.infer<typeof answerFieldSchema> | undefined;
+};
+let createResultPatch: FireblocksAnswerPatch = {};
+let settlementPatch: FireblocksAnswerPatch = {};
 let cancellationAccepted = true;
 let cancellationCompletesTransfer = false;
 let beforeCancellation: (() => Promise<void>) | null = null;
@@ -234,8 +256,11 @@ async function ready(projectId = PROJECT_ID) {
         },
       ]);
     if (path === "/v1/transactions" && init?.method === "POST") {
-      expect(new Headers(init.headers).has("Idempotency-Key")).toBe(false);
-      createBody = JSON.parse(String(init.body));
+      createBody = createBodySchema.parse(JSON.parse(String(init.body)));
+      // The create is keyed by the payment, so Fireblocks folds a repeated create into one.
+      expect(new Headers(init.headers).get("Idempotency-Key")).toBe(
+        await fireblocksIdempotencyKey(createBody.externalTxId)
+      );
       if (beforeCreateResponse !== null) await beforeCreateResponse();
       if (lostResponse) throw new Error("Timeout after provider accepted payment");
       if (createStatus !== 200)
@@ -339,6 +364,24 @@ async function transferAudit(transferId: string) {
         typeof outcome.metadata === "string" ? JSON.parse(outcome.metadata) : outcome.metadata,
     })),
   };
+}
+
+const refusedRow = z.object({
+  id: z.string(),
+  status: z.enum(PAYMENT_TRANSFER_STATUSES),
+  error: z.string().nullable(),
+});
+
+/** The provider phase the payment's custody proposal records. */
+async function proposalPhase(transferId: string) {
+  return runWithSystemDatabaseIdentity("cron:reconcile-custody-proposals", async () => {
+    const proposal = await systemProposalLedger(testEnv).proposals.getForTransfer({
+      transferId,
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+    });
+    return required(proposal).state.providerPhase;
+  });
 }
 
 describe("native Fireblocks BYOK payment routes", () => {
@@ -616,9 +659,10 @@ describe("native Fireblocks BYOK payment routes", () => {
     const response = await send();
     const transfer = (await response.json()).data.transfer;
     providerStatus = "COMPLETED";
-    for (const patch of [
+    const unsettled: FireblocksAnswerPatch[] = [
       { destinationAddress: ADDRESS },
       { destinationAddress: "" },
+      { destinationAddress: null },
       { amountInfo: null },
       { amountInfo: { amount: "0.02", netAmount: "0.02" } },
       { amountInfo: { amount: "0.01", netAmount: "0.009" } },
@@ -626,7 +670,8 @@ describe("native Fireblocks BYOK payment routes", () => {
       { source: { type: "VAULT_ACCOUNT", id: "99" } },
       { externalTxId: "another-payment" },
       { assetId: "SOL" },
-    ]) {
+    ];
+    for (const patch of unsettled) {
       settlementPatch = patch;
       expect(await refresh(transfer.id)).toMatchObject({ status: "processing", signature: null });
     }
@@ -634,6 +679,25 @@ describe("native Fireblocks BYOK payment routes", () => {
     expect(await refresh(transfer.id)).toMatchObject({ status: "confirmed", signature: SIG });
     expect(mock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
+  it.each([
+    { feeCurrency: "SOL_TEST", fee: 5000 },
+    { feeCurrency: "SOL", fee: 5000 },
+    { feeCurrency: "SOL_USDC_JKVK", fee: null },
+  ])(
+    "records the network fee on settlement only when it is charged in SOL ($feeCurrency)",
+    async ({ feeCurrency, fee }) => {
+      await ready();
+      const transfer = (await (await send()).json()).data.transfer;
+      expect(transfer).toMatchObject({ status: "processing", fee: null });
+      providerStatus = "COMPLETED";
+      settlementPatch = { feeCurrency, feeInfo: { networkFee: "0.000005" } };
+      expect(await refresh(transfer.id)).toMatchObject({
+        status: "confirmed",
+        signature: SIG,
+        fee,
+      });
+    }
+  );
   it("submits TRANSFER with tenant credentials, records pending approval and replays without another POST", async () => {
     const mock = await ready();
     const response = await send();
@@ -645,7 +709,7 @@ describe("native Fireblocks BYOK payment routes", () => {
       signature: null,
       fireblocks: { transactionId: "fb-proposal", status: "PENDING_AUTHORIZATION" },
     });
-    expect(createBody).toMatchObject({
+    expect(createBody).toEqual({
       operation: "TRANSFER",
       assetId: "SOL_TEST",
       externalTxId: transfer.id,
@@ -653,8 +717,8 @@ describe("native Fireblocks BYOK payment routes", () => {
       destination: { type: "ONE_TIME_ADDRESS", oneTimeAddress: { address: OTHER_ADDRESS } },
       amount: "0.01",
       treatAsGrossAmount: false,
+      note: `SDP ${transfer.id}`,
     });
-    expect(createBody).not.toHaveProperty("extraParameters");
     expect(mock).toHaveBeenCalledTimes(1);
     const replay = await send();
     expect(replay.status).toBe(200);
@@ -1070,18 +1134,100 @@ describe("native Fireblocks BYOK payment routes", () => {
     expect(other.status).toBe(404);
     expect(mock).toHaveBeenCalledTimes(1);
   });
-  it.each([400, 401, 403, 422, 429])(
-    "returns and replays TRANSACTION_FAILED for HTTP %s",
-    async (status) => {
+  it.each([
+    {
+      httpStatus: 401,
+      error:
+        "Fireblocks refused this API user. Check the API user's permissions for this vault and transfer.",
+    },
+    {
+      httpStatus: 403,
+      error:
+        "Fireblocks refused this API user. Check the API user's permissions for this vault and transfer.",
+    },
+    {
+      httpStatus: 429,
+      error: "Fireblocks is limiting requests for this workspace. Try the payment again shortly.",
+    },
+    {
+      httpStatus: 400,
+      error:
+        "Fireblocks rejected this transfer request. Check the destination and the workspace's transfer policy.",
+    },
+    {
+      httpStatus: 404,
+      error:
+        "Fireblocks rejected this transfer request. Check the destination and the workspace's transfer policy.",
+    },
+  ])(
+    "fails the payment as never sent when Fireblocks refuses the create with HTTP $httpStatus",
+    async ({ httpStatus, error }) => {
       const mock = await ready();
-      createStatus = status;
-      for (let attempt = 0; attempt < 2; attempt++) {
-        const response = await send();
-        expect(response.status).toBe(400);
-        const body = await response.json();
-        expect(body.error.code).toBe("TRANSACTION_FAILED");
-        expect(body.error.message).not.toContain("secret must not be echoed");
-      }
+      createStatus = httpStatus;
+      const key = `fireblocks-create-refused-${httpStatus}`;
+      const response = await send(key);
+      expect(response.status).toBe(400);
+      const raw = await response.text();
+      expect(JSON.parse(raw).error).toEqual({ code: "TRANSACTION_FAILED", message: error });
+      const replay = await send(key);
+      expect(replay.headers.get("Idempotent-Replayed")).toBe("true");
+      expect(await replay.text()).toBe(raw);
+      const row = refusedRow.parse(
+        await getDb(env).queryOne(
+          "SELECT id, status, error FROM payment_transfers WHERE organization_id = ?",
+          [ORGANIZATION_ID]
+        )
+      );
+      expect(row).toMatchObject({ status: "failed", error });
+      expect(await proposalPhase(row.id)).toBe("not_sent");
+      expect(mock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
+    }
+  );
+  it.each([
+    {
+      outcome: "no answer",
+      arrange: () => {
+        lostResponse = true;
+      },
+    },
+    {
+      outcome: "HTTP 408",
+      arrange: () => {
+        createStatus = 408;
+      },
+    },
+    {
+      outcome: "HTTP 409",
+      arrange: () => {
+        createStatus = 409;
+      },
+    },
+    {
+      outcome: "HTTP 503",
+      arrange: () => {
+        createStatus = 503;
+      },
+    },
+    {
+      outcome: "an unreadable answer",
+      arrange: () => {
+        createResultPatch = { status: null };
+      },
+    },
+  ])(
+    "keeps the payment processing after $outcome to the create and recovers it without a resend",
+    async ({ arrange }) => {
+      const mock = await ready();
+      arrange();
+      const response = await send();
+      expect(response.status, await response.clone().text()).toBe(200);
+      const transfer = (await response.json()).data.transfer;
+      expect(transfer).toMatchObject({ status: "processing", signature: null, error: null });
+      expect(await proposalPhase(transfer.id)).toBe("submitting");
+      expect(await refresh(transfer.id)).toMatchObject({
+        status: "processing",
+        fireblocks: { transactionId: "fb-proposal", status: "PENDING_AUTHORIZATION" },
+      });
       expect(mock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
     }
   );
@@ -1130,16 +1276,6 @@ describe("native Fireblocks BYOK payment routes", () => {
       [createBody.externalTxId]
     );
     expect(row).toEqual({ status: "failed", phase: "not_sent" });
-    expect(mock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
-  });
-  it("keeps server failures pending and does not resubmit", async () => {
-    const mock = await ready();
-    createStatus = 503;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      const response = await send();
-      expect(response.status).toBe(200);
-      expect((await response.json()).data.transfer.status).toBe("processing");
-    }
     expect(mock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
   it("fails an unacknowledged intent only after authenticated 404s separated by 24 hours", async () => {
@@ -1935,6 +2071,61 @@ describe("manual native Fireblocks cancellation", () => {
     expect(mock.mock.calls.filter(([url]) => String(url).endsWith("/cancel"))).toHaveLength(1);
     expect(await recordedProposal(transfer.id)).toMatchObject({ status: "processing" });
   });
+
+  it("refuses to cancel when Fireblocks answers with another vault's transaction", async () => {
+    const mock = await ready();
+    const transfer = (await (await send()).json()).data.transfer;
+    settlementPatch = { source: { type: "VAULT_ACCOUNT", id: "99" } };
+    const response = await request(`/fireblocks/proposals/transfer/${transfer.id}/cancel`, {});
+    expect(response.status).toBe(409);
+    expect((await response.json()).error).toEqual({
+      code: "CONFLICT",
+      message: "Fireblocks transaction does not match the payment intent",
+    });
+    expect(mock.mock.calls.filter(([url]) => String(url).endsWith("/cancel"))).toHaveLength(0);
+    expect(await recordedProposal(transfer.id)).toMatchObject({ status: "processing" });
+  });
+
+  it.each([
+    [503, 502, "CUSTODY_ERROR"],
+    [401, 400, "BAD_REQUEST"],
+  ] as const)(
+    "answers a Fireblocks %i on the pre-cancel read with %i %s and sends no cancellation",
+    async (fireblocksStatus, status, code) => {
+      const mock = await ready();
+      const transfer = (await (await send()).json()).data.transfer;
+      const original = required(mock.getMockImplementation());
+      let failedReads = 0;
+      mock.mockClear().mockImplementation(async (url, init) => {
+        if (init?.method === "GET" && String(url).includes("/external_tx_id/")) {
+          failedReads += 1;
+          return Response.json({ message: "upstream wording" }, { status: fireblocksStatus });
+        }
+        return original(url, init);
+      });
+      // The production app, so the answer is the API error handler's.
+      const response = await paymentApp.request(
+        `/internal/dashboard/custody/fireblocks/proposals/transfer/${transfer.id}/cancel`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${token}`,
+            "X-Project-ID": PROJECT_ID,
+            "Content-Type": "application/json",
+            "Idempotency-Key": crypto.randomUUID(),
+          },
+          body: "{}",
+        },
+        testEnv
+      );
+      expect(response.status, await response.clone().text()).toBe(status);
+      const answered = z.object({ error: z.object({ code: z.string() }) });
+      expect(answered.parse(await response.json()).error.code).toBe(code);
+      expect(failedReads).toBeGreaterThan(0);
+      expect(mock.mock.calls.filter(([url]) => String(url).endsWith("/cancel"))).toHaveLength(0);
+      expect(await recordedProposal(transfer.id)).toMatchObject({ status: "processing" });
+    }
+  );
 
   it.each(["earlier", "later", "invalid"] as const)(
     "shows the latest valid cancellation time when the manual marker is %s",

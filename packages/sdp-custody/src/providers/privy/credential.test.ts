@@ -1,18 +1,20 @@
-import { aroundEach, describe, expect, it, vi } from "vitest";
-import type { CustodyProvisioningRuntime } from "#/shared/runtime";
+import { aroundEach, describe, expect, it } from "vitest";
 import { inClusterScope } from "#/test/cluster-scope";
-import { testRuntime } from "#/test/runtime";
+import { stubProviderFetch } from "#/test/provider-fetch";
 import { checkPrivyCredential } from "./credential";
 
 const CREDENTIAL = { appId: "app-123", appSecret: "secret" };
 
-function checkAgainst(answer: () => Promise<Response>) {
-  return checkPrivyCredential(testRuntime(answer), CREDENTIAL);
+function checkAgainst(answer: Response) {
+  stubProviderFetch().mockResolvedValueOnce(answer);
+  return checkPrivyCredential(CREDENTIAL);
 }
 
 describe("checkPrivyCredential outside a cluster scope", () => {
   it("rejects instead of reporting a retryable result", async () => {
-    await expect(checkAgainst(async () => Response.json({ data: [] }))).rejects.toMatchObject({
+    stubProviderFetch();
+
+    await expect(checkPrivyCredential(CREDENTIAL)).rejects.toMatchObject({
       code: "CLUSTER_SCOPE_MISSING",
     });
   });
@@ -22,13 +24,9 @@ describe("checkPrivyCredential", () => {
   aroundEach((runTest) => inClusterScope("devnet", runTest));
 
   it("accepts an empty app without triggering the Privy limit=1 failure", async () => {
-    const fetch = vi.fn<CustodyProvisioningRuntime["fetch"]>(async (input) =>
-      new URL(String(input)).searchParams.get("limit") === "1"
-        ? Response.json({ error: "Unable to process request" }, { status: 500 })
-        : Response.json({ data: [] })
-    );
+    const fetch = stubProviderFetch().mockResolvedValueOnce(Response.json({ data: [] }));
 
-    await expect(checkPrivyCredential(testRuntime(fetch), CREDENTIAL)).resolves.toBe("success");
+    await expect(checkPrivyCredential(CREDENTIAL)).resolves.toBe("success");
 
     expect(fetch).toHaveBeenCalledExactlyOnceWith("https://api.privy.io/v1/wallets", {
       method: "GET",
@@ -37,13 +35,14 @@ describe("checkPrivyCredential", () => {
         Authorization: "Basic YXBwLTEyMzpzZWNyZXQ=",
         "privy-app-id": "app-123",
       },
+      redirect: "error",
       signal: expect.any(AbortSignal),
     });
   });
 
   it("classifies a 401 response as a conclusive credential failure", async () => {
     await expect(
-      checkAgainst(async () => Response.json({ error: "unauthorized" }, { status: 401 }))
+      checkAgainst(Response.json({ error: "unauthorized" }, { status: 401 }))
     ).resolves.toBe("failed");
   });
 
@@ -52,15 +51,13 @@ describe("checkPrivyCredential", () => {
     ["provider failure", () => Response.json({ error: "unavailable" }, { status: 503 })],
     ["untrusted success body", () => Response.json({ data: {} })],
   ])("keeps %s retryable", async (_case, response) => {
-    await expect(checkAgainst(async () => response())).resolves.toBe("retry_unknown");
+    await expect(checkAgainst(response())).resolves.toBe("retry_unknown");
   });
 
   it("keeps a transport failure retryable", async () => {
-    await expect(
-      checkAgainst(async () => {
-        throw new Error("network failure");
-      })
-    ).resolves.toBe("retry_unknown");
+    stubProviderFetch().mockRejectedValueOnce(new TypeError("network failure"));
+
+    await expect(checkPrivyCredential(CREDENTIAL)).resolves.toBe("retry_unknown");
   });
 
   it.each([
@@ -81,6 +78,6 @@ describe("checkPrivyCredential", () => {
     ],
     ["retry_unknown", "a non-JSON body", () => new Response("Bad Request", { status: 400 })],
   ])("classifies a 400 as %s for %s", async (expected, _case, response) => {
-    await expect(checkAgainst(async () => response())).resolves.toBe(expected);
+    await expect(checkAgainst(response())).resolves.toBe(expected);
   });
 });

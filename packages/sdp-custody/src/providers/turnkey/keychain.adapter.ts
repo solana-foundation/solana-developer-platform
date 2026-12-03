@@ -1,10 +1,3 @@
-/**
- * Keychain Turnkey Adapter
- *
- * Wraps @solana/keychain-turnkey TurnkeySigner to implement SigningPort.
- * Turnkey provides hosted wallet custody via the Turnkey API.
- */
-
 import { TurnkeySigner } from "@solana/keychain-turnkey";
 import type {
   Address,
@@ -15,10 +8,6 @@ import type {
 import { createSignableMessage, type SignatureDictionary } from "@solana/signers";
 import { BaseKeychainAdapter } from "#/providers/base-keychain.adapter";
 import type { KeychainTurnkeyConfig } from "./keychain-config";
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Adapter Implementation
-// ═══════════════════════════════════════════════════════════════════════════
 
 type TurnkeyTransaction = Transaction & TransactionWithinSizeLimit & TransactionWithLifetime;
 
@@ -61,21 +50,15 @@ export class KeychainTurnkeyAdapter extends BaseKeychainAdapter {
     walletId?: string,
     walletPublicKey?: Address
   ): Promise<SdpTurnkeySigner> {
-    const normalizedWalletId = walletId ?? this.config.defaultWalletId;
-    if (!normalizedWalletId) {
+    if (!walletId) {
       throw new Error("Turnkey wallet ID is required");
     }
 
-    const resolvedPublicKey =
-      walletPublicKey ||
-      (normalizedWalletId === this.config.defaultWalletId
-        ? this.config.defaultWalletPublicKey
-        : undefined);
-    if (!resolvedPublicKey) {
+    if (!walletPublicKey) {
       throw new Error("Turnkey wallet public key is required");
     }
 
-    const cacheKey = normalizedWalletId;
+    const cacheKey = walletId;
     const existing = this.signerByWalletId.get(cacheKey);
     if (existing) {
       return existing;
@@ -86,8 +69,8 @@ export class KeychainTurnkeyAdapter extends BaseKeychainAdapter {
         apiPublicKey: this.config.apiPublicKey,
         apiPrivateKey: this.config.apiPrivateKey,
         organizationId: this.config.organizationId,
-        privateKeyId: denormalizeTurnkeyWalletId(normalizedWalletId),
-        publicKey: resolvedPublicKey,
+        privateKeyId: denormalizeTurnkeyWalletId(walletId),
+        publicKey: walletPublicKey,
         requestDelayMs: this.config.requestDelayMs,
       })
     );

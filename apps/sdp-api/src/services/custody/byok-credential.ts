@@ -9,7 +9,6 @@ import { CLUSTER_BY_SDP_ENVIRONMENT } from "@sdp/types/well-known-tokens";
 import { z } from "zod";
 import { badRequest, internalError } from "@/lib/errors";
 import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-credential";
-import { createRuntime } from "@/services/custody/provisioning";
 
 export const privyAuthenticationSchema = z
   .object({
@@ -50,7 +49,7 @@ const byokCredentialAuthenticationSchema = z.discriminatedUnion("provider", [
 ]);
 export type ByokCredentialAuthentication = z.infer<typeof byokCredentialAuthenticationSchema>;
 
-/** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form keychain consumes. */
+/** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form the Fireblocks sender imports. */
 export function credentialPayload(
   provider: ByokCustodyProvider,
   fields: ByokCredentialSecretFields,
@@ -122,7 +121,7 @@ export async function checkByokCredential(
   credential: ByokCredentialAuthentication
 ): Promise<ByokCredentialCheck> {
   if (credential.provider === "privy") {
-    const status = await checkPrivyCredential(createRuntime(), {
+    const status = await checkPrivyCredential({
       appId: credential.appId,
       appSecret: credential.appSecret,
     });
@@ -132,9 +131,8 @@ export async function checkByokCredential(
   }
   const result = await checkFireblocksCredential({
     apiKey: credential.apiKey,
-    privateKeyPem: credential.apiSecretPem,
+    apiSecretPem: credential.apiSecretPem,
     vaultAccountId: credential.vaultAccountId,
-    assetId: credential.assetId,
   });
   if (result.status !== "success") return result;
   // Vault numbers repeat across workspaces; bind rotation to the actual address.

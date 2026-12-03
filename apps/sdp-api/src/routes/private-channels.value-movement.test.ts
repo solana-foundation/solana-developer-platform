@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { KeychainPrivyAdapter } from "@sdp/custody/providers/privy/keychain.adapter";
+import * as privySender from "@sdp/custody/providers/privy/sender";
 import { hashString } from "@sdp/payments/hash";
 import type { PrivateChannelDeposit, PrivateChannelWithdrawal } from "@sdp/types/private-channels";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -14,6 +14,7 @@ import {
   buildPrivateChannelDepositFingerprint,
   buildPrivateChannelWithdrawalFingerprint,
 } from "@/lib/idempotency";
+import * as walletSignerModule from "@/services/custody/signing/admitted-signer";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
@@ -25,7 +26,6 @@ import {
 } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
-import { lastPrivyAdapter } from "@/test/helpers/privy-adapter";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -37,8 +37,9 @@ const { createChannelDepositMock, createChannelWithdrawalMock, resolveGatewayAut
     createChannelWithdrawalMock: vi.fn(),
     resolveGatewayAuthMock: vi.fn(),
   }));
-const getProviderSigner = KeychainPrivyAdapter.prototype.getTransactionSigner;
-const providerSignerMock = vi.spyOn(KeychainPrivyAdapter.prototype, "getTransactionSigner");
+// Counts the custody signers built for the source wallet.
+const getProviderSigner = walletSignerModule.walletSigner;
+const providerSignerMock = vi.spyOn(walletSignerModule, "walletSigner");
 const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
@@ -746,14 +747,19 @@ describe("Private Channels — deposit and withdrawal access", () => {
 
   it("uses an active nondefault Connection for both movements", async () => {
     await useConnectionSource();
+    const createPrivySender = vi.spyOn(privySender, "createPrivySender");
     for (const post of [postDeposit, postWithdrawal]) {
       expect(
         (await post({ walletId: ACTOR_WALLET_ID, amount: "1.5" }, humanHeaders({}))).status
       ).toBe(200);
     }
     expect(providerSignerMock).toHaveBeenCalledTimes(2);
-    expect(providerSignerMock).toHaveBeenCalledWith(ACTOR_WALLET_ID, ACTOR_ADDRESS);
-    expect(lastPrivyAdapter(providerSignerMock).appId).toBe("pc-value-connection-app");
+    expect(providerSignerMock).toHaveBeenCalledWith(
+      expect.objectContaining({ wallet: { walletId: ACTOR_WALLET_ID, address: ACTOR_ADDRESS } })
+    );
+    expect(createPrivySender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ appId: "pc-value-connection-app" })
+    );
   });
 
   it("preserves Config execution while BYOK is out of channel", async () => {
@@ -1100,7 +1106,9 @@ describe("Private Channels — deposit and withdrawal access", () => {
   );
 
   it("fails signer setup before opening an SPC session", async () => {
-    providerSignerMock.mockRejectedValue(new Error("provider unavailable"));
+    providerSignerMock.mockImplementation(() => {
+      throw new Error("provider unavailable");
+    });
     expect(
       (await postDeposit({ walletId: ACTOR_WALLET_ID, amount: "1.5" }, humanHeaders({}))).status
     ).toBe(503);

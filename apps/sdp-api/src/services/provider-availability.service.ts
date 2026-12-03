@@ -231,10 +231,6 @@ const PROVIDER_AVAILABILITY_DEFINITIONS = {
           "IBM_HAVEN_PRIVATE_KEY",
         ]),
     },
-    anchorage: {
-      label: "Anchorage",
-      isConfigured: (env) => hasEnv(env, "ANCHORAGE_API_KEY"),
-    },
     utila: {
       label: "Utila",
       isConfigured: (env) =>
