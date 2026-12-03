@@ -140,10 +140,6 @@
                 "value": "ibm_haven"
               },
               {
-                "label": "anchorage",
-                "value": "anchorage"
-              },
-              {
                 "label": "utila",
                 "value": "utila"
               }
@@ -278,10 +274,6 @@
               {
                 "label": "ibm_haven",
                 "value": "ibm_haven"
-              },
-              {
-                "label": "anchorage",
-                "value": "anchorage"
               },
               {
                 "label": "utila",
@@ -8891,9 +8883,6 @@
     },
     "ibm_haven": {
       "custodyProvider": "ibm_haven"
-    },
-    "anchorage": {
-      "custodyProvider": "anchorage"
     },
     "utila": {
       "custodyProvider": "utila"

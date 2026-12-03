@@ -6,6 +6,7 @@ import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { EnglishTestI18n } from "@/app/(session)/dashboard/[projectId]/markets/test-i18n";
+import { stubResizeObserver } from "@/test/resize-observer";
 import { EmbeddedYieldDashboard } from "./embedded-yield-dashboard";
 
 const USDC = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -21,14 +22,8 @@ const mocks = vi.hoisted(() => ({
 
 vi.mock("next/navigation", () => import("@/test/next-navigation"));
 // A strategy's wallets slide open through HeightReveal, which measures itself with a
-// ResizeObserver jsdom does not ship.
-vi.stubGlobal(
-  "ResizeObserver",
-  class {
-    observe() {}
-    disconnect() {}
-  }
-);
+// ResizeObserver.
+stubResizeObserver();
 vi.mock("@/lib/use-solana-cluster", () => ({
   useSolanaCluster: () => mocks.cluster,
 }));

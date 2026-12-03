@@ -83,7 +83,6 @@ export const SDP_MANAGED_CUSTODY_PROVIDER_MATURITY = {
   turnkey: "beta",
   dfns: "beta",
   ibm_haven: "beta",
-  anchorage: "beta",
   utila: "beta",
 } as const satisfies Record<CustodyProvider, SdpReleaseChannel>;
 
@@ -231,6 +230,78 @@ export function isModuleInReleaseChannel(
     );
   }
   return isMaturityInReleaseChannel(SDP_MODULE_MATURITY[module], releaseChannel);
+}
+
+/**
+ * The modules an organization's private preview may name: those with a maturity of their own.
+ * Custody, Ramps and Markets follow their providers or sub-modules, so a preview never names them.
+ */
+export type SdpPreviewableModule = keyof typeof SDP_MODULE_MATURITY;
+
+export function isSdpPreviewableModule(value: string): value is SdpPreviewableModule {
+  return Object.hasOwn(SDP_MODULE_MATURITY, value);
+}
+
+export const SDP_PREVIEWABLE_MODULES: readonly SdpPreviewableModule[] =
+  SDP_MODULES.filter(isSdpPreviewableModule);
+
+/**
+ * Whether `releaseChannel` serves `module` as a private preview: a `beta` module on a `stable`
+ * deployment, open only to organizations an operator allowlisted (ADR 0005, "Private preview").
+ * A preview never reaches an `experimental` module, and never applies on a `beta` or
+ * `experimental` deployment, where the module already runs for everyone. Markets is in preview
+ * when Earn or DvP is.
+ *
+ * @param releaseChannel - The deployment's release channel.
+ * @param module - The module.
+ * @returns True when the deployment serves the module to allowlisted organizations only.
+ */
+export function isModuleInPrivatePreview(
+  releaseChannel: SdpReleaseChannel,
+  module: SdpModule
+): boolean {
+  if (releaseChannel !== "stable") return false;
+  if (module === "markets") {
+    return (
+      isModuleInPrivatePreview(releaseChannel, "earn") ||
+      isModuleInPrivatePreview(releaseChannel, "dvp")
+    );
+  }
+  if (!isSdpPreviewableModule(module)) return false;
+  return SDP_MODULE_MATURITY[module] === "beta";
+}
+
+/**
+ * Whether an organization may use `module` on a deployment: the release channel runs it for
+ * everyone, or it is in private preview there and `previewModules` (the organization's
+ * allowlist, from authentication) names it. No allowlist grants nothing, so a request no
+ * organization authenticated is never admitted to a preview.
+ *
+ * @param releaseChannel - The deployment's release channel.
+ * @param module - The module.
+ * @param previewModules - The organization's private preview allowlist, or undefined.
+ * @param rampProviderMaturity - `SDP_RAMP_PROVIDER_MATURITY`; tests pass their own table.
+ * @returns True when the organization may use the module.
+ */
+export function isModuleOpenToOrganization(
+  releaseChannel: SdpReleaseChannel,
+  module: SdpModule,
+  previewModules: readonly SdpPreviewableModule[] | undefined,
+  rampProviderMaturity: SdpRampProviderMaturity
+): boolean {
+  if (isModuleInReleaseChannel(releaseChannel, module, rampProviderMaturity)) return true;
+  if (!previewModules || previewModules.length === 0) return false;
+  if (module === "markets") {
+    return (
+      isModuleOpenToOrganization(releaseChannel, "earn", previewModules, rampProviderMaturity) ||
+      isModuleOpenToOrganization(releaseChannel, "dvp", previewModules, rampProviderMaturity)
+    );
+  }
+  return (
+    isModuleInPrivatePreview(releaseChannel, module) &&
+    isSdpPreviewableModule(module) &&
+    previewModules.includes(module)
+  );
 }
 
 function modulesInReleaseChannel(releaseChannel: SdpReleaseChannel): readonly SdpModule[] {

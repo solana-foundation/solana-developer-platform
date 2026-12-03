@@ -502,6 +502,24 @@ describe("Hastra deposit", () => {
 });
 
 describe("Hastra DEX withdrawal", () => {
+  it("closes the DEX exit, with no swap quote, while the stake vault is short of wYLDS", async () => {
+    const fixture = fixtureState();
+    fixture.accounts.set(fixture.stakeVault, {
+      owner: TOKEN_PROGRAM,
+      data: tokenAccountData(DEPLOYMENT.wYldsMint, fixture.addresses.stakeVaultAuthority, 1n),
+    });
+    stubRpc(fixture.accounts);
+    const quoteSwap = vi.fn();
+    const quote = await makeClient({ quoteSwap }).quoteVaultWithdrawal(CTX, {
+      providerReference: DEPLOYMENT.primeMint,
+      shares: "100",
+    });
+    expect(quote.blockingIssues).toContainEqual(
+      expect.objectContaining({ code: "HASTRA_STAKE_VAULT_SHORT" })
+    );
+    expect(quoteSwap).not.toHaveBeenCalled();
+  });
+
   it("redeems PRIME to the exact quoted wYLDS input, then applies an explicit Jupiter floor", async () => {
     const fixture = fixtureState();
     fixture.accounts.set(ata(OWNER, DEPLOYMENT.primeMint), {

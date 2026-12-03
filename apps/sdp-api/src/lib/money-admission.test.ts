@@ -40,6 +40,7 @@ function facts(overrides: Partial<MoneyAdmissionFacts> = {}): MoneyAdmissionFact
     rawSettings: ENTITLED,
     productionProjectsAllowed: true,
     sandboxProjectsAllowed: true,
+    releaseChannel: "experimental",
     disabledMovements: [],
     principal: LIVE_KEY_PRINCIPAL_FACTS,
     readAt: Date.now(),
@@ -199,6 +200,51 @@ describe("decideMovement", () => {
       ).toEqual({ admitted: true });
     }
   );
+});
+
+describe("decideMovement: private preview (ADR 0005)", () => {
+  const earnMovements = movementIds.filter((movement) => MOVEMENTS[movement].module === "earn");
+  const stable = (previewModules?: string[]) =>
+    facts({
+      releaseChannel: "stable",
+      rawSettings: JSON.stringify({ enableProductionProject: true, previewModules }),
+    });
+
+  it("covers Earn starts and exits", () => {
+    expect(earnMovements.some((movement) => MOVEMENTS[movement].kind === "start")).toBe(true);
+    expect(earnMovements.some((movement) => MOVEMENTS[movement].kind === "exit")).toBe(true);
+  });
+
+  it.each(earnMovements)("refuses %s on stable to an organization not allowlisted", (movement) => {
+    expect(decideMovement(movement, stable(), NO_WALLET)).toEqual({
+      admitted: false,
+      reason: "module_not_available",
+      module: "earn",
+    });
+    expect(decideMovement(movement, stable(["dvp"]), NO_WALLET)).toEqual({
+      admitted: false,
+      reason: "module_not_available",
+      module: "earn",
+    });
+  });
+
+  it("names the module in the refusal, as the edge does", () => {
+    const [movement] = earnMovements;
+    if (!movement) throw new Error("expected an Earn movement");
+    const decision = decideMovement(movement, stable(), NO_WALLET);
+    if (decision.admitted) throw new Error("expected a refusal");
+    const error = MoneyMovementRefusedError.of(decision);
+    expect(error.message).toBe("The earn module is not available in this release channel.");
+    expect(error.reason).toBe("module_not_available");
+  });
+
+  it.each(earnMovements)("admits %s on stable to an allowlisted organization", (movement) => {
+    expect(decideMovement(movement, stable(["earn"]), NO_WALLET)).toEqual({ admitted: true });
+  });
+
+  it("leaves a stable module's movements alone on stable", () => {
+    expect(decideMovement("payments.transfer", stable(), NO_WALLET)).toEqual({ admitted: true });
+  });
 });
 
 const PRODUCTION_KEY_ID = "key_money_admission_production";

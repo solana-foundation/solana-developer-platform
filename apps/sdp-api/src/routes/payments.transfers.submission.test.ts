@@ -16,11 +16,11 @@ import { createPostgresPaymentsRepository } from "@/db/repositories/payments.rep
 import { createTenantScope } from "@/lib/tenant-scope";
 import { rootLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import { admittedSigner } from "@/services/custody/signing/admitted-signer";
 import { trackPendingTransfers } from "@/services/jobs/track-pending-transfers";
 import * as signedSubmission from "@/services/payments/signed-submission";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { keychainTestSigner } from "@/test/helpers/custody-signer";
 import { env } from "@/test/helpers/env";
 import { expireIdempotencyKey } from "@/test/helpers/idempotency-records";
 import { syntheticSignature } from "@/test/helpers/parsed-transactions";
@@ -107,22 +107,15 @@ describe("Payments routes — signed submission", () => {
       await updateSeededWalletPublicKey(source.address);
       createOrgSignerForCustodyWalletMock.mockResolvedValueOnce(
         options?.custodyError
-          ? admittedSigner(
+          ? await keychainTestSigner(
               {
                 ...source,
                 signTransactions: async () => {
                   throw options.custodyError;
                 },
               },
-              async () => ({ admitted: true }),
-              {
-                movement: "payments.transfer",
-                organizationId: TEST_ORG.id,
-                projectId: TEST_PROJECT.id,
-                custodyWalletId: TEST_CUSTODY_WALLET_ID,
-                provider: "privy",
-                credential: null,
-              }
+              "privy",
+              async () => {}
             )
           : source
       );

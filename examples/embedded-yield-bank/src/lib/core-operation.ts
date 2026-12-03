@@ -31,11 +31,21 @@ export const coreOperationSchema = z.looseObject({
     z.looseObject({
       kind: z.literal("earn.withdraw"),
       positionId: z.string(),
-      amount: z.object({
-        kind: z.string(),
-        value: z.string().optional(),
-        mint: z.string().optional(),
-      }),
+      // Mirrors SDP's withdrawal quantity: everything, shares, or a token amount.
+      amount: z.discriminatedUnion("kind", [
+        z.object({ kind: z.literal("all") }),
+        z.object({ kind: z.literal("shares"), value: z.string() }),
+        z.object({
+          kind: z.literal("token"),
+          mint: z.string(),
+          value: z.string(),
+        }),
+        z.object({
+          kind: z.literal("intermediate"),
+          mint: z.string(),
+          value: z.string(),
+        }),
+      ]),
       feePayer: z.string().optional(),
     }),
   ]),
@@ -74,8 +84,13 @@ export const coreOperationSchema = z.looseObject({
         id: z.string(),
         label: z.string(),
         settlement: z.enum(["instant", "delayed"]),
+        /** A queued withdrawal's terms: the solver's discount and fill window. */
+        discountBps: z.number().optional(),
+        fillWindowSeconds: z.number().optional(),
       })
     ),
+    /** The option a prepared withdrawal takes; older API revisions leave it out. */
+    selectedOptionId: z.string().optional(),
   }),
   resourceRef: z.object({ kind: z.string(), id: z.string() }).nullable(),
   result: z
@@ -100,7 +115,62 @@ export const coreOperationSchema = z.looseObject({
 
 export type EarnOperation = z.infer<typeof coreOperationSchema>;
 
-/** A queue request or chain submission remains active until verified settlement. */
+/**
+ * The option a prepared withdrawal takes: the one `terms.selectedOptionId` names, else the only
+ * option of one prepared before that field. A withdrawal waiting on `select_option` takes none.
+ */
+export function preparedRoute(operation: EarnOperation) {
+  if (operation.nextAction?.type === "select_option") return null;
+  const { options, selectedOptionId } = operation.terms;
+  if (selectedOptionId !== undefined)
+    return options.find((option) => option.id === selectedOptionId) ?? null;
+  const [only, ...others] = options;
+  return only !== undefined && others.length === 0 ? only : null;
+}
+
+export type OperationStatus = EarnOperation["status"];
+
+/**
+ * Where a status sits: a preparation the customer has not confirmed, approved
+ * work SDP is still finishing, or a final outcome. A queue request or chain
+ * submission stays in flight until verified settlement.
+ *
+ * @param status - An operation status.
+ * @returns Its phase.
+ */
+export function statusPhase(
+  status: OperationStatus
+): "preparation" | "in_flight" | "final" {
+  switch (status) {
+    case "prepared":
+      return "preparation";
+    case "queued":
+    case "awaiting_signature":
+    case "submitted":
+    case "settling":
+      return "in_flight";
+    case "completed":
+    case "failed":
+    case "cancelled":
+      return "final";
+    default: {
+      const unknownStatus: never = status;
+      throw new Error(`Unknown operation status: ${unknownStatus}`);
+    }
+  }
+}
+
+/** Not final yet: a preparation or work in flight. */
 export function isOperationActive(operation: EarnOperation): boolean {
-  return !["completed", "failed", "cancelled"].includes(operation.status);
+  return statusPhase(operation.status) !== "final";
+}
+
+/** Whether a status is approved work SDP is still finishing. */
+export function isInFlightStatus(status: OperationStatus): boolean {
+  return statusPhase(status) === "in_flight";
+}
+
+/** Approved work SDP is still finishing. */
+export function isOperationInFlight(operation: EarnOperation): boolean {
+  return isInFlightStatus(operation.status);
 }

@@ -1,4 +1,5 @@
 import { type Context, Hono } from "hono";
+import { requireModuleForOrganization } from "@/lib/private-preview";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { authorize } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
@@ -30,6 +31,9 @@ const earnProjectContextOptions = {
 };
 
 earn.use("*", unifiedAuthMiddleware());
+// Earn is a private preview on stable deployments: nothing below runs for an organization
+// that is not allowlisted (lib/private-preview.ts).
+earn.use("*", requireModuleForOrganization("earn"));
 earn.use("*", projectContextMiddleware(earnProjectContextOptions));
 earn.get("/discovery", requireAction("earn.read"), listEarnDiscovery);
 earn.get(

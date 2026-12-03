@@ -1,11 +1,4 @@
 import {
-  type DeleteAnchorageOptions as CustodyDeleteAnchorageOptions,
-  type ProvisionAnchorageOptions as CustodyProvisionAnchorageOptions,
-  deleteAnchorageWallet as deleteAnchorageWalletInCustody,
-  type ProvisionAnchorageResult,
-  provisionAnchorageWallet as provisionAnchorageWalletInCustody,
-} from "@sdp/custody/providers/anchorage/provisioning";
-import {
   type ProvisionCoinbaseCdpOptions as CustodyProvisionCoinbaseCdpOptions,
   type ProvisionCoinbaseCdpResult,
   provisionCoinbaseCdpAccount as provisionCoinbaseCdpAccountInCustody,
@@ -65,10 +58,6 @@ export type ProvisionUtilaOptions = CustodyProvisionUtilaOptions & {
   vaultId?: string;
 };
 
-export type ProvisionAnchorageOptions = CustodyProvisionAnchorageOptions;
-
-export type DeleteAnchorageOptions = CustodyDeleteAnchorageOptions;
-
 export async function provisionFireblocksVaultAccount(
   env: Env,
   options: ProvisionFireblocksOptions
@@ -89,7 +78,6 @@ export async function provisionPrivyWallet(
   authentication?: PrivyCredentialAuthentication
 ): Promise<ProvisionPrivyResult> {
   return provisionPrivyWalletInCustody(
-    createRuntime(),
     {
       appId: authentication?.appId ?? env.PRIVY_APP_ID,
       appSecret: authentication?.appSecret ?? env.PRIVY_APP_SECRET,
@@ -104,7 +92,6 @@ export async function findPrivyWalletByExternalId(
   authentication?: PrivyCredentialAuthentication
 ): Promise<ProvisionPrivyResult | undefined> {
   return findPrivyWalletByExternalIdInCustody(
-    createRuntime(),
     {
       appId: authentication?.appId ?? env.PRIVY_APP_ID,
       appSecret: authentication?.appSecret ?? env.PRIVY_APP_SECRET,
@@ -167,24 +154,6 @@ export async function provisionUtilaWallet(
   );
 }
 
-export async function provisionAnchorageWallet(
-  env: Env,
-  options: ProvisionAnchorageOptions
-): Promise<ProvisionAnchorageResult> {
-  return provisionAnchorageWalletInCustody(
-    createRuntime(),
-    { apiKey: env.ANCHORAGE_API_KEY },
-    options
-  );
-}
-
-export async function deleteAnchorageWallet(
-  env: Env,
-  options: DeleteAnchorageOptions
-): Promise<void> {
-  await deleteAnchorageWalletInCustody(createRuntime(), { apiKey: env.ANCHORAGE_API_KEY }, options);
-}
-
 export function createRuntime(): CustodyProvisioningRuntime {
   return {
     fetch: (input, init) => globalThis.fetch(input, init),
@@ -200,8 +169,8 @@ export function listFireblocksVaults(
   return listFireblocksVaultsInCustody(createRuntime(), access, options);
 }
 export function getFireblocksVault(
-  access: Parameters<typeof getFireblocksVaultInCustody>[1],
+  access: Parameters<typeof getFireblocksVaultInCustody>[0],
   id: string
 ) {
-  return getFireblocksVaultInCustody(createRuntime(), access, id);
+  return getFireblocksVaultInCustody(access, id);
 }

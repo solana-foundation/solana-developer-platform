@@ -133,6 +133,14 @@ const INSUFFICIENT_LAMPORTS_LOG = /Transfer: insufficient lamports (\d+), need (
 /** The SPL Token processors' log for a transfer exceeding the balance. */
 const INSUFFICIENT_TOKENS_LOG = "Error: insufficient funds";
 
+/**
+ * Whether a failed simulation moved more tokens than an account held. On an instant
+ * withdrawal that is most often the vault without enough of the asset it pays out.
+ */
+export function ranTokenAccountShort(logs: readonly string[]): boolean {
+  return logs.some((line) => line.includes(INSUFFICIENT_TOKENS_LOG));
+}
+
 /** `Program <address> invoke [1]` — a TOP-LEVEL instruction entering. */
 const TOP_LEVEL_INVOKE_LOG = /^Program ([1-9A-HJ-NP-Za-km-z]{32,44}) invoke \[1\]$/;
 
@@ -289,7 +297,7 @@ function describeInstructionFailureFromLogs(
       fault: "caller",
     };
   }
-  if (logs.some((line) => line.includes(INSUFFICIENT_TOKENS_LOG))) {
+  if (ranTokenAccountShort(logs)) {
     return {
       message:
         "a token account does not hold enough tokens for this transaction. " +

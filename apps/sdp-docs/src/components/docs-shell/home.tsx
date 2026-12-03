@@ -21,7 +21,6 @@ const CUSTODY_PARTNERS = {
   turnkey: { name: "Turnkey", logo: "turnkey" },
   dfns: { name: "DFNS", logo: "dfns" },
   ibm_haven: { name: "IBM Haven", logo: "ibm-haven" },
-  anchorage: { name: "Anchorage Digital", logo: "anchorage" },
   utila: { name: "Utila", logo: "utila" },
 } as const satisfies Record<CustodyProvider, Partner | null>;
 

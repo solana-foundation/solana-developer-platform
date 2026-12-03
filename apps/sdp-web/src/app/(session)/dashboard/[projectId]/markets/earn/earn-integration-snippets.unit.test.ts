@@ -19,6 +19,12 @@ interface GeneratedIntegration {
     slippageBps?: number;
     feePayer?: string;
   }): Promise<unknown>;
+  prepareEarnWithdrawal(input: {
+    positionId: string;
+    amount: { kind: "all" };
+    idempotencyKey: string;
+    route?: "direct" | "provider_order" | "operator_redemption" | "solver_queue";
+  }): Promise<unknown>;
   getEarnOperation(operationId: string): Promise<unknown>;
   submitEarnOperation(input: {
     operationId: string;
@@ -173,6 +179,37 @@ describe("Earn integration module", () => {
       integration.cancelEarnOperation({ id: "operation", canCancel: false }, "key")
     ).rejects.toThrow("cannot be cancelled");
     expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it("names a withdrawal route only when the caller picks one", async () => {
+    process.env.SDP_API_KEY = "key";
+    const fetchMock = vi.fn(async (_path: string, _init?: RequestInit) =>
+      Response.json({ data: { operation: { id: "operation", status: "prepared" } } })
+    );
+    stubFetch(fetchMock);
+    const integration = await loadGeneratedIntegration();
+    const amount = { kind: "all" } as const;
+    await integration.prepareEarnWithdrawal({
+      positionId: "position",
+      amount,
+      idempotencyKey: "a",
+    });
+    await integration.prepareEarnWithdrawal({
+      positionId: "position",
+      amount,
+      idempotencyKey: "b",
+      route: "solver_queue",
+    });
+    expect(fetchMock.mock.calls[0]?.[0]).toBe("https://api.test/v1/earn/withdraw");
+    expect(JSON.parse(String(fetchMock.mock.calls[0]?.[1]?.body))).toEqual({
+      positionId: "position",
+      amount,
+    });
+    expect(JSON.parse(String(fetchMock.mock.calls[1]?.[1]?.body))).toEqual({
+      positionId: "position",
+      amount,
+      route: "solver_queue",
+    });
   });
 
   it("prepares a selected route with its current version before submission", async () => {

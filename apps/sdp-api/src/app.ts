@@ -8,7 +8,8 @@ import type { SdpRampProviderMaturity } from "@sdp/types/release-channels";
  * in `server.ts`.
  */
 
-import { SigningError, type SigningErrorCode } from "@sdp/custody/signing";
+import { ProviderCallError } from "@sdp/custody/outcome";
+import { SigningError } from "@sdp/custody/signing";
 import { SdpEarnError } from "@sdp/earn/errors";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { SdpPaymentsError } from "@sdp/payments/errors";
@@ -78,6 +79,10 @@ import { transactions } from "@/routes/transactions";
 import { webhooks } from "@/routes/webhooks";
 import { getLogger } from "@/runtime/logger";
 import { describeError, logEvent, paymentsErrorDiagnostics } from "@/runtime/money-path-events";
+import {
+  providerCallErrorResponse,
+  signingErrorResponse,
+} from "@/services/custody/custody-error-responses";
 import { mapFeePaymentError } from "@/services/fee-payment-errors";
 import type { Env } from "@/types/env";
 
@@ -130,51 +135,6 @@ const MAX_API_BODY_BYTES = 1024 * 1024;
 // transaction request (`transactionRequestBodySchema`: one account address),
 // tens of bytes; the unauthenticated surface gets no more room than that needs.
 const MAX_PAY_BODY_BYTES = 4 * 1024;
-
-/**
- * The `ErrorCode` a custody signing failure that reaches the handler answers, never the custody
- * package's own code. It answers at that code's own status, so a signing error and an `AppError`
- * with the same code never disagree. The signer waist (`admittedSigner`) turns a policy refusal
- * into `CUSTODY_POLICY_REFUSED` naming the provider; that row here covers one that arrives any
- * other way.
- */
-const SIGNING_ERROR_CODES = {
-  PROVIDER_NOT_CONFIGURED: "PROVIDER_NOT_CONFIGURED",
-  WALLET_NOT_FOUND: "NOT_FOUND",
-  NOT_FOUND: "NOT_FOUND",
-  INVALID_REQUEST: "BAD_REQUEST",
-  PROVIDER_CREDENTIAL_INVALID: "BAD_REQUEST",
-  ALREADY_INITIALIZED: "CONFLICT",
-  CONFLICT: "CONFLICT",
-  POLICY_REFUSED: "CUSTODY_POLICY_REFUSED",
-  NETWORK_ERROR: "CUSTODY_ERROR",
-} as const satisfies Record<SigningErrorCode, ErrorCode>;
-
-function getSafeSigningErrorMessage(err: SigningError): string {
-  switch (err.code) {
-    case "NETWORK_ERROR":
-      return "The signing provider could not complete the request. Check provider status and try again.";
-    case "PROVIDER_NOT_CONFIGURED":
-      return "The signing provider is not configured. Check provider configuration and try again.";
-    default:
-      return redactCredentialString(err.message);
-  }
-}
-
-/**
- * The answer for a Fireblocks `BLOCKED` that is not a confirmed policy refusal (the adapter turns
- * that one into a `SigningError`), or `null` for any other error.
- */
-function getFireblocksBlockedError(err: Error): AppError | null {
-  if (!err.message.includes("Transaction failed with status: BLOCKED")) {
-    return null;
-  }
-
-  return new AppError(
-    "SIGNING_BLOCKED",
-    "Fireblocks blocked this signing request. Confirm this signing operation is enabled for this workspace and its policy allows this API user and vault."
-  );
-}
 
 /** How long a client is told to wait after Solana RPC was unavailable upstream. */
 const RPC_UNAVAILABLE_RETRY_AFTER_SECONDS = 2;
@@ -423,7 +383,8 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
   v1.route("/transactions", transactions);
   v1.use("/operations/*", requireModule("earn"));
   v1.route("/operations", operations);
-  // The release channel alone decides Earn and DvP; a module outside it gets the shared refusal.
+  // The release channel decides Earn and DvP, and on `stable` the organization's private preview
+  // allowlist also decides Earn (ADR 0005); a module closed to the caller gets the shared refusal.
   v1.use("/earn/*", requireModule("earn"));
   v1.route("/earn", earn);
   v1.use("/dvp/*", requireModule("dvp"));
@@ -501,13 +462,17 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
     if (sdkResponse !== null) return sdkResponse;
 
     if (err instanceof SigningError) {
-      const signingError = new AppError(
-        SIGNING_ERROR_CODES[err.code],
-        getSafeSigningErrorMessage(err)
-      );
+      const signingError = signingErrorResponse(err);
       // The custody package's own code, which the response no longer names.
       logVendorError("signing", err.code, signingError.statusCode);
       return appErrorResponse(c, signingError);
+    }
+
+    if (err instanceof ProviderCallError) {
+      const providerError = providerCallErrorResponse(err);
+      // The failure kind and the provider's HTTP status, which the response does not name.
+      logVendorError("custody", err.code, providerError.statusCode);
+      return appErrorResponse(c, providerError);
     }
 
     if (err instanceof FeePaymentError) {
@@ -528,12 +493,6 @@ export function createApp(deps: AppDeps): Hono<{ Bindings: Env }> {
         "Fee payment error"
       );
       return errorResponse(c, mapped.status, { code: mapped.code, message: mapped.message });
-    }
-
-    const fireblocksBlocked = getFireblocksBlockedError(err);
-    if (fireblocksBlocked) {
-      logVendorError("fireblocks", fireblocksBlocked.code, fireblocksBlocked.statusCode);
-      return appErrorResponse(c, fireblocksBlocked);
     }
 
     // Log unexpected errors. Include `context` and `cause` so SolanaError-style

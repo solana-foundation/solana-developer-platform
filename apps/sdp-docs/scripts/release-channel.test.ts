@@ -236,7 +236,6 @@ describe("docs follow the release channel", () => {
       /\| \*\*\[Fireblocks\]\(\/docs\/wallet-operations\/fireblocks\)\*\* \|/
     );
     assert.match(experimental, /\| \*\*Turnkey\*\* \|/);
-    assert.doesNotMatch(experimental, /Anchorage/);
 
     // Beta lists Managed Fireblocks without linking its hidden BYOK-only guide.
     const beta = expandDocsBlocks("<CustodyProviderTable />\n", "wallets.mdx", {

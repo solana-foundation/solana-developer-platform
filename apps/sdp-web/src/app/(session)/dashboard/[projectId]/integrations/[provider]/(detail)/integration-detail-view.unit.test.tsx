@@ -52,7 +52,6 @@ const PRIVY_CONNECTED: DisplayedCustodyIntegration = {
 };
 const PARA_NOT_CONFIGURED = notConfigured("para");
 const FIREBLOCKS_NOT_CONFIGURED = notConfigured("fireblocks");
-const ANCHORAGE_NOT_CONFIGURED = notConfigured("anchorage");
 
 function makeConnection(id: string, isRuntimeExecutionAllowed: boolean): CustodyConnectionListItem {
   return {
@@ -143,8 +142,7 @@ describe("IntegrationDetailView", () => {
   });
 
   it("says a provider without self-service setup is set up by the deployment's operator", async () => {
-    const markup = await renderWithoutConnections(ANCHORAGE_NOT_CONFIGURED, true);
-    expect(markup).toContain(`${PROJECT_PATH}/wallets/setup?provider=anchorage`);
+    const markup = await renderWithoutConnections(PARA_NOT_CONFIGURED, true);
     expect(recordLine(markup, "Set up by")).toBe("Your SDP operator");
     expect(markup).toContain("Provisioned per deployment.");
   });

@@ -262,7 +262,6 @@ describe("release channels", () => {
       turnkey: "beta",
       dfns: "beta",
       ibm_haven: "beta",
-      anchorage: "beta",
       utila: "beta",
     });
     expect(SDP_BYOK_CUSTODY_PROVIDER_MATURITY).toEqual({

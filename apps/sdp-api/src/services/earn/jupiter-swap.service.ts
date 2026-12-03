@@ -3,7 +3,11 @@ import {
   providerNotConfigured,
   providerUnavailable,
 } from "@sdp/earn/errors";
-import type { EarnVaultInstruction, EarnVaultTransactionPlan } from "@sdp/earn/types";
+import type {
+  EarnVaultInstruction,
+  EarnVaultTransactionPlan,
+  VaultProviderErrorCodeOf,
+} from "@sdp/earn/types";
 import { formatDecimalAmount, parseDecimalAmount } from "@sdp/solana/amount";
 import { HASTRA_DEPLOYMENTS } from "@sdp/types/hastra-programs";
 import { SPL_TOKEN_PROGRAMS, WELL_KNOWN_TOKEN_BY_MINT } from "@sdp/types/well-known-tokens";
@@ -837,6 +841,33 @@ export async function fetchJupiterSwapLeg(
   };
 }
 
+/**
+ * A Jupiter quote failure in the shared vault vocabulary (`vault-refusals.ts`), so every caller
+ * answers it alike: a pair or amount Jupiter won't route is a refusal, which a withdrawal passes
+ * over to its next route, and an outage is unavailable, which stops it with a 503.
+ */
+class JupiterQuoteError extends Error {
+  constructor(
+    readonly code: VaultProviderErrorCodeOf<"SWAP_REFUSED" | "SWAP_UNAVAILABLE">,
+    message: string,
+    options?: ErrorOptions
+  ) {
+    super(message, options);
+    this.name = "JupiterQuoteError";
+  }
+}
+
+/**
+ * Statuses that are Jupiter's outage, not its refusal: a rejected key, a wrong base URL, a
+ * timeout, a rate limit. None of them may close a route.
+ */
+const JUPITER_OUTAGE_STATUSES: ReadonlySet<number> = new Set([401, 403, 404, 408, 429]);
+
+/** Jupiter refused the request itself, as when no route exists for the pair or amount. */
+function isJupiterRefusal(status: number): boolean {
+  return status >= 400 && status < 500 && !JUPITER_OUTAGE_STATUSES.has(status);
+}
+
 export interface JupiterSwapQuoteRequest {
   /** Mint the swap consumes. */
   inputMint: string;
@@ -860,8 +891,10 @@ export interface JupiterSwapQuoteResult {
  * standalone `/quote` is deprecated): the response carries the routed
  * `outAmount` and no transaction. Used by the Ondo and Hastra provider quote
  * capabilities, where a slippage floor is later derived from this figure; it
- * shares the credential, approved-mint metadata and error taxonomy with the
- * build above so the two surfaces cannot drift.
+ * shares the credential and approved-mint metadata with the build above. Its
+ * failures carry the vault vocabulary instead (`SWAP_REFUSED` for a swap Jupiter
+ * won't route, `SWAP_UNAVAILABLE` for an outage), so a withdrawal can pass a
+ * refused swap over; the build keeps its own errors.
  */
 export async function fetchJupiterSwapQuote(
   env: Env,
@@ -888,25 +921,36 @@ export async function fetchJupiterSwapQuote(
     excludeRouters: "jupiterz,dflow,okx",
   });
 
-  const response = await deadline.run("Quoting the Jupiter swap", () =>
-    fetch(`${url}/order?${query.toString()}`, {
-      headers: { "x-api-key": apiKey, accept: "application/json" },
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-    })
-  );
+  let response: Response;
+  try {
+    response = await deadline.run("Quoting the Jupiter swap", () =>
+      fetch(`${url}/order?${query.toString()}`, {
+        headers: { "x-api-key": apiKey, accept: "application/json" },
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      })
+    );
+  } catch (cause) {
+    // A timeout or a dropped connection is an outage, never a refusal of this swap.
+    throw new JupiterQuoteError("SWAP_UNAVAILABLE", "Jupiter swap quoting is unavailable", {
+      cause,
+    });
+  }
 
   if (!response.ok) {
     const detail = await readJupiterError(response);
-    if (response.status >= 400 && response.status < 500 && response.status !== 429) {
-      throw badRequest(`Jupiter could not quote this swap: ${detail}`);
+    if (isJupiterRefusal(response.status)) {
+      // Jupiter's own words go to the log; the caller reads one fixed sentence.
+      getLogger().warn({ status: response.status, detail }, "jupiter swap: quote refused");
+      throw new JupiterQuoteError("SWAP_REFUSED", "Jupiter can't route this swap right now.");
     }
     getLogger().error(
       { status: response.status, detail },
       "jupiter swap: quote request failed upstream"
     );
-    throw earnBadRequest(`Jupiter swap quoting is unavailable (upstream ${response.status})`, {
-      status: response.status,
-    });
+    throw new JupiterQuoteError(
+      "SWAP_UNAVAILABLE",
+      `Jupiter swap quoting is unavailable (upstream ${response.status})`
+    );
   }
 
   let body: {
@@ -919,11 +963,18 @@ export async function fetchJupiterSwapQuote(
   };
   try {
     body = (await response.json()) as typeof body;
-  } catch {
-    throw earnBadRequest("Jupiter swap quoting returned an unreadable response");
+  } catch (cause) {
+    throw new JupiterQuoteError(
+      "SWAP_UNAVAILABLE",
+      "Jupiter swap quoting returned an unreadable response",
+      { cause }
+    );
   }
   if (!body || !isTokenAtoms(body.outAmount) || BigInt(body.outAmount) === 0n) {
-    throw earnBadRequest("Jupiter swap quoting returned malformed amounts");
+    throw new JupiterQuoteError(
+      "SWAP_UNAVAILABLE",
+      "Jupiter swap quoting returned malformed amounts"
+    );
   }
   if (
     body.router !== "metis" ||

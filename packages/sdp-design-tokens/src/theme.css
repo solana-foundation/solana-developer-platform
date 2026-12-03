@@ -110,4 +110,8 @@
      utilities that don't set an explicit duration-* (Tailwind's built-in
      default is 150ms). DS components with hardcoded durations are unaffected. */
   --default-transition-duration: var(--motion-duration-default);
+
+  /* ease-reveal: the motion tokens' ease-out curve, for a disclosure's chevron turning with
+     its panel (HeightReveal mirrors the same curve in JavaScript). */
+  --ease-reveal: var(--motion-ease-out);
 }

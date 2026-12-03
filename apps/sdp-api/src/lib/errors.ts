@@ -368,6 +368,14 @@ export function custodyPolicyRefused(cause: Error, provider: CustodyProvider): A
   });
 }
 
+/**
+ * The custody provider blocked a signing request for a reason other than the wallet's policy.
+ * Nothing was signed, and a retry is blocked the same way until the provider's setup changes.
+ */
+export function signingBlocked(cause: Error): AppError {
+  return new AppError("SIGNING_BLOCKED", undefined, undefined, { cause });
+}
+
 export function rateLimited(message?: string): AppError {
   return new AppError("RATE_LIMITED", message);
 }

@@ -37,7 +37,6 @@ import {
   type PrivyCredentialAuthentication,
 } from "@/services/custody/privy-credential";
 import {
-  createRuntime,
   findPrivyWalletByExternalId,
   getFireblocksVault,
   provisionPrivyWallet,
@@ -840,7 +839,7 @@ async function executeCompletionMode(
     return lookupProviderWallet(context.c.env, externalId, credential);
   }
 
-  const validation = await checkPrivyCredential(createRuntime(), credential);
+  const validation = await checkPrivyCredential(credential);
   if (validation !== "success") {
     return validation === "failed"
       ? { kind: "failed", code: "invalid_credentials" }

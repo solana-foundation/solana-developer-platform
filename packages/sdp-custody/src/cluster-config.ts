@@ -10,7 +10,6 @@ export interface CustodyClusterConfig extends Record<ManagedCustodyProvider, { o
   turnkey: { origin: string };
   dfns: { origin: string; network: string };
   ibm_haven: { origin: string; network: string };
-  anchorage: { origin: string; network: string };
   utila: { origin: string; network: string };
 }
 
@@ -25,7 +24,6 @@ export const CUSTODY_CLUSTER_CONFIG = {
     dfns: { origin: "https://api.dfns.io", network: "SolanaDevnet" },
     // IBM Digital Asset Haven is a white-label Dfns deployment fronted by IBM's host.
     ibm_haven: { origin: "https://api.digitalassets.ibm.com", network: "SolanaDevnet" },
-    anchorage: { origin: "https://api.anchorage.com", network: "solana-devnet" },
     utila: { origin: "https://api.utila.io", network: "networks/solana-devnet" },
   },
   "mainnet-beta": {
@@ -36,7 +34,6 @@ export const CUSTODY_CLUSTER_CONFIG = {
     turnkey: { origin: "https://api.turnkey.com" },
     dfns: { origin: "https://api.dfns.io", network: "Solana" },
     ibm_haven: { origin: "https://api.digitalassets.ibm.com", network: "Solana" },
-    anchorage: { origin: "https://api.anchorage.com", network: "solana" },
     utila: { origin: "https://api.utila.io", network: "networks/solana-mainnet" },
   },
 } as const satisfies Record<SolanaCluster, CustodyClusterConfig>;

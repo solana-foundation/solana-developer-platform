@@ -21,6 +21,7 @@ import {
   getProviderAvailability,
   parseClerkOrganizationTierMetadata,
   parseEarnJurisdictionOverridesFromClerkMetadata,
+  parsePreviewModulesFromClerkMetadata,
   parseProviderOverridesFromClerkMetadata,
   syncProviderAccessFromClerk,
 } from "@/services/provider-availability.service";
@@ -32,6 +33,7 @@ import {
   seedDefaultProjects,
 } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
+import type { Env } from "@/types/env";
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
   const { mockCustodyReleaseChannels } = await import("@/test/helpers/custody-release-channel");
@@ -70,7 +72,6 @@ const providerEnvKeys = [
   "IBM_HAVEN_AUTH_TOKEN",
   "IBM_HAVEN_CREDENTIAL_ID",
   "IBM_HAVEN_PRIVATE_KEY",
-  "ANCHORAGE_API_KEY",
   "UTILA_SERVICE_ACCOUNT_EMAIL",
   "UTILA_SERVICE_ACCOUNT_PRIVATE_KEY",
   "UTILA_VAULT_ID",
@@ -91,22 +92,21 @@ const providerEnvKeys = [
   "JUPITER_SWAP_API_KEY",
   "WISDOMTREE_API_KEY",
   "WISDOMTREE_SANDBOX_API_KEY",
-] as const;
+] as const satisfies readonly (keyof Env)[];
 
-type ProviderEnvKey = (typeof providerEnvKeys)[number];
-type ProviderEnvSnapshot = Record<ProviderEnvKey, string | undefined>;
+type ProviderEnvSnapshot = Pick<Env, (typeof providerEnvKeys)[number]>;
 
 function readProviderEnv(): ProviderEnvSnapshot {
-  const record = env as unknown as Record<ProviderEnvKey, string | undefined>;
-  return Object.fromEntries(
-    providerEnvKeys.map((key) => [key, record[key]])
-  ) as ProviderEnvSnapshot;
+  const snapshot: ProviderEnvSnapshot = {};
+  for (const key of providerEnvKeys) {
+    snapshot[key] = env[key];
+  }
+  return snapshot;
 }
 
-function writeProviderEnv(values: Partial<ProviderEnvSnapshot>): void {
-  const record = env as unknown as Record<ProviderEnvKey, string | undefined>;
+function writeProviderEnv(values: ProviderEnvSnapshot): void {
   for (const key of providerEnvKeys) {
-    record[key] = values[key];
+    env[key] = values[key];
   }
 }
 
@@ -230,7 +230,6 @@ describe("provider-availability.service", () => {
       turnkey: true,
       dfns: true,
       ibm_haven: true,
-      anchorage: true,
       utila: true,
     });
     expect(resolved.compliance).toEqual({
@@ -652,6 +651,45 @@ describe("provider-availability.service", () => {
       })
     ).toEqual({ ramps: { moonpay: false } });
     expect(parseProviderOverridesFromClerkMetadata({ earn: { veda: true } })).toBeUndefined();
+  });
+
+  it("parsePreviewModulesFromClerkMetadata keeps only modules with a maturity of their own", () => {
+    expect(parsePreviewModulesFromClerkMetadata(["dvp", "earn", "earn"])).toEqual(["earn", "dvp"]);
+    expect(
+      parsePreviewModulesFromClerkMetadata(["*", "Earn", "markets", "custody", "ramps", 1, "earn"])
+    ).toEqual(["earn"]);
+    expect(parsePreviewModulesFromClerkMetadata({ earn: true })).toBeUndefined();
+    expect(parsePreviewModulesFromClerkMetadata([])).toBeUndefined();
+    expect(parsePreviewModulesFromClerkMetadata(undefined)).toBeUndefined();
+  });
+
+  it("syncs previewModules into settings, strips them when removed in Clerk, and reports each change", async () => {
+    const sync = (updatedAt: number, previewModules?: unknown) =>
+      syncProviderAccessFromClerk(getDb(env), {
+        productionProjectsAllowed: true,
+        organizationId: TEST_ORG_ID,
+        clerkOrganization: {
+          id: "org_clerk_preview_test",
+          updated_at: updatedAt,
+          private_metadata: { sdp: { previewModules } },
+        },
+      });
+    const stored = async () => {
+      const row = await getDb(env)
+        .prepare("SELECT settings FROM organizations WHERE id = ?")
+        .bind(TEST_ORG_ID)
+        .first<{ settings: string | null }>();
+      return row?.settings ? JSON.parse(row.settings).previewModules : undefined;
+    };
+
+    expect((await sync(1, ["earn"])).previewModulesChange).toEqual({ from: [], to: ["earn"] });
+    expect(await stored()).toEqual(["earn"]);
+    expect((await sync(2, ["earn"])).previewModulesChange).toBeNull();
+    expect((await sync(3)).previewModulesChange).toEqual({ from: ["earn"], to: [] });
+    expect(await stored()).toBeUndefined();
+    // A late snapshot read before the revocation cannot restore the grant.
+    expect((await sync(2, ["earn"])).previewModulesChange).toBeNull();
+    expect(await stored()).toBeUndefined();
   });
 
   it("syncs enableProductionProject into settings when true and strips it when absent, preserving unrelated keys", async () => {

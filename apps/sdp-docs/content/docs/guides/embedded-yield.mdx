@@ -8,8 +8,9 @@ breadcrumbParent: /docs/earn
 With Embedded Yield, customers browse strategies, deposit from their own
 wallets and track their balances inside your app. Your backend makes the SDP
 calls.
-[Run the example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
-to see the flow, then follow the [quickstart](/docs/earn/quickstart).
+Run the [offline quickstart example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/earn-quickstart)
+for a single deposit or the [Northstar Bank example](https://github.com/solana-foundation/solana-developer-platform/tree/main/examples/embedded-yield-bank)
+for devnet deposits and withdrawals in a Next.js app.
 
 ## Who does what
 
@@ -40,8 +41,10 @@ API keys in the project share the allowance.
    it's `completed`, show the customer's positions from
    `GET /v1/earn/positions?ownerAddress=...`.
 
-Withdrawals follow the same steps with a `positionId`, plus a route choice when
-the operation returns `select_option`. Before you handle retries, refresh or
-cancellation, read [integration details](/docs/earn/integration-details). To
-scope reads to each customer, see
+Withdrawals follow the same steps with a `positionId`. SDP prepares the best
+open route, instant when it can be. To offer a customer a queued withdrawal
+instead, [take another route](/docs/earn/withdrawals#take-another-route). Before you
+handle retries, refresh or cancellation, read
+[integration details](/docs/earn/integration-details). To scope reads to each
+customer, see
 [one integration, many customers](/docs/earn/concepts#one-integration-many-customers).

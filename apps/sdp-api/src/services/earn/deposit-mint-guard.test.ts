@@ -260,7 +260,8 @@ describe("guardDepositMints", () => {
 
   it.each([
     ["error", "enabled", earnEnabledEnv],
-    ["info", "disabled", { ...env, SDP_RELEASE_CHANNEL: "stable" }],
+    // Stable serves Earn as a private preview (ADR 0005), so the guard runs there too.
+    ["error", "a private preview", { ...env, SDP_RELEASE_CHANNEL: "stable" }],
     ["error", "unreadable", env],
   ] as const)(
     "logs a skip at %s where Earn is %s when the cluster has no pool, never reading another",

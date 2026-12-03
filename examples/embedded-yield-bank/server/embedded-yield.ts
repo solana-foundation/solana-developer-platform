@@ -1,13 +1,14 @@
 import "server-only";
 
 import type { KeyPairSigner } from "@solana/kit";
-import { isPositiveDecimal } from "../src/lib/decimal";
+import { isPositiveDecimal } from "@/lib/decimal";
+import { canDeposit } from "@/lib/strategy";
 import type {
   DashboardData,
   SlippagePolicy,
   WithdrawalIntent,
   YieldStrategy,
-} from "../src/types";
+} from "@/types";
 import { getConfig, getDemoSigner, getFeePayerSigner } from "./env";
 import {
   operationsForSavingsStrategy,
@@ -15,7 +16,6 @@ import {
 } from "./operation-savings";
 import {
   belongsToStrategy,
-  canDeposit,
   isOpenPosition,
   pickSavingsStrategy,
   requireDepositMint,
@@ -90,6 +90,21 @@ export async function loadDashboard(): Promise<DashboardData> {
       checkedAt: new Date().toISOString(),
     },
   };
+}
+
+/**
+ * Read known operations in one SDP request, for watching work in flight
+ * without the full dashboard read. SDP drops IDs the demo wallet does not own.
+ *
+ * @param ids - Operation IDs the page is watching, at most 100.
+ * @returns The demo wallet's operations among them.
+ */
+export async function loadOperations(ids: readonly string[]) {
+  const owner = await getDemoSigner();
+  return new EmbeddedYieldClient(getConfig()).listOperations(
+    owner.address,
+    ids
+  );
 }
 
 async function getTransactionSigners(): Promise<{

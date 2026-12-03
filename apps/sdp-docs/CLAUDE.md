@@ -133,7 +133,8 @@ copyable source in MDX; do not depend on evaluated JSX to supply agent content.
 
 Earn guides say "choose a strategy" without recommending a provider. Filter
 examples by live availability and required capabilities, never provider name.
-Name a provider only to explain its specific behavior or show an API value.
+Name a provider only to explain its specific behavior or show an API value,
+and only while `EARN_SHELF` surfaces it (root `AGENTS.md`).
 
 ### CSS classes (for custom elements within pages)
 
@@ -372,8 +373,8 @@ second hidden core contract.
 
 Guides walk the `source.ownerAddress` flow only: the owner's wallet signs, and
 SDP never needs it registered. An SDP custody wallet (`source.walletId`) gets
-one note, at the end of the quickstart, and rows for its next actions (`submit`,
-`sign_in_provider`) in Integration details' table, which lists every
+one note at the end of the quickstart. The shared submit snippet supports its
+`submit` action by omitting signed bytes. Integration details' table lists every
 `nextAction.type` the operation schema allows. A claim that holds only for one
 source (who pays fees, when refresh and cancel work) names that source in a
 clause instead of walking the custody flow. Guides document the Earn API and
