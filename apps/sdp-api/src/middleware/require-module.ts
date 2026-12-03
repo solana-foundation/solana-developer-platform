@@ -68,7 +68,9 @@ export function isProjectProviderEntryInChannel(
   if (entry.family === "custody" && !isCustodyProviderOffered(c.env, entry.provider)) {
     return false;
   }
-  return isModuleInChannel(c, entry.family);
+  // The channel alone, never a private preview: `GET /v1/integrations` is public and its
+  // published schema lists only what the channel publishes (ADR 0005).
+  return isModuleAvailable(c.env, entry.family, rampProviderMaturity(c));
 }
 
 /** Refuses a request that names a module it may not use (see {@link isModuleInChannel}). */

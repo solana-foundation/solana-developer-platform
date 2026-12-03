@@ -241,6 +241,19 @@ async function setProviderOverrides(overrides: OrganizationProviderOverrides): P
   await setOrganizationProviderOverrides(getDb(env), ORGANIZATION_ID, overrides);
 }
 
+async function setPreviewModules(previewModules: string[]): Promise<void> {
+  const db = getDb(env);
+  const row = await db
+    .prepare("SELECT settings FROM organizations WHERE id = ?")
+    .bind(ORGANIZATION_ID)
+    .first<{ settings: string | null }>();
+  const settings = row?.settings ? JSON.parse(row.settings) : {};
+  await db
+    .prepare("UPDATE organizations SET settings = ? WHERE id = ?")
+    .bind(JSON.stringify({ ...settings, previewModules }), ORGANIZATION_ID)
+    .run();
+}
+
 async function seedActivePrivyConnection(environment: SdpEnvironment): Promise<void> {
   await seedUnreadPrivyWallet(getDb(env), {
     organizationId: ORGANIZATION_ID,
@@ -401,6 +414,19 @@ describe("GET /v1/integrations", () => {
       // The public document for this channel names no ramp or Earn provider it
       // leaves out (openapi/release-channel-values.ts), so the response omits them.
       expect(providers.filter((entry) => entry.family === "ramps")).toEqual([]);
+      expect(providers.filter((entry) => entry.family === "earn")).toEqual([]);
+    });
+
+    // A private preview never reaches this public endpoint: its published schema lists only
+    // what the channel publishes (ADR 0005).
+    it("omits Earn providers on stable even for an organization allowlisted for its preview", async () => {
+      await setPreviewModules(["earn"]);
+
+      const { providers } = await readIntegrations(
+        "sandbox",
+        deploymentEnv({ SDP_RELEASE_CHANNEL: "stable" })
+      );
+
       expect(providers.filter((entry) => entry.family === "earn")).toEqual([]);
     });
 

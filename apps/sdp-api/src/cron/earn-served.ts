@@ -17,8 +17,13 @@ export async function anyOrganizationInEarnPreview(env: Env): Promise<boolean> {
       `SELECT 1 AS allowlisted
          FROM organizations
         WHERE status IN (${STATUS_PLACEHOLDERS})
-          AND NULLIF(settings, '') IS NOT NULL
-          AND (settings::jsonb -> 'previewModules') @> jsonb_build_array(?::text)
+          -- A malformed settings row (migration 0055 left them in place) reads as no allowlist
+          -- rather than aborting the query for every organization.
+          AND CASE
+                WHEN NULLIF(settings, '') IS NOT NULL AND pg_input_is_valid(settings, 'jsonb')
+                  THEN (settings::jsonb -> 'previewModules') @> jsonb_build_array(?::text)
+                ELSE false
+              END
         LIMIT 1`
     )
     .bind(...ORGANIZATION_STATUSES_THAT_MAY_AUTHENTICATE, "earn")

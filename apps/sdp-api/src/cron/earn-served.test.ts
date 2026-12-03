@@ -59,6 +59,18 @@ describe("Earn crons under a private preview (ADR 0005)", () => {
     expect(await anyOrganizationInEarnPreview(stable)).toBe(false);
   });
 
+  it("reads past a malformed settings row to an allowlisted organization", async () => {
+    await seedOrganization();
+    await getDb(stable)
+      .prepare(
+        "INSERT INTO organizations (id, name, slug, tier, status, settings) VALUES ('org_earn_served_malformed', 'Malformed', 'earn-served-malformed', 'enterprise', 'active', '{not json')"
+      )
+      .run();
+    expect(await anyOrganizationInEarnPreview(stable)).toBe(false);
+    await setSettings({ previewModules: ["earn"] });
+    expect(await anyOrganizationInEarnPreview(stable)).toBe(true);
+  });
+
   it("skips a preview run while no organization is allowlisted, and runs once one is", async () => {
     await seedOrganization();
     const run = vi.fn(async () => {});
