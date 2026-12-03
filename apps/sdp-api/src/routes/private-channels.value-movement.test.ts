@@ -37,9 +37,18 @@ const { createChannelDepositMock, createChannelWithdrawalMock, resolveGatewayAut
     createChannelWithdrawalMock: vi.fn(),
     resolveGatewayAuthMock: vi.fn(),
   }));
-// Counts the custody signers built for the source wallet.
-const getProviderSigner = walletSignerModule.walletSigner;
-const providerSignerMock = vi.spyOn(walletSignerModule, "walletSigner");
+// Counts the custody signers built for the source wallet, and still builds the real one.
+const providerSignerMock = vi.fn<(input: walletSignerModule.WalletSignerInput) => void>();
+const buildWalletSignerFactory = walletSignerModule.walletSignerFactory;
+const walletSignerFactorySpy = vi
+  .spyOn(walletSignerModule, "walletSignerFactory")
+  .mockImplementation((setup) => {
+    const makeSigner = buildWalletSignerFactory(setup);
+    return async (input) => {
+      providerSignerMock(input);
+      return makeSigner(input);
+    };
+  });
 const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
 vi.mock("@sdp/types/release-channels", async (importOriginal) => {
@@ -499,7 +508,7 @@ describe("Private Channels — deposit and withdrawal access", () => {
   installClusterRpcStub();
 
   afterAll(() => {
-    providerSignerMock.mockRestore();
+    walletSignerFactorySpy.mockRestore();
     env.PRIVY_APP_ID = originalPrivy.appId;
     env.PRIVY_APP_SECRET = originalPrivy.appSecret;
   });
@@ -510,7 +519,7 @@ describe("Private Channels — deposit and withdrawal access", () => {
     env.PRIVATE_CHANNELS_ENABLED = "true";
     env.PRIVY_APP_ID = "pc-value-app";
     env.PRIVY_APP_SECRET = "pc-value-secret";
-    providerSignerMock.mockReset().mockImplementation(getProviderSigner);
+    providerSignerMock.mockReset();
     await seedTestDatabase(env);
     await seedRouteState();
     CLERK_TOKEN = await signSeededClerkMember(env, getDb(env), ACTOR_USER_ID, ORGANIZATION_ID);

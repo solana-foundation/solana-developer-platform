@@ -430,8 +430,7 @@ describe("retained proposal recovery waist", () => {
   it("rejects a different tenant before decrypting retained credentials", async () => {
     const controller = await new CustodyRuntimeTargets(
       getDb(env),
-      testEnv,
-      new Map()
+      testEnv
     ).getTransferProposalRecoveryForWalletRecord(
       "another-organization",
       projectId,

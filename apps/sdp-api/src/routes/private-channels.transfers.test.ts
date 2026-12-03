@@ -30,9 +30,18 @@ const { createChannelTransferMock, resolveGatewayAuthMock } = vi.hoisted(() => (
   createChannelTransferMock: vi.fn(),
   resolveGatewayAuthMock: vi.fn(),
 }));
-// Counts the custody signers built for the source wallet.
-const getProviderSigner = walletSignerModule.walletSigner;
-const providerSignerMock = vi.spyOn(walletSignerModule, "walletSigner");
+// Counts the custody signers built for the source wallet, and still builds the real one.
+const providerSignerMock = vi.fn<(input: walletSignerModule.WalletSignerInput) => void>();
+const buildWalletSignerFactory = walletSignerModule.walletSignerFactory;
+const walletSignerFactorySpy = vi
+  .spyOn(walletSignerModule, "walletSignerFactory")
+  .mockImplementation((setup) => {
+    const makeSigner = buildWalletSignerFactory(setup);
+    return async (input) => {
+      providerSignerMock(input);
+      return makeSigner(input);
+    };
+  });
 const providerFetch = vi.fn<typeof fetch>();
 const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
 
@@ -497,7 +506,7 @@ describe("Private Channels — transfer access and routes", () => {
   installClusterRpcStub();
 
   afterAll(() => {
-    providerSignerMock.mockRestore();
+    walletSignerFactorySpy.mockRestore();
     env.PRIVY_APP_ID = originalPrivy.appId;
     env.PRIVY_APP_SECRET = originalPrivy.appSecret;
   });
@@ -517,7 +526,6 @@ describe("Private Channels — transfer access and routes", () => {
     resolveGatewayAuthMock.mockReset();
     providerSignerMock.mockReset();
     createChannelTransferMock.mockResolvedValue(transferDto({}));
-    providerSignerMock.mockImplementation(getProviderSigner);
     providerFetch
       .mockReset()
       .mockImplementation(async () =>
