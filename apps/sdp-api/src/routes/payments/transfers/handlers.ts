@@ -322,7 +322,7 @@ async function assertRampDepositFunded(
   const account = await resolveSourceTokenAccount(
     address(operation.sourceWallet.publicKey),
     mint,
-    tokenProgram
+    paymentMint
   );
   const source = { ...account, ...paymentMint };
   const needed = toBaseUnits(operation.amount);

@@ -6,13 +6,17 @@ import {
   type Address,
   address,
   createNoopSigner,
+  fetchEncodedAccount,
   type JsonParsedTokenAccount,
   type TransactionSigner,
 } from "@solana/kit";
 import {
+  AccountState,
+  decodeToken,
   findAssociatedTokenPda,
   getCreateAssociatedTokenIdempotentInstruction,
   getTransferCheckedInstruction,
+  type Token,
 } from "@solana-program/token-2022";
 import { badRequest } from "@/lib/errors";
 import {
@@ -34,7 +38,10 @@ interface GetSplTokenBalancesOptions {
   abortSignal?: AbortSignal;
 }
 
-/** The token account an SPL transfer sends from: the owner's largest one for the mint. */
+/**
+ * The token account an SPL transfer sends from: the owner's associated token account for the
+ * mint. SDP holds, reads and sends SPL tokens only through that account.
+ */
 export interface SourceTokenAccount {
   tokenAccount: Address;
   decimals: number;
@@ -90,15 +97,30 @@ function parseTokenAmountInfo(info: JsonParsedTokenAccount): {
   };
 }
 
-export async function getSplTokenBalances(
+/**
+ * Whether `tokenAccount` is `owner`'s associated token account for `mint` under `tokenProgram`.
+ * Derives the address; reads nothing.
+ */
+async function isAssociatedTokenAccount(
+  tokenAccount: string,
+  owner: Address,
+  mint: Address,
+  tokenProgram: Address
+): Promise<boolean> {
+  const [ata] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
+  return ata === tokenAccount;
+}
+
+/**
+ * The owner's associated token accounts, from one `getTokenAccountsByOwner` per token program
+ * (the reads discover the mints; independent, so neither waits). SDP holds tokens only in the
+ * associated token account, so any other token account the owner holds is left out.
+ */
+async function readOwnerAssociatedTokenAccounts(
   rpc: SolanaRpc,
   owner: Address,
-  options?: GetSplTokenBalancesOptions
-): Promise<
-  Array<{ token: string; mint: string; amount: string; uiAmount: string; decimals: number }>
-> {
-  const balancesByMint = new Map<string, { amount: bigint; decimals: number; uiAmount: string }>();
-  // One read per token program, independent of each other, so neither waits.
+  options?: { minContextSlot?: bigint; abortSignal?: AbortSignal }
+): Promise<Array<{ tokenAccount: Address; info: JsonParsedTokenAccount }>> {
   const responses = await Promise.all(
     SPL_TOKEN_PROGRAM_IDS.map((programId) =>
       rpc
@@ -114,84 +136,125 @@ export async function getSplTokenBalances(
         .send({ abortSignal: options?.abortSignal })
     )
   );
+  const candidates = responses.flatMap((response, index) =>
+    response.value.map((account) => ({
+      programId: SPL_TOKEN_PROGRAM_IDS[index] ?? SPL_TOKEN_PROGRAM_ID,
+      pubkey: account.pubkey,
+      info: account.account.data.parsed.info,
+    }))
+  );
+  const isAta = await Promise.all(
+    candidates.map(({ pubkey, info, programId }) =>
+      isAssociatedTokenAccount(pubkey, owner, info.mint, programId)
+    )
+  );
+  return candidates
+    .filter((_, index) => isAta[index])
+    .map(({ pubkey, info }) => ({
+      tokenAccount: assertValidAddress(pubkey, "tokenAccount"),
+      info,
+    }));
+}
 
-  for (const response of responses) {
-    for (const account of response.value) {
-      const parsed = parseTokenAmountInfo(account.account.data.parsed.info);
-      if (parsed.amount <= 0n) {
-        continue;
-      }
+/**
+ * The owner's SPL balances: what each associated token account holds, one per mint. Tokens in
+ * any other token account are not counted.
+ */
+export async function getSplTokenBalances(
+  rpc: SolanaRpc,
+  owner: Address,
+  options?: GetSplTokenBalancesOptions
+): Promise<
+  Array<{ token: string; mint: string; amount: string; uiAmount: string; decimals: number }>
+> {
+  const accounts = await readOwnerAssociatedTokenAccounts(rpc, owner, options);
 
-      const existing = balancesByMint.get(parsed.mint);
-      if (existing) {
-        existing.amount += parsed.amount;
-        continue;
-      }
-
-      balancesByMint.set(parsed.mint, {
-        amount: parsed.amount,
-        decimals: parsed.decimals,
-        uiAmount: parsed.uiAmount,
-      });
-    }
-  }
-
-  return Array.from(balancesByMint.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([mint, balance]) => ({
-      token: resolveTokenLabel(mint, options?.tokenLabelsByMint),
-      mint,
+  return accounts
+    .map(({ info }) => parseTokenAmountInfo(info))
+    .filter((balance) => balance.amount > 0n)
+    .sort((a, b) => a.mint.localeCompare(b.mint))
+    .map((balance) => ({
+      token: resolveTokenLabel(balance.mint, options?.tokenLabelsByMint),
+      mint: balance.mint,
       amount: balance.amount.toString(),
       uiAmount: balance.uiAmount,
       decimals: balance.decimals,
     }));
 }
 
+/** The owner's associated token accounts' addresses; no other token account is included. */
 export async function getSplTokenAccountAddresses(
   rpc: SolanaRpc,
   owner: Address
 ): Promise<Address[]> {
-  const addresses: Address[] = [];
-  const seen = new Set<string>();
-  const responses = await Promise.all(
-    SPL_TOKEN_PROGRAM_IDS.map((programId) =>
-      rpc
-        .getTokenAccountsByOwner(
-          owner,
-          { programId },
-          { encoding: "jsonParsed", commitment: "confirmed" }
-        )
-        .send()
-    )
-  );
-
-  for (const response of responses) {
-    for (const account of response.value) {
-      if (seen.has(account.pubkey)) {
-        continue;
-      }
-
-      const tokenAccount = assertValidAddress(account.pubkey, "tokenAccount");
-      seen.add(tokenAccount);
-      addresses.push(tokenAccount);
-    }
-  }
-
-  return addresses;
+  const accounts = await readOwnerAssociatedTokenAccounts(rpc, owner);
+  return accounts.map(({ tokenAccount }) => tokenAccount);
 }
 
-export async function resolveSourceTokenAccount(
+/** The owner's associated token account for a mint, as one read found it. */
+export interface OwnerTokenAccount {
+  tokenAccount: Address;
+  /** Base units it held when read. */
+  amount: bigint;
+  frozen: boolean;
+}
+
+/**
+ * Reads `owner`'s associated token account for `mint`: the address is derived with the mint's
+ * token program (no RPC), then one `getAccountInfo`. SDP holds, reads and sends SPL tokens only
+ * through this account and never scans the owner's other token accounts.
+ *
+ * @param owner - The wallet address.
+ * @param mint - The SPL mint.
+ * @param tokenProgram - The program that owns the mint (SPL Token or Token-2022).
+ * @returns The account, or null when no token account is at the address.
+ * @throws AppError `BAD_REQUEST` when the address holds an account another program owns, or a
+ *   token account whose mint or owner is not this wallet's.
+ */
+export async function readOwnerAssociatedTokenAccount(
   owner: Address,
   mint: Address,
   tokenProgram: Address
-): Promise<SourceTokenAccount> {
-  const selected = await findSourceTokenAccount(owner, mint, tokenProgram);
+): Promise<OwnerTokenAccount | null> {
+  const [tokenAccount] = await findAssociatedTokenPda({ owner, mint, tokenProgram });
+  const account = await fetchEncodedAccount(createClusterRpc(), tokenAccount, {
+    commitment: "confirmed",
+  });
+  if (!account.exists || !holdsTokenAccount(account.programAddress)) return null;
 
-  if (!selected) {
-    throw badRequest("Source wallet has no token account for this mint");
+  // Legacy and Token-2022 token accounts share the base layout; the decoder reads both.
+  let data: Token;
+  try {
+    data = decodeToken(account).data;
+  } catch {
+    throw badRequest("The source wallet's associated token account data is invalid");
   }
+  // A legacy token account's owner can be reassigned; the wallet can no longer sign for it then.
+  if (data.mint !== mint || data.owner !== owner) {
+    throw badRequest("The source wallet's associated token account belongs to another owner");
+  }
+  return { tokenAccount, amount: data.amount, frozen: data.state === AccountState.Frozen };
+}
 
-  return selected;
+/**
+ * The account an SPL send spends from: the owner's associated token account for the mint, in
+ * one read. There is no fallback to any other token account.
+ *
+ * @param owner - The source wallet address.
+ * @param mint - The SPL mint.
+ * @param paymentMint - The mint's token program and decimals.
+ * @throws AppError `BAD_REQUEST` when the wallet has no associated token account for the mint.
+ */
+export async function resolveSourceTokenAccount(
+  owner: Address,
+  mint: Address,
+  paymentMint: Pick<PaymentMint, "tokenProgram" | "decimals">
+): Promise<SourceTokenAccount> {
+  const account = await readOwnerAssociatedTokenAccount(owner, mint, paymentMint.tokenProgram);
+  if (account === null) {
+    throw badRequest("Source wallet has no associated token account for this mint");
+  }
+  return { ...account, decimals: paymentMint.decimals };
 }
 
 export async function resolveSourceTokenAccountOrAta(
@@ -209,7 +272,7 @@ export async function resolveSourceTokenAccountOrAta(
   return {
     tokenAccount,
     decimals: paymentMint.decimals,
-    exists: holdsTokenAccount(tokenAccountInfo),
+    exists: holdsTokenAccount(tokenAccountInfo?.owner ?? null),
   };
 }
 
@@ -223,9 +286,9 @@ const SYSTEM_PROGRAM_ID = address("11111111111111111111111111111111");
  * the idempotent ATA create adopts it. An account any other program owns is
  * refused rather than treated as the source.
  */
-function holdsTokenAccount(info: Awaited<ReturnType<typeof getAccountInfo>>): boolean {
-  if (info === null || info.owner === SYSTEM_PROGRAM_ID) return false;
-  if (SPL_TOKEN_PROGRAM_IDS.some((programId) => programId === info.owner)) return true;
+function holdsTokenAccount(programOwner: Address | null): boolean {
+  if (programOwner === null || programOwner === SYSTEM_PROGRAM_ID) return false;
+  if (SPL_TOKEN_PROGRAM_IDS.some((programId) => programId === programOwner)) return true;
   throw badRequest(
     "The source wallet's token account address holds an account another program owns"
   );
@@ -234,7 +297,7 @@ function holdsTokenAccount(info: Awaited<ReturnType<typeof getAccountInfo>>): bo
 /**
  * Build the standard SPL transfer instruction pair: an idempotent ATA
  * creation for the destination (rent paid by `ataRentPayer`) followed by a
- * transferChecked from the authority's largest token account.
+ * transferChecked from the authority's associated token account.
  */
 export async function buildSplTransferInstructions(input: {
   authority: TransactionSigner;
@@ -248,11 +311,7 @@ export async function buildSplTransferInstructions(input: {
   let source = input.source;
   if (source === undefined) {
     const mint = await loadPaymentMint(input.mint);
-    const account = await resolveSourceTokenAccount(
-      input.authority.address,
-      input.mint,
-      mint.tokenProgram
-    );
+    const account = await resolveSourceTokenAccount(input.authority.address, input.mint, mint);
     source = { ...account, ...mint };
   }
   const { tokenProgram } = source;
@@ -288,38 +347,4 @@ export async function buildSplTransferInstructions(input: {
       { programAddress: tokenProgram }
     ),
   };
-}
-
-async function findSourceTokenAccount(
-  owner: Address,
-  mint: Address,
-  tokenProgram: Address
-): Promise<SourceTokenAccount | null> {
-  const response = await createClusterRpc()
-    .getTokenAccountsByOwner(
-      owner,
-      { programId: tokenProgram },
-      { encoding: "jsonParsed", commitment: "confirmed" }
-    )
-    .send();
-  let selected: SourceTokenAccount | null = null;
-
-  for (const account of response.value) {
-    const parsed = parseTokenAmountInfo(account.account.data.parsed.info);
-    if (parsed.mint !== mint) {
-      continue;
-    }
-
-    const tokenAccount = assertValidAddress(account.pubkey, "sourceToken");
-    if (selected === null || parsed.amount > selected.amount) {
-      selected = {
-        tokenAccount,
-        decimals: parsed.decimals,
-        amount: parsed.amount,
-        frozen: account.account.data.parsed.info.state === "frozen",
-      };
-    }
-  }
-
-  return selected;
 }
