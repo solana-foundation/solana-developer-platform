@@ -17,14 +17,14 @@ import {
 } from "@solana/kit";
 import { badRequest, conflict } from "@/lib/errors";
 import type { MoneyAdmissionDecision } from "@/lib/money-admission";
-import type { CustodyProposals } from "./admitted-signer";
+import { type CustodyProposals, proposalsOf } from "./admitted-signer";
 import {
   type ProposalAccess,
   ProposalNotSentError,
+  proposalClient,
   refuseMismatchedAnswer,
   rethrowProposalAdmissionError,
 } from "./admitted-transfer-proposer";
-import { createFireblocksProposalsFromCredential } from "./provider-adapter-factory";
 import { assertWalletMovementAdmitted } from "./signer-admission";
 
 /** Normalized progress for a sign-only transaction proposal; chain settlement is elsewhere. */
@@ -42,12 +42,9 @@ export interface TransactionProposalObservation {
  */
 export type ProposalsForAccess = (access: ProposalAccess) => Promise<CustodyProposals>;
 
-const fireblocksProposals: ProposalsForAccess = (access) =>
-  createFireblocksProposalsFromCredential(
-    { apiKey: access.apiKey, apiSecretPem: access.apiSecretPem },
-    // The proposer decides admission from live rows immediately before each create.
-    async () => {}
-  );
+const fireblocksProposals: ProposalsForAccess = async (access) =>
+  // The proposer decides admission from live rows immediately before each create.
+  proposalsOf(await proposalClient(access, async () => {}));
 
 /** Provider-neutral transaction proposal capability. It never broadcasts. */
 export interface CustodyTransactionProposer {

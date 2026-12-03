@@ -97,7 +97,7 @@ async function queryWalletSummaries(
     return [];
   }
   const actor = resolveActor(c);
-  const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env, new Map()).listWallets({
+  const wallets = await new CustodyRuntimeTargets(getDb(c.env), c.env).listWallets({
     organizationId: actor.organizationId,
     projectId: filters.projectId,
     provider: filters.provider,
@@ -118,7 +118,7 @@ export async function findProjectOperationalWallet(
   allowRecordIdAlias = false
 ) {
   const actor = resolveActor(c);
-  return new CustodyRuntimeTargets(getDb(c.env), c.env, new Map()).findOperationalWallet({
+  return new CustodyRuntimeTargets(getDb(c.env), c.env).findOperationalWallet({
     organizationId: actor.organizationId,
     projectId: requireProjectId(c),
     walletId,
@@ -300,11 +300,7 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
 
   try {
     if (body.connectionId !== undefined) {
-      const wallet = await new CustodyRuntimeTargets(
-        getDb(c.env),
-        c.env,
-        new Map()
-      ).createConnectionWallet({
+      const wallet = await new CustodyRuntimeTargets(getDb(c.env), c.env).createConnectionWallet({
         auditContext: c,
         creationReason: "wallet_api",
         organizationId: actor.organizationId,
@@ -380,7 +376,7 @@ export const deleteWallet = async (c: ValidatedBodyContext<typeof deleteWalletSc
   const signingService = signingServiceModule.createSigningService(c.env, getRequestTenantScope(c));
 
   try {
-    const targets = new CustodyRuntimeTargets(getDb(c.env), c.env, new Map());
+    const targets = new CustodyRuntimeTargets(getDb(c.env), c.env);
     const ownedWallet = await targets.findOwnedWalletForMutation({
       organizationId: actor.organizationId,
       projectId,
@@ -671,7 +667,7 @@ export const getPublicKey = async (c: AppContext) => {
   const requestedWalletId = c.req.query("walletId");
 
   const signingService = signingServiceModule.createSigningService(c.env, getRequestTenantScope(c));
-  const runtimeTargets = new CustodyRuntimeTargets(getDb(c.env), c.env, new Map());
+  const runtimeTargets = new CustodyRuntimeTargets(getDb(c.env), c.env);
 
   try {
     const walletId = requestedWalletId?.trim();
