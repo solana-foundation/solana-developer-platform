@@ -193,7 +193,7 @@ export class CustodyConfigStore implements SigningConfigStore {
     provider: SigningProviderType;
     configJson: object;
     wallet?: CreateWalletParams;
-  }): Promise<{ configId: string }> {
+  }): Promise<{ configId: string; inserted: boolean }> {
     const { encryptedConfig, encryptionVersion } = await this.encryptConfigJson(
       params.orgId,
       JSON.stringify(params.configJson)
@@ -210,7 +210,7 @@ export class CustodyConfigStore implements SigningConfigStore {
           encryptedConfig,
           encryptionVersion
         )
-        .first<{ id: string }>();
+        .first<{ id: string; inserted: boolean }>();
 
       if (!row) {
         throw new Error("Failed to upsert custody config");
@@ -235,7 +235,7 @@ export class CustodyConfigStore implements SigningConfigStore {
           .run();
       }
 
-      return { configId: row.id };
+      return { configId: row.id, inserted: row.inserted };
     });
   }
 
@@ -246,7 +246,8 @@ export class CustodyConfigStore implements SigningConfigStore {
    * it exists, so concurrent initializations race-resolve to one row and an
    * archived row never blocks a fresh config for the same provider. The
    * predicate is SQL text because index inference needs a literal to prove
-   * against the index predicate.
+   * against the index predicate. `inserted` is true only when this statement
+   * created the row: a row it updated carries this transaction's id in `xmax`.
    */
   private buildConfigUpsertSql(): string {
     return `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
@@ -257,7 +258,7 @@ export class CustodyConfigStore implements SigningConfigStore {
          encryption_version = EXCLUDED.encryption_version,
          status = 'active',
          updated_at = datetime('now')
-       RETURNING id`;
+       RETURNING id, (xmax = 0) AS inserted`;
   }
 
   private async encryptConfigJson(

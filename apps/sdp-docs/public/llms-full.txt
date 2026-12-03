@@ -2628,7 +2628,7 @@ Source: https://platform.solana.com/docs/reference/api/wallets/create-wallet
 
 `POST /v1/wallets`
 
-A body naming both, or neither, is rejected with `400`.
+A body naming both, or neither, is rejected with `400`. A provider whose Managed custody has no setup step gets the project's Managed config from its first create, under the same checks setup runs; any other provider without one returns `404`.
 
 With an `Idempotency-Key`, SDP never records a second wallet for one key: a retry returns the wallet an earlier attempt recorded, even after the 24-hour key window. A provider that accepts a request id also receives one derived from the key.
 
@@ -41259,6 +41259,8 @@ A connection signs only with its current credentials. If you rotate or remove th
 #### 1. Set up the provider in the dashboard
 
 Setting up a custody provider takes `wallets.configure`, and no API key can hold a `configure` action. An organization admin sets it up once per project, signed in to the dashboard (see the **Dashboard** tab), which calls `POST /v1/wallets/managed-signing/initialize-with-wallet` with that session. The same call with an API key returns `403 INSUFFICIENT_PERMISSIONS` with `details.action` set to `wallets.configure`.
+
+SDP's Fireblocks account (Managed) has no setup step, and the setup call refuses it with `400`. Create its wallets with `POST /v1/wallets` and `"provider": "fireblocks"`, using an API key that holds `wallets.manage`. The project's first such wallet sets up SDP's Fireblocks account for the project.
 
 Production projects take only your own provider account. `POST /v1/wallets/managed-signing/initialize-with-wallet` sets up SDP's account of the provider (Managed custody), so in a Production project it returns `403` with `details.reason` set to `custody_mode_not_allowed`. Connect your own account to the project in the dashboard instead. Then create wallets in that connection with `connectionId`, using an API key that holds `wallets.manage`:
 

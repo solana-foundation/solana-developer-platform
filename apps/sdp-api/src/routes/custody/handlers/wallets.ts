@@ -23,6 +23,7 @@ import { getAuth, requireProjectId, walletAccessAllows } from "@/lib/auth";
 import {
   AppError,
   badRequest,
+  idempotencyKeyReused,
   internalError,
   providerUnavailable,
   serviceUnavailable,
@@ -48,6 +49,7 @@ import { withIssuedTokenLabels } from "@/routes/payments/token-accounts";
 import { resolveIssuedTokenLabelsByMint } from "@/routes/payments/token-labels";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
+import { logManagedProviderConnected } from "@/services/custody/provider-connected-audit";
 import {
   CustodyRuntimeTargets,
   type CustodyRuntimeWalletProjection,
@@ -314,12 +316,23 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
       return created(c, { wallet } satisfies CustodyWalletResponse);
     }
 
-    const wallet = await signingService.createWallet(actor.organizationId, projectId, {
-      provider: body.provider,
-      label: body.label,
-      purpose: body.purpose,
-      idempotency,
-    });
+    const { wallet, connectedConfigId } = await signingService.createWallet(
+      actor.organizationId,
+      projectId,
+      {
+        provider: body.provider,
+        label: body.label,
+        purpose: body.purpose,
+        idempotency,
+      }
+    );
+    if (connectedConfigId !== null) {
+      await logManagedProviderConnected(c, {
+        configId: connectedConfigId,
+        provider: body.provider,
+        projectId,
+      });
+    }
 
     const response: CustodyWalletResponse = {
       wallet: {
@@ -347,7 +360,7 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
           // Another request's row: refused unstored, so that request's own retry
           // is still answered from it.
           markIdempotencyRecordMismatch(c);
-          throw new AppError("IDEMPOTENCY_KEY_REUSED");
+          throw idempotencyKeyReused();
         }
         return replay.respond();
       }

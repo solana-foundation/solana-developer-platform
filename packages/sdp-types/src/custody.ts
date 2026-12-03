@@ -33,6 +33,22 @@ export const CUSTODY_PROVIDERS = [
 export type CustodyProvider = (typeof CUSTODY_PROVIDERS)[number];
 export type ManagedCustodyProvider = Exclude<CustodyProvider, "local">;
 
+/**
+ * Managed providers with no setup step: the project's first wallet create for
+ * one makes its Managed config, and the setup endpoint does not accept it.
+ */
+export const MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP = [
+  "fireblocks",
+] as const satisfies readonly ManagedCustodyProvider[];
+export type ManagedCustodyProviderWithoutSetup =
+  (typeof MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP)[number];
+
+export function isManagedCustodyProviderWithoutSetup(
+  provider: CustodyProvider
+): provider is ManagedCustodyProviderWithoutSetup {
+  return MANAGED_CUSTODY_PROVIDERS_WITHOUT_SETUP.some((withoutSetup) => withoutSetup === provider);
+}
+
 /** Whose provider account an integration runs under: the deployment's own (`managed`) or one the project supplied (`byok`). */
 export const PROVIDER_MODES = ["managed", "byok"] as const;
 export type ProviderMode = (typeof PROVIDER_MODES)[number];
@@ -544,10 +560,6 @@ export const INACTIVE_CUSTODY_CONFIG_STATUSES: readonly InactiveCustodyConfigSta
   );
 export type CustodyWalletStatus = "active" | "inactive";
 
-export interface FireblocksCustodyOptions {
-  provider: "fireblocks";
-}
-
 export interface PrivyCustodyOptions {
   provider: "privy";
 }
@@ -580,11 +592,6 @@ export interface UtilaCustodyOptions {
 
 export interface InitializeLocalSigningRequest {
   provider: "local";
-  projectId?: string;
-  walletLabel?: string;
-}
-
-export interface InitializeFireblocksSigningRequest extends FireblocksCustodyOptions {
   projectId?: string;
   walletLabel?: string;
 }
@@ -626,7 +633,6 @@ export interface InitializeUtilaSigningRequest extends UtilaCustodyOptions {
 
 export type InitializeSigningRequest =
   | InitializeLocalSigningRequest
-  | InitializeFireblocksSigningRequest
   | InitializePrivySigningRequest
   | InitializeCoinbaseCdpSigningRequest
   | InitializeParaSigningRequest

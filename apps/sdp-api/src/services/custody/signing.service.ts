@@ -7,7 +7,6 @@
 
 import {
   normalizeCoinbaseCdpWalletId,
-  normalizeFireblocksWalletId,
   normalizeIbmHavenWalletId,
   normalizeParaWalletId,
   normalizePrivyWalletId,
@@ -19,9 +18,8 @@ import {
   createIbmHavenApiClient,
   normalizeDfnsWalletId,
 } from "@sdp/custody/providers/dfns/client";
-import { readFireblocksVaultAddress } from "@sdp/custody/providers/fireblocks/credential";
 import { SigningError } from "@sdp/custody/signing";
-import type { CustodyProvider } from "@sdp/types/custody";
+import { type CustodyProvider, isManagedCustodyProviderWithoutSetup } from "@sdp/types/custody";
 import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import { getBase58Codec } from "@solana/codecs";
 import type { Address, TransactionSigner } from "@solana/kit";
@@ -29,7 +27,6 @@ import { createKeyPairSignerFromPrivateKeyBytes } from "@solana/signers";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded } from "@/db/postgres-utils";
 import { AppError } from "@/lib/errors";
-import { deriveProviderRequestId } from "@/lib/idempotency";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
@@ -51,7 +48,6 @@ import {
   type FireblocksProviderConfig,
   type IbmHavenProviderConfig,
   type LocalProviderConfig,
-  managedFireblocksCredential,
   type ParaProviderConfig,
   type PrivyProviderConfig,
   parseConfigRecord,
@@ -71,6 +67,7 @@ import {
 import {
   assertCustodyProviderAvailable,
   assertCustodyProviderEnabled,
+  assertCustodySetupAdmitted,
   assertManagedCustodyUseAllowed,
 } from "@/services/provider-availability.service";
 import {
@@ -115,14 +112,6 @@ export interface SigningConfiguration {
  */
 export interface InitLocalSigningOptions {
   /** Optional label for the root wallet */
-  walletLabel?: string;
-}
-
-/**
- * Options for initializing org signing with Fireblocks provider.
- */
-export interface InitFireblocksSigningOptions {
-  orgSlug: string;
   walletLabel?: string;
 }
 
@@ -189,6 +178,12 @@ export interface InitSigningResult {
   configId: string;
   publicKey: Address;
   walletId: string;
+}
+
+export interface CreatedConfigWallet {
+  wallet: CustodyConfigWallet;
+  /** The config this create made for a provider with no setup step; `null` when it already existed. */
+  connectedConfigId: string | null;
 }
 
 type ReusableSigningProvider = "privy" | "coinbase_cdp" | "para" | "turnkey" | "utila";
@@ -449,57 +444,6 @@ export class SigningService {
       walletId: keypair.address,
       publicKey: keypair.address,
       walletLabel: options?.walletLabel ?? "Root Signing Wallet",
-    });
-  }
-
-  /**
-   * Initialize signing for an organization with Fireblocks provider.
-   *
-   * @param orgId - Organization ID
-   * @param projectId - The project that owns the config
-   * @param options - Fireblocks configuration
-   * @returns The new config ID, public key, and wallet ID
-   */
-  async initializeFireblocksSigning(
-    orgId: string,
-    projectId: string,
-    options: InitFireblocksSigningOptions
-  ): Promise<InitSigningResult> {
-    // Check if an active config already exists for this provider.
-    const existing = await this.configStore.findActiveByProvider(orgId, projectId, "fireblocks");
-    if (existing) {
-      throw new SigningError(
-        `Signing already initialized for org ${orgId} project ${projectId}`,
-        "ALREADY_INITIALIZED"
-      );
-    }
-
-    // Provisioned after the check above, under a key that is one per project: a retry after a
-    // crash, or a setup racing this one, gets the same vault back instead of a second one.
-    const credential = managedFireblocksCredential(this.env);
-    const { vaultAccountId } = await custodyProvisioning.provisionFireblocksVaultAccount(this.env, {
-      orgId,
-      orgSlug: options.orgSlug,
-      idempotencyKey: deriveProviderRequestId(
-        ["managed_fireblocks_setup", orgId, projectId],
-        "primary_vault"
-      ),
-      apiKey: credential.apiKey,
-      apiSecretPem: credential.apiSecretPem,
-    });
-
-    const configJson: FireblocksProviderConfig = { provider: "fireblocks" };
-
-    const publicKey = await readFireblocksVaultAddress(credential, vaultAccountId);
-    const walletId = normalizeFireblocksWalletId(vaultAccountId);
-
-    return this.persistInitializedProvider({
-      orgId,
-      projectId,
-      configJson,
-      walletId,
-      publicKey,
-      walletLabel: options.walletLabel ?? "Fireblocks Vault",
     });
   }
 
@@ -881,6 +825,8 @@ export class SigningService {
   /**
    * Provision a new wallet under the project's Managed config for the named provider.
    * A project holds one active config per provider, so the provider names it exactly.
+   * A provider with no setup step gets that config from its first create, under the
+   * setup gate; racing first creates converge on one config row.
    *
    * Providers that support wallet lifecycle are controlled by provider capability flags.
    *
@@ -892,7 +838,7 @@ export class SigningService {
    * @param params.purpose - What the wallet is for.
    * @param params.idempotency - A keyed request's derived request id (sent to
    *   providers that dedupe on one) and fingerprint, recorded on the row.
-   * @returns The persisted config wallet.
+   * @returns The persisted config wallet, and the config's id when this create made it.
    */
   async createWallet(
     orgId: string,
@@ -903,19 +849,17 @@ export class SigningService {
       purpose: WalletPurpose;
       idempotency?: CustodyWalletIdempotency | null;
     }
-  ): Promise<CustodyConfigWallet> {
+  ): Promise<CreatedConfigWallet> {
     await this.assertManagedModeAdmitted({
       organizationId: orgId,
       projectId,
       provider: params.provider,
     });
-    const config = await this.configStore.findActiveByProvider(orgId, projectId, params.provider);
-    if (!config) {
-      throw new SigningError(
-        `Custody not initialized for provider: ${params.provider}`,
-        "NOT_FOUND"
-      );
-    }
+    const { config, connectedConfigId } = await this.resolveWalletConfig(
+      orgId,
+      projectId,
+      params.provider
+    );
     await this.assertManagedProviderEnabled(config);
 
     assertCustodyProviderCanCreateWallet(config.provider);
@@ -961,7 +905,39 @@ export class SigningService {
       );
     }
 
-    return wallet;
+    return { wallet, connectedConfigId };
+  }
+
+  private async resolveWalletConfig(
+    orgId: string,
+    projectId: string,
+    provider: SigningConfiguration["provider"]
+  ): Promise<{ config: SigningConfigRecord; connectedConfigId: string | null }> {
+    const existing = await this.configStore.findActiveByProvider(orgId, projectId, provider);
+    if (existing) {
+      return { config: existing, connectedConfigId: null };
+    }
+    if (!isManagedCustodyProviderWithoutSetup(provider)) {
+      throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
+    }
+    await assertCustodySetupAdmitted(this.env, getDb(this.env), {
+      organizationId: orgId,
+      projectId,
+      provider,
+      mode: "managed",
+    });
+    const configJson: FireblocksProviderConfig = { provider };
+    const { configId, inserted } = await this.configStore.saveProviderConfig({
+      orgId,
+      projectId,
+      provider,
+      configJson,
+    });
+    const config = await this.configStore.findActiveByProvider(orgId, projectId, provider);
+    if (!config) {
+      throw new SigningError(`Custody not initialized for provider: ${provider}`, "NOT_FOUND");
+    }
+    return { config, connectedConfigId: inserted ? configId : null };
   }
 
   /**
@@ -1234,7 +1210,6 @@ export function createSigningService(env: Env, scope?: TenantScope): SigningServ
   const tenantMethods = new Set([
     "getConfigurationByProvider",
     "initializeLocalSigning",
-    "initializeFireblocksSigning",
     "initializePrivySigning",
     "initializeCoinbaseCdpSigning",
     "initializeParaSigning",

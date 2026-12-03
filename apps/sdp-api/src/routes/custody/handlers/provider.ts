@@ -10,7 +10,7 @@ import type { ValidatedBodyContext } from "@/middleware/validate";
 import { type AppContext, resolveActor } from "@/routes/custody/context";
 import { clearWalletCaches } from "@/routes/custody/handlers/wallets";
 import type { InitializeSigningRequest, initializeSigningSchema } from "@/routes/custody/schemas";
-import { AuditService } from "@/services/audit.service";
+import { logManagedProviderConnected } from "@/services/custody/provider-connected-audit";
 import { createSigningService } from "@/services/custody/signing.service";
 import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
 
@@ -35,21 +35,14 @@ export const initializeSigning = async (
       signingService,
       c.env,
       actor.organizationId,
-      await resolveOrganizationSlug(c, actor.organizationId),
       projectId,
       body
     );
 
-    const auditService = new AuditService(getDb(c.env));
-    await auditService.log(c, {
-      action: "create",
-      resourceType: "custody_config",
-      resourceId: result.configId,
-      metadata: {
-        event: "provider_connected",
-        provider: body.provider,
-        projectId,
-      },
+    await logManagedProviderConnected(c, {
+      configId: result.configId,
+      provider: body.provider,
+      projectId,
     });
 
     clearWalletCaches();
@@ -64,7 +57,6 @@ async function initializeProviderConnection(
   signingService: ReturnType<typeof createSigningService>,
   env: AppContext["env"],
   organizationId: string,
-  organizationSlug: string,
   projectId: string,
   request: InitializeSigningRequest
 ): Promise<SigningInitializationResult> {
@@ -77,11 +69,6 @@ async function initializeProviderConnection(
   switch (request.provider) {
     case "local":
       return signingService.initializeLocalSigning(organizationId, projectId, {
-        walletLabel: request.walletLabel,
-      });
-    case "fireblocks":
-      return signingService.initializeFireblocksSigning(organizationId, projectId, {
-        orgSlug: organizationSlug,
         walletLabel: request.walletLabel,
       });
     case "privy":
@@ -115,15 +102,6 @@ async function initializeProviderConnection(
     default:
       throw badRequest("Unsupported provider");
   }
-}
-
-async function resolveOrganizationSlug(c: AppContext, organizationId: string): Promise<string> {
-  const row = await getDb(c.env)
-    .prepare("SELECT slug FROM organizations WHERE id = ? LIMIT 1")
-    .bind(organizationId)
-    .first<{ slug: string | null }>();
-
-  return row?.slug?.trim() || organizationId;
 }
 
 function toInitializeSigningResponse(

@@ -19,11 +19,6 @@ const initializeLocalSchema = z.strictObject({
   walletLabel: z.string().max(100).optional(),
 });
 
-const initializeFireblocksSchema = z.strictObject({
-  provider: z.literal("fireblocks"),
-  walletLabel: z.string().max(100).optional(),
-});
-
 const initializePrivySchema = z.strictObject({
   provider: z.literal("privy"),
   walletLabel: z.string().max(100).optional(),
@@ -63,7 +58,6 @@ const initializeUtilaSchema = z.strictObject({
 
 export const initializeSigningSchema = z.discriminatedUnion("provider", [
   initializeLocalSchema,
-  initializeFireblocksSchema,
   initializePrivySchema,
   initializeCoinbaseCdpSchema,
   initializeParaSchema,

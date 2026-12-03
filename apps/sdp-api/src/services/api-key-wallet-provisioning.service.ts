@@ -1,6 +1,7 @@
 import type { CustodyWalletOwnerTarget, CustodyWalletPurpose } from "@sdp/types/custody";
 import type { Context } from "hono";
 import type { DatabaseClient } from "@/db/client";
+import { logManagedProviderConnected } from "@/services/custody/provider-connected-audit";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createSigningService } from "@/services/custody/signing.service";
 import type { Env } from "@/types/env";
@@ -46,9 +47,21 @@ export async function provisionApiKeyWallet(
     });
   }
 
-  return createSigningService(env).createWallet(params.organizationId, params.projectId, {
-    provider: params.owner.provider,
-    label: params.label,
-    purpose: params.purpose,
-  });
+  const { wallet, connectedConfigId } = await createSigningService(env).createWallet(
+    params.organizationId,
+    params.projectId,
+    {
+      provider: params.owner.provider,
+      label: params.label,
+      purpose: params.purpose,
+    }
+  );
+  if (connectedConfigId !== null) {
+    await logManagedProviderConnected(params.auditContext, {
+      configId: connectedConfigId,
+      provider: params.owner.provider,
+      projectId: params.projectId,
+    });
+  }
+  return wallet;
 }
