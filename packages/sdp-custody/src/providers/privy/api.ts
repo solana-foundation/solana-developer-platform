@@ -35,7 +35,7 @@ export function privyExternalWalletPath(externalId: string): string {
   return `/wallets/ext_wal_${encodeURIComponent(externalId)}`;
 }
 
-export function privyCreateWalletBody(externalId: string | undefined) {
+export function privyCreateWalletBody(externalId: string | null) {
   return externalId ? { chain_type: "solana", external_id: externalId } : { chain_type: "solana" };
 }
 

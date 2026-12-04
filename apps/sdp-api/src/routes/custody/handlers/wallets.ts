@@ -12,7 +12,6 @@ import {
   type CustodyWalletSummary,
   type CustodyWalletsResponse,
   type CustodyWalletTokenBalance,
-  type DeleteWalletResponse,
   isByokCustodyProvider,
 } from "@sdp/types/custody";
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
@@ -30,16 +29,11 @@ import {
 } from "@/lib/errors";
 import { deriveProviderRequestId } from "@/lib/idempotency";
 import { created, success } from "@/lib/response";
-import { getRequestTenantScope } from "@/lib/tenant-scope";
 import { getIdempotencyClaim, markIdempotencyRecordMismatch } from "@/middleware/idempotency";
 import type { RecordAnswer } from "@/middleware/movement-steps";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import { type AppContext, parseBooleanQueryParam, resolveActor } from "@/routes/custody/context";
-import type {
-  createWalletSchema,
-  deleteWalletSchema,
-  updateWalletSchema,
-} from "@/routes/custody/schemas";
+import type { createWalletSchema, updateWalletSchema } from "@/routes/custody/schemas";
 import {
   clearWalletBalanceCache,
   readWalletBalances,
@@ -49,19 +43,14 @@ import { withIssuedTokenLabels } from "@/routes/payments/token-accounts";
 import { resolveIssuedTokenLabelsByMint } from "@/routes/payments/token-labels";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import {
-  CustodyRuntimeTargets,
-  type CustodyRuntimeWalletProjection,
-} from "@/services/custody/signing/custody-runtime-target";
-import * as signingServiceModule from "@/services/custody/signing.service";
-import { assertCustodyProviderCanDeleteWallet } from "@/services/custody-provider-lifecycle.service";
+import { createManagedWallet } from "@/services/custody/managed-wallets";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import {
   aggregateTrackedWalletBalances,
   attachDisplayValuesToBalanceMap,
   attachTokenSymbolsToBalanceMap,
   attachUsdValuesToBalances,
 } from "@/services/helius-das.service";
-import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { CustodyWalletIdempotency } from "@/services/stores/custody-config.store";
 import { CustodyPolicyStore } from "@/services/stores/custody-policy.store";
 
@@ -286,8 +275,6 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
 
   const body = c.req.valid("json");
   const idempotency = custodyWalletIdempotency(c);
-  const signingService = signingServiceModule.createSigningService(c.env, getRequestTenantScope(c));
-
   try {
     if (body.connectionId !== undefined) {
       const wallet = await new CustodyRuntimeTargets(getDb(c.env), c.env).createConnectionWallet({
@@ -304,7 +291,9 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
       return created(c, { wallet } satisfies CustodyWalletResponse);
     }
 
-    const wallet = await signingService.createWallet(actor.organizationId, projectId, {
+    const wallet = await createManagedWallet(c.env, {
+      organizationId: actor.organizationId,
+      projectId,
       provider: body.provider,
       label: body.label,
       purpose: body.purpose,
@@ -351,69 +340,6 @@ export const createWallet = async (c: ValidatedBodyContext<typeof createWalletSc
       // The provider or the wallet's persistence failed: a 503, stored under the
       // key like the BYOK path's.
       throw providerUnavailable("Custody provider is temporarily unavailable");
-    }
-    throw error;
-  }
-};
-
-export const deleteWallet = async (c: ValidatedBodyContext<typeof deleteWalletSchema>) => {
-  const actor = resolveActor(c);
-
-  const body = c.req.valid("json");
-
-  const projectId = requireProjectId(c);
-  const signingService = signingServiceModule.createSigningService(c.env, getRequestTenantScope(c));
-
-  try {
-    const targets = new CustodyRuntimeTargets(getDb(c.env), c.env);
-    const ownedWallet = await targets.findOwnedWalletForMutation({
-      organizationId: actor.organizationId,
-      projectId,
-      walletId: body.walletId,
-    });
-    if (!ownedWallet) {
-      throw notFound("Custody wallet");
-    }
-    if (body.provider && body.provider !== ownedWallet.provider) {
-      throw badRequest("Provider does not match custody wallet");
-    }
-    if (ownedWallet.custodyConnectionId !== undefined) {
-      assertCustodyProviderCanDeleteWallet(ownedWallet.provider);
-      throw badRequest("Connection-owned wallet deletion is not supported");
-    }
-
-    await signingService.deleteWallet(actor.organizationId, projectId, {
-      provider: ownedWallet.provider,
-      walletId: body.walletId,
-    });
-
-    const auditService = new AuditService(getDb(c.env));
-    await auditService.log(c, {
-      action: "delete",
-      resourceType: "custody_wallet",
-      resourceId: body.walletId,
-      metadata: {
-        event: "wallet_deleted",
-        walletId: body.walletId,
-        provider: body.provider ?? null,
-        projectId,
-      },
-    });
-
-    const response: DeleteWalletResponse = {
-      walletId: body.walletId,
-      deleted: true,
-    };
-
-    clearWalletCaches();
-
-    return success(c, response);
-  } catch (error) {
-    if (error instanceof SigningError) {
-      if (error.code === "NOT_FOUND" || error.code === "WALLET_NOT_FOUND") {
-        throw notFound("Custody wallet");
-      }
-      throw badRequest(error.message);
     }
     throw error;
   }
@@ -629,62 +555,4 @@ export const getWalletById = async (c: AppContext) => {
   };
 
   return success(c, response);
-};
-
-/**
- * Refuses a persisted wallet whose (provider, custody mode) pair the release channel
- * leaves out, for read paths that answer from the wallet row and build no adapter.
- * A Connection wallet is BYOK custody, a Config wallet Managed.
- *
- * @param c - Request context carrying the release channel.
- * @param wallet - The operational wallet about to be answered from.
- * @throws 403 when the pair is outside the release channel.
- */
-function assertWalletInReleaseChannel(c: AppContext, wallet: CustodyRuntimeWalletProjection): void {
-  assertCustodyProviderAvailable(
-    c.env,
-    wallet.provider,
-    wallet.custodyConnectionId ? "byok" : "managed"
-  );
-}
-
-export const getPublicKey = async (c: AppContext) => {
-  const actor = resolveActor(c);
-  const auth = getAuth(c);
-  const projectId = requireProjectId(c);
-  const requestedWalletId = c.req.query("walletId");
-
-  const signingService = signingServiceModule.createSigningService(c.env, getRequestTenantScope(c));
-  const runtimeTargets = new CustodyRuntimeTargets(getDb(c.env), c.env);
-
-  try {
-    const walletId = requestedWalletId?.trim();
-    if (!walletId) {
-      throw badRequest("walletId is required");
-    }
-    const wallet = await runtimeTargets.findOperationalWallet({
-      organizationId: actor.organizationId,
-      projectId,
-      walletId,
-    });
-    // A wallet detail read: a selected key sees only the wallets it lists.
-    if (!wallet || !walletAccessAllows(auth.walletAccess, wallet.id)) {
-      throw new AppError("NOT_FOUND", "Wallet not found");
-    }
-    if (wallet.custodyConnectionId) {
-      assertWalletInReleaseChannel(c, wallet);
-      return success(c, { publicKey: wallet.publicKey });
-    }
-    const publicKey = await signingService.getPublicKey(
-      actor.organizationId,
-      projectId,
-      wallet.walletId
-    );
-    return success(c, { publicKey });
-  } catch (error) {
-    if (error instanceof SigningError) {
-      throw new AppError("NOT_FOUND", "No signing key configured for this organization");
-    }
-    throw error;
-  }
 };

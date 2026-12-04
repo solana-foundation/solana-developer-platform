@@ -29,8 +29,8 @@ import {
   type EarnWalletTransactionRow,
 } from "@/db/repositories/earn-wallet-transactions.repository";
 import { conflict, internalError, notFound } from "@/lib/errors";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { MAX_CUSTODY_SIGNING_TIMEOUT_MS } from "@/services/custody/signing/signing-timeout";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 import {
   OPERATION_WORKER_BOUNDARY_MS,
@@ -78,11 +78,13 @@ export async function signPreparedStrategyTransaction(
 ): Promise<string> {
   if (scope.custodyWalletId === null) throw internalError("An owner signs outside SDP");
   const movement = built.movement;
-  const signer = await createOrgSignerForCustodyWallet<"earn">(
-    env,
-    scope.organizationId,
-    scope.projectId,
-    scope.custodyWalletId,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const signer = await custody.signer<"earn">(
+    {
+      organizationId: scope.organizationId,
+      projectId: scope.projectId,
+      custodyWalletId: scope.custodyWalletId,
+    },
     movement
   );
   if (

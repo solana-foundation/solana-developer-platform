@@ -133,45 +133,12 @@
           }
         },
         {
-          "name": "Delete wallet",
-          "request": {
-            "method": "DELETE",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json",
-                "type": "text"
-              }
-            ],
-            "url": "{{baseUrl}}/v1/wallets",
-            "description": "Deletes the wallet from its exact owning provider account when that Provider supports wallet deletion. Provider, when supplied, is a consistency assertion.",
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"provider\": \"privy\",\n  \"walletId\": \"privy_wallet_123\"\n}",
-              "options": {
-                "raw": {
-                  "language": "json"
-                }
-              }
-            }
-          }
-        },
-        {
           "name": "Aggregate wallet balances",
           "request": {
             "method": "GET",
             "header": [],
             "url": "{{baseUrl}}/v1/wallets/balances/aggregate",
             "description": "Aggregates tracked balances for active wallets under the same owner-aware inclusion rules as the wallet list, without exposing one aggregate-level owner or runtime-admission value. Returns 503 if any included wallet balance cannot be read, rather than returning an incomplete total."
-          }
-        },
-        {
-          "name": "Get wallet public key",
-          "request": {
-            "method": "GET",
-            "header": [],
-            "url": "{{baseUrl}}/v1/wallets/public-key",
-            "description": "Returns the persisted public key for an exact active walletId. walletId is required (400 without it); an API key with selected wallets gets 404 for a wallet it does not list. Resolution is DB-backed only."
           }
         },
         {

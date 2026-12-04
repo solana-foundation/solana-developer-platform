@@ -26,7 +26,7 @@ import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   createKoraAdapterMock,
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   DEVNET_USDC_MINT,
   seedCounterparty,
   sendTransactionMock,
@@ -68,7 +68,7 @@ export function installRecurringExecutionHooks() {
   beforeEach(async () => {
     sourceSigner = await generateKeyPairSigner();
     await updateSeededWalletPublicKey(sourceSigner.address);
-    createOrgSignerForCustodyWalletMock.mockResolvedValue(sourceSigner);
+    custodySignerMock.mockResolvedValue(sourceSigner);
     rpc.answer("getAccountInfo", mintAccountInfoResult({ decimals: 6, extensions: null }));
     signAsFeePayerMock = vi
       .fn<(transaction: Uint8Array) => Promise<Uint8Array>>()

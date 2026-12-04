@@ -326,7 +326,6 @@
     "wallets": "Wallets",
     "playgroundListWallets": "List Wallets",
     "playgroundGetWallet": "Get Wallet",
-    "playgroundGetWalletPublicKey": "Get Wallet Public Key",
     "playgroundAggregateBalances": "Aggregate Wallet Balances",
     "playgroundCreateWallet": "Create Wallet",
     "playgroundSignerCheck": "Signer Check",

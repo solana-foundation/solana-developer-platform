@@ -34,9 +34,7 @@ import { getLogger } from "@/runtime/logger";
 import { VENDOR_CALL_EVENT } from "@/runtime/vendor-calls";
 import { cancelFireblocksSigningProposal } from "@/services/custody/fireblocks-proposal-reconciliation";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createManagedSigner } from "@/services/custody/signing/provider-adapter-factory";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
-import { createSigningService } from "@/services/custody/signing.service";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestFireblocksConnection } from "@/test/helpers/custody-connections";
@@ -730,30 +728,30 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
 
   it("refuses a signer when the deployment has no Fireblocks credential", async () => {
     await expect(managedSigner(testEnv)).rejects.toMatchObject({
-      code: "PROVIDER_NOT_CONFIGURED",
+      code: "INVALID_REQUEST",
+      message: "Fireblocks is not configured in this environment.",
     });
   });
 
   function managedSigner(signingEnv: Env) {
-    return new CustodyRuntimeTargets(
-      getDb(signingEnv),
-      signingEnv
-    ).getTransactionSignerForWalletRecord(
-      ORGANIZATION_ID,
-      PROJECT_ID,
-      MANAGED_WALLET_ID,
-      "recurring.cancel",
-      (scope) => createManagedSigner(signingEnv, scope.provider)
+    return new CustodyRuntimeTargets(getDb(signingEnv), signingEnv).signer<"recurring_payments">(
+      {
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        custodyWalletId: MANAGED_WALLET_ID,
+      },
+      "recurring.cancel"
     );
   }
 });
 
 /** The custody waist's signer for the BYOK wallet, for an exit, which needs no money principal. */
 async function byokSigner() {
-  const signer = await createSigningService(testEnv).getTransactionSignerForWalletRecord(
-    ORGANIZATION_ID,
-    PROJECT_ID,
-    BYOK_WALLET_ID,
+  const signer = await new CustodyRuntimeTargets(
+    getDb(testEnv),
+    testEnv
+  ).signer<"recurring_payments">(
+    { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: BYOK_WALLET_ID },
     "recurring.cancel"
   );
   assertIsTransactionPartialSigner(signer);

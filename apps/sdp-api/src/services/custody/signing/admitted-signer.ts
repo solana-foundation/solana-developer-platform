@@ -1,14 +1,14 @@
 import {
   type CustodyClient,
+  type CustodyClientHooks,
   createCustodyClient,
   type ProviderCallRecord,
 } from "@sdp/custody/client";
 import { ProviderCallError } from "@sdp/custody/outcome";
-import type { WalletRef } from "@sdp/custody/provider";
-import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
+import type { CreatedWallet, CreateWalletRequest, WalletRef } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";
+import type { CustodyMode } from "@sdp/types/custody";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
 import {
   getAbortablePromise,
@@ -17,6 +17,7 @@ import {
   type TransactionPartialSigner,
   type TransactionSigner,
 } from "@solana/kit";
+import { internalError } from "@/lib/errors";
 import {
   logVendorCallFailure,
   logVendorCallSuccess,
@@ -36,12 +37,43 @@ export interface WalletSignerInput {
 /** What a resolved custody provider hands the signer waist: a Kit signer for one wallet. */
 export type WalletSignerFactory = (input: WalletSignerInput) => Promise<TransactionSigner>;
 
-export type DefinedCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
+function providerCallDetails(custodyMode: CustodyMode): VendorCallDetails {
+  return {
+    boundary: "adapter_operation",
+    cluster: currentClusterScope().cluster,
+    custody_mode: custodyMode,
+  };
+}
 
-export function hasCustodyDefinition(
-  provider: CustodyProvider
-): provider is DefinedCustodyProvider {
-  return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
+/** The hooks a wallet create runs with: SDP's create checks run first, so admission is never asked. */
+export function walletCreateHooks(custodyMode: CustodyMode): CustodyClientHooks {
+  const details = providerCallDetails(custodyMode);
+  return {
+    admit: async () => {
+      throw internalError("A wallet create asks for no admission");
+    },
+    onCall: (record) => logProviderCall(record, details),
+  };
+}
+
+/** Creates a wallet under the provider account the credential authenticates as. */
+export async function createWalletWithCredential(
+  credential: CustodySenderCredential,
+  request: CreateWalletRequest,
+  custodyMode: CustodyMode
+): Promise<CreatedWallet> {
+  const client = createCustodyClient(
+    credential.provider,
+    await createCustodySender(credential),
+    walletCreateHooks(custodyMode)
+  );
+  if (!client.createWallet) {
+    throw new SigningError(
+      `Wallet provisioning not supported for provider: ${credential.provider}`,
+      "INVALID_REQUEST"
+    );
+  }
+  return client.createWallet(request);
 }
 
 export interface CustodyClientSetup {
@@ -58,16 +90,11 @@ export async function custodyClient({
   custodyMode,
   admit,
 }: CustodyClientSetup): Promise<CustodyClient> {
-  const details: VendorCallDetails = {
-    boundary: "adapter_operation",
-    cluster: currentClusterScope().cluster,
-    custody_mode: custodyMode,
-  };
-  return createCustodyClient(
-    CUSTODY_PROVIDER_DEFINITIONS[credential.provider],
-    await createCustodySender(credential),
-    { admit, onCall: (record) => logProviderCall(record, details) }
-  );
+  const details = providerCallDetails(custodyMode);
+  return createCustodyClient(credential.provider, await createCustodySender(credential), {
+    admit,
+    onCall: (record) => logProviderCall(record, details),
+  });
 }
 
 export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;
@@ -184,7 +211,7 @@ async function walletSigner({
 
 /**
  * Only a provider that did not answer in time becomes the signing timeout's `CUSTODY_ERROR`: the
- * client's per-call deadline (a `no_answer` with no cause) or this batch's signal ending the
+ * client's per-request deadline (a `no_answer` with no cause) or this batch's signal ending the
  * send. A connection failure, and every other failure, answers as an unexpected error, as it did
  * before SDP had its own client. Read before the batch is aborted.
  */

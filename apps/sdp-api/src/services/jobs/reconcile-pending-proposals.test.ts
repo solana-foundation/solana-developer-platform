@@ -10,7 +10,7 @@ import {
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { signature } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DatabaseExecutor } from "@/db/client";
+import * as dbClient from "@/db/client";
 import { currentDatabaseIdentity, runWithSystemDatabaseIdentity } from "@/db/identity";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
 import { createPostgresCustodyProposalsRepository } from "@/db/repositories/custody-proposals.repository.postgres";
@@ -27,7 +27,7 @@ import {
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import * as ledgerFactory from "@/services/jobs/proposal-recovery-ledger";
 import type { ProposalLedger } from "@/services/payments/custody-proposal-ledger";
-import * as signer from "@/services/solana/signer";
+import { spyOnCustodyProposalRecovery } from "@/test/helpers/custody-runtime-targets";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import type { Env } from "@/types/env";
 import { reconcilePendingProposals } from "./reconcile-pending-proposals";
@@ -157,7 +157,7 @@ const completion: Transfer = {
 function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
   const payments = new Map(initialRows.map((row) => [row.id, row]));
   const states = new Map(initialRows.map((row) => [row.id, proposal(row)]));
-  const database: DatabaseExecutor = {
+  const database: dbClient.DatabaseClient = {
     prepare: () => {
       throw new Error("Unexpected database query");
     },
@@ -170,7 +170,14 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
     execute: async () => {
       throw new Error("Unexpected database query");
     },
+    batch: async () => {
+      throw new Error("Unexpected database query");
+    },
+    transaction: async () => {
+      throw new Error("Unexpected database query");
+    },
   };
+  vi.spyOn(dbClient, "getDb").mockReturnValue(database);
   const repo = createPostgresPaymentsRepository(database);
   const proposals = createPostgresCustodyProposalsRepository(database);
   function payment(id = "xfr_recovery") {
@@ -246,7 +253,7 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
     prepare: vi.fn<CustodyProposalRecovery["prepare"]>().mockResolvedValue(access),
     cancel: vi.fn<CustodyProposalRecovery["cancel"]>().mockResolvedValue(true),
   } satisfies CustodyProposalRecovery;
-  const factory = vi.spyOn(signer, "createOrgTransferProposalRecovery").mockResolvedValue(recovery);
+  const factory = spyOnCustodyProposalRecovery().mockResolvedValue(recovery);
   const alert = vi.spyOn(rootLogger, "fatal").mockImplementation(() => undefined);
   const warn = vi.spyOn(rootLogger, "warn").mockImplementation(() => undefined);
   return {

@@ -75,43 +75,20 @@ export interface ProposalRef {
 }
 
 export interface CreateWalletRequest {
-  /** SDP's own id for the wallet, sent so an unanswered create can be found again. */
-  externalId?: string;
-  idempotencyKey?: string;
-}
-
-/**
- * A wallet as the provider answered for it, before SDP checks it is the wallet it asked for. A
- * field the answer left out is absent.
- */
-export interface WalletRecord {
-  walletId?: string;
-  address?: string;
-  externalId?: string;
-  chain?: string;
-  archived: boolean;
+  organizationId: string;
+  projectId: string;
+  /** Sent as the provider's idempotency key where it takes one. */
+  idempotencyKey: string | null;
+  /** Lets a retry find the wallet a lost answer created (Privy external_id). */
+  externalId: string | null;
+  /** The name the provider shows for the account it creates (Fireblocks vault name). */
+  displayName: string;
+  /** The caller's label for the wallet, for providers that name each wallet (DFNS, IBM Digital Asset Haven, Utila). */
+  label: string | null;
 }
 
 /** Whether the provider accepted a credential, refused it, or gave no verdict. */
 export type CredentialCheck = Exclude<CustodyConnectionCheckStatus, "running">;
-
-export interface CreateVaultRequest {
-  name: string;
-  customerRefId: string;
-  idempotencyKey?: string;
-}
-
-export interface AddVaultAssetRequest {
-  vaultId: string;
-  assetId: string;
-  idempotencyKey?: string;
-}
-
-/**
- * The addresses a vault lists for one asset: none yet, or the first one listed, null when that
- * entry is not a Solana address.
- */
-export type VaultAddresses = { listed: false } | { listed: true; first: Address | null };
 
 export interface CustodyVault {
   id: string;
@@ -157,19 +134,13 @@ export interface CustodyProviderDefinition {
     /** Whether the provider took the cancellation request. That is not proof the transfer is cancelled. */
     cancel(send: Send, providerId: string): Promise<boolean>;
   };
-  /** Wallets SDP creates under the provider account and finds again. */
-  wallets?: {
-    create(send: Send, request: CreateWalletRequest): Promise<WalletRecord>;
-    /** Null when the provider holds no wallet under that external id. */
-    find(send: Send, externalId: string): Promise<WalletRecord | null>;
-  };
+  /** A new wallet under the provider account. The wallet id is the provider's own. */
+  createWallet?(
+    send: Send,
+    request: CreateWalletRequest
+  ): Promise<{ walletId: string; address: Address }>;
   /** Vault accounts, each holding one wallet per asset. */
   vaults?: {
-    /** The new vault's id. An answer that names none throws: the vault may still exist. */
-    create(send: Send, request: CreateVaultRequest): Promise<string>;
-    /** A vault that already holds the asset's wallet is not an error. */
-    addAsset(send: Send, request: AddVaultAssetRequest): Promise<void>;
-    addresses(send: Send, vaultId: string, assetId: string): Promise<VaultAddresses>;
     /** Throws when the answer is about another vault. */
     read(send: Send, vaultId: string, assetId: string): Promise<CustodyVault>;
   };
@@ -181,4 +152,10 @@ export interface CustodyProviderDefinition {
   policy?: {
     read(send: Send, walletId: string): Promise<Pick<ProviderPolicyCheck, "status" | "reason">>;
   };
+}
+
+/** A wallet the provider created, under the id SDP stores for it. */
+export interface CreatedWallet {
+  walletId: string;
+  address: string;
 }

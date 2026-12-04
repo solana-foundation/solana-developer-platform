@@ -9,7 +9,7 @@ import { MintMetadataUpdateError } from "@sdp/issuance/mosaic/types";
 import { hashString } from "@sdp/payments/hash";
 import * as SolanaRpc from "@sdp/rpc/solana";
 import type { Address } from "@solana/addresses";
-import { address, getBase58Decoder } from "@solana/kit";
+import { address, createNoopSigner, getBase58Decoder } from "@solana/kit";
 import * as MosaicSdk from "@solana/mosaic-sdk";
 import * as TokenAclSdk from "@solana/token-acl-sdk";
 import * as Token2022 from "@solana-program/token-2022";
@@ -24,8 +24,7 @@ import { buildIdempotencyMetadata } from "@/routes/issuance/handlers/idempotency
 import { createKVStoreSet } from "@/runtime/kv-redis";
 import { rootLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import { SigningService } from "@/services/custody/signing.service";
-import * as solanaSigner from "@/services/solana/signer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { TokenService } from "@/services/token.service";
 import {
   ALL_API_KEY_GRANTS,
@@ -46,6 +45,7 @@ import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -341,22 +341,20 @@ describe("Issuance Routes", () => {
       authority: TEST_ACTIVE_TOKEN.mintAuthority,
     } as never);
 
-    vi.spyOn(solanaSigner, "createOrgSignerForCustodyWallet").mockImplementation(
-      async (runtimeEnv, _organizationId, _projectId, custodyWalletId) => {
-        const wallet = await getDb(runtimeEnv)
-          .prepare(
-            `SELECT wallet_id, public_key
+    spyOnCustodySigner().mockImplementation(async ({ custodyWalletId }) => {
+      const wallet = await getDb(env)
+        .prepare(
+          `SELECT wallet_id, public_key
              FROM custody_wallets
              WHERE id = ?`
-          )
-          .bind(custodyWalletId)
-          .first<{ wallet_id: string; public_key: string }>();
-        if (!wallet) {
-          throw new Error(`Missing test custody wallet ${custodyWalletId}`);
-        }
-        return { address: wallet.public_key } as never;
+        )
+        .bind(custodyWalletId)
+        .first<{ wallet_id: string; public_key: string }>();
+      if (!wallet) {
+        throw new Error(`Missing test custody wallet ${custodyWalletId}`);
       }
-    );
+      return createNoopSigner(address(wallet.public_key));
+    });
   });
 
   describe("issuance request gate", () => {
@@ -409,7 +407,7 @@ describe("Issuance Routes", () => {
         id: "tok_issuance_ungoverned_mint",
         signingWalletId: null,
       });
-      const exactSignerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+      const exactSignerSpy = spyOnCustodySigner();
       exactSignerSpy.mockClear();
       const mintToSpy = vi.spyOn(MosaicService.prototype, "mintTo").mockResolvedValue({
         signature: "sig_ungoverned_mint",
@@ -435,10 +433,11 @@ describe("Issuance Routes", () => {
         );
         expect(executed.status).toBe(200);
         expect(exactSignerSpy).toHaveBeenCalledExactlyOnceWith(
-          env,
-          TEST_ORG.id,
-          TEST_PROJECT.id,
-          DEFAULT_ISSUANCE_CUSTODY_WALLET_ID,
+          {
+            organizationId: TEST_ORG.id,
+            projectId: TEST_PROJECT.id,
+            custodyWalletId: DEFAULT_ISSUANCE_CUSTODY_WALLET_ID,
+          },
           "issuance.authority"
         );
         expect(mintToSpy).toHaveBeenCalledTimes(1);
@@ -462,7 +461,7 @@ describe("Issuance Routes", () => {
         signingWalletId: wallet.walletId,
         mintAuthority: gateMintAuthority,
       });
-      const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+      const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
       const mintToSpy = vi.spyOn(MosaicService.prototype, "mintTo").mockResolvedValue({
         signature: "sig_issuance_mint_replay",
         slot: 321n,
@@ -518,7 +517,7 @@ describe("Issuance Routes", () => {
         signingWalletId: wallet.walletId,
         mintAuthority: gateMintAuthority,
       });
-      const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+      const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
       const authoritySpy = vi.mocked(AuthorityResolution.resolveCurrentAuthorityForRole);
       const updateAuthoritySpy = vi
         .spyOn(MosaicService.prototype, "updateAuthority")
@@ -638,7 +637,7 @@ describe("Issuance Routes", () => {
         purpose: "transfer",
       });
       const token = await seedIssuedToken({ id: "tok_issuance_ambiguous_authority" });
-      const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+      const signerSpy = spyOnCustodySigner();
       signerSpy.mockClear();
 
       const response = await app.request(
@@ -674,7 +673,7 @@ describe("Issuance Routes", () => {
           "Content-Type": "application/json",
           Authorization: `Bearer ${TEST_PROJECT_API_KEY.raw}`,
         };
-        const signer = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signer = spyOnCustodySigner();
         signer.mockClear();
         const response = await app.request(
           `/v1/issuance/tokens/${token.id}/${operation}`,
@@ -733,7 +732,7 @@ describe("Issuance Routes", () => {
           params: {},
         });
         const requestHeaders = headers(idempotencyKey);
-        const signer = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signer = spyOnCustodySigner();
         signer.mockClear();
 
         const response = await app.request(
@@ -833,9 +832,9 @@ describe("Issuance Routes", () => {
         params: { source: body.burn.source, amount: body.burn.amount },
       });
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
-      const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+      const signerSpy = spyOnCustodySigner();
       signerSpy.mockClear();
 
       try {
@@ -905,7 +904,7 @@ describe("Issuance Routes", () => {
         .spyOn(AuthorityResolution, "resolvePermanentDelegateAuthority")
         .mockRejectedValue(new Error("authority unavailable"));
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
 
       try {
@@ -960,7 +959,7 @@ describe("Issuance Routes", () => {
         .spyOn(AuthorityResolution, "resolvePermanentDelegateAuthority")
         .mockRejectedValue(new Error("authority unavailable"));
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
 
       try {
@@ -1022,7 +1021,7 @@ describe("Issuance Routes", () => {
         .spyOn(MosaicSdk, "resolveTokenAccount")
         .mockRejectedValue(new Error("target unavailable"));
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
 
       try {
@@ -1094,7 +1093,7 @@ describe("Issuance Routes", () => {
         .spyOn(MosaicSdk, "resolveTokenAccount")
         .mockRejectedValue(new Error("target unavailable"));
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
 
       try {
@@ -1152,7 +1151,7 @@ describe("Issuance Routes", () => {
           .spyOn(MosaicSdk, "inspectToken")
           .mockRejectedValue(new Error("authority unavailable"));
         const admitSpy = vi
-          .spyOn(SigningService.prototype, "admitRuntimeExecution")
+          .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
           .mockRejectedValue(new Error("runtime unavailable"));
 
         try {
@@ -1305,7 +1304,7 @@ describe("Issuance Routes", () => {
 
         const ambiguous = await request();
         expect(ambiguous.status).toBe(409);
-        expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+        expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
         expect(MosaicService.prototype.pauseToken).not.toHaveBeenCalled();
         expect(MosaicService.prototype.unpauseToken).not.toHaveBeenCalled();
         expect(MosaicService.prototype.updateMetadata).not.toHaveBeenCalled();
@@ -1316,11 +1315,12 @@ describe("Issuance Routes", () => {
         expect(selected.status).toBe(
           operation === "allowlist-add" ? 201 : operation === "allowlist-remove" ? 204 : 200
         );
-        expect(solanaSigner.createOrgSignerForCustodyWallet).toHaveBeenCalledWith(
-          env,
-          TEST_ORG.id,
-          TEST_PROJECT.id,
-          selectedWalletId,
+        expect(CustodyRuntimeTargets.prototype.signer).toHaveBeenCalledWith(
+          {
+            organizationId: TEST_ORG.id,
+            projectId: TEST_PROJECT.id,
+            custodyWalletId: selectedWalletId,
+          },
           movementFor(operation)
         );
         if (operation === "pause" || operation === "unpause") {
@@ -1348,11 +1348,12 @@ describe("Issuance Routes", () => {
         expect(result.status).toBe(
           operation === "allowlist-add" ? 201 : operation === "allowlist-remove" ? 204 : 200
         );
-        expect(solanaSigner.createOrgSignerForCustodyWallet).toHaveBeenCalledWith(
-          env,
-          TEST_ORG.id,
-          TEST_PROJECT.id,
-          DEFAULT_ISSUANCE_CUSTODY_WALLET_ID,
+        expect(CustodyRuntimeTargets.prototype.signer).toHaveBeenCalledWith(
+          {
+            organizationId: TEST_ORG.id,
+            projectId: TEST_PROJECT.id,
+            custodyWalletId: DEFAULT_ISSUANCE_CUSTODY_WALLET_ID,
+          },
           movementFor(operation)
         );
       }
@@ -1373,7 +1374,7 @@ describe("Issuance Routes", () => {
         });
         expect((await request("cwlt_missing")).status).toBe(404);
         expect((await request(selectedWalletId)).status).toBe(400);
-        expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+        expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
         expect(MosaicService.prototype.pauseToken).not.toHaveBeenCalled();
         expect(MosaicService.prototype.unpauseToken).not.toHaveBeenCalled();
         expect(MosaicService.prototype.updateMetadata).not.toHaveBeenCalled();
@@ -1434,7 +1435,7 @@ describe("Issuance Routes", () => {
           purpose: "transfer",
         });
         expect((await request("cwlt_other_org_other_selector")).status).toBe(404);
-        expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+        expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
         const history = await app.request(
           "/v1/issuance/tokens/tok_explicit_authority/transactions",
           { headers },
@@ -1453,7 +1454,7 @@ describe("Issuance Routes", () => {
           .bind(DEFAULT_ISSUANCE_CUSTODY_WALLET_ID)
           .run();
         expect((await request(DEFAULT_ISSUANCE_CUSTODY_WALLET_ID)).status).toBe(409);
-        expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+        expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
         const history = await app.request(
           "/v1/issuance/tokens/tok_explicit_authority/transactions",
           { headers },
@@ -1482,7 +1483,7 @@ describe("Issuance Routes", () => {
       expect(await withAuthority.json()).toMatchObject({
         data: { allowlistAuthority: TEST_ACTIVE_TOKEN.mintAuthority },
       });
-      expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+      expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
     });
   });
 
@@ -2104,7 +2105,7 @@ describe("Issuance Routes", () => {
 
   describe("POST /v1/issuance/tokens", () => {
     it("stores an exact custody wallet without loading a signer", async () => {
-      const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+      const signerSpy = spyOnCustodySigner();
       signerSpy.mockClear();
 
       const res = await app.request(
@@ -2184,7 +2185,7 @@ describe("Issuance Routes", () => {
         label: "Foreign wallet",
         purpose: "transfer",
       });
-      const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+      const signerSpy = spyOnCustodySigner();
       signerSpy.mockClear();
 
       const res = await app.request(
@@ -2715,7 +2716,7 @@ describe("Issuance Routes", () => {
         },
       });
       expect(mintRead).toHaveBeenCalledOnce();
-      expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+      expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
       const ordinary = await app.request(`/v1/issuance/tokens/${token.id}`, { headers }, env);
       expect(await ordinary.json()).toMatchObject({
         data: { token: { metadataAuthority: TEST_SOLANA_ADDRESSES.wallet1 } },
@@ -2855,7 +2856,7 @@ describe("Issuance Routes", () => {
         expect(res.status).toBe(200);
         expect((await res.json()).data.metadataAuthority).toBe(expectedAuthority);
         expect(mintRead).not.toHaveBeenCalled();
-        expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+        expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
       }
     );
 
@@ -2883,7 +2884,7 @@ describe("Issuance Routes", () => {
       expect(await res.json()).toMatchObject({
         data: { allowlistAuthority: TEST_ACTIVE_TOKEN.mintAuthority, metadataAuthority: null },
       });
-      expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+      expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
     });
 
     it("fails the metadata authority read when RPC fails without returning stored authority", async () => {
@@ -2899,7 +2900,7 @@ describe("Issuance Routes", () => {
       const body = await res.json();
       expect(body.error.code).toBe("SOLANA_RPC_ERROR");
       expect(body).not.toHaveProperty("data");
-      expect(solanaSigner.createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+      expect(CustodyRuntimeTargets.prototype.signer).not.toHaveBeenCalled();
     });
 
     it("rejects an invalid metadata authority query before RPC", async () => {
@@ -3008,7 +3009,7 @@ describe("Issuance Routes", () => {
         "Content-Type": "application/json",
         Authorization: `Bearer ${TEST_PROJECT_API_KEY.raw}`,
       };
-      const signer = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+      const signer = spyOnCustodySigner();
       signer.mockClear();
       const response = await app.request(
         `/v1/issuance/tokens/${token.id}`,
@@ -3035,7 +3036,7 @@ describe("Issuance Routes", () => {
     });
 
     it("updates token details", async () => {
-      const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+      const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
       const res = await app.request(
         `/v1/issuance/tokens/${tokenId}`,
         {
@@ -3277,8 +3278,8 @@ describe("Issuance Routes", () => {
         signature: "sig_should_not_be_sent",
         slot: 123n,
       });
-      const admission = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
-      const signer = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+      const admission = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
+      const signer = spyOnCustodySigner();
       signer.mockClear();
       try {
         const audit = new AuditService(getDb(env));
@@ -3333,13 +3334,13 @@ describe("Issuance Routes", () => {
         metadataAuthority: TEST_SOLANA_ADDRESSES.wallet3,
       });
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(
           new AppError("CONFLICT", "Custody wallet is unavailable", {
             reason: "runtime_execution_unavailable",
           })
         );
-      const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+      const signerSpy = spyOnCustodySigner();
       signerSpy.mockClear();
       const updateMetadataSpy = vi.spyOn(MosaicService.prototype, "updateMetadata");
 
@@ -4219,7 +4220,7 @@ describe("Issuance Routes", () => {
 
     describe("POST /v1/issuance/tokens/:tokenId/control-list", () => {
       it("adds address to allowlist", async () => {
-        const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+        const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
         const res = await app.request(
           `/v1/issuance/tokens/${tokenId}/control-list`,
           {
@@ -4300,7 +4301,7 @@ describe("Issuance Routes", () => {
           .prepare("UPDATE token_allowlists SET status = 'revoked' WHERE id = ?")
           .bind(entryId)
           .run();
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
 
         const res = await app.request(
@@ -4323,7 +4324,7 @@ describe("Issuance Routes", () => {
           .bind(TEST_SOLANA_ADDRESSES.wallet3, tokenId)
           .run();
 
-        const exactSignerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const exactSignerSpy = spyOnCustodySigner();
         exactSignerSpy.mockClear();
         const addToListSpy = vi
           .spyOn(MosaicService.prototype, "addToList")
@@ -4348,10 +4349,11 @@ describe("Issuance Routes", () => {
 
           expect(res.status).toBe(201);
           expect(exactSignerSpy).toHaveBeenCalledWith(
-            env,
-            TEST_ORG.id,
-            TEST_PROJECT.id,
-            DEFAULT_ISSUANCE_CUSTODY_WALLET_ID,
+            {
+              organizationId: TEST_ORG.id,
+              projectId: TEST_PROJECT.id,
+              custodyWalletId: DEFAULT_ISSUANCE_CUSTODY_WALLET_ID,
+            },
             "issuance.authority"
           );
           expect(addToListSpy).toHaveBeenCalledWith({
@@ -4371,13 +4373,13 @@ describe("Issuance Routes", () => {
           .run();
 
         const admitSpy = vi
-          .spyOn(SigningService.prototype, "admitRuntimeExecution")
+          .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
           .mockRejectedValue(
             new AppError("CONFLICT", "Custody wallet is unavailable", {
               reason: "runtime_execution_unavailable",
             })
           );
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
         const addToListSpy = vi.spyOn(MosaicService.prototype, "addToList");
 
@@ -4663,7 +4665,7 @@ describe("Issuance Routes", () => {
 
     describe("DELETE /v1/issuance/tokens/:tokenId/control-list/:entryId", () => {
       it("revokes allowlist entry", async () => {
-        const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+        const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
         // Add an entry
         const addRes = await app.request(
           `/v1/issuance/tokens/${tokenId}/control-list`,
@@ -4736,7 +4738,7 @@ describe("Issuance Routes", () => {
         const listBody = await listRes.json();
         const entryId = listBody.data[0].id;
 
-        const exactSignerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const exactSignerSpy = spyOnCustodySigner();
         exactSignerSpy.mockClear();
         const removeFromListSpy = vi
           .spyOn(MosaicService.prototype, "removeFromList")
@@ -4754,10 +4756,11 @@ describe("Issuance Routes", () => {
 
           expect(res.status).toBe(204);
           expect(exactSignerSpy).toHaveBeenCalledWith(
-            env,
-            TEST_ORG.id,
-            TEST_PROJECT.id,
-            DEFAULT_ISSUANCE_CUSTODY_WALLET_ID,
+            {
+              organizationId: TEST_ORG.id,
+              projectId: TEST_PROJECT.id,
+              custodyWalletId: DEFAULT_ISSUANCE_CUSTODY_WALLET_ID,
+            },
             "issuance.control"
           );
           expect(removeFromListSpy).toHaveBeenCalledWith({
@@ -4782,13 +4785,13 @@ describe("Issuance Routes", () => {
           .run();
 
         const admitSpy = vi
-          .spyOn(SigningService.prototype, "admitRuntimeExecution")
+          .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
           .mockRejectedValue(
             new AppError("CONFLICT", "Custody wallet is unavailable", {
               reason: "runtime_execution_unavailable",
             })
           );
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
         const removeFromListSpy = vi.spyOn(MosaicService.prototype, "removeFromList");
 
@@ -7438,7 +7441,7 @@ describe("Issuance Routes", () => {
           status: "pending",
           requiresAllowlist: false,
         });
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
 
         const res = await app.request(
@@ -7469,7 +7472,7 @@ describe("Issuance Routes", () => {
           signingWalletId: null,
           requiresAllowlist: false,
         });
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
         const createTokenSpy = vi.spyOn(MosaicService.prototype, "createToken");
 
@@ -7525,7 +7528,7 @@ describe("Issuance Routes", () => {
           const createToken = vi
             .spyOn(MosaicService.prototype, "createToken")
             .mockResolvedValue(mockDeployResult as never);
-          const signer = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+          const signer = spyOnCustodySigner();
           signer.mockClear();
           const originalCreateTransaction = TokenService.prototype.createTransaction;
           // Schedule a real authorized PATCH in the pre-claim await window; keep
@@ -7593,7 +7596,7 @@ describe("Issuance Routes", () => {
           signingWalletId: draftWallet.walletId,
           requiresAllowlist: false,
         });
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
         const createTokenSpy = vi
           .spyOn(MosaicService.prototype, "createToken")
@@ -7622,10 +7625,11 @@ describe("Issuance Routes", () => {
             },
           });
           expect(signerSpy).toHaveBeenCalledWith(
-            env,
-            TEST_ORG.id,
-            TEST_PROJECT.id,
-            requestedWallet.custodyWalletId,
+            {
+              organizationId: TEST_ORG.id,
+              projectId: TEST_PROJECT.id,
+              custodyWalletId: requestedWallet.custodyWalletId,
+            },
             "issuance.authority"
           );
         } finally {
@@ -8191,7 +8195,7 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
         const updateTokenSpy = vi.spyOn(TokenService.prototype, "updateToken");
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
 
         try {
@@ -8227,7 +8231,7 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
         const updateTokenSpy = vi.spyOn(TokenService.prototype, "updateToken");
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
 
         try {
@@ -8460,7 +8464,7 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
 
-        const exactSignerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const exactSignerSpy = spyOnCustodySigner();
         exactSignerSpy.mockClear();
         const prepareUpdateMetadataSpy = vi
           .spyOn(MosaicService.prototype, "prepareUpdateMetadata")
@@ -8492,10 +8496,11 @@ describe("Issuance Routes", () => {
           // The update-authority signer comes from the pinned wallet, not the body —
           // otherwise the follow-up tx would be signed by the wrong authority.
           expect(exactSignerSpy).toHaveBeenCalledWith(
-            env,
-            TEST_ORG.id,
-            TEST_PROJECT.id,
-            "cwlt_issuance_activity_wallet_pinned",
+            {
+              organizationId: TEST_ORG.id,
+              projectId: TEST_PROJECT.id,
+              custodyWalletId: "cwlt_issuance_activity_wallet_pinned",
+            },
             "issuance.authority"
           );
         } finally {
@@ -8515,7 +8520,7 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
         const prepareUpdateMetadataSpy = vi.spyOn(MosaicService.prototype, "prepareUpdateMetadata");
-        const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
+        const signerSpy = spyOnCustodySigner();
         signerSpy.mockClear();
 
         try {
@@ -8583,9 +8588,9 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
 
-        const exactSignerSpy = vi
-          .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-          .mockResolvedValue({ address: TEST_SOLANA_ADDRESSES.wallet2 } as never);
+        const exactSignerSpy = spyOnCustodySigner().mockResolvedValue(
+          createNoopSigner(address(TEST_SOLANA_ADDRESSES.wallet2))
+        );
         const getSignatureStatusesSpy = vi
           .spyOn(SolanaRpc, "getSignatureStatuses")
           .mockResolvedValueOnce([
@@ -8694,9 +8699,9 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
 
-        const exactSignerSpy = vi
-          .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-          .mockResolvedValue({ address: TEST_SOLANA_ADDRESSES.wallet2 } as never);
+        const exactSignerSpy = spyOnCustodySigner().mockResolvedValue(
+          createNoopSigner(address(TEST_SOLANA_ADDRESSES.wallet2))
+        );
         const getSignatureStatusesSpy = vi
           .spyOn(SolanaRpc, "getSignatureStatuses")
           .mockResolvedValueOnce([
@@ -8850,9 +8855,9 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
 
-        const exactSignerSpy = vi
-          .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-          .mockResolvedValue({ address: TEST_SOLANA_ADDRESSES.wallet2 } as never);
+        const exactSignerSpy = spyOnCustodySigner().mockResolvedValue(
+          createNoopSigner(address(TEST_SOLANA_ADDRESSES.wallet2))
+        );
         const getSignatureStatusesSpy = vi
           .spyOn(SolanaRpc, "getSignatureStatuses")
           .mockResolvedValueOnce([
@@ -8990,9 +8995,9 @@ describe("Issuance Routes", () => {
           ablListAddress: null,
         });
 
-        const exactSignerSpy = vi
-          .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-          .mockResolvedValue({ address: TEST_SOLANA_ADDRESSES.wallet2 } as never);
+        const exactSignerSpy = spyOnCustodySigner().mockResolvedValue(
+          createNoopSigner(address(TEST_SOLANA_ADDRESSES.wallet2))
+        );
         const getSignatureStatusesSpy = vi
           .spyOn(SolanaRpc, "getSignatureStatuses")
           .mockResolvedValueOnce([
@@ -9081,9 +9086,9 @@ describe("Issuance Routes", () => {
           requiresAllowlist: false,
         });
 
-        const exactSignerSpy = vi
-          .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-          .mockResolvedValue({ address: TEST_SOLANA_ADDRESSES.wallet2 } as never);
+        const exactSignerSpy = spyOnCustodySigner().mockResolvedValue(
+          createNoopSigner(address(TEST_SOLANA_ADDRESSES.wallet2))
+        );
         const prepareCreateTokenSpy = vi
           .spyOn(MosaicService.prototype, "prepareCreateToken")
           .mockResolvedValueOnce({
@@ -9169,10 +9174,11 @@ describe("Issuance Routes", () => {
           );
           expect(confirmRes.status).toBe(200);
           expect(exactSignerSpy).toHaveBeenCalledWith(
-            expect.anything(),
-            expect.anything(),
-            expect.anything(),
-            "cwlt_issuance_activity_wallet_custom_pin",
+            {
+              organizationId: expect.anything(),
+              projectId: expect.anything(),
+              custodyWalletId: "cwlt_issuance_activity_wallet_custom_pin",
+            },
             "issuance.authority"
           );
         } finally {
@@ -9365,9 +9371,9 @@ describe("Issuance Routes", () => {
               .run();
             return { ...token, status: "deploying", isFreezable: false } as never;
           });
-        const exactSignerSpy = vi
-          .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-          .mockResolvedValue({ address: TEST_SOLANA_ADDRESSES.wallet2 } as never);
+        const exactSignerSpy = spyOnCustodySigner().mockResolvedValue(
+          createNoopSigner(address(TEST_SOLANA_ADDRESSES.wallet2))
+        );
         const getSignatureStatusesSpy = vi
           .spyOn(SolanaRpc, "getSignatureStatuses")
           .mockResolvedValueOnce([

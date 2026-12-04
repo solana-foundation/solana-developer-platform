@@ -1,4 +1,3 @@
-import { SigningError } from "@sdp/custody/signing";
 import { hashString } from "@sdp/payments/hash";
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { z } from "zod";
@@ -6,8 +5,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { custodyWalletResponse } from "@/openapi/paths/responses";
 import { deriveCustodyWalletCreateRequestId } from "@/routes/custody/handlers/wallets";
-import * as custodyProvisioning from "@/services/custody/provisioning";
-import { privyWalletExternalId } from "@/services/custody/signing/provider-wallet-lifecycle";
+import { privyWalletExternalId } from "@/services/custody/managed-wallets";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import {
@@ -20,13 +18,16 @@ import {
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
 } from "@/test/helpers/custody-connections";
+import {
+  privyWalletCreated,
+  providerStatus,
+  stubCustodyProvider,
+} from "@/test/helpers/custody-provider";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
 import { clearKVStores } from "@/test/mocks/kv";
-
-const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWallet");
 
 const ORGANIZATION_ID = "org_custody_wallet_owner";
 const PROJECT_ID = "prj_custody_wallet_owner";
@@ -171,7 +172,6 @@ async function readWalletRows() {
 
 describe("Custody wallet owner contract", () => {
   beforeEach(async () => {
-    provisionPrivyWalletMock.mockReset();
     env.CUSTODY_ENCRYPTION_KEY = Buffer.alloc(32, 23).toString("base64");
     env.PRIVY_APP_ID = "managed-wallet-owner-app";
     env.PRIVY_APP_SECRET = "managed-wallet-owner-secret";
@@ -191,6 +191,7 @@ describe("Custody wallet owner contract", () => {
     ["neither provider nor connectionId", { label: "Ownerless" }],
     ["both provider and connectionId", { provider: "privy", connectionId: CONNECTION_ID }],
   ])("rejects a wallet body naming %s before any provider call", async (_case, body) => {
+    const sent = stubCustodyProvider();
     const before = await readWalletRows();
 
     const response = await createWallet(body);
@@ -204,15 +205,12 @@ describe("Custody wallet owner contract", () => {
         ),
       },
     });
-    expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+    expect(sent).toEqual([]);
     expect(await readWalletRows()).toEqual(before);
   });
 
   it("creates a Managed wallet that carries its project's scope and no Connection", async () => {
-    provisionPrivyWalletMock.mockResolvedValueOnce({
-      walletId: "managed_created",
-      address: CREATED_PUBLIC_KEY,
-    });
+    stubCustodyProvider(privyWalletCreated({ id: "managed_created", address: CREATED_PUBLIC_KEY }));
 
     const response = await createWallet({
       provider: "privy",
@@ -234,7 +232,6 @@ describe("Custody wallet owner contract", () => {
         createdAt: expect.any(String),
       },
     });
-    expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
     expect(
       await getDb(env).queryOne(
         `SELECT custody_connection_id, organization_id, project_id, provider, environment,
@@ -262,15 +259,20 @@ describe("Custody wallet owner contract", () => {
       );
 
     it.each([
-      ["Managed", { provider: "privy", label: "Treasury" }, {}],
-      ["BYOK", { connectionId: CONNECTION_ID, label: "Settlement" }, { credentialRequest: true }],
+      ["Managed", { provider: "privy", label: "Treasury" }],
+      ["BYOK", { connectionId: CONNECTION_ID, label: "Settlement" }],
     ])(
       "sends Privy the same request id on a same-key retry of a failed %s create",
-      async (_kind, body, extra) => {
-        // The first attempt's outcome is unknown: Privy may have made the wallet.
-        provisionPrivyWalletMock
-          .mockRejectedValueOnce(new SigningError("Privy timed out", "NETWORK_ERROR"))
-          .mockResolvedValueOnce({ walletId: "keyed_created", address: CREATED_PUBLIC_KEY });
+      async (_kind, body) => {
+        // The first attempt's outcome is unknown: Privy may have made the wallet, and the lookup
+        // under its external id does not find it.
+        const sent = stubCustodyProvider(
+          () => {
+            throw new Error("no answer");
+          },
+          providerStatus(404),
+          privyWalletCreated({ id: "keyed_created", address: CREATED_PUBLIC_KEY })
+        );
 
         const failed = await createWallet(body, KEY);
         expect(failed.status).toBe(503);
@@ -280,14 +282,18 @@ describe("Custody wallet owner contract", () => {
         expect(retry.status).toBe(201);
         expect(retry.headers.get("Idempotent-Replayed")).toBeNull();
 
-        const expected = {
-          ...extra,
-          externalId: privyWalletExternalId(requestId(KEY)),
+        const externalId = privyWalletExternalId(requestId(KEY));
+        const create = {
+          method: "POST",
+          path: "/wallets",
+          body: { chain_type: "solana", external_id: externalId },
           idempotencyKey: requestId(KEY),
         };
-        expect(provisionPrivyWalletMock).toHaveBeenCalledTimes(2);
-        expect(required(provisionPrivyWalletMock.mock.calls[0])[1]).toEqual(expected);
-        expect(required(provisionPrivyWalletMock.mock.calls[1])[1]).toEqual(expected);
+        expect(sent.map(({ request }) => request)).toEqual([
+          create,
+          { method: "GET", path: `/wallets/ext_wal_${externalId}` },
+          create,
+        ]);
       }
     );
 
@@ -297,15 +303,13 @@ describe("Custody wallet owner contract", () => {
     ])(
       "takes over a crashed create and answers it from the %s wallet row, not the terminal 409, without calling the provider",
       async (_kind, body) => {
-        provisionPrivyWalletMock.mockResolvedValueOnce({
-          walletId: "keyed_created",
-          address: CREATED_PUBLIC_KEY,
-        });
+        const sent = stubCustodyProvider(
+          privyWalletCreated({ id: "keyed_created", address: CREATED_PUBLIC_KEY })
+        );
         const first = await createWallet(body, KEY);
         expect(first.status).toBe(201);
         const created = rawWalletBodySchema.parse(await first.json()).data;
         expect(await crashBeforeKeyStored(KEY)).toBe(1);
-        provisionPrivyWalletMock.mockClear();
         const rowsBefore = await readWalletRows();
 
         const retry = await createWallet(body, KEY);
@@ -315,7 +319,7 @@ describe("Custody wallet owner contract", () => {
         expect(retry.status).toBe(201);
         expect(retry.headers.get("Idempotent-Replayed")).toBe("true");
         expect(rawWalletBodySchema.parse(await retry.json()).data).toEqual(created);
-        expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+        expect(sent).toHaveLength(1);
         expect(await readWalletRows()).toEqual(rowsBefore);
         expect(
           await getDb(env).queryOne(
@@ -327,20 +331,18 @@ describe("Custody wallet owner contract", () => {
     );
 
     it("refuses a retry whose body differs from the request that made the wallet row", async () => {
-      provisionPrivyWalletMock.mockResolvedValueOnce({
-        walletId: "keyed_created",
-        address: CREATED_PUBLIC_KEY,
-      });
+      const sent = stubCustodyProvider(
+        privyWalletCreated({ id: "keyed_created", address: CREATED_PUBLIC_KEY })
+      );
       expect((await createWallet({ provider: "privy", label: "Treasury" }, KEY)).status).toBe(201);
       // Past the key's 24 hours: only the wallet row remembers the request.
       await getDb(env).execute("DELETE FROM idempotency_keys WHERE idempotency_key = ?", [KEY]);
-      provisionPrivyWalletMock.mockClear();
 
       const retry = await createWallet({ provider: "privy", label: "Other" }, KEY);
 
       expect(retry.status).toBe(422);
       expect(await retry.json()).toMatchObject({ error: { code: "IDEMPOTENCY_KEY_REUSED" } });
-      expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+      expect(sent).toHaveLength(1);
     });
 
     it("derives a different request id for a different key, tenant or credential", () => {
@@ -375,10 +377,10 @@ describe("Custody wallet owner contract", () => {
       "adopts the Privy wallet on a same-key retry after saving its %s row failed",
       async (_kind, body, failedStatus) => {
         // Privy returns the wallet the request id made, on both attempts.
-        provisionPrivyWalletMock.mockResolvedValue({
-          walletId: "keyed_adopted",
-          address: CREATED_PUBLIC_KEY,
-        });
+        const sent = stubCustodyProvider(
+          privyWalletCreated({ id: "keyed_adopted", address: CREATED_PUBLIC_KEY }),
+          privyWalletCreated({ id: "keyed_adopted", address: CREATED_PUBLIC_KEY })
+        );
         // The first insert of the wallet row fails; a sequence counts attempts
         // outside the rolled-back transaction.
         const db = getDb(env);
@@ -394,7 +396,6 @@ describe("Custody wallet owner contract", () => {
         await db.execute(`CREATE TRIGGER test_fail_first_wallet_insert BEFORE INSERT ON custody_wallets
           FOR EACH ROW EXECUTE FUNCTION test_fail_first_wallet_insert()`);
         onTestFinished(async () => {
-          provisionPrivyWalletMock.mockReset();
           await db.execute(
             "DROP TRIGGER IF EXISTS test_fail_first_wallet_insert ON custody_wallets"
           );
@@ -407,10 +408,8 @@ describe("Custody wallet owner contract", () => {
         const retry = await createWallet(body, KEY);
 
         expect(retry.status).toBe(201);
-        expect(provisionPrivyWalletMock).toHaveBeenCalledTimes(2);
-        expect(required(provisionPrivyWalletMock.mock.calls[1])[1]).toEqual(
-          required(provisionPrivyWalletMock.mock.calls[0])[1]
-        );
+        expect(sent).toHaveLength(2);
+        expect(required(sent[1]).request).toEqual(required(sent[0]).request);
         expect(
           await db.queryOne(
             "SELECT count(*)::int AS count FROM custody_wallets WHERE wallet_id = ?",
@@ -428,10 +427,9 @@ describe("Custody wallet owner contract", () => {
     ])(
       "runs a %s create again on a same-key retry after its replay lookup failed",
       async (_kind, body) => {
-        provisionPrivyWalletMock.mockResolvedValue({
-          walletId: "keyed_after_lookup",
-          address: CREATED_PUBLIC_KEY,
-        });
+        const sent = stubCustodyProvider(
+          privyWalletCreated({ id: "keyed_after_lookup", address: CREATED_PUBLIC_KEY })
+        );
         const db = getDb(env);
         const prepare = db.prepare.bind(db);
         let lookups = 0;
@@ -441,19 +439,16 @@ describe("Custody wallet owner contract", () => {
           }
           return prepare(sql);
         });
-        onTestFinished(() => {
-          prepareSpy.mockRestore();
-          provisionPrivyWalletMock.mockReset();
-        });
+        onTestFinished(() => prepareSpy.mockRestore());
 
         const failed = await createWallet(body, KEY);
         expect(failed.status).toBe(500);
-        expect(provisionPrivyWalletMock).not.toHaveBeenCalled();
+        expect(sent).toEqual([]);
         const retry = await createWallet(body, KEY);
 
         expect(retry.status).toBe(201);
         expect(retry.headers.get("Idempotent-Replayed")).toBeNull();
-        expect(provisionPrivyWalletMock).toHaveBeenCalledTimes(1);
+        expect(sent).toHaveLength(1);
       }
     );
 
@@ -470,7 +465,7 @@ describe("Custody wallet owner contract", () => {
       async (_kind, loserWallet, body, custodyConnectionId) => {
         // A Managed wallet answers with no Connection; a BYOK wallet names its own.
         const owner = custodyConnectionId === null ? {} : { custodyConnectionId };
-        provisionPrivyWalletMock.mockImplementationOnce(async () => {
+        stubCustodyProvider(async (sent) => {
           // A concurrent attempt under the same key recorded its wallet first.
           const claim = required(
             await getDb(env).queryOne<{ fingerprint: string }>(
@@ -497,10 +492,10 @@ describe("Custody wallet owner contract", () => {
               WHERE id = 'cwlt_raced_winner'`,
             [requestId(KEY), claim.fingerprint]
           );
-          return {
-            walletId: loserWallet === "the same" ? "raced_winner" : "raced_loser",
+          return privyWalletCreated({
+            id: loserWallet === "the same" ? "raced_winner" : "raced_loser",
             address: CREATED_PUBLIC_KEY,
-          };
+          })(sent);
         });
 
         const response = await createWallet(body, KEY);
