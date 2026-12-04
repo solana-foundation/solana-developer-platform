@@ -207,6 +207,13 @@ Refused submissions and replays return **HTTP 422** with
 `error.code: "CUSTODY_POLICY_REFUSED"`. Later refusals mark the transfer failed;
 the dashboard shows a wallet-policy error.
 
+On a mainnet project, SDP also emails your organization admins when a Fireblocks
+policy blocks a payment or another signing request. The email names the project,
+wallet and flow, says which rule to add, and links the wallet page. Native
+transfers need a **Transfer** rule; program calls need a **Program Call** rule.
+SDP sends at most one email a day for each wallet and flow. Admins can turn off
+alert emails in organization settings.
+
 </details>
 
 <details>
