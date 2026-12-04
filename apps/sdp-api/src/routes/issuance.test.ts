@@ -2474,6 +2474,8 @@ describe("Issuance Routes", () => {
       );
       expect(match.status).toBe(200);
       const matchBody = await match.json();
+      // A filter matching nothing would satisfy both checks below vacuously.
+      expect(matchBody.meta.total).toBeGreaterThan(0);
       expect(matchBody.data.length).toBe(matchBody.meta.total);
       expect(matchBody.data.every((token: { name: string }) => token.name === "Listed Token")).toBe(
         true

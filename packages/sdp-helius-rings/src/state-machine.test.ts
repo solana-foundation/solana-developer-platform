@@ -5,6 +5,16 @@ import type { OperationState } from "./types";
 const TERMINAL_STATES: OperationState[] = ["completed", "failed"];
 const NON_TERMINAL_WITHOUT_FAIL_EDGE: OperationState[] = ["draft", "preparing"];
 
+/** Every guarded landing, spelled out so a rewritten table cannot pass against itself. */
+const GUARDED_LANDINGS: ReadonlyArray<readonly [OperationState, TransitionGuard, OperationState]> =
+  [
+    ["preparing", "prepared", "proving"],
+    ["proving", "proof_received", "ready_to_sign"],
+    ["ready_to_sign", "signed", "submitted"],
+    ["submitted", "submitted", "indexing"],
+    ["indexing", "indexed", "completed"],
+  ];
+
 describe("nextState", () => {
   it("advances draft to preparing without a guard", () => {
     expect(nextState("draft")).toBe("preparing");
@@ -12,10 +22,16 @@ describe("nextState", () => {
   });
 
   it("advances every guarded transition when the guard matches", () => {
-    const guarded = TRANSITIONS.filter((t) => t.guard);
-    for (const transition of guarded) {
-      expect(nextState(transition.from, transition.guard)).toBe(transition.to);
+    // Spelled out on purpose: a table edit that rewrites a guarded landing
+    // must fail here, not pass by comparing the table to itself.
+    for (const [from, guard, to] of GUARDED_LANDINGS) {
+      expect(nextState(from, guard)).toBe(to);
     }
+    // Coverage floor: every guarded table entry is spelled out above, so a
+    // newly added guard fails here until its landing joins the list.
+    const table = new Set(TRANSITIONS.filter((t) => t.guard).map((t) => `${t.from}:${t.guard}`));
+    const spelled = new Set(GUARDED_LANDINGS.map(([from, guard]) => `${from}:${guard}`));
+    expect([...table].filter((entry) => !spelled.has(entry))).toEqual([]);
   });
 
   it("returns null for an unmatched guard on a guarded transition", () => {
