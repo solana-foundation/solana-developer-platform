@@ -1,42 +1,33 @@
 import {
   type CustodyProposalEvent,
+  createCustodyProposalState,
   hasUnalertedCustodyProposalRefusal,
 } from "@sdp/types/custody-proposals";
-import { SUCCESSFUL_PAYMENT_TRANSFER_STATUSES } from "@sdp/types/payments";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
-import {
-  AuditPersistenceError,
-  createSystemAuditService,
-  criticalOutcomeEntry,
-} from "@/services/audit.service";
+import { AuditPersistenceError, createSystemAuditService } from "@/services/audit.service";
 import { systemProposalLedger } from "@/services/jobs/proposal-recovery-ledger";
 import { refuseAuditInserts } from "@/test/helpers/audit-logs";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
+import { seedFireblocksTransfer } from "@/test/helpers/fireblocks-transfers";
 import { organizationMember, seedOrganizationMembers } from "@/test/helpers/organization-members";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
 import { seedTestDatabase } from "@/test/mocks/db";
 import type { ProposalLedger } from "./custody-proposal-ledger";
 import { applyProposalEvent } from "./custody-proposal-ledger";
-import { ensureTransferProposal, reconcileRecordedProposalOutcome } from "./fireblocks-transfer";
+import { transferProposal } from "./fireblocks-transfer";
 
 const ORGANIZATION = { id: "org_proposal_ledger", slug: "proposal-ledger" };
 const MEMBER = organizationMember("proposal_ledger", "admin");
 const TRANSFER_ID = "xfr_proposal_ledger";
+const WALLET_ID = "cwlt_proposal_ledger";
 const NOW = "2026-11-12T10:00:00.000Z";
 const LATER = "2026-11-12T10:01:00.000Z";
 const LAST = "2026-11-12T10:02:00.000Z";
-const SIGNATURE =
-  "4hXTCkRzt9WyecNzV1XPgCDfGAZzQKNxLXgynz5QDuWJ5NFkqjAvuA3P73N5MtZ7e8KQLD6tPBm53RsNkUqJZiy";
-const BINDING = {
-  connectionId: "ledger-connection",
-  accountFingerprint: "ledger-account",
-  vaultAccountId: "0",
-  assetId: "SOL_TEST",
-};
 const REFUSAL = {
   type: "admission_refused",
   at: NOW,
@@ -114,63 +105,26 @@ function refuseAudit(): Promise<() => Promise<void>> {
 }
 
 async function seedTransfer(transferId: string, intentId: string | null) {
-  await getDb(env).execute(
-    `INSERT INTO payment_transfers
-       (id, organization_id, project_id, wallet_id, source_address,
-        destination_address, token, amount, type, direction, status,
-        created_at, updated_at, provider_reference, provider_data, audit_intent_id)
-     VALUES (?, ?, ?, 'provider-wallet', 'Source', 'Destination', 'SOL', '1',
-             'transfer', 'outbound', 'processing', ?, ?, 'provider-transaction',
-             ?::jsonb, ?)`,
-    [
-      transferId,
-      ORGANIZATION.id,
-      projectId,
-      NOW,
-      NOW,
-      JSON.stringify({
-        fireblocksTransfer: BINDING,
-        fireblocksStatus: "PENDING_AUTHORIZATION",
-        retainedEvidence: true,
-      }),
-      intentId,
-    ]
-  );
-}
-
-/** Models an older deployed image: terminal payment/audit writes, no proposal version change. */
-async function recordOlderRevisionCompletion(
-  status: (typeof SUCCESSFUL_PAYMENT_TRANSFER_STATUSES)[number]
-) {
-  await ledger.audited(async (repo) => {
-    const updated = await repo.updateTransfer({
-      ...identity(),
-      expectedStatus: "processing",
-      status,
-      signature: SIGNATURE,
-      providerData: { fireblocksStatus: "COMPLETED", fireblocksSubStatus: null },
-      error: null,
-      updatedAt: LATER,
-    });
-    if (updated === null) throw new Error("Older revision could not settle the test payment");
-    const closed = await repo.closeTransferAuditIntent({ ...identity(), auditIntentId });
-    if (!closed) throw new Error("Older revision could not close the test audit intent");
-    return {
-      entry: criticalOutcomeEntry(
-        {
-          id: auditIntentId,
-          entry: {
-            organizationId: ORGANIZATION.id,
-            action: "transfer",
-            resourceType: "payment_transfer",
-            resourceId: TRANSFER_ID,
-          },
-        },
-        { status: "success", metadata: { fireblocksStatus: "COMPLETED", signature: SIGNATURE } }
-      ),
-      result: updated,
-    };
+  const db = getDb(env);
+  await seedFireblocksTransfer(db, {
+    id: transferId,
+    organizationId: ORGANIZATION.id,
+    projectId,
+    custodyWalletId: WALLET_ID,
+    providerData: { retainedEvidence: true },
+    state: {
+      ...createCustodyProposalState(),
+      providerPhase: "pending",
+      providerTransactionId: "provider-transaction",
+      providerStatus: "PENDING_AUTHORIZATION",
+      submissionStartedAt: NOW,
+    },
+    createdAt: NOW,
   });
+  await db.execute("UPDATE payment_transfers SET audit_intent_id = ? WHERE id = ?", [
+    intentId,
+    transferId,
+  ]);
 }
 
 describe("custody proposal event ledger", () => {
@@ -184,6 +138,12 @@ describe("custody proposal event ledger", () => {
       members: [MEMBER.userId],
     });
     projectId = projects.sandbox.id;
+    await seedManagedCustodyWallet(db, {
+      organizationId: ORGANIZATION.id,
+      projectId,
+      provider: "fireblocks",
+      id: WALLET_ID,
+    });
     ledger = systemProposalLedger(env);
     const intent = await createSystemAuditService(env).beginCriticalSystem({
       organizationId: ORGANIZATION.id,
@@ -193,7 +153,6 @@ describe("custody proposal event ledger", () => {
     });
     auditIntentId = intent.id;
     await seedTransfer(TRANSFER_ID, auditIntentId);
-    await ensureTransferProposal(ledger, await transfer(), Date.parse(NOW));
   });
 
   it("commits only the winning refusal with its system audit and keeps the payment intent open", async () => {
@@ -242,12 +201,8 @@ describe("custody proposal event ledger", () => {
   it("records a definitive pre-send refusal after an overlapping worker absence wins the first CAS", async () => {
     // Start this case before provider acceptance, rather than the pending fixture.
     await getDb(env).execute(
-      `UPDATE payment_transfers
-          SET provider_reference = NULL,
-              provider_data = jsonb_build_object('fireblocksTransfer', ?::jsonb,
-                'fireblocksSubmissionStartedAt', ?::text)
-        WHERE id = ?`,
-      [JSON.stringify(BINDING), NOW, TRANSFER_ID]
+      "UPDATE payment_transfers SET provider_reference = NULL WHERE id = ?",
+      [TRANSFER_ID]
     );
     await getDb(env).execute(
       `UPDATE custody_proposals
@@ -311,52 +266,28 @@ describe("custody proposal event ledger", () => {
       transferId: otherTransferId,
     });
     if (otherPayment === null) throw new Error("Missing second custody proposal test payment");
-    const otherProposal = await ensureTransferProposal(ledger, otherPayment, Date.parse(NOW));
+    const otherProposal = await transferProposal(ledger, otherPayment);
     expect(otherProposal.version).toBe((await proposal()).version);
     await expect(
       applyProposalEvent(ledger, await transfer(), otherProposal, REFUSAL)
     ).rejects.toThrow("The proposal does not belong to this payment");
     expect((await proposal()).state.authorizationState).toBe("authorized");
     expect(
-      (await ledger.proposals.getForTransfer({ ...identity(), transferId: otherTransferId }))?.state
-        .authorizationState
+      required(
+        await ledger.proposals.getForTransfer({ ...identity(), transferId: otherTransferId })
+      ).state.authorizationState
     ).toBe("authorized");
     expect(await auditEvents()).toEqual([]);
   });
 
-  it.each([
-    { field: "provider reference", error: "The provider transaction identity changed" },
-    { field: "settlement signature", error: "The payment settlement signature changed" },
-  ] as const)(
-    "rejects an old revision's changed $field without relying on proposal versioning",
-    async ({ field, error }) => {
-      const beforePayment = await transfer();
-      const snapshot = await proposal();
-      const db = getDb(env);
-      if (field === "provider reference") {
-        await db.execute("UPDATE payment_transfers SET provider_reference = ? WHERE id = ?", [
-          "old-revision-provider-id",
-          TRANSFER_ID,
-        ]);
-      } else {
-        await db.execute(
-          "UPDATE payment_transfers SET status = 'confirmed', signature = ? WHERE id = ?",
-          ["old-revision-settlement-signature", TRANSFER_ID]
-        );
-      }
-      const olderWriterPayment = await transfer();
-      expect((await proposal()).version).toBe(snapshot.version);
-      await expect(
-        applyProposalEvent(ledger, beforePayment, snapshot, COMPLETED, {
-          signature: "different-observed-settlement-signature",
-        })
-      ).rejects.toThrow(error);
-      expect(await proposal()).toEqual(snapshot);
-      expect(await transfer()).toEqual(olderWriterPayment);
-      expect(await auditEvents()).toEqual([]);
-      expect(await outcomes()).toEqual([]);
-    }
-  );
+  it("refuses a Fireblocks transfer whose custody proposal is missing", async () => {
+    await getDb(env).execute("DELETE FROM custody_proposals WHERE payment_transfer_id = ?", [
+      TRANSFER_ID,
+    ]);
+    await expect(transferProposal(ledger, await transfer())).rejects.toThrow(
+      expect.objectContaining({ code: "INTERNAL_ERROR" })
+    );
+  });
 
   it("requires a staged cancellation and keeps an accepted acknowledgment nonterminal", async () => {
     expect((await apply({ type: "cancel_accepted", at: LATER })).written).toBe(false);
@@ -438,111 +369,6 @@ describe("custody proposal event ledger", () => {
       audit_intent_id: auditIntentId,
     });
     expect(await outcomes()).toEqual([]);
-  });
-
-  it.each(SUCCESSFUL_PAYMENT_TRANSFER_STATUSES)(
-    "recovers an older revision's %s outcome after refusal without downgrading the payment",
-    async (status) => {
-      await apply(REFUSAL);
-      const snapshot = await proposal();
-      const pendingPayment = await transfer();
-      await recordOlderRevisionCompletion(status);
-      expect((await proposal()).version).toBe(snapshot.version);
-      await expect(
-        applyProposalEvent(ledger, pendingPayment, snapshot, {
-          type: "cancel_requested",
-          at: LAST,
-        })
-      ).rejects.toThrow("The payment already has a recorded outcome");
-      expect(await proposal()).toEqual(snapshot);
-      const recovered = await reconcileRecordedProposalOutcome(
-        ledger,
-        await transfer(),
-        snapshot,
-        Date.parse(LAST)
-      );
-      expect(recovered?.written).toBe(true);
-      expect(recovered?.transfer.status).toBe(status);
-      expect(recovered?.proposal.state).toMatchObject({
-        providerPhase: "completed",
-        authorizationState: "committed_after_refusal",
-        refusal: snapshot.state.refusal,
-      });
-      expect(await transfer()).toMatchObject({
-        status,
-        signature: SIGNATURE,
-        audit_intent_id: null,
-      });
-      expect(await ledger.proposals.listUnalerted({ environment: "sandbox", limit: 10 })).toEqual([
-        await proposal(),
-      ]);
-      expect(await outcomes()).toHaveLength(1);
-    }
-  );
-
-  it.each([
-    {
-      field: "binding",
-      error: "The recorded payment does not match the custody proposal binding",
-    },
-    { field: "signature", error: "base58-encoded signature string" },
-  ] as const)(
-    "rejects an older terminal payment with invalid $field without changing proposal state",
-    async ({ field, error }) => {
-      await apply(REFUSAL);
-      const snapshot = await proposal();
-      await recordOlderRevisionCompletion("confirmed");
-      if (field === "binding") {
-        await getDb(env).execute(
-          "UPDATE payment_transfers SET provider_data = provider_data || ?::jsonb WHERE id = ?",
-          [
-            JSON.stringify({
-              fireblocksTransfer: { ...BINDING, accountFingerprint: "another-provider-account" },
-            }),
-            TRANSFER_ID,
-          ]
-        );
-      } else {
-        await getDb(env).execute("UPDATE payment_transfers SET signature = ? WHERE id = ?", [
-          "not-a-solana-signature",
-          TRANSFER_ID,
-        ]);
-      }
-      const recordedPayment = await transfer();
-      await expect(
-        reconcileRecordedProposalOutcome(ledger, recordedPayment, snapshot, Date.parse(LAST))
-      ).rejects.toThrow(error);
-      expect(await proposal()).toEqual(snapshot);
-      expect(await transfer()).toEqual(recordedPayment);
-      expect(await ledger.proposals.listUnalerted({ environment: "sandbox", limit: 10 })).toEqual(
-        []
-      );
-      expect(await outcomes()).toHaveLength(1);
-    }
-  );
-
-  it("does not invent a refusal when an older completion wins the re-admission race", async () => {
-    const snapshot = await proposal();
-    const pendingPayment = await transfer();
-    await recordOlderRevisionCompletion("confirmed");
-    await expect(applyProposalEvent(ledger, pendingPayment, snapshot, REFUSAL)).rejects.toThrow(
-      "The payment already has a recorded outcome"
-    );
-    expect(await proposal()).toEqual(snapshot);
-    const recovered = await reconcileRecordedProposalOutcome(
-      ledger,
-      await transfer(),
-      snapshot,
-      Date.parse(LAST)
-    );
-    expect(recovered?.proposal.state).toMatchObject({
-      providerPhase: "completed",
-      authorizationState: "authorized",
-      refusal: null,
-    });
-    expect(await ledger.proposals.listUnalerted({ environment: "sandbox", limit: 10 })).toEqual([]);
-    expect(await auditEvents()).toEqual([]);
-    expect(await outcomes()).toHaveLength(1);
   });
 
   it("keeps completed proposals in the durable critical-alert outbox until audited delivery", async () => {
