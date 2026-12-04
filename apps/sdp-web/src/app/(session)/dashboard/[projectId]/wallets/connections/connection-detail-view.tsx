@@ -1,6 +1,10 @@
 "use client";
 
-import type { CustodyProvider, CustodyWalletSummary } from "@sdp/types/custody";
+import type {
+  ByokCustodyProvider,
+  CustodyProvider,
+  CustodyWalletSummary,
+} from "@sdp/types/custody";
 import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
@@ -429,7 +433,7 @@ export function ConnectionDetailView({
   lifecycle: CustodyCredentialLifecycle | "restricted" | null;
   wallets: CustodyWalletSummary[];
   walletsUnavailable: boolean;
-  provider: CustodyProvider;
+  provider: ByokCustodyProvider;
   canManageCustody: boolean;
 }) {
   const t = useTranslations();

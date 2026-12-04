@@ -1,4 +1,5 @@
 import { auth } from "@clerk/nextjs/server";
+import { isByokCustodyProvider } from "@sdp/types/custody";
 import { notFound, redirect } from "next/navigation";
 import {
   ConnectionDetailRequestError,
@@ -8,10 +9,6 @@ import {
   fetchCredentialLifecycle,
 } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connection-detail.data";
 import { ConnectionDetailView } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connection-detail-view";
-import {
-  isKnownCustodyProvider,
-  providerSupportsStoredCredentialSetup,
-} from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { offersCustodyMode } from "@/lib/provider-availability";
@@ -29,10 +26,11 @@ export default async function CustodyConnectionPage({
   params: Promise<{ provider: string; connectionId: string }>;
 }) {
   const { provider, connectionId } = await params;
-  // Same gate as the provider page's connections section: a provider with no
-  // self-service credential install has no connections, so its `/connections/`
-  // subtree is not a route at all.
-  if (!isKnownCustodyProvider(provider) || !providerSupportsStoredCredentialSetup(provider)) {
+  // Same gate as the provider page's connections section: only a BYOK provider
+  // (each has a self-service credential install) has connections, so any other
+  // provider's `/connections/` subtree is not a route at all. This is also where
+  // the provider is narrowed for everything below.
+  if (!isByokCustodyProvider(provider)) {
     notFound();
   }
 
@@ -78,7 +76,7 @@ export default async function CustodyConnectionPage({
   // against the wrong account. Send the user to the connection's real home
   // rather than render it under a borrowed identity.
   if (connection.provider !== provider) {
-    if (providerSupportsStoredCredentialSetup(connection.provider)) {
+    if (isByokCustodyProvider(connection.provider)) {
       redirect(
         await requestProjectHref(
           `/dashboard/integrations/${connection.provider}/connections/${encodeURIComponent(connectionId)}`

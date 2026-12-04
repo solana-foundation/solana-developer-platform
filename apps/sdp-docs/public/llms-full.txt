@@ -44923,6 +44923,8 @@ allowlist.
 
 Select the original verification vault. SDP checks every wallet before switching.
 Keep the old user active and permitted for the **24-hour rollback window**.
+Rotation only stops SDP from using the old user; it keeps working in Fireblocks.
+After the window, delete it under **Developer center → API users**.
 
 Disconnect
 
