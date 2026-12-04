@@ -164,12 +164,9 @@ const rawWalletBodySchema = z.object({
 async function readWalletRows() {
   return getDb(env).queryMany<{
     id: string;
-    custody_config_id: string | null;
     custody_connection_id: string | null;
     wallet_id: string;
-  }>(
-    "SELECT id, custody_config_id, custody_connection_id, wallet_id FROM custody_wallets ORDER BY id"
-  );
+  }>("SELECT id, custody_connection_id, wallet_id FROM custody_wallets ORDER BY id");
 }
 
 describe("Custody wallet owner contract", () => {
@@ -240,13 +237,12 @@ describe("Custody wallet owner contract", () => {
     expect(provisionPrivyWalletMock).toHaveBeenCalledOnce();
     expect(
       await getDb(env).queryOne(
-        `SELECT custody_config_id, custody_connection_id, organization_id, project_id, provider,
-                environment, wallet_id, public_key
+        `SELECT custody_connection_id, organization_id, project_id, provider, environment,
+                wallet_id, public_key
            FROM custody_wallets WHERE id = ?`,
         [custodyWalletResponse.parse(body).data.wallet.id]
       )
     ).toEqual({
-      custody_config_id: null,
       custody_connection_id: null,
       organization_id: ORGANIZATION_ID,
       project_id: PROJECT_ID,

@@ -5,7 +5,7 @@ import type {
 } from "@sdp/types/custody";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -18,7 +18,6 @@ const ORGANIZATION_ID = "org_custody_connection_constraints";
 const PROJECT_ID = "prj_custody_connection_constraints";
 const OTHER_PROJECT_ID = "prj_custody_connection_constraints_other";
 const USER_ID = "usr_custody_connection_constraints";
-const CONFIG_ID = "cust_custody_connection_constraints";
 const CHECKED_AT = "2026-08-06T12:00:00.000Z";
 
 interface ConnectionStateRow {
@@ -181,50 +180,6 @@ describe("custody Connection constraints", () => {
   beforeEach(async () => {
     await seedTestDatabase(env);
     await seedScope();
-  });
-
-  it("records a Managed wallet with no owner, and refuses a wallet under both a config and a Connection", async () => {
-    await insertCredential("pcred_wallet_owner", "pending", PROJECT_ID);
-    await insertProjectConnection("cconn_wallet_owner", "pcred_wallet_owner", {
-      status: "pending",
-      lastCheckStatus: null,
-    });
-    await getDb(env)
-      .prepare(
-        `INSERT INTO custody_configs
-           (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
-         VALUES (?, ?, ?, 'privy', '{}', 'sdp-custody-encryption-v1', 'active')`
-      )
-      .bind(CONFIG_ID, ORGANIZATION_ID, PROJECT_ID)
-      .run();
-    await seedManagedCustodyWallet(getDb(env), {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      id: "cwlt_managed_no_owner",
-    });
-
-    await expect(
-      getDb(env)
-        .prepare(
-          `INSERT INTO custody_wallets (
-             id, custody_config_id, custody_connection_id, wallet_id, public_key,
-             organization_id, project_id, provider, environment
-           ) VALUES (
-             'cwlt_two_owners', ?, 'cconn_wallet_owner', 'provider_two_owners', 'public_two_owners',
-             ?, ?, 'privy', 'sandbox'
-           )`
-        )
-        .bind(CONFIG_ID, ORGANIZATION_ID, PROJECT_ID)
-        .run()
-    ).rejects.toThrow(/custody_wallets_single_owner/);
-    expect(
-      await getDb(env).queryMany(
-        "SELECT id, custody_config_id, custody_connection_id FROM custody_wallets ORDER BY id"
-      )
-    ).toEqual([
-      { id: "cwlt_managed_no_owner", custody_config_id: null, custody_connection_id: null },
-    ]);
   });
 
   it("refuses to delete a Connection that still owns wallets", async () => {

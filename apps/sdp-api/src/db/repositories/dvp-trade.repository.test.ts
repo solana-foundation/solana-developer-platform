@@ -104,7 +104,6 @@ describe("DvpTradeRepository (postgres)", () => {
     await db.prepare("DELETE FROM counterparty_accounts").run();
     await db.prepare("DELETE FROM counterparties").run();
     await db.prepare("DELETE FROM custody_wallets").run();
-    await db.prepare("DELETE FROM custody_configs").run();
     await db.prepare("DELETE FROM projects").run();
 
     await db
