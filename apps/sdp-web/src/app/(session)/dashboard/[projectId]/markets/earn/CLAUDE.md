@@ -52,7 +52,9 @@ Network failures retain backoff and never count as missing rows.
 
 The default activity view polls active work and the newest 50 history entries.
 Older pages load on demand and keep their snapshot while expanded; the tab
-row's read stamp returns the list to the newest page. Retain a pending row until shared observation
+row's read stamp returns the list to the newest page. Paging state lives in one
+cache key every reader shares (the stamp refreshes the workspace's reader, not
+the list's), so a refresh clears a failed page and drops one still loading. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
 either feed or detail must refresh holdings on Strategies, Cash and Movements
 alike: the holdings workspace watches the feed

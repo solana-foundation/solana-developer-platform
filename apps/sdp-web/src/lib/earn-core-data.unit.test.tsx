@@ -230,6 +230,78 @@ it("freezes expanded history before More and refuses a late poll's replacement s
   expect(String(transport.mock.calls.at(-1)?.[0])).toContain("status=active");
 });
 
+/** Two readers of one feed cache: the workspace's (the read stamp's) and the Movements list's. */
+function renderReaders() {
+  const cache = new Map();
+  const wrapper = ({ children }: { children: ReactNode }) => (
+    <SWRConfig value={{ provider: () => cache, dedupingInterval: 0, errorRetryCount: 0 }}>
+      {children}
+    </SWRConfig>
+  );
+  return renderHook(
+    () => {
+      const stamp = useEarnOperations();
+      const list = useEarnOperations();
+      const { mutate } = useSWRConfig();
+      return { stamp, list, poll: () => mutate(earnQueryKeys.operations()) };
+    },
+    { wrapper }
+  );
+}
+
+it("clears a failed page's warning on a refresh from another reader of the feed", async () => {
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    if (query.has("cursor")) throw new Error("Older history unavailable");
+    return page([historyOperation("recent")], "history-2");
+  });
+  const { result } = renderReaders();
+  await waitFor(() => expect(result.current.list.hasMore).toBe(true));
+
+  await act(() => result.current.list.loadMore());
+  expect(result.current.list.error).toBeDefined();
+  expect(result.current.list.isLoadingMore).toBe(false);
+
+  await act(() => result.current.stamp.refresh());
+  expect(result.current.list.error).toBeUndefined();
+});
+
+it("drops an older page that lands after a refresh, so polls keep reading new history", async () => {
+  const older = deferred<Response>();
+  transport.mockImplementation(async (path: string) => {
+    const query = new URL(path, "https://dashboard.test").searchParams;
+    if (query.get("status") === "active") return page([]);
+    if (query.has("cursor")) return older.promise;
+    return page([historyOperation("recent")], "history-2");
+  });
+  const { result } = renderReaders();
+  await waitFor(() => expect(result.current.list.hasMore).toBe(true));
+  let loading: Promise<void> | undefined;
+  act(() => {
+    loading = result.current.list.loadMore();
+  });
+  await waitFor(() => expect(result.current.list.isLoadingMore).toBe(true));
+  await waitFor(() =>
+    expect(transport.mock.calls.some(([path]) => String(path).includes("cursor=history-2"))).toBe(
+      true
+    )
+  );
+
+  await act(() => result.current.stamp.refresh());
+  expect(result.current.list.isLoadingMore).toBe(false);
+  await act(async () => {
+    older.resolve(page([historyOperation("old-history")], "history-3"));
+    await loading;
+  });
+  expect(result.current.list.operations?.map(({ id }) => id)).not.toContain("old-history");
+
+  // Back on the newest page, a poll reads recent history as well as active work.
+  const before = transport.mock.calls.length;
+  await act(() => result.current.poll());
+  expect(transport.mock.calls).toHaveLength(before + 2);
+});
+
 it("keeps existing history visible when a background read fails", async () => {
   let failed = false;
   transport.mockImplementation(async (path: string) => {

@@ -1,7 +1,7 @@
 "use client";
 
 import { isTerminalOperationStatus, type Operation } from "@sdp/types/operations";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef } from "react";
 import useSWR, { useSWRConfig } from "swr";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import { dashboardRequest } from "./dashboard-fetch";
@@ -39,6 +39,19 @@ export interface EarnOperationsFeed {
   nextCursor: string | null;
   expanded: boolean;
 }
+
+/**
+ * History paging that every reader of the feed shares, so a refresh from any of them resets it:
+ * the tab row's read stamp refreshes the workspace's reader while Movements pages its own.
+ */
+interface EarnOperationsPaging {
+  /** Bumped by each refresh; an older page requested before the bump is dropped when it lands. */
+  generation: number;
+  loading: boolean;
+  error: Error | undefined;
+}
+
+const IDLE_PAGING: EarnOperationsPaging = { generation: 0, loading: false, error: undefined };
 
 /** Keep the strongest server observation when list and detail reads overlap. */
 function preferredObservation(previous: Operation | undefined, incoming: Operation): Operation {
@@ -149,10 +162,17 @@ export function useEarnOperations() {
     null
   );
   const key = earnQueryKeys.operations();
-  const [isLoadingMore, setIsLoadingMore] = useState(false);
-  const [loadMoreError, setLoadMoreError] = useState<Error>();
-  // This private key is written only with the typed feed below or the action callback.
+  const pagingKey = earnQueryKeys.operationsPaging();
+  const { data: paging } = useSWR<EarnOperationsPaging>(pagingKey, null);
+  // These private keys are written only with the typed feed and paging below or the action
+  // callback.
   const currentFeed = () => cache.get(key)?.data as EarnOperationsFeed | undefined;
+  const currentPaging = () =>
+    (cache.get(pagingKey)?.data as EarnOperationsPaging | undefined) ?? IDLE_PAGING;
+  const updatePaging = (next: (current: EarnOperationsPaging) => EarnOperationsPaging) =>
+    config.mutate<EarnOperationsPaging>(pagingKey, (current) => next(current ?? IDLE_PAGING), {
+      revalidate: false,
+    });
   async function readFeed(): Promise<EarnOperationsFeed> {
     const expanded = currentFeed()?.expanded === true;
     const [active, recent] = await Promise.all([
@@ -204,9 +224,11 @@ export function useEarnOperations() {
   });
   async function loadMore(): Promise<void> {
     const cursor = currentFeed()?.nextCursor;
-    if (cursor === null || cursor === undefined || isLoadingMore) return;
-    setIsLoadingMore(true);
-    setLoadMoreError(undefined);
+    const { generation, loading } = currentPaging();
+    if (cursor === null || cursor === undefined || loading) return;
+    // A refresh since this page was requested took the list back to its newest page.
+    const outrun = () => currentPaging().generation !== generation;
+    await updatePaging((current) => ({ ...current, loading: true, error: undefined }));
     try {
       // Freeze the cursor before the request; an older poll must not replace this snapshot.
       await mutate((current) => (current ? { ...current, expanded: true } : current), {
@@ -216,6 +238,7 @@ export function useEarnOperations() {
         cursor,
         limit: OPERATIONS_HISTORY_PAGE_SIZE,
       });
+      if (outrun()) return;
       if (page.nextCursor === cursor) throw new Error("Earn operation pagination did not advance");
       await mutate(
         (current) =>
@@ -230,24 +253,31 @@ export function useEarnOperations() {
         { revalidate: false }
       );
     } catch (caught) {
-      setLoadMoreError(
-        caught instanceof Error ? caught : new Error("Operation history unavailable")
-      );
+      if (!outrun())
+        await updatePaging((current) => ({
+          ...current,
+          error: caught instanceof Error ? caught : new Error("Operation history unavailable"),
+        }));
     } finally {
-      setIsLoadingMore(false);
+      if (!outrun()) await updatePaging((current) => ({ ...current, loading: false }));
     }
   }
   return {
     operations: data?.operations,
     activeIds: data?.activeIds,
-    error: error ?? loadMoreError ?? progress?.error,
+    error: error ?? paging?.error ?? progress?.error,
     isLoading,
     isRefreshing: isValidating,
     hasMore: data?.nextCursor !== null && data?.nextCursor !== undefined,
-    isLoadingMore,
+    isLoadingMore: paging?.loading ?? false,
     loadMore,
     refresh: async () => {
-      setLoadMoreError(undefined);
+      // Every reader goes back to the newest page, and a page still loading is dropped.
+      await updatePaging((current) => ({
+        generation: current.generation + 1,
+        loading: false,
+        error: undefined,
+      }));
       await mutate((current) => (current ? { ...current, expanded: false } : current), {
         revalidate: false,
       });
