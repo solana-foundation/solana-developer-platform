@@ -100,15 +100,6 @@ export const CAPABILITIES = [
     allow: [`${API}/services/custody/signing/admitted-transfer-proposer.ts`],
   },
   {
-    id: "custody-proposal-recovery",
-    why: "Obtains cancellation authority; only the registered recovery worker may (PRO-2435 D4).",
-    symbols: [
-      { file: `${API}/services/solana/signer.ts`, name: "createOrgTransferProposalRecovery" },
-    ],
-    owners: [`${API}/services/solana/signer.ts`],
-    allow: [`${API}/services/jobs/reconcile-pending-proposals.ts`],
-  },
-  {
     id: "custody-proposal-recovery-construction",
     why: "Builds cancellation authority from retained access; only the custody runtime waist may.",
     symbols: [
