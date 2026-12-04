@@ -802,15 +802,12 @@ export type WalletFaucetAsset = (typeof WALLET_FAUCET_ASSETS)[number];
 export type WalletStablecoinFaucetIssuer =
   | { name: "circle"; token: "USDC" | "EURC" }
   | { name: "paxos"; token: "PYUSD" | "USDG" };
-export const WALLET_STABLECOIN_FAUCET_ISSUERS: Record<
-  WalletStablecoinFaucetAsset,
-  WalletStablecoinFaucetIssuer
-> = {
+export const WALLET_STABLECOIN_FAUCET_ISSUERS = {
   usdc: { name: "circle", token: "USDC" },
   eurc: { name: "circle", token: "EURC" },
   pyusd: { name: "paxos", token: "PYUSD" },
   usdg: { name: "paxos", token: "USDG" },
-};
+} as const satisfies Record<WalletStablecoinFaucetAsset, WalletStablecoinFaucetIssuer>;
 
 /** A devnet SOL airdrop, waited on (bounded) so the next balance read sees it. */
 export interface WalletSolFaucetResponse {

@@ -176,11 +176,7 @@ export function GetTestFundsDialog({
                 <div className="flex min-w-0 grow flex-col gap-0.5">
                   <span className="text-primary text-sm">{token.symbol}</span>
                   <span className="text-tertiary text-xs">
-                    {row.state === "fallback"
-                      ? `${row.reason} ${t("DashboardCustody.testFunds.useFaucetSite")}`
-                      : row.state === "limited"
-                        ? t("DashboardCustody.testFunds.retryLater")
-                        : t(`DashboardCustody.testFunds.${detail}`)}
+                    {rowDetail(row, t(`DashboardCustody.testFunds.${detail}`), t)}
                   </span>
                 </div>
                 <RowAction
@@ -212,6 +208,29 @@ export function GetTestFundsDialog({
       </FocusScope>
     </Modal>
   );
+}
+
+/** The line under a row's symbol: the faucet's description until a refusal replaces it. */
+function rowDetail(
+  row: RowState,
+  description: string,
+  t: ReturnType<typeof useTranslations>
+): string {
+  switch (row.state) {
+    case "idle":
+    case "pending":
+    case "received":
+    case "requested":
+      return description;
+    case "limited":
+      return t("DashboardCustody.testFunds.retryLater");
+    case "fallback":
+      return `${row.reason} ${t("DashboardCustody.testFunds.useFaucetSite")}`;
+    default: {
+      const unreachable: never = row;
+      return unreachable;
+    }
+  }
 }
 
 /**

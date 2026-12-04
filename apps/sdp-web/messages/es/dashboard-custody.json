@@ -137,7 +137,7 @@
     "httpRequestFailed": "{error} (HTTP {status})",
     "walletIdRequired": "El ID de Wallet es obligatorio.",
     "validWalletAddressRequired": "Una dirección de Wallet válida es obligatoria.",
-    "signInToRequestTestFunds": "Inicia sesión para solicitar fondos de prueba.",
+    "signInToRequestDevnetSol": "Inicia sesión para solicitar SOL de devnet.",
     "devnetFaucetHttpError": "El proveedor de RPC {provider} del faucet de devnet devolvió HTTP {status}.",
     "devnetFaucetEmptyResponse": "El faucet de devnet devolvió una respuesta de RPC vacía.",
     "devnetFaucetProviderError": "El proveedor de RPC {provider} del faucet de devnet devolvió: {error}",
