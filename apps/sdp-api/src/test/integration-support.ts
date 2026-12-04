@@ -33,6 +33,7 @@ import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { runInEachClusterScope, runInEnvironmentClusterScope } from "@/runtime/cluster-scope-runs";
 import { closeAllRedisClients, createKVStoreSet } from "@/runtime/kv-redis";
 import { createManagedWallet } from "@/services/custody/managed-wallets";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { resolveEarnExecutionClient } from "@/services/earn/execution-registry";
 import { createVaultDeadline } from "@/services/earn/vault-deadline";
 import {
@@ -46,7 +47,6 @@ import {
   type RevokeIdleSubscriptionAuthoritiesResult,
   revokeIdleSubscriptionAuthorities,
 } from "@/services/payments/recurring-payments/authority-revocation";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { CustodyConfigStore, type CustodyWallet } from "@/services/stores/custody-config.store";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import {
@@ -72,10 +72,10 @@ export const apiTestSupport = {
   createKVStoreSet,
   createManagedWallet,
   createMosaicService,
-  createOrgSignerForCustodyWallet,
   createPostgresEarnRepository,
   createVaultDeadline,
   CustodyConfigStore,
+  CustodyRuntimeTargets,
   ensureTestClerkIssuer,
   DVP_SWAP_PROGRAM_PROGRAM_ADDRESS,
   EARN_PROVIDERS,

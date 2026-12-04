@@ -654,18 +654,18 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     );
     await inSandboxScope(async () => {
       const resolver = new CustodyRuntimeTargets(getDb(env), testEnv);
-      const signer = await resolver.getTransactionSignerForWalletRecord(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        wallet.id,
+      const signer = await resolver.signer<"payments">(
+        { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: wallet.id },
         "payments.transfer"
       );
       expect(signer.address).toBe(ADDRESS);
       await expect(
-        resolver.getTransactionSignerForWalletRecord(
-          ORGANIZATION_ID,
-          `${PROJECT_ID}_production`,
-          wallet.id,
+        resolver.signer<"payments">(
+          {
+            organizationId: ORGANIZATION_ID,
+            projectId: `${PROJECT_ID}_production`,
+            custodyWalletId: wallet.id,
+          },
           "payments.transfer"
         )
       ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
@@ -682,10 +682,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     if (wallet === null) throw new Error("Missing connected wallet");
     await inSandboxScope(async () => {
       const targets = new CustodyRuntimeTargets(getDb(env), testEnv);
-      const handle = await targets.getTransactionHandleForWalletRecord(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        wallet.id,
+      const handle = await targets.transactionHandle(
+        { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: wallet.id },
         "earn.deposit"
       );
       if (handle.kind !== "transaction_proposer")

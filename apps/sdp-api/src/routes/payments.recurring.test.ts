@@ -91,7 +91,7 @@ import { withIdempotencyKeys } from "@/test/helpers/idempotency-keys";
 import {
   confirmTransactionMock,
   createKoraAdapterMock,
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   DEVNET_USDC_MINT,
   enableMainnetSponsorship,
   fetchMaybeSubscriptionAuthorityMock,
@@ -471,7 +471,7 @@ async function activateRecurringPaymentForTest(headers: Record<string, string>) 
 function recurringExecutionCallCounts() {
   return {
     feePaymentAdapter: createKoraAdapterMock.mock.calls.length,
-    custodySigner: createOrgSignerForCustodyWalletMock.mock.calls.length,
+    custodySigner: custodySignerMock.mock.calls.length,
     accountInfo: getAccountInfoMock.mock.calls.length,
     blockhash: getRecentBlockhashMock.mock.calls.length,
     confirmation: confirmTransactionMock.mock.calls.length,
@@ -943,7 +943,7 @@ describe("Payments routes — recurring", () => {
       .prepare("UPDATE payment_recurring_payments SET source_custody_wallet_id = NULL WHERE id = ?")
       .bind(recurringPaymentId)
       .run();
-    const signerCalls = createOrgSignerForCustodyWalletMock.mock.calls.length;
+    const signerCalls = custodySignerMock.mock.calls.length;
 
     const response = await app.request(
       `/v1/payments/recurring-payments/${recurringPaymentId}/activate`,
@@ -952,7 +952,7 @@ describe("Payments routes — recurring", () => {
     );
 
     expect(response.status).toBe(409);
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledTimes(signerCalls);
+    expect(custodySignerMock).toHaveBeenCalledTimes(signerCalls);
   });
 
   it("does not claim activation when runtime admission denies the source wallet", async () => {
@@ -2184,7 +2184,7 @@ describe("Payments routes — recurring", () => {
       const collectionReleased = new Promise<void>((resolve) => {
         releaseCollection = resolve;
       });
-      createOrgSignerForCustodyWalletMock.mockImplementationOnce(async () => {
+      custodySignerMock.mockImplementationOnce(async () => {
         signalCollectionClaimed?.();
         await collectionReleased;
         return sourceSigner;
@@ -2420,7 +2420,7 @@ describe("Payments routes — recurring", () => {
           nextCollectionDueAt: new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString(),
         },
         during: async () => {
-          createOrgSignerForCustodyWalletMock.mockImplementationOnce(async () => {
+          custodySignerMock.mockImplementationOnce(async () => {
             collectionClaimed.resolve();
             await collectionReleased.promise;
             return sourceSigner;
@@ -4192,11 +4192,10 @@ describe("Payments routes — recurring", () => {
     const activated = await activateRecurringPaymentFixture(DEFAULT_RECURRING_FIXTURE);
     await seedConfigOwnedDuplicateProviderWallet();
     const duplicateProviderWalletSigner = await generateKeyPairSigner();
-    createOrgSignerForCustodyWalletMock.mockImplementation(
-      async (_signerEnv, _orgId, _projectId, custodyWalletId) =>
-        custodyWalletId === TEST_CUSTODY_WALLET_ID ? sourceSigner : duplicateProviderWalletSigner
+    custodySignerMock.mockImplementation(async ({ custodyWalletId }) =>
+      custodyWalletId === TEST_CUSTODY_WALLET_ID ? sourceSigner : duplicateProviderWalletSigner
     );
-    const signerCallsBeforeCollection = createOrgSignerForCustodyWalletMock.mock.calls.length;
+    const signerCallsBeforeCollection = custodySignerMock.mock.calls.length;
     const dueAt = new Date(Date.now() - 60 * 1000).toISOString();
     await setRecurringCollectionDue({
       recurringPaymentId: activated.id,
@@ -4251,18 +4250,19 @@ describe("Payments routes — recurring", () => {
     });
     expect(signAsFeePayerMock).toHaveBeenCalledTimes(3);
     expect(sendTransactionMock).toHaveBeenCalledTimes(3);
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledWith(
-      env,
-      TEST_ORG.id,
-      TEST_PROJECT.id,
-      TEST_CUSTODY_WALLET_ID,
+    expect(custodySignerMock).toHaveBeenCalledWith(
+      {
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
+        custodyWalletId: TEST_CUSTODY_WALLET_ID,
+      },
       "recurring.collect"
     );
     expect(
       new Set(
-        createOrgSignerForCustodyWalletMock.mock.calls
+        custodySignerMock.mock.calls
           .slice(signerCallsBeforeCollection)
-          .map(([, , , custodyWalletId]) => custodyWalletId)
+          .map(([wallet]) => wallet.custodyWalletId)
       )
     ).toEqual(new Set([TEST_CUSTODY_WALLET_ID]));
     const submission = await getDb(env)
@@ -5616,9 +5616,7 @@ describe("Payments routes — recurring", () => {
       subscriptionId: activated.subscriptionId,
       dueAt,
     });
-    createOrgSignerForCustodyWalletMock.mockRejectedValueOnce(
-      new Error("collection signer unavailable")
-    );
+    custodySignerMock.mockRejectedValueOnce(new Error("collection signer unavailable"));
 
     const collectRes = await app.request(
       `/v1/payments/recurring-payments/${activated.id}/collect`,
@@ -5689,7 +5687,7 @@ describe("Payments routes — recurring", () => {
     }
 
     async function failCollection(recurringPaymentId: string, error: Error) {
-      createOrgSignerForCustodyWalletMock.mockRejectedValueOnce(error);
+      custodySignerMock.mockRejectedValueOnce(error);
       const response = await app.request(
         `/v1/payments/recurring-payments/${recurringPaymentId}/collect`,
         { method: "POST", headers: RECURRING_HEADERS, body: "{}" },
@@ -6825,7 +6823,7 @@ describe("Payments routes — recurring", () => {
 
     expect(response.status).toBe(404);
     expect((await recurringPaymentDueAt(recurringPayment.id)).status).toBe("pending_activation");
-    expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledTimes(calls.custodySigner);
+    expect(custodySignerMock).toHaveBeenCalledTimes(calls.custodySigner);
     expect(createKoraAdapterMock).toHaveBeenCalledTimes(calls.feePaymentAdapter);
     expect(sendTransactionMock).toHaveBeenCalledTimes(calls.send);
     expect(
@@ -8025,7 +8023,7 @@ describe("Payments routes — recurring", () => {
           .run();
         const key = crypto.randomUUID();
         const updating = action === "update" || action === "update_same_source";
-        const signerCalls = createOrgSignerForCustodyWalletMock.mock.calls.length;
+        const signerCalls = custodySignerMock.mock.calls.length;
         const response = await app.request(
           actionPath(schedule.id, updating ? undefined : action),
           {
@@ -8044,7 +8042,7 @@ describe("Payments routes — recurring", () => {
         expect(response.status).toBe(403);
         expect(await errorCode(response)).toBe("FORBIDDEN");
         expect(await storedKeyCount(key)).toBe(0);
-        expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledTimes(signerCalls);
+        expect(custodySignerMock).toHaveBeenCalledTimes(signerCalls);
       }
     );
 
@@ -8066,11 +8064,12 @@ describe("Payments routes — recurring", () => {
         id: activated.id,
         status: "canceled",
       });
-      expect(createOrgSignerForCustodyWalletMock).toHaveBeenCalledWith(
-        env,
-        TEST_ORG.id,
-        TEST_PROJECT.id,
-        TEST_CUSTODY_WALLET_ID,
+      expect(custodySignerMock).toHaveBeenCalledWith(
+        {
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT.id,
+          custodyWalletId: TEST_CUSTODY_WALLET_ID,
+        },
         "recurring.cancel"
       );
     });

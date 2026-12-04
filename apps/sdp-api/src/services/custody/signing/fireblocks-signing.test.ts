@@ -734,13 +734,12 @@ describe("a managed Fireblocks wallet at the custody waist", () => {
   });
 
   function managedSigner(signingEnv: Env) {
-    return new CustodyRuntimeTargets(
-      getDb(signingEnv),
-      signingEnv
-    ).getTransactionSignerForWalletRecord(
-      ORGANIZATION_ID,
-      PROJECT_ID,
-      MANAGED_WALLET_ID,
+    return new CustodyRuntimeTargets(getDb(signingEnv), signingEnv).signer<"recurring_payments">(
+      {
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        custodyWalletId: MANAGED_WALLET_ID,
+      },
       "recurring.cancel"
     );
   }
@@ -751,10 +750,8 @@ async function byokSigner() {
   const signer = await new CustodyRuntimeTargets(
     getDb(testEnv),
     testEnv
-  ).getTransactionSignerForWalletRecord(
-    ORGANIZATION_ID,
-    PROJECT_ID,
-    BYOK_WALLET_ID,
+  ).signer<"recurring_payments">(
+    { organizationId: ORGANIZATION_ID, projectId: PROJECT_ID, custodyWalletId: BYOK_WALLET_ID },
     "recurring.cancel"
   );
   assertIsTransactionPartialSigner(signer);

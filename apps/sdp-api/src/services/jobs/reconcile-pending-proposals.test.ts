@@ -27,7 +27,7 @@ import {
 } from "@/services/custody/signing/admitted-transfer-proposer";
 import * as ledgerFactory from "@/services/jobs/proposal-recovery-ledger";
 import type { ProposalLedger } from "@/services/payments/custody-proposal-ledger";
-import * as signer from "@/services/solana/signer";
+import { spyOnCustodyProposalRecovery } from "@/test/helpers/custody-runtime-targets";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import type { Env } from "@/types/env";
 import { reconcilePendingProposals } from "./reconcile-pending-proposals";
@@ -246,7 +246,7 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
     prepare: vi.fn<CustodyProposalRecovery["prepare"]>().mockResolvedValue(access),
     cancel: vi.fn<CustodyProposalRecovery["cancel"]>().mockResolvedValue(true),
   } satisfies CustodyProposalRecovery;
-  const factory = vi.spyOn(signer, "createOrgTransferProposalRecovery").mockResolvedValue(recovery);
+  const factory = spyOnCustodyProposalRecovery().mockResolvedValue(recovery);
   const alert = vi.spyOn(rootLogger, "fatal").mockImplementation(() => undefined);
   const warn = vi.spyOn(rootLogger, "warn").mockImplementation(() => undefined);
   return {

@@ -30,11 +30,12 @@ import type { SponsorshipFeePayment } from "@/services/sponsorship.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { buildFundedDvpTradeRow, DVP_TEST_AUTHORITY, DVP_TEST_USER_B } from "@/test/fixtures/dvp";
 import { inSandboxScope, installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { deriveDvpSettleAtas } from "./settle-atas";
 import type { DvpSettlementWallet } from "./settlement-wallet";
 
-const createOrgSignerForCustodyWallet = vi.hoisted(() => vi.fn());
+const custodySigner = spyOnCustodySigner();
 const getFeePayer = vi.hoisted(() => vi.fn());
 const prepareOwnedSubmission = vi.hoisted(() => vi.fn());
 const releaseDefinitelyUnbroadcast = vi.hoisted(() => vi.fn());
@@ -90,7 +91,6 @@ vi.mock("@/db/repositories/repository-factory", async () => ({
 vi.mock("@/db/repositories/dvp-leg-funding-claim.repository", () => ({
   createPostgresDvpLegFundingClaimRepository: () => ({ hasLiveClaim }),
 }));
-vi.mock("@/services/solana/signer", () => ({ createOrgSignerForCustodyWallet }));
 vi.mock("./read-chain", () => ({ readDvpAccounts }));
 vi.mock("@sdp/rpc/solana", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@sdp/rpc/solana")>()),
@@ -194,7 +194,7 @@ describe("closeDvpTrade", () => {
       providerWalletId: "provider_settlement",
     };
     sponsor = await generateKeyPairSigner();
-    createOrgSignerForCustodyWallet.mockResolvedValue(authority);
+    custodySigner.mockResolvedValue(authority);
     getFeePayer.mockResolvedValue(sponsor.address);
     prepareOwnedSubmission.mockImplementation(
       async (
@@ -236,11 +236,8 @@ describe("closeDvpTrade", () => {
   it("requests the signer for the wallet the handler authorized", async () => {
     await closeDvpTrade(context, trade(), "settle", settlement);
 
-    expect(createOrgSignerForCustodyWallet).toHaveBeenCalledWith(
-      env,
-      "org_x",
-      "prj_x",
-      "cwlt_settlement",
+    expect(custodySigner).toHaveBeenCalledWith(
+      { organizationId: "org_x", projectId: "prj_x", custodyWalletId: "cwlt_settlement" },
       "dvp.settle"
     );
   });
@@ -248,11 +245,8 @@ describe("closeDvpTrade", () => {
   it("signs a cancellation as an exit, since it only refunds each party", async () => {
     await closeDvpTrade(context, trade(), "cancel", settlement);
 
-    expect(createOrgSignerForCustodyWallet).toHaveBeenCalledWith(
-      env,
-      "org_x",
-      "prj_x",
-      "cwlt_settlement",
+    expect(custodySigner).toHaveBeenCalledWith(
+      { organizationId: "org_x", projectId: "prj_x", custodyWalletId: "cwlt_settlement" },
       "dvp.cancel"
     );
   });
@@ -263,7 +257,7 @@ describe("closeDvpTrade", () => {
       const denial = conflict("Custody wallet is unavailable", {
         reason: "runtime_execution_unavailable",
       });
-      createOrgSignerForCustodyWallet.mockRejectedValueOnce(denial);
+      custodySigner.mockRejectedValueOnce(denial);
 
       await expect(closeDvpTrade(context, trade(), action, settlement)).rejects.toBe(denial);
 
@@ -273,7 +267,7 @@ describe("closeDvpTrade", () => {
   );
 
   it("refuses a signer whose current address differs from the trade before sponsorship", async () => {
-    createOrgSignerForCustodyWallet.mockResolvedValueOnce(await generateKeyPairSigner());
+    custodySigner.mockResolvedValueOnce(await generateKeyPairSigner());
 
     await expect(closeDvpTrade(context, trade(), "settle", settlement)).rejects.toThrow(
       "no longer matches the trade's authority"
@@ -395,7 +389,7 @@ describe("closeDvpTrade", () => {
         address: DVP_TEST_USER_B,
       })
     ).rejects.toThrow(/part of the trade's address and cannot be changed/);
-    expect(createOrgSignerForCustodyWallet).not.toHaveBeenCalled();
+    expect(custodySigner).not.toHaveBeenCalled();
     expect(sendTransaction).not.toHaveBeenCalled();
   });
 

@@ -27,7 +27,7 @@ import { syntheticSignature } from "@/test/helpers/parsed-transactions";
 import {
   confirmTransactionMock,
   createKoraAdapterMock,
-  createOrgSignerForCustodyWalletMock,
+  custodySignerMock,
   installPaymentsRouteTestHooks,
   sendTransactionMock,
   TEST_CUSTODY_WALLET_ID,
@@ -105,7 +105,7 @@ describe("Payments routes — signed submission", () => {
       const source = await generateKeyPairSigner();
       const sponsor = await generateKeyPairSigner();
       await updateSeededWalletPublicKey(source.address);
-      createOrgSignerForCustodyWalletMock.mockResolvedValueOnce(
+      custodySignerMock.mockResolvedValueOnce(
         options?.custodyError
           ? await keychainTestSigner(
               {
