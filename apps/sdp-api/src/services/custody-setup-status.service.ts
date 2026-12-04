@@ -2,21 +2,21 @@ import {
   CUSTODY_CONNECTION_LIFECYCLES,
   CUSTODY_PROVIDERS,
   type CustodyConnectionLifecycle,
-  type CustodyEffectiveTargetType,
   type CustodyProvider,
   type CustodyProviderSetupStatus,
   type CustodySetupStatusResponse,
 } from "@sdp/types/custody";
 import type { DatabaseClient } from "@/db/client";
+import {
+  getProjectProviderAvailability,
+  type ProjectProviderScope,
+} from "@/services/provider-availability.service";
+import type { Env } from "@/types/env";
 
 interface ProviderCountRow {
   provider: string;
   status: string;
   total: number | string;
-}
-
-interface ProviderFlagRow {
-  provider: string;
 }
 
 function emptyCounts(): Record<CustodyConnectionLifecycle, number> {
@@ -35,53 +35,28 @@ function isKnownProvider(value: string): value is CustodyProvider {
 }
 
 /**
- * What actually backs signing right now — not what has been set up.
+ * Reports, per custody provider for a project, whether SDP provides it as
+ * Managed custody and how many of the project's Connections sit in each
+ * lifecycle state. Managed is provided whenever the project provider rule
+ * admits the provider's Managed mode, so nothing about it is read from rows.
+ * Side-effect free: it creates no Credential, Connection or wallet.
  *
- * Per provider, not per scope: `config` means "operations that target this
- * provider resolve through its config" (`getConfigurationByProvider`), so a
- * scope with several active configs reports `config` for each of them. There is
- * no default provider to report: every operation names its custody wallet.
- *
- * An active Connection deliberately does NOT make this `connection`: signing
- * resolves exclusively through custody configs today (`signing.service.ts` never
- * reads `custody_connections`), so reporting a Connection as the signing target
- * would describe a runtime that does not exist and show a migration that has not
- * happened. `connection` becomes reachable when Connection-backed signing lands.
- * Callers that need to see Connections have `connectionCounts`.
- */
-function resolveTargetType(input: { hasLegacyConfig: boolean }): CustodyEffectiveTargetType {
-  return input.hasLegacyConfig ? "config" : "none";
-}
-
-/**
- * Reports what is actually installed per custody provider for a project.
- *
- * Deliberately reads nothing but existing rows: environment credentials make a
- * provider *installable*, and reporting them as installed is what made the setup
- * step unable to tell "ready to connect" from "already connected". This must stay
- * side-effect free — it creates no Config, Credential, Connection or wallet.
+ * @throws 404 when the project is not an active project of the organization.
  */
 export async function getCustodySetupStatus(
+  env: Env,
   db: DatabaseClient,
-  organizationId: string,
-  projectId: string
+  scope: ProjectProviderScope
 ): Promise<CustodySetupStatusResponse> {
-  const [connectionRows, configRows] = await Promise.all([
+  const [availability, connectionRows] = await Promise.all([
+    getProjectProviderAvailability(env, db, scope),
     db.queryMany<ProviderCountRow>(
       `SELECT provider, status, COUNT(*) AS total
          FROM custody_connections
         WHERE organization_id = ?
           AND project_id = ?
         GROUP BY provider, status`,
-      [organizationId, projectId]
-    ),
-    db.queryMany<ProviderFlagRow>(
-      `SELECT DISTINCT provider
-         FROM custody_configs
-        WHERE organization_id = ?
-          AND project_id = ?
-          AND status = 'active'`,
-      [organizationId, projectId]
+      [scope.organizationId, scope.projectId]
     ),
   ]);
 
@@ -95,19 +70,17 @@ export async function getCustodySetupStatus(
     countsByProvider.set(row.provider, counts);
   }
 
-  const legacyProviders = new Set(configRows.map((row) => row.provider).filter(isKnownProvider));
+  const managedProviders = new Set(
+    availability.providers.flatMap((entry) =>
+      entry.family === "custody" && entry.modes.includes("managed") ? [entry.provider] : []
+    )
+  );
 
-  const providers: CustodyProviderSetupStatus[] = CUSTODY_PROVIDERS.map((provider) => {
-    const connectionCounts = countsByProvider.get(provider) ?? emptyCounts();
-    const hasLegacyConfig = legacyProviders.has(provider);
-
-    return {
-      provider,
-      hasLegacyConfig,
-      effectiveTargetType: resolveTargetType({ hasLegacyConfig }),
-      connectionCounts,
-    };
-  });
+  const providers: CustodyProviderSetupStatus[] = CUSTODY_PROVIDERS.map((provider) => ({
+    provider,
+    managedProvided: managedProviders.has(provider),
+    connectionCounts: countsByProvider.get(provider) ?? emptyCounts(),
+  }));
 
   return { providers };
 }

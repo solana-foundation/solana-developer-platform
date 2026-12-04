@@ -4574,7 +4574,7 @@ Source: https://platform.solana.com/docs/reference/api/integrations
 ### List integrations
 Source: https://platform.solana.com/docs/reference/api/integrations/list-integrations
 
-> Lists the providers this deployment publishes for your environment, whether you can use each one, and for custody providers whether you have set one up.
+> Lists the providers this deployment publishes for your environment, whether you can use each one, and how each custody provider reaches you.
 
 `GET /v1/integrations`
 
@@ -4588,7 +4588,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
 
   - **`data`** · `object` · required
 
-    Every provider this deployment's release channel publishes for your environment. A provider the channel leaves out is omitted, and so is an Earn provider SDP does not offer, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` whether you already hold an active setup and in which mode. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
+    Every provider this deployment's release channel publishes for your environment. A provider the channel leaves out is omitted, and so is an Earn provider SDP does not offer, matching this document. Custody entries list the custody modes you can set the provider up in (empty when none) in `modes`, each refused mode with the first failed check in `unavailableModes`, and in `setup` how the provider reaches you: `connected` while you hold an active BYOK Connection, otherwise `provided` when SDP supplies it as Managed custody with nothing to set up, else `not_connected`. Every other provider entry carries `available`, plus `reason` naming the first failed check when unavailable. A provider is available only when the deployment's release channel includes it, SDP currently offers it, your organization is entitled to it, and the deployment holds its credentials for your environment. Custody `modes` include `managed` only in the Sandbox environment on a deployment that holds the provider's credentials; `byok` runs on your organization's own credentials and is the only mode Production can use. RPC entries are the managed RPC pool SDP supplies, in failover order.
 
     - **`environment`** · `string` · required · one of `sandbox`, `production`
 
@@ -4619,6 +4619,10 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `projec
             - **`status`** · `string` · required · always `connected`
 
             - **`mode`** · `string` · required · one of `managed`, `byok`
+
+          - **status: "provided"**
+
+            - **`status`** · `string` · required · always `provided`
 
           - **status: "not_connected"**
 

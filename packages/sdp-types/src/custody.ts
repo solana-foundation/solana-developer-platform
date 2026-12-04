@@ -770,21 +770,10 @@ export function isProviderCredentialCreationInProgress(status: ProviderCredentia
   return status === "creating";
 }
 
-/**
- * Which record actually backs signing for a provider in the current scope.
- *
- * `none` covers the case that matters most for setup: a provider the deployment
- * has environment credentials for is *available to install*, not installed. Only
- * an explicit initialize produces a Config, and only a checked credential
- * produces a Connection.
- */
-export type CustodyEffectiveTargetType = "none" | "config" | "connection";
-
 export interface CustodyProviderSetupStatus {
   provider: CustodyProvider;
-  /** An active `custody_configs` row exists in this scope — the legacy path. */
-  hasLegacyConfig: boolean;
-  effectiveTargetType: CustodyEffectiveTargetType;
+  /** SDP supplies the provider to this project as Managed custody (Integration State Provided). */
+  managedProvided: boolean;
   /** Bounded per provider: counts only, never a nested Connection inventory. */
   connectionCounts: Record<CustodyConnectionLifecycle, number>;
 }
