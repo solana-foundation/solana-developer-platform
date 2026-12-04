@@ -2,13 +2,12 @@ import type { FireblocksAddressStatus } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
-import { type Proposal, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
+import { type ProposalAnswer, ProviderCallError, parseAnswer, type Transfer } from "#/outcome";
 import type {
   CustodyProviderDefinition,
   CustodyVault,
   DestinationState,
   ProposalRef,
-  ProposalStatus,
   Send,
   TransferAsset,
   WalletRef,
@@ -84,7 +83,7 @@ export const fireblocksProvider = {
     return { address: answer.addresses[0].address };
   },
   proposal: {
-    async create(send, { wallet, transaction, externalId }): Promise<Proposal> {
+    async create(send, { wallet, transaction, externalId }): Promise<ProposalAnswer> {
       return fireblocksProposal(
         parseAnswer(
           fireblocksTransactionSchema,
@@ -102,16 +101,9 @@ export const fireblocksProvider = {
         )
       );
     },
-    async read(send, ref, wallet): Promise<Proposal | null> {
+    async read(send, ref, wallet): Promise<ProposalAnswer | null> {
       const transaction = await signingRequest(send, ref, wallet);
       return transaction && fireblocksProposal(transaction);
-    },
-    async status(send, ref, wallet): Promise<ProposalStatus | null> {
-      const transaction = await signingRequest(send, ref, wallet);
-      if (!transaction) return null;
-      // The same verdict a read gives, without the signature: one reading of every status.
-      const { providerId, phase, providerStatus } = fireblocksProposal(transaction);
-      return { providerId, phase, providerStatus };
     },
     cancel: cancelTransaction,
   },

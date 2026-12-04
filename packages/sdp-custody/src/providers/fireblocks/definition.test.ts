@@ -238,33 +238,12 @@ describe("fireblocksProvider", () => {
     expect(sent).toEqual([{ method: "POST", path: "/v1/transactions/tx-1/cancel" }]);
   });
 
-  it("reads a signed request's status without handing over its signature", async () => {
-    const { sent, proposal } = fireblocksAnswering({ status: 200, body: SIGNED_READ });
-
-    await expect(
-      proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet)
-    ).resolves.toStrictEqual({ providerId: "tx-1", phase: "signed", providerStatus: "SIGNED" });
-    expect(sent).toEqual([{ method: "GET", path: "/v1/transactions/tx-1" }]);
-  });
-
   it("reads the status of a proposal Fireblocks does not hold as none", async () => {
     const { proposal } = fireblocksAnswering({ status: 404, body: { code: 1404 } });
 
     await expect(
       proposal.status({ by: "external_id", id: "sdp-proposal-1" }, SIGNED.wallet)
     ).resolves.toBe(null);
-  });
-
-  it.each<[string, Record<string, unknown>]>([
-    ["about another request", { operation: "TRANSFER" }],
-    ["for a request Fireblocks is broadcasting", { status: "BROADCASTING" }],
-  ])("refuses a status answer %s as a conflict", async (_case, patch) => {
-    const { proposal } = fireblocksAnswering({ status: 200, body: { ...SIGNED_READ, ...patch } });
-
-    const reading = proposal.status({ by: "provider_id", id: "tx-1" }, SIGNED.wallet);
-
-    await expect(reading).rejects.toBeInstanceOf(ProviderCallError);
-    await expect(reading).rejects.toMatchObject({ kind: "conflict" });
   });
 
   it("creates a transfer from the vault to a one-time address under SDP's id", async () => {

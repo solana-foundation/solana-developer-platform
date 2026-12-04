@@ -40,6 +40,22 @@ export type Proposal = (Signed | Pending | Executing | Cancelled | Failed) & {
   providerId: string;
 };
 
+/**
+ * What a provider said about a sign-only request, before the client checks it against the request
+ * SDP made. A translator reports what came back and never decides whether to believe it.
+ * `submitted`: the provider says it put the transaction on chain itself.
+ */
+export type ProposalAnswer = (
+  | (Verdict<"signed"> & { signatures: readonly SignatureBytes[] })
+  | Pending
+  | Executing
+  | Cancelled
+  | Failed
+  | { phase: "submitted"; providerStatus: string }
+) & {
+  providerId: string;
+};
+
 /** Where a transfer the provider builds and broadcasts itself stands. */
 export type CustodyTransferPhase =
   (typeof CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND)["transfer"][number];

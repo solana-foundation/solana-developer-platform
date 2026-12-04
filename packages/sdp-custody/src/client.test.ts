@@ -97,13 +97,20 @@ const PROPOSAL_READ = {
   assetId: "SOL_TEST",
   source: { type: "VAULT_ACCOUNT", id: "7" },
 };
-function proposalSigned(signature: SignatureBytes): ProviderResponse {
+function signedMessage(signature: SignatureBytes) {
+  return { signature: { fullSig: Buffer.from(signature).toString("hex") } };
+}
+function proposalSigned(
+  signature: SignatureBytes,
+  patch: Record<string, unknown>
+): ProviderResponse {
   return {
     status: 200,
     body: {
       ...PROPOSAL_READ,
       status: "SIGNED",
-      signedMessages: [{ signature: { fullSig: Buffer.from(signature).toString("hex") } }],
+      signedMessages: [signedMessage(signature)],
+      ...patch,
     },
   };
 }
@@ -128,7 +135,7 @@ const SCENARIOS = {
     provider: "fireblocks",
     answers: [{ status: 200, body: { id: "tx-1", status: "SUBMITTED" } }],
   },
-  "proposal.read": { provider: "fireblocks", answers: [proposalSigned(walletSignature)] },
+  "proposal.read": { provider: "fireblocks", answers: [proposalSigned(walletSignature, {})] },
   "proposal.cancel": {
     provider: "fireblocks",
     answers: [{ status: 200, body: { success: true } }],
@@ -331,6 +338,21 @@ const INVOKE = {
   (client: CustodyClient, signal?: AbortSignal) => Promise<ClientAnswer>
 >;
 
+/** Each client call that reads a provider's answer about a sign-only request. */
+const READ_PROPOSAL = {
+  "proposal.create": INVOKE["proposal.create"],
+  "proposal.read": INVOKE["proposal.read"],
+  "proposal status": (client: CustodyClient) => {
+    assert.isDefined(client.proposal);
+    return client.proposal.status(
+      { by: "provider_id", id: "tx-1" },
+      FIREBLOCKS_SIGN_REQUEST.wallet
+    );
+  },
+} as const;
+const WALLET_SIGNED = signedMessage(walletSignature);
+const BROADCAST_HASH = "5VERv8NMvzbJMEkV8xnrLkEaWRtSz";
+
 async function providerCallError(call: Promise<ClientAnswer>): Promise<ProviderCallError> {
   const thrown = await call.then(
     () => {
@@ -369,7 +391,7 @@ describe("createCustodyClient", () => {
 
   it.each([
     ["wallet.sign", localSigned(otherKey)],
-    ["proposal.read", proposalSigned(otherBytes)],
+    ["proposal.read", proposalSigned(otherBytes, {})],
   ] as const)(
     "refuses a %s answer whose signature is not the wallet's over the transaction",
     async (operation, answer) => {
@@ -382,6 +404,24 @@ describe("createCustodyClient", () => {
       expect(records).toEqual([record(operation, { outcome: "failed", cause: error })]);
     }
   );
+
+  it.each([
+    ["proposal.create", "put on chain by the provider", { txHash: BROADCAST_HASH }],
+    ["proposal.read", "put on chain by the provider", { txHash: BROADCAST_HASH }],
+    ["proposal.read", "signed with no signature", { signedMessages: [] }],
+    ["proposal.read", "signed twice", { signedMessages: [WALLET_SIGNED, WALLET_SIGNED] }],
+    ["proposal status", "put on chain by the provider", { txHash: BROADCAST_HASH }],
+    ["proposal status", "signed with no signature", { signedMessages: [] }],
+    ["proposal status", "signed twice", { signedMessages: [WALLET_SIGNED, WALLET_SIGNED] }],
+  ] as const)("refuses a %s answer %s as a conflict", async (call, _case, patch) => {
+    const { client } = answeringClient("fireblocks", recorder(ADMITTED).hooks, [
+      proposalSigned(walletSignature, patch),
+    ]);
+
+    const error = await providerCallError(READ_PROPOSAL[call](client));
+
+    expect(error).toMatchObject({ kind: "conflict", httpStatus: null });
+  });
 
   it.each(["wallet.sign", "proposal.create", "transfer.create"] as const)(
     "stops a refused %s before anything reaches the provider",
@@ -459,17 +499,21 @@ describe("createCustodyClient", () => {
     expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
   });
 
-  it("records a proposal status read as a proposal.read without a verdict or admission", async () => {
+  it("reads a signed proposal's status without its signature, recorded as a proposal.read without a verdict or admission", async () => {
     const admit = vi.fn(async () => {
       throw new Error("Not admitted");
     });
     const { records, hooks } = recorder(admit);
-    const { client } = answeringClient("fireblocks", hooks, [proposalSigned(walletSignature)]);
-    assert.isDefined(client.proposal);
+    const { sent, client } = answeringClient("fireblocks", hooks, [
+      proposalSigned(walletSignature, {}),
+    ]);
 
-    await expect(
-      client.proposal.status({ by: "provider_id", id: "tx-1" }, FIREBLOCKS_SIGN_REQUEST.wallet)
-    ).resolves.toEqual({ providerId: "tx-1", phase: "signed", providerStatus: "SIGNED" });
+    await expect(READ_PROPOSAL["proposal status"](client)).resolves.toStrictEqual({
+      providerId: "tx-1",
+      phase: "signed",
+      providerStatus: "SIGNED",
+    });
+    expect(sent).toEqual([{ method: "GET", path: "/v1/transactions/tx-1" }]);
     expect(admit).not.toHaveBeenCalled();
     expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
   });
