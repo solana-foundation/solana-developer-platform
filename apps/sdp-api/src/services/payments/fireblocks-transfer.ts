@@ -35,7 +35,7 @@ import {
   type ProposalEventResult,
   type ProposalLedger,
 } from "./custody-proposal-ledger";
-import { fireblocksProposalBindingSchema } from "./fireblocks-proposal-compatibility";
+import { fireblocksProposalBindingSchema } from "./fireblocks-proposal-binding";
 
 export async function transferProposal(
   ledger: Pick<ProposalLedger, "proposals">,
@@ -496,6 +496,21 @@ function assertSettlement(row: PaymentTransferRow, settlement: TransferSettlemen
     (requestedAmount !== null && compareDecimalAmounts(requestedAmount, row.amount) !== 0)
   )
     throw conflict("Fireblocks settlement does not match the payment destination and amount");
+}
+
+/** Fails a proposing payment whose submission was never claimed: nothing reached the provider. */
+export async function refuseUnsentTransfer(
+  ledger: ProposalLedger,
+  row: PaymentTransferRow,
+  observation: { error: string; providerData: Record<string, unknown> }
+): Promise<PaymentTransferRow> {
+  const proposal = await transferProposal(ledger, row);
+  const event = {
+    type: "submission_refused",
+    at: new Date().toISOString(),
+    error: observation.error,
+  } as const;
+  return (await recordSubmissionRefusal(ledger, row, proposal, event, observation)).transfer;
 }
 
 /** A definite refusal proves the original call never sent, even after a 404 race. */

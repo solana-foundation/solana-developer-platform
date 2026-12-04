@@ -72,8 +72,8 @@ const UNALERTED_STATES_SQL = CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES.map
   (state) => `'${state}'`
 ).join(", ");
 const WORKER_INTERVAL_MS = 60_000;
-// A status read may create a payment's proposal before its creator has claimed
-// submission. Only recovery waits; the create transition stays immediate.
+// A payment's proposal exists from creation, unsent until its creator claims submission.
+// Recovery leaves it alone for the grace so it never observes a submission still in flight.
 const SUBMISSION_GRACE_SQL = `(cp.provider_phase <> '${INITIAL_STATE.providerPhase}' OR pt.created_at <= ?)`;
 
 function recoveryScopeWhere(input: CustodyProposalRecoveryScope): {

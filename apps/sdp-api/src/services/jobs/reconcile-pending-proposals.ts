@@ -309,7 +309,7 @@ async function drainAlerts(ledger: ProposalLedger, scope: CustodyProposalRecover
 
 /**
  * Reconcile bounded proposal pages under the dedicated cron identity. Terminal alerts drain
- * independently, including when legacy adoption or the active recovery queue is unavailable.
+ * independently, including when the active recovery queue is unavailable.
  */
 export async function reconcilePendingProposals(
   env: Env,
