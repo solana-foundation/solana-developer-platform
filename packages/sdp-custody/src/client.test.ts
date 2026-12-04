@@ -10,22 +10,25 @@ import {
   getTransactionDecoder,
   getTransactionEncoder,
   pipe,
+  type SignatureBytes,
   setTransactionMessageFeePayer,
   setTransactionMessageLifetimeUsingBlockhash,
   signBytes,
 } from "@solana/kit";
-import { afterEach, assert, describe, expect, it, vi } from "vitest";
+import { afterEach, aroundEach, assert, describe, expect, it, vi } from "vitest";
 import {
   type CustodyClient,
   type CustodyClientHooks,
   type CustodyOperation,
   createCustodyClient,
+  type DefinedCustodyProvider,
+  isSignatureOver,
   type ProviderCallRecord,
 } from "#/client";
 import { type Proposal, ProviderCallError, type SignResult, type Transfer } from "#/outcome";
-import type { CustodyProviderDefinition, ProposalStatus, Sender, SignRequest } from "#/provider";
-import { localProvider } from "#/providers/local/definition";
+import type { ProposalStatus, ProviderResponse, Sender, SignRequest } from "#/provider";
 import { createLocalSender } from "#/providers/local/sender";
+import { inClusterScope } from "#/test/cluster-scope";
 import { recordingSender } from "#/test/recording-sender";
 
 const seed = crypto.getRandomValues(new Uint8Array(32));
@@ -53,8 +56,13 @@ const transaction = getTransactionDecoder().decode(
     )
   )
 );
-const SIGN_REQUEST: SignRequest = {
+const LOCAL_SIGN_REQUEST: SignRequest = {
   wallet: { walletId: "wallet-1", address: walletAddress },
+  transaction,
+};
+/** A Fireblocks vault wallet as SDP stores it: vault 7 under SDP's `fb_` prefix. */
+const FIREBLOCKS_SIGN_REQUEST: SignRequest = {
+  wallet: { walletId: "fb_7", address: walletAddress },
   transaction,
 };
 const walletSignature = await signBytes(
@@ -67,90 +75,105 @@ const otherKey = await signBytes(
   new Uint8Array(transaction.messageBytes)
 );
 
-const REFUSED: SignResult = {
-  phase: "failed",
-  reason: "policy",
-  providerStatus: "BLOCKED_BY_POLICY",
-};
-const SIGNED_READING: Proposal = {
-  phase: "signed",
-  signature: walletSignature,
-  providerStatus: "COMPLETED",
-  providerId: "p-1",
-};
-
-const TRANSFER_SUBMITTED: Transfer = {
-  phase: "pending",
-  providerId: "t-1",
-  providerStatus: "SUBMITTED",
-  providerSubStatus: null,
-};
-const TRANSFER_EXECUTING: Transfer = {
-  phase: "executing",
-  providerId: "t-1",
-  providerStatus: "BROADCASTING",
-  providerSubStatus: null,
-};
-
-interface ProviderAnswers {
-  sign: SignResult;
-  read: Proposal | null;
+/** The local wallet's answer to a sign request. */
+function localSigned(signature: SignatureBytes): ProviderResponse {
+  return { status: 200, body: { signature: Buffer.from(signature).toString("base64") } };
 }
-const ANSWERS: ProviderAnswers = { sign: REFUSED, read: SIGNED_READING };
 
-/** A provider whose every handler sends one request and returns a fixed verdict. */
-function fakeProvider(answers: ProviderAnswers): CustodyProviderDefinition {
+/** Fireblocks' answer about the sign-only request SDP created as sdp-proposal-1 on vault 7. */
+const PROPOSAL_READ = {
+  id: "tx-1",
+  externalTxId: "sdp-proposal-1",
+  operation: "PROGRAM_CALL",
+  assetId: "SOL_TEST",
+  source: { type: "VAULT_ACCOUNT", id: "7" },
+};
+function proposalSigned(signature: SignatureBytes): ProviderResponse {
   return {
-    id: "fireblocks",
-    walletIdPrefix: null,
-    async getWallet(send, walletId) {
-      await send({ method: "GET", path: `/wallets/${walletId}` });
-      return { address: walletAddress };
-    },
-    async createWallet(send, { idempotencyKey }) {
-      await send({ method: "POST", path: "/wallets", body: { idempotencyKey } });
-      return { walletId: "wallet-2", address: walletAddress };
-    },
-    async sign(send) {
-      await send({ method: "POST", path: "/sign" });
-      return answers.sign;
-    },
-    proposal: {
-      async create(send, { externalId }) {
-        await send({ method: "POST", path: "/proposals", body: { externalId } });
-        return { phase: "pending", providerStatus: "PENDING_SIGNATURE", providerId: "p-1" };
-      },
-      async read(send, ref) {
-        await send({ method: "GET", path: `/proposals/${ref.id}` });
-        return answers.read;
-      },
-      async status(send, ref) {
-        await send({ method: "GET", path: `/proposals/${ref.id}` });
-        return { providerId: "p-1", providerStatus: "BROADCASTING" };
-      },
-      async cancel(send, providerId) {
-        await send({ method: "POST", path: `/proposals/${providerId}/cancel` });
-        return true;
-      },
-    },
-    transfer: {
-      async create(send, { externalId }) {
-        await send({ method: "POST", path: "/transfers", body: { externalId } });
-        return TRANSFER_SUBMITTED;
-      },
-      async read(send, ref) {
-        await send({ method: "GET", path: `/transfers/${ref.id}` });
-        return TRANSFER_EXECUTING;
-      },
-      async cancel(send, providerId) {
-        await send({ method: "POST", path: `/transfers/${providerId}/cancel` });
-        return true;
-      },
+    status: 200,
+    body: {
+      ...PROPOSAL_READ,
+      status: "SIGNED",
+      signedMessages: [{ signature: { fullSig: Buffer.from(signature).toString("hex") } }],
     },
   };
 }
+const VAULT_ADDRESSES: ProviderResponse = {
+  status: 200,
+  body: { addresses: [{ address: walletAddress }] },
+};
+/** The vault create, its asset add, and its address read. */
+const FIREBLOCKS_WALLET_CREATED: readonly ProviderResponse[] = [
+  { status: 200, body: { id: "7" } },
+  { status: 200, body: {} },
+  VAULT_ADDRESSES,
+];
 
-const answering: Sender = async () => ({ status: 200, body: {} });
+/** The provider each operation runs on, and its answers to the requests the operation sends. */
+const SCENARIOS = {
+  "wallet.get": { provider: "fireblocks", answers: [VAULT_ADDRESSES] },
+  "wallet.create": { provider: "fireblocks", answers: FIREBLOCKS_WALLET_CREATED },
+  "wallet.sign": { provider: "local", answers: [localSigned(walletSignature)] },
+  "proposal.create": {
+    provider: "fireblocks",
+    answers: [{ status: 200, body: { id: "tx-1", status: "SUBMITTED" } }],
+  },
+  "proposal.read": { provider: "fireblocks", answers: [proposalSigned(walletSignature)] },
+  "proposal.cancel": {
+    provider: "fireblocks",
+    answers: [{ status: 200, body: { success: true } }],
+  },
+  "transfer.create": {
+    provider: "fireblocks",
+    answers: [{ status: 200, body: { id: "t-1", status: "SUBMITTED" } }],
+  },
+  "transfer.read": {
+    provider: "fireblocks",
+    answers: [
+      {
+        status: 200,
+        body: {
+          id: "t-1",
+          status: "PENDING_AUTHORIZATION",
+          externalTxId: "sdp-transfer-1",
+          operation: "TRANSFER",
+          assetId: "USDC_SOL_TEST",
+          source: { type: "VAULT_ACCOUNT", id: "7" },
+        },
+      },
+    ],
+  },
+  "transfer.cancel": {
+    provider: "fireblocks",
+    answers: [{ status: 200, body: { success: true } }],
+  },
+} as const satisfies Record<
+  CustodyOperation,
+  { provider: DefinedCustodyProvider; answers: readonly ProviderResponse[] }
+>;
+
+/** A client on `provider` whose sender records each request and answers it with the next answer. */
+function answeringClient(
+  provider: DefinedCustodyProvider,
+  hooks: CustodyClientHooks,
+  answers: readonly ProviderResponse[]
+) {
+  const queue = [...answers];
+  const { sent, sender } = recordingSender(async (request) => {
+    const answer = queue.shift();
+    assert.isDefined(answer, `No answer queued for ${request.method} ${request.path}`);
+    return answer;
+  });
+  return { sent, client: createCustodyClient(provider, sender, hooks) };
+}
+
+function scenarioClient(operation: CustodyOperation, hooks: CustodyClientHooks) {
+  return answeringClient(SCENARIOS[operation].provider, hooks, SCENARIOS[operation].answers);
+}
+
+const unused: Sender = async () => {
+  throw new Error("No request expected");
+};
 const ADMITTED = async () => {};
 
 function recorder(admit: CustodyClientHooks["admit"]) {
@@ -168,7 +191,12 @@ function record(
       }
     | { outcome: "failed"; cause: Error }
 ): ProviderCallRecord {
-  return { provider: "fireblocks", operation, durationMs: expect.any(Number), ...end };
+  return {
+    provider: SCENARIOS[operation].provider,
+    operation,
+    durationMs: expect.any(Number),
+    ...end,
+  };
 }
 
 type ClientAnswer =
@@ -180,55 +208,61 @@ type ClientAnswer =
   | ProposalStatus
   | null
   | boolean;
-const TRANSFER_REQUEST = {
-  externalId: "sdp-transfer-1",
-  wallet: SIGN_REQUEST.wallet,
-  assetId: "USDC_SOL_TEST",
-  destinationAddress: walletAddress,
-  amount: "1.5",
-  note: "Payment pay_1",
-};
-
-const CREATE_WALLET_REQUEST = {
-  organizationId: "org-1",
-  projectId: "project-1",
-  idempotencyKey: "create-1",
-  externalId: null,
-  displayName: "sdp-org-1",
-  label: null,
-};
 
 const INVOKE = {
-  "wallet.get": (client, signal?) => client.getWallet("wallet-1", signal),
+  "wallet.get": (client, signal?) => client.getWallet("fb_7", signal),
   "wallet.create": (client, signal?) => {
     assert.isDefined(client.createWallet);
-    return client.createWallet(CREATE_WALLET_REQUEST, signal);
+    return client.createWallet(
+      {
+        organizationId: "org-1",
+        projectId: "project-1",
+        idempotencyKey: "create-1",
+        externalId: null,
+        displayName: "sdp-org-1",
+        label: null,
+      },
+      signal
+    );
   },
   "wallet.sign": (client, signal?) => {
     assert.isDefined(client.sign);
-    return client.sign(SIGN_REQUEST, signal);
+    return client.sign(LOCAL_SIGN_REQUEST, signal);
   },
   "proposal.create": (client, signal?) => {
     assert.isDefined(client.proposal);
-    return client.proposal.create({ ...SIGN_REQUEST, externalId: "sdp-proposal-1" }, signal);
+    return client.proposal.create(
+      { ...FIREBLOCKS_SIGN_REQUEST, externalId: "sdp-proposal-1" },
+      signal
+    );
   },
   "proposal.read": (client, signal?) => {
     assert.isDefined(client.proposal);
-    return client.proposal.read({ by: "provider_id", id: "p-1" }, SIGN_REQUEST, signal);
+    return client.proposal.read({ by: "provider_id", id: "tx-1" }, FIREBLOCKS_SIGN_REQUEST, signal);
   },
   "proposal.cancel": (client, signal?) => {
     assert.isDefined(client.proposal);
-    return client.proposal.cancel("p-1", signal);
+    return client.proposal.cancel("tx-1", signal);
   },
   "transfer.create": (client, signal?) => {
     assert.isDefined(client.transfer);
-    return client.transfer.create(TRANSFER_REQUEST, signal);
+    return client.transfer.create(
+      {
+        externalId: "sdp-transfer-1",
+        wallet: FIREBLOCKS_SIGN_REQUEST.wallet,
+        assetId: "USDC_SOL_TEST",
+        destinationAddress: walletAddress,
+        amount: "1.5",
+        note: "Payment pay_1",
+      },
+      signal
+    );
   },
   "transfer.read": (client, signal?) => {
     assert.isDefined(client.transfer);
     return client.transfer.read(
       { by: "external_id", id: "sdp-transfer-1" },
-      { wallet: SIGN_REQUEST.wallet, assetId: "USDC_SOL_TEST" },
+      { wallet: FIREBLOCKS_SIGN_REQUEST.wallet, assetId: "USDC_SOL_TEST" },
       signal
     );
   },
@@ -257,64 +291,41 @@ afterEach(() => {
 });
 
 describe("createCustodyClient", () => {
+  aroundEach((runTest) => inClusterScope("devnet", runTest));
+
   it("returns the local wallet's signature over exactly the message bytes it was asked to sign", async () => {
-    const { records, hooks } = recorder(ADMITTED);
     const { sent, sender } = recordingSender(localSender);
-    const client = createCustodyClient(localProvider, sender, hooks);
+    const client = createCustodyClient("local", sender, recorder(ADMITTED).hooks);
 
     await expect(INVOKE["wallet.sign"](client)).resolves.toEqual({
       phase: "signed",
       signature: walletSignature,
       providerStatus: "signed",
     });
-    await expect(INVOKE["wallet.get"](client)).resolves.toEqual({ address: walletAddress });
     expect(sent).toEqual([
       {
         method: "POST",
         path: "/sign",
         body: { message: Buffer.from(transaction.messageBytes).toString("base64") },
       },
-      { method: "GET", path: "/wallet" },
-    ]);
-    expect(records).toEqual([
-      {
-        provider: "local",
-        operation: "wallet.sign",
-        durationMs: expect.any(Number),
-        outcome: "succeeded",
-        verdict: { phase: "signed", providerStatus: "signed" },
-      },
-      {
-        provider: "local",
-        operation: "wallet.get",
-        durationMs: expect.any(Number),
-        outcome: "succeeded",
-        verdict: null,
-      },
     ]);
   });
 
   it.each([
-    ["wallet.sign", "the wallet's signature over other bytes", otherBytes],
-    ["wallet.sign", "another key's signature over the transaction", otherKey],
-    ["proposal.read", "the wallet's signature over other bytes", otherBytes],
-    ["proposal.read", "another key's signature over the transaction", otherKey],
-  ] as const)("refuses a %s answer carrying %s", async (operation, _label, signature) => {
-    const { records, hooks } = recorder(ADMITTED);
-    const client = createCustodyClient(
-      fakeProvider({
-        sign: { phase: "signed", signature, providerStatus: "COMPLETED" },
-        read: { phase: "signed", signature, providerStatus: "COMPLETED", providerId: "p-1" },
-      }),
-      answering,
-      hooks
-    );
+    ["wallet.sign", localSigned(otherKey)],
+    ["proposal.read", proposalSigned(otherBytes)],
+  ] as const)(
+    "refuses a %s answer whose signature is not the wallet's over the transaction",
+    async (operation, answer) => {
+      const { records, hooks } = recorder(ADMITTED);
+      const { client } = answeringClient(SCENARIOS[operation].provider, hooks, [answer]);
 
-    const error = await providerCallError(INVOKE[operation](client));
+      const error = await providerCallError(INVOKE[operation](client));
 
-    expect(error).toMatchObject({ kind: "invalid_signature", outcome: "unknown" });
-    expect(records).toEqual([record(operation, { outcome: "failed", cause: error })]);
-  });
+      expect(error).toMatchObject({ kind: "invalid_signature", outcome: "unknown" });
+      expect(records).toEqual([record(operation, { outcome: "failed", cause: error })]);
+    }
+  );
 
   it.each(["wallet.sign", "proposal.create", "transfer.create"] as const)(
     "stops a refused %s before anything reaches the provider",
@@ -323,8 +334,7 @@ describe("createCustodyClient", () => {
       const { records, hooks } = recorder(async () => {
         throw refusal;
       });
-      const { sent, sender } = recordingSender(answering);
-      const client = createCustodyClient(fakeProvider(ANSWERS), sender, hooks);
+      const { sent, client } = scenarioClient(operation, hooks);
 
       await expect(INVOKE[operation](client)).rejects.toBe(refusal);
       expect(sent).toEqual([]);
@@ -334,66 +344,100 @@ describe("createCustodyClient", () => {
 
   it.each([
     ["wallet.get", { address: walletAddress }],
-    ["wallet.create", { walletId: "wallet-2", address: walletAddress }],
-    ["proposal.read", SIGNED_READING],
+    ["wallet.create", { walletId: "fb_7", address: walletAddress }],
+    [
+      "proposal.read",
+      { phase: "signed", providerId: "tx-1", providerStatus: "SIGNED", signature: walletSignature },
+    ],
     ["proposal.cancel", true],
-    ["transfer.read", TRANSFER_EXECUTING],
+    [
+      "transfer.read",
+      {
+        phase: "pending",
+        providerId: "t-1",
+        providerStatus: "PENDING_AUTHORIZATION",
+        providerSubStatus: null,
+      },
+    ],
     ["transfer.cancel", true],
   ] as const)("runs %s without asking for admission", async (operation, answer) => {
     const admit = vi.fn(async () => {
       throw new Error("Not admitted");
     });
-    const { sent, sender } = recordingSender(answering);
-    const client = createCustodyClient(fakeProvider(ANSWERS), sender, recorder(admit).hooks);
+    const { client } = scenarioClient(operation, recorder(admit).hooks);
 
     await expect(INVOKE[operation](client)).resolves.toEqual(answer);
-    expect(sent).toHaveLength(1);
     expect(admit).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["wallet.get", null, ANSWERS],
-    ["wallet.create", null, ANSWERS],
-    ["wallet.sign", { phase: "failed", providerStatus: "BLOCKED_BY_POLICY" }, ANSWERS],
-    ["proposal.create", { phase: "pending", providerStatus: "PENDING_SIGNATURE" }, ANSWERS],
-    ["proposal.read", { phase: "signed", providerStatus: "COMPLETED" }, ANSWERS],
-    ["proposal.read", null, { ...ANSWERS, read: null }],
-    ["proposal.cancel", null, ANSWERS],
-    ["transfer.create", { phase: "pending", providerStatus: "SUBMITTED" }, ANSWERS],
-    ["transfer.read", { phase: "executing", providerStatus: "BROADCASTING" }, ANSWERS],
-    ["transfer.cancel", null, ANSWERS],
-  ] as const)(
-    "records one succeeded %s call with verdict %j",
-    async (operation, verdict, answers) => {
-      const { records, hooks } = recorder(ADMITTED);
-      const client = createCustodyClient(fakeProvider(answers), answering, hooks);
+    ["wallet.get", null],
+    ["wallet.create", null],
+    ["wallet.sign", { phase: "signed", providerStatus: "signed" }],
+    ["proposal.create", { phase: "pending", providerStatus: "SUBMITTED" }],
+    ["proposal.read", { phase: "signed", providerStatus: "SIGNED" }],
+    ["proposal.cancel", null],
+    ["transfer.create", { phase: "pending", providerStatus: "SUBMITTED" }],
+    ["transfer.read", { phase: "pending", providerStatus: "PENDING_AUTHORIZATION" }],
+    ["transfer.cancel", null],
+  ] as const)("records one succeeded %s call with verdict %j", async (operation, verdict) => {
+    const { records, hooks } = recorder(ADMITTED);
+    const { client } = scenarioClient(operation, hooks);
 
-      await INVOKE[operation](client);
+    await INVOKE[operation](client);
 
-      expect(records).toEqual([record(operation, { outcome: "succeeded", verdict })]);
-    }
-  );
+    expect(records).toEqual([record(operation, { outcome: "succeeded", verdict })]);
+  });
+
+  it("records a read of a proposal the provider does not hold with no verdict", async () => {
+    const { records, hooks } = recorder(ADMITTED);
+    const { client } = answeringClient("fireblocks", hooks, [
+      { status: 404, body: { code: 1404 } },
+    ]);
+
+    await expect(INVOKE["proposal.read"](client)).resolves.toBeNull();
+    expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
+  });
 
   it("records a proposal status read as a proposal.read without a verdict or admission", async () => {
     const admit = vi.fn(async () => {
       throw new Error("Not admitted");
     });
     const { records, hooks } = recorder(admit);
-    const client = createCustodyClient(fakeProvider(ANSWERS), answering, hooks);
+    const { client } = answeringClient("fireblocks", hooks, [
+      { status: 200, body: { ...PROPOSAL_READ, status: "BROADCASTING" } },
+    ]);
     assert.isDefined(client.proposal);
 
     await expect(
-      client.proposal.status({ by: "provider_id", id: "p-1" }, SIGN_REQUEST.wallet)
-    ).resolves.toEqual({ providerId: "p-1", providerStatus: "BROADCASTING" });
+      client.proposal.status({ by: "provider_id", id: "tx-1" }, FIREBLOCKS_SIGN_REQUEST.wallet)
+    ).resolves.toEqual({ providerId: "tx-1", providerStatus: "BROADCASTING" });
     expect(admit).not.toHaveBeenCalled();
     expect(records).toEqual([record("proposal.read", { outcome: "succeeded", verdict: null })]);
+  });
+
+  it("hands the provider its own wallet id and returns a created wallet under SDP's prefix", async () => {
+    const { sent, client } = answeringClient("fireblocks", recorder(ADMITTED).hooks, [
+      VAULT_ADDRESSES,
+      ...FIREBLOCKS_WALLET_CREATED,
+    ]);
+
+    await expect(INVOKE["wallet.get"](client)).resolves.toEqual({ address: walletAddress });
+    await expect(INVOKE["wallet.create"](client)).resolves.toEqual({
+      walletId: "fb_7",
+      address: walletAddress,
+    });
+    expect(sent[0]).toEqual({
+      method: "GET",
+      path: "/v1/vault/accounts/7/SOL_TEST/addresses_paginated",
+    });
   });
 
   it("ends a call whose sender throws as one the provider may have executed", async () => {
     const transport = new TypeError("fetch failed");
     const { records, hooks } = recorder(ADMITTED);
     const client = createCustodyClient(
-      fakeProvider(ANSWERS),
+      "local",
       async () => {
         throw transport;
       },
@@ -411,7 +455,7 @@ describe("createCustodyClient", () => {
     const rateLimited = new ProviderCallError("rate_limited", 429);
     const { records, hooks } = recorder(ADMITTED);
     const client = createCustodyClient(
-      fakeProvider(ANSWERS),
+      "local",
       async () => {
         throw rateLimited;
       },
@@ -426,7 +470,7 @@ describe("createCustodyClient", () => {
     const signals: AbortSignal[] = [];
     const { records, hooks } = recorder(ADMITTED);
     const client = createCustodyClient(
-      fakeProvider(ANSWERS),
+      "local",
       (_request, signal) => {
         signals.push(signal);
         return new Promise((_resolve, reject) => {
@@ -450,8 +494,7 @@ describe("createCustodyClient", () => {
   it("returns an already aborted caller's reason without asking admission or sending", async () => {
     const admit = vi.fn(ADMITTED);
     const { records, hooks } = recorder(admit);
-    const { sent, sender } = recordingSender(answering);
-    const client = createCustodyClient(fakeProvider(ANSWERS), sender, hooks);
+    const { sent, client } = scenarioClient("wallet.sign", hooks);
     const reason = new Error("Caller gave up");
 
     await expect(INVOKE["wallet.sign"](client, AbortSignal.abort(reason))).rejects.toBe(reason);
@@ -465,7 +508,7 @@ describe("createCustodyClient", () => {
     const signals: AbortSignal[] = [];
     const { records, hooks } = recorder(ADMITTED);
     const client = createCustodyClient(
-      fakeProvider(ANSWERS),
+      "local",
       (_request, signal) => {
         signals.push(signal);
         return new Promise(() => {});
@@ -490,28 +533,19 @@ describe("createCustodyClient", () => {
     vi.useFakeTimers();
     const { records, hooks } = recorder(ADMITTED);
     const { sent, sender } = recordingSender((request) =>
-      request.path === "/sign"
-        ? new Promise((resolve) => setTimeout(() => resolve({ status: 200, body: {} }), 6_000))
+      request.path === "/v1/vault/accounts"
+        ? new Promise((resolve) =>
+            setTimeout(() => resolve({ status: 200, body: { id: "7" } }), 6_000)
+          )
         : new Promise(() => {})
     );
-    const client = createCustodyClient(
-      {
-        ...fakeProvider(ANSWERS),
-        async sign(send) {
-          await send({ method: "POST", path: "/sign" });
-          await send({ method: "GET", path: "/sign/status" });
-          return REFUSED;
-        },
-      },
-      sender,
-      hooks
-    );
+    const client = createCustodyClient("fireblocks", sender, hooks);
 
-    const failure = providerCallError(INVOKE["wallet.sign"](client));
+    const failure = providerCallError(INVOKE["wallet.create"](client));
     await vi.advanceTimersByTimeAsync(15_999);
-    expect(sent).toEqual([
-      { method: "POST", path: "/sign" },
-      { method: "GET", path: "/sign/status" },
+    expect(sent.map(({ method, path }) => `${method} ${path}`)).toEqual([
+      "POST /v1/vault/accounts",
+      "POST /v1/vault/accounts/7/SOL_TEST",
     ]);
     expect(records).toEqual([]);
     await vi.advanceTimersByTimeAsync(1);
@@ -519,52 +553,63 @@ describe("createCustodyClient", () => {
 
     expect(error).toMatchObject({ kind: "no_answer", httpStatus: null, outcome: "unknown" });
     expect(records).toEqual([
-      { ...record("wallet.sign", { outcome: "failed", cause: error }), durationMs: 16_000 },
+      { ...record("wallet.create", { outcome: "failed", cause: error }), durationMs: 16_000 },
     ]);
   });
 
   it("sends nothing more once the caller has ended the call", async () => {
     vi.useFakeTimers();
     const { records, hooks } = recorder(ADMITTED);
-    const { sent, sender } = recordingSender(answering);
-    const client = createCustodyClient(
-      {
-        ...fakeProvider(ANSWERS),
-        async sign(send) {
-          await send({ method: "POST", path: "/sign" });
-          await new Promise((resolve) => setTimeout(resolve, 1_000));
-          await send({ method: "GET", path: "/sign/status" });
-          return REFUSED;
-        },
-      },
-      sender,
-      hooks
-    );
+    // The vault lists no address yet, so the create waits a second before reading it again.
+    const { sent, client } = answeringClient("fireblocks", hooks, [
+      ...FIREBLOCKS_WALLET_CREATED.slice(0, 2),
+      { status: 200, body: { addresses: [] } },
+    ]);
     const caller = new AbortController();
     const reason = new Error("Caller gave up");
 
-    const call = INVOKE["wallet.sign"](client, caller.signal);
+    const call = INVOKE["wallet.create"](client, caller.signal);
     await vi.advanceTimersByTimeAsync(500);
-    expect(sent).toHaveLength(1);
+    expect(sent).toHaveLength(3);
     caller.abort(reason);
     await expect(call).rejects.toBe(reason);
     await vi.advanceTimersByTimeAsync(1_000);
 
-    expect(sent).toEqual([{ method: "POST", path: "/sign" }]);
-    expect(records).toEqual([record("wallet.sign", { outcome: "failed", cause: reason })]);
+    expect(sent).toHaveLength(3);
+    expect(records).toEqual([record("wallet.create", { outcome: "failed", cause: reason })]);
   });
 
-  it("offers no sign, proposal or transfer for a provider without those handlers", () => {
+  it("offers only the handlers the provider defines", () => {
     const { hooks } = recorder(ADMITTED);
-    const bare = createCustodyClient(
-      { id: "privy", walletIdPrefix: null, getWallet: fakeProvider(ANSWERS).getWallet },
-      answering,
-      hooks
-    );
+    const privy = createCustodyClient("privy", unused, hooks);
 
-    expect(bare.sign).toBeUndefined();
-    expect(bare.proposal).toBeUndefined();
-    expect(bare.transfer).toBeUndefined();
-    expect(createCustodyClient(localProvider, localSender, hooks).proposal).toBeUndefined();
+    expect(privy.proposal).toBeUndefined();
+    expect(privy.transfer).toBeUndefined();
+    expect(createCustodyClient("fireblocks", unused, hooks).sign).toBeUndefined();
+  });
+});
+
+const signer = await generateKeyPair();
+const signerAddress = await getAddressFromPublicKey(signer.publicKey);
+const otherAddress = await getAddressFromPublicKey((await generateKeyPair()).publicKey);
+const message = new Uint8Array([1, 2, 3, 4]);
+const signature = await signBytes(signer.privateKey, message);
+
+describe("isSignatureOver", () => {
+  it.each([
+    ["other bytes", signerAddress, new Uint8Array([1, 2, 3, 5])],
+    ["another address", otherAddress, message],
+  ] as const)("refuses the signature checked against %s", async (_label, address, bytes) => {
+    await expect(isSignatureOver(address, signature, bytes)).resolves.toBe(false);
+  });
+
+  it("checks a view shorter than its buffer against the view's bytes only", async () => {
+    const backing = new Uint8Array([...message, 9, 9, 9]);
+    const view = backing.subarray(0, message.length);
+
+    await expect(isSignatureOver(signerAddress, signature, view)).resolves.toBe(true);
+    await expect(
+      isSignatureOver(signerAddress, await signBytes(signer.privateKey, backing), view)
+    ).resolves.toBe(false);
   });
 });
