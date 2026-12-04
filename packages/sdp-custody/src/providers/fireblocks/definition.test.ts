@@ -82,7 +82,7 @@ const BY_TRANSFER_ID: ProposalRef = { by: "external_id", id: "sdp-transfer-1" };
 
 function fireblocksAnswering(response: ProviderResponse) {
   const { sent, sender } = recordingSender(async () => response);
-  const client = createCustodyClient(fireblocksProvider, sender, {
+  const client = createCustodyClient("fireblocks", sender, {
     admit: async () => {},
     onCall: () => {},
   });
