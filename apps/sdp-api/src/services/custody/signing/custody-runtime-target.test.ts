@@ -47,11 +47,9 @@ import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import { createTenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
 import * as credentialSecretStore from "@/services/credential-secret-store";
+import * as managedCustody from "@/services/custody/managed-custody";
 import * as custodyProvisioning from "@/services/custody/provisioning";
-import {
-  CustodyRuntimeTargets,
-  type ManagedScope,
-} from "@/services/custody/signing/custody-runtime-target";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { keychainSigner } from "@/services/custody/signing/keychain-signer";
 import { custodySigningTimeoutMs } from "@/services/custody/signing/signing-timeout";
 import { createSigningService } from "@/services/custody/signing.service";
@@ -209,27 +207,16 @@ describe("CustodyRuntimeTargets", () => {
     );
   });
 
-  it("exposes exact admission through the tenant-scoped SigningService", async () => {
+  it("refuses a tenant-scoped SigningService call for another organization", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
     const service = createSigningService(
       env,
       createTenantScope({ organizationId: ORGANIZATION_ID, projectId: PROJECT_ID })
     );
 
-    await expect(
-      service.admitRuntimeExecution(ORGANIZATION_ID, PROJECT_ID, `cwlt_${config.id}`)
-    ).resolves.toBeUndefined();
-    expect(() =>
-      service.admitRuntimeExecution("org_foreign", PROJECT_ID, `cwlt_${config.id}`)
-    ).toThrow(TenantScopeViolationError);
-    expect(() =>
-      service.getTransactionSignerForWalletRecord(
-        "org_foreign",
-        PROJECT_ID,
-        `cwlt_${config.id}`,
-        "payments.transfer"
-      )
-    ).toThrow(TenantScopeViolationError);
+    expect(() => service.getPublicKey("org_foreign", PROJECT_ID, config.walletId)).toThrow(
+      TenantScopeViolationError
+    );
   });
 
   it("admits an active Connection wallet without reading credentials", async () => {
@@ -299,16 +286,11 @@ describe("CustodyRuntimeTargets", () => {
 
   describe("money admission at the custody signer", () => {
     async function signerFor(custodyWalletId: string, movement: MovementId) {
+      stubManagedSigner(CONFIG_PUBLIC_KEY);
       const signer = await new CustodyRuntimeTargets(
         getDb(env),
         env
-      ).getTransactionSignerForWalletRecord(
-        ORGANIZATION_ID,
-        PROJECT_ID,
-        custodyWalletId,
-        movement,
-        createConfigAdapterFactory(CONFIG_PUBLIC_KEY)
-      );
+      ).getTransactionSignerForWalletRecord(ORGANIZATION_ID, PROJECT_ID, custodyWalletId, movement);
       assertIsTransactionPartialSigner(signer);
       return signer;
     }
@@ -381,8 +363,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         "cwlt_missing",
-        "payments.transfer",
-        createConfigAdapterFactory(CONFIG_PUBLIC_KEY)
+        "payments.transfer"
       )
     ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
     expect(warn).toHaveBeenCalledWith(
@@ -456,7 +437,7 @@ describe("CustodyRuntimeTargets", () => {
   it("rechecks an exact Connection immediately before reading credentials", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     const read = mockStoredCredentialRead();
-    const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+    const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await targets.admitRuntimeExecution({
@@ -474,8 +455,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${connection.id}`,
-        "payments.transfer",
-        getConfigAdapter
+        "payments.transfer"
       )
     ).rejects.toMatchObject({
       code: "CONFLICT",
@@ -483,13 +463,13 @@ describe("CustodyRuntimeTargets", () => {
       details: { reason: "runtime_execution_unavailable" },
     });
     expect(read).not.toHaveBeenCalled();
-    expect(getConfigAdapter).not.toHaveBeenCalled();
+    expect(managedSigner).not.toHaveBeenCalled();
   });
 
   it("rechecks Connection entitlement on every exact signer resolution, before reading the credential", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     const read = mockStoredCredentialRead();
-    const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+    const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await targets.admitRuntimeExecution({
@@ -502,8 +482,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${connection.id}`,
-        "payments.transfer",
-        getConfigAdapter
+        "payments.transfer"
       )
     ).resolves.toMatchObject({ address: CONNECTION_PUBLIC_KEY });
     expect(read).toHaveBeenCalledOnce();
@@ -515,17 +494,16 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${connection.id}`,
-        "payments.transfer",
-        getConfigAdapter
+        "payments.transfer"
       )
     ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
     expect(read).toHaveBeenCalledOnce();
-    expect(getConfigAdapter).not.toHaveBeenCalled();
+    expect(managedSigner).not.toHaveBeenCalled();
   });
 
   it("rechecks Config entitlement before exact signer resolution", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
-    const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+    const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
@@ -533,8 +511,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${config.id}`,
-        "payments.transfer",
-        getConfigAdapter
+        "payments.transfer"
       )
     ).resolves.toMatchObject({ address: CONFIG_PUBLIC_KEY });
     await setPrivyEntitlement(false);
@@ -544,11 +521,10 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${config.id}`,
-        "payments.transfer",
-        getConfigAdapter
+        "payments.transfer"
       )
     ).rejects.toMatchObject({ code: "FORBIDDEN", statusCode: 403 });
-    expect(getConfigAdapter).toHaveBeenCalledOnce();
+    expect(managedSigner).toHaveBeenCalledOnce();
   });
 
   it("signs with an exact secondary wallet of a Connection whose first wallet is inactive", async () => {
@@ -583,8 +559,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         custodyWalletId,
-        "payments.transfer",
-        createConfigAdapterFactory(CONFIG_PUBLIC_KEY)
+        "payments.transfer"
       )
     ).resolves.toMatchObject({ address: SECOND_CONNECTION_PUBLIC_KEY });
     expect(read).toHaveBeenCalledOnce();
@@ -610,7 +585,7 @@ describe("CustodyRuntimeTargets", () => {
 
   it("rechecks an exact Config wallet before constructing its signer", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
-    const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+    const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await targets.admitRuntimeExecution({
@@ -628,14 +603,13 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${config.id}`,
-        "payments.transfer",
-        getConfigAdapter
+        "payments.transfer"
       )
     ).rejects.toMatchObject({
       code: "CONFLICT",
       details: { reason: "runtime_execution_unavailable" },
     });
-    expect(getConfigAdapter).not.toHaveBeenCalled();
+    expect(managedSigner).not.toHaveBeenCalled();
   });
 
   it("refuses a recurring collection from a DvP settlement authority wallet before constructing its signer", async () => {
@@ -644,7 +618,7 @@ describe("CustodyRuntimeTargets", () => {
       .prepare("UPDATE custody_wallets SET purpose = 'dvp_settlement_authority' WHERE id = ?")
       .bind(`cwlt_${config.id}`)
       .run();
-    const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+    const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
@@ -652,15 +626,15 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${config.id}`,
-        "recurring.collect",
-        getConfigAdapter
+        "recurring.collect"
       )
     ).rejects.toStrictEqual(new MoneyMovementRefusedError("wallet_purpose"));
-    expect(getConfigAdapter).not.toHaveBeenCalled();
+    expect(managedSigner).not.toHaveBeenCalled();
   });
 
   it("rejects an exact signer whose address does not match the wallet row", async () => {
     const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
+    stubManagedSigner(CONNECTION_PUBLIC_KEY);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
@@ -668,8 +642,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${config.id}`,
-        "payments.transfer",
-        createConfigAdapterFactory(CONNECTION_PUBLIC_KEY)
+        "payments.transfer"
       )
     ).rejects.toMatchObject({
       code: "CONFLICT",
@@ -860,7 +833,7 @@ describe("CustodyRuntimeTargets", () => {
       lastCheckStatus: "retry_unknown",
     });
     const read = mockStoredCredentialRead();
-    const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+    const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
@@ -868,8 +841,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${connection.id}`,
-        "payments.transfer",
-        getConfigAdapter
+        "payments.transfer"
       )
     ).rejects.toMatchObject({
       code: "CONFLICT",
@@ -877,7 +849,7 @@ describe("CustodyRuntimeTargets", () => {
       details: { reason: "runtime_execution_unavailable" },
     });
     expect(read).not.toHaveBeenCalled();
-    expect(getConfigAdapter).not.toHaveBeenCalled();
+    expect(managedSigner).not.toHaveBeenCalled();
   });
 
   it("fails closed on an exact wallet of a Connection with no Provider Account fingerprint", async () => {
@@ -887,7 +859,7 @@ describe("CustodyRuntimeTargets", () => {
       .bind(connection.id)
       .run();
     const read = mockStoredCredentialRead();
-    const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+    const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
     const targets = new CustodyRuntimeTargets(getDb(env), env);
 
     await expect(
@@ -895,8 +867,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${connection.id}`,
-        "payments.transfer",
-        getConfigAdapter
+        "payments.transfer"
       )
     ).rejects.toMatchObject({
       code: "CONFLICT",
@@ -904,7 +875,7 @@ describe("CustodyRuntimeTargets", () => {
       details: { reason: "runtime_execution_unavailable" },
     });
     expect(read).not.toHaveBeenCalled();
-    expect(getConfigAdapter).not.toHaveBeenCalled();
+    expect(managedSigner).not.toHaveBeenCalled();
   });
 
   it.each(["managed", "connection"] as const)(
@@ -917,7 +888,7 @@ describe("CustodyRuntimeTargets", () => {
       const custodyWalletId = `cwlt_${wallet.id}`;
       const walletRowBefore = await getCustodyWalletRow(custodyWalletId);
       const read = mockStoredCredentialRead();
-      const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+      const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
       vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
       const targets = new CustodyRuntimeTargets(getDb(env), env);
 
@@ -957,11 +928,10 @@ describe("CustodyRuntimeTargets", () => {
           ORGANIZATION_ID,
           OTHER_PROJECT_ID,
           custodyWalletId,
-          "payments.transfer",
-          getConfigAdapter
+          "payments.transfer"
         )
       ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
-      expect(getConfigAdapter).not.toHaveBeenCalled();
+      expect(managedSigner).not.toHaveBeenCalled();
       expect(read).not.toHaveBeenCalled();
       expect(await getCustodyWalletRow(custodyWalletId)).toEqual(walletRowBefore);
     }
@@ -1041,6 +1011,7 @@ describe("CustodyRuntimeTargets", () => {
     it("leaves a Config wallet's signer without a credential fence", async () => {
       const config = await seedConfig({ provider: "privy", projectId: PROJECT_ID });
       const connection = await seedConnection(DEFAULT_CONNECTION);
+      stubManagedSigner(CONFIG_PUBLIC_KEY);
       const signer = await new CustodyRuntimeTargets(
         getDb(env),
         env
@@ -1048,8 +1019,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${config.id}`,
-        "recurring.cancel",
-        createConfigAdapterFactory(CONFIG_PUBLIC_KEY)
+        "recurring.cancel"
       );
       assertIsTransactionPartialSigner(signer);
 
@@ -1079,8 +1049,7 @@ describe("CustodyRuntimeTargets", () => {
         ORGANIZATION_ID,
         PROJECT_ID,
         `cwlt_${connection.id}`,
-        "payments.transfer",
-        createConfigAdapterFactory(CONFIG_PUBLIC_KEY)
+        "payments.transfer"
       )
     ).rejects.toMatchObject({
       code: "PROVIDER_UNAVAILABLE",
@@ -1329,7 +1298,7 @@ describe("CustodyRuntimeTargets", () => {
       custodyReleaseChannel.outOfChannelMode = mode;
       const read = mockStoredCredentialRead();
       const warn = vi.spyOn(getLogger(), "warn").mockImplementation(() => {});
-      const getConfigAdapter = createConfigAdapterFactory(CONFIG_PUBLIC_KEY);
+      const managedSigner = stubManagedSigner(CONFIG_PUBLIC_KEY);
       const targets = new CustodyRuntimeTargets(getDb(env), env);
 
       await expect(
@@ -1337,12 +1306,11 @@ describe("CustodyRuntimeTargets", () => {
           ORGANIZATION_ID,
           PROJECT_ID,
           custodyWalletId,
-          "payments.transfer",
-          getConfigAdapter
+          "payments.transfer"
         )
       ).rejects.toMatchObject(channelRefusal(mode));
       expect(read).not.toHaveBeenCalled();
-      expect(getConfigAdapter).not.toHaveBeenCalled();
+      expect(managedSigner).not.toHaveBeenCalled();
       expect(fetch).not.toHaveBeenCalled();
       expect(warn).toHaveBeenCalledWith(
         expect.objectContaining({
@@ -1614,7 +1582,8 @@ function mockStoredCredentialRead() {
   return read;
 }
 
-function createConfigAdapterFactory(signerAddress: string) {
+/** Replaces the Managed branch, its admission included, with a signer under `signerAddress`. */
+function stubManagedSigner(signerAddress: string) {
   const adapter: SigningPort = {
     providerId: "privy",
     getTransactionSigner: vi.fn(async () => ({
@@ -1624,7 +1593,7 @@ function createConfigAdapterFactory(signerAddress: string) {
   };
   const makeSigner = keychainSigner(adapter, "privy");
 
-  return vi.fn(async (_scope: ManagedScope) => makeSigner);
+  return vi.spyOn(managedCustody, "managedSignerFactory").mockResolvedValue(makeSigner);
 }
 
 interface SeededPrivyWallet {
@@ -1674,7 +1643,10 @@ async function seedPrivyWallet(mode: CustodyMode): Promise<SeededPrivyWallet> {
 
 /** The production signer for an exit, which needs no money principal to sign. */
 async function exitSigner(custodyWalletId: string) {
-  const signer = await createSigningService(env).getTransactionSignerForWalletRecord(
+  const signer = await new CustodyRuntimeTargets(
+    getDb(env),
+    env
+  ).getTransactionSignerForWalletRecord(
     ORGANIZATION_ID,
     PROJECT_ID,
     custodyWalletId,
