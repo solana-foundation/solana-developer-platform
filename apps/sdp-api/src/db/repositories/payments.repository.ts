@@ -1,5 +1,6 @@
 import { PAYMENT_TRANSFER_ID_PREFIX } from "@sdp/payments/ramps/shared";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
+import type { CustodyProvider } from "@sdp/types/custody";
 import type {
   PaymentTransferStatus,
   PaymentTransferType,
@@ -117,6 +118,11 @@ export interface CreatePaymentTransferInput {
   initiatedByPrincipal?: MoneyPrincipal | null;
   idempotencyKey?: string | null;
   idempotencyFingerprint?: string | null;
+  /**
+   * The custody proposal a proposing wallet's transfer carries. It is written in the same
+   * statement as the transfer, so a transfer that proposes never exists without its proposal.
+   */
+  custodyProposal: { provider: CustodyProvider; binding: Record<string, unknown> } | null;
 }
 
 export interface UpdatePaymentTransferInput {
