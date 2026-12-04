@@ -1,13 +1,12 @@
 import { normalizePem } from "@sdp/custody/shared/common";
 import { SigningError } from "@sdp/custody/signing";
-import type { SigningConfigRecord } from "@/services/adapters/signing";
+import { assertLocalSigningAllowed, type SigningConfigRecord } from "@/services/adapters/signing";
 import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
 import type { Env } from "@/types/env";
 import type { CustodySenderCredential } from "./custody-sender";
 
 export interface LocalProviderConfig {
   provider: "local";
-  encryptedPrivateKey: string;
 }
 
 export interface FireblocksProviderConfig {
@@ -65,6 +64,24 @@ export function managedFireblocksCredential(
     );
   }
   return { provider: "fireblocks", apiKey, apiSecretPem: normalizePem(apiSecret) };
+}
+
+/**
+ * The deployment's own signing key, the only key a `local` wallet signs with. It exists only in a
+ * self-hosted deployment, and is checked for that before it is read.
+ */
+export function managedLocalCredential(
+  env: Env
+): Extract<CustodySenderCredential, { provider: "local" }> {
+  assertLocalSigningAllowed(env);
+  const privateKeyBase58 = env.CUSTODY_PRIVATE_KEY;
+  if (!privateKeyBase58) {
+    throw new SigningError(
+      "Local signing key not configured: CUSTODY_PRIVATE_KEY",
+      "PROVIDER_NOT_CONFIGURED"
+    );
+  }
+  return { provider: "local", privateKeyBase58 };
 }
 
 export async function parseConfigRecord(

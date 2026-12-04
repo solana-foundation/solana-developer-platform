@@ -12,8 +12,10 @@ import {
   type Address,
   appendTransactionMessageInstructions,
   compileTransaction,
+  createKeyPairSignerFromBytes,
   createNoopSigner,
   createTransactionMessage,
+  getBase58Codec,
   getTransactionEncoder,
   pipe,
   setTransactionMessageFeePayer,
@@ -459,37 +461,49 @@ async function ensurePrivyCustodyWallet(): Promise<IntegrationCustodyWallet> {
 }
 
 /**
- * The project's Managed local wallet the suite signs with: the wallet a fresh
- * initialization creates, else the config's oldest active wallet.
+ * The project's Managed local wallet the suite signs with: the wallet at the deployment key's
+ * address, which the project's first local create makes. A local wallet at any other address
+ * cannot sign, so it is never chosen.
  * @returns The chosen wallet's record ID and address.
  */
 async function ensureLocalCustodyWallet(): Promise<IntegrationCustodyWallet> {
+  const localKey = env.CUSTODY_PRIVATE_KEY;
+  if (!localKey) {
+    throw new Error("Integration precondition failed: CUSTODY_PRIVATE_KEY is not set.");
+  }
+  const keyAddress = (await createKeyPairSignerFromBytes(getBase58Codec().encode(localKey)))
+    .address;
   const signingService = createSigningService(env);
   const existing = await signingService.getConfigurationByProvider(
     TEST_ORG.id,
     TEST_PROJECT.id,
     "local"
   );
-
-  if (!existing) {
-    const initialized = await signingService.initializeLocalSigning(TEST_ORG.id, TEST_PROJECT.id, {
-      walletLabel: "Integration Local Root Wallet",
-      recordProviderConnected: unauditedConfigRecorder(getDb(env)),
-    });
-    const initializedWallet = (await listActiveConfigWallets(initialized.configId)).find(
-      (wallet) => wallet.wallet_id === initialized.walletId
-    );
-    if (!initializedWallet) {
-      throw new Error("Integration precondition failed: initialized local wallet not found.");
-    }
-    return fundIntegrationCustodyWallet(initializedWallet);
+  const recorded =
+    existing === null
+      ? undefined
+      : (await listActiveConfigWallets(existing.id)).find(
+          (wallet) => wallet.wallet_id === keyAddress
+        );
+  if (recorded) {
+    return fundIntegrationCustodyWallet(recorded);
   }
 
-  const [oldestWallet] = await listActiveConfigWallets(existing.id);
-  if (!oldestWallet) {
-    throw new Error("Integration precondition failed: local signer has no active wallets.");
-  }
-  return fundIntegrationCustodyWallet(oldestWallet);
+  const created = await runInClusterScope(
+    { projectId: TEST_PROJECT.id, environment: TEST_PROJECT.environment },
+    () =>
+      signingService.createWallet(TEST_ORG.id, TEST_PROJECT.id, {
+        provider: "local",
+        label: "Integration Local Root Wallet",
+        purpose: "transfer",
+        recordProviderConnected: unauditedConfigRecorder(getDb(env)),
+      })
+  );
+  return fundIntegrationCustodyWallet({
+    id: created.id,
+    wallet_id: created.walletId,
+    public_key: created.publicKey,
+  });
 }
 
 /**
