@@ -257,11 +257,9 @@ export async function findCustodyWalletCreateReplay(c: AppContext): Promise<Reco
       `SELECT w.id, w.custody_config_id, w.custody_connection_id, w.wallet_id, w.public_key,
               w.label, w.purpose, w.status, w.created_at, w.idempotency_fingerprint
        FROM custody_wallets w
-       LEFT JOIN custody_configs cc ON cc.id = w.custody_config_id
-       LEFT JOIN custody_connections cn ON cn.id = w.custody_connection_id
        WHERE w.idempotency_request_id = ?
-         AND COALESCE(cc.organization_id, cn.organization_id) = ?
-         AND COALESCE(cc.project_id, cn.project_id) = ?
+         AND w.organization_id = ?
+         AND w.project_id = ?
        LIMIT 1`
     )
     .bind(idempotency.requestId, auth.organizationId, projectId)

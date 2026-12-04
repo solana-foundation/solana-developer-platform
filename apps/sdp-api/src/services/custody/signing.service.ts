@@ -446,7 +446,7 @@ export class SigningService {
     await this.assertManagedConfigUsable(config);
     assertCustodyProviderCanDeleteWallet(config.provider);
 
-    const wallets = await this.configStore.getWallets(config.id);
+    const wallets = await this.configStore.getWallets(config);
     const targetWallet = wallets.find((wallet) => wallet.walletId === params.walletId);
     if (!targetWallet) {
       throw new SigningError("Custody wallet not found", "WALLET_NOT_FOUND");
@@ -454,7 +454,7 @@ export class SigningService {
 
     const parsed = await parseConfigRecord(this.env, orgId, config, this.getCustodyCipher());
     const deactivateResult = await this.configStore.deactivateWalletIfNotLast(
-      config.id,
+      config,
       targetWallet.walletId
     );
     if (deactivateResult === "wallet_not_found") {
@@ -474,7 +474,7 @@ export class SigningService {
         parsed,
       });
     } catch (error) {
-      await this.configStore.reactivateWallet(config.id, targetWallet.walletId);
+      await this.configStore.reactivateWallet(config, targetWallet.id);
       if (error instanceof SigningError) {
         throw error;
       }

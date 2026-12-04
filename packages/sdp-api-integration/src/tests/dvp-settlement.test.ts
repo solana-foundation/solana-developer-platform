@@ -102,7 +102,7 @@ describe.skipIf(!SOLANA_CONFIGURED || !RUN_INTEGRATION_TESTS)("DvP creation and 
       );
       if (!localConfig) throw new Error("Local DvP custody config was not initialized");
       const configStore = new CustodyConfigStore(getDb(env), env as ApiTestEnv);
-      const partyWallet = (await configStore.getWallets(localConfig.id)).find(
+      const partyWallet = (await configStore.getWallets(localConfig)).find(
         (wallet) => wallet.id === state.custodyWallet.id
       );
       if (!partyWallet) throw new Error("Local DvP party wallet was not initialized");
