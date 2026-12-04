@@ -214,9 +214,12 @@ describe("CustodyRuntimeTargets", () => {
       createTenantScope({ organizationId: ORGANIZATION_ID, projectId: PROJECT_ID })
     );
 
-    expect(() => service.getPublicKey("org_foreign", PROJECT_ID, config.walletId)).toThrow(
-      TenantScopeViolationError
-    );
+    expect(() =>
+      service.deleteWallet("org_foreign", PROJECT_ID, {
+        walletId: config.walletId,
+        provider: "privy",
+      })
+    ).toThrow(TenantScopeViolationError);
   });
 
   it("admits an active Connection wallet without reading credentials", async () => {

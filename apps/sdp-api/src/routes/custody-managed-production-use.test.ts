@@ -26,8 +26,6 @@ const API_KEY = {
 const WALLET_RECORD_ID = "cwlt_managed_production_use_sandbox";
 const WALLET_ID = "privy_managed_production_use_sandbox";
 
-const originalPrivy = { appId: env.PRIVY_APP_ID, appSecret: env.PRIVY_APP_SECRET };
-
 // Production is BYOK only (ADR 0006), and the schema keeps Managed wallets in
 // Sandbox projects. These cases keep a Sandbox project's Managed wallet usable.
 describe("Managed custody use in a Sandbox project", () => {
@@ -38,8 +36,6 @@ describe("Managed custody use in a Sandbox project", () => {
   });
 
   afterEach(async () => {
-    env.PRIVY_APP_ID = originalPrivy.appId;
-    env.PRIVY_APP_SECRET = originalPrivy.appSecret;
     await clearKVStores(env);
   });
 
@@ -51,23 +47,6 @@ describe("Managed custody use in a Sandbox project", () => {
         custodyWalletId: WALLET_RECORD_ID,
       })
     ).resolves.toBeUndefined();
-  });
-
-  it("answers a Sandbox project's Managed wallet public key", async () => {
-    env.PRIVY_APP_ID = "managed-production-use-app";
-    env.PRIVY_APP_SECRET = "managed-production-use-secret";
-
-    const response = await app.request(
-      `/v1/wallets/public-key?walletId=${WALLET_ID}`,
-      { headers: { Authorization: `Bearer ${API_KEY.raw}` } },
-      env
-    );
-
-    expect(response.status).toBe(200);
-    expect(await response.json()).toEqual({
-      data: { publicKey: TEST_SOLANA_ADDRESSES.wallet1 },
-      meta: { requestId: expect.any(String), timestamp: expect.any(String) },
-    });
   });
 
   it("lists a Sandbox project's Managed wallet as runtime-executable", async () => {
