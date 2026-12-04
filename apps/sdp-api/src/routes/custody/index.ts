@@ -1,7 +1,7 @@
 /**
  * Wallet Routes
  *
- * Manages organization-specific signing key configuration and wallet provisioning.
+ * Manages custody wallet provisioning, reads and signer checks.
  */
 
 import { Hono } from "hono";
@@ -13,7 +13,6 @@ import { replayFromRecord } from "@/middleware/movement-steps";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody } from "@/middleware/validate";
-import { getConfigs } from "@/routes/custody/handlers/configs";
 import { signerCheck } from "@/routes/custody/handlers/signer-check";
 import {
   createWallet,
@@ -83,8 +82,7 @@ wallets.post(
   signerCheck
 );
 
-// Read configuration and wallets
-wallets.get("/managed-signing/configurations", requireAction("wallets.read"), getConfigs);
+// Read wallets
 wallets.get("/", requireAction("wallets.read"), listWallets);
 wallets.get("/balances/aggregate", requireAction("wallets.read"), getWalletAggregate);
 wallets.get("/public-key", requireAction("wallets.read"), getPublicKey);

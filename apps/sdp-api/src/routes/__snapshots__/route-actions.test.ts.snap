@@ -246,7 +246,6 @@ exports[`route actions > pins each route's action 1`] = `
   "wallets.read GET /v1/wallets",
   "wallets.read GET /v1/wallets/:walletId",
   "wallets.read GET /v1/wallets/balances/aggregate",
-  "wallets.read GET /v1/wallets/managed-signing/configurations",
   "wallets.read GET /v1/wallets/public-key",
 ]
 `;

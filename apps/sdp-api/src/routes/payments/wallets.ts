@@ -64,7 +64,7 @@ async function findProjectPaymentWallet(
   const projectId = requireProjectId(c);
   const row = await getDb(c.env)
     .prepare(
-      `SELECT w.id, w.custody_config_id, w.custody_connection_id,
+      `SELECT w.id, w.custody_connection_id,
               w.wallet_id, w.public_key, w.label, w.purpose, w.status, w.created_at
        FROM custody_wallets w
        WHERE w.${column} = ?
@@ -75,7 +75,6 @@ async function findProjectPaymentWallet(
     .bind(value, auth.organizationId, projectId)
     .first<{
       id: string;
-      custody_config_id: string | null;
       custody_connection_id: string | null;
       wallet_id: string;
       public_key: string;
@@ -97,13 +96,8 @@ async function findProjectPaymentWallet(
     status: row.status,
     createdAt: row.created_at,
   };
-  if (row.custody_config_id) {
-    return { ...wallet, custodyConfigId: row.custody_config_id };
-  }
-  if (row.custody_connection_id) {
-    return { ...wallet, custodyConnectionId: row.custody_connection_id };
-  }
-  return null;
+  if (row.custody_connection_id === null) return wallet;
+  return { ...wallet, custodyConnectionId: row.custody_connection_id };
 }
 
 export async function resolveScope(c: AppContext, retainedCustodyWalletId?: string | null) {
