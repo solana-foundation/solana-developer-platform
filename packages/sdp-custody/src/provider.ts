@@ -153,3 +153,9 @@ export interface CustodyProviderDefinition {
     read(send: Send, walletId: string): Promise<Pick<ProviderPolicyCheck, "status" | "reason">>;
   };
 }
+
+/** A wallet the provider created, under the id SDP stores for it. */
+export interface CreatedWallet {
+  walletId: string;
+  address: string;
+}

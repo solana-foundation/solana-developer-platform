@@ -1,3 +1,8 @@
+import {
+  type DefinedCustodyProvider,
+  hasCustodyDefinition,
+  type KeychainCustodyProvider,
+} from "@sdp/custody/client";
 import { KeychainCoinbaseAdapter } from "@sdp/custody/providers/coinbase/keychain.adapter";
 import { createDfnsApiClient, createIbmHavenApiClient } from "@sdp/custody/providers/dfns/client";
 import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapter";
@@ -7,11 +12,6 @@ import { KeychainParaAdapter } from "@sdp/custody/providers/para/keychain.adapte
 import { KeychainTurnkeyAdapter } from "@sdp/custody/providers/turnkey/keychain.adapter";
 import { buildKeychainUtilaConfig } from "@sdp/custody/providers/utila/config";
 import { KeychainUtilaAdapter } from "@sdp/custody/providers/utila/keychain.adapter";
-import {
-  type DefinedCustodyProvider,
-  hasCustodyDefinition,
-  type KeychainCustodyProvider,
-} from "@sdp/custody/registry";
 import { SigningError, type SigningPort } from "@sdp/custody/signing";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode, CustodyProvider } from "@sdp/types/custody";

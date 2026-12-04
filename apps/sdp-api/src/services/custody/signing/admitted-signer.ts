@@ -5,10 +5,8 @@ import {
   type ProviderCallRecord,
 } from "@sdp/custody/client";
 import { ProviderCallError } from "@sdp/custody/outcome";
-import type { CreateWalletRequest, WalletRef } from "@sdp/custody/provider";
-import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
+import type { CreatedWallet, CreateWalletRequest, WalletRef } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
-import { type CreatedWallet, createWallet } from "@sdp/custody/wallets";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode } from "@sdp/types/custody";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
@@ -64,11 +62,18 @@ export async function createWalletWithCredential(
   request: CreateWalletRequest,
   custodyMode: CustodyMode
 ): Promise<CreatedWallet> {
-  return createWallet(
-    { provider: credential.provider, sender: await createCustodySender(credential) },
-    request,
+  const client = createCustodyClient(
+    credential.provider,
+    await createCustodySender(credential),
     walletCreateHooks(custodyMode)
   );
+  if (!client.createWallet) {
+    throw new SigningError(
+      `Wallet provisioning not supported for provider: ${credential.provider}`,
+      "INVALID_REQUEST"
+    );
+  }
+  return client.createWallet(request);
 }
 
 export interface CustodyClientSetup {
@@ -86,11 +91,10 @@ export async function custodyClient({
   admit,
 }: CustodyClientSetup): Promise<CustodyClient> {
   const details = providerCallDetails(custodyMode);
-  return createCustodyClient(
-    CUSTODY_PROVIDER_DEFINITIONS[credential.provider],
-    await createCustodySender(credential),
-    { admit, onCall: (record) => logProviderCall(record, details) }
-  );
+  return createCustodyClient(credential.provider, await createCustodySender(credential), {
+    admit,
+    onCall: (record) => logProviderCall(record, details),
+  });
 }
 
 export type CustodyProposals = NonNullable<CustodyClient["proposal"]>;

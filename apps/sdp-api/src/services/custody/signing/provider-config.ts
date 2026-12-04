@@ -1,4 +1,4 @@
-import type { DefinedCustodyProvider } from "@sdp/custody/registry";
+import type { DefinedCustodyProvider } from "@sdp/custody/client";
 import { normalizePem } from "@sdp/custody/shared/common";
 import { SigningError } from "@sdp/custody/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";

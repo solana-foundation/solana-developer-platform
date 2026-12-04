@@ -1,5 +1,5 @@
-import { type CustodyClientHooks, createCustodyClient } from "#/client";
-import type { CreateWalletRequest, Sender } from "#/provider";
+import type { CustodyClientHooks, KeychainCustodyProvider } from "#/client";
+import type { CreatedWallet, CreateWalletRequest } from "#/provider";
 import {
   normalizeCoinbaseCdpWalletId,
   normalizeIbmHavenWalletId,
@@ -21,13 +21,10 @@ import {
 import { provisionParaWallet } from "#/providers/para/provisioning";
 import { provisionTurnkeyPrivateKey } from "#/providers/turnkey/provisioning";
 import { provisionUtilaWallet } from "#/providers/utila/provisioning";
-import {
-  CUSTODY_PROVIDER_DEFINITIONS,
-  type DefinedCustodyProvider,
-  type KeychainCustodyProvider,
-} from "#/registry";
 import { createProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
+
+// Temporary: these providers create wallets here until each has a custody provider definition.
 
 /** The deployment settings the keychain providers create wallets with. */
 export type KeychainProvisioningEnv = DfnsEnv &
@@ -45,17 +42,6 @@ export type KeychainProvisioningEnv = DfnsEnv &
     UTILA_SERVICE_ACCOUNT_PRIVATE_KEY?: string;
     UTILA_VAULT_ID?: string;
   };
-
-/** Where a wallet is created: through SDP's own client, or a keychain provider's API. */
-export type WalletCreateTarget =
-  | { provider: DefinedCustodyProvider; sender: Sender }
-  | { provider: KeychainCustodyProvider; env: KeychainProvisioningEnv };
-
-/** A wallet the provider created, under the id SDP stores for it. */
-export interface CreatedWallet {
-  walletId: string;
-  address: string;
-}
 
 type KeychainWalletCreate = (
   env: KeychainProvisioningEnv,
@@ -152,37 +138,23 @@ const keychainWalletCreates = {
 } satisfies Record<KeychainCustodyProvider, KeychainWalletCreate>;
 
 /**
- * Creates a wallet under the provider account the target names. Admission is the caller's: SDP's
- * create checks run before this is called, and `hooks.admit` is never asked. Every create is
- * reported once through `hooks.onCall`.
+ * Creates a wallet under the deployment's account at a keychain provider. Admission is the
+ * caller's: SDP's create checks run before this is called, and `hooks.admit` is never asked. Every
+ * create is reported once through `hooks.onCall`.
  */
-export async function createWallet(
-  target: WalletCreateTarget,
+export async function createKeychainWallet(
+  provider: KeychainCustodyProvider,
+  env: KeychainProvisioningEnv,
   request: CreateWalletRequest,
   hooks: CustodyClientHooks
 ): Promise<CreatedWallet> {
-  if ("sender" in target) {
-    const client = createCustodyClient(
-      CUSTODY_PROVIDER_DEFINITIONS[target.provider],
-      target.sender,
-      hooks
-    );
-    if (!client.createWallet) {
-      throw new SigningError(
-        `Wallet provisioning not supported for provider: ${target.provider}`,
-        "INVALID_REQUEST"
-      );
-    }
-    return client.createWallet(request);
-  }
-
   const startedAt = Date.now();
   let created: CreatedWallet;
   try {
-    created = await keychainWalletCreates[target.provider](target.env, request);
+    created = await keychainWalletCreates[provider](env, request);
   } catch (cause) {
     hooks.onCall({
-      provider: target.provider,
+      provider,
       operation: "wallet.create",
       durationMs: Date.now() - startedAt,
       outcome: "failed",
@@ -191,7 +163,7 @@ export async function createWallet(
     throw cause;
   }
   hooks.onCall({
-    provider: target.provider,
+    provider,
     operation: "wallet.create",
     durationMs: Date.now() - startedAt,
     outcome: "succeeded",
