@@ -55,6 +55,9 @@ export function useEarnOperationStatusChanges(onChange: (operation: Operation) =
         previous === undefined
           ? active.has(operation.id) && isEarnOperationTerminal(operation)
           : previous !== operation.status;
+      // `onChange` belongs to the component calling this hook, which refreshes its caches once
+      // a status change commits: no child state moves to a parent.
+      // react-doctor-disable-next-line react-doctor/no-pass-data-to-parent
       if (changed) onChange(operation);
     }
   }, [activeIds, onChange, operations]);

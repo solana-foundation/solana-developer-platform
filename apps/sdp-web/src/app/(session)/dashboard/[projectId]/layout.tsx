@@ -51,7 +51,9 @@ export default async function ProjectLayout({
     const dashboardCacheScope = { orgId, userId } satisfies DashboardCacheScope;
     const dashboardAccess = resolveDashboardAccess(await requestMemberRole());
     return (
-      // Above the workspace, which reads the URL store too.
+      // Above the workspace, which reads the URL store too. Clerk's `auth()` reads the request, so
+      // Next renders this route per request, where `useSearchParams` never suspends.
+      // react-doctor-disable-next-line react-doctor/nextjs-no-use-search-params-without-suspense
       <DashboardUrlStateProvider>
         <DashboardWorkspaceProvider
           key={getDashboardCacheScopeKey(dashboardCacheScope)}
