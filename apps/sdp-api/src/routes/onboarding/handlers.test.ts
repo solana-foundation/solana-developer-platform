@@ -9,7 +9,7 @@ import { requestIdMiddleware } from "@/middleware/request-id";
 import { successResponseSchema } from "@/openapi/schemas/base";
 import { organizationOnboardingSetupSchema } from "@/openapi/schemas/onboarding";
 import { seedClerkIdentity } from "@/test/helpers/clerk";
-import { seedTestCustodyRows, type TestCustodyConfigRow } from "@/test/helpers/custody";
+import { seedManagedCustodyConfig, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -83,37 +83,15 @@ const statusResponseSchema = successResponseSchema(
   z.object({ setup: organizationOnboardingSetupSchema })
 );
 
-function custodyConfig(
-  overrides: Pick<TestCustodyConfigRow, "id" | "projectId" | "provider" | "status">
-): TestCustodyConfigRow {
-  return {
-    ...overrides,
-    organizationId: ORGANIZATION_ID,
-    configEncrypted: "encrypted",
-  };
-}
-
 async function seedDefaultSandboxCustodyWallet() {
-  await seedTestCustodyRows(env, {
-    configs: [
-      custodyConfig({
-        id: "cfg_onboarding_test",
-        projectId: PROJECT_ID,
-        provider: "privy",
-        status: "active",
-      }),
-    ],
-    wallets: [
-      {
-        id: "cw_onboarding_test",
-        owner: { kind: "config", custodyConfigId: "cfg_onboarding_test" },
-        walletId: "wallet_onboarding_test",
-        publicKey: "11111111111111111111111111111111",
-        label: "Onboarding wallet",
-        purpose: null,
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORGANIZATION_ID,
+    projectId: PROJECT_ID,
+    provider: "privy",
+    id: "cw_onboarding_test",
+    walletId: "wallet_onboarding_test",
+    publicKey: "11111111111111111111111111111111",
+    label: "Onboarding wallet",
   });
 }
 
@@ -222,36 +200,25 @@ describe("organization onboarding handlers", () => {
         production: "project_onboarding_other_production",
       },
     });
-    await seedTestCustodyRows(env, {
-      configs: [
-        custodyConfig({
-          id: "cfg_onboarding_turnkey",
-          projectId: PROJECT_ID,
-          provider: "turnkey",
-          status: "active",
-        }),
-        custodyConfig({
-          id: "cfg_onboarding_para",
-          projectId: PROJECT_ID,
-          provider: "para",
-          status: "active",
-        }),
-        custodyConfig({
-          id: "cfg_onboarding_privy",
-          projectId: PROJECT_ID,
-          provider: "privy",
-          status: "active",
-        }),
-        {
-          id: "cfg_onboarding_other_organization_dfns",
-          organizationId: "org_onboarding_other",
-          projectId: "project_onboarding_other_sandbox",
-          provider: "dfns",
-          configEncrypted: "encrypted",
-          status: "active",
-        },
-      ],
-      wallets: [],
+    await seedManagedCustodyConfig(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "turnkey",
+    });
+    await seedManagedCustodyConfig(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "para",
+    });
+    await seedManagedCustodyConfig(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "privy",
+    });
+    await seedManagedCustodyConfig(getDb(env), {
+      organizationId: "org_onboarding_other",
+      projectId: "project_onboarding_other_sandbox",
+      provider: "dfns",
     });
     await seedPrivyConnection({
       connectionId: "cconn_onboarding_active",
@@ -262,16 +229,11 @@ describe("organization onboarding handlers", () => {
   });
 
   it("leaves out inactive configs and connections that are not active", async () => {
-    await seedTestCustodyRows(env, {
-      configs: [
-        custodyConfig({
-          id: "cfg_onboarding_inactive",
-          projectId: PROJECT_ID,
-          provider: "turnkey",
-          status: "inactive",
-        }),
-      ],
-      wallets: [],
+    await seedManagedCustodyConfig(getDb(env), {
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      provider: "turnkey",
+      status: "inactive",
     });
     await seedPrivyConnection({
       connectionId: "cconn_onboarding_pending",

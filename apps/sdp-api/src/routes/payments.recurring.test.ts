@@ -85,7 +85,7 @@ import {
   signatureStatusesRead,
   signatureStatusesReplyAt,
 } from "@/test/helpers/cluster-rpc";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { adminDatabaseUrl, env } from "@/test/helpers/env";
 import { withIdempotencyKeys } from "@/test/helpers/idempotency-keys";
@@ -109,7 +109,6 @@ import {
   seedProductionPrivyWallet,
   sendTransactionMock,
   TEST_API_KEY,
-  TEST_CONFIG_ID,
   TEST_CUSTODY_WALLET_ID,
   TEST_ORG,
   TEST_PRODUCTION_PROJECT_ID,
@@ -563,52 +562,37 @@ interface SeededPendingRecurringPayment {
 
 async function seedUnboundWallet(): Promise<void> {
   const unboundWallet = await generateKeyPairSigner();
-  await getDb(env)
-    .prepare(
-      `INSERT INTO custody_wallets
-         (id, custody_config_id, wallet_id, public_key, purpose, status)
-       VALUES (?, ?, ?, ?, 'transfer', 'active')`
-    )
-    .bind(UNBOUND_CUSTODY_WALLET_ID, TEST_CONFIG_ID, UNBOUND_WALLET_ID, unboundWallet.address)
-    .run();
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "local",
+    id: UNBOUND_CUSTODY_WALLET_ID,
+    walletId: UNBOUND_WALLET_ID,
+    publicKey: unboundWallet.address,
+    purpose: "transfer",
+  });
 }
 
 /**
  * Seed a wallet sharing the primary wallet's Provider ID under another provider's config in the
  * project, since a project holds one config per provider.
  * @param params - The replacement wallet's rows.
- * @param params.custodyConfigId - Id of the owning config.
  * @param params.custodyWalletId - Id of the replacement wallet record.
  * @param params.publicKey - The replacement wallet's address.
  * @returns Resolves once the config and wallet are written.
  */
 async function seedReplacementCustodyWallet(params: {
-  custodyConfigId: string;
   custodyWalletId: string;
   publicKey: string;
 }): Promise<void> {
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: params.custodyConfigId,
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: "privy",
-        configEncrypted: "test-config",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: params.custodyWalletId,
-        owner: { kind: "config", custodyConfigId: params.custodyConfigId },
-        walletId: TEST_WALLET_ID,
-        publicKey: params.publicKey,
-        label: null,
-        purpose: "transfer",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: TEST_ORG.id,
+    projectId: TEST_PROJECT.id,
+    provider: "privy",
+    id: params.custodyWalletId,
+    walletId: TEST_WALLET_ID,
+    publicKey: params.publicKey,
+    purpose: "transfer",
   });
 }
 
@@ -758,24 +742,14 @@ describe("Payments routes — recurring", () => {
   }
 
   it("creates recurring work for the exact wallet when Provider wallet IDs are duplicated", async () => {
-    await getDb(env).batch([
-      getDb(env)
-        .prepare(
-          `INSERT INTO custody_configs
-             (id, organization_id, project_id, provider, config_encrypted,
-              encryption_version, status)
-           VALUES ('cust_cfg_ambiguous_recurring', ?, ?, 'privy', 'test-config',
-                   'sdp-custody-encryption-v1', 'active')`
-        )
-        .bind(TEST_ORG.id, TEST_PROJECT.id),
-      getDb(env)
-        .prepare(
-          `INSERT INTO custody_wallets
-             (id, custody_config_id, wallet_id, public_key, status)
-           VALUES ('cwlt_ambiguous_recurring', 'cust_cfg_ambiguous_recurring', ?, ?, 'active')`
-        )
-        .bind(TEST_WALLET_ID, TEST_SOLANA_ADDRESSES.wallet1),
-    ]);
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      provider: "privy",
+      id: "cwlt_ambiguous_recurring",
+      walletId: TEST_WALLET_ID,
+      publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+    });
 
     await createRecurringPaymentFixture({
       ...DEFAULT_RECURRING_FIXTURE,
@@ -2040,7 +2014,6 @@ describe("Payments routes — recurring", () => {
     const sourceSigner = recurringExecution.sourceSigner();
     const replacementCustodyWalletId = "cwlt_recurring_replacement";
     await seedReplacementCustodyWallet({
-      custodyConfigId: "cust_cfg_recurring_replacement",
       custodyWalletId: replacementCustodyWalletId,
       publicKey: sourceSigner.address,
     });
@@ -2150,7 +2123,6 @@ describe("Payments routes — recurring", () => {
     const sourceSigner = recurringExecution.sourceSigner();
     const replacementCustodyWalletId = "cwlt_recurring_race_replacement";
     await seedReplacementCustodyWallet({
-      custodyConfigId: "cust_cfg_recurring_race_replacement",
       custodyWalletId: replacementCustodyWalletId,
       publicKey: sourceSigner.address,
     });

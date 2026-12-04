@@ -1,111 +1,69 @@
 /**
- * Custody test helpers
+ * Custody wallet seeds. Every suite writes `custody_wallets` and `custody_configs` through
+ * these, so a change to how a wallet records its owner lands here and nowhere else.
  */
 
-import type {
-  CustodyConfigStatus,
-  CustodyProvider,
-  CustodyWalletPurpose,
-  CustodyWalletStatus,
+import {
+  CUSTODY_CONFIG_STATUSES,
+  CUSTODY_PROVIDERS,
+  type CustodyConfigStatus,
+  type CustodyProvider,
+  type CustodyWalletPurpose,
+  type CustodyWalletStatus,
 } from "@sdp/types/custody";
-import { type DatabaseExecutor, getDb } from "@/db/client";
-import type { SigningConfigRecord } from "@/services/adapters/signing";
-import type { CustodyWallet } from "@/services/stores/custody-config.store";
-import type { Env } from "@/types/env";
-
-/** A custody config record owned by a project, the only scope a config can have. */
-export type TestCustodyConfigRecord = SigningConfigRecord & { projectId: string };
+import { getAddressDecoder } from "@solana/kit";
+import { z } from "zod";
+import type { DatabaseExecutor } from "@/db/client";
 
 /**
- * Insert a custody config.
- * @param db - Executor the insert runs on.
- * @param config - Custody config row to insert.
- * @returns Resolves once the config is written.
+ * The `config_encrypted` a seeded Managed config holds: plain JSON, which the config reader
+ * accepts before it tries to decrypt, so Managed create, delete and signing read it.
+ * @param provider - The config's provider.
+ * @returns The stored payload.
  */
-async function insertTestCustodyConfig(
-  db: DatabaseExecutor,
-  config: TestCustodyConfigRecord
-): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO custody_configs
-     (id, organization_id, project_id, provider, config_encrypted, encryption_version, status, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      config.id,
-      config.organizationId,
-      config.projectId,
-      config.provider,
-      config.config,
-      "sdp-custody-encryption-v1",
-      config.status,
-      config.createdAt,
-      config.updatedAt
-    )
-    .run();
+function testManagedCustodyConfigPayload(provider: CustodyProvider): string {
+  return JSON.stringify({ provider });
 }
 
-/**
- * Insert a custody wallet.
- * @param db - Executor the insert runs on.
- * @param wallet - Custody wallet row to insert.
- * @returns Resolves once the wallet is written.
- */
-async function insertTestCustodyWallet(db: DatabaseExecutor, wallet: CustodyWallet): Promise<void> {
-  await db
-    .prepare(
-      `INSERT INTO custody_wallets
-     (id, custody_config_id, wallet_id, public_key, label, purpose, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    )
-    .bind(
-      wallet.id,
-      wallet.custodyConfigId,
-      wallet.walletId,
-      wallet.publicKey,
-      wallet.label,
-      wallet.purpose,
-      wallet.status,
-      wallet.createdAt
-    )
-    .run();
-}
-
-/**
- * Seed a custody config and its wallet in one transaction.
- * @param env - Test environment bindings.
- * @param config - Custody config row to insert.
- * @param wallet - Custody wallet row owned by `config`.
- * @returns Resolves once the transaction commits.
- */
-export async function seedTestCustodySetup(
-  env: Env,
-  config: TestCustodyConfigRecord,
-  wallet: CustodyWallet
-): Promise<void> {
-  await getDb(env).transaction(async (tx) => {
-    await insertTestCustodyConfig(tx, config);
-    await insertTestCustodyWallet(tx, wallet);
-  });
-}
-
-export interface TestCustodyConfigRow {
-  id: string;
+/** The project and provider a seeded wallet belongs to. */
+export interface TestCustodyOwner {
   organizationId: string;
   projectId: string;
   provider: CustodyProvider;
-  configEncrypted: string;
-  status: CustodyConfigStatus;
 }
 
-export type TestCustodyWalletOwner =
-  | { kind: "config"; custodyConfigId: string }
-  | { kind: "connection"; custodyConnectionId: string };
+/** Wallet columns a suite may name; the rest take a fresh id, a fresh address, or the column default. */
+export interface TestCustodyWalletFields {
+  id?: string;
+  walletId?: string;
+  publicKey?: string;
+  label?: string | null;
+  purpose?: CustodyWalletPurpose | null;
+  status?: CustodyWalletStatus;
+  createdAt?: string;
+}
 
-export interface TestCustodyWalletRow {
+export interface TestManagedCustodyConfigSeed extends TestCustodyOwner {
+  /** `custody_configs.id`; a fresh one when omitted. */
+  id?: string;
+  /** Defaults to `active`. */
+  status?: CustodyConfigStatus;
+}
+
+export interface TestManagedCustodyWalletSeed extends TestCustodyOwner, TestCustodyWalletFields {
+  /** Names the project's config for the provider, when a suite reads its id back. */
+  custodyConfigId?: string;
+  /** Status of that config; defaults to `active`. */
+  custodyConfigStatus?: CustodyConfigStatus;
+}
+
+export interface TestByokCustodyWalletSeed extends TestCustodyOwner, TestCustodyWalletFields {
+  /** The connection that owns the wallet; it must belong to the same project and provider. */
+  custodyConnectionId: string;
+}
+
+export interface SeededTestCustodyWallet {
   id: string;
-  owner: TestCustodyWalletOwner;
   walletId: string;
   publicKey: string;
   label: string | null;
@@ -113,76 +71,212 @@ export interface TestCustodyWalletRow {
   status: CustodyWalletStatus;
 }
 
-export interface TestCustodyRows {
-  configs: readonly TestCustodyConfigRow[];
-  wallets: readonly TestCustodyWalletRow[];
+export interface SeededTestManagedCustodyWallet {
+  custodyConfigId: string;
+  wallet: SeededTestCustodyWallet;
 }
 
-/**
- * Insert one `custody_configs` row exactly as given.
- * @param db - Executor the insert runs on.
- * @param config - The config row.
- * @returns Resolves once the row is written.
- */
-export async function insertTestCustodyConfigRow(
-  db: DatabaseExecutor,
-  config: TestCustodyConfigRow
-): Promise<void> {
-  await db.execute(
-    `INSERT INTO custody_configs
-       (id, organization_id, project_id, provider, config_encrypted,
-        encryption_version, status)
-     VALUES (?, ?, ?, ?, ?, 'sdp-custody-encryption-v1', ?)`,
-    [
-      config.id,
-      config.organizationId,
-      config.projectId,
-      config.provider,
-      config.configEncrypted,
-      config.status,
-    ]
+const seededConfigRow = z.object({
+  id: z.string(),
+  organization_id: z.string(),
+  project_id: z.string(),
+  provider: z.enum(CUSTODY_PROVIDERS),
+  status: z.enum(CUSTODY_CONFIG_STATUSES),
+});
+
+function newTestCustodyConfigId(): string {
+  return `cust_cfg_${crypto.randomUUID()}`;
+}
+
+function newTestCustodyWalletId(): string {
+  return `cwlt_${crypto.randomUUID()}`;
+}
+
+function newTestProviderWalletId(): string {
+  return `wal_${crypto.randomUUID()}`;
+}
+
+function newTestWalletAddress(): string {
+  return getAddressDecoder().decode(crypto.getRandomValues(new Uint8Array(32)));
+}
+
+function sameConfig(
+  row: z.infer<typeof seededConfigRow>,
+  seed: TestManagedCustodyConfigSeed,
+  status: CustodyConfigStatus
+): boolean {
+  return (
+    (seed.id === undefined || row.id === seed.id) &&
+    row.organization_id === seed.organizationId &&
+    row.project_id === seed.projectId &&
+    row.provider === seed.provider &&
+    row.status === status
   );
 }
 
 /**
- * Insert one `custody_wallets` row owned by a config or a connection.
- * @param db - Executor the insert runs on.
- * @param wallet - The wallet row and its owner.
- * @returns Resolves once the row is written.
+ * Seed the project's Managed config for a provider, or reuse the one already there. A project
+ * holds one unarchived config per provider, so a second seed for the same project and provider
+ * returns the first one's id; an `archived` config is always a row of its own unless `id` names
+ * an existing one.
+ * @param db - Executor the writes run on.
+ * @param seed - The config's project, provider, and optionally its id and status.
+ * @returns The config id.
  */
-export async function insertTestCustodyWalletRow(
+export async function seedManagedCustodyConfig(
   db: DatabaseExecutor,
-  wallet: TestCustodyWalletRow
-): Promise<void> {
+  seed: TestManagedCustodyConfigSeed
+): Promise<string> {
+  const status = seed.status ?? "active";
+  const existing =
+    seed.id === undefined
+      ? null
+      : await db.queryOne(
+          `SELECT id, organization_id, project_id, provider, status
+             FROM custody_configs WHERE id = ?`,
+          [seed.id]
+        );
+  const unarchived =
+    existing === null && status !== "archived"
+      ? await db.queryOne(
+          `SELECT id, organization_id, project_id, provider, status
+             FROM custody_configs
+            WHERE organization_id = ? AND project_id = ? AND provider = ? AND status <> 'archived'`,
+          [seed.organizationId, seed.projectId, seed.provider]
+        )
+      : null;
+  const reused = existing ?? unarchived;
+  if (reused !== null) {
+    const row = seededConfigRow.parse(reused);
+    if (!sameConfig(row, seed, status)) {
+      throw new Error(
+        `Seeded custody config ${row.id} (${row.provider}, ${row.status}) does not match the requested ${seed.provider} ${status} config`
+      );
+    }
+    return row.id;
+  }
+  const id = seed.id ?? newTestCustodyConfigId();
   await db.execute(
+    `INSERT INTO custody_configs
+       (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
+     VALUES (?, ?, ?, ?, ?, 'sdp-custody-encryption-v1', ?)`,
+    [
+      id,
+      seed.organizationId,
+      seed.projectId,
+      seed.provider,
+      testManagedCustodyConfigPayload(seed.provider),
+      status,
+    ]
+  );
+  return id;
+}
+
+function resolveWallet(fields: TestCustodyWalletFields): SeededTestCustodyWallet {
+  return {
+    id: fields.id ?? newTestCustodyWalletId(),
+    walletId: fields.walletId ?? newTestProviderWalletId(),
+    publicKey: fields.publicKey ?? newTestWalletAddress(),
+    label: fields.label ?? null,
+    purpose: fields.purpose ?? null,
+    status: fields.status ?? "active",
+  };
+}
+
+/**
+ * Seed a Managed custody wallet: the deployment's own provider account, under the project's
+ * config for the provider, which this seeds or reuses (see {@link seedManagedCustodyConfig}).
+ * The wallet carries its organization, project, provider and its project's environment.
+ * @param db - Executor the writes run on.
+ * @param seed - The wallet's project, provider, and the columns the suite names.
+ * @returns The config id and the wallet as written.
+ */
+export async function seedManagedCustodyWallet(
+  db: DatabaseExecutor,
+  seed: TestManagedCustodyWalletSeed
+): Promise<SeededTestManagedCustodyWallet> {
+  const custodyConfigId = await seedManagedCustodyConfig(db, {
+    organizationId: seed.organizationId,
+    projectId: seed.projectId,
+    provider: seed.provider,
+    id: seed.custodyConfigId,
+    status: seed.custodyConfigStatus,
+  });
+  const wallet = resolveWallet(seed);
+  const inserted = await db.execute(
     `INSERT INTO custody_wallets
-       (id, custody_config_id, custody_connection_id, wallet_id, public_key, label, purpose, status)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (id, custody_config_id, wallet_id, public_key, label, purpose, status, created_at,
+        organization_id, project_id, provider, environment)
+     SELECT ?, ?, ?, ?, ?, ?, ?, COALESCE(?::text, sdp_iso_now()),
+            project.organization_id, project.id, ?, project.environment
+       FROM projects project
+      WHERE project.id = ?
+        AND project.organization_id = ?`,
     [
       wallet.id,
-      wallet.owner.kind === "config" ? wallet.owner.custodyConfigId : null,
-      wallet.owner.kind === "connection" ? wallet.owner.custodyConnectionId : null,
+      custodyConfigId,
       wallet.walletId,
       wallet.publicKey,
       wallet.label,
       wallet.purpose,
       wallet.status,
+      seed.createdAt ?? null,
+      seed.provider,
+      seed.projectId,
+      seed.organizationId,
     ]
   );
+  if (inserted !== 1) {
+    throw new Error(
+      `Project ${seed.projectId} is not a project of organization ${seed.organizationId}`
+    );
+  }
+  return { custodyConfigId, wallet };
 }
 
 /**
- * Seed custody configs and their wallets in one transaction. Connection-owned
- * wallets need their connection seeded first.
- * @param env - Test environment bindings.
- * @param rows - The rows to insert.
- * @param rows.configs - Config rows, inserted first.
- * @param rows.wallets - Wallet rows, inserted after the configs.
- * @returns Resolves once the transaction commits.
+ * Seed a BYOK custody wallet: a provider account the project supplied, owned by an existing
+ * custody connection. Fails when the connection belongs to another project or provider.
+ * @param db - Executor the writes run on.
+ * @param seed - The wallet's project, provider, connection, and the columns the suite names.
+ * @returns The wallet as written.
  */
-export async function seedTestCustodyRows(env: Env, rows: TestCustodyRows): Promise<void> {
-  await getDb(env).transaction(async (tx) => {
-    for (const config of rows.configs) await insertTestCustodyConfigRow(tx, config);
-    for (const wallet of rows.wallets) await insertTestCustodyWalletRow(tx, wallet);
-  });
+export async function seedByokCustodyWallet(
+  db: DatabaseExecutor,
+  seed: TestByokCustodyWalletSeed
+): Promise<SeededTestCustodyWallet> {
+  const wallet = resolveWallet(seed);
+  const inserted = await db.execute(
+    `INSERT INTO custody_wallets
+       (id, custody_connection_id, wallet_id, public_key, label, purpose, status, created_at,
+        organization_id, project_id, provider, environment)
+     SELECT ?, connection.id, ?, ?, ?, ?, ?, COALESCE(?::text, sdp_iso_now()),
+            connection.organization_id, connection.project_id, connection.provider,
+            project.environment
+       FROM custody_connections connection
+       JOIN projects project ON project.id = connection.project_id
+      WHERE connection.id = ?
+        AND connection.organization_id = ?
+        AND connection.project_id = ?
+        AND connection.provider = ?`,
+    [
+      wallet.id,
+      wallet.walletId,
+      wallet.publicKey,
+      wallet.label,
+      wallet.purpose,
+      wallet.status,
+      seed.createdAt ?? null,
+      seed.custodyConnectionId,
+      seed.organizationId,
+      seed.projectId,
+      seed.provider,
+    ]
+  );
+  if (inserted !== 1) {
+    throw new Error(
+      `Custody connection ${seed.custodyConnectionId} is not a ${seed.provider} connection of project ${seed.projectId}`
+    );
+  }
+  return wallet;
 }

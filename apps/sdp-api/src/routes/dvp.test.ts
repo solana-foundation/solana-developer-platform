@@ -23,6 +23,7 @@ import type { SponsorshipFeePayment } from "@/services/sponsorship.service";
 import * as sponsorshipService from "@/services/sponsorship.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -64,6 +65,11 @@ const ISSUED_IMAGE_B = "https://cdn.example.test/dusd.png";
 // to exist is that attribution and funding claims do NOT cross to it.
 const PARTY_ORG = { id: "org_dvp_party", name: "DvP Party Org", slug: "dvp-party-org" };
 const PARTY_PROJECT = { id: "prj_dvp_party", slug: "dvp-party-project" };
+const PARTY_CUSTODY_OWNER = {
+  organizationId: PARTY_ORG.id,
+  projectId: PARTY_PROJECT.id,
+  provider: "local",
+} as const;
 const PARTY_API_KEY = {
   id: "key_dvp_party",
   raw: "sk_test_dvp_party_routes",
@@ -167,19 +173,13 @@ async function seedPartyOrg(): Promise<void> {
         ALL_API_KEY_GRANTS,
         "active"
       ),
-    getDb(env)
-      .prepare(
-        `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
-         VALUES (?, ?, ?, 'local', 'x', 'active')`
-      )
-      .bind("cust_dvp_party", PARTY_ORG.id, PARTY_PROJECT.id),
-    getDb(env)
-      .prepare(
-        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-         VALUES (?, ?, ?, ?, 'active')`
-      )
-      .bind("cwlt_dvp_party", "cust_dvp_party", "dvp_party_wallet", PARTY_A_ADDRESS),
   ]);
+  await seedManagedCustodyWallet(getDb(env), {
+    ...PARTY_CUSTODY_OWNER,
+    id: "cwlt_dvp_party",
+    walletId: "dvp_party_wallet",
+    publicKey: PARTY_A_ADDRESS,
+  });
   await seedApiKeyRow(env, keyHash, PARTY_CACHED_API_KEY);
 }
 
@@ -210,19 +210,26 @@ async function seedPartyConnectionWallet(id: string, createdAt: string) {
         PARTY_PROJECT.id,
         TEST_USER.id
       ),
-    db
-      .prepare(`INSERT INTO custody_wallets
-      (id, custody_connection_id, wallet_id, public_key, label, status, created_at)
-      VALUES (?, ?, ?, ?, 'Connection desk', 'active', ?)`)
-      .bind(wallet.id, connectionId, wallet.walletId, PARTY_A_ADDRESS, createdAt),
-    db
-      .prepare(`UPDATE custody_connections
-      SET status = 'active', default_custody_wallet_id = ?,
-          last_check_status = 'success', last_check_at = sdp_iso_now(),
-          activated_at = sdp_iso_now(), provider_account_fingerprint = ?
-      WHERE id = ?`)
-      .bind(wallet.id, `sha256:${id}`, connectionId),
   ]);
+  await seedByokCustodyWallet(db, {
+    organizationId: PARTY_ORG.id,
+    projectId: PARTY_PROJECT.id,
+    provider: "privy",
+    custodyConnectionId: connectionId,
+    id: wallet.id,
+    walletId: wallet.walletId,
+    publicKey: PARTY_A_ADDRESS,
+    label: "Connection desk",
+    createdAt,
+  });
+  await db
+    .prepare(`UPDATE custody_connections
+    SET status = 'active', default_custody_wallet_id = ?,
+        last_check_status = 'success', last_check_at = sdp_iso_now(),
+        activated_at = sdp_iso_now(), provider_account_fingerprint = ?
+    WHERE id = ?`)
+    .bind(wallet.id, `sha256:${id}`, connectionId)
+    .run();
   return wallet;
 }
 
@@ -233,7 +240,11 @@ function partyAuthHeaders() {
   };
 }
 
-const CUSTODY_CONFIG_ID = "cust_dvp_test";
+const CUSTODY_OWNER = {
+  organizationId: TEST_ORG.id,
+  projectId: TEST_PROJECT.id,
+  provider: "local",
+} as const;
 
 // Party addresses on every seeded trade. Side A is an address the CREATOR's
 // (and the party org's) custody wallet holds; side B is a pure external
@@ -252,35 +263,27 @@ const THIRD_WALLET = { id: "cwlt_dvp_third", walletId: "dvp_wallet_third" };
 
 async function seedCustodyWallets(): Promise<void> {
   const db = getDb(env);
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
-         VALUES (?, ?, ?, 'local', 'x', 'active')`
-      )
-      .bind(CUSTODY_CONFIG_ID, TEST_ORG.id, TEST_PROJECT.id),
-    db
-      .prepare(
-        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-         VALUES (?, ?, ?, ?, 'active')`
-      )
-      .bind(BOUND_WALLET.id, CUSTODY_CONFIG_ID, BOUND_WALLET.walletId, PARTY_A_ADDRESS),
-    db
-      .prepare(
-        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-         VALUES (?, ?, ?, ?, 'active')`
-      )
-      .bind(UNBOUND_WALLET.id, CUSTODY_CONFIG_ID, UNBOUND_WALLET.walletId, THIRD_ADDRESS),
-    // A wallet whose address is neither party of the seeded trades, so
-    // key-scope tests can prove an unrelated binding sees nothing (and so its
-    // presence in the org never flips a party's `custodied`).
-    db
-      .prepare(
-        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
-         VALUES (?, ?, ?, ?, 'active')`
-      )
-      .bind(THIRD_WALLET.id, CUSTODY_CONFIG_ID, THIRD_WALLET.walletId, UNRELATED_ADDRESS),
-  ]);
+  await seedManagedCustodyWallet(db, {
+    ...CUSTODY_OWNER,
+    id: BOUND_WALLET.id,
+    walletId: BOUND_WALLET.walletId,
+    publicKey: PARTY_A_ADDRESS,
+  });
+  await seedManagedCustodyWallet(db, {
+    ...CUSTODY_OWNER,
+    id: UNBOUND_WALLET.id,
+    walletId: UNBOUND_WALLET.walletId,
+    publicKey: THIRD_ADDRESS,
+  });
+  // A wallet whose address is neither party of the seeded trades, so
+  // key-scope tests can prove an unrelated binding sees nothing (and so its
+  // presence in the org never flips a party's `custodied`).
+  await seedManagedCustodyWallet(db, {
+    ...CUSTODY_OWNER,
+    id: THIRD_WALLET.id,
+    walletId: THIRD_WALLET.walletId,
+    publicKey: UNRELATED_ADDRESS,
+  });
 }
 
 /**
@@ -1106,12 +1109,14 @@ describe("DvP routes", () => {
       await setOrganizationProviderOverrides(getDb(env), TEST_ORG.id, {
         custody: { local: false },
       });
-      await getDb(env)
-        .prepare(`INSERT INTO custody_wallets
-          (id, custody_config_id, wallet_id, public_key, label, status, created_at)
-          VALUES ('cwlt_oldest', ?, 'provider_oldest', ?, 'Original desk', 'active', '2020-01-01')`)
-        .bind(CUSTODY_CONFIG_ID, PARTY_A_ADDRESS)
-        .run();
+      await seedManagedCustodyWallet(getDb(env), {
+        ...CUSTODY_OWNER,
+        id: "cwlt_oldest",
+        walletId: "provider_oldest",
+        publicKey: PARTY_A_ADDRESS,
+        label: "Original desk",
+        createdAt: "2020-01-01",
+      });
       await seedTradeFor({ tradeId: "dvp_action_wallet" });
 
       const res = await app.request(
@@ -1634,18 +1639,17 @@ describe("DvP routes", () => {
         const userB = getAddressDecoder().decode(new Uint8Array(32).fill(index * 2 + 2));
         const walletA = `cwlt_inbound_${index}_a`;
         const walletB = `cwlt_inbound_${index}_b`;
-        await db.batch(
-          [
-            { id: walletA, publicKey: userA },
-            { id: walletB, publicKey: userB },
-          ].map((wallet) =>
-            db
-              .prepare(`INSERT INTO custody_wallets
-                (id, custody_config_id, wallet_id, public_key, status)
-                VALUES (?, 'cust_dvp_party', ?, ?, 'active')`)
-              .bind(wallet.id, wallet.id, wallet.publicKey)
-          )
-        );
+        for (const wallet of [
+          { id: walletA, publicKey: userA },
+          { id: walletB, publicKey: userB },
+        ]) {
+          await seedManagedCustodyWallet(db, {
+            ...PARTY_CUSTODY_OWNER,
+            id: wallet.id,
+            walletId: wallet.id,
+            publicKey: wallet.publicKey,
+          });
+        }
         const tradeId = `dvp_inbound_${index}`;
         await seedTradeFor({ tradeId, swapDvp: userA, userA, userB });
         expectedTrades.push({

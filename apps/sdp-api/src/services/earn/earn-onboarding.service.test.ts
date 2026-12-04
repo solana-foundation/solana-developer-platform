@@ -15,6 +15,7 @@ import { createEarnOnboardingCipher } from "@/lib/earn-onboarding-crypto";
 import { onboardingApplicationSchema } from "@/routes/earn-onboarding/schemas";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
+import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { deferred } from "@/test/helpers/deferred";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -98,7 +99,6 @@ async function activeBusiness() {
 
 /** An active SDP custody wallet bound to one project, as a project-authorized flow creates it. */
 async function seedCustodyWallet(organizationId: string, projectId: string, publicKey: string) {
-  const configId = `cfg_${crypto.randomUUID()}`;
   await db
     .prepare(
       "INSERT INTO organizations (id, name, slug, tier, status) VALUES (?, 'Other', 'other-custody', 'individual', 'active') ON CONFLICT (id) DO NOTHING"
@@ -111,18 +111,7 @@ async function seedCustodyWallet(organizationId: string, projectId: string, publ
     )
     .bind(projectId, organizationId, TEST_USER.id)
     .run();
-  await db
-    .prepare(
-      "INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status) VALUES (?, ?, ?, 'local', 'encrypted', 'active')"
-    )
-    .bind(configId, organizationId, projectId)
-    .run();
-  await db
-    .prepare(
-      "INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status) VALUES (?, ?, ?, ?, 'active')"
-    )
-    .bind(`cwlt_${crypto.randomUUID()}`, configId, `wtl_${crypto.randomUUID()}`, publicKey)
-    .run();
+  await seedManagedCustodyWallet(db, { organizationId, projectId, provider: "local", publicKey });
 }
 
 /**
@@ -156,12 +145,14 @@ async function seedConnectionWallet(
     )
     .bind(connectionId, TEST_ORG.id, projectId, credentialId, projectId, connectionStatus)
     .run();
-  await db
-    .prepare(
-      "INSERT INTO custody_wallets (id, custody_config_id, custody_connection_id, wallet_id, public_key, purpose, status) VALUES (?, NULL, ?, ?, ?, 'transfer', 'active')"
-    )
-    .bind(`cwlt_${crypto.randomUUID()}`, connectionId, `wtl_${crypto.randomUUID()}`, publicKey)
-    .run();
+  await seedByokCustodyWallet(db, {
+    organizationId: TEST_ORG.id,
+    projectId,
+    provider: "fireblocks",
+    custodyConnectionId: connectionId,
+    publicKey,
+    purpose: "transfer",
+  });
 }
 beforeEach(async () => {
   await seedTestDatabase(env);
