@@ -1,6 +1,7 @@
 import type { CustodyProposalState } from "@sdp/types/custody-proposals";
 import type { PaymentTransferStatus } from "@sdp/types/payments";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
+import type { Address } from "@solana/kit";
 import type { DatabaseExecutor } from "@/db/client";
 import { STATE_COLUMNS, stateValues } from "@/db/repositories/custody-proposal-lifecycle";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
@@ -8,7 +9,10 @@ import { createPostgresCustodyProposalsRepository } from "@/db/repositories/cust
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { createPostgresPaymentsRepository } from "@/db/repositories/payments.repository.postgres";
 import type { MoneyPrincipal } from "@/lib/money-principal";
-import type { TransferProposalIntent } from "@/services/custody/signing/admitted-transfer-proposer";
+import type {
+  ProposalAccess,
+  TransferProposalIntent,
+} from "@/services/custody/signing/admitted-transfer-proposer";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedUnreadByokWallet } from "@/test/helpers/custody-connections";
 import { required } from "@/test/helpers/required";
@@ -27,6 +31,45 @@ export const TEST_FIREBLOCKS_BINDING = {
   version: 1,
   provider: "fireblocks",
 } as const;
+
+/** What a Connection's live Fireblocks access names; unnamed fields match `TEST_FIREBLOCKS_INTENT`. */
+export interface FireblocksProposalAccessSeed {
+  publicKey: Address;
+  vaultAccountId?: string;
+  connectionId?: string;
+  accountFingerprint?: string;
+  apiKey?: string;
+  apiSecretPem?: string;
+  credentialVersion?: number;
+}
+
+/** A Connection's live access to one Fireblocks vault wallet, as the custody runtime resolves it. */
+export function fireblocksProposalAccess(seed: FireblocksProposalAccessSeed): ProposalAccess {
+  const access = {
+    connectionId: TEST_FIREBLOCKS_INTENT.connectionId,
+    accountFingerprint: TEST_FIREBLOCKS_INTENT.accountFingerprint,
+    vaultAccountId: TEST_FIREBLOCKS_INTENT.vaultAccountId,
+    apiKey: "test-fireblocks-api-key",
+    apiSecretPem: "test-fireblocks-api-secret",
+    credentialVersion: 1,
+    ...seed,
+  };
+  return {
+    credential: {
+      provider: "fireblocks",
+      apiKey: access.apiKey,
+      apiSecretPem: access.apiSecretPem,
+    },
+    providerCredentialId: "pcred_test_fireblocks",
+    credentialVersion: access.credentialVersion,
+    wallet: { walletId: `fb_${access.vaultAccountId}`, address: access.publicKey },
+    account: { vaultAccountId: access.vaultAccountId },
+    assetId: TEST_FIREBLOCKS_INTENT.assetId,
+    publicKey: access.publicKey,
+    connectionId: access.connectionId,
+    accountFingerprint: access.accountFingerprint,
+  };
+}
 
 export interface FireblocksTransferSeed {
   id: string;

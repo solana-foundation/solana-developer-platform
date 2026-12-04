@@ -15,7 +15,7 @@ import {
   signBytes,
 } from "@solana/kit";
 import { aroundEach, assert, describe, expect, it } from "vitest";
-import { createCustodyClient } from "#/client";
+import { createCustodyClient, custodyAccountOf } from "#/client";
 import { ProviderCallError } from "#/outcome";
 import type {
   CreateTransferRequest,
@@ -399,6 +399,7 @@ describe("fireblocksProvider", () => {
       body: [
         { ...USDC_ASSET, id: "USDC_SOL", nativeAsset: "SOL" },
         { ...USDC_ASSET, id: "USDC_ERC20", type: "ERC20" },
+        { id: "BTC", type: "BASE_ASSET" },
         {
           ...USDC_ASSET,
           id: "USDG_SOL_TEST",
@@ -533,7 +534,7 @@ describe("fireblocksProvider", () => {
 
 describe("fireblocksProvider account", () => {
   function fireblocksAccount() {
-    const { account } = fireblocksAnswering({ status: 500, body: null }).client;
+    const account = custodyAccountOf("fireblocks");
     assert.isDefined(account);
     return account;
   }

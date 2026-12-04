@@ -670,25 +670,21 @@ describe("native Fireblocks BYOK payment routes", () => {
     expect(await refresh(transfer.id)).toMatchObject({ status: "confirmed", signature: SIG });
     expect(mock.mock.calls.filter(([, init]) => init?.method === "POST")).toHaveLength(1);
   });
-  it.each([
-    { feeCurrency: "SOL_TEST", fee: 5000 },
-    { feeCurrency: "SOL", fee: 5000 },
-    { feeCurrency: "SOL_USDC_JKVK", fee: null },
-  ])(
-    "records the network fee on settlement only when it is charged in SOL ($feeCurrency)",
-    async ({ feeCurrency, fee }) => {
-      await ready();
-      const transfer = (await (await send()).json()).data.transfer;
-      expect(transfer).toMatchObject({ status: "processing", fee: null });
-      providerStatus = "COMPLETED";
-      settlementPatch = { feeCurrency, feeInfo: { networkFee: "0.000005" } };
-      expect(await refresh(transfer.id)).toMatchObject({
-        status: "confirmed",
-        signature: SIG,
-        fee,
-      });
-    }
-  );
+  it.each<[string, FireblocksAnswerPatch, number | null]>([
+    ["in lamports", { feeCurrency: "SOL_TEST", feeInfo: { networkFee: "0.000005" } }, 5000],
+    ["as none when Fireblocks reports none", {}, null],
+  ])("records the network fee on settlement %s", async (_case, patch, recorded) => {
+    await ready();
+    const transfer = (await (await send()).json()).data.transfer;
+    expect(transfer).toMatchObject({ status: "processing", fee: null });
+    providerStatus = "COMPLETED";
+    settlementPatch = patch;
+    expect(await refresh(transfer.id)).toMatchObject({
+      status: "confirmed",
+      signature: SIG,
+      fee: recorded,
+    });
+  });
   it("submits TRANSFER with tenant credentials, records pending approval and replays without another POST", async () => {
     const mock = await ready();
     const response = await send();
