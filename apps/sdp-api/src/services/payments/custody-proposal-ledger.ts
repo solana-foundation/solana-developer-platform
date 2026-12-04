@@ -82,12 +82,10 @@ export async function applyProposalEventInTransaction(
       result: { transfer: freshPayment, proposal: freshProposal, written: false },
     };
   }
-  // transition locks the payment before the proposal. Re-read under that
-  // lock: older live revisions do not participate in proposal versions.
+  // transition locks the payment before the proposal. Re-read the payment under that lock.
   current = await repo.getTransferById(identity(row));
   if (current === null) throw conflict("The proposal payment no longer exists");
-  // A previous revision can settle without changing the proposal version.
-  // Never manufacture a later refusal or cancellation after that known outcome.
+  // Never record a refusal or cancellation over a payment that already has an outcome.
   assertPendingDecision(current, event);
   const { proposal: next, effects } = transitioned;
   const projection = effects.find((effect) => effect.type === "payment_status");
@@ -182,7 +180,7 @@ function projectionError(
   return observation.error === null ? null : undefined;
 }
 
-/** Legacy payment guards remain until PRO-2520 drains serving and rollback images. */
+/** The payment row must still agree with the proposal it is projected from. */
 function assertPaymentProjection(
   current: PaymentTransferRow,
   proposal: CustodyProposalRow,
@@ -203,7 +201,6 @@ function assertPaymentProjection(
   }
 }
 
-/** PRO-2520 removes this payment-status gate with the old-writer bridge. */
 function assertPendingDecision(current: PaymentTransferRow, event: CustodyProposalEvent): void {
   switch (event.type) {
     case "admission_refused":

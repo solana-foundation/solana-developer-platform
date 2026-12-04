@@ -132,10 +132,11 @@ import {
   resolveOutboundPaymentOperation,
 } from "@/services/payment-operation.service";
 import { readSolanaCryptoWalletAddress } from "@/services/payments/counterparty-account-resolution";
-import { fireblocksProposalBindingSchema } from "@/services/payments/fireblocks-proposal-compatibility";
+import { fireblocksProposalBindingSchema } from "@/services/payments/fireblocks-proposal-binding";
 import {
   isFireblocksTransfer,
   refreshFireblocksTransfer,
+  refuseUnsentTransfer,
   submitProposedTransfer,
 } from "@/services/payments/fireblocks-transfer";
 import { signWithFreshBlockhash } from "@/services/payments/sign-with-fresh-blockhash";
@@ -1360,11 +1361,17 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
     // so the ledger refusal cannot mint an unaudited, replayable transfer; an
     // off-ramp deposit goes back to awaiting it instead.
     if (await releaseUnsentRampDeposit(c, transfer, error)) throw error;
-    await updateTransferRecord(c, transfer, {
-      status: "failed",
+    const failure = {
       error: "Audit ledger admission failed before execution",
       failureCode: error instanceof AppError ? error.code : "INTERNAL_ERROR",
-    });
+    } as const;
+    // A proposing payment's proposal fails with it, or recovery would keep polling for it.
+    if (execution.kind === "transfer_proposer")
+      await refuseUnsentTransfer(requestProposalLedger(c), transfer, {
+        error: failure.error,
+        providerData: executionFailureData(failure.failureCode),
+      });
+    else await updateTransferRecord(c, transfer, { status: "failed", ...failure });
     throw error;
   }
   if (execution.kind === "transfer_proposer")
