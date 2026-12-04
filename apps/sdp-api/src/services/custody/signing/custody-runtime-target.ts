@@ -35,7 +35,6 @@ import {
 } from "@/lib/money-admission";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
-import type { SigningConfigRecord } from "@/services/adapters/signing";
 import { AuditService } from "@/services/audit.service";
 import {
   type CredentialSecretStorageBackend,
@@ -95,10 +94,13 @@ import { privyWalletExternalId } from "./provider-wallet-lifecycle";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
 
-type ConfigSignerResolver = (
-  organizationId: string,
-  config: SigningConfigRecord
-) => Promise<WalletSignerFactory>;
+export interface ManagedScope {
+  organizationId: string;
+  projectId: string;
+  provider: CustodyProvider;
+}
+
+type ManagedSignerResolver = (scope: ManagedScope) => Promise<WalletSignerFactory>;
 
 interface RuntimeWallet {
   walletId: string;
@@ -107,11 +109,12 @@ interface RuntimeWallet {
   status: CustodyWalletStatus;
 }
 
-interface ConfigRuntimeTarget {
-  kind: "config";
+interface ManagedRuntimeTarget {
+  kind: "managed";
   provider: CustodyProvider;
-  config: SigningConfigRecord;
-  wallet?: RuntimeWallet;
+  organizationId: string;
+  projectId: string;
+  wallet: RuntimeWallet;
   isRuntimeAvailable: boolean;
 }
 
@@ -125,7 +128,7 @@ interface ConnectionRuntimeTarget {
   isRuntimeAvailable: boolean;
 }
 
-export type CustodyRuntimeTarget = ConfigRuntimeTarget | ConnectionRuntimeTarget;
+export type CustodyRuntimeTarget = ManagedRuntimeTarget | ConnectionRuntimeTarget;
 
 /**
  * Whether the provider builds, signs and broadcasts this wallet's transfers itself, so the waist
@@ -193,19 +196,10 @@ export type CustodyOwnedWallet = {
   | { custodyConfigId?: never; custodyConnectionId: string }
 );
 
-interface ConfigRow {
-  id: string;
+interface ManagedWalletRow {
   organization_id: string;
   project_id: string;
   provider: string;
-  config_encrypted: string;
-  encryption_version: string;
-  status: CustodyConfigStatus;
-  created_at: string;
-  updated_at: string;
-}
-
-interface ConfigWalletRow extends ConfigRow {
   wallet_id: string;
   wallet_public_key: string;
   wallet_purpose: string | null;
@@ -373,10 +367,10 @@ export class CustodyRuntimeTargets {
       throw notFound("Custody wallet");
     }
     this.assertRuntimeExecutionAllowed(target, params.custodyWalletId);
-    if (target.kind === "config") {
+    if (target.kind === "managed") {
       await assertManagedCustodyUseAllowed(this.db, {
-        organizationId: target.config.organizationId,
-        projectId: target.config.projectId,
+        organizationId: target.organizationId,
+        projectId: target.projectId,
         provider: target.provider,
       });
     }
@@ -683,7 +677,7 @@ export class CustodyRuntimeTargets {
   /**
    * Resolve a signer from the exact custody-wallet row authorized by the
    * caller. Provider wallet ids are not unique across a project's retained
-   * Config and Connection targets, so money-moving flows that already hold a
+   * Managed and Connection targets, so money-moving flows that already hold a
    * row id must not collapse it back to `walletId` before signing.
    *
    * This is the one place in the API a custody wallet's signer comes from, so
@@ -699,7 +693,7 @@ export class CustodyRuntimeTargets {
     projectId: string,
     custodyWalletId: string,
     movement: MovementId,
-    getConfigSigner: ConfigSignerResolver
+    getManagedSigner: ManagedSignerResolver
   ): Promise<TransactionSigner> {
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
@@ -712,8 +706,12 @@ export class CustodyRuntimeTargets {
 
     let makeSigner: WalletSignerFactory;
     let credential: AdmissionContext["credential"] = null;
-    if (target.kind === "config") {
-      makeSigner = await getConfigSigner(organizationId, target.config);
+    if (target.kind === "managed") {
+      makeSigner = await getManagedSigner({
+        organizationId: target.organizationId,
+        projectId: target.projectId,
+        provider: target.provider,
+      });
     } else {
       const connection = await this.getConnectionSigner(target, target.wallet, movement);
       makeSigner = connection.makeSigner;
@@ -1129,14 +1127,14 @@ export class CustodyRuntimeTargets {
          ORDER BY c.updated_at DESC, c.id DESC`,
         [organizationId, projectId, walletId]
       ),
-      this.db.queryMany<ConfigWalletRow>(
-        `${configWalletSelect()}
-         WHERE c.organization_id = ?
-           AND c.project_id = ?
-           AND c.status = 'active'
+      this.db.queryMany<ManagedWalletRow>(
+        `${managedWalletSelect()}
+         WHERE w.custody_connection_id IS NULL
+           AND w.organization_id = ?
+           AND w.project_id = ?
            AND w.status = 'active'
            AND w.wallet_id = ?
-         ORDER BY c.updated_at DESC, c.id DESC`,
+         ORDER BY w.created_at DESC, w.id DESC`,
         [organizationId, projectId, walletId]
       ),
     ]);
@@ -1148,7 +1146,7 @@ export class CustodyRuntimeTargets {
       return this.mapConnectionWalletTarget(connections[0]);
     }
     if (configs[0]) {
-      return this.mapConfigWalletTarget(configs[0]);
+      return this.mapManagedWalletTarget(configs[0]);
     }
     return null;
   }
@@ -1168,11 +1166,11 @@ export class CustodyRuntimeTargets {
            AND w.id = ?`,
         [organizationId, projectId, custodyWalletId]
       ),
-      this.db.queryMany<ConfigWalletRow>(
-        `${configWalletSelect()}
-         WHERE c.organization_id = ?
-           AND c.project_id = ?
-           AND c.status = 'active'
+      this.db.queryMany<ManagedWalletRow>(
+        `${managedWalletSelect()}
+         WHERE w.custody_connection_id IS NULL
+           AND w.organization_id = ?
+           AND w.project_id = ?
            AND w.status = 'active'
            AND w.id = ?`,
         [organizationId, projectId, custodyWalletId]
@@ -1183,7 +1181,7 @@ export class CustodyRuntimeTargets {
       throw conflict("Custody wallet ownership is ambiguous");
     }
     if (connections[0]) return this.mapConnectionWalletTarget(connections[0]);
-    if (configs[0]) return this.mapConfigWalletTarget(configs[0]);
+    if (configs[0]) return this.mapManagedWalletTarget(configs[0]);
     return null;
   }
 
@@ -1200,10 +1198,11 @@ export class CustodyRuntimeTargets {
            AND w.id = ?`,
         [organizationId, projectId, custodyWalletId]
       ),
-      this.db.queryMany<ConfigWalletRow>(
-        `${configWalletSelect()}
-         WHERE c.organization_id = ?
-           AND c.project_id = ?
+      this.db.queryMany<ManagedWalletRow>(
+        `${managedWalletSelect()}
+         WHERE w.custody_connection_id IS NULL
+           AND w.organization_id = ?
+           AND w.project_id = ?
            AND w.id = ?`,
         [organizationId, projectId, custodyWalletId]
       ),
@@ -1213,7 +1212,7 @@ export class CustodyRuntimeTargets {
       throw conflict("Custody wallet ownership is ambiguous");
     }
     if (connections[0]) return this.mapConnectionWalletTarget(connections[0]);
-    if (configs[0]) return this.mapConfigWalletTarget(configs[0]);
+    if (configs[0]) return this.mapManagedWalletTarget(configs[0]);
     return null;
   }
 
@@ -1476,32 +1475,25 @@ export class CustodyRuntimeTargets {
     }
   }
 
-  private mapConfigTarget(row: ConfigRow): ConfigRuntimeTarget {
-    const config = mapConfig(row, this.parseProvider(row.provider));
+  private mapManagedWalletTarget(row: ManagedWalletRow): ManagedRuntimeTarget {
     return {
-      kind: "config",
-      provider: config.provider,
-      config,
-      isRuntimeAvailable: row.status === "active",
-    };
-  }
-
-  private mapConfigWalletTarget(row: ConfigWalletRow): ConfigRuntimeTarget {
-    return {
-      ...this.mapConfigTarget(row),
+      kind: "managed",
+      provider: this.parseProvider(row.provider),
+      organizationId: row.organization_id,
+      projectId: row.project_id,
       wallet: {
         walletId: row.wallet_id,
         publicKey: row.wallet_public_key as Address,
         purpose: parseWalletPurpose(row.wallet_purpose),
         status: row.wallet_status,
       },
-      isRuntimeAvailable: row.status === "active" && row.wallet_status === "active",
+      isRuntimeAvailable: row.wallet_status === "active",
     };
   }
 
   /**
    * Refuses a target whose (provider, custody mode) pair the release channel
-   * leaves out. A config is Managed custody, a connection is BYOK.
+   * leaves out. A wallet without a Connection is Managed custody, one with a Connection is BYOK.
    *
    * @param target - The custody target about to execute.
    * @param custodyWalletId - The wallet row the caller named, for the refusal log.
@@ -1511,7 +1503,7 @@ export class CustodyRuntimeTargets {
     target: CustodyRuntimeTarget,
     custodyWalletId?: string
   ): void {
-    const mode: CustodyMode = target.kind === "config" ? "managed" : "byok";
+    const mode: CustodyMode = target.kind === "managed" ? "managed" : "byok";
     if (isCustodyProviderAvailable(this.env, target.provider, mode)) {
       return;
     }
@@ -1524,7 +1516,7 @@ export class CustodyRuntimeTargets {
     custodyWalletId: string
   ): asserts target is CustodyRuntimeTarget & { wallet: RuntimeWallet } {
     this.assertTargetInReleaseChannel(target, custodyWalletId);
-    if (target.kind === "config") {
+    if (target.kind === "managed") {
       if (!target.isRuntimeAvailable || !target.wallet) {
         this.logUnavailable(target, RUNTIME_EXECUTION_UNAVAILABLE_REASON, custodyWalletId);
         throw conflict("Custody wallet is unavailable", {
@@ -1721,12 +1713,11 @@ export class CustodyRuntimeTargets {
   ): void {
     logEvent("warn", {
       event: "sdp_api_custody_runtime_target_unavailable",
-      organization_id:
-        target.kind === "config" ? target.config.organizationId : target.organizationId,
-      project_id: target.kind === "config" ? target.config.projectId : target.projectId,
+      organization_id: target.organizationId,
+      project_id: target.projectId,
       provider: target.provider,
-      custody_mode: target.kind === "config" ? "managed" : "byok",
-      target_id: target.kind === "config" ? target.config.id : target.connectionId,
+      custody_mode: target.kind === "managed" ? "managed" : "byok",
+      target_id: target.kind === "managed" ? null : target.connectionId,
       custody_wallet_id: custodyWalletId,
       reason,
     });
@@ -1791,28 +1782,12 @@ function connectionTargetSelect(): string {
             ON w.custody_connection_id = c.id`;
 }
 
-function configWalletSelect(): string {
-  return `SELECT c.id, c.organization_id, c.project_id, c.provider,
-                 c.config_encrypted, c.encryption_version,
-                 c.status, c.created_at, c.updated_at,
-                 w.wallet_id, w.public_key AS wallet_public_key,
+// Managed wallets only: a BYOK wallet always has its Connection.
+function managedWalletSelect(): string {
+  return `SELECT w.organization_id, w.project_id, w.provider, w.wallet_id,
+                 w.public_key AS wallet_public_key,
                  w.purpose AS wallet_purpose, w.status AS wallet_status
-          FROM custody_configs c
-          JOIN custody_wallets w ON w.custody_config_id = c.id`;
-}
-
-function mapConfig(row: ConfigRow, provider: CustodyProvider): SigningConfigRecord {
-  return {
-    id: row.id,
-    organizationId: row.organization_id,
-    projectId: row.project_id,
-    provider,
-    config: row.config_encrypted,
-    encryptionVersion: row.encryption_version,
-    status: row.status,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-  };
+          FROM custody_wallets w`;
 }
 
 function connectionCredentialBinding(

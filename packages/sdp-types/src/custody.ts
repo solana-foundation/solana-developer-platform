@@ -33,6 +33,10 @@ export const CUSTODY_PROVIDERS = [
 export type CustodyProvider = (typeof CUSTODY_PROVIDERS)[number];
 export type ManagedCustodyProvider = Exclude<CustodyProvider, "local">;
 
+export function isCustodyProvider(value: string): value is CustodyProvider {
+  return (CUSTODY_PROVIDERS as readonly string[]).includes(value);
+}
+
 /**
  * Managed providers with no setup step: the project's first wallet create for
  * one makes its Managed config. `local` is among them: its one wallet is the
