@@ -7,7 +7,7 @@ import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
-import { seedTestCustodyRows } from "@/test/helpers/custody";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -21,8 +21,6 @@ const OWNER_PROJECT_ID = "prj_custody_cross_project_production";
 const OTHER_ORGANIZATION_ID = "org_custody_cross_project_other";
 const OTHER_ORGANIZATION_SANDBOX_PROJECT_ID = "prj_custody_cross_project_other_sandbox";
 const OTHER_ORGANIZATION_PRODUCTION_PROJECT_ID = "prj_custody_cross_project_other_production";
-const OWNER_CONFIG_ID = "cust_cfg_cross_project_owner";
-const REQUESTER_CONFIG_ID = "cust_cfg_cross_project_requester";
 const REQUESTER_WALLET_ID = "privy_wallet_requester";
 const API_KEY = {
   id: "key_custody_cross_project",
@@ -90,45 +88,25 @@ async function seedOrganizationCustody(): Promise<void> {
     createdBy: USER_ID,
     grants: ALL_API_KEY_GRANTS,
   });
-  await seedTestCustodyRows(env, {
-    configs: [
-      {
-        id: OWNER_CONFIG_ID,
-        organizationId: OTHER_ORGANIZATION_ID,
-        projectId: OTHER_ORGANIZATION_SANDBOX_PROJECT_ID,
-        provider: "privy",
-        configEncrypted: "test-config",
-        status: "active",
-      },
-      {
-        id: REQUESTER_CONFIG_ID,
-        organizationId: ORGANIZATION_ID,
-        projectId: REQUESTER_PROJECT_ID,
-        provider: "privy",
-        configEncrypted: "test-config",
-        status: "active",
-      },
-    ],
-    wallets: [
-      {
-        id: "cwlt_cross_project_owner",
-        owner: { kind: "config", custodyConfigId: OWNER_CONFIG_ID },
-        walletId: "privy_wallet_owner",
-        publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-        label: "Owner wallet",
-        purpose: "root",
-        status: "active",
-      },
-      {
-        id: "cwlt_cross_project_requester",
-        owner: { kind: "config", custodyConfigId: REQUESTER_CONFIG_ID },
-        walletId: REQUESTER_WALLET_ID,
-        publicKey: TEST_SOLANA_ADDRESSES.wallet3,
-        label: "Requester wallet",
-        purpose: "root",
-        status: "active",
-      },
-    ],
+  await seedManagedCustodyWallet(db, {
+    organizationId: OTHER_ORGANIZATION_ID,
+    projectId: OTHER_ORGANIZATION_SANDBOX_PROJECT_ID,
+    provider: "privy",
+    id: "cwlt_cross_project_owner",
+    walletId: "privy_wallet_owner",
+    publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+    label: "Owner wallet",
+    purpose: "root",
+  });
+  await seedManagedCustodyWallet(db, {
+    organizationId: ORGANIZATION_ID,
+    projectId: REQUESTER_PROJECT_ID,
+    provider: "privy",
+    id: "cwlt_cross_project_requester",
+    walletId: REQUESTER_WALLET_ID,
+    publicKey: TEST_SOLANA_ADDRESSES.wallet3,
+    label: "Requester wallet",
+    purpose: "root",
   });
   await db.transaction((tx) =>
     seedTestPrivyConnection(tx, {

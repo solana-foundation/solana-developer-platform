@@ -13,6 +13,7 @@ import { getLogger } from "@/runtime/logger";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -47,9 +48,7 @@ vi.mock("@/services/earn/vault-movement-reconciliation.service", () => ({
 const ORG = "org_vault_positions";
 const USER = "usr_vault_positions";
 const PROJECT_A = "prj_vault_positions_a";
-const CONFIG_A = "cfg_vault_positions_a";
 const WALLET_A = "cwlt_vault_positions_a";
-const PROVIDER_WALLET_A = "privy_vault_positions_a";
 const PUBLIC_KEY_A = "9WzDXwBbmkg8ZTbNMqUxvQRAyrZzDsGYdLVL9zYtAWWM";
 const PUBLIC_KEY_B = "3nMFwZXwY1s1M5s8vYAHqd4wGs4iSxXE4LRoUMMYqEgF";
 const TOKEN_MINT = "EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v";
@@ -122,25 +121,14 @@ async function seedScope(): Promise<void> {
         keyHash,
         ALL_API_KEY_GRANTS
       ),
-    ...[[CONFIG_A, PROJECT_A, WALLET_A, PROVIDER_WALLET_A, PUBLIC_KEY_A]].flatMap(
-      ([configId, projectId, walletId, providerWalletId, publicKey]) => [
-        getDb(env)
-          .prepare(
-            `INSERT INTO custody_configs
-             (id, organization_id, project_id, provider, config_encrypted, status)
-           VALUES (?, ?, ?, 'privy', 'encrypted', 'active')`
-          )
-          .bind(configId, ORG, projectId),
-        getDb(env)
-          .prepare(
-            `INSERT INTO custody_wallets
-             (id, custody_config_id, wallet_id, public_key, status)
-           VALUES (?, ?, ?, ?, 'active')`
-          )
-          .bind(walletId, configId, providerWalletId, publicKey),
-      ]
-    ),
   ]);
+  await seedManagedCustodyWallet(getDb(env), {
+    organizationId: ORG,
+    projectId: PROJECT_A,
+    provider: "privy",
+    id: WALLET_A,
+    publicKey: PUBLIC_KEY_A,
+  });
 }
 
 async function createPosition(params: {
@@ -433,14 +421,13 @@ describe("GET /v1/earn/positions custody holdings", () => {
 
   it("hydrates every custody row that projects the same owner and vault", async () => {
     const duplicateWalletId = "cwlt_vault_positions_duplicate_owner";
-    await getDb(env)
-      .prepare(
-        `INSERT INTO custody_wallets
-           (id, custody_config_id, wallet_id, public_key, status)
-         VALUES (?, ?, ?, ?, 'active')`
-      )
-      .bind(duplicateWalletId, CONFIG_A, "privy_vault_positions_duplicate_owner", PUBLIC_KEY_A)
-      .run();
+    await seedManagedCustodyWallet(getDb(env), {
+      organizationId: ORG,
+      projectId: PROJECT_A,
+      provider: "privy",
+      id: duplicateWalletId,
+      publicKey: PUBLIC_KEY_A,
+    });
     await createPosition({ providerReference: "vault_shared_owner" });
     await createPosition({
       walletId: duplicateWalletId,
@@ -588,14 +575,13 @@ describe("GET /v1/earn/positions custody holdings", () => {
   it("caps live wallet hydration at eight concurrent calls", async () => {
     for (let index = 0; index < 10; index += 1) {
       const walletId = `cwlt_vault_positions_many_${index}`;
-      await getDb(env)
-        .prepare(
-          `INSERT INTO custody_wallets
-             (id, custody_config_id, wallet_id, public_key, status)
-           VALUES (?, ?, ?, ?, 'active')`
-        )
-        .bind(walletId, CONFIG_A, `privy_many_${index}`, `public_key_many_${index}`)
-        .run();
+      await seedManagedCustodyWallet(getDb(env), {
+        organizationId: ORG,
+        projectId: PROJECT_A,
+        provider: "privy",
+        id: walletId,
+        publicKey: `public_key_many_${index}`,
+      });
       await createPosition({
         walletId,
         providerReference: `vault_many_${index}`,

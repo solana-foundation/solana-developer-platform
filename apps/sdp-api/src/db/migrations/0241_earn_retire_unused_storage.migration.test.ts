@@ -1,24 +1,20 @@
-import { randomUUID } from "node:crypto";
-import { copyFileSync, cpSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync } from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { Client } from "pg";
+import type { Client } from "pg";
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest";
-import { runPostgresMigrations } from "@/scripts/lib/run-postgres-migrations.mjs";
-import { adminDatabaseUrl } from "@/test/helpers/env";
 import {
   CHECK_VIOLATION,
   expectSqlstate,
   FK_VIOLATION,
+  MIGRATIONS_DIR,
+  openDatabaseBefore,
   RAISE_EXCEPTION,
   seedOrgProject,
 } from "@/test/helpers/migration-db";
 import { TEST_RUNTIME_ROLE } from "@/test/runtime-role";
 
 const migrationFile = "0241_earn_retire_unused_storage.sql";
-const migrationsDir = path.join(path.dirname(fileURLToPath(import.meta.url)), "postgres");
-const migrationSql = readFileSync(path.join(migrationsDir, migrationFile), "utf8");
+const migrationSql = readFileSync(path.join(MIGRATIONS_DIR, migrationFile), "utf8");
 const retiredTables = [
   "earn_external_wallet_transactions",
   "earn_external_wallet_withdrawal_request_transactions",
@@ -46,48 +42,16 @@ const custodyOwner = "22222222222222222222222222222222";
 const vault = "33333333333333333333333333333333";
 const mint = "44444444444444444444444444444444";
 const share = "55555555555555555555555555555555";
-const databaseName = `earn_cleanup_${randomUUID().replaceAll("-", "")}_test`;
 let client: Client;
-let fixtureDir: string | undefined;
 
 // A second database on the disposable test container holds the complete parent
 // schema. Small temporary table substitutes miss view, trigger and FK edges.
 beforeAll(async () => {
-  const admin = new Client({ connectionString: adminDatabaseUrl });
-  try {
-    await admin.connect();
-    await admin.query(`CREATE DATABASE "${databaseName}"`);
-  } finally {
-    await admin.end();
-  }
-  const url = new URL(adminDatabaseUrl);
-  url.pathname = `/${databaseName}`;
-  fixtureDir = mkdtempSync(path.join(tmpdir(), "earn-cleanup-sql-"));
-  for (const file of readdirSync(migrationsDir)) {
-    if (file.endsWith(".sql") && file.localeCompare(migrationFile) < 0) {
-      copyFileSync(path.join(migrationsDir, file), path.join(fixtureDir, file));
-    }
-  }
-  cpSync(path.join(migrationsDir, "repeatable"), path.join(fixtureDir, "repeatable"), {
-    recursive: true,
-  });
-  await runPostgresMigrations({ databaseUrl: url.toString(), migrationsDir: fixtureDir });
-  client = new Client({ connectionString: url.toString() });
-  await client.connect();
-  await client.query(`GRANT USAGE ON SCHEMA public TO ${TEST_RUNTIME_ROLE}`);
-  await client.query(
-    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${TEST_RUNTIME_ROLE}`
-  );
+  client = await openDatabaseBefore(migrationFile);
 }, 60_000);
 
 afterAll(async () => {
-  // The global disposable container owns this database's lifetime. Per-suite
-  // DROP DATABASE can wait on server work while other test files still run.
-  try {
-    await client?.end();
-  } finally {
-    if (fixtureDir) rmSync(fixtureDir, { recursive: true });
-  }
+  await client.end();
 });
 beforeEach(async () => {
   await client.query("BEGIN");

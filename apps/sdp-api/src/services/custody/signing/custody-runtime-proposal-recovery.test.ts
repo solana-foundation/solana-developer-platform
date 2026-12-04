@@ -19,7 +19,7 @@ import {
 } from "@/services/solana/signer";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
-import { insertTestCustodyWalletRow } from "@/test/helpers/custody";
+import { seedByokCustodyWallet } from "@/test/helpers/custody";
 import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
@@ -142,14 +142,15 @@ beforeEach(async () => {
       createdBy: userId,
       createdAt: new Date().toISOString(),
     });
-    await insertTestCustodyWalletRow(tx, {
+    await seedByokCustodyWallet(tx, {
+      organizationId,
+      projectId,
+      provider: "fireblocks",
+      custodyConnectionId: connectionId,
       id: custodyWalletId,
-      owner: { kind: "connection", custodyConnectionId: connectionId },
       walletId: `fb_${binding.vaultAccountId}`,
       publicKey: sourceAddress,
-      label: null,
       purpose: "transfer",
-      status: "active",
     });
     await activateTestCustodyConnection(tx, {
       connectionId,
