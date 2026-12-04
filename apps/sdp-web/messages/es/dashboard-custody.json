@@ -119,7 +119,6 @@
     "project": "Proyecto",
     "projectValue": "Proyecto actual",
     "environmentValue": "Entorno actual",
-    "connectedProviderDescription": "{provider} usa su Wallet ya configurada en este flujo.",
     "chooseEnabledProvider": "Elige un proveedor habilitado para continuar.",
     "back": "Atrás",
     "next": "Siguiente",
