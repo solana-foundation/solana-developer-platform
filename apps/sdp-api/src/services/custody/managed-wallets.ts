@@ -1,7 +1,7 @@
-import type { CreateWalletRequest } from "@sdp/custody/provider";
-import { hasCustodyDefinition } from "@sdp/custody/registry";
+import { hasCustodyDefinition } from "@sdp/custody/client";
+import type { CreatedWallet, CreateWalletRequest } from "@sdp/custody/provider";
+import { createKeychainWallet } from "@sdp/custody/providers/keychain-wallets";
 import { SigningError } from "@sdp/custody/signing";
-import { type CreatedWallet, createWallet } from "@sdp/custody/wallets";
 import { CUSTODY_PROVIDER_CATALOG_BY_ID, type CustodyProvider } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
@@ -108,7 +108,7 @@ function managedWalletCreate(
     const credential = managedSenderCredential(env, provider);
     return (request) => createWalletWithCredential(credential, request, "managed");
   }
-  return (request) => createWallet({ provider, env }, request, walletCreateHooks("managed"));
+  return (request) => createKeychainWallet(provider, env, request, walletCreateHooks("managed"));
 }
 
 async function withProvisioningError<T>(
