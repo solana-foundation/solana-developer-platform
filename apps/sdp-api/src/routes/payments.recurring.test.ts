@@ -67,7 +67,7 @@ import { errorResponseSchema, successResponseSchema } from "@/openapi/schemas/ba
 import { paymentRecurringPaymentListResponseSchema } from "@/openapi/schemas/payments";
 import { runInEachClusterScope } from "@/runtime/cluster-scope-runs";
 import { rootLogger } from "@/runtime/logger";
-import { SigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { INSUFFICIENT_FUNDS_MESSAGE } from "@/services/fee-payment-errors";
 import { collectDueRecurringPayments } from "@/services/jobs/collect-recurring-payments";
 import * as counterpartyAccountResolution from "@/services/payments/counterparty-account-resolution";
@@ -482,7 +482,7 @@ function recurringExecutionCallCounts() {
 }
 
 function denyRecurringRuntimeExecution() {
-  return vi.spyOn(SigningService.prototype, "admitRuntimeExecution").mockRejectedValue(
+  return vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution").mockRejectedValue(
     new AppError("CONFLICT", "Custody wallet is unavailable", {
       reason: "runtime_execution_unavailable",
     })
@@ -543,7 +543,11 @@ async function expectRuntimeAdmissionDenialWithoutWrites(input: {
 
     expect(response.status).toBe(409);
     expect(admission).toHaveBeenCalledOnce();
-    expect(admission).toHaveBeenCalledWith(TEST_ORG.id, TEST_PROJECT.id, TEST_CUSTODY_WALLET_ID);
+    expect(admission).toHaveBeenCalledWith({
+      organizationId: TEST_ORG.id,
+      projectId: TEST_PROJECT.id,
+      custodyWalletId: TEST_CUSTODY_WALLET_ID,
+    });
   } finally {
     admission.mockRestore();
   }
@@ -2146,7 +2150,7 @@ describe("Payments routes — recurring", () => {
       releaseUpdate = resolve;
     });
     const admission = vi
-      .spyOn(SigningService.prototype, "admitRuntimeExecution")
+      .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
       .mockImplementationOnce(async () => {
         signalUpdatePaused?.();
         await updateReleased;
@@ -2319,7 +2323,7 @@ describe("Payments routes — recurring", () => {
     const updatePaused = deferred<void>();
     const updateReleased = deferred<void>();
     const admission = vi
-      .spyOn(SigningService.prototype, "admitRuntimeExecution")
+      .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
       .mockImplementationOnce(async () => {
         updatePaused.resolve();
         await updateReleased.promise;
@@ -3916,7 +3920,7 @@ describe("Payments routes — recurring", () => {
         await pauseRecurringPayment(activated.id);
       }
       const admission = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockImplementationOnce(() => interleave(activated.id));
       onTestFinished(() => admission.mockRestore());
       const sendsBefore = sendTransactionMock.mock.calls.length;
@@ -6517,7 +6521,7 @@ describe("Payments routes — recurring", () => {
       releaseAdmission = resolve;
     });
     const admission = vi
-      .spyOn(SigningService.prototype, "admitRuntimeExecution")
+      .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
       .mockImplementation(async () => {
         admissionCalls += 1;
         if (admissionCalls === 2) releaseAdmission();

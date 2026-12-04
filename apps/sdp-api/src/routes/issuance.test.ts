@@ -24,7 +24,7 @@ import { buildIdempotencyMetadata } from "@/routes/issuance/handlers/idempotency
 import { createKVStoreSet } from "@/runtime/kv-redis";
 import { rootLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import { SigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import * as solanaSigner from "@/services/solana/signer";
 import { TokenService } from "@/services/token.service";
 import {
@@ -462,7 +462,7 @@ describe("Issuance Routes", () => {
         signingWalletId: wallet.walletId,
         mintAuthority: gateMintAuthority,
       });
-      const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+      const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
       const mintToSpy = vi.spyOn(MosaicService.prototype, "mintTo").mockResolvedValue({
         signature: "sig_issuance_mint_replay",
         slot: 321n,
@@ -518,7 +518,7 @@ describe("Issuance Routes", () => {
         signingWalletId: wallet.walletId,
         mintAuthority: gateMintAuthority,
       });
-      const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+      const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
       const authoritySpy = vi.mocked(AuthorityResolution.resolveCurrentAuthorityForRole);
       const updateAuthoritySpy = vi
         .spyOn(MosaicService.prototype, "updateAuthority")
@@ -833,7 +833,7 @@ describe("Issuance Routes", () => {
         params: { source: body.burn.source, amount: body.burn.amount },
       });
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
       const signerSpy = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
       signerSpy.mockClear();
@@ -905,7 +905,7 @@ describe("Issuance Routes", () => {
         .spyOn(AuthorityResolution, "resolvePermanentDelegateAuthority")
         .mockRejectedValue(new Error("authority unavailable"));
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
 
       try {
@@ -960,7 +960,7 @@ describe("Issuance Routes", () => {
         .spyOn(AuthorityResolution, "resolvePermanentDelegateAuthority")
         .mockRejectedValue(new Error("authority unavailable"));
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
 
       try {
@@ -1022,7 +1022,7 @@ describe("Issuance Routes", () => {
         .spyOn(MosaicSdk, "resolveTokenAccount")
         .mockRejectedValue(new Error("target unavailable"));
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
 
       try {
@@ -1094,7 +1094,7 @@ describe("Issuance Routes", () => {
         .spyOn(MosaicSdk, "resolveTokenAccount")
         .mockRejectedValue(new Error("target unavailable"));
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(new Error("runtime unavailable"));
 
       try {
@@ -1152,7 +1152,7 @@ describe("Issuance Routes", () => {
           .spyOn(MosaicSdk, "inspectToken")
           .mockRejectedValue(new Error("authority unavailable"));
         const admitSpy = vi
-          .spyOn(SigningService.prototype, "admitRuntimeExecution")
+          .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
           .mockRejectedValue(new Error("runtime unavailable"));
 
         try {
@@ -3035,7 +3035,7 @@ describe("Issuance Routes", () => {
     });
 
     it("updates token details", async () => {
-      const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+      const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
       const res = await app.request(
         `/v1/issuance/tokens/${tokenId}`,
         {
@@ -3277,7 +3277,7 @@ describe("Issuance Routes", () => {
         signature: "sig_should_not_be_sent",
         slot: 123n,
       });
-      const admission = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+      const admission = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
       const signer = vi.mocked(solanaSigner.createOrgSignerForCustodyWallet);
       signer.mockClear();
       try {
@@ -3333,7 +3333,7 @@ describe("Issuance Routes", () => {
         metadataAuthority: TEST_SOLANA_ADDRESSES.wallet3,
       });
       const admitSpy = vi
-        .spyOn(SigningService.prototype, "admitRuntimeExecution")
+        .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
         .mockRejectedValue(
           new AppError("CONFLICT", "Custody wallet is unavailable", {
             reason: "runtime_execution_unavailable",
@@ -4219,7 +4219,7 @@ describe("Issuance Routes", () => {
 
     describe("POST /v1/issuance/tokens/:tokenId/control-list", () => {
       it("adds address to allowlist", async () => {
-        const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+        const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
         const res = await app.request(
           `/v1/issuance/tokens/${tokenId}/control-list`,
           {
@@ -4371,7 +4371,7 @@ describe("Issuance Routes", () => {
           .run();
 
         const admitSpy = vi
-          .spyOn(SigningService.prototype, "admitRuntimeExecution")
+          .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
           .mockRejectedValue(
             new AppError("CONFLICT", "Custody wallet is unavailable", {
               reason: "runtime_execution_unavailable",
@@ -4663,7 +4663,7 @@ describe("Issuance Routes", () => {
 
     describe("DELETE /v1/issuance/tokens/:tokenId/control-list/:entryId", () => {
       it("revokes allowlist entry", async () => {
-        const admitSpy = vi.spyOn(SigningService.prototype, "admitRuntimeExecution");
+        const admitSpy = vi.spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution");
         // Add an entry
         const addRes = await app.request(
           `/v1/issuance/tokens/${tokenId}/control-list`,
@@ -4782,7 +4782,7 @@ describe("Issuance Routes", () => {
           .run();
 
         const admitSpy = vi
-          .spyOn(SigningService.prototype, "admitRuntimeExecution")
+          .spyOn(CustodyRuntimeTargets.prototype, "admitRuntimeExecution")
           .mockRejectedValue(
             new AppError("CONFLICT", "Custody wallet is unavailable", {
               reason: "runtime_execution_unavailable",

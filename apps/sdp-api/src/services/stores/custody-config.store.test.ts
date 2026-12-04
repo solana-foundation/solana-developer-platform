@@ -102,14 +102,6 @@ describe("CustodyConfigStore project scope", () => {
       signingService.getPublicKey(ORGANIZATION_ID, OTHER_PROJECT_ID, PROVIDER_WALLET_ID)
     ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
     await expect(
-      signingService.getTransactionSignerForWalletRecord(
-        ORGANIZATION_ID,
-        OTHER_PROJECT_ID,
-        CUSTODY_WALLET_ID,
-        "payments.transfer"
-      )
-    ).rejects.toMatchObject({ code: "WALLET_NOT_FOUND" });
-    await expect(
       store.findUniqueActiveWalletByIdentifier(
         ORGANIZATION_ID,
         OTHER_PROJECT_ID,
