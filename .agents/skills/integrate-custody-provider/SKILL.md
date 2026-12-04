@@ -26,10 +26,12 @@ A provider is a `CustodyProviderDefinition` in `packages/sdp-custody/src/provide
   sign?(send: Send, request: SignRequest): Promise<SignResult>;
   /** Custody Proposal, sign-only. */
   proposal?: {
-    create(send: Send, request: CreateProposalRequest): Promise<Proposal>;
+    create(send: Send, request: CreateProposalRequest): Promise<ProposalAnswer>;
 ```
 
-The interface goes on with `proposal.read`, `proposal.status` and `proposal.cancel`, then `transfer` (`create`, `read`, `cancel`, `asset`, `destination`), `createWallet`, `vaults`, `credential` and `policy`. Every member but `id`, `walletIdPrefix` and `getWallet` is optional.
+The interface goes on with `proposal.read` and `proposal.cancel`, then `transfer` (`create`, `read`, `cancel`, `asset`, `destination`), `createWallet`, `vaults`, `credential` and `policy`. Every member but `id`, `walletIdPrefix` and `getWallet` is optional.
+
+A provider's proposal handlers answer with `ProposalAnswer`, which may say `submitted` when the provider broadcast the transaction itself. The client checks every answer against its request (`verifyProposalAnswer`) and refuses `submitted` for a sign-only proposal. The client's `proposal.status` is not a provider handler: it is built on `proposal.read` and returns the phase and `providerStatus` for a caller with no transaction to verify a signature over.
 
 `createCustodyClient(provider, sender, hooks)` in `packages/sdp-custody/src/client.ts` binds a definition to a sender and `CustodyClientHooks` (`admit`, `onCall`). Every handler runs through one internal `call()`. It does four things:
 
@@ -84,7 +86,7 @@ The proposal ledger adds its own stages on top. `CUSTODY_PROPOSAL_PROVIDER_PHASE
 The rule for provider status words:
 
 - They are read once, inside the provider's package code, against status sets in `packages/sdp-types/src/<provider>.ts`. For Fireblocks that is `FIREBLOCKS_CANCELLABLE_TRANSACTION_STATUSES`, `FIREBLOCKS_FAILED_TRANSACTION_STATUSES`, `FIREBLOCKS_CANCELLED_TRANSACTION_STATUSES` and `FIREBLOCKS_BROADCAST_STATUSES`, with their `isFireblocks…` predicates.
-- One translator per kind serves every handler that reads that kind. `fireblocksProposal` (`providers/fireblocks/status.ts`) serves `proposal.create`, `proposal.read` and `proposal.status`. `fireblocksTransfer` serves `transfer.create` and `transfer.read`.
+- One translator per kind serves every handler that reads that kind. `fireblocksProposal` (`providers/fireblocks/status.ts`) serves `proposal.create` and `proposal.read`. `fireblocksTransfer` serves `transfer.create` and `transfer.read`.
 - A word that is not a known verdict maps to `pending` only if it is in the cancellable set. Anything else, an unknown word included, maps to `executing`, never `pending`. So an unknown word never ends a request and never authorizes a cancel.
 - An answer that names another request, or a sign-only request the provider went on to broadcast, throws `ProviderCallError("conflict")`.
 - App code branches only on `phase`, with an exhaustive `switch` and a `never` default. See `observation` in `admitted-transaction-proposer.ts`.
@@ -139,7 +141,7 @@ Do steps 1–10, with these changes:
 1. **Leave out `sign`.** Fill `proposal` (sign-only), `transfer` (provider-built), or both. `fireblocksProvider` is the reference.
 2. **Account rules.** Set `account: ProviderAccount<…>` with `schema`, `fromWallet(walletId)` (the stored id, prefix included, or null) and `matches(bound, live)`. `custodyAccountOf` reads it without a credential, so a binding is checked before any secret is decrypted.
 3. **Creates are idempotent.** Send `externalId` as the provider's external id and as `idempotencyKey`, so an unanswered create can be found by `{ by: "external_id" }`.
-4. **Reads check identity.** `read` and `status` return null when the provider holds nothing under the ref. They throw `conflict` when the answer is for another wallet, asset or operation (see `isRequestOf`). `cancel` returns whether the provider took the request, which is not proof the request is cancelled.
+4. **Reads check identity.** `read` returns null when the provider holds nothing under the ref. They throw `conflict` when the answer is for another wallet, asset or operation (see `isRequestOf`). `cancel` returns whether the provider took the request, which is not proof the request is cancelled.
 5. **Status sets in `@sdp/types`.** Add `packages/sdp-types/src/<id>.ts` with the provider's cancellable, failed and cancelled words and their predicates, plus a `./<id>` export in `packages/sdp-types/package.json`. Write one translator per kind in `providers/<id>/status.ts` that follows section 2.
 6. **Transfers.** `asset({ mint })` returns the provider's asset for a mint on the current cluster, or null when it has none or several. `destination` reads whether the provider already accepts an address. Neither moves anything.
 7. **BYOK is required.** Only Connection wallets propose (`isProposingTarget`). A Managed wallet of the same provider signs through `signWithWallet`, which needs `proposal`. A provider with only `transfer` cannot sign a Managed wallet.
