@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import type { Operation } from "@sdp/types/operations";
-import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { EarnCoreOperations, useEarnOperationStatusChanges } from "./earn-core-operations";
 import {
@@ -12,8 +12,10 @@ const feed = vi.hoisted(() => ({
   operations: [] as Operation[] | undefined,
   activeIds: [] as string[],
   error: undefined as Error | undefined,
+  hasMore: false,
+  isLoadingMore: false,
   refresh: vi.fn(),
-  loadMore: vi.fn(),
+  loadMore: vi.fn(async () => {}),
 }));
 vi.mock("@/lib/earn-core-data", () => ({
   useEarnOperations: () => feed,
@@ -76,6 +78,8 @@ beforeEach(() => {
   feed.operations = [];
   feed.activeIds = [];
   feed.error = undefined;
+  feed.hasMore = false;
+  feed.isLoadingMore = false;
   window.history.replaceState(null, "", "/");
 });
 afterEach(cleanup);
@@ -142,6 +146,40 @@ it("scrolls the movement a View in Earn link names into view once, then lets the
   render(<EarnCoreOperations onUpdated={vi.fn()} />);
   expect(document.querySelectorAll('article[aria-current="true"]')).toHaveLength(0);
   expect(scrollIntoView).toHaveBeenCalledOnce();
+});
+
+it("pages back through older history until a View in Earn link's movement loads", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  window.history.replaceState(null, "", "/?tab=movements&transaction=movement-old");
+  feed.operations = [operation("recent", "completed")];
+  feed.hasMore = true;
+  const view = render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  await act(async () => {});
+  expect(feed.loadMore).toHaveBeenCalledOnce();
+
+  // The older page lands with the movement, so no further page is read.
+  feed.operations = [
+    operation("recent", "completed"),
+    {
+      ...operation("old", "completed"),
+      resourceRef: { kind: "earn.movement", id: "movement-old" },
+    },
+  ];
+  await act(async () => view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />));
+  expect(feed.loadMore).toHaveBeenCalledOnce();
+  expect(document.querySelectorAll('article[aria-current="true"]')).toHaveLength(1);
+});
+
+it("stops paging for a link that no loaded page holds once 20 pages are read", async () => {
+  window.history.replaceState(null, "", "/?tab=movements&transaction=movement-missing");
+  feed.hasMore = true;
+  feed.operations = [operation("recent", "completed")];
+  const view = render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  for (let page = 0; page < 25; page += 1) {
+    feed.operations = [...feed.operations, operation(`older-${page}`, "completed")];
+    await act(async () => view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />));
+  }
+  expect(feed.loadMore).toHaveBeenCalledTimes(20);
 });
 
 it("keeps a View in Earn link until its movement loads", () => {

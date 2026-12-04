@@ -60,6 +60,12 @@ export function useEarnOperationStatusChanges(onChange: (operation: Operation) =
   }, [activeIds, onChange, operations]);
 }
 
+/**
+ * The older pages a "View in Earn" link reads to find its movement, 1,000 rows of history: no
+ * read finds an operation by its ledger row, so the list pages back until the row loads.
+ */
+const LINKED_MOVEMENT_PAGE_LIMIT = 20;
+
 /** Whether a row is the movement a "View in Earn" link names: its operation or its ledger row. */
 function isLinkedMovement(operation: Operation, movementId: string | null): boolean {
   return (
@@ -73,7 +79,8 @@ function isLinkedMovement(operation: Operation, movementId: string | null): bool
  * Earn's movements: pending work survives the action dialog and reloads through the shared
  * operation feed. The parent watches completions (`useEarnOperationStatusChanges`), so this list
  * only draws them. A "View in Earn" link's movement scrolls into view once its row is loaded,
- * and the URL then lets the link go: this list keeps the row marked, a later visit opens unmarked.
+ * paging back through older history until it is, and the URL then lets the link go: this list
+ * keeps the row marked, a later visit opens unmarked.
  */
 export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPosition, "id">>({
   onUpdated,
@@ -93,6 +100,41 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   // The mark outlives the param, which its row drops once shown, and follows a newer link.
   const [linkedMovementId, setLinkedMovementId] = useState(linkedParam);
   if (linkedParam !== null && linkedParam !== linkedMovementId) setLinkedMovementId(linkedParam);
+  const linkedLoaded =
+    linkedMovementId === null ||
+    (operations?.some((operation) => isLinkedMovement(operation, linkedMovementId)) ?? false);
+  // One page at a time, until the row loads, the history ends, a page fails or the limit is
+  // spent, and never while a refresh reads the newest page. The ref counts this link's pages and
+  // holds a second call while one is in flight.
+  const linkPaging = useRef<{ movementId: string | null; pages: number; inFlight: boolean }>({
+    movementId: null,
+    pages: 0,
+    inFlight: false,
+  });
+  useEffect(() => {
+    const paging = linkPaging.current;
+    if (paging.movementId !== linkedMovementId) {
+      paging.movementId = linkedMovementId;
+      paging.pages = 0;
+    }
+    if (linkedLoaded || operations === undefined || error || !hasMore) return;
+    if (isLoadingMore || isRefreshingHistory) return;
+    if (paging.inFlight || paging.pages >= LINKED_MOVEMENT_PAGE_LIMIT) return;
+    paging.pages += 1;
+    paging.inFlight = true;
+    void loadMore().finally(() => {
+      paging.inFlight = false;
+    });
+  }, [
+    error,
+    hasMore,
+    isLoadingMore,
+    isRefreshingHistory,
+    linkedLoaded,
+    linkedMovementId,
+    loadMore,
+    operations,
+  ]);
   if (operations === undefined && !error) return <EarnMovementsSkeleton />;
   if (operations?.length === 0 && !error) {
     return (
