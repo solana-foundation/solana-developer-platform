@@ -1,14 +1,13 @@
 "use client";
 
-import { Button } from "@sdp/ui/button";
 import { SkeletonBlock } from "@sdp/ui/skeleton-block";
-import { RotateCwIcon } from "lucide-react";
 import { useState } from "react";
 import { DashboardHeaderTabsTrailing } from "@/components/dashboard-header-tabs";
+import { RefreshStamp } from "@/components/refresh-stamp";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
 import type { TranslationValues } from "@/i18n/translate";
-import { useNow } from "@/lib/use-now";
+import { useClientNow } from "@/lib/use-client-now";
 
 const STAMP_TICK_MS = 30_000;
 
@@ -34,13 +33,14 @@ export function ReadStampHold() {
 
 /**
  * When the page last read its data, at the end of the header's tab row, beside the one control
- * that reads it again: the Wallets row's refresh, with the read's age ("Just now", "4 min ago")
- * in place of its time. The age ticks while the page stays open.
+ * that reads it again: the Wallets row's stamp (`RefreshStamp`), with the read's age ("Just
+ * now", "4 min ago") in place of its time. The age ticks while the page stays open, and a press
+ * while a refresh runs waits for it.
  *
  * @param props - The stamp's props.
  * @param props.action - What a press reads again, as the button's name ("Refresh positions and
  *   balances").
- * @param props.onRefresh - Reads it again; the button spins until it settles.
+ * @param props.onRefresh - Reads it again; the arrow turns until it settles.
  * @param props.readAt - When the last read landed, in epoch milliseconds; undefined before one has.
  * @returns The stamp, portalled into the header's tab row.
  */
@@ -54,32 +54,28 @@ export function ReadStamp({
   readAt: number | undefined;
 }) {
   const t = useTranslations();
-  const now = useNow(STAMP_TICK_MS);
+  const now = useClientNow(STAMP_TICK_MS);
   const [refreshing, setRefreshing] = useState(false);
   const refresh = () => {
+    if (refreshing) return;
     setRefreshing(true);
     void onRefresh().finally(() => setRefreshing(false));
   };
   return (
     <DashboardHeaderTabsTrailing>
-      <span className="flex items-center gap-2 text-body text-tertiary">
-        <Button
-          aria-label={action}
-          className="-mr-1"
-          loading={refreshing}
-          onClick={refresh}
-          size="icon-sm"
-          type="button"
-          variant="ghost"
-        >
-          <RotateCwIcon aria-hidden="true" className="size-4" />
-        </Button>
-        {readAt === undefined || now === null ? null : (
-          <time dateTime={new Date(readAt).toISOString()}>
-            {readAge(Math.max(0, now - readAt), t)}
-          </time>
-        )}
-      </span>
+      <RefreshStamp
+        label={action}
+        onRefresh={refresh}
+        readAt={
+          readAt === undefined || now === null
+            ? undefined
+            : {
+                text: readAge(Math.max(0, now - readAt), t),
+                dateTime: new Date(readAt).toISOString(),
+              }
+        }
+        refreshing={refreshing}
+      />
     </DashboardHeaderTabsTrailing>
   );
 }

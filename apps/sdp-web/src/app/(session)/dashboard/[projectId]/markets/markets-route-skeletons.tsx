@@ -250,17 +250,14 @@ export function EarnCashSkeleton() {
 }
 
 /**
- * Earn's movements while the feed loads, as the list sets them: the heading row with its
- * Refresh button, then rows of a title over two lines, each closed by the table rule.
+ * Earn's movements while the feed loads, as the list sets them: the heading, then rows of a
+ * title over two lines, each closed by the table rule. The tab row's read stamp is the refresh.
  */
 export function EarnMovementsSkeleton() {
   return (
     <section aria-busy="true" className="space-y-4" data-earn-loading="movements">
-      <div className="flex items-center justify-between gap-3">
-        <div className="flex h-6 items-center">
-          <SkeletonBlock className="h-4 w-28" />
-        </div>
-        <SkeletonBlock className="h-[var(--button-height-md)] w-20 rounded-control" />
+      <div className="flex h-6 items-center">
+        <SkeletonBlock className="h-4 w-28" />
       </div>
       {EARN_MOVEMENT_SKELETON_ROW_IDS.map((id) => (
         <div className="border-b border-[var(--table-border)] pb-5" key={id}>

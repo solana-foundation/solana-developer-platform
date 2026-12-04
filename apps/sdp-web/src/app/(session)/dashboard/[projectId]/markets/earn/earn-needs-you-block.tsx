@@ -6,10 +6,11 @@ import type { MessageKey } from "@/i18n/messages";
 import { useLocale, useTranslations } from "@/i18n/provider";
 import type { TranslationValues } from "@/i18n/translate";
 import { EARN_MOVEMENT_PARAM, earnTabHref } from "@/lib/earn-routes";
+import { useClientNow } from "@/lib/use-client-now";
 import { useProjectHref } from "@/lib/use-dashboard-project";
-import { useNow } from "@/lib/use-now";
 import { formatIntentAmount } from "./earn-format";
-import { type EarnNeedsYouItem, earnWithdrawalPositionIds } from "./earn-needs-you";
+import type { EarnNeedsYouItem } from "./earn-needs-you";
+import { earnWithdrawalPositionIds } from "./earn-withdrawal-recovery";
 
 /** Waits read in minutes, so the clock ticks once a minute. */
 const NEEDS_YOU_TICK_MS = 60_000;
@@ -62,7 +63,7 @@ export function EarnNeedsYou({
   const t = useTranslations();
   const locale = useLocale();
   const href = useProjectHref();
-  const now = useNow(NEEDS_YOU_TICK_MS);
+  const now = useClientNow(NEEDS_YOU_TICK_MS);
   if (now === null) return null;
   const rows = items.map((item): NeedsYouRow => {
     const { operation } = item;
@@ -90,7 +91,7 @@ export function EarnNeedsYou({
   return (
     <NeedsYou
       more={{
-        label: t("DashboardEarn.needsYou.showAll", { count: rows.length }),
+        label: t("DashboardEarn.needsYou.showAll"),
         href: href(earnTabHref("movements")),
       }}
       rows={rows}

@@ -13,11 +13,12 @@ export interface EarnNeedsYouItem {
 
 /**
  * What a newer operation supersedes: a deposit's strategy and the wallet it spends from, or the
- * position a withdrawal exits.
+ * position a withdrawal exits, the recorded one where SDP tracks it.
  */
 function attemptKey(operation: Operation): string {
   const { intent } = operation;
-  if (intent.kind === "earn.withdraw") return `withdraw ${intent.positionId}`;
+  if (intent.kind === "earn.withdraw")
+    return `withdraw ${operation.result?.positionId ?? intent.positionId}`;
   const source =
     "walletId" in intent.source
       ? `wallet:${intent.source.walletId}`
@@ -66,18 +67,4 @@ export function earnNeedsYouItems(operations: readonly Operation[]): EarnNeedsYo
     }
   }
   return items.sort((left, right) => Date.parse(left.since) - Date.parse(right.since));
-}
-
-/**
- * The positions an Earn withdrawal names: its intent's, and the one SDP recorded for it, which
- * differs when the withdrawal named a discovered holding.
- *
- * @param operation - An operation from the shared feed.
- * @returns The position ids, none for a deposit.
- */
-export function earnWithdrawalPositionIds(operation: Operation): string[] {
-  if (operation.intent.kind !== "earn.withdraw") return [];
-  const ids = new Set([operation.intent.positionId]);
-  if (operation.result?.positionId) ids.add(operation.result.positionId);
-  return [...ids];
 }

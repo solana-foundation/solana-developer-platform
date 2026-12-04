@@ -1950,7 +1950,7 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
     ).toBeNull();
   });
 
-  it("reads positions and wallets once each, and both shelves, from the tab row's read stamp", async () => {
+  it("reads positions and wallets once each, both shelves and the feed, from the tab row's read stamp", async () => {
     const user = userEvent.setup();
     renderWorkspace();
     vi.clearAllMocks();
@@ -1961,6 +1961,8 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
     await waitFor(() => expect(mocks.refreshWalletBalances).toHaveBeenCalledOnce());
     expect(mocks.refreshPositions).toHaveBeenCalledOnce();
     expect(mocks.refreshStrategies).toHaveBeenCalledTimes(2);
+    // The activity feed reads again too, so Movements needs no Refresh of its own.
+    await waitFor(() => expect(earnCoreClient.operations).toHaveBeenCalled());
     // The stamp is the shelf's one refresh now.
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });

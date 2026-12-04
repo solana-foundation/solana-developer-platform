@@ -87,8 +87,7 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   withdrawalRecovery?: EarnWithdrawalRecovery<RecoverablePosition>;
 }) {
   const t = useTranslations();
-  const { operations, error, hasMore, isLoadingMore, isRefreshing, loadMore, refresh } =
-    useEarnOperations();
+  const { operations, error, hasMore, isLoadingMore, loadMore } = useEarnOperations();
   const linkedParam = useDashboardSearchParam(EARN_MOVEMENT_PARAM);
   // The mark outlives the param, which its row drops once shown, and follows a newer link.
   const [linkedMovementId, setLinkedMovementId] = useState(linkedParam);
@@ -109,18 +108,9 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
   };
   return (
     <section className="space-y-4">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 className="text-subheading font-medium text-primary">
-          {t("DashboardEarn.core.operations")}
-        </h2>
-        <Button
-          variant="secondary"
-          disabled={isLoadingMore || isRefreshing}
-          onClick={() => void refresh()}
-        >
-          {t("DashboardMarkets.treasury.refresh")}
-        </Button>
-      </div>
+      <h2 className="text-subheading font-medium text-primary">
+        {t("DashboardEarn.core.operations")}
+      </h2>
       {error ? <Callout variant="warning">{t("DashboardEarn.core.refreshFailed")}</Callout> : null}
       {operations?.map((operation) => {
         const intent = operation.intent;

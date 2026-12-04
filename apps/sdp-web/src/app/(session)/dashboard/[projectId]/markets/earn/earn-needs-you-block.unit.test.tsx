@@ -140,7 +140,7 @@ describe("EarnNeedsYou", () => {
     if (!block) throw new Error("Expected the Needs you block");
     const links = within(block).getAllByRole("link");
     expect(links).toHaveLength(6);
-    expect(links.at(-1)?.textContent).toBe("Show all 7 movements");
+    expect(links.at(-1)?.textContent).toBe("Show all movements");
     expect(links.at(-1)?.getAttribute("href")).toBe(
       `/dashboard/${SANDBOX_PROJECT.id}/markets/earn?tab=movements`
     );

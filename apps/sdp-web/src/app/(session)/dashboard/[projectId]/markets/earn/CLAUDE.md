@@ -51,8 +51,8 @@ Stale feed data cannot restart the watch; explicitly reopening the dialog can.
 Network failures retain backoff and never count as missing rows.
 
 The default activity view polls active work and the newest 50 history entries.
-Older pages load on demand and keep their snapshot while expanded; Refresh
-returns to the newest page. Retain a pending row until shared observation
+Older pages load on demand and keep their snapshot while expanded; the tab
+row's read stamp returns the list to the newest page. Retain a pending row until shared observation
 resolves its outcome, even if it leaves the active feed. Completion from
 either feed or detail must refresh holdings on Strategies, Cash and Movements
 alike: the holdings workspace watches the feed
@@ -114,9 +114,10 @@ row opens its Movements row. The feed holds the newest page of history, so an
 older failure drops out. A queued request past its payment date is not listed:
 every open request reads `settling` (PRO-2695).
 
-The read stamp in the tab row (`ReadStamp`) shows when positions last read and
-is the custody tabs' one refresh: positions and wallets once each, plus both
-shelves, whose errors say to refresh.
+The read stamp in the tab row (`ReadStamp`, the Wallets row's `RefreshStamp`)
+shows when positions last read and is the custody tabs' one refresh: positions
+and wallets once each, both shelves, whose errors say to refresh, and the
+activity feed.
 
 Persist retry keys before sending. A lost response retries the same request
 and exact signed bytes. Wire amounts stay fixed across an ambiguous retry,

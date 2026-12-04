@@ -28,6 +28,20 @@ export function awaitsProviderRequest(operation: Operation): boolean {
 }
 
 /**
+ * The positions an Earn withdrawal names: its intent's, and the one SDP recorded for it, which
+ * differs when the withdrawal named a discovered holding.
+ *
+ * @param operation - An operation from the shared feed.
+ * @returns The position ids, none for a deposit.
+ */
+export function earnWithdrawalPositionIds(operation: Operation): string[] {
+  if (operation.intent.kind !== "earn.withdraw") return [];
+  const ids = new Set([operation.intent.positionId]);
+  if (operation.result?.positionId) ids.add(operation.result.positionId);
+  return [...ids];
+}
+
+/**
  * A withdrawal names its position by intent, or by the recorded one once SDP tracks it.
  *
  * @param operation - An operation from the shared feed.
@@ -35,10 +49,7 @@ export function awaitsProviderRequest(operation: Operation): boolean {
  * @returns Whether the operation withdraws from that position.
  */
 export function isWithdrawalPosition(operation: Operation, positionId: string): boolean {
-  return (
-    (operation.intent.kind === "earn.withdraw" && operation.intent.positionId === positionId) ||
-    operation.result?.positionId === positionId
-  );
+  return earnWithdrawalPositionIds(operation).includes(positionId);
 }
 
 /**

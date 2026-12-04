@@ -23,14 +23,14 @@ import {
 import { useEarnStrategies } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-data";
 import type { EarnProviderAccess } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-deposit-availability";
 import { EARN_TRANSACTION_MODAL_FRAME } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-modal";
-import {
-  earnNeedsYouItems,
-  earnWithdrawalPositionIds,
-} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
+import { earnNeedsYouItems } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you";
 import { EarnNeedsYou } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-needs-you-block";
 import { earnQueryKeys } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-query-key";
 import type { EarnVaultParRedemptionSource } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-vault-holding";
-import { firstRecoverableWithdrawal } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
+import {
+  earnWithdrawalPositionIds,
+  firstRecoverableWithdrawal,
+} from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
 import { ReadStamp } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
@@ -403,7 +403,7 @@ export function TreasurySolutionsWorkspace({
   );
   // One read of the feed the activity list reads: what waits on the owner, and the escrowed
   // exit Strategies links to. Every item waits on an action, so a viewer gets none.
-  const { operations } = useEarnOperations();
+  const { operations, refresh: refreshOperations } = useEarnOperations();
   const needsYou = useMemo(
     () => (operations === undefined || !canWrite ? [] : earnNeedsYouItems(operations)),
     [canWrite, operations]
@@ -466,13 +466,15 @@ export function TreasurySolutionsWorkspace({
     walletsError,
     walletsLoading,
   });
-  // The read stamp's one refresh: positions and wallets once each, and the shelves, whose
-  // failures also say to refresh. The stamp spins until every read has settled.
+  // The read stamp is the custody tabs' one refresh: positions and wallets once each, the
+  // shelves, whose failures also say to refresh, and the activity feed, back to its newest page.
+  // The stamp spins until every read has settled.
   const refreshTreasury = async () => {
     await Promise.allSettled([
       refreshTreasuryBalances(),
       refreshStrategies(),
       catalogueCluster === undefined ? undefined : refreshCatalogue(),
+      refreshOperations(),
     ]);
   };
   let panel: ReactNode;

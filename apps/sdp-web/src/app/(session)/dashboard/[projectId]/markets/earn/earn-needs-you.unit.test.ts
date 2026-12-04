@@ -1,6 +1,6 @@
 import type { Operation } from "@sdp/types/operations";
 import { describe, expect, it } from "vitest";
-import { earnNeedsYouItems, earnWithdrawalPositionIds } from "./earn-needs-you";
+import { earnNeedsYouItems } from "./earn-needs-you";
 
 function operation(overrides: Partial<Operation>): Operation {
   return {
@@ -112,6 +112,23 @@ describe("earnNeedsYouItems", () => {
     expect(earnNeedsYouItems([chosen, abandoned, latest])).toEqual([]);
   });
 
+  it("keys a withdrawal by the position SDP recorded, so a later exit naming its holding counts", () => {
+    const abandoned = withdrawal("abandoned", "recorded", { createdAt: "2026-11-20T00:00:00Z" });
+    const later = withdrawal("later", "discovered", {
+      status: "submitted",
+      nextAction: { type: "wait", reason: "Waiting for confirmation" },
+      result: {
+        positionId: "recorded",
+        source: { walletId: "wallet" },
+        signature: null,
+        settledAmount: null,
+        settlementOutcome: null,
+      },
+      createdAt: "2026-11-21T00:00:00Z",
+    });
+    expect(earnNeedsYouItems([later, abandoned])).toEqual([]);
+  });
+
   it("lists nothing for work that waits on no one, a preparation closed unsigned included", () => {
     const unsigned = operation({
       id: "unsigned",
@@ -137,21 +154,5 @@ describe("earnNeedsYouItems", () => {
     const route = withdrawal("route", "position", { createdAt: "2026-11-01T00:00:00Z" });
     const items = earnNeedsYouItems([failedDeposit(), route]);
     expect(items.map(({ operation }) => operation.id)).toEqual(["route", "failed"]);
-  });
-});
-
-describe("earnWithdrawalPositionIds", () => {
-  it("names a withdrawal's intended and recorded positions, and nothing for a deposit", () => {
-    const exit = withdrawal("exit", "discovered", {
-      result: {
-        positionId: "recorded",
-        source: { walletId: "wallet" },
-        signature: null,
-        settledAmount: null,
-        settlementOutcome: null,
-      },
-    });
-    expect(earnWithdrawalPositionIds(exit)).toEqual(["discovered", "recorded"]);
-    expect(earnWithdrawalPositionIds(failedDeposit())).toEqual([]);
   });
 });
