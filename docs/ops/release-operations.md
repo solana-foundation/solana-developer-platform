@@ -286,6 +286,10 @@ The restore and the hold run in their own job under `always()` once the deploy j
 
 Dispatch `Roll back sdp-api prod to the previous build` from `main`. In a couple of minutes it moves traffic and the cron service back to the revision that served before the last promotion, with no rebuild and no migrations, and keeps production held. It refuses when there is no previous build to return to (a breaking migration ran since, a failed rollout was restored, or a rollback already ran), when traffic is split across revisions, or when that revision is not Ready. If a step fails, run it again: it finishes what is left. Web has the same shape: Instant Rollback on sdp-web in Vercel. Then fix `main` and resume deploys.
 
+### Staging a commit from inside a larger push
+
+Stage deploys only the newest commit of each push to `main`, so commits merged together in one push are never staged on their own. A breaking migration can need prod to serve one of them first (the commit before the migration's last edit). To stage it, dispatch `SDP Deploy` from `main` with `image_sha` set to that commit. The run builds and deploys that commit to stage with its smoke, and skips beta and prod. `Apply pending migrations to prod` then accepts the commit as staged: dispatch it with the same `image_sha`. Stage runs the older build until the next merge deploys `main` again; migrations stay as they are, since the older image's migrate job finds nothing new to apply.
+
 ### Resuming deploys
 
 While the hold is set, merge and approval deploys refuse, so the next merge cannot redeploy the change. Manual dispatches still run. To resume:

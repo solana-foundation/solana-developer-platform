@@ -2,7 +2,19 @@ name: Deploy sdp-api to Cloud Run (stage)
 
 on:
   workflow_dispatch:
+    inputs:
+      image_sha:
+        description: "Commit on main to build and deploy (empty = the run's own commit)"
+        type: string
+        required: false
+        default: ""
   workflow_call:
+    inputs:
+      image_sha:
+        description: "Commit on main to build and deploy (empty = the caller's commit)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -24,9 +36,12 @@ jobs:
       SERVICE: sdp-stage-api-public
       CRON_SERVICE: sdp-stage-cron
       MIGRATE_JOB: sdp-stage-api-public-migrate
+      DEPLOY_SHA: ${{ inputs.image_sha || github.sha }}
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          ref: ${{ inputs.image_sha || github.sha }}
 
       - name: Authenticate to GCP
         id: gcp-auth
@@ -72,8 +87,8 @@ jobs:
       - name: Build image
         run: |
           set -euo pipefail
-          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/sdp-api-public:${GITHUB_SHA}"
-          docker build -f apps/sdp-api/Dockerfile --build-arg GIT_SHA="${GITHUB_SHA}" -t "${IMAGE}" .
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPO}/sdp-api-public:${DEPLOY_SHA}"
+          docker build -f apps/sdp-api/Dockerfile --build-arg GIT_SHA="${DEPLOY_SHA}" -t "${IMAGE}" .
           echo "IMAGE=${IMAGE}" >> "${GITHUB_ENV}"
 
       - name: Push image

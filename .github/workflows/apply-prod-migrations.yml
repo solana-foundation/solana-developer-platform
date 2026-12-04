@@ -65,6 +65,12 @@ jobs:
           run_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?head_sha=${IMAGE_SHA}&event=push&per_page=10" \
             --jq '.workflow_runs | sort_by(.run_number) | last | .id // empty')"
           if [[ -z "${run_id}" ]]; then
+            # A commit that reached main inside a larger push has no push run of its own; a stage
+            # deploy dispatched for it names it in the run title.
+            run_id="$(gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/deploy.yml/runs?event=workflow_dispatch&branch=main&per_page=50" \
+              --jq "[.workflow_runs[] | select(.display_title == \"SDP Deploy — stage ${IMAGE_SHA}\")] | sort_by(.run_number) | last | .id // empty")"
+          fi
+          if [[ -z "${run_id}" ]]; then
             echo "No SDP Deploy run found for ${IMAGE_SHA}; stage has not deployed it." >&2
             exit 1
           fi

@@ -1,4 +1,5 @@
 name: SDP Deploy
+run-name: ${{ inputs.image_sha != '' && format('SDP Deploy — stage {0}', inputs.image_sha) || (github.event_name == 'push' && github.event.head_commit.message || 'SDP Deploy') }}
 
 on:
   push:
@@ -11,6 +12,11 @@ on:
         type: choice
         default: auto
         options: [auto, none, api]
+      image_sha:
+        description: "Deploy this earlier commit on main to stage only, so prod can take it next (40-character SHA; empty = main)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -34,10 +40,22 @@ jobs:
         with:
           fetch-depth: 0
 
+      - name: Require a commit on main for a named stage deploy
+        if: ${{ inputs.image_sha != '' }}
+        env:
+          IMAGE_SHA: ${{ inputs.image_sha }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${IMAGE_SHA}" =~ ^[0-9a-f]{40}$ ]] || ! git merge-base --is-ancestor "${IMAGE_SHA}" HEAD; then
+            echo "image_sha must be the full SHA of a commit on main." >&2
+            exit 1
+          fi
+
       - id: detect
         env:
           MODE: ${{ inputs.services || 'auto' }}
           EVENT_NAME: ${{ github.event_name }}
+          IMAGE_SHA: ${{ inputs.image_sha }}
           CONTINUOUS_PROD_DEPLOY: ${{ vars.CONTINUOUS_PROD_DEPLOY }}
         run: |
           set -euo pipefail
@@ -50,6 +68,8 @@ jobs:
           match() { echo "$CHANGED_FILES" | grep -qE "$1"; }
 
           api=false
+          # A named stage deploy always builds the API and never reaches prod in this run.
+          [ -n "${IMAGE_SHA}" ] && MODE=api
           case "$MODE" in
             none) ;;
             api) api=true ;;
@@ -200,6 +220,8 @@ jobs:
       contents: read
       id-token: write
     uses: ./.github/workflows/deploy-sdp-api-gcp-stage.yml
+    with:
+      image_sha: ${{ inputs.image_sha }}
 
   # Beta sits behind the same stage gate as prod. It runs as its own run, so it holds neither prod
   # nor this workflow's concurrency slot: a slow beta never delays the next merge's deploy. It also
@@ -211,6 +233,7 @@ jobs:
     needs: deploy-api-stage
     if: >-
       needs.deploy-api-stage.result == 'success' &&
+      inputs.image_sha == '' &&
       vars.BETA_DEPLOY_WIF_PROVIDER != '' && vars.BETA_DEPLOY_SA != ''
     runs-on: ubuntu-latest
     timeout-minutes: 2
