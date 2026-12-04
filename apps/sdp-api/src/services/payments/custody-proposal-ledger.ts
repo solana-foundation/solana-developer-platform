@@ -7,7 +7,6 @@ import type {
 import type { PaymentsRepository, PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { conflict } from "@/lib/errors";
 import { type AuditLogEntry, criticalOutcomeEntry } from "@/services/audit.service";
-import { fireblocksStatusProjection } from "./fireblocks-proposal-compatibility";
 
 /** Both repositories in audited work share the audit transaction. */
 export interface ProposalLedger {
@@ -105,7 +104,7 @@ export async function applyProposalEventInTransaction(
     signature: observation.signature,
     fee: observation.fee,
     error: projectionError(projection?.status === "failed", event, observation),
-    providerData: { ...observation.providerData, ...fireblocksStatusProjection(next) },
+    providerData: observation.providerData,
     updatedAt: event.at,
   });
   if (updated === null) throw conflict("The proposal payment changed concurrently");
