@@ -76,34 +76,6 @@ WHERE token.signing_custody_wallet_id IS NOT NULL
 ORDER BY token.organization_id, token.project_id, token.id
 LIMIT 100;
 
-\echo '=== 2a. Pending draft pins incompatible with the legacy Managed wallet resolver (must be zero before rollback) ==='
-WITH resolutions AS (
-  SELECT token.id, token.organization_id, token.project_id,
-         token.signing_custody_wallet_id, token.signing_wallet_id,
-         (
-           SELECT wallet.id
-           FROM custody_wallets wallet
-           WHERE wallet.custody_connection_id IS NULL
-             AND wallet.status = 'active'
-             AND wallet.organization_id = token.organization_id
-             AND wallet.project_id = token.project_id
-             AND wallet.wallet_id = token.signing_wallet_id
-           ORDER BY wallet.created_at DESC,
-                    wallet.id DESC
-           LIMIT 1
-         ) AS legacy_custody_wallet_id
-  FROM issued_tokens token
-  WHERE token.status = 'pending'
-    AND token.mint_address IS NULL
-    AND token.signing_custody_wallet_id IS NOT NULL
-)
-SELECT id, organization_id, project_id, signing_custody_wallet_id,
-       signing_wallet_id, legacy_custody_wallet_id
-FROM resolutions
-WHERE legacy_custody_wallet_id IS DISTINCT FROM signing_custody_wallet_id
-ORDER BY organization_id, project_id, id
-LIMIT 100;
-
 \echo '=== 3. Unfinished Issuance transactions (must be zero before cutover or rollback) ==='
 SELECT id, token_id, organization_id, custody_wallet_id, type, status, created_at
 FROM issuance_transactions

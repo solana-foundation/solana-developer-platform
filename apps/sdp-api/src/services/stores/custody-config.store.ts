@@ -1,8 +1,7 @@
-import type { DatabaseExecutor, PreparedStatement } from "@/db/client";
+import type { PreparedStatement } from "@/db/client";
 import { isPostgresUniqueViolation } from "@/db/postgres-utils";
 import { conflict, notFound } from "@/lib/errors";
 import type { SigningProviderType } from "@/services/adapters/signing";
-import type { Env } from "@/types/env";
 
 // ═══════════════════════════════════════════════════════════════════════════
 // Types
@@ -83,10 +82,7 @@ interface CustodyWalletLookupRow extends CustodyWalletRow {
 // ═══════════════════════════════════════════════════════════════════════════
 
 export class CustodyConfigStore {
-  constructor(
-    private db: DatabaseClient,
-    private env: Env
-  ) {}
+  constructor(private db: DatabaseClient) {}
 
   // ═══════════════════════════════════════════════════════════════════════════
   // Wallet Management
@@ -94,7 +90,7 @@ export class CustodyConfigStore {
 
   /**
    * Record a Managed wallet. Its environment is its project's: a project in another organization
-   * matches nothing, and the insert then records no row.
+   * matches nothing, and the insert then records no row and answers 404.
    */
   async createWallet(
     scope: ManagedWalletScope,
@@ -148,7 +144,7 @@ export class CustodyConfigStore {
       .first<CustodyWalletRow>();
 
     if (!row) {
-      throw new Error("Failed to create wallet");
+      throw notFound("Project");
     }
 
     return this.mapWalletRow(row);
@@ -247,9 +243,8 @@ export class CustodyConfigStore {
 
   /**
    * Find a single active connection-owned (BYOK) wallet by public key under
-   * one of the organization's active project connections. Connection wallets
-   * share the custody_wallets table with config-owned wallets but hang off a
-   * custody connection instead, so config lookups never see them. Mirrors
+   * one of the organization's active project connections. Managed lookups
+   * filter on a NULL Connection, so they never see these. Mirrors
    * {@link findActiveWalletByPublicKey}'s organization, project and
    * active-state checks on the connection side.
    */
@@ -357,14 +352,20 @@ export class CustodyConfigStore {
 
     await this.assertNotLoadBearingDvpAuthority(existing.id);
 
-    await this.db
+    // Only the caller whose update moves the row off active goes on to the provider delete.
+    const deactivated = await this.db
       .prepare(
         `UPDATE custody_wallets
          SET status = 'inactive', updated_at = STRFTIME('%Y-%m-%dT%H:%M:%fZ','now')
-         WHERE id = ?`
+         WHERE id = ? AND status = 'active'
+         RETURNING id`
       )
       .bind(existing.id)
-      .run();
+      .first<{ id: string }>();
+
+    if (!deactivated) {
+      throw notFound("Custody wallet");
+    }
   }
 
   /**

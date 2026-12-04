@@ -2,7 +2,7 @@
  * Signing Service
  *
  * Domain service for managing signing operations and provider resolution.
- * Handles DB-backed config resolution and Kit signer access for exact custody wallets.
+ * Admits Managed custody use and gives Kit signer access to exact custody wallets.
  */
 
 import { SigningError } from "@sdp/custody/signing";
@@ -11,7 +11,7 @@ import type { MovementId, WaistMovement } from "@sdp/types/movements";
 import type { Address, TransactionSigner } from "@solana/kit";
 import { getDb } from "@/db/client";
 import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
-import { AppError, conflict } from "@/lib/errors";
+import { AppError, conflict, internalError } from "@/lib/errors";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
 import type { WalletSignerFactory } from "@/services/custody/signing/admitted-signer";
 import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
@@ -49,13 +49,6 @@ import {
 import type { Env } from "@/types/env";
 
 /**
- * Signing configuration (union of provider-specific configs)
- */
-export interface SigningConfiguration {
-  provider: CustodyProvider;
-}
-
-/**
  * Domain service for signing operations.
  * Manages provider resolution, initialization, and async signing coordination.
  */
@@ -73,15 +66,13 @@ export class SigningService {
   }
 
   /**
-   * Refuses using a Managed custody config unless the (provider, managed) pair is
-   * in the release channel, the config's project allows Managed custody
-   * (Production is BYOK only) and the organization has the provider enabled.
-   * Every Managed use but wallet creation passes here before any decrypt or
-   * provider call: wallet deletion, and the adapter every signer and public-key
-   * read builds. Creation calls the two halves itself, around its config lookup. The channel and environment refusals keep their 403s; the
-   * entitlement refusal is a signing error.
-   *
-   * @param config - The Managed config about to be used.
+   * Refuses Managed custody use unless the (provider, managed) pair is in the
+   * release channel, the project allows Managed custody (Production is BYOK
+   * only) and the organization has the provider enabled. Every Managed use but
+   * wallet creation passes here before any provider call: wallet deletion, and
+   * the signer every signing and public-key read builds. Creation runs the
+   * halves itself with the setup gate between them. The channel and environment
+   * refusals keep their 403s; the entitlement refusal is a signing error.
    */
   private async assertManagedConfigUsable(scope: ManagedScope): Promise<void> {
     await this.assertManagedModeAdmitted(scope);
@@ -92,8 +83,7 @@ export class SigningService {
    * The channel and environment half of `assertManagedConfigUsable`: refuses
    * Managed custody for `provider` unless the (provider, managed) pair is in the
    * release channel and the project allows Managed custody. Wallet creation runs
-   * it before looking the config up, so those refusals answer with their 403s
-   * whether or not a config exists.
+   * it first, so those refusals answer with their 403s before any other check.
    */
   private async assertManagedModeAdmitted(scope: ManagedScope): Promise<void> {
     const { organizationId, projectId, provider } = scope;
@@ -135,7 +125,7 @@ export class SigningService {
     orgId: string,
     projectId: string,
     params: {
-      provider: SigningConfiguration["provider"];
+      provider: CustodyProvider;
       label?: string;
       purpose: WalletPurpose;
       idempotency?: CustodyWalletIdempotency | null;
@@ -169,6 +159,9 @@ export class SigningService {
         idempotency: params.idempotency,
       });
     } catch (error) {
+      if (error instanceof AppError) {
+        throw error;
+      }
       // The route answers this one from the row the other attempt recorded.
       if (
         await isCustodyWalletRequestRecorded(
@@ -212,7 +205,7 @@ export class SigningService {
     projectId: string,
     params: {
       walletId: string;
-      provider: SigningConfiguration["provider"];
+      provider: CustodyProvider;
     }
   ): Promise<void> {
     const scope: ManagedScope = { organizationId: orgId, projectId, provider: params.provider };
@@ -247,8 +240,8 @@ export class SigningService {
   }
 
   /**
-   * The public key of one of the project's active Managed config wallets. The
-   * config's signer is built first, so a provider the release channel or the
+   * The public key of one of the project's active Managed wallets. The
+   * provider's signer is built first, so a provider the release channel or the
    * organization's entitlements leave out is refused before the key is answered.
    *
    * @param orgId - The organization that owns the project.
@@ -277,7 +270,7 @@ export class SigningService {
     }
 
     if (!isCustodyProvider(walletRow.provider)) {
-      throw new Error(`Custody wallet holds an unknown provider: ${walletRow.provider}`);
+      throw internalError(`Custody wallet holds an unknown provider: ${walletRow.provider}`);
     }
     await this.getManagedSigner({ organizationId: orgId, projectId, provider: walletRow.provider });
     return walletRow.wallet_public_key as Address;
@@ -412,7 +405,7 @@ export class SigningService {
  * @returns Configured SigningService instance
  */
 export function createSigningService(env: Env, scope?: TenantScope): SigningService {
-  const configStore = new CustodyConfigStore(getDb(env), env);
+  const configStore = new CustodyConfigStore(getDb(env));
   const service = new SigningService(configStore, env);
 
   if (!scope) {

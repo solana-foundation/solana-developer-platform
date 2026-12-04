@@ -132,13 +132,12 @@ export const CAPABILITIES = [
     allow: [`${API}/services/custody/signing/custody-runtime-target.ts`],
   },
   {
-    id: "config-signing-adapter",
-    why: "Builds what signs from an encrypted custody config; only the custody signer waist may.",
+    id: "managed-signing-adapter",
+    why: "Builds what signs from the deployment's Managed credentials; only the custody signer waist may.",
     symbols: [
       {
         file: `${API}/services/custody/signing/provider-adapter-factory.ts`,
-        // biome-ignore lint/security/noSecrets: a function name, not a secret.
-        name: "createSignerFromEncryptedConfig",
+        name: "createManagedSigner",
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],

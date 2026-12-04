@@ -18,7 +18,7 @@ import { MANAGED_RPC_PROVIDERS } from "./rpc";
  * `not_connected`: neither.
  */
 export const custodySetupSchema = z.discriminatedUnion("status", [
-  z.object({ status: z.literal("connected"), mode: z.enum(PROVIDER_MODES) }),
+  z.object({ status: z.literal("connected"), mode: z.literal("byok") }),
   z.object({ status: z.literal("provided") }),
   z.object({ status: z.literal("not_connected") }),
 ]);

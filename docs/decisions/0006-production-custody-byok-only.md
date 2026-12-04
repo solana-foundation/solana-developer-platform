@@ -25,6 +25,6 @@ Custody has two modes, fixed per wallet: Managed (the deployment's own provider 
 ## Amendment (2026-12-04): Managed wallets carry their own scope
 
 - A custody wallet with a Custody Connection is BYOK; a wallet without one is Managed. "The owning table is the mode" no longer applies: every wallet row carries its own organization, project, provider and environment.
-- There is no per-project Managed config. A Managed provider is **Provided** to every project whenever the deployment's release channel offers it; the project creates wallets with `POST /v1/wallets` and sets nothing up first.
+- There is no per-project Managed config. A Managed provider is **Provided** to a Sandbox project when the release channel offers it, the organization is entitled to it and the deployment holds its credentials, and never to a Production project; the project creates wallets with `POST /v1/wallets` and sets nothing up first.
 - The Sandbox-only backstop for Managed custody now lives on `custody_wallets`: a Managed wallet's environment must be its project's, and must be Sandbox.
 - The API exposes no configuration ids: `custodyConfigId` and `GET /v1/wallets/managed-signing/configurations` are removed.
