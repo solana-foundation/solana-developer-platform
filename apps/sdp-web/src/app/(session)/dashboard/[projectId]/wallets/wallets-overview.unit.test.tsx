@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 
-import type { CustodyWalletOwner, CustodyWalletSummary } from "@sdp/types/custody";
+import type { CustodyWalletSummary } from "@sdp/types/custody";
 import type { OrganizationRole } from "@sdp/types/roles";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import type { ComponentProps, ReactNode } from "react";
@@ -37,11 +37,10 @@ function favoritesKey(): string {
 }
 
 function makeWallet(
-  overrides: Partial<Omit<CustodyWalletSummary, keyof CustodyWalletOwner>>
+  overrides: Partial<Omit<CustodyWalletSummary, "custodyConnectionId">>
 ): CustodyWalletSummary {
   return {
     id: "row",
-    custodyConfigId: "config",
     provider: "fireblocks",
     isRuntimeExecutionAllowed: true,
     walletId: "fb_wallet",
