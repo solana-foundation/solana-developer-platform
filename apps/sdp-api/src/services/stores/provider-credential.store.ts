@@ -885,10 +885,10 @@ export class ProviderCredentialStore {
     for (const [index, wallet] of wallets.entries()) {
       const inserted = await this.db.execute(
         `INSERT INTO custody_wallets (
-         id, custody_config_id, custody_connection_id, organization_id, project_id,
+         id, custody_connection_id, organization_id, project_id,
          provider, environment, wallet_id, public_key, label, purpose, status, updated_at
        )
-       SELECT ?, NULL, connection.id, connection.organization_id, connection.project_id,
+       SELECT ?, connection.id, connection.organization_id, connection.project_id,
               connection.provider, project.environment, ?, ?, ?, 'transfer', 'active', sdp_iso_now()
          FROM custody_connections connection
          JOIN projects project ON project.id = connection.project_id
