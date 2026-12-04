@@ -10,13 +10,6 @@ import {
 } from "@/db/identity";
 import { runAsMoneyPrincipal } from "@/lib/money-principal";
 import * as credentialSecretStore from "@/services/credential-secret-store";
-import {
-  createOrgSigningProposalStatusReader,
-  createOrgTransferDestinationCheckForCustodyWallet,
-  createOrgTransferProposalCanceller,
-  createOrgTransferProposalReader,
-  createOrgTransferProposalRecovery,
-} from "@/services/solana/signer";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet } from "@/test/helpers/custody";
@@ -160,12 +153,13 @@ beforeEach(async () => {
   });
 });
 
+function targets() {
+  return new CustodyRuntimeTargets(getDb(testEnv), testEnv);
+}
+
 function recovery() {
-  return createOrgTransferProposalRecovery<"payments">(
-    testEnv,
-    organizationId,
-    projectId,
-    custodyWalletId,
+  return targets().proposalRecovery<"payments">(
+    { organizationId, projectId, custodyWalletId },
     binding,
     "payments.transfer"
   );
@@ -432,10 +426,8 @@ describe("retained proposal recovery waist", () => {
     const controller = await new CustodyRuntimeTargets(
       getDb(env),
       testEnv
-    ).getTransferProposalRecoveryForWalletRecord(
-      "another-organization",
-      projectId,
-      custodyWalletId,
+    ).proposalRecovery<"payments">(
+      { organizationId: "another-organization", projectId, custodyWalletId },
       binding,
       "payments.transfer"
     );
@@ -468,11 +460,8 @@ describe("retained Fireblocks wallet resolution", () => {
       name: "the transfer reader",
       mismatch: transferMismatch,
       open: async (walletId) => {
-        await createOrgTransferProposalReader(
-          testEnv,
-          organizationId,
-          projectId,
-          walletId,
+        await targets().proposalReader(
+          { organizationId, projectId, custodyWalletId: walletId },
           binding
         );
       },
@@ -481,11 +470,8 @@ describe("retained Fireblocks wallet resolution", () => {
       name: "the transfer canceller",
       mismatch: transferMismatch,
       open: async (walletId) => {
-        await createOrgTransferProposalCanceller(
-          testEnv,
-          organizationId,
-          projectId,
-          walletId,
+        await targets().proposalCanceller(
+          { organizationId, projectId, custodyWalletId: walletId },
           binding
         );
       },
@@ -494,11 +480,8 @@ describe("retained Fireblocks wallet resolution", () => {
       name: "transfer recovery",
       mismatch: transferMismatch,
       open: async (walletId) => {
-        const controller = await createOrgTransferProposalRecovery<"payments">(
-          testEnv,
-          organizationId,
-          projectId,
-          walletId,
+        const controller = await targets().proposalRecovery<"payments">(
+          { organizationId, projectId, custodyWalletId: walletId },
           binding,
           "payments.transfer"
         );
@@ -506,14 +489,11 @@ describe("retained Fireblocks wallet resolution", () => {
       },
     },
     {
-      name: "the signing proposal status read",
+      name: "the signing proposal observer",
       mismatch: "Fireblocks connection does not match the signing proposal",
       open: async (walletId) => {
-        await createOrgSigningProposalStatusReader(
-          testEnv,
-          organizationId,
-          projectId,
-          walletId,
+        await targets().proposalObserver(
+          { organizationId, projectId, custodyWalletId: walletId },
           binding
         );
       },
@@ -545,25 +525,4 @@ describe("retained Fireblocks wallet resolution", () => {
       expect(fetch).not.toHaveBeenCalled();
     }
   );
-
-  it("gives the signing status read and Pay's destination advisory no way to propose or cancel", async () => {
-    const statusRead = await createOrgSigningProposalStatusReader(
-      testEnv,
-      organizationId,
-      projectId,
-      custodyWalletId,
-      binding
-    );
-    const advisory = required(
-      await createOrgTransferDestinationCheckForCustodyWallet<"payments">(
-        testEnv,
-        organizationId,
-        projectId,
-        custodyWalletId,
-        "payments.transfer"
-      )
-    );
-    expect(Object.keys(statusRead)).toEqual(["status"]);
-    expect(Object.keys(advisory)).toEqual(["checkDestination"]);
-  });
 });

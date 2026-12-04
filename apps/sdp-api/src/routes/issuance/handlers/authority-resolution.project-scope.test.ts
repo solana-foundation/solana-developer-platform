@@ -2,10 +2,10 @@ import { generateKeyPairSigner } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb } from "@/db/client";
 import type { ApiKeyContext } from "@/lib/auth";
-import * as solanaSigner from "@/services/solana/signer";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
+import { spyOnCustodySigner } from "@/test/helpers/custody-runtime-targets";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -208,9 +208,7 @@ describe("issuance authority resolution across an organization's projects", () =
   it("signs a legacy deploy with the named wallet from the requester's own project", async () => {
     await seedRequesterProjectWallet();
     const signer = await generateKeyPairSigner();
-    const exactSigner = vi
-      .spyOn(solanaSigner, "createOrgSignerForCustodyWallet")
-      .mockResolvedValue(signer);
+    const exactSigner = spyOnCustodySigner().mockResolvedValue(signer);
 
     await expect(
       createLegacyResolvedAuthoritySigner({
@@ -225,16 +223,17 @@ describe("issuance authority resolution across an organization's projects", () =
       custodyWalletId: REQUESTER_WALLET.custodyWalletId,
     });
     expect(exactSigner).toHaveBeenCalledExactlyOnceWith(
-      env,
-      ORGANIZATION_ID,
-      REQUESTER_PROJECT_ID,
-      REQUESTER_WALLET.custodyWalletId,
+      {
+        organizationId: ORGANIZATION_ID,
+        projectId: REQUESTER_PROJECT_ID,
+        custodyWalletId: REQUESTER_WALLET.custodyWalletId,
+      },
       "issuance.authority"
     );
   });
 
   it("refuses a legacy deploy naming a wallet only another project holds", async () => {
-    const exactSigner = vi.spyOn(solanaSigner, "createOrgSignerForCustodyWallet");
+    const exactSigner = spyOnCustodySigner();
 
     await expect(
       createLegacyResolvedAuthoritySigner({
@@ -249,7 +248,7 @@ describe("issuance authority resolution across an organization's projects", () =
 
   it("refuses a legacy deploy that names no wallet before any signer is loaded", async () => {
     await seedRequesterProjectWallet();
-    const exactSigner = vi.spyOn(solanaSigner, "createOrgSignerForCustodyWallet");
+    const exactSigner = spyOnCustodySigner();
 
     await expect(
       createLegacyResolvedAuthoritySigner({

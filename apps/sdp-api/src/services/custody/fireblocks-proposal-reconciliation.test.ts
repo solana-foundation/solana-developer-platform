@@ -8,7 +8,7 @@ import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-prop
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
 import type { ProposalAccess } from "@/services/custody/signing/admitted-transfer-proposer";
 import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
-import * as signer from "@/services/solana/signer";
+import { spyOnCustodyProposalObserver } from "@/test/helpers/custody-runtime-targets";
 import type { Env } from "@/types/env";
 import { cancelFireblocksSigningProposal } from "./fireblocks-proposal-reconciliation";
 
@@ -109,9 +109,11 @@ function cancelRepo(methods: {
 describe("cancelFireblocksSigningProposal", () => {
   const prepare = vi.fn<SigningProposalObserver["prepare"]>().mockResolvedValue(access);
   const cancel = vi.fn<SigningProposalObserver["cancel"]>().mockResolvedValue(true);
-  const factory = vi
-    .spyOn(signer, "createOrgSigningProposalObserver")
-    .mockResolvedValue({ status: vi.fn(async () => null), prepare, cancel });
+  const factory = spyOnCustodyProposalObserver().mockResolvedValue({
+    status: vi.fn(async () => null),
+    prepare,
+    cancel,
+  });
 
   afterEach(() => {
     prepare.mockClear();
@@ -144,10 +146,11 @@ describe("cancelFireblocksSigningProposal", () => {
       acknowledged: true,
     });
     expect(factory).toHaveBeenCalledWith(
-      env,
-      fresh.organization_id,
-      fresh.project_id,
-      fresh.custody_wallet_id,
+      {
+        organizationId: fresh.organization_id,
+        projectId: fresh.project_id,
+        custodyWalletId: fresh.custody_wallet_id,
+      },
       fresh.binding
     );
     expect(prepare).toHaveBeenCalledTimes(1);
