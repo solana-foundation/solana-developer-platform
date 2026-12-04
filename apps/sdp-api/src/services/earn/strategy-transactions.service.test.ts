@@ -66,7 +66,9 @@ async function preparedProviderTransaction(owner: string): Promise<PreparedStrat
   };
 }
 
-beforeEach(() => resolveSigner.mockReset());
+beforeEach(() => {
+  resolveSigner.mockReset();
+});
 
 describe("prepared strategy custody signing", () => {
   it("signs the exact prepared message while preserving every provider signature", async () => {
