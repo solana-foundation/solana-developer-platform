@@ -2,6 +2,7 @@ import { KeychainCoinbaseAdapter } from "@sdp/custody/providers/coinbase/keychai
 import { createDfnsApiClient, createIbmHavenApiClient } from "@sdp/custody/providers/dfns/client";
 import { KeychainDfnsAdapter } from "@sdp/custody/providers/dfns/keychain.adapter";
 import { KeychainIbmHavenAdapter } from "@sdp/custody/providers/ibm-haven/keychain.adapter";
+import { localKeyAddress } from "@sdp/custody/providers/local/sender";
 import { KeychainParaAdapter } from "@sdp/custody/providers/para/keychain.adapter";
 import { KeychainTurnkeyAdapter } from "@sdp/custody/providers/turnkey/keychain.adapter";
 import { buildKeychainUtilaConfig } from "@sdp/custody/providers/utila/config";
@@ -17,6 +18,7 @@ import {
   isTransactionSendingSigner,
   type TransactionSigner,
 } from "@solana/kit";
+import { conflict } from "@/lib/errors";
 import {
   instrumentVendorPort,
   logVendorCallFailure,
@@ -38,6 +40,7 @@ import {
 import { keychainSigner } from "./keychain-signer";
 import {
   managedFireblocksCredential,
+  managedLocalCredential,
   type ProviderConfigRecord,
   parseConfigRecord,
 } from "./provider-config";
@@ -132,20 +135,25 @@ const walletSignerFactories = {
       tracking: null,
     });
   },
-  local: async ({ orgId, parsed, cipher }) => {
-    if (!parsed.encryptedPrivateKey) {
-      throw new SigningError(
-        "Local custody config missing encrypted private key",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-    const privateKeyBase58 = await cipher.decrypt(orgId, parsed.encryptedPrivateKey);
-    return walletSignerFactory({
-      credential: { provider: "local", privateKeyBase58 },
+  local: async ({ env }) => {
+    const credential = managedLocalCredential(env);
+    const keyAddress = await localKeyAddress(credential.privateKeyBase58);
+    const makeSigner = walletSignerFactory({
+      credential,
       custodyMode: "managed",
       requestDelayMs: 0,
       tracking: null,
     });
+    return async (input) => {
+      // A local wallet signs only as the deployment key: a wallet recorded under any other
+      // address has no key here.
+      if (input.wallet.address !== keyAddress) {
+        throw conflict("Custody signer does not match the selected wallet", {
+          reason: "runtime_execution_unavailable",
+        });
+      }
+      return makeSigner(input);
+    };
   },
   privy: async ({ env }) => {
     const appId = env.PRIVY_APP_ID;
@@ -186,8 +194,8 @@ export async function createSignerFromEncryptedConfig(
   cipher: CustodyCipher = createCustodyCipher(env)
 ): Promise<WalletSignerFactory> {
   assertCustodyProviderAvailable(env, record.provider, "managed");
-  // Checked before parsing, which can decrypt: a stored local key must never be
-  // loaded in a managed deployment, whatever row exists.
+  // Checked before parsing, which can decrypt: a local wallet never signs in a
+  // managed deployment, whatever row exists.
   if (record.provider === "local") {
     assertLocalSigningAllowed(env);
   }

@@ -299,7 +299,7 @@ export const CAPABILITIES = [
   },
   {
     id: "keypair-signer",
-    why: "Turns raw private-key bytes into a signer or key pair; only local key creation in the signing service may.",
+    why: "Turns raw private-key bytes into a signer or key pair; only the local provider's sender may.",
     // Every constructor Kit offers from stored bytes, resolved through
     // `@solana/kit` so its re-exports of `@solana/signers` and `@solana/keys`
     // count however they are imported.
@@ -311,8 +311,7 @@ export const CAPABILITIES = [
     ],
     owners: [],
     allow: [
-      `${API}/services/custody/signing.service.ts`,
-      // Each builds the keypair inside a constructor that is pinned itself.
+      // Builds the keypair for the sender, which is pinned itself, and for its address.
       "packages/sdp-custody/src/providers/local/sender.ts",
     ],
   },
