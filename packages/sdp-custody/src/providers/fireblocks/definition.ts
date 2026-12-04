@@ -1,4 +1,4 @@
-import { fireblocksSigningPhase } from "@sdp/types/fireblocks";
+import { type FireblocksAddressStatus, fireblocksSigningPhase } from "@sdp/types/fireblocks";
 import type { Address } from "@solana/kit";
 import { z } from "zod";
 import { custodyClusterConfig } from "#/cluster-config";
@@ -252,7 +252,7 @@ function uniqueMintAsset(
  * address book's entries for exactly this asset and address.
  */
 function destinationState(
-  entries: { status: string; activationTime?: string | null }[],
+  entries: { status: FireblocksAddressStatus; activationTime?: string | null }[],
   now: number
 ): DestinationState {
   const approved = entries.filter((entry) => entry.status === "APPROVED");
