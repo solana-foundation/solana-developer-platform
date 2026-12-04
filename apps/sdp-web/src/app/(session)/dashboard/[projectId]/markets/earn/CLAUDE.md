@@ -65,7 +65,8 @@ A transaction's View in Earn opens
 the loaded row whose operation id or `earn.movement` reference matches. No read
 finds an operation by its ledger row, so the list pages back through older
 history, one page at a time and at most 20, until that row loads, and names
-nothing when it never does. Once shown, the row drops
+nothing when it never does. It pages for a link once: after the row has shown,
+a refresh stays on the newest page. Once shown, the row drops
 `transaction` from the URL and stays marked for that visit, so switching back
 to Movements later opens unmarked. A recovery refreshes holdings and
 cash observations without becoming withdrawal proceeds. Hastra releases report

@@ -104,20 +104,24 @@ export function EarnCoreOperations<RecoverablePosition extends Pick<EarnVaultPos
     linkedMovementId === null ||
     (operations?.some((operation) => isLinkedMovement(operation, linkedMovementId)) ?? false);
   // One page at a time, until the row loads, the history ends, a page fails or the limit is
-  // spent, and never while a refresh reads the newest page. The ref counts this link's pages and
-  // holds a second call while one is in flight.
-  const linkPaging = useRef<{ movementId: string | null; pages: number; inFlight: boolean }>({
-    movementId: null,
-    pages: 0,
-    inFlight: false,
-  });
+  // spent, and never while a refresh reads the newest page. The ref counts this link's pages,
+  // holds a second call while one is in flight, and remembers that the row has shown: a refresh
+  // back to the newest page then stays there.
+  const linkPaging = useRef<{
+    movementId: string | null;
+    pages: number;
+    inFlight: boolean;
+    shown: boolean;
+  }>({ movementId: null, pages: 0, inFlight: false, shown: false });
   useEffect(() => {
     const paging = linkPaging.current;
     if (paging.movementId !== linkedMovementId) {
       paging.movementId = linkedMovementId;
       paging.pages = 0;
+      paging.shown = false;
     }
-    if (linkedLoaded || operations === undefined || error || !hasMore) return;
+    if (linkedLoaded) paging.shown = true;
+    if (paging.shown || operations === undefined || error || !hasMore) return;
     if (isLoadingMore || isRefreshingHistory) return;
     if (paging.inFlight || paging.pages >= LINKED_MOVEMENT_PAGE_LIMIT) return;
     paging.pages += 1;
