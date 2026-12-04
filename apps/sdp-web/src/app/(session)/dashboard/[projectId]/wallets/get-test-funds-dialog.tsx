@@ -1,6 +1,6 @@
 "use client";
 
-import type { WalletFaucetAsset } from "@sdp/types/custody";
+import { WALLET_FAUCET_ASSETS, type WalletFaucetAsset } from "@sdp/types/custody";
 import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
@@ -27,44 +27,33 @@ type RowState =
   | { state: "idle" | "pending" | "received" | "requested" }
   | { state: "later" | "fallback"; reason: string };
 
-/** Each token's own faucet site: where a person requests by hand when SDP's request fails. */
-const ROWS = [
-  {
-    asset: "sol",
-    token: WELL_KNOWN_TOKENS.SOL,
-    detail: "solDetail",
-    site: "https://faucet.solana.com",
-  },
-  {
-    asset: "usdc",
+/**
+ * Each token's own faucet site: where a person requests by hand when SDP's request fails. Keyed
+ * by asset, so an asset added to the faucet fails the typecheck until it has a row; shown in
+ * `WALLET_FAUCET_ASSETS` order.
+ */
+const ROWS = {
+  sol: { token: WELL_KNOWN_TOKENS.SOL, detail: "solDetail", site: "https://faucet.solana.com" },
+  usdc: {
     token: WELL_KNOWN_TOKENS.USDC,
     detail: "circleDetail",
     site: "https://faucet.circle.com",
   },
-  {
-    asset: "eurc",
+  eurc: {
     token: WELL_KNOWN_TOKENS.EURC,
     detail: "circleDetail",
     site: "https://faucet.circle.com",
   },
-  {
-    asset: "pyusd",
+  pyusd: {
     token: WELL_KNOWN_TOKENS.PYUSD,
     detail: "paxosDetail",
     site: "https://faucet.paxos.com",
   },
-  {
-    asset: "usdg",
-    token: WELL_KNOWN_TOKENS.USDG,
-    detail: "paxosDetail",
-    site: "https://faucet.paxos.com",
-  },
-] as const satisfies readonly {
-  asset: WalletFaucetAsset;
-  token: { symbol: string };
-  detail: string;
-  site: string;
-}[];
+  usdg: { token: WELL_KNOWN_TOKENS.USDG, detail: "paxosDetail", site: "https://faucet.paxos.com" },
+} as const satisfies Record<
+  WalletFaucetAsset,
+  { token: { symbol: string }; detail: string; site: string }
+>;
 
 const IDLE: RowState = { state: "idle" };
 const INITIAL_ROWS = {
@@ -167,7 +156,8 @@ export function GetTestFundsDialog({
         </div>
 
         <ul className="divide-y divide-border-subtle overflow-hidden rounded-lg border border-border-default">
-          {ROWS.map(({ asset, token, detail, site }) => {
+          {WALLET_FAUCET_ASSETS.map((asset) => {
+            const { token, detail, site } = ROWS[asset];
             const row = rows[asset];
             return (
               <li key={asset} className="flex items-center gap-3 px-4 py-3">
