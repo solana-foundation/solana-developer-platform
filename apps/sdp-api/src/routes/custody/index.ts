@@ -6,7 +6,7 @@
 
 import { Hono } from "hono";
 import { unifiedAuthMiddleware } from "@/middleware/auth";
-import { authorize, authorizeNone } from "@/middleware/authorize";
+import { authorize } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
 import { meteredQuota } from "@/middleware/metered-quota";
 import { replayFromRecord } from "@/middleware/movement-steps";
@@ -14,7 +14,6 @@ import { projectContextMiddleware } from "@/middleware/project-context";
 import { requireAction } from "@/middleware/require-action";
 import { validateBody } from "@/middleware/validate";
 import { getConfigs } from "@/routes/custody/handlers/configs";
-import { initializeSigning } from "@/routes/custody/handlers/provider";
 import { signerCheck } from "@/routes/custody/handlers/signer-check";
 import {
   createWallet,
@@ -36,7 +35,6 @@ import {
 import {
   createWalletSchema,
   deleteWalletSchema,
-  initializeSigningSchema,
   signerCheckSchema,
   updateWalletSchema,
 } from "./schemas";
@@ -47,15 +45,6 @@ export const wallets = new Hono<{ Bindings: Env }>();
 wallets.use("*", unifiedAuthMiddleware());
 wallets.use("*", projectContextMiddleware());
 
-// Initialize signing (requires admin)
-wallets.post(
-  "/managed-signing/initialize-with-wallet",
-  requireAction("wallets.configure"),
-  validateBody(initializeSigningSchema),
-  authorizeNone("connects a provider in the caller's own project"),
-  idempotent({ key: "accepted", serverErrors: "store" }),
-  initializeSigning
-);
 wallets.post(
   "/",
   requireAction("wallets.manage"),
