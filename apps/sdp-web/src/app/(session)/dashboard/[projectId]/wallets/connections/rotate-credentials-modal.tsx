@@ -8,7 +8,6 @@ import { Label } from "@sdp/ui/label";
 import { Modal } from "@sdp/ui/modal";
 import { RefreshCwIcon } from "lucide-react";
 import { useState } from "react";
-import { getCustodyProviderEntry } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { FireblocksCredentialFields } from "@/app/(session)/dashboard/[projectId]/wallets/setup/fireblocks-credential-fields";
 import type { MessageKey } from "@/i18n/messages";
 import { useTranslations } from "@/i18n/provider";
@@ -52,7 +51,7 @@ export function RotateCredentialsModal({
   canRotate: boolean;
 }) {
   const t = useTranslations();
-  const providerLabel = getCustodyProviderEntry(provider).label;
+  const { label: providerLabel, consoleUrl } = CUSTODY_PROVIDER_CATALOG_BY_ID[provider];
   const { pending, run } = useCustodyAction();
   // Keep the attempt outside Modal's children, which unmount while it is hidden.
   const [childPending, setChildPending] = useState(false);
@@ -126,7 +125,7 @@ export function RotateCredentialsModal({
         <Callout variant="info" data-rotate-old-credential-notice>
           {t(OLD_CREDENTIAL_NOTICE[provider])}{" "}
           <a
-            href={CUSTODY_PROVIDER_CATALOG_BY_ID[provider].consoleUrl}
+            href={consoleUrl}
             target="_blank"
             rel="noreferrer noopener"
             className="font-medium underline underline-offset-4"

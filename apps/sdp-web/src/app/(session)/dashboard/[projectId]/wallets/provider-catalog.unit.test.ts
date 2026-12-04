@@ -1,3 +1,4 @@
+import { BYOK_CUSTODY_PROVIDERS } from "@sdp/types/custody";
 import { describe, expect, it } from "vitest";
 import {
   CUSTODY_PROVIDER_CATALOG,
@@ -15,5 +16,14 @@ describe("providerSupportsStoredCredentialSetup", () => {
     ).map((provider) => provider.id);
 
     expect(supported).toEqual(["privy", "fireblocks"]);
+  });
+
+  // The connection routes gate on BYOK alone, so every BYOK provider must have one.
+  it("covers exactly the BYOK providers", () => {
+    const supported = CUSTODY_PROVIDER_CATALOG.filter((provider) =>
+      providerSupportsStoredCredentialSetup(provider.id)
+    ).map((provider) => provider.id);
+
+    expect([...supported].sort()).toEqual([...BYOK_CUSTODY_PROVIDERS].sort());
   });
 });

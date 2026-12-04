@@ -1,6 +1,6 @@
 "use client";
 
-import type { ByokCustodyProvider, CustodyProvider } from "@sdp/types/custody";
+import { type ByokCustodyProvider, CUSTODY_PROVIDER_CATALOG_BY_ID } from "@sdp/types/custody";
 import { Button } from "@sdp/ui/button";
 import { Callout } from "@sdp/ui/callout";
 import { StatusText, type StatusTone } from "@sdp/ui/status-text";
@@ -302,7 +302,7 @@ function CredentialsBlock({
   canManageCustody: boolean;
   connectionId: string;
   lifecycle: CustodyCredentialLifecycle;
-  provider: CustodyProvider;
+  provider: ByokCustodyProvider;
 }) {
   const t = useTranslations();
   const { pending, run } = useCustodyAction();
@@ -322,6 +322,9 @@ function CredentialsBlock({
   const handleSettleCandidate = async (candidateId: string) => {
     await run(() => completeRotationAction(candidateId, provider, connectionId), {
       successTitle: t("DashboardCustody.rotateSuccessTitle"),
+      successDescription: t("DashboardCustody.rotateCompletedDescription", {
+        provider: CUSTODY_PROVIDER_CATALOG_BY_ID[provider].label,
+      }),
       failedTitle: t("DashboardCustody.rotateFailedTitle"),
       unknownTitle: t("DashboardCustody.rotateUnknownTitle"),
     });
@@ -425,7 +428,7 @@ function CredentialsContent({
   canManageCustody: boolean;
   connectionId: string;
   lifecycle: CustodyCredentialLifecycle | "restricted" | null;
-  provider: CustodyProvider;
+  provider: ByokCustodyProvider;
 }) {
   const t = useTranslations();
   const read = credentialsRead(lifecycle);

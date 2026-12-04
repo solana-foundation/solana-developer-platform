@@ -27,11 +27,11 @@ export default async function CustodyConnectionPage({
   params: Promise<{ provider: string; connectionId: string }>;
 }) {
   const { provider, connectionId } = await params;
-  // Same gate as the provider page's connections section: a provider with no
-  // self-service credential install has no connections, so its `/connections/`
-  // subtree is not a route at all. A connection only ever names a BYOK provider,
-  // so this is also where the provider is narrowed for everything below.
-  if (!isByokCustodyProvider(provider) || !providerSupportsStoredCredentialSetup(provider)) {
+  // Same gate as the provider page's connections section: only a BYOK provider
+  // (each has a self-service credential install) has connections, so any other
+  // provider's `/connections/` subtree is not a route at all. This is also where
+  // the provider is narrowed for everything below.
+  if (!isByokCustodyProvider(provider)) {
     notFound();
   }
 
