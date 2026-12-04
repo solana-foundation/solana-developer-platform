@@ -3,7 +3,7 @@ import {
   createCustodyProposalState,
 } from "@sdp/types/custody-proposals";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DatabaseClient } from "@/db/client";
+import * as dbClient from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
 import type { FireblocksSigningProposalRow } from "@/db/repositories/fireblocks-signing-proposal";
 import type { ProposalAccess } from "@/services/custody/signing/admitted-transfer-proposer";
@@ -26,7 +26,7 @@ const access: ProposalAccess = {
 const scope = { organizationId: "org_recovery", projectId: "prj_recovery" };
 
 /** The spied repository methods replace every read and write; the client itself is never used. */
-const unusedDb: DatabaseClient = {
+const unusedDb: dbClient.DatabaseClient = {
   prepare: () => {
     throw new Error("unexpected database use");
   },
@@ -107,6 +107,7 @@ function cancelRepo(methods: {
 }
 
 describe("cancelFireblocksSigningProposal", () => {
+  vi.spyOn(dbClient, "getDb").mockReturnValue(unusedDb);
   const prepare = vi.fn<SigningProposalObserver["prepare"]>().mockResolvedValue(access);
   const cancel = vi.fn<SigningProposalObserver["cancel"]>().mockResolvedValue(true);
   const factory = spyOnCustodyProposalObserver().mockResolvedValue({
