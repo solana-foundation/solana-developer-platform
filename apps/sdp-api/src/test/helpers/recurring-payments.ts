@@ -26,6 +26,7 @@ import {
 } from "@/openapi/schemas/payments";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
+import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import {
   createKoraAdapterMock,
@@ -543,27 +544,16 @@ export async function seedRecurringDatabaseTenant(options: {
     members: [],
     ids: { sandbox: options.projectId, production: `${options.projectId}_production` },
   });
-  await db.batch([
-    db
-      .prepare(
-        `INSERT INTO custody_configs
-           (id, organization_id, project_id, provider, config_encrypted, status)
-         VALUES (?, ?, ?, 'local', 'encrypted', 'active')`
-      )
-      .bind(options.custodyConfigId, options.organizationId, options.projectId),
-    db
-      .prepare(
-        `INSERT INTO custody_wallets
-           (id, custody_config_id, wallet_id, public_key, purpose, status)
-         VALUES (?, ?, ?, ?, 'transfer', 'active')`
-      )
-      .bind(
-        options.custodyWalletId,
-        options.custodyConfigId,
-        options.providerWalletId,
-        options.publicKey
-      ),
-  ]);
+  await seedManagedCustodyWallet(db, {
+    organizationId: options.organizationId,
+    projectId: options.projectId,
+    provider: "local",
+    custodyConfigId: options.custodyConfigId,
+    id: options.custodyWalletId,
+    walletId: options.providerWalletId,
+    publicKey: options.publicKey,
+    purpose: "transfer",
+  });
 }
 
 export const DEFAULT_RECURRING_FIXTURE = {

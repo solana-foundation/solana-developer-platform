@@ -7,6 +7,8 @@ const EARN_FORENSIC_HISTORY =
 const NULLABLE_PROJECT_TABLES = {
   admin_alerts:
     "HOO-2299: organization-wide alerts (members, the entitlement, settings) are about no project",
+  custody_wallets:
+    "NULL until every writer sets it; becomes NOT NULL when custody configs are dropped",
   earn_wallet_transactions: EARN_FORENSIC_HISTORY,
   earn_wallet_withdrawal_request_transactions: EARN_FORENSIC_HISTORY,
   earn_movements: EARN_FORENSIC_HISTORY,

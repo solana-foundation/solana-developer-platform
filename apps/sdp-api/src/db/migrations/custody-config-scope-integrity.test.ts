@@ -3,7 +3,7 @@ import type { ProjectEnvironment } from "@sdp/types/projects";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
-import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
+import { seedManagedCustodyConfig, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { unauditedConfigRecorder } from "@/test/helpers/custody-config-recorder";
 import { env } from "@/test/helpers/env";
 import { archiveProject, seedDefaultProjects } from "@/test/helpers/projects";
@@ -67,19 +67,20 @@ async function seedScope(): Promise<void> {
   await seedOrganization(OTHER_SCOPE);
 }
 
-async function insertConfig(
+function seedConfig(id: string, scope: ConfigScope, provider: CustodyProvider): Promise<string> {
+  return seedManagedCustodyConfig(getDb(env), { ...scope, provider, id });
+}
+
+async function insertConfigRow(
   id: string,
   scope: ConfigScope,
   provider: CustodyProvider
 ): Promise<void> {
-  await insertTestCustodyConfigRow(getDb(env), {
-    id,
-    organizationId: scope.organizationId,
-    projectId: scope.projectId,
-    provider,
-    configEncrypted: "test-config",
-    status: "active",
-  });
+  await getDb(env).execute(
+    `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
+     VALUES (?, ?, ?, ?, 'test-config', 'active')`,
+    [id, scope.organizationId, scope.projectId, provider]
+  );
 }
 
 async function storedConfigs(provider: CustodyProvider): Promise<StoredConfigRow[]> {
@@ -92,18 +93,6 @@ async function storedConfigs(provider: CustodyProvider): Promise<StoredConfigRow
   );
 }
 
-async function insertWallet(id: string, configId: string, walletId: string): Promise<void> {
-  await insertTestCustodyWalletRow(getDb(env), {
-    id,
-    owner: { kind: "config", custodyConfigId: configId },
-    walletId,
-    publicKey: `public_${id}`,
-    label: null,
-    purpose: null,
-    status: "active",
-  });
-}
-
 describe("custody Config scope integrity constraints", () => {
   beforeEach(async () => {
     await seedTestDatabase(env);
@@ -111,9 +100,9 @@ describe("custody Config scope integrity constraints", () => {
   });
 
   it("enforces one project-level config per provider", async () => {
-    await insertConfig("cust_scope_prj_a", SCOPE, "privy");
+    await seedConfig("cust_scope_prj_a", SCOPE, "privy");
 
-    await expect(insertConfig("cust_scope_prj_b", SCOPE, "privy")).rejects.toThrow(
+    await expect(insertConfigRow("cust_scope_prj_b", SCOPE, "privy")).rejects.toThrow(
       /idx_custody_configs_org_project_provider_unarchived/
     );
   });
@@ -132,7 +121,7 @@ describe("custody Config scope integrity constraints", () => {
 
   it("rejects a custody config for a Production project and accepts one for a Sandbox project", async () => {
     await expect(
-      insertConfig(
+      insertConfigRow(
         "cust_scope_production",
         { organizationId: ORGANIZATION_ID, projectId: PRODUCTION_PROJECT_ID },
         "privy"
@@ -148,13 +137,13 @@ describe("custody Config scope integrity constraints", () => {
         .bind(ORGANIZATION_ID, PRODUCTION_PROJECT_ID)
         .run()
     ).rejects.toThrow(/custody_configs_project_environment_check/);
-    await insertConfig("cust_scope_sandbox", SCOPE, "privy");
+    await seedConfig("cust_scope_sandbox", SCOPE, "privy");
 
     expect(await storedConfigs("privy")).toEqual([
       {
         id: "cust_scope_sandbox",
         project_id: PROJECT_ID,
-        config_encrypted: "test-config",
+        config_encrypted: '{"provider":"privy"}',
         status: "active",
         project_environment: "sandbox",
         updated_at: expect.any(String),
@@ -163,7 +152,7 @@ describe("custody Config scope integrity constraints", () => {
   });
 
   it("refuses to switch a project that holds a custody config to Production", async () => {
-    await insertConfig("cust_scope_switch", SCOPE, "privy");
+    await seedConfig("cust_scope_switch", SCOPE, "privy");
     await archiveProject(getDb(env), PRODUCTION_PROJECT_ID);
 
     await expect(
@@ -181,9 +170,9 @@ describe("custody Config scope integrity constraints", () => {
   });
 
   it("allows the same provider in distinct projects and distinct providers per project", async () => {
-    await insertConfig("cust_scope_mix_prj", SCOPE, "privy");
-    await insertConfig("cust_scope_mix_other", OTHER_SCOPE, "privy");
-    await insertConfig("cust_scope_mix_para", SCOPE, "para");
+    await seedConfig("cust_scope_mix_prj", SCOPE, "privy");
+    await seedConfig("cust_scope_mix_other", OTHER_SCOPE, "privy");
+    await seedConfig("cust_scope_mix_para", SCOPE, "para");
 
     const rows = await getDb(env)
       .prepare(
@@ -215,8 +204,12 @@ describe("custody Config scope integrity constraints", () => {
   });
 
   it("cascade-deletes a config together with its wallets", async () => {
-    await insertConfig("cust_scope_cascade", SCOPE, "privy");
-    await insertWallet("cwlt_scope_cascade", "cust_scope_cascade", "wallet_cascade");
+    await seedManagedCustodyWallet(getDb(env), {
+      ...SCOPE,
+      provider: "privy",
+      custodyConfigId: "cust_scope_cascade",
+      id: "cwlt_scope_cascade",
+    });
 
     await getDb(env).prepare("DELETE FROM custody_configs WHERE id = 'cust_scope_cascade'").run();
 
