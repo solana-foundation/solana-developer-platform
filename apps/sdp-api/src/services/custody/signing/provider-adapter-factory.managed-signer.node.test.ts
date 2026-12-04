@@ -1,7 +1,8 @@
 import { type Address, getAddressDecoder } from "@solana/kit";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { aroundEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createManagedSigner } from "@/services/custody/signing/provider-adapter-factory";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
+import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { generateTestLocalCustodyKey } from "@/test/helpers/local-custody-key";
 import type { Env } from "@/types/env";
@@ -12,6 +13,8 @@ vi.mock("@sdp/types/release-channels", async (importOriginal) => {
     await importOriginal<typeof import("@sdp/types/release-channels")>()
   );
 });
+
+aroundEach((runTest) => inSandboxScope(runTest));
 
 const LOCAL_KEY = await generateTestLocalCustodyKey();
 const OTHER_ADDRESS = getAddressDecoder().decode(crypto.getRandomValues(new Uint8Array(32)));

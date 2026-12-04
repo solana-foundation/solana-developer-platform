@@ -6,7 +6,7 @@ import {
   isCustodyModeAllowedInEnvironment,
 } from "@sdp/types/custody";
 import { isEarnProviderOnShelf } from "@sdp/types/earn-shelf";
-import type { Integration, Integrations } from "@sdp/types/integrations";
+import type { CustodySetup, Integration, Integrations } from "@sdp/types/integrations";
 import type { Project } from "@sdp/types/projects";
 import {
   COMPLIANCE_PROVIDERS,
@@ -64,12 +64,7 @@ export function projectProviderAvailability(input: {
             ? "provider_not_entitled"
             : "custody_mode_not_allowed",
         })),
-        setup:
-          input.connected.includes(provider) && modes.includes("byok")
-            ? { status: "connected", mode: "byok" }
-            : modes.includes("managed")
-              ? { status: "provided" }
-              : { status: "not_connected" },
+        setup: custodySetup(custodySetupStatus(input.connected.includes(provider), modes)),
       };
     }),
     ...COMPLIANCE_PROVIDERS.map(
@@ -93,4 +88,27 @@ export function projectProviderAvailability(input: {
     ...input.rpc.map((provider): Integration => ({ family: "rpc", provider, available: true })),
   ];
   return { environment: input.project.environment, providers };
+}
+
+function custodySetupStatus(
+  connected: boolean,
+  modes: readonly CustodyMode[]
+): CustodySetup["status"] {
+  if (connected && modes.includes("byok")) return "connected";
+  if (modes.includes("managed")) return "provided";
+  return "not_connected";
+}
+
+function custodySetup(status: CustodySetup["status"]): CustodySetup {
+  switch (status) {
+    case "connected":
+      return { status, mode: "byok" };
+    case "provided":
+    case "not_connected":
+      return { status };
+    default: {
+      const unhandled: never = status;
+      throw new Error(`Unhandled custody setup status: ${String(unhandled)}`);
+    }
+  }
 }

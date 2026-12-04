@@ -58,6 +58,7 @@ import { createSigningService } from "@/services/custody/signing.service";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
+import { seedProjectApiKey } from "@/test/helpers/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
 import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
@@ -1273,8 +1274,19 @@ describe("CustodyRuntimeTargets", () => {
     );
     assertIsTransactionPartialSigner(signer);
     const transaction = transactionFor(key.address);
+    await seedProjectApiKey(getDb(env), env, {
+      key: { id: AUDIT_API_KEY.id, raw: "test-runtime-targets-key", prefix: "test" },
+      organizationId: ORGANIZATION_ID,
+      projectId: PROJECT_ID,
+      createdBy: USER_ID,
+      grants: ALL_API_KEY_GRANTS,
+    });
 
-    await expect(signer.signTransactions([transaction])).resolves.toEqual([
+    await expect(
+      runAsMoneyPrincipal({ kind: "api_key", apiKeyId: AUDIT_API_KEY.id }, () =>
+        signer.signTransactions([transaction])
+      )
+    ).resolves.toEqual([
       { [key.address]: await signBytes(key.keys.privateKey, transaction.messageBytes) },
     ]);
     expect(providerFetch).not.toHaveBeenCalled();
