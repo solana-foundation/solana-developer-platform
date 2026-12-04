@@ -5,9 +5,10 @@ import {
   type ProviderCallRecord,
 } from "@sdp/custody/client";
 import { ProviderCallError } from "@sdp/custody/outcome";
-import type { WalletRef } from "@sdp/custody/provider";
+import type { CreateWalletRequest, WalletRef } from "@sdp/custody/provider";
 import { CUSTODY_PROVIDER_DEFINITIONS } from "@sdp/custody/registry";
 import { SigningError } from "@sdp/custody/signing";
+import { type CreatedWallet, createWallet } from "@sdp/custody/wallets";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import type { CustodyMode } from "@sdp/types/custody";
 import { isTerminalCustodyProposalPhase } from "@sdp/types/custody-proposals";
@@ -55,6 +56,19 @@ export function walletCreateHooks(custodyMode: CustodyMode): CustodyClientHooks 
     },
     onCall: (record) => logProviderCall(record, details),
   };
+}
+
+/** Creates a wallet under the provider account the credential authenticates as. */
+export async function createWalletWithCredential(
+  credential: CustodySenderCredential,
+  request: CreateWalletRequest,
+  custodyMode: CustodyMode
+): Promise<CreatedWallet> {
+  return createWallet(
+    { provider: credential.provider, sender: await createCustodySender(credential) },
+    request,
+    walletCreateHooks(custodyMode)
+  );
 }
 
 export interface CustodyClientSetup {

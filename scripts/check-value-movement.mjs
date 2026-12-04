@@ -141,7 +141,7 @@ export const CAPABILITIES = [
       },
     ],
     owners: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
-    allow: [`${API}/services/custody/signing.service.ts`],
+    allow: [`${API}/services/custody/managed-custody.ts`],
   },
   {
     id: "credential-signing-adapter",
@@ -237,10 +237,7 @@ export const CAPABILITIES = [
       ...KEYCHAIN_SDKS.map((module) => ({ module, name: "*" })),
     ],
     owners: [CUSTODY_PACKAGE],
-    allow: [
-      `${API}/services/custody/signing/provider-adapter-factory.ts`,
-      `${API}/services/custody/signing/provider-wallet-lifecycle.ts`,
-    ],
+    allow: [`${API}/services/custody/signing/provider-adapter-factory.ts`],
   },
   {
     id: "kora-client",

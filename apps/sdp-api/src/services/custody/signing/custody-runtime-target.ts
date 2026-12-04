@@ -1,5 +1,5 @@
 import { SigningError } from "@sdp/custody/signing";
-import { type CreatedWallet, createWallet } from "@sdp/custody/wallets";
+import type { CreatedWallet } from "@sdp/custody/wallets";
 import {
   CUSTODY_PROVIDERS,
   type CustodyConnectionCheckStatus,
@@ -45,8 +45,8 @@ import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal
 import { managedSignerFactory } from "@/services/custody/managed-custody";
 import { privyWalletExternalId } from "@/services/custody/managed-wallets";
 import {
+  createWalletWithCredential,
   type WalletSignerFactory,
-  walletCreateHooks,
   walletSignerFactory,
 } from "@/services/custody/signing/admitted-signer";
 import {
@@ -85,7 +85,6 @@ import {
   rethrowProposalAdmissionError,
   type TransferProposalIntent,
 } from "./admitted-transfer-proposer";
-import { createCustodySender } from "./custody-sender";
 import { type SigningProposalObserver, signingProposalObserver } from "./signing-proposal-observer";
 import { custodySigningTimeoutMs } from "./signing-timeout";
 
@@ -573,8 +572,8 @@ export class CustodyRuntimeTargets {
     const requestId = params.idempotency ? params.idempotency.requestId : null;
     let provisioned: CreatedWallet;
     try {
-      provisioned = await createWallet(
-        { provider: authentication.provider, sender: await createCustodySender(authentication) },
+      provisioned = await createWalletWithCredential(
+        authentication,
         {
           organizationId: target.organizationId,
           projectId: target.projectId,
@@ -583,7 +582,7 @@ export class CustodyRuntimeTargets {
           displayName: `sdp-${target.projectId}`,
           label: params.label === undefined ? null : params.label,
         },
-        walletCreateHooks("byok")
+        "byok"
       );
     } catch (error) {
       if (!(error instanceof SigningError) || error.code === "NETWORK_ERROR") {
