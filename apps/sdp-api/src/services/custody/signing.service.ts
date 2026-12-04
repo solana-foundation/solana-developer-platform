@@ -275,7 +275,7 @@ export class SigningService {
   }
 
   /**
-   * Delete a wallet from the config that owns it.
+   * Delete one of the project's active Managed wallets.
    *
    * Deletion support is provider-dependent. Providers without delete capability
    * will return INVALID_REQUEST.
@@ -284,41 +284,30 @@ export class SigningService {
    * @param projectId - The project the wallet belongs to.
    * @param params - The wallet to delete.
    * @param params.walletId - The provider wallet ID.
-   * @param params.configId - The config that owns the wallet row.
-   * @param params.provider - When set, asserted against the owning config's provider.
+   * @param params.provider - The wallet row's provider.
    */
   async deleteWallet(
     orgId: string,
     projectId: string,
     params: {
       walletId: string;
-      configId: string;
-      provider?: SigningConfiguration["provider"];
+      provider: SigningConfiguration["provider"];
     }
   ): Promise<void> {
-    const config = await this.configStore.getById(params.configId);
-    if (!config) {
-      throw new SigningError("Custody wallet not found", "WALLET_NOT_FOUND");
-    }
-    if (config.organizationId !== orgId || config.projectId !== projectId) {
-      throw new SigningError("Custody wallet not found", "WALLET_NOT_FOUND");
-    }
-    if (params.provider && params.provider !== config.provider) {
-      throw new SigningError("Provider does not match custody wallet", "INVALID_REQUEST");
-    }
+    const scope: ManagedScope = { organizationId: orgId, projectId, provider: params.provider };
 
-    await this.assertManagedConfigUsable(config);
-    assertCustodyProviderCanDeleteWallet(config.provider);
+    await this.assertManagedConfigUsable(scope);
+    assertCustodyProviderCanDeleteWallet(scope.provider);
 
-    const wallets = await this.configStore.getWallets(config);
+    const wallets = await this.configStore.getWallets(scope);
     const targetWallet = wallets.find((wallet) => wallet.walletId === params.walletId);
     if (!targetWallet) {
       throw new SigningError("Custody wallet not found", "WALLET_NOT_FOUND");
     }
 
-    const parsed: ProviderConfigRecord = { provider: config.provider };
+    const parsed: ProviderConfigRecord = { provider: scope.provider };
     const deactivateResult = await this.configStore.deactivateWalletIfNotLast(
-      config,
+      scope,
       targetWallet.walletId
     );
     if (deactivateResult === "wallet_not_found") {
@@ -338,7 +327,7 @@ export class SigningService {
         parsed,
       });
     } catch (error) {
-      await this.configStore.reactivateWallet(config, targetWallet.id);
+      await this.configStore.reactivateWallet(scope, targetWallet.id);
       if (error instanceof SigningError) {
         throw error;
       }

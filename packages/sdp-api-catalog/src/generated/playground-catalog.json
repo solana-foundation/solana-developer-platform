@@ -4,7 +4,7 @@
     "command": "pnpm -C apps/sdp-api playground:generate",
     "families": {
       "Health": 2,
-      "Wallets": 9,
+      "Wallets": 8,
       "Integrations": 1,
       "Issuance": 37,
       "Payments": 41,
@@ -14,7 +14,7 @@
       "Earn": 10
     },
     "modules": {
-      "wallets": 9,
+      "wallets": 8,
       "payments": 41,
       "counterparties": 12,
       "issuance": 37
@@ -44,7 +44,6 @@
           "data": {
             "wallet": {
               "id": "cwlt_example",
-              "custodyConfigId": "cfg_example",
               "provider": "privy",
               "isRuntimeExecutionAllowed": true,
               "walletId": "privy_wallet_123",
@@ -181,43 +180,12 @@
             "wallets": [
               {
                 "id": "cwlt_example",
-                "custodyConfigId": "cfg_example",
                 "provider": "privy",
                 "isRuntimeExecutionAllowed": true,
                 "walletId": "privy_wallet_123",
                 "publicKey": "So11111111111111111111111111111111111111112",
                 "label": "Treasury wallet",
                 "purpose": "transfer",
-                "status": "active",
-                "createdAt": "2025-01-01T00:00:00.000Z"
-              }
-            ]
-          },
-          "meta": {
-            "requestId": "req_example",
-            "timestamp": "2025-01-01T00:00:00.000Z"
-          }
-        },
-        "takesIdempotencyKey": false,
-        "releaseModule": "custody",
-        "shadowedBy": []
-      },
-      {
-        "id": "list-wallet-configs",
-        "operationId": "listWalletConfigs",
-        "title": "List managed signing configurations",
-        "method": "GET",
-        "path": "/v1/wallets/managed-signing/configurations",
-        "pathFields": [],
-        "bodyFields": [],
-        "expectedResponse": {
-          "data": {
-            "configs": [
-              {
-                "id": "cfg_example",
-                "organizationId": "org_example",
-                "projectId": "prj_example",
-                "provider": "privy",
                 "status": "active",
                 "createdAt": "2025-01-01T00:00:00.000Z"
               }
@@ -407,7 +375,6 @@
           "data": {
             "wallet": {
               "id": "cwlt_example",
-              "custodyConfigId": "cfg_example",
               "provider": "privy",
               "isRuntimeExecutionAllowed": true,
               "walletId": "privy_wallet_123",
@@ -457,7 +424,6 @@
           "data": {
             "wallet": {
               "id": "cwlt_example",
-              "custodyConfigId": "cfg_example",
               "provider": "privy",
               "isRuntimeExecutionAllowed": true,
               "walletId": "privy_wallet_123",
@@ -9847,7 +9813,6 @@
             "wallets": [
               {
                 "id": "cwlt_example",
-                "custodyConfigId": "cfg_example",
                 "provider": "privy",
                 "isRuntimeExecutionAllowed": true,
                 "walletId": "privy_wallet_123",
