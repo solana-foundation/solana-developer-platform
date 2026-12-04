@@ -17,15 +17,18 @@ batches and Earn). A rule with `transactionType: "*"` governs all three. The wal
 stores the worst result; the log line and audit entry carry each operation's own
 `status` and `reason` under `operations`.
 
-- **present:** every operation has a matching rule for the connected vault that
-  limits SDP's credential, and none is a bare `ALLOW`. A rule limits it when it
+- **present:** Transfer has a matching rule for the connected vault that limits
+  SDP's credential, and no operation has a bare `ALLOW`. A rule limits it when it
   requires approval (`2-TIER`), blocks, or is an `ALLOW` with the limits the policy
   read can show: a designated signer, plus, for Transfer, whitelisted or named
   destinations, or, for RAW and Program Call, a source naming this vault rather
-  than any vault. For Privy, at least one `policy_ids` entry on that exact wallet.
+  than any vault. RAW and Program Call rules count only for the vault's Solana
+  asset or `*`. Fireblocks blocks a RAW or Program Call request no rule matches,
+  so an operation without a rule counts as covered. For Privy, at least one
+  `policy_ids` entry on that exact wallet.
   This does not assess rule ordering, initiators, amounts or policy strength, and
   cannot see a Co-Signer callback or what a RAW payload contains.
-- **missing:** an operation has no matching rule, or a matching rule is a bare
+- **missing:** Transfer has no matching rule, or any matching rule is a bare
   `ALLOW`: no designated signer, or (Transfer) any destination, or (RAW, Program
   Call) any vault. The credential could sign alone, whether that rule stands alone
   or beside a gated one. An empty Privy app or policies attached to other wallets

@@ -255,6 +255,16 @@ function verdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown" | "gated">): Pol
   return { status: "missing", reason: "no_policy" };
 }
 
+/**
+ * A signing operation's verdict. Fireblocks blocks a RAW or program-call request no
+ * rule matches, so an operation without a governing rule cannot be signed alone and
+ * counts as covered; rules that do govern it are judged as for transfers.
+ */
+function signingVerdictOf(walk: Pick<PolicyWalk, "ungated" | "unknown" | "gated">): PolicyResult {
+  if (!walk.ungated && !walk.unknown) return { status: "present", reason: "policy_detected" };
+  return verdictOf(walk);
+}
+
 /** Whether a rule governs `operation` for the credential's Solana asset (or any asset). */
 function governsSigning(
   rule: PolicyRule,
@@ -268,7 +278,8 @@ function governsSigning(
  * The RAW and program-call verdicts for one vault. Fireblocks scopes these rules by
  * the wallet's base asset, so only a rule naming `assets` (the credential's Solana
  * asset) or `*` governs SDP's requests; one that matches the vault then decides as
- * {@link ruleGate} says.
+ * {@link ruleGate} says, and an operation no rule governs is blocked
+ * ({@link signingVerdictOf}).
  */
 export function inspectFireblocksSigningPolicy(
   policy: FireblocksPolicyEnvelope,
@@ -298,7 +309,7 @@ export function inspectFireblocksSigningPolicy(
       else if (gate === "gated") walk.gated = true;
       else walk.ungated = true;
     }
-    return verdictOf(walk);
+    return signingVerdictOf(walk);
   };
   return { raw: judge("raw"), program_call: judge("program_call") };
 }
