@@ -1,6 +1,7 @@
 import type { WaistMovement } from "@sdp/types/movements";
 import type { SdpModule } from "@sdp/types/release-channels";
 import type { TransactionSigner } from "@solana/kit";
+import { getDb } from "@/db/client";
 import type { CustodyTransactionHandle } from "@/services/custody/signing/admitted-transaction-proposer";
 import type {
   CustodyProposalCanceller,
@@ -10,8 +11,8 @@ import type {
   CustodyTransferProposer,
   TransferProposalIntent,
 } from "@/services/custody/signing/admitted-transfer-proposer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import type { SigningProposalObserver } from "@/services/custody/signing/signing-proposal-observer";
-import { createSigningService } from "@/services/custody/signing.service";
 import type { Env } from "@/types/env";
 
 /**
@@ -29,8 +30,7 @@ export async function createOrgSignerForCustodyWallet<Module extends SdpModule =
   custodyWalletId: string,
   movement: WaistMovement<Module>
 ): Promise<TransactionSigner> {
-  const signingService = createSigningService(env);
-  return signingService.getTransactionSignerForWalletRecord(
+  return new CustodyRuntimeTargets(getDb(env), env).getTransactionSignerForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
@@ -49,7 +49,7 @@ export async function createOrgTransactionHandleForCustodyWallet(
   custodyWalletId: string,
   movement: WaistMovement<"earn">
 ): Promise<CustodyTransactionHandle> {
-  return createSigningService(env).getTransactionHandleForWalletRecord(
+  return new CustodyRuntimeTargets(getDb(env), env).getTransactionHandleForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
@@ -70,7 +70,7 @@ export async function createOrgTransferHandleForCustodyWallet<Module extends Sdp
   custodyWalletId: string,
   movement: WaistMovement<Module>
 ): Promise<CustodyTransferHandle> {
-  return createSigningService(env).getTransferHandleForWalletRecord(
+  return new CustodyRuntimeTargets(getDb(env), env).getTransferHandleForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
@@ -87,7 +87,7 @@ export async function createOrgTransferDestinationCheckForCustodyWallet<
   custodyWalletId: string,
   movement: WaistMovement<Module>
 ): Promise<Pick<CustodyTransferProposer, "checkDestination"> | null> {
-  const handle = await createSigningService(env).getTransferHandleForWalletRecord(
+  const handle = await new CustodyRuntimeTargets(getDb(env), env).getTransferHandleForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
@@ -113,7 +113,7 @@ export async function createOrgTransferProposalReader(
   custodyWalletId: string,
   binding: TransferProposalIntent & { sourceAddress: string | null }
 ): Promise<CustodyProposalReader> {
-  return createSigningService(env).getTransferProposalReaderForWalletRecord(
+  return new CustodyRuntimeTargets(getDb(env), env).getTransferProposalReaderForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
@@ -133,7 +133,7 @@ export async function createOrgTransferProposalRecovery<Module extends SdpModule
   binding: TransferProposalIntent & { sourceAddress: string | null },
   movement: WaistMovement<Module>
 ): Promise<CustodyProposalRecovery> {
-  return createSigningService(env).getTransferProposalRecoveryForWalletRecord(
+  return new CustodyRuntimeTargets(getDb(env), env).getTransferProposalRecoveryForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
@@ -150,7 +150,7 @@ export async function createOrgTransferProposalCanceller(
   custodyWalletId: string,
   binding: TransferProposalIntent & { sourceAddress: string | null }
 ): Promise<CustodyProposalCanceller> {
-  return createSigningService(env).getTransferProposalCancellerForWalletRecord(
+  return new CustodyRuntimeTargets(getDb(env), env).getTransferProposalCancellerForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,
@@ -165,12 +165,10 @@ export async function createOrgSigningProposalStatusReader(
   custodyWalletId: string,
   binding: TransferProposalIntent & { sourceAddress: string | null }
 ): Promise<Pick<SigningProposalObserver, "status">> {
-  const { status } = await createSigningService(env).getSigningProposalObserverForWalletRecord(
-    orgId,
-    projectId,
-    custodyWalletId,
-    binding
-  );
+  const { status } = await new CustodyRuntimeTargets(
+    getDb(env),
+    env
+  ).getSigningProposalObserverForWalletRecord(orgId, projectId, custodyWalletId, binding);
   return { status };
 }
 
@@ -182,7 +180,7 @@ export async function createOrgSigningProposalObserver(
   custodyWalletId: string,
   binding: TransferProposalIntent & { sourceAddress: string | null }
 ): Promise<SigningProposalObserver> {
-  return createSigningService(env).getSigningProposalObserverForWalletRecord(
+  return new CustodyRuntimeTargets(getDb(env), env).getSigningProposalObserverForWalletRecord(
     orgId,
     projectId,
     custodyWalletId,

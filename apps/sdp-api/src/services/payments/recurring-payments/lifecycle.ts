@@ -55,7 +55,7 @@ import { currentMandateActivator } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
-import { createSigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { isDefiniteSubmissionError } from "@/services/sponsorship-submission";
@@ -635,11 +635,11 @@ async function runRecurringPaymentCancel(input: {
     });
   }
 
-  await createSigningService(input.env).admitRuntimeExecution(
-    input.organizationId,
-    input.projectId,
-    input.sourceWallet.id
-  );
+  await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution({
+    organizationId: input.organizationId,
+    projectId: input.projectId,
+    custodyWalletId: input.sourceWallet.id,
+  });
 
   const status = input.recurringPayment.status;
   const claimedFrom = isRecurringPaymentLifecycleClaimableStatus("cancel", status) ? status : null;
@@ -1081,11 +1081,11 @@ export async function resumeRecurringPayment(input: {
     projectId: input.projectId,
     env: input.env,
   });
-  await createSigningService(input.env).admitRuntimeExecution(
-    input.organizationId,
-    input.projectId,
-    input.sourceWallet.id
-  );
+  await new CustodyRuntimeTargets(getDb(input.env), input.env).admitRuntimeExecution({
+    organizationId: input.organizationId,
+    projectId: input.projectId,
+    custodyWalletId: input.sourceWallet.id,
+  });
   await input.admitStart();
 
   const activatedBy = currentMandateActivator();

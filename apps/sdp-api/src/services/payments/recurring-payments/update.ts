@@ -67,7 +67,7 @@ import { currentMandateActivator } from "@/lib/money-principal";
 import { createTenantScope } from "@/lib/tenant-scope";
 import { resolveSourceTokenAccountOrAta } from "@/routes/payments/token-accounts";
 import { getLogger } from "@/runtime/logger";
-import { createSigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { parseU64String } from "@/services/payment-operation.service";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import { loadPaymentMint, parseStaticPaymentAmount } from "@/services/payments/token-amount";
@@ -2099,9 +2099,13 @@ async function admitUpdateExecution(input: {
   } else if (input.newSourceWalletId) {
     await input.admitStart(input.sourceWalletId, "recurring.update_cancel_old");
   }
-  const signingService = createSigningService(input.env);
+  const runtimeTargets = new CustodyRuntimeTargets(getDb(input.env), input.env);
   for (const walletId of walletIds) {
-    await signingService.admitRuntimeExecution(input.organizationId, input.projectId, walletId);
+    await runtimeTargets.admitRuntimeExecution({
+      organizationId: input.organizationId,
+      projectId: input.projectId,
+      custodyWalletId: walletId,
+    });
   }
 }
 

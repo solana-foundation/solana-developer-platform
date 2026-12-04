@@ -13,7 +13,7 @@ import { type ApiKeyContext, requireAuthProjectId } from "@/lib/auth";
 import { AppError, badRequest, conflict, walletNotFound } from "@/lib/errors";
 import { assertCallerWalletInScope } from "@/lib/money-admission";
 import { rethrowRpcUnavailable } from "@/lib/rpc-unavailable";
-import { createSigningService } from "@/services/custody/signing.service";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
 import type { TokenService } from "@/services/token.service";
@@ -102,11 +102,11 @@ export async function admitIssuanceRuntimeExecution(params: {
     return;
   }
 
-  await createSigningService(params.env).admitRuntimeExecution(
-    params.auth.organizationId,
-    requireAuthProjectId(params.auth),
-    params.custodyWalletId
-  );
+  await new CustodyRuntimeTargets(getDb(params.env), params.env).admitRuntimeExecution({
+    organizationId: params.auth.organizationId,
+    projectId: requireAuthProjectId(params.auth),
+    custodyWalletId: params.custodyWalletId,
+  });
 }
 
 interface IssuanceWalletRow {

@@ -21,11 +21,9 @@ import { getDb } from "@/db/client";
 import { getAuth, requireProjectId } from "@/lib/auth";
 import { AppError, badRequest, conflict } from "@/lib/errors";
 import { success } from "@/lib/response";
-import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import type { signerCheckSchema } from "@/routes/custody/schemas";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createSigningService } from "@/services/custody/signing.service";
 import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   resolveRequestSponsorshipScope,
@@ -59,11 +57,11 @@ export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSche
     }
     // Resolve once to an exact row, then admit before any signer, Kora, or RPC work.
     // The exact signer repeats its runtime guard against the same wallet row.
-    await createSigningService(c.env, getRequestTenantScope(c)).admitRuntimeExecution(
-      auth.organizationId,
+    await new CustodyRuntimeTargets(getDb(c.env), c.env).admitRuntimeExecution({
+      organizationId: auth.organizationId,
       projectId,
-      wallet.id
-    );
+      custodyWalletId: wallet.id,
+    });
 
     // The sponsorship port supplies only the fee payer ADDRESS, so the
     // simulated message has a funded payer. The check never asks for a sponsor signature:

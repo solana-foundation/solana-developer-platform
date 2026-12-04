@@ -45,6 +45,7 @@ import {
   parseByokCredential,
 } from "@/services/custody/byok-credential";
 import { trackFireblocksProposals } from "@/services/custody/fireblocks-proposal-tracking";
+import { managedSignerFactory } from "@/services/custody/managed-custody";
 import {
   provisionFireblocksVaultAccount,
   provisionPrivyWallet,
@@ -98,8 +99,6 @@ export interface ManagedScope {
   projectId: string;
   provider: CustodyProvider;
 }
-
-type ManagedSignerResolver = (scope: ManagedScope) => Promise<WalletSignerFactory>;
 
 interface RuntimeWallet {
   walletId: string;
@@ -687,8 +686,7 @@ export class CustodyRuntimeTargets {
     organizationId: string,
     projectId: string,
     custodyWalletId: string,
-    movement: MovementId,
-    getManagedSigner: ManagedSignerResolver
+    movement: MovementId
   ): Promise<TransactionSigner> {
     const target = await this.resolveExactWalletRecord(organizationId, projectId, custodyWalletId);
     this.assertRuntimeExecutionAllowed(target, custodyWalletId);
@@ -702,7 +700,7 @@ export class CustodyRuntimeTargets {
     let makeSigner: WalletSignerFactory;
     let credential: AdmissionContext["credential"] = null;
     if (target.kind === "managed") {
-      makeSigner = await getManagedSigner({
+      makeSigner = await managedSignerFactory(this.env, {
         organizationId: target.organizationId,
         projectId: target.projectId,
         provider: target.provider,
