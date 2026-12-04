@@ -1,18 +1,5 @@
-import { randomUUID } from "node:crypto";
-import { copyFileSync, cpSync, mkdtempSync, readdirSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { Client } from "pg";
+import type { Client } from "pg";
 import { expect } from "vitest";
-import { runPostgresMigrations } from "@/scripts/lib/run-postgres-migrations.mjs";
-import { adminDatabaseUrl } from "@/test/helpers/env";
-import { TEST_RUNTIME_ROLE } from "@/test/runtime-role";
-
-export const MIGRATIONS_DIR = path.resolve(
-  path.dirname(fileURLToPath(import.meta.url)),
-  "../../db/migrations/postgres"
-);
 
 /** Postgres SQLSTATEs the migration tests distinguish between. */
 export const NOT_NULL_VIOLATION = "23502";
@@ -28,63 +15,16 @@ export const RAISE_EXCEPTION = "P0001";
  * discard the fixtures the caller just seeded.
  *
  * Takes a thunk rather than a promise so the statement cannot be queued on the
- * client ahead of the SAVEPOINT. `constraint`, when given, must be the one the
- * error names.
+ * client ahead of the SAVEPOINT.
  */
 export async function expectSqlstate(
   client: Client,
   work: () => Promise<unknown>,
-  sqlstate: string,
-  constraint?: string
+  sqlstate: string
 ): Promise<void> {
   await client.query("SAVEPOINT probe");
-  await expect(work()).rejects.toMatchObject(
-    constraint === undefined ? { code: sqlstate } : { code: sqlstate, constraint }
-  );
+  await expect(work()).rejects.toMatchObject({ code: sqlstate });
   await client.query("ROLLBACK TO SAVEPOINT probe");
-}
-
-/**
- * Creates a database on the test container holding the complete schema up to,
- * not including, `migrationFile`, so a suite seeds the real parent graph and
- * applies that migration itself. The global container owns the database's
- * lifetime: a per-suite DROP DATABASE can wait on server work while other test
- * files still run.
- * @param migrationFile - The first migration file left unapplied.
- * @returns A connected admin client on the new database.
- */
-export async function openDatabaseBefore(migrationFile: string): Promise<Client> {
-  const databaseName = `before_${randomUUID().replaceAll("-", "")}_test`;
-  const admin = new Client({ connectionString: adminDatabaseUrl });
-  try {
-    await admin.connect();
-    await admin.query(`CREATE DATABASE "${databaseName}"`);
-  } finally {
-    await admin.end();
-  }
-  const url = new URL(adminDatabaseUrl);
-  url.pathname = `/${databaseName}`;
-  const fixtureDir = mkdtempSync(path.join(tmpdir(), "migrations-before-"));
-  try {
-    for (const file of readdirSync(MIGRATIONS_DIR)) {
-      if (file.endsWith(".sql") && file.localeCompare(migrationFile) < 0) {
-        copyFileSync(path.join(MIGRATIONS_DIR, file), path.join(fixtureDir, file));
-      }
-    }
-    cpSync(path.join(MIGRATIONS_DIR, "repeatable"), path.join(fixtureDir, "repeatable"), {
-      recursive: true,
-    });
-    await runPostgresMigrations({ databaseUrl: url.toString(), migrationsDir: fixtureDir });
-  } finally {
-    rmSync(fixtureDir, { recursive: true });
-  }
-  const client = new Client({ connectionString: url.toString() });
-  await client.connect();
-  await client.query(`GRANT USAGE ON SCHEMA public TO ${TEST_RUNTIME_ROLE}`);
-  await client.query(
-    `GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO ${TEST_RUNTIME_ROLE}`
-  );
-  return client;
 }
 
 /**

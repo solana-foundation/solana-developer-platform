@@ -4,7 +4,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { countStoredIdempotencyKeys } from "@/test/helpers/idempotency-records";
 import { stubOfframpQuoteReads } from "@/test/helpers/offramp-quote";
@@ -14,6 +14,7 @@ import {
   seedCounterparty,
   sendTransactionMock,
   TEST_API_KEY,
+  TEST_CONFIG_ID,
   TEST_CUSTODY_WALLET_ID,
   TEST_ORG,
   TEST_PROJECT,
@@ -41,15 +42,19 @@ const WALLET_PURPOSE_REFUSAL = {
 };
 
 async function seedSpecializedWallet(purpose: CustodyWalletPurpose | null): Promise<void> {
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "local",
-    id: SPECIALIZED_WALLET_ID,
-    walletId: "wal_policy_specialized",
-    publicKey: TEST_SOLANA_ADDRESSES.wallet3,
-    label: "Specialized",
-    purpose,
+  await seedTestCustodyRows(env, {
+    configs: [],
+    wallets: [
+      {
+        id: SPECIALIZED_WALLET_ID,
+        owner: { kind: "config", custodyConfigId: TEST_CONFIG_ID },
+        walletId: "wal_policy_specialized",
+        publicKey: TEST_SOLANA_ADDRESSES.wallet3,
+        label: "Specialized",
+        purpose,
+        status: "active",
+      },
+    ],
   });
 }
 

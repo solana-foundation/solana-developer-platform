@@ -11,7 +11,7 @@ import { getLogger } from "@/runtime/logger";
 import * as custodyProvisioning from "@/services/custody/provisioning";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedManagedCustodyConfig } from "@/test/helpers/custody";
+import { insertTestCustodyConfigRow } from "@/test/helpers/custody";
 import {
   insertTestStoredProviderCredential,
   seedTestFireblocksConnection,
@@ -37,6 +37,7 @@ const provisionPrivyWalletMock = vi.spyOn(custodyProvisioning, "provisionPrivyWa
 const ORGANIZATION_ID = "org_custody_connection_wallets";
 const PROJECT_ID = "prj_custody_connection_wallets";
 const USER_ID = "usr_custody_connection_wallets";
+const CONFIG_ID = "cust_cfg_connection_wallets";
 const CREDENTIAL_ID = "pcred_connection_wallets";
 const CONNECTION_ID = "cconn_connection_wallets";
 const FIRST_WALLET_RECORD_ID = "cwlt_connection_wallets_first";
@@ -110,10 +111,13 @@ async function seedFixture(): Promise<void> {
         ALL_API_KEY_GRANTS,
       ]
     );
-    await seedManagedCustodyConfig(tx, {
+    await insertTestCustodyConfigRow(tx, {
+      id: CONFIG_ID,
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "para",
+      configEncrypted: "test",
+      status: "active",
     });
     await seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,

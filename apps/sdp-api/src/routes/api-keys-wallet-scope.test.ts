@@ -6,7 +6,7 @@ import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { authenticateTestClerkUser, clerkHeaders } from "@/test/helpers/clerk";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -46,6 +46,7 @@ const TEST_SEEDED_API_KEY: SeededApiKey = {
   expiresAt: null,
 };
 
+const TEST_CONFIG_ID = "cust_cfg_api_key_wallet_scope";
 const LIST_FAILURE_CONSTRAINT = "sdp_test_fail_api_key_signing_wallet_insert";
 
 async function removeListFailureConstraint(): Promise<void> {
@@ -114,25 +115,37 @@ async function seedAuthAndWallets(): Promise<void> {
         "active"
       ),
   ]);
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "local",
-    id: "cwlt_scope_a",
-    walletId: "wal_scope_a",
-    publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-    label: "Wallet Scope A",
-    purpose: "transfer",
-  });
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "local",
-    id: "cwlt_scope_b",
-    walletId: "wal_scope_b",
-    publicKey: TEST_SOLANA_ADDRESSES.wallet2,
-    label: "Wallet Scope B",
-    purpose: "transfer",
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: TEST_CONFIG_ID,
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
+        provider: "local",
+        configEncrypted: "test-config",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: "cwlt_scope_a",
+        owner: { kind: "config", custodyConfigId: TEST_CONFIG_ID },
+        walletId: "wal_scope_a",
+        publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+        label: "Wallet Scope A",
+        purpose: "transfer",
+        status: "active",
+      },
+      {
+        id: "cwlt_scope_b",
+        owner: { kind: "config", custodyConfigId: TEST_CONFIG_ID },
+        walletId: "wal_scope_b",
+        publicKey: TEST_SOLANA_ADDRESSES.wallet2,
+        label: "Wallet Scope B",
+        purpose: "transfer",
+        status: "active",
+      },
+    ],
   });
 }
 

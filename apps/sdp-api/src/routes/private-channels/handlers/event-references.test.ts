@@ -8,7 +8,6 @@ import { unifiedAuthMiddleware } from "@/middleware/auth";
 import { projectContextMiddleware } from "@/middleware/project-context";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { authenticateTestClerkUser } from "@/test/helpers/clerk";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -31,6 +30,8 @@ const PRIVATE_CHANNEL_USER_ID = "pcu_event_refs_test";
 const INSTANCE_ID = "pci_event_refs_test";
 
 const CHANNEL_ID = "pch_event_refs_test";
+
+const CUSTODY_CONFIG_ID = "ccfg_event_refs_test";
 
 const CUSTODY_WALLET_ROW_ID = "cwlt_event_refs_test";
 
@@ -165,28 +166,29 @@ describe("Private Channels event references handler", () => {
          VALUES ('pcm_event_refs_test', ?, ?, ?)`)
       .bind(CHANNEL_ID, PRIVATE_CHANNEL_USER_ID, USER_ID)
       .run();
-    for (const wallet of [
-      {
-        id: CUSTODY_WALLET_ROW_ID,
-        walletId: WALLET_ID,
-        publicKey: PUBLIC_KEY,
-        label: "Treasury Wallet",
-      },
-      {
-        id: OTHER_WALLET_ROW_ID,
-        walletId: OTHER_WALLET_ID,
-        publicKey: OTHER_PUBLIC_KEY,
-        label: "Other Wallet",
-      },
-    ]) {
-      await seedManagedCustodyWallet(db, {
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "local",
-        ...wallet,
-        purpose: "transfer",
-      });
-    }
+    await db
+      .prepare(`INSERT INTO custody_configs
+           (id, organization_id, project_id, provider, config_encrypted, status)
+         VALUES (?, ?, ?, 'local', 'encrypted', 'active')`)
+      .bind(CUSTODY_CONFIG_ID, ORGANIZATION_ID, PROJECT_ID)
+      .run();
+    await db
+      .prepare(`INSERT INTO custody_wallets
+           (id, custody_config_id, wallet_id, public_key, label, purpose, status)
+         VALUES
+           (?, ?, ?, ?, 'Treasury Wallet', 'transfer', 'active'),
+           (?, ?, ?, ?, 'Other Wallet', 'transfer', 'active')`)
+      .bind(
+        CUSTODY_WALLET_ROW_ID,
+        CUSTODY_CONFIG_ID,
+        WALLET_ID,
+        PUBLIC_KEY,
+        OTHER_WALLET_ROW_ID,
+        CUSTODY_CONFIG_ID,
+        OTHER_WALLET_ID,
+        OTHER_PUBLIC_KEY
+      )
+      .run();
     await db
       .prepare(`INSERT INTO issued_tokens
            (id, project_id, organization_id, mint_address, name, symbol, decimals, status, created_by)

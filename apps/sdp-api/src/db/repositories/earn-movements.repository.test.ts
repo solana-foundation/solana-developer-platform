@@ -10,7 +10,7 @@ import {
 } from "@sdp/types/earn";
 import { beforeEach, describe, expect, it } from "vitest";
 import { asTransactionalClient, getDb } from "@/db/client";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import {
@@ -122,13 +122,22 @@ describe("Unified earn movement ledger (postgres)", () => {
       members: [],
       ids: { sandbox: "prj_earn_mv_other", production: "prj_earn_mv_other_production" },
     });
-    await seedManagedCustodyWallet(db, {
+    await insertTestCustodyConfigRow(db, {
+      id: CONFIG,
       organizationId: ORG,
       projectId: PROJECT,
       provider: "local",
-      custodyConfigId: CONFIG,
+      configEncrypted: "encrypted",
+      status: "active",
+    });
+    await insertTestCustodyWalletRow(db, {
       id: WALLET,
+      owner: { kind: "config", custodyConfigId: CONFIG },
+      walletId: "earn-mv-wallet",
       publicKey: WALLET_PUBKEY,
+      label: "Earn movements wallet",
+      purpose: null,
+      status: "active",
     });
 
     ledger = createPostgresEarnMovementsRepository(db);
@@ -1050,12 +1059,22 @@ describe("Unified earn movement ledger (postgres)", () => {
       // 0059's founding constraint: a public vault is not claimable by whoever
       // deposits first. The unified holdings table must not quietly reintroduce a
       // global unique that would refuse the second organization.
-      await seedManagedCustodyWallet(db, {
+      await insertTestCustodyConfigRow(db, {
+        id: "cc_earn_mv_other",
         organizationId: ORG_OTHER,
         projectId: "prj_earn_mv_other",
         provider: "local",
+        configEncrypted: "encrypted",
+        status: "active",
+      });
+      await insertTestCustodyWalletRow(db, {
         id: "cw_earn_mv_other",
+        owner: { kind: "config", custodyConfigId: "cc_earn_mv_other" },
+        walletId: "other-wallet",
         publicKey: "OtherPubkey1111",
+        label: "Other",
+        purpose: null,
+        status: "active",
       });
 
       const mine = await ledger.createSignedVaultDepositIntent(intent());

@@ -4,7 +4,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -219,16 +219,22 @@ async function seedScope(): Promise<void> {
         ALL_API_KEY_GRANTS,
       ]
     );
-    await seedManagedCustodyWallet(tx, {
+    await insertTestCustodyConfigRow(tx, {
+      id: CONFIG_ID,
       organizationId: ORGANIZATION_ID,
       projectId: PROJECT_ID,
       provider: "para",
-      custodyConfigId: CONFIG_ID,
+      configEncrypted: "test-config",
+      status: "active",
+    });
+    await insertTestCustodyWalletRow(tx, {
       id: "cwlt_config_connection_compat_config",
+      owner: { kind: "config", custodyConfigId: CONFIG_ID },
       walletId: CONFIG_WALLET_ID,
       publicKey: CONFIG_PUBLIC_KEY,
       label: "Config wallet",
       purpose: "root",
+      status: "active",
     });
     await seedTestPrivyConnection(tx, {
       organizationId: ORGANIZATION_ID,

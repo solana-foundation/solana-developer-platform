@@ -6,7 +6,7 @@ import { createSigningService } from "@/services/custody/signing.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
 import { seedProjectApiKey } from "@/test/helpers/api-keys";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -137,13 +137,27 @@ async function seedFixture(): Promise<void> {
     status: "active",
     expiresAt: null,
   });
-  await seedManagedCustodyWallet(db, {
-    organizationId: ORGANIZATION_ID,
-    projectId: PROJECT_IDS.sandbox,
-    provider: "privy",
-    custodyConfigId: CONFIG_ID,
-    id: WALLET_RECORD_ID,
-    walletId: WALLET_ID,
-    publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: CONFIG_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_IDS.sandbox,
+        provider: "privy",
+        configEncrypted: JSON.stringify({ provider: "privy" }),
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: WALLET_RECORD_ID,
+        owner: { kind: "config", custodyConfigId: CONFIG_ID },
+        walletId: WALLET_ID,
+        publicKey: TEST_SOLANA_ADDRESSES.wallet1,
+        label: null,
+        purpose: null,
+        status: "active",
+      },
+    ],
   });
 }

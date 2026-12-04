@@ -6,7 +6,6 @@ import { createPostgresEarnMovementsRepository } from "@/db/repositories/earn-mo
 import { createPostgresEarnVaultWithdrawalRequestsRepository } from "@/db/repositories/earn-vault-withdrawal-requests.repository";
 import { buildEarnVaultParRedemptionFingerprint } from "@/lib/idempotency";
 import { installClusterRpcResponder } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -134,14 +133,19 @@ async function seed(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT, production: `${PROJECT}_production` },
   });
-  await seedManagedCustodyWallet(db, {
-    organizationId: ORG,
-    projectId: PROJECT,
-    provider: "privy",
-    id: WALLET_ROW_ID,
-    publicKey: WALLET_ADDRESS,
-  });
   await db.batch([
+    db
+      .prepare(
+        `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
+         VALUES ('cfg_par_intermediate', ?, ?, 'privy', 'test-encrypted', 'active')`
+      )
+      .bind(ORG, PROJECT),
+    db
+      .prepare(
+        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+         VALUES (?, 'cfg_par_intermediate', 'privy_par_intermediate', ?, 'active')`
+      )
+      .bind(WALLET_ROW_ID, WALLET_ADDRESS),
     db
       .prepare(
         `INSERT INTO earn_positions (

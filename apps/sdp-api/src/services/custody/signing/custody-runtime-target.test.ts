@@ -51,7 +51,7 @@ import type { CustodyCipher } from "@/services/custody-cipher/cipher-router";
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { inSandboxScope } from "@/test/helpers/cluster-rpc";
-import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { insertTestCustodyWalletRow, seedTestCustodyRows } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -546,15 +546,14 @@ describe("CustodyRuntimeTargets", () => {
   it("signs with an exact secondary wallet of a Connection whose first wallet is inactive", async () => {
     const connection = await seedConnection(DEFAULT_CONNECTION);
     const custodyWalletId = `cwlt_${connection.id}_secondary`;
-    await seedByokCustodyWallet(getDb(env), {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      custodyConnectionId: connection.id,
+    await insertTestCustodyWalletRow(getDb(env), {
       id: custodyWalletId,
+      owner: { kind: "connection", custodyConnectionId: connection.id },
       walletId: `${connection.walletId}_secondary`,
       publicKey: SECOND_CONNECTION_PUBLIC_KEY,
+      label: null,
       purpose: "transfer",
+      status: "active",
     });
     await getDb(env)
       .prepare("UPDATE custody_wallets SET status = 'inactive' WHERE id = ?")
@@ -1450,15 +1449,28 @@ async function seedConfig(params: {
   const id = `cust_runtime_${params.provider}_${params.projectId}`;
   // Stored as SDP stores provider wallet ids, under the provider's prefix.
   const walletId = `${params.provider}_wallet_${params.projectId}`;
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: ORGANIZATION_ID,
-    projectId: params.projectId,
-    provider: params.provider,
-    custodyConfigId: id,
-    id: `cwlt_${id}`,
-    walletId,
-    publicKey: CONFIG_PUBLIC_KEY,
-    purpose: "transfer",
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id,
+        organizationId: ORGANIZATION_ID,
+        projectId: params.projectId,
+        provider: params.provider,
+        configEncrypted: JSON.stringify({ provider: params.provider }),
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: `cwlt_${id}`,
+        owner: { kind: "config", custodyConfigId: id },
+        walletId,
+        publicKey: CONFIG_PUBLIC_KEY,
+        label: null,
+        purpose: "transfer",
+        status: "active",
+      },
+    ],
   });
   return { id, walletId };
 }

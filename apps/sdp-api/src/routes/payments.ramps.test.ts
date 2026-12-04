@@ -24,7 +24,6 @@ import {
   systemAccountInfoResult,
   tokenAccountsByOwnerResult,
 } from "@/test/helpers/cluster-rpc";
-import { seedByokCustodyWallet, seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { stubOfframpQuoteReads } from "@/test/helpers/offramp-quote";
 import {
@@ -33,6 +32,7 @@ import {
   seedCounterparty,
   seedProductionPrivyWallet,
   TEST_API_KEY,
+  TEST_CONFIG_ID,
   TEST_CUSTODY_WALLET_ID,
   TEST_MOONPAY_API_KEY,
   TEST_MOONPAY_OFFRAMP_URL,
@@ -114,19 +114,13 @@ async function seedActiveConnectionWallet(params: {
         TEST_PROJECT.id,
         TEST_USER.id
       ),
-  ]);
-  await seedByokCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "privy",
-    custodyConnectionId: connectionId,
-    id: TEST_CONNECTION_CUSTODY_WALLET_ID,
-    walletId,
-    publicKey,
-    label: "Connection balance wallet",
-    purpose: "transfer",
-  });
-  await getDb(env).batch([
+    getDb(env)
+      .prepare(
+        `INSERT INTO custody_wallets (
+           id, custody_connection_id, wallet_id, public_key, label, purpose, status
+         ) VALUES (?, ?, ?, ?, 'Connection balance wallet', 'transfer', 'active')`
+      )
+      .bind(TEST_CONNECTION_CUSTODY_WALLET_ID, connectionId, walletId, publicKey),
     getDb(env)
       .prepare(
         `UPDATE custody_connections
@@ -1187,16 +1181,19 @@ describe("Payments routes — ramps", () => {
     const scopeKeyToTestWallet = () => seedCachedKey({ walletIds: [TEST_CUSTODY_WALLET_ID] });
 
     it("lets a wallet-scoped key cancel MoonPay and Stripe transfers in another wallet", async () => {
-      await seedManagedCustodyWallet(getDb(env), {
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT.id,
-        provider: "local",
-        id: "cwlt_cancel_sibling",
-        walletId: "wallet_cancel_sibling",
-        publicKey: TEST_SOLANA_ADDRESSES.wallet2,
-        label: "Sibling wallet",
-        purpose: "transfer",
-      });
+      await getDb(env)
+        .prepare(
+          `INSERT INTO custody_wallets
+             (id, custody_config_id, wallet_id, public_key, label, purpose, status)
+           VALUES (?, ?, ?, ?, 'Sibling wallet', 'transfer', 'active')`
+        )
+        .bind(
+          "cwlt_cancel_sibling",
+          TEST_CONFIG_ID,
+          "wallet_cancel_sibling",
+          TEST_SOLANA_ADDRESSES.wallet2
+        )
+        .run();
       await scopeKeyToTestWallet();
 
       for (const provider of ["moonpay", "stripe"]) {

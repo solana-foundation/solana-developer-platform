@@ -11,7 +11,6 @@ import * as signingProposals from "@/services/custody/fireblocks-proposal-reconc
 import { systemProposalLedger } from "@/services/jobs/proposal-recovery-ledger";
 import * as transfers from "@/services/payments/fireblocks-transfer";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { required } from "@/test/helpers/required";
@@ -73,14 +72,14 @@ beforeEach(async () => {
     members: [],
     ids: projects,
   });
-  await seedManagedCustodyWallet(db(), {
-    organizationId: org,
-    projectId: projects.sandbox,
-    provider: "fireblocks",
-    id: "cwlt_queue",
-    walletId: "fb_0",
-    publicKey: address,
-  });
+  await db().execute(
+    "INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted) VALUES ('cfg_queue', ?, ?, 'fireblocks', 'unused')",
+    [org, projects.sandbox]
+  );
+  await db().execute(
+    "INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key) VALUES ('cwlt_queue', 'cfg_queue', 'fb_0', ?)",
+    [address]
+  );
 });
 afterEach(() => vi.restoreAllMocks());
 

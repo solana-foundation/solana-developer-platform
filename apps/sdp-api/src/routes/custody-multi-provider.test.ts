@@ -5,7 +5,7 @@ import { getDb } from "@/db/client";
 import { app } from "@/index";
 import { custodyWalletsResponse } from "@/openapi/paths/responses";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
-import { seedManagedCustodyConfig, seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { insertTestCustodyConfigRow, seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { custodyReleaseChannel } from "@/test/helpers/custody-release-channel";
 import { env } from "@/test/helpers/env";
@@ -92,49 +92,63 @@ async function seedAuthAndConfigs(): Promise<void> {
       "active",
     ]
   );
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "privy",
-    custodyConfigId: PRIVY_CONFIG_ID,
-    id: "cwlt_privy_a",
-    walletId: "privy_wallet_a",
-    publicKey: syntheticAddress(1),
-    label: "Privy Root A",
-    purpose: "root",
-  });
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "privy",
-    custodyConfigId: PRIVY_CONFIG_ID,
-    id: "cwlt_privy_b",
-    walletId: "privy_wallet_b",
-    publicKey: syntheticAddress(2),
-    label: "Privy Root B",
-    purpose: "transfer",
-  });
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "para",
-    custodyConfigId: PARA_CONFIG_ID,
-    id: "cwlt_para_a",
-    walletId: "para_wallet_a",
-    publicKey: syntheticAddress(3),
-    label: "Para Root A",
-    purpose: "root",
-  });
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "para",
-    custodyConfigId: PARA_CONFIG_ID,
-    id: "cwlt_para_b",
-    walletId: "para_wallet_b",
-    publicKey: syntheticAddress(4),
-    label: "Para Root B",
-    purpose: "transfer",
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: PRIVY_CONFIG_ID,
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
+        provider: "privy",
+        configEncrypted: "test-config",
+        status: "active",
+      },
+      {
+        id: PARA_CONFIG_ID,
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
+        provider: "para",
+        configEncrypted: "test-config",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: "cwlt_privy_a",
+        owner: { kind: "config", custodyConfigId: PRIVY_CONFIG_ID },
+        walletId: "privy_wallet_a",
+        publicKey: syntheticAddress(1),
+        label: "Privy Root A",
+        purpose: "root",
+        status: "active",
+      },
+      {
+        id: "cwlt_privy_b",
+        owner: { kind: "config", custodyConfigId: PRIVY_CONFIG_ID },
+        walletId: "privy_wallet_b",
+        publicKey: syntheticAddress(2),
+        label: "Privy Root B",
+        purpose: "transfer",
+        status: "active",
+      },
+      {
+        id: "cwlt_para_a",
+        owner: { kind: "config", custodyConfigId: PARA_CONFIG_ID },
+        walletId: "para_wallet_a",
+        publicKey: syntheticAddress(3),
+        label: "Para Root A",
+        purpose: "root",
+        status: "active",
+      },
+      {
+        id: "cwlt_para_b",
+        owner: { kind: "config", custodyConfigId: PARA_CONFIG_ID },
+        walletId: "para_wallet_b",
+        publicKey: syntheticAddress(4),
+        label: "Para Root B",
+        purpose: "transfer",
+        status: "active",
+      },
+    ],
   });
 }
 
@@ -267,12 +281,16 @@ describe("Custody multi-provider routes", () => {
 
   it("returns every active config, with or without wallets, from /v1/wallets/managed-signing/configurations", async () => {
     const walletlessConfigId = "cust_cfg_walletless";
-    await seedManagedCustodyConfig(getDb(env), {
-      organizationId: TEST_ORG.id,
-      projectId: TEST_PROJECT.id,
-      provider: "turnkey",
-      id: walletlessConfigId,
-    });
+    await getDb(env).transaction((tx) =>
+      insertTestCustodyConfigRow(tx, {
+        id: walletlessConfigId,
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT.id,
+        provider: "turnkey",
+        configEncrypted: "test-config",
+        status: "active",
+      })
+    );
 
     const res = await app.request(
       "/v1/wallets/managed-signing/configurations",

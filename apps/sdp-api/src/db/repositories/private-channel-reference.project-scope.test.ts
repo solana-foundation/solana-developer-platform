@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
@@ -10,6 +10,7 @@ import { createPostgresPrivateChannelReferenceRepository } from "./private-chann
 
 const OWNER_PROJECT_ID = "prj_pcref_scope_owner";
 const OTHER_PROJECT_ID = "prj_pcref_scope_owner_production";
+const OWNER_CONFIG_ID = "ccfg_pcref_scope_owner";
 const OWNER_WALLET = {
   id: "cwlt_pcref_scope_owner",
   walletId: "wallet_pcref_scope_owner",
@@ -48,15 +49,28 @@ describe("PrivateChannelReferenceRepository wallet project scope (postgres)", ()
       members: [],
       ids: { sandbox: OWNER_PROJECT_ID, production: OTHER_PROJECT_ID },
     });
-    await seedManagedCustodyWallet(getDb(env), {
-      organizationId: TEST_ORG.id,
-      projectId: OWNER_PROJECT_ID,
-      provider: "local",
-      id: OWNER_WALLET.id,
-      walletId: OWNER_WALLET.walletId,
-      publicKey: OWNER_WALLET.publicKey,
-      label: OWNER_WALLET.label,
-      purpose: "transfer",
+    await seedTestCustodyRows(env, {
+      configs: [
+        {
+          id: OWNER_CONFIG_ID,
+          organizationId: TEST_ORG.id,
+          projectId: OWNER_PROJECT_ID,
+          provider: "local",
+          configEncrypted: "encrypted",
+          status: "active",
+        },
+      ],
+      wallets: [
+        {
+          id: OWNER_WALLET.id,
+          owner: { kind: "config", custodyConfigId: OWNER_CONFIG_ID },
+          walletId: OWNER_WALLET.walletId,
+          publicKey: OWNER_WALLET.publicKey,
+          label: OWNER_WALLET.label,
+          purpose: "transfer",
+          status: "active",
+        },
+      ],
     });
   });
 

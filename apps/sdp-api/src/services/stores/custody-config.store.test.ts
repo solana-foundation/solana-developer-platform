@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
 import { createSigningService } from "@/services/custody/signing.service";
 import { CustodyConfigStore } from "@/services/stores/custody-config.store";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { syntheticAddress } from "@/test/helpers/parsed-transactions";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -43,18 +43,33 @@ describe("CustodyConfigStore project scope", () => {
   // record its wallet links to, the one the route checked the caller's scope on.
   it("prefers a named record, then the Rings-linked one, among records holding a key", async () => {
     await seedPrivyConfig();
-    const { custodyConfigId: turnkeyConfigId } = await seedManagedCustodyWallet(getDb(env), {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "turnkey",
-      id: "cwlt_custody_config_store_same_key",
-      walletId: "turnkey_custody_config_store",
-      publicKey: PUBLIC_KEY,
+    await seedTestCustodyRows(env, {
+      configs: [
+        {
+          id: "cust_custody_config_store_turnkey",
+          organizationId: ORGANIZATION_ID,
+          projectId: PROJECT_ID,
+          provider: "turnkey",
+          configEncrypted: "encrypted",
+          status: "active",
+        },
+      ],
+      wallets: [
+        {
+          id: "cwlt_custody_config_store_same_key",
+          owner: { kind: "config", custodyConfigId: "cust_custody_config_store_turnkey" },
+          walletId: "turnkey_custody_config_store",
+          publicKey: PUBLIC_KEY,
+          label: null,
+          purpose: null,
+          status: "active",
+        },
+      ],
     });
     // The newer config wins on recency alone.
     await getDb(env)
       .prepare("UPDATE custody_configs SET updated_at = '2999-01-01T00:00:00.000Z' WHERE id = ?")
-      .bind(turnkeyConfigId)
+      .bind("cust_custody_config_store_turnkey")
       .run();
     const store = new CustodyConfigStore(getDb(env), env);
     const picked = async (
@@ -174,14 +189,28 @@ async function seedScope(): Promise<void> {
 }
 
 async function seedPrivyConfig(): Promise<void> {
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: ORGANIZATION_ID,
-    projectId: PROJECT_ID,
-    provider: "privy",
-    custodyConfigId: CONFIG_ID,
-    id: CUSTODY_WALLET_ID,
-    walletId: PROVIDER_WALLET_ID,
-    publicKey: PUBLIC_KEY,
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: CONFIG_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        provider: "privy",
+        configEncrypted: "encrypted",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: CUSTODY_WALLET_ID,
+        owner: { kind: "config", custodyConfigId: CONFIG_ID },
+        walletId: PROVIDER_WALLET_ID,
+        publicKey: PUBLIC_KEY,
+        label: null,
+        purpose: null,
+        status: "active",
+      },
+    ],
   });
 }
 
@@ -191,7 +220,7 @@ function expectedConfigRecord() {
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     provider: "privy",
-    config: '{"provider":"privy"}',
+    config: "encrypted",
     encryptionVersion: "sdp-custody-encryption-v1",
     status: "active",
     createdAt: expect.any(String),

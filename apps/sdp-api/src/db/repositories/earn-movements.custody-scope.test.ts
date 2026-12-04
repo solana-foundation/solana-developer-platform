@@ -1,7 +1,7 @@
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedTestPrivyConnection } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
@@ -15,6 +15,7 @@ const ORGANIZATION_ID = "org_earn_custody_scope";
 const PROJECT_ID = "prj_earn_custody_scope";
 const OTHER_PROJECT_ID = "prj_earn_custody_scope_other";
 const USER_ID = "usr_earn_custody_scope";
+const CONFIG_ID = "cust_earn_custody_scope";
 const CONFIG_WALLET_ID = "cwlt_earn_custody_scope_config";
 const CONNECTION_ID = "cconn_earn_custody_scope";
 const CONNECTION_WALLET_ID = "cwlt_earn_custody_scope_connection";
@@ -129,12 +130,28 @@ async function seedScope(): Promise<void> {
 }
 
 async function seedCustody(): Promise<void> {
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: ORGANIZATION_ID,
-    projectId: PROJECT_ID,
-    provider: "local",
-    id: CONFIG_WALLET_ID,
-    publicKey: WALLET_PUBLIC_KEY,
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: CONFIG_ID,
+        organizationId: ORGANIZATION_ID,
+        projectId: PROJECT_ID,
+        provider: "local",
+        configEncrypted: "encrypted",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: CONFIG_WALLET_ID,
+        owner: { kind: "config", custodyConfigId: CONFIG_ID },
+        walletId: "local_earn_custody_scope",
+        publicKey: WALLET_PUBLIC_KEY,
+        label: null,
+        purpose: null,
+        status: "active",
+      },
+    ],
   });
   await getDb(env).transaction((tx) =>
     seedTestPrivyConnection(tx, {

@@ -5,11 +5,7 @@ import type {
 } from "@sdp/types/custody";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb } from "@/db/client";
-import {
-  seedByokCustodyWallet,
-  seedManagedCustodyConfig,
-  seedManagedCustodyWallet,
-} from "@/test/helpers/custody";
+import { insertTestCustodyConfigRow, insertTestCustodyWalletRow } from "@/test/helpers/custody";
 import {
   insertTestCustodyConnection,
   insertTestStoredProviderCredential,
@@ -53,11 +49,13 @@ async function seedScope(): Promise<void> {
     members: [],
     ids: { sandbox: PROJECT_ID, production: OTHER_PROJECT_ID },
   });
-  await seedManagedCustodyConfig(db, {
+  await insertTestCustodyConfigRow(db, {
     id: CONFIG_ID,
     organizationId: ORGANIZATION_ID,
     projectId: PROJECT_ID,
     provider: "privy",
+    configEncrypted: "test-config",
+    status: "active",
   });
 }
 
@@ -150,22 +148,20 @@ async function insertProjectConnection(
   );
 }
 
-async function insertConnectionWallet(
-  id: string,
-  connectionId: string,
-  projectId: string
-): Promise<void> {
-  await seedByokCustodyWallet(getDb(env), {
-    organizationId: ORGANIZATION_ID,
-    projectId,
-    provider: "privy",
-    custodyConnectionId: connectionId,
+async function insertConnectionWallet(id: string, connectionId: string): Promise<void> {
+  await insertTestCustodyWalletRow(getDb(env), {
     id,
+    owner: { kind: "connection", custodyConnectionId: connectionId },
+    walletId: `provider_${id}`,
+    publicKey: `public_${id}`,
+    label: null,
+    purpose: null,
+    status: "active",
   });
 }
 
-async function activateConnection(id: string, walletId: string, projectId: string): Promise<void> {
-  await insertConnectionWallet(walletId, id, projectId);
+async function activateConnection(id: string, walletId: string): Promise<void> {
+  await insertConnectionWallet(walletId, id);
   await getDb(env)
     .prepare(
       `UPDATE custody_connections
@@ -199,13 +195,15 @@ describe("custody Connection constraints", () => {
       status: "pending",
       lastCheckStatus: null,
     });
-    await insertConnectionWallet("cwlt_connection_owner", "cconn_wallet_owner", PROJECT_ID);
-    await seedManagedCustodyWallet(getDb(env), {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      custodyConfigId: CONFIG_ID,
+    await insertConnectionWallet("cwlt_connection_owner", "cconn_wallet_owner");
+    await insertTestCustodyWalletRow(getDb(env), {
       id: "cwlt_config_owner",
+      owner: { kind: "config", custodyConfigId: CONFIG_ID },
+      walletId: "provider_config_owner",
+      publicKey: "public_config_owner",
+      label: null,
+      purpose: null,
+      status: "active",
     });
 
     await expect(
@@ -237,7 +235,7 @@ describe("custody Connection constraints", () => {
       status: "failed",
       lastCheckStatus: "failed",
     });
-    await activateConnection("cconn_wallet_holder", "cwlt_wallet_holder", PROJECT_ID);
+    await activateConnection("cconn_wallet_holder", "cwlt_wallet_holder");
 
     await expect(
       getDb(env).prepare("DELETE FROM custody_connections WHERE id = 'cconn_wallet_holder'").run()
@@ -315,7 +313,7 @@ describe("custody Connection constraints", () => {
       status: "failed",
       lastCheckStatus: "failed",
     });
-    await activateConnection("cconn_active_sibling", "cwlt_active_sibling", PROJECT_ID);
+    await activateConnection("cconn_active_sibling", "cwlt_active_sibling");
 
     expect(await connectionStates()).toEqual([
       { id: "cconn_active_sibling", status: "active", last_check_status: "success" },
@@ -416,7 +414,7 @@ describe("custody Connection constraints", () => {
         providerAccountFingerprint: fingerprint,
       }
     );
-    await activateConnection("cconn_fingerprint_live", "cwlt_fingerprint_live", PROJECT_ID);
+    await activateConnection("cconn_fingerprint_live", "cwlt_fingerprint_live");
     await insertConnection(
       "cconn_fingerprint_terminal",
       { id: "pcred_fingerprint_terminal", projectId: PROJECT_ID },
@@ -437,11 +435,7 @@ describe("custody Connection constraints", () => {
         providerAccountFingerprint: fingerprint,
       }
     );
-    await activateConnection(
-      "cconn_fingerprint_other_project",
-      "cwlt_fingerprint_other_project",
-      OTHER_PROJECT_ID
-    );
+    await activateConnection("cconn_fingerprint_other_project", "cwlt_fingerprint_other_project");
 
     await expect(
       getDb(env)

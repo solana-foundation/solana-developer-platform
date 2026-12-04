@@ -10,11 +10,7 @@ import {
   createCredentialSecretStore,
   type StoredCredentialSecret,
 } from "@/services/credential-secret-store";
-import {
-  type SeededTestCustodyWallet,
-  seedByokCustodyWallet,
-  type TestCustodyWalletFields,
-} from "@/test/helpers/custody";
+import { insertTestCustodyWalletRow, type TestCustodyWalletRow } from "@/test/helpers/custody";
 import type { Env } from "@/types/env";
 
 export interface TestStoredProviderCredential {
@@ -208,7 +204,7 @@ interface TestByokConnectionSeedBase {
   createdBy: string;
   stored: StoredCredentialSecret;
   providerAccountFingerprint: string;
-  wallets: readonly TestCustodyWalletFields[];
+  wallets: readonly Omit<TestCustodyWalletRow, "owner">[];
 }
 
 /**
@@ -281,9 +277,7 @@ export interface TestFireblocksConnectionSeed {
   createdBy: string;
   apiKey: string;
   apiSecretPem: string;
-  wallet: Pick<SeededTestCustodyWallet, "id" | "publicKey" | "purpose"> & {
-    vaultAccountId: string;
-  };
+  wallet: Pick<TestCustodyWalletRow, "id" | "publicKey" | "purpose"> & { vaultAccountId: string };
 }
 
 /**
@@ -398,12 +392,9 @@ export async function seedTestByokConnection(
     createdAt: new Date().toISOString(),
   });
   for (const wallet of seed.wallets) {
-    await seedByokCustodyWallet(db, {
+    await insertTestCustodyWalletRow(db, {
       ...wallet,
-      organizationId: seed.organizationId,
-      projectId: seed.projectId,
-      provider,
-      custodyConnectionId: seed.connectionId,
+      owner: { kind: "connection", custodyConnectionId: seed.connectionId },
     });
   }
   if (seed.lastCheckStatus === "success") {

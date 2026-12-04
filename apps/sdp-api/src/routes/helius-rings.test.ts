@@ -17,7 +17,6 @@ import { HeliusRingsConnectionStore } from "@/services/stores/helius-rings-conne
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { InMemoryRingsGateway } from "@/test/fixtures/in-memory-rings-gateway";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import { env } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { type SeededApiKey, seedApiKeyRow, seedTestDatabase } from "@/test/mocks/db";
@@ -105,14 +104,20 @@ async function seedAuth(): Promise<void> {
   ]);
 
   // The Rings wallet links to an active custody wallet owned by the tenant.
-  await seedManagedCustodyWallet(db, {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "privy",
-    id: "cw_hr_route",
-    walletId: "wal_hr_route",
-    publicKey: "HrRouteTestPublicKey111111111111111111111111",
-  });
+  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO custody_configs (id, organization_id, project_id, provider, config_encrypted, status)
+         VALUES ('cfg_hr_route', ?, ?, 'privy', 'test-encrypted', 'active')`
+      )
+      .bind(TEST_ORG.id, TEST_PROJECT.id),
+    db
+      .prepare(
+        `INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+         VALUES ('cw_hr_route', 'cfg_hr_route', 'wal_hr_route', 'HrRouteTestPublicKey111111111111111111111111', 'active')`
+      )
+      .bind(),
+  ]);
 
   const wallet = await createHeliusRingsWalletRepository(env).createWallet({
     organizationId: TEST_ORG.id,

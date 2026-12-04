@@ -25,7 +25,6 @@ import * as tokenAccounts from "@/routes/payments/token-accounts";
 import * as solanaSigner from "@/services/solana/signer";
 import { ALL_API_KEY_GRANTS } from "@/test/fixtures/api-keys";
 import { TEST_SOLANA_ADDRESSES } from "@/test/fixtures/tokens";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   seedTestPrivyConnection,
   writeTestPrivyCredentialSecret,
@@ -211,18 +210,37 @@ async function seedAuthAndWallet(): Promise<void> {
         ALL_API_KEY_GRANTS,
         "active"
       ),
+    getDb(env)
+      .prepare(
+        `INSERT INTO custody_configs
+           (id, organization_id, project_id, provider, config_encrypted, encryption_version, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        TEST_CONFIG_ID,
+        TEST_ORG.id,
+        TEST_PROJECT.id,
+        "local",
+        "test-config",
+        "sdp-custody-encryption-v1",
+        "active"
+      ),
+    getDb(env)
+      .prepare(
+        `INSERT INTO custody_wallets
+           (id, custody_config_id, wallet_id, public_key, label, purpose, status)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`
+      )
+      .bind(
+        TEST_CUSTODY_WALLET_ID,
+        TEST_CONFIG_ID,
+        TEST_WALLET_ID,
+        TEST_SOLANA_ADDRESSES.wallet1,
+        "Payments Wallet",
+        "transfer",
+        "active"
+      ),
   ]);
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT.id,
-    provider: "local",
-    custodyConfigId: TEST_CONFIG_ID,
-    id: TEST_CUSTODY_WALLET_ID,
-    walletId: TEST_WALLET_ID,
-    publicKey: TEST_SOLANA_ADDRESSES.wallet1,
-    label: "Payments Wallet",
-    purpose: "transfer",
-  });
 }
 
 export async function updateSeededWalletPublicKey(publicKey: string): Promise<void> {

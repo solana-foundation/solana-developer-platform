@@ -76,7 +76,7 @@ import * as vaultWallet from "@/services/earn/vault-wallet.service";
 import * as operationsService from "@/services/operations.service";
 import * as signers from "@/services/solana/signer";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { keychainTestSigner } from "@/test/helpers/custody-signer";
 import {
@@ -554,13 +554,29 @@ async function seedOperationCustodyWallet(tag: string, environment: SdpEnvironme
     });
     return walletId;
   }
-  await seedManagedCustodyWallet(getDb(env), {
-    organizationId: tenant.org.id,
-    projectId: tenant.project.id,
-    provider: "privy",
-    id: walletId,
-    walletId: `privy_${tag}`,
-    publicKey: owner,
+  const configId = `cfg_${tag}`;
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: configId,
+        organizationId: tenant.org.id,
+        projectId: tenant.project.id,
+        provider: "privy",
+        configEncrypted: "encrypted",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: walletId,
+        owner: { kind: "config", custodyConfigId: configId },
+        walletId: `privy_${tag}`,
+        publicKey: owner,
+        label: null,
+        purpose: null,
+        status: "active",
+      },
+    ],
   });
   return walletId;
 }

@@ -16,7 +16,7 @@ import { getPrivyProviderAccountFingerprint } from "@/services/custody/privy-cre
 import { cleanupRetiredProviderCredentialSecrets } from "@/services/jobs/cleanup-provider-credential-secrets";
 import { scanGcpCredentialContainers } from "@/services/jobs/provider-credential-container-cleanup";
 import { ProviderCredentialStore } from "@/services/stores/provider-credential.store";
-import { seedByokCustodyWallet } from "@/test/helpers/custody";
+import { insertTestCustodyWalletRow } from "@/test/helpers/custody";
 import { seedCustodyAdmin } from "@/test/helpers/custody-admin";
 import {
   activateTestCustodyConnection,
@@ -119,14 +119,14 @@ async function seedActiveProjectCredential(): Promise<void> {
     createdBy: USER_ID,
     createdAt: new Date().toISOString(),
   });
-  await seedByokCustodyWallet(db, {
-    organizationId: ORGANIZATION_ID,
-    projectId: PROJECT_A_ID,
-    provider: "privy",
-    custodyConnectionId: CONNECTION_A_ID,
+  await insertTestCustodyWalletRow(db, {
     id: walletId,
+    owner: { kind: "connection", custodyConnectionId: CONNECTION_A_ID },
     walletId: `provider-${walletId}`,
     publicKey: `address-${walletId}`,
+    label: null,
+    purpose: null,
+    status: "active",
   });
   await activateTestCustodyConnection(db, {
     connectionId: CONNECTION_A_ID,
@@ -3108,14 +3108,14 @@ describe("provider credential lifecycle", () => {
       createdBy: USER_ID,
       createdAt: new Date().toISOString(),
     });
-    await seedByokCustodyWallet(db, {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_A_ID,
-      provider: "privy",
-      custodyConnectionId: "cconn_candidate_invariant",
+    await insertTestCustodyWalletRow(db, {
       id: "cwlt_candidate_invariant",
+      owner: { kind: "connection", custodyConnectionId: "cconn_candidate_invariant" },
       walletId: "provider-candidate-invariant",
       publicKey: "address-candidate-invariant",
+      label: null,
+      purpose: null,
+      status: "active",
     });
 
     const canceled = await lifecycleRequest(`/provider-credentials/${candidateId}/deactivate`, {

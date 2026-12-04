@@ -18,7 +18,6 @@ import * as walletSignerModule from "@/services/custody/signing/admitted-signer"
 import { custodyProviderNotInReleaseChannel } from "@/services/provider-availability.service";
 import { signSeededClerkMember } from "@/test/helpers/clerk-member";
 import { installClusterRpcStub } from "@/test/helpers/cluster-rpc";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
 import {
   activateTestCustodyConnection,
   insertTestCustodyConnection,
@@ -360,31 +359,31 @@ async function seedRouteState(): Promise<void> {
         PROJECT_ID,
         INSTANCE_ID
       ),
-  ]);
-  for (const wallet of [
-    { id: "cw-pcv-actor", walletId: ACTOR_WALLET_ID, publicKey: ACTOR_ADDRESS, label: "Actor" },
-    {
-      id: "cw-pcv-colleague",
-      walletId: COLLEAGUE_WALLET_ID,
-      publicKey: COLLEAGUE_ADDRESS,
-      label: "Colleague",
-    },
-    {
-      id: "cw-pcv-unverified",
-      walletId: UNVERIFIED_WALLET_ID,
-      publicKey: UNVERIFIED_ADDRESS,
-      label: "Unverified",
-    },
-  ]) {
-    await seedManagedCustodyWallet(db, {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      ...wallet,
-      purpose: "transfer",
-    });
-  }
-  await db.batch([
+    db
+      .prepare(
+        `INSERT INTO custody_configs
+           (id, organization_id, project_id, provider, config_encrypted, status)
+         VALUES ('cust-pcv', ?, ?, 'privy', '{}', 'active')`
+      )
+      .bind(ORGANIZATION_ID, PROJECT_ID),
+    db
+      .prepare(
+        `INSERT INTO custody_wallets
+           (id, custody_config_id, wallet_id, public_key, label, purpose, status)
+         VALUES
+           ('cw-pcv-actor', 'cust-pcv', ?, ?, 'Actor', 'transfer', 'active'),
+           ('cw-pcv-colleague', 'cust-pcv', ?, ?, 'Colleague', 'transfer', 'active'),
+           ('cw-pcv-unverified', 'cust-pcv', ?, ?, 'Unverified', 'transfer', 'active')`
+      )
+      .bind(
+        ACTOR_WALLET_ID,
+        ACTOR_ADDRESS,
+        COLLEAGUE_WALLET_ID,
+        COLLEAGUE_ADDRESS,
+        UNVERIFIED_WALLET_ID,
+        UNVERIFIED_ADDRESS
+      ),
+
     db
       .prepare(
         `INSERT INTO private_channel_verified_wallets
@@ -813,14 +812,11 @@ describe("Private Channels — deposit and withdrawal access", () => {
     "rejects ambiguous source %s before provider access",
     async (selector) => {
       await useConnectionSource();
-      await seedManagedCustodyWallet(getDb(env), {
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "privy",
-        id: "cw-pcv-duplicate",
-        walletId: ACTOR_WALLET_ID,
-        publicKey: ACTOR_ADDRESS,
-      });
+      await getDb(env)
+        .prepare(`INSERT INTO custody_wallets
+      (id, custody_config_id, wallet_id, public_key, status) VALUES ('cw-pcv-duplicate', 'cust-pcv', ?, ?, 'active')`)
+        .bind(ACTOR_WALLET_ID, ACTOR_ADDRESS)
+        .run();
       expect(
         (await postDeposit({ walletId: selector, amount: "1.5" }, humanHeaders({}))).status
       ).toBe(409);
@@ -837,14 +833,12 @@ describe("Private Channels — deposit and withdrawal access", () => {
     async (inactive) => {
       await useConnectionSource();
       const db = getDb(env);
-      await seedManagedCustodyWallet(db, {
-        organizationId: ORGANIZATION_ID,
-        projectId: PROJECT_ID,
-        provider: "privy",
-        id: "cw-pcv-address-replacement",
-        walletId: "wallet_address_replacement",
-        publicKey: ACTOR_ADDRESS,
-      });
+      await db
+        .prepare(`INSERT INTO custody_wallets
+        (id, custody_config_id, wallet_id, public_key, status)
+        VALUES ('cw-pcv-address-replacement', 'cust-pcv', 'wallet_address_replacement', ?, 'active')`)
+        .bind(ACTOR_ADDRESS)
+        .run();
       await db
         .prepare(
           inactive !== "owner"
@@ -877,14 +871,11 @@ describe("Private Channels — deposit and withdrawal access", () => {
   );
 
   it("accepts a counterparty address shared by custody records when the destination address is unambiguous", async () => {
-    await seedManagedCustodyWallet(getDb(env), {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      id: "cw-pcv-shared-recipient",
-      walletId: "wallet_shared_recipient",
-      publicKey: COLLEAGUE_ADDRESS,
-    });
+    await getDb(env)
+      .prepare(`INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+      VALUES ('cw-pcv-shared-recipient', 'cust-pcv', 'wallet_shared_recipient', ?, 'active')`)
+      .bind(COLLEAGUE_ADDRESS)
+      .run();
     expect(
       (
         await postDeposit(
@@ -1001,17 +992,15 @@ describe("Private Channels — deposit and withdrawal access", () => {
   it("refuses to authorize a replacement source for replay while history remains readable", async () => {
     const original = await recordedDeposit(ACTOR_ADDRESS);
     await useConnectionSource();
-    await getDb(env)
-      .prepare("UPDATE custody_wallets SET status = 'inactive' WHERE id = 'cw-pcv-actor'")
-      .run();
-    await seedManagedCustodyWallet(getDb(env), {
-      organizationId: ORGANIZATION_ID,
-      projectId: PROJECT_ID,
-      provider: "privy",
-      id: "cw-pcv-replacement",
-      walletId: ACTOR_WALLET_ID,
-      publicKey: EXTERNAL_ADDRESS,
-    });
+    await getDb(env).batch([
+      getDb(env).prepare(
+        "UPDATE custody_wallets SET status = 'inactive' WHERE id = 'cw-pcv-actor'"
+      ),
+      getDb(env)
+        .prepare(`INSERT INTO custody_wallets (id, custody_config_id, wallet_id, public_key, status)
+        VALUES ('cw-pcv-replacement', 'cust-pcv', ?, ?, 'active')`)
+        .bind(ACTOR_WALLET_ID, EXTERNAL_ADDRESS),
+    ]);
     const body = { walletId: ACTOR_WALLET_ID, amount: "1.5" };
     expect((await postDeposit(body, apiKeyHeaders())).status).toBe(409);
     const read = await app.request(

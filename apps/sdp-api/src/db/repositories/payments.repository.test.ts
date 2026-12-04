@@ -8,7 +8,7 @@ import type { MoneyPrincipal } from "@/lib/money-principal";
 import { createTenantScope, TenantScopeViolationError } from "@/lib/tenant-scope";
 import { TEST_ORG, TEST_USER } from "@/test/fixtures/organizations";
 import { seedProjectCryptoWalletCounterparty } from "@/test/helpers/counterparties";
-import { seedManagedCustodyWallet } from "@/test/helpers/custody";
+import { seedTestCustodyRows } from "@/test/helpers/custody";
 import { seedUnreadPrivyWallet } from "@/test/helpers/custody-connections";
 import { env } from "@/test/helpers/env";
 import {
@@ -52,13 +52,28 @@ async function resetPaymentFixtures(): Promise<SeededDefaultProjects> {
     members: [],
     ids: { sandbox: TEST_PROJECT_ID, production: `${TEST_PROJECT_ID}_production` },
   });
-  await seedManagedCustodyWallet(db, {
-    organizationId: TEST_ORG.id,
-    projectId: TEST_PROJECT_ID,
-    provider: "local",
-    id: TEST_CUSTODY_WALLET_ID,
-    walletId: TEST_WALLET_ID,
-    publicKey: "Source111",
+  await seedTestCustodyRows(env, {
+    configs: [
+      {
+        id: "cfg_payments_repo_exact",
+        organizationId: TEST_ORG.id,
+        projectId: TEST_PROJECT_ID,
+        provider: "local",
+        configEncrypted: "encrypted",
+        status: "active",
+      },
+    ],
+    wallets: [
+      {
+        id: TEST_CUSTODY_WALLET_ID,
+        owner: { kind: "config", custodyConfigId: "cfg_payments_repo_exact" },
+        walletId: TEST_WALLET_ID,
+        publicKey: "Source111",
+        label: null,
+        purpose: null,
+        status: "active",
+      },
+    ],
   });
   return projects;
 }
@@ -858,19 +873,38 @@ describe("PaymentsRepository.listTransfers wallet allowlist (postgres)", () => {
   });
 
   async function seedTwoWallets() {
-    for (const [id, walletId, publicKey] of [
-      [CUSTODY_WALLET_A, WALLET_A, "Sourcea-1"],
-      [CUSTODY_WALLET_B, WALLET_B, "Sourceb-1"],
-    ] as const) {
-      await seedManagedCustodyWallet(getDb(env), {
-        organizationId: TEST_ORG.id,
-        projectId: TEST_PROJECT_ID,
-        provider: "privy",
-        id,
-        walletId,
-        publicKey,
-      });
-    }
+    await seedTestCustodyRows(env, {
+      configs: [
+        {
+          id: "cfg_payments_exact_allowlist",
+          organizationId: TEST_ORG.id,
+          projectId: TEST_PROJECT_ID,
+          provider: "privy",
+          configEncrypted: "encrypted",
+          status: "active",
+        },
+      ],
+      wallets: [
+        {
+          id: CUSTODY_WALLET_A,
+          owner: { kind: "config", custodyConfigId: "cfg_payments_exact_allowlist" },
+          walletId: WALLET_A,
+          publicKey: "Sourcea-1",
+          label: null,
+          purpose: null,
+          status: "active",
+        },
+        {
+          id: CUSTODY_WALLET_B,
+          owner: { kind: "config", custodyConfigId: "cfg_payments_exact_allowlist" },
+          walletId: WALLET_B,
+          publicKey: "Sourceb-1",
+          label: null,
+          purpose: null,
+          status: "active",
+        },
+      ],
+    });
     const repo = createPostgresPaymentsRepository(getDb(env));
     await repo.createTransfer(
       transferInput({ custodyWalletId: CUSTODY_WALLET_A, walletId: WALLET_A, suffix: "a-1" })
