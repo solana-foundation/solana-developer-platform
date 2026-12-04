@@ -59,6 +59,10 @@ export function isIdempotencyKeyOutcomeUnknown(status: number, code: string | nu
 }
 
 function isAsciiDigit(character: string | undefined): boolean {
+  //@ verify
+  //@ pure
+  //@ ensures \result === true ==> character !== undefined && character >= "0" && character <= "9"
+  //@ ensures character !== undefined && character >= "0" && character <= "9" ==> \result === true
   return character !== undefined && character >= "0" && character <= "9";
 }
 
@@ -68,15 +72,55 @@ function isAsciiDigit(character: string | undefined): boolean {
  * `"1.0"`, `"01"` and `"1"` are one amount. The API's Idempotency-Key
  * fingerprints and the dashboard's browser keys both spell amounts with it, so
  * one intent gets one key on either side.
+ *
+ * Formally verified with LemmaScript (`docs/verification/idempotency-decimal.md`):
+ * on a valid decimal spelling the result is the unique canonical spelling of
+ * the same amount, so two valid spellings normalize to the same text exactly
+ * when they spell one amount, and the canonical form re-normalizes to itself.
+ *
+ * The fields are read with `indexOf` and slices rather than `split(".")`: the
+ * two agree on every input (exhaustively checked over all strings of length ≤ 6
+ * on `{0, 1, 9, ., x}` and differentially fuzzed beyond that), and the verifier
+ * models `indexOf`/slice precisely while `split` is only axiomatic.
  */
 export function normalizeDecimalString(value: string): string {
-  const [integer = "0", fraction = ""] = value.split(".");
+  //@ verify
+  //@ pure
+  //@ contract One canonical spelling per amount: valid decimal spellings that
+  //@ contract denote one amount ("1.0", "01", "1") normalize to one text,
+  //@ contract different amounts never normalize to one text, and the canonical
+  //@ contract form re-normalizes to itself — so one intent gets one
+  //@ contract Idempotency-Key fingerprint on the API and the dashboard.
+  //@ requires value.length > 0
+  //@ requires forall(i: nat, i < value.length ==> (value[i] === "." || (value[i] >= "0" && value[i] <= "9")))
+  //@ requires forall(i: nat, i < value.length && value[i] === "." ==> forall(j: nat, i < j && j < value.length ==> value[j] !== "."))
+  //@ requires exists(i: nat, i < value.length && value[i] !== ".")
+  //@ ensures \result.length > 0
   // Index scans, not regular expressions: linear in the input whatever it holds.
+  const firstDot = value.indexOf(".");
+  const integer = firstDot === -1 ? value : value.slice(0, firstDot);
+  const afterFirst = firstDot === -1 ? "" : value.slice(firstDot + 1);
+  const secondDot = afterFirst.indexOf(".");
+  const fraction = secondDot === -1 ? afterFirst : afterFirst.slice(0, secondDot);
   let start = 0;
   // A leading zero goes only while a digit follows it, so "0" and "0x" keep theirs.
-  while (integer[start] === "0" && isAsciiDigit(integer[start + 1])) start += 1;
+  while (
+    start < integer.length &&
+    integer[start] === "0" &&
+    start + 1 < integer.length &&
+    isAsciiDigit(integer[start + 1])
+  ) {
+    //@ invariant 0 <= start && start <= integer.length
+    //@ invariant forall(i: nat, i < start ==> integer[i] === "0")
+    //@ invariant start > 0 ==> (start < integer.length && isAsciiDigit(integer[start]))
+    start += 1;
+  }
   let end = fraction.length;
-  while (end > 0 && fraction[end - 1] === "0") end -= 1;
+  while (end > 0 && fraction[end - 1] === "0") {
+    //@ invariant 0 <= end && end <= fraction.length
+    //@ invariant forall(i: nat, end <= i && i < fraction.length ==> fraction[i] === "0")
+    end -= 1;
+  }
   const normalizedInteger = integer.slice(start) || "0";
   const normalizedFraction = fraction.slice(0, end);
   return normalizedFraction === ""

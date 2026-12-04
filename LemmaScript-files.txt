@@ -1,0 +1,2 @@
+# Files carrying LemmaScript-verified invariants (see docs/verification/idempotency-decimal.md).
+packages/sdp-types/src/idempotency.ts
