@@ -1,7 +1,6 @@
 import { normalizePem } from "@sdp/custody/shared/common";
 import { SigningError } from "@sdp/custody/signing";
-import { assertLocalSigningAllowed, type SigningConfigRecord } from "@/services/adapters/signing";
-import { type CustodyCipher, createCustodyCipher } from "@/services/custody-cipher/cipher-router";
+import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import type { Env } from "@/types/env";
 import type { CustodySenderCredential } from "./custody-sender";
 
@@ -82,60 +81,4 @@ export function managedLocalCredential(
     );
   }
   return { provider: "local", privateKeyBase58 };
-}
-
-export async function parseConfigRecord(
-  env: Env,
-  orgId: string,
-  record: SigningConfigRecord,
-  cipher: CustodyCipher = createCustodyCipher(env)
-): Promise<ProviderConfigRecord> {
-  const parsedDirect = tryParseJson(record.config);
-  if (parsedDirect !== null) {
-    return coerceProviderConfig(parsedDirect, record.provider);
-  }
-
-  try {
-    const decrypted = await cipher.decrypt(orgId, record.config);
-    const parsedDecrypted = tryParseJson(decrypted);
-    if (parsedDecrypted === null) {
-      throw new SigningError(
-        "Custody configuration must be a valid JSON object",
-        "PROVIDER_NOT_CONFIGURED"
-      );
-    }
-
-    return coerceProviderConfig(parsedDecrypted, record.provider);
-  } catch (error) {
-    if (error instanceof SigningError) {
-      throw error;
-    }
-
-    throw new SigningError(
-      error instanceof Error ? error.message : "Failed to decrypt custody configuration",
-      "PROVIDER_NOT_CONFIGURED"
-    );
-  }
-}
-
-function tryParseJson(value: string): unknown | null {
-  try {
-    return JSON.parse(value);
-  } catch {
-    return null;
-  }
-}
-
-function coerceProviderConfig(
-  parsed: unknown,
-  recordProvider: SigningConfigRecord["provider"]
-): ProviderConfigRecord {
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { provider: recordProvider } as ProviderConfigRecord;
-  }
-
-  return {
-    ...(parsed as Record<string, unknown>),
-    provider: recordProvider,
-  } as ProviderConfigRecord;
 }
