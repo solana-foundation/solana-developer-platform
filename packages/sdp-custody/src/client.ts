@@ -1,6 +1,14 @@
 import type { CustodyProvider } from "@sdp/types/custody";
 import type { CustodySigningPhase } from "@sdp/types/custody-proposals";
-import { type Address, getAbortablePromise } from "@solana/kit";
+import {
+  type Address,
+  getAbortablePromise,
+  getPublicKeyFromAddress,
+  isSignatureBytes,
+  type ReadonlyUint8Array,
+  type SignatureBytes,
+  verifySignature,
+} from "@solana/kit";
 import {
   type CustodyTransferPhase,
   type Proposal,
@@ -21,7 +29,31 @@ import type {
   TransferExpectation,
   WalletRef,
 } from "#/provider";
-import { isSignatureOver } from "#/solana";
+import { fireblocksProvider } from "#/providers/fireblocks/definition";
+import { localProvider } from "#/providers/local/definition";
+import { privyProvider } from "#/providers/privy/definition";
+
+/**
+ * Every custody provider SDP's own client serves, under its own id. A provider not listed here
+ * still signs through its keychain adapter.
+ */
+const CUSTODY_PROVIDER_DEFINITIONS = {
+  fireblocks: fireblocksProvider,
+  local: localProvider,
+  privy: privyProvider,
+} as const satisfies { [Id in CustodyProvider]?: CustodyProviderDefinition & { id: Id } };
+
+/** A provider SDP's own client serves. */
+export type DefinedCustodyProvider = keyof typeof CUSTODY_PROVIDER_DEFINITIONS;
+
+/** A provider reached through its keychain adapter, not SDP's own client. */
+export type KeychainCustodyProvider = Exclude<CustodyProvider, DefinedCustodyProvider>;
+
+export function hasCustodyDefinition(
+  provider: CustodyProvider
+): provider is DefinedCustodyProvider {
+  return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
+}
 
 /** How long one provider request may take, the answer's body included. */
 const PROVIDER_REQUEST_TIMEOUT_MS = 10_000;
@@ -120,6 +152,24 @@ function verdictOf(result: SignResult | Proposal | Transfer): Verdict {
   return { phase: result.phase, providerStatus: result.providerStatus };
 }
 
+/**
+ * Whether `signature` is `address`'s Ed25519 signature over exactly `messageBytes`.
+ *
+ * Callers pass the bytes they compiled and the address on the wallet row, never bytes or an
+ * address a provider returned. Both inputs are copied first: on the installed Kit a view shorter
+ * than its backing buffer can be verified against the whole buffer.
+ */
+export async function isSignatureOver(
+  address: Address,
+  signature: SignatureBytes,
+  messageBytes: ReadonlyUint8Array
+): Promise<boolean> {
+  const signatureCopy = new Uint8Array(signature);
+  if (!isSignatureBytes(signatureCopy)) return false;
+  const publicKey = await getPublicKeyFromAddress(address);
+  return verifySignature(publicKey, signatureCopy, new Uint8Array(messageBytes));
+}
+
 /** Passes a result through unless it carries a signature that is not the wallet's over the transaction. */
 async function withVerifiedSignature<T extends SignResult | Proposal | null>(
   result: T,
@@ -141,10 +191,11 @@ async function withVerifiedSignature<T extends SignResult | Proposal | null>(
  * returned only after it verifies against the wallet address and transaction the caller named.
  */
 export function createCustodyClient(
-  provider: CustodyProviderDefinition,
+  provider: DefinedCustodyProvider,
   sender: Sender,
   hooks: CustodyClientHooks
 ): CustodyClient {
+  const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
   async function call<T>(
     operation: CustodyOperation,
     callerSignal: AbortSignal | undefined,
@@ -183,7 +234,7 @@ export function createCustodyClient(
       result = await getAbortablePromise(work(send), callerSignal);
     } catch (cause) {
       hooks.onCall({
-        provider: provider.id,
+        provider: definition.id,
         operation,
         durationMs: Date.now() - startedAt,
         outcome: "failed",
@@ -194,7 +245,7 @@ export function createCustodyClient(
       ended.abort();
     }
     hooks.onCall({
-      provider: provider.id,
+      provider: definition.id,
       operation,
       durationMs: Date.now() - startedAt,
       outcome: "succeeded",
@@ -205,8 +256,8 @@ export function createCustodyClient(
 
   // SDP stores some providers' wallet ids under a prefix; handlers see the provider's own id.
   const providerWalletId = (walletId: string): string =>
-    provider.walletIdPrefix !== null && walletId.startsWith(provider.walletIdPrefix)
-      ? walletId.slice(provider.walletIdPrefix.length)
+    definition.walletIdPrefix !== null && walletId.startsWith(definition.walletIdPrefix)
+      ? walletId.slice(definition.walletIdPrefix.length)
       : walletId;
   const forProviderWallet = (wallet: WalletRef): WalletRef => ({
     ...wallet,
@@ -218,15 +269,15 @@ export function createCustodyClient(
   });
 
   const storedWalletId = (walletId: string): string =>
-    provider.walletIdPrefix === null ? walletId : `${provider.walletIdPrefix}${walletId}`;
+    definition.walletIdPrefix === null ? walletId : `${definition.walletIdPrefix}${walletId}`;
 
-  const { createWallet, sign, proposal, transfer } = provider;
+  const { createWallet, sign, proposal, transfer } = definition;
   return {
     getWallet: (walletId, signal) =>
       call(
         "wallet.get",
         signal,
-        (send) => provider.getWallet(send, providerWalletId(walletId)),
+        (send) => definition.getWallet(send, providerWalletId(walletId)),
         () => null
       ),
     createWallet: createWallet

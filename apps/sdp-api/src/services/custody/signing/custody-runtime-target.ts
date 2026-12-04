@@ -1,5 +1,5 @@
+import type { CreatedWallet } from "@sdp/custody/provider";
 import { SigningError } from "@sdp/custody/signing";
-import type { CreatedWallet } from "@sdp/custody/wallets";
 import {
   CUSTODY_PROVIDERS,
   type CustodyConnectionCheckStatus,

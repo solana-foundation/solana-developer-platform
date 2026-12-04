@@ -104,11 +104,6 @@
       "import": "./src/shared/runtime.ts",
       "default": "./src/shared/runtime.ts"
     },
-    "./solana": {
-      "types": "./src/solana.ts",
-      "import": "./src/solana.ts",
-      "default": "./src/solana.ts"
-    },
     "./signing": {
       "types": "./src/signing.ts",
       "import": "./src/signing.ts",
@@ -174,11 +169,6 @@
       "import": "./src/client.ts",
       "default": "./src/client.ts"
     },
-    "./registry": {
-      "types": "./src/registry.ts",
-      "import": "./src/registry.ts",
-      "default": "./src/registry.ts"
-    },
     "./outcome": {
       "types": "./src/outcome.ts",
       "import": "./src/outcome.ts",
@@ -209,10 +199,10 @@
       "import": "./src/providers/fireblocks/api.ts",
       "default": "./src/providers/fireblocks/api.ts"
     },
-    "./wallets": {
-      "types": "./src/wallets.ts",
-      "import": "./src/wallets.ts",
-      "default": "./src/wallets.ts"
+    "./providers/keychain-wallets": {
+      "types": "./src/providers/keychain-wallets.ts",
+      "import": "./src/providers/keychain-wallets.ts",
+      "default": "./src/providers/keychain-wallets.ts"
     }
   },
   "imports": {

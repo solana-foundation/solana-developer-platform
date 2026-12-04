@@ -1,5 +1,5 @@
+import { isSignatureOver } from "@sdp/custody/client";
 import { SigningError } from "@sdp/custody/signing";
-import { isSignatureOver } from "@sdp/custody/solana";
 import { FeePaymentError } from "@sdp/fee-payment/port";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash, simulateTransaction } from "@sdp/rpc/solana";
