@@ -1,3 +1,4 @@
+import type { ByokCustodyProvider, ProviderCredentialStatus } from "@sdp/types/custody";
 import { beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
@@ -33,7 +34,7 @@ async function insertCredential(params: {
   id: string;
   provider: "privy" | "fireblocks" | "helius_rings";
   backend: "encrypted_db" | "gcp_secret_manager";
-  status?: "active" | "retired";
+  status?: Extract<ProviderCredentialStatus, "active" | "retired">;
   retentionExpiresAt?: string | null;
 }) {
   const gcp = params.backend === "gcp_secret_manager";
@@ -62,7 +63,11 @@ async function insertCredential(params: {
   );
 }
 
-async function insertCustodyConnection(id: string, credentialId: string, provider: string) {
+async function insertCustodyConnection(
+  id: string,
+  credentialId: string,
+  provider: ByokCustodyProvider
+) {
   await db().execute(
     `INSERT INTO custody_connections (
        id, organization_id, project_id, provider, scope, provider_credential_id,
@@ -156,7 +161,7 @@ async function markDeleted(at = "now") {
 async function credentials() {
   return db().queryMany<{
     id: string;
-    status: string;
+    status: ProviderCredentialStatus;
     encrypted_secret_payload: string | null;
     secret_version_ref: string | null;
     secret_retention_expires_at: string | null;
@@ -430,8 +435,16 @@ describe("retireOrganizationSecrets", () => {
       await db().queryOne("SELECT status FROM helius_rings_connections WHERE id = 'hrconn_deleted'")
     ).toEqual({ status: "active" });
 
+    // A signed failure may have landed, so it still waits for reconciliation.
     await db().execute(
-      "UPDATE helius_rings_operations SET state = 'completed' WHERE id = 'hrop_deleted'"
+      "UPDATE helius_rings_operations SET state = 'failed', failure_code = 'manual_reconciliation_required', failure_message = 'test', retryable = FALSE, outer_tx_signature = 'sig' WHERE id = 'hrop_deleted'"
+    );
+    expect(await retireOrganizationSecrets(env, ORG)).toEqual({
+      outcome: "awaiting_custody_work",
+    });
+    // A failure that never signed or submitted reaches no chain and stops the wait.
+    await db().execute(
+      "UPDATE helius_rings_operations SET outer_tx_signature = NULL WHERE id = 'hrop_deleted'"
     );
     expect(await retireOrganizationSecrets(env, ORG)).toMatchObject({ outcome: "retired" });
   });

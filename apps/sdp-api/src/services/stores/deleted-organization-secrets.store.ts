@@ -57,7 +57,8 @@ const HOLDS_SECRETS = `(
 // Credentials or Connections: cancelling or observing a provider proposal
 // (canonical, or a legacy sign-only row an older revision wrote and the
 // reconciliation worker has not adopted yet), and reconciling a Helius Rings
-// operation through its pinned connection. It waits for a terminal result,
+// operation through its pinned connection. A Rings failure that never signed or
+// submitted can reach no chain, so nothing reconciles it and it does not wait. It waits for a terminal result,
 // however long that takes; the sweep logs each org it keeps waiting on.
 const AWAITS_CUSTODY_WORK = `(
   EXISTS (SELECT 1 FROM custody_proposals cp
@@ -70,7 +71,9 @@ const AWAITS_CUSTODY_WORK = `(
     WHERE pt.organization_id = o.id AND pt.status = 'processing'
       AND pt.provider_data->'fireblocksTransfer' IS NOT NULL)
   OR EXISTS (SELECT 1 FROM helius_rings_operations op
-    WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED})
+    WHERE op.organization_id = o.id AND op.state NOT IN ${RINGS_SETTLED}
+      AND NOT (op.state = 'failed' AND op.outer_tx_signature IS NULL
+        AND op.signed_transaction IS NULL AND op.submission_started_at IS NULL))
 )`;
 
 export interface DeletedOrganizationProposal {
