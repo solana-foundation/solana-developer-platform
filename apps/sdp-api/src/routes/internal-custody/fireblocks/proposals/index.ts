@@ -13,7 +13,7 @@ import {
 } from "@/db/repositories/fireblocks-signing-proposal";
 import type { PaymentTransferRow } from "@/db/repositories/payments.repository";
 import { getAuth, requireProjectId, walletAccessAllows } from "@/lib/auth";
-import { conflict, notFound } from "@/lib/errors";
+import { conflict, internalError, notFound } from "@/lib/errors";
 import { success } from "@/lib/response";
 import { type AuthorizeInput, authorize, getAuthorized } from "@/middleware/authorize";
 import { idempotent } from "@/middleware/idempotency";
@@ -82,8 +82,9 @@ async function transferSummary(
     ...scope(c),
     transferId: row.id,
   });
+  if (proposal === null) throw internalError("A Fireblocks transfer has no custody proposal");
   const cancellationRequestedAt = [
-    proposal?.state.cancelRequestedAt,
+    proposal.state.cancelRequestedAt,
     row.provider_data.fireblocksCancelRequestedAt,
   ].reduce<string | null>((latest, candidate) => {
     const parsed = cancellationRequestedAtSchema.safeParse(candidate);
@@ -94,14 +95,11 @@ async function transferSummary(
     id: row.id,
     kind: "transfer",
     operation: "TRANSFER",
-    status: proposal?.state.providerStatus ?? "SUBMITTING",
+    status: proposal.state.providerStatus ?? "SUBMITTING",
     transactionId: row.provider_reference,
     createdAt: row.created_at,
     cancellationRequestedAt,
-    canCancel:
-      row.status === "processing" &&
-      proposal !== null &&
-      canCancelCustodyTransferProposal(proposal.state),
+    canCancel: row.status === "processing" && canCancelCustodyTransferProposal(proposal.state),
   };
 }
 
