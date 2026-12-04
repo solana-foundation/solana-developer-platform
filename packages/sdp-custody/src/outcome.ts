@@ -1,18 +1,17 @@
 import type {
   CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND,
   CustodySigningFailureReason,
-  CustodySigningPhase,
 } from "@sdp/types/custody-proposals";
 import type { Signature, SignatureBytes } from "@solana/kit";
 import type { z } from "zod";
 import type { ProviderResponse } from "#/provider";
 
 /**
- * A provider's verdict on a sign-only request, in the phases of `CUSTODY_SIGNING_PHASES`. Every
- * verdict keeps the provider's own status word beside SDP's. A call that produced no verdict
- * throws a {@link ProviderCallError} instead.
+ * A provider's verdict on a sign-only request, in the phases of {@link CustodySignOnlyPhase}.
+ * Every verdict keeps the provider's own status word beside SDP's. A call that produced no
+ * verdict throws a {@link ProviderCallError} instead.
  */
-interface Verdict<Phase extends CustodySigningPhase> {
+interface Verdict<Phase extends CustodySignOnlyPhase> {
   phase: Phase;
   providerStatus: string;
 }
@@ -21,7 +20,11 @@ export interface Signed extends Verdict<"signed"> {
   signature: SignatureBytes;
 }
 
+/** Still open at the provider, and a cancellation request may still stop it. */
 export type Pending = Verdict<"pending">;
+
+/** Still open at the provider, past the point where a cancellation request is known to stop it. */
+export type Executing = Verdict<"executing">;
 
 export type Cancelled = Verdict<"cancelled">;
 
@@ -33,7 +36,25 @@ export interface Failed extends Verdict<"failed"> {
 export type SignResult = Signed | Failed;
 
 /** A Custody Proposal the provider holds, under the provider's own id for it. */
-export type Proposal = (Signed | Pending | Cancelled | Failed) & { providerId: string };
+export type Proposal = (Signed | Pending | Executing | Cancelled | Failed) & {
+  providerId: string;
+};
+
+/**
+ * What a provider said about a sign-only request, before the client checks it against the request
+ * SDP made. A translator reports what came back and never decides whether to believe it.
+ * `submitted`: the provider says it put the transaction on chain itself.
+ */
+export type ProposalAnswer = (
+  | (Verdict<"signed"> & { signatures: readonly SignatureBytes[] })
+  | Pending
+  | Executing
+  | Cancelled
+  | Failed
+  | { phase: "submitted"; providerStatus: string }
+) & {
+  providerId: string;
+};
 
 /** Where a transfer the provider builds and broadcasts itself stands. */
 export type CustodyTransferPhase =

@@ -678,7 +678,7 @@ async function insertSubmissionCredential(
     scope: "project",
     source: "stored",
     stored: submission.stored,
-    displayMetadata: credentialDisplayMetadata(fields),
+    displayMetadata: credentialDisplayMetadata(submission.input.provider, fields),
     version:
       plan.kind === "replacement"
         ? await store.nextCredentialVersion(submission.organizationId, plan.currentCredential.id)

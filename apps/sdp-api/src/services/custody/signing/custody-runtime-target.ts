@@ -78,11 +78,13 @@ import {
   type CustodyProposalRecovery,
   type CustodyTransferHandle,
   type CustodyTransferProposer,
+  isV1BoundAccount,
   type ProposalAccess,
   ProposalAdmissionRefusedError,
   proposalCanceller,
   proposalReader,
   proposalRecovery,
+  proposingAccountOf,
   rethrowProposalAdmissionError,
   type TransferProposalIntent,
 } from "./admitted-transfer-proposer";
@@ -1040,12 +1042,21 @@ export class CustodyRuntimeTargets {
     } else if (!this.proposalBindingMatches(target, row, binding)) {
       throw conflict("Fireblocks connection does not match the payment intent");
     }
+    const account = proposingAccountOf(target.provider).fromWallet(target.wallet.walletId);
     const secret = await this.readByokCredential(target, row);
-    if (secret.provider !== "fireblocks" || !/^fb_\d+$/.test(target.wallet.walletId))
+    if (secret.provider !== "fireblocks" || account === null)
       throw conflict("Invalid Fireblocks wallet");
     return {
-      ...secret,
-      vaultAccountId: target.wallet.walletId.slice(3),
+      credential: {
+        provider: secret.provider,
+        apiKey: secret.apiKey,
+        apiSecretPem: secret.apiSecretPem,
+      },
+      providerCredentialId: row.provider_credential_id,
+      credentialVersion: row.credential_version,
+      wallet: { walletId: target.wallet.walletId, address: target.wallet.publicKey },
+      account,
+      assetId: secret.assetId,
       publicKey: target.wallet.publicKey,
       connectionId: target.connectionId,
       accountFingerprint: row.provider_account_fingerprint,
@@ -1060,7 +1071,7 @@ export class CustodyRuntimeTargets {
     return (
       target.connectionId === binding.connectionId &&
       credential.provider_account_fingerprint === binding.accountFingerprint &&
-      target.wallet.walletId === `fb_${binding.vaultAccountId}` &&
+      isV1BoundAccount(target.provider, binding.vaultAccountId, target.wallet.walletId) &&
       target.wallet.publicKey === binding.sourceAddress
     );
   }

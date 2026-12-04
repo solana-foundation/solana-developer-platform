@@ -1,3 +1,5 @@
+import type { CustodySignOnlyPhase } from "@sdp/custody/outcome";
+import type { ProposalStatus } from "@sdp/custody/provider";
 import {
   canCancelCustodySigningProposal,
   hasUnalertedCustodyProposalRefusal,
@@ -18,6 +20,12 @@ const scope = { organizationId: "org_sign_only", projectId: "prj_sign_only" };
 const db = () => getDb(env);
 const repo = () => new FireblocksProposalsRepository(db(), scope);
 const now = () => new Date().toISOString();
+/** The provider's answer about the request it holds as `provider-id`. */
+const seen = (phase: CustodySignOnlyPhase, providerStatus: string): ProposalStatus => ({
+  providerId: "provider-id",
+  phase,
+  providerStatus,
+});
 async function create() {
   return repo().create({
     connectionId: "conn_sign_only",
@@ -33,7 +41,7 @@ async function create() {
 }
 async function pending() {
   const id = await create();
-  await repo().observe(id, "provider-id", "PENDING_AUTHORIZATION");
+  await repo().observe(id, seen("pending", "PENDING_AUTHORIZATION"));
   return id;
 }
 
@@ -96,14 +104,20 @@ describe("canonical sign-only proposals", () => {
     });
   });
 
-  it.each(["PENDING_ENRICHMENT", "FUTURE_PROVIDER_STATUS"])(
-    "stores open provider text %s without deriving cancellation from it",
-    async (status) => {
+  it.each([
+    ["pending", true],
+    ["executing", false],
+  ] as const)(
+    "stores an open answer at the phase it was read as, %s, whatever its provider text",
+    async (phase, cancellable) => {
       const id = await create();
-      await repo().observe(id, "provider-id", status);
+      await repo().observe(id, seen(phase, "FUTURE_PROVIDER_STATUS"));
       const row = await repo().require(id);
-      expect(row.state.providerStatus).toBe(status);
-      expect(canCancelCustodySigningProposal(row.state)).toBe(status === "PENDING_ENRICHMENT");
+      expect(row.state).toMatchObject({
+        providerPhase: phase,
+        providerStatus: "FUTURE_PROVIDER_STATUS",
+      });
+      expect(canCancelCustodySigningProposal(row.state)).toBe(cancellable);
     }
   );
 
@@ -113,7 +127,7 @@ describe("canonical sign-only proposals", () => {
     const attempt = required(await repo().claimCancellation(id));
     await repo().recordCancellation(id, attempt.state.cancelAttempt, "cancel_accepted");
     expect((await repo().require(id)).state.providerPhase).toBe("pending");
-    expect(await repo().observe(id, "provider-id", "SIGNED")).toBe(false);
+    expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(false);
     const row = await repo().require(id);
     expect(row.state).toMatchObject({
       providerPhase: "signed",
@@ -132,7 +146,7 @@ describe("canonical sign-only proposals", () => {
       new Date(Date.now() - 1).toISOString(),
       id,
     ]);
-    expect(await repo().observe(id, "provider-id", "SIGNED")).toBe(false);
+    expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(false);
     expect((await repo().require(id)).state).toMatchObject({
       providerPhase: "signed",
       authorizationState: "refused",
@@ -163,10 +177,10 @@ describe("canonical sign-only proposals", () => {
 
   it("keeps a signature that won before a later cancellation and stale observation", async () => {
     const id = await pending();
-    expect(await repo().observe(id, "provider-id", "SIGNED")).toBe(true);
+    expect(await repo().observe(id, seen("signed", "SIGNED"))).toBe(true);
     const signed = await repo().require(id);
     expect(await repo().requestCancellation(id, "operator_cancelled")).toBe(false);
-    expect(await repo().observe(id, "provider-id", "PENDING_AUTHORIZATION")).toBe(false);
+    expect(await repo().observe(id, seen("pending", "PENDING_AUTHORIZATION"))).toBe(false);
     expect(await repo().require(id)).toEqual(signed);
   });
 
@@ -174,7 +188,7 @@ describe("canonical sign-only proposals", () => {
     const id = await pending();
     const [cancelled, accepted] = await Promise.all([
       repo().requestCancellation(id, "operator_cancelled"),
-      repo().observe(id, "provider-id", "SIGNED"),
+      repo().observe(id, seen("signed", "SIGNED")),
     ]);
     expect(cancelled).toBe(!accepted);
     const row = await repo().require(id);
@@ -219,9 +233,9 @@ describe("canonical sign-only proposals", () => {
     await expect(foreign.requestCancellation(id, "operator_cancelled")).rejects.toThrow(
       "not found"
     );
-    await expect(repo().observe(id, "different-provider", "SIGNED")).rejects.toThrow(
-      "identity changed"
-    );
+    await expect(
+      repo().observe(id, { ...seen("signed", "SIGNED"), providerId: "different-provider" })
+    ).rejects.toThrow("identity changed");
     expect(
       await runWithTenantDatabaseIdentity({ organizationId: "foreign_org" }, () => repo().get(id))
     ).toBeNull();

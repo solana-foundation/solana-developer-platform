@@ -401,9 +401,11 @@ The internal destination check requires a signed-in human session, project conte
 permission. Contact addresses are resolved on the server and compared with the selected address.
 The former whitelist, policy-read, policy setup, draft and publish endpoints are absent, including for admins.
 
-Request budget: a cold destination check makes two parallel GETs (internal/external wallets),
-shared for 30 seconds. USDC adds one asset-catalogue GET on a cold five-minute cache. Failed
-reads are never cached. Automatic policy reads are removed: one fewer provider request per
+Request budget: a cold destination check makes two parallel GETs (internal/external wallets).
+Its answer is shared for 30 seconds per Connection credential, asset and destination address, so
+each distinct destination makes its own cold read. USDC adds one asset-catalogue GET on a cold
+five-minute cache per Connection credential. Concurrent reads are shared and failed reads are
+never cached. Automatic policy reads are removed: one fewer provider request per
 cold policy check. Suppressed whitelist warnings skip their advisory checks; payment-time
 validation remains active. These changes add zero Solana RPC calls.
 

@@ -43,7 +43,7 @@ export async function readFireblocksSigningProposal(
     row.state.providerTransactionId !== status.providerId
   )
     throw conflict("Fireblocks proposal identity changed");
-  await repo.observe(row.id, status.providerId, status.providerStatus);
+  await repo.observe(row.id, status);
   return status;
 }
 

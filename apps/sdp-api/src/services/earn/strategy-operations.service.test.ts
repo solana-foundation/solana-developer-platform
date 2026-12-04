@@ -173,6 +173,7 @@ async function submit(input: SubmitOperation): Promise<Operation> {
 
 const PROPOSAL_STATUS = {
   pending: "PENDING_SIGNATURE",
+  executing: "CANCELLING",
   signed: "SIGNED",
   failed: "REJECTED",
   cancelled: "CANCELLED",
@@ -940,6 +941,18 @@ describe("custody proposal recovery", () => {
       expect(mocks.submit).not.toHaveBeenCalled();
     }
   );
+
+  it("keeps waiting on a proposal the provider is still executing, accepting no signature", async () => {
+    useExistingProposal();
+    mocks.readProposal.mockResolvedValue(proposal("executing", null));
+    expect(await advance()).toMatchObject({
+      status: "awaiting_signature",
+      error: null,
+      nextAction: { type: "sign_in_provider", providerTransactionId: "proposal" },
+    });
+    expect(mocks.recordSigned).not.toHaveBeenCalled();
+    expect(mocks.submit).not.toHaveBeenCalled();
+  });
 
   it("waits for verified signing cancellation before declaring the expired operation failed", async () => {
     const binding = useExistingProposal();

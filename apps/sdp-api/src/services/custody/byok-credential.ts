@@ -40,30 +40,56 @@ export type ByokCredentialFields = ByokRegistration["fields"];
 export type ByokCredentialSecretFields =
   | z.infer<typeof privyAuthenticationSchema>
   | z.infer<typeof fireblocksAuthenticationSchema>;
+/** What is stored for a Fireblocks credential: its authentication plus the cluster's native asset. */
+const fireblocksStoredCredentialSchema = fireblocksAuthenticationSchema.extend({
+  assetId: z.enum(["SOL", "SOL_TEST"]),
+});
+type FireblocksStoredCredential = z.infer<typeof fireblocksStoredCredentialSchema>;
+
 const byokCredentialAuthenticationSchema = z.discriminatedUnion("provider", [
   privyAuthenticationSchema.extend({ provider: z.literal("privy") }),
-  fireblocksAuthenticationSchema.extend({
-    provider: z.literal("fireblocks"),
-    assetId: z.enum(["SOL", "SOL_TEST"]),
-  }),
+  fireblocksStoredCredentialSchema.extend({ provider: z.literal("fireblocks") }),
 ]);
 export type ByokCredentialAuthentication = z.infer<typeof byokCredentialAuthenticationSchema>;
 
-/** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form the Fireblocks sender imports. */
 export function credentialPayload(
   provider: ByokCustodyProvider,
   fields: ByokCredentialSecretFields,
   environment: SdpEnvironment | undefined
 ): Record<string, string> {
-  const parsed = (
-    provider === "privy" ? privyAuthenticationSchema : fireblocksAuthenticationSchema
-  ).safeParse(fields);
+  switch (provider) {
+    case "privy":
+      return parseCredentialFields(privyAuthenticationSchema, fields);
+    case "fireblocks":
+      return fireblocksPayload(
+        parseCredentialFields(fireblocksAuthenticationSchema, fields),
+        environment
+      );
+    default: {
+      const unhandled: never = provider;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
+}
+
+function parseCredentialFields<Schema extends z.ZodTypeAny>(
+  schema: Schema,
+  fields: ByokCredentialSecretFields
+): z.infer<Schema> {
+  const parsed = schema.safeParse(fields);
   if (!parsed.success) throw badRequest("Invalid provider credential fields");
-  if ("appId" in parsed.data) return parsed.data;
+  return parsed.data;
+}
+
+/** Accept PKCS#1 and PKCS#8 exports, then store the PKCS#8 form the Fireblocks sender imports. */
+function fireblocksPayload(
+  fields: z.infer<typeof fireblocksAuthenticationSchema>,
+  environment: SdpEnvironment | undefined
+): FireblocksStoredCredential {
   if (!environment) throw internalError("Project environment is required");
   let apiSecretPem: string;
   try {
-    const key = createPrivateKey(parsed.data.apiSecretPem.replace(/\\n/g, "\n"));
+    const key = createPrivateKey(fields.apiSecretPem.replace(/\\n/g, "\n"));
     if (key.asymmetricKeyType !== "rsa" || (key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048)
       throw new Error("Invalid RSA key");
     apiSecretPem = key.export({ type: "pkcs8", format: "pem" }).toString();
@@ -71,7 +97,7 @@ export function credentialPayload(
     throw badRequest("Fireblocks requires an unencrypted RSA private key in PEM format");
   }
   return {
-    ...parsed.data,
+    ...fields,
     apiSecretPem,
     assetId: CUSTODY_CLUSTER_CONFIG[CLUSTER_BY_SDP_ENVIRONMENT[environment]].fireblocks.nativeAsset,
   };
@@ -88,17 +114,32 @@ export function parseByokCredential(
   throw internalError("Custody credential payload is unavailable");
 }
 
-export function credentialDisplayMetadata(fields: ByokCredentialFields): {
+type CredentialDisplayMetadata = {
   appIdSuffix?: string;
   apiKeySuffix?: string;
   primaryVaultId?: string;
-} {
-  if ("appId" in fields)
-    return { appIdSuffix: fields.appId.length > 4 ? fields.appId.slice(-4) : undefined };
-  return {
-    apiKeySuffix: fields.apiKey.length > 4 ? fields.apiKey.slice(-4) : undefined,
-    primaryVaultId: fields.vaultAccountId,
-  };
+};
+
+export function credentialDisplayMetadata(
+  provider: ByokCustodyProvider,
+  fields: ByokCredentialFields
+): CredentialDisplayMetadata {
+  switch (provider) {
+    case "privy":
+      if (!("appId" in fields)) throw internalError("Privy credential fields are unavailable");
+      return { appIdSuffix: fields.appId.length > 4 ? fields.appId.slice(-4) : undefined };
+    case "fireblocks":
+      if (!("apiKey" in fields))
+        throw internalError("Fireblocks credential fields are unavailable");
+      return {
+        apiKeySuffix: fields.apiKey.length > 4 ? fields.apiKey.slice(-4) : undefined,
+        primaryVaultId: fields.vaultAccountId,
+      };
+    default: {
+      const unhandled: never = provider;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
+  }
 }
 
 export const byokCredentialCheckSchema = z.discriminatedUnion("status", [
@@ -120,15 +161,33 @@ export type ByokCredentialCheck = z.infer<typeof byokCredentialCheckSchema>;
 export async function checkByokCredential(
   credential: ByokCredentialAuthentication
 ): Promise<ByokCredentialCheck> {
-  if (credential.provider === "privy") {
-    const status = await checkPrivyCredential({
-      appId: credential.appId,
-      appSecret: credential.appSecret,
-    });
-    return status === "success"
-      ? { status, fingerprint: await getPrivyProviderAccountFingerprint(credential.appId) }
-      : { status };
+  switch (credential.provider) {
+    case "privy":
+      return checkPrivyByokCredential(credential);
+    case "fireblocks":
+      return checkFireblocksByokCredential(credential);
+    default: {
+      const unhandled: never = credential;
+      throw new Error(`Unhandled BYOK custody provider: ${String(unhandled)}`);
+    }
   }
+}
+
+async function checkPrivyByokCredential(
+  credential: Extract<ByokCredentialAuthentication, { provider: "privy" }>
+): Promise<ByokCredentialCheck> {
+  const status = await checkPrivyCredential({
+    appId: credential.appId,
+    appSecret: credential.appSecret,
+  });
+  return status === "success"
+    ? { status, fingerprint: await getPrivyProviderAccountFingerprint(credential.appId) }
+    : { status };
+}
+
+async function checkFireblocksByokCredential(
+  credential: Extract<ByokCredentialAuthentication, { provider: "fireblocks" }>
+): Promise<ByokCredentialCheck> {
   const result = await checkFireblocksCredential({
     apiKey: credential.apiKey,
     apiSecretPem: credential.apiSecretPem,
