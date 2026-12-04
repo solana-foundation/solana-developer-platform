@@ -1,6 +1,7 @@
 import { PAYMENT_TRANSFER_ID_PREFIX } from "@sdp/payments/ramps/shared";
 import type { SdpEnvironment } from "@sdp/types/api-keys";
 import type { CustodyProvider } from "@sdp/types/custody";
+import type { CustodyProposalProviderPhase } from "@sdp/types/custody-proposals";
 import type {
   PaymentTransferStatus,
   PaymentTransferType,
@@ -64,6 +65,12 @@ export interface PaymentTransferRow {
   audit_intent_id: string | null;
   created_at: string;
   updated_at: string;
+  /** The transfer's custody proposal, read in the same statement; null when it proposes none. */
+  proposal: {
+    phase: CustodyProposalProviderPhase;
+    providerStatus: string | null;
+    providerSubStatus: string | null;
+  } | null;
 }
 
 /** A transfer row the repository has proven is a ramp transfer. */

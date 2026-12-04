@@ -590,6 +590,7 @@ function buildObservedTransferRows(
         audit_intent_id: null,
         created_at: timestamp,
         updated_at: timestamp,
+        proposal: null,
       });
       continue;
     }
@@ -683,6 +684,7 @@ function buildObservedTransferRows(
         audit_intent_id: null,
         created_at: timestamp,
         updated_at: timestamp,
+        proposal: null,
       });
       continue;
     }
@@ -790,6 +792,7 @@ function buildObservedTransferRows(
       audit_intent_id: null,
       created_at: timestamp,
       updated_at: timestamp,
+      proposal: null,
     });
   }
 
