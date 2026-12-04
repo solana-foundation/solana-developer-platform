@@ -244,6 +244,5 @@
   "POST /v1/private-channels/withdrawals": "private_channels.execute",
   "POST /v1/projects/:_/api-keys": "api_keys.manage",
   "POST /v1/wallets": "wallets.manage",
-  "POST /v1/wallets/managed-signing/initialize-with-wallet": "wallets.configure",
   "POST /v1/wallets/signer-check": "wallets.execute"
 }

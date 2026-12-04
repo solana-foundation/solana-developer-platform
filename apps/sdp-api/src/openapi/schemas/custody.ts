@@ -9,7 +9,6 @@ import {
   connectionWalletOwnerSchema as connectionWalletOwnerSchemaBase,
   createManagedWalletSchema as createManagedWalletSchemaBase,
   deleteWalletSchema as deleteWalletSchemaBase,
-  initializeSigningSchema as initializeSigningSchemaBase,
   managedWalletOwnerSchema as managedWalletOwnerSchemaBase,
   signerCheckSchema as signerCheckSchemaBase,
   updateWalletSchema as updateWalletSchemaBase,
@@ -21,10 +20,6 @@ import {
   walletIdParamSchema,
   withOpenApi,
 } from "./base";
-
-export const initializeSigningRequestSchema = withOpenApi(initializeSigningSchemaBase, {
-  description: "Set up local signing for the project resolved from the request context.",
-});
 
 export const signerCheckRequestSchema = withOpenApi(signerCheckSchemaBase, {
   description:
@@ -109,22 +104,6 @@ export const updateCustodyWalletRequestSchema = updateWalletSchemaBase
     }),
   })
   .openapi({ description: "Update wallet request body." });
-
-export const initializeSigningResponseSchema = z
-  .object({
-    configId: z.string().openapi({
-      description: "Created wallet signing config ID.",
-      example: "cfg_example",
-    }),
-    publicKey: solanaAddressSchema.openapi({
-      description: "Public key of the provisioned root wallet.",
-    }),
-    walletId: walletIdParamSchema.openapi({
-      description: "Provider wallet ID of the provisioned root wallet: for `local`, its address.",
-      example: "7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU",
-    }),
-  })
-  .openapi({ description: "Wallet signing initialization result." });
 
 const custodyWalletOwnerConstraint = {
   oneOf: [
