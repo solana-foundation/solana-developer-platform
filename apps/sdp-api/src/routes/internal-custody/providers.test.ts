@@ -171,10 +171,12 @@ describe("internal custody providers", () => {
   });
 
   it("counts connections by lifecycle without listing them", async () => {
+    // The active seed passes through pending, and a project holds one unfinished Privy
+    // connection at a time, so it settles before the pending one is seeded.
+    await seedActiveConnection(PROJECT_ID, "own");
     await seedCredential();
     await seedUnfinishedConnection("ccon_setup_status_pending", "pending");
     await seedUnfinishedConnection("ccon_setup_status_failed", "failed");
-    await seedActiveConnection(PROJECT_ID, "own");
 
     expect(await privyStatus()).toEqual({
       provider: "privy",
