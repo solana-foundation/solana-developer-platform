@@ -171,6 +171,29 @@ it("pages back through older history until a View in Earn link's movement loads"
   expect(document.querySelectorAll('article[aria-current="true"]')).toHaveLength(1);
 });
 
+it("leaves a refreshed list on its newest page once the linked row has shown", async () => {
+  Element.prototype.scrollIntoView = vi.fn();
+  window.history.replaceState(null, "", "/?tab=movements&transaction=movement-old");
+  feed.operations = [operation("recent", "completed")];
+  feed.hasMore = true;
+  const view = render(<EarnCoreOperations onUpdated={vi.fn()} />);
+  await act(async () => {});
+  feed.operations = [
+    operation("recent", "completed"),
+    {
+      ...operation("old", "completed"),
+      resourceRef: { kind: "earn.movement", id: "movement-old" },
+    },
+  ];
+  await act(async () => view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />));
+  expect(feed.loadMore).toHaveBeenCalledOnce();
+
+  // A refresh drops the older row; the answered link pages no further.
+  feed.operations = [operation("recent", "completed")];
+  await act(async () => view.rerender(<EarnCoreOperations onUpdated={vi.fn()} />));
+  expect(feed.loadMore).toHaveBeenCalledOnce();
+});
+
 it("stops paging for a link that no loaded page holds once 20 pages are read", async () => {
   window.history.replaceState(null, "", "/?tab=movements&transaction=movement-missing");
   feed.hasMore = true;
