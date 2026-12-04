@@ -15834,7 +15834,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/get-payment-wall
 
 `GET /v1/payments/wallets/{walletId}/balances`
 
-Each SPL balance is what the wallet's associated token account for that mint holds; tokens in any other token account the wallet owns are not counted. If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets.
+If any SOL or SPL balance read fails, returns 503 instead of partial or zero balances. Optional minimumSlot requires confirmed account state at or after that Solana slot; the response acknowledges the bound in data.balanceReadContext.minimumSlot. Wallet lifecycle and provisioning are managed through /v1/wallets.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `wallets.read` action.
 
@@ -16413,7 +16413,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-
 
 `POST /v1/payments/transfers/execute`
 
-Requires an Idempotency-Key: a retry with the same key and request returns the original transfer instead of sending a second one. A 200 may return a processing transfer with its signature when broadcast or confirmation is still being reconciled; do not create a replacement transfer for that payment. A native SOL transfer is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when it pays less than the rent-exempt minimum to an address with no account or would leave the source wallet holding more than nothing but less than the minimum. When the source wallet's policy at its custody provider refuses to sign, the transfer fails with 422 `CUSTODY_POLICY_REFUSED` and nothing is signed or sent; the message names the provider whose policy to review. An SPL transfer spends only from the source wallet's associated token account for the mint, never from another token account it owns. When the source wallet holds less SOL, or less of the token in its associated token account, than the amount, the transfer fails with 400 `TRANSACTION_FAILED` and is recorded `failed` with that reason in `error`; a retry with the same Idempotency-Key returns the same error, so fund the wallet and send again with a new key. A source wallet with no associated token account for the token is refused earlier with 400 `BAD_REQUEST`.
+Requires an Idempotency-Key: a retry with the same key and request returns the original transfer instead of sending a second one. A 200 may return a processing transfer with its signature when broadcast or confirmation is still being reconciled; do not create a replacement transfer for that payment. A native SOL transfer is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when it pays less than the rent-exempt minimum to an address with no account or would leave the source wallet holding more than nothing but less than the minimum. When the source wallet's policy at its custody provider refuses to sign, the transfer fails with 422 `CUSTODY_POLICY_REFUSED` and nothing is signed or sent; the message names the provider whose policy to review. When the source wallet holds less SOL, or less of the token in its token account, than the amount, the transfer fails with 400 `TRANSACTION_FAILED` and is recorded `failed` with that reason in `error`; a retry with the same Idempotency-Key returns the same error, so fund the wallet and send again with a new key. A source wallet with no token account for the token is refused earlier with 400 `BAD_REQUEST`.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfers.execute` action.
 
@@ -18301,7 +18301,7 @@ Source: https://platform.solana.com/docs/reference/api/payments/execute-payment-
 
 `POST /v1/payments/transfer-batches/execute`
 
-Requires an Idempotency-Key: a retry with the same key and request returns the original batch without another on-chain submission. Recipient order does not change the request. A native SOL batch is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when a recipient whose address has no account gets less than the rent-exempt minimum (`details.recipientIndexes`) or the source wallet would be left holding more than nothing but less than the minimum (`details.sourceRemainder`). A token batch is refused with 409 `SPONSORED_RENT_OVER_CAP` when one recipient's new token account costs more rent than the sponsor funds in a transaction (`details.recipientIndex`). A recipient's counterparty account archived while the batch is being prepared returns 404, and one whose address changed returns 409 `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.counterpartyAccountIds`); either way nothing is written or sent, so the same request can be sent again. A token batch pays every recipient from the source wallet's associated token account for the mint; a source wallet with no associated token account for it is refused with 400 `BAD_REQUEST` before anything is written or sent. A chunk the source wallet cannot fund fails its recipients and transfer with the reason in `error` (the wallet does not have enough funds); the batch still returns 200. An `externalId` already used by a batch on the same project and source wallet never pays again: the same request from the same credential returns that batch, and any other returns `409 TRANSFER_BATCH_RUN_EXISTS` with its `batchId` in `error.details`. To finish a batch after a partial failure, call `POST /v1/payments/transfer-batches/{batchId}/retry`: it sends only the batch's `failed` recipients. Never resend the whole batch under a new Idempotency-Key, which pays the recipients that succeeded again.
+Requires an Idempotency-Key: a retry with the same key and request returns the original batch without another on-chain submission. Recipient order does not change the request. A native SOL batch is refused with 409 `AMOUNT_BELOW_RENT_MINIMUM`, before anything is written or sent, when a recipient whose address has no account gets less than the rent-exempt minimum (`details.recipientIndexes`) or the source wallet would be left holding more than nothing but less than the minimum (`details.sourceRemainder`). A token batch is refused with 409 `SPONSORED_RENT_OVER_CAP` when one recipient's new token account costs more rent than the sponsor funds in a transaction (`details.recipientIndex`). A recipient's counterparty account archived while the batch is being prepared returns 404, and one whose address changed returns 409 `TRANSFER_BATCH_DESTINATION_CHANGED` (`details.counterpartyAccountIds`); either way nothing is written or sent, so the same request can be sent again. A chunk the source wallet cannot fund fails its recipients and transfer with the reason in `error` (the wallet does not have enough funds); the batch still returns 200. An `externalId` already used by a batch on the same project and source wallet never pays again: the same request from the same credential returns that batch, and any other returns `409 TRANSFER_BATCH_RUN_EXISTS` with its `batchId` in `error.details`. To finish a batch after a partial failure, call `POST /v1/payments/transfer-batches/{batchId}/retry`: it sends only the batch's `failed` recipients. Never resend the whole batch under a new Idempotency-Key, which pays the recipients that succeeded again.
 
 Requires an [API key](/docs/developing-with-sdp/authentication) with the `transfer_batches.execute` action.
 
@@ -45332,11 +45332,14 @@ The Editor user cannot read policies, so this setup shows **Provider policy not
 verified**; ask an authorized operator to review the published policy.
 
 When SDP can read the policy, it checks Transfer, RAW and Program Call rules for
-the vault. Each needs a rule that requires approval, blocks, or is an `ALLOW`
-with a designated signer and limits. For Transfer the limit is whitelisted or
-named destinations; for RAW and Program Call it is a source naming this vault.
-A missing rule, or an `ALLOW` without those limits, shows **No provider policy
-detected**.
+the vault's Solana asset. A rule counts when it requires approval, blocks, or is
+an `ALLOW` with a designated signer and limits. For Transfer the limit is
+whitelisted or named destinations; for RAW and Program Call it is a source naming
+this vault. A missing Transfer rule, or any `ALLOW` without those limits, shows
+**No provider policy detected**.
+
+Fireblocks blocks RAW and Program Call requests no rule allows, so leaving those
+rules out does not raise the warning.
 
 A workspace that prefers automated verification can register the connection
 with an API user whose role may read the workspace's active policy, accepting
@@ -45406,7 +45409,8 @@ policies alone do not authorize program calls.
 
 SDP sends the complete transaction for approval, verifies the returned signature,
 then handles fee sponsorship and broadcast where applicable. Fireblocks does
-not broadcast these proposals. Off-chain message signing still requires RAW.
+not broadcast these proposals. SDP sends no RAW requests, and Fireblocks wallets
+cannot sign off-chain messages in SDP.
 
 Open the wallet's **Settings → Ownership → Prove ownership** and approve promptly
 in Fireblocks. SDP simulates the signed transaction without broadcasting.

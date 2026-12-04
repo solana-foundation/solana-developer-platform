@@ -321,7 +321,7 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     });
   });
 
-  it("reports missing coverage when a gated Transfer rule has no RAW or program-call rule beside it", async () => {
+  it("reports missing coverage when a bare program-call ALLOW sits beside a gated Transfer rule", async () => {
     vi.spyOn(globalThis, "fetch").mockImplementation(async (url) => {
       const path = new URL(String(url)).pathname;
       if (path === "/v1/tap/active_policy")
@@ -334,6 +334,13 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
                 src: { ids: [["*", "VAULT", "*"]] },
                 action: "2-TIER",
               },
+              {
+                type: "TRANSFER",
+                transactionType: "PROGRAM_CALL",
+                asset: "*",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "ALLOW",
+              },
             ],
           },
         });
@@ -342,8 +349,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
     const detail = await request(`/connections/${connected.connectionId}`);
-    // Recurring payments, batches and Earn sign as RAW or program calls, so a
-    // transfer rule alone does not cover the wallet.
+    // Recurring payments, batches and Earn sign as program calls, so a gated
+    // transfer rule does not cover an ungated program-call rule.
     expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
       status: "missing",
       reason: "no_policy",
@@ -435,6 +442,13 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
                 src: { ids: [["*", "VAULT", "*"]] },
                 action: "2-TIER",
               },
+              {
+                type: "TRANSFER",
+                transactionType: "RAW",
+                asset: "*",
+                src: { ids: [["*", "VAULT", "*"]] },
+                action: "ALLOW",
+              },
             ],
           },
         });
@@ -444,8 +458,8 @@ describe("Fireblocks BYOK lifecycle on experimental", () => {
     const connected = await connect();
     await inSandboxScope(() => checkDueProviderPolicies(testEnv));
     const detail = await request(`/connections/${connected.connectionId}`);
-    // The Transfer verdict is unknown without the catalogue, but no RAW or
-    // Program Call rule exists, which no catalogue read can revise.
+    // The Transfer verdict is unknown without the catalogue, but the bare RAW
+    // ALLOW is proven, which no catalogue read can revise.
     expect((await detail.json()).data.connection.providerPolicy).toMatchObject({
       status: "missing",
       reason: "no_policy",
