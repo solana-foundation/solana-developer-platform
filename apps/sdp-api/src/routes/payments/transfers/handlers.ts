@@ -1108,6 +1108,23 @@ function compareTransferRows(
   return createdAtComparison || right.id.localeCompare(left.id);
 }
 
+async function failUnauditedTransfer(
+  c: AppContext,
+  transfer: TransferRow,
+  proposing: boolean,
+  cause: unknown
+): Promise<void> {
+  const error = "Audit ledger admission failed before execution";
+  const failureCode = cause instanceof AppError ? cause.code : "INTERNAL_ERROR";
+  // A proposing payment's proposal fails with it, or recovery would keep polling for it.
+  if (proposing)
+    await refuseUnsentTransfer(requestProposalLedger(c), transfer, {
+      error,
+      providerData: executionFailureData(failureCode),
+    });
+  else await updateTransferRecord(c, transfer, { status: "failed", error, failureCode });
+}
+
 async function executeProposedTransfer(
   c: AppContext,
   transfer: TransferRow,
@@ -1361,17 +1378,7 @@ export async function createTransfer(c: ValidatedBodyContext<typeof createTransf
     // so the ledger refusal cannot mint an unaudited, replayable transfer; an
     // off-ramp deposit goes back to awaiting it instead.
     if (await releaseUnsentRampDeposit(c, transfer, error)) throw error;
-    const failure = {
-      error: "Audit ledger admission failed before execution",
-      failureCode: error instanceof AppError ? error.code : "INTERNAL_ERROR",
-    } as const;
-    // A proposing payment's proposal fails with it, or recovery would keep polling for it.
-    if (execution.kind === "transfer_proposer")
-      await refuseUnsentTransfer(requestProposalLedger(c), transfer, {
-        error: failure.error,
-        providerData: executionFailureData(failure.failureCode),
-      });
-    else await updateTransferRecord(c, transfer, { status: "failed", ...failure });
+    await failUnauditedTransfer(c, transfer, execution.kind === "transfer_proposer", error);
     throw error;
   }
   if (execution.kind === "transfer_proposer")
