@@ -64,6 +64,7 @@ export interface OperationListFilters {
   ownerAddress?: string;
   walletId?: string;
   positionId?: string;
+  movementId?: string;
   operationIds?: readonly string[];
   allowedWalletIds?: readonly string[];
 }
@@ -673,6 +674,19 @@ export function createOperationsRepository(db: DatabaseClient) {
             WHERE operations.resource_ref ->> 'kind' = 'earn.withdrawal_request'
               AND ${scopedReference("request", "resource_ref")}))`);
         values.push(...Array.from({ length: 5 }, () => input.positionId));
+      }
+      if (input.movementId !== undefined) {
+        // A direct movement is its operation's own resource. A queued payout's movement
+        // belongs to the withdrawal whose provider request it settled.
+        filters.push(`((resource_ref ->> 'kind' = 'earn.movement' AND resource_ref ->> 'id' = ?)
+          OR (resource_ref ->> 'kind' = 'earn.withdrawal_request' AND EXISTS (
+            SELECT 1 FROM earn_movements movement
+            WHERE movement.id = ?
+              AND movement.withdrawal_request_id = operations.resource_ref ->> 'id'
+              AND movement.organization_id = operations.organization_id
+              AND movement.project_id = operations.project_id
+              AND movement.environment = operations.environment)))`);
+        values.push(input.movementId, input.movementId);
       }
       if (input.before !== null) {
         filters.push("(created_at, id) < (?, ?)");

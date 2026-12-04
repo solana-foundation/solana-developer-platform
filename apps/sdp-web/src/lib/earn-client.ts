@@ -64,6 +64,7 @@ export interface EarnOperationsQuery {
   ownerAddress?: string;
   walletId?: string;
   positionId?: string;
+  movementId?: string;
   limit?: number;
   cursor?: string;
 }
