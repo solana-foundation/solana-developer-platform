@@ -21,11 +21,8 @@ interface CustodyWalletFields {
   createdAt: string;
 }
 
-export type CustodyWallet = CustodyWalletFields &
-  (
-    | { custodyConfigId: string; custodyConnectionId?: never }
-    | { custodyConfigId?: never; custodyConnectionId: string }
-  );
+/** A custody wallet: BYOK when it names a Connection, Managed when it does not. */
+export type CustodyWallet = CustodyWalletFields & { custodyConnectionId?: string };
 
 export interface CustodyConfigWallet extends CustodyWalletFields {
   custodyConfigId: string;

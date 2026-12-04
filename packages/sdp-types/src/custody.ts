@@ -545,8 +545,8 @@ export const INACTIVE_CUSTODY_CONFIG_STATUSES: readonly InactiveCustodyConfigSta
 export type CustodyWalletStatus = "active" | "inactive";
 
 /**
- * The provider account a new custody wallet lives under: the project's Managed
- * config for a provider, or a BYOK connection. Exactly one is named.
+ * The provider account a new custody wallet lives under: SDP's Managed account
+ * for a provider, or a BYOK connection. Exactly one is named.
  */
 export type CustodyWalletOwnerTarget =
   | { provider: CustodyProvider; connectionId?: never }
@@ -568,20 +568,9 @@ export interface SignerCheckRequest {
   walletId?: string;
 }
 
-export interface CustodyConfigSummary {
-  id: string;
-  organizationId: string;
-  projectId: string | null;
-  provider: CustodyProvider;
-  status: CustodyConfigStatus;
-  createdAt: string;
-}
-
-export type CustodyWalletOwner =
-  | { custodyConfigId: string; custodyConnectionId?: never }
-  | { custodyConfigId?: never; custodyConnectionId: string };
-
-export type CustodyWalletSummary = CustodyWalletOwner & {
+export interface CustodyWalletSummary {
+  /** Present for a BYOK wallet; absent for a Managed one. */
+  custodyConnectionId?: string;
   id: string;
   provider?: CustodyProvider;
   isRuntimeExecutionAllowed: boolean;
@@ -592,7 +581,7 @@ export type CustodyWalletSummary = CustodyWalletOwner & {
   status: CustodyWalletStatus;
   createdAt: string;
   balances?: CustodyWalletTokenBalance[];
-};
+}
 
 export interface CustodyWalletBalance {
   token: "SOL";
@@ -647,10 +636,6 @@ export interface CustodyWalletByIdResponse {
 
 export interface CustodyWalletMetadataResponse {
   wallet: CustodyWalletMetadata;
-}
-
-export interface CustodyConfigsResponse {
-  configs: CustodyConfigSummary[];
 }
 
 export interface DeleteWalletResponse {

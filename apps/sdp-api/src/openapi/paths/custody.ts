@@ -16,7 +16,6 @@ import {
 } from "@/routes/internal-custody/fireblocks/proposals/schemas";
 import { declaredIdempotencyHeaders, errorResponses, jsonContent } from "./helpers";
 import {
-  custodyConfigsResponse,
   custodyDeleteWalletResponse,
   custodySignerCheckResponse,
   custodyWalletAggregateResponse,
@@ -108,7 +107,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
     summary: "Create wallet",
     operationId: "createWallet",
     description:
-      "Provisions a new wallet under exactly one provider account: the project's Managed config for `provider`, or the Custody Connection named by `connectionId`. A body naming both, or neither, is rejected with `400`. The project's first create for a Managed provider also sets up that provider's Managed config, under the same checks setup runs.\n\n" +
+      "Provisions a new wallet under exactly one provider account: SDP's Managed account for `provider`, or the Custody Connection named by `connectionId`. A body naming both, or neither, is rejected with `400`. A Managed wallet's response carries no `custodyConnectionId`; a BYOK wallet's carries its Connection.\n\n" +
       "With an `Idempotency-Key`, SDP never records a second wallet for one key: a retry returns the wallet an earlier attempt recorded, even after the 24-hour key window. A provider that accepts a request id also receives one derived from the key.\n\n" +
       "On a provider that dedupes on the request id, a `5xx` is not stored: a same-key retry runs again and gets back the wallet the first attempt made, even when SDP failed to record it, for as long as the provider keeps the request id (permanently, or for 24 hours; the Idempotency guide lists each provider). On any other provider a failure is stored as a `503`, and a new key is a new provider request. A `503` can mean the provider created the wallet before the error. With a provider that accepts no request id, a failure that left no SDP wallet row makes even the same key a new provider request after 24 hours. Before any retry after an ambiguous failure, whatever the key, check `GET /v1/wallets` and, if the wallet is not there, the provider account.\n\n" +
       "The provider request id and the recorded-wallet lookup both include the credential. After an API key rotation, once the key's 24-hour record has expired, the same key under the new credential is a new provider request and can create a second wallet: list wallets with `GET /v1/wallets` and check the provider account before retrying a create.",
@@ -128,7 +127,7 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
       ...errorResponses(errorResponseSchema, [400, 401, 404, 409, 422, 500, 503]),
       403: {
         description:
-          "Forbidden: the caller lacks the route's action or the API key is wallet-scoped, or the provider account was refused. A refusal's details.reason names the failed check: custody_mode_not_allowed when provider names a Managed config in a Production project (Production is BYOK only: create the wallet in a Custody Connection with connectionId), custody_provider_not_in_release_channel, or provider_not_entitled.",
+          "Forbidden: the caller lacks the route's action or the API key is wallet-scoped, or the provider account was refused. A refusal's details.reason names the failed check: custody_mode_not_allowed when provider names a Managed provider in a Production project (Production is BYOK only: create the wallet in a Custody Connection with connectionId), custody_provider_not_in_release_channel, or provider_not_entitled.",
         content: jsonContent(errorResponseSchema),
       },
     },
@@ -161,30 +160,12 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
 
   registry.registerPath({
     method: "get",
-    path: "/v1/wallets/managed-signing/configurations",
-    tags: ["Wallets"],
-    summary: "List managed signing configurations",
-    operationId: "listWalletConfigs",
-    description:
-      "Returns the active Config-owned wallet signing configurations for the requested scope, one per provider.",
-    security: [{ apiKeyAuth: [] }],
-    responses: {
-      200: {
-        description: "Wallet signing configurations",
-        content: jsonContent(custodyConfigsResponse),
-      },
-      ...errorResponses(errorResponseSchema, [401, 403, 500]),
-    },
-  });
-
-  registry.registerPath({
-    method: "get",
     path: "/v1/wallets",
     tags: ["Wallets"],
     summary: "List wallets",
     operationId: "listWallets",
     description:
-      "Lists active wallets under active Config and Connection owners, oldest first. Provider narrows the list to one custody provider.",
+      "Lists active Managed wallets and active wallets under active Custody Connections, oldest first. Provider narrows the list to one custody provider.",
     security: [{ apiKeyAuth: [] }],
     request: {
       query: z.object({
