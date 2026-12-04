@@ -21,7 +21,6 @@ export async function reconcileFireblocksProposals(env: Env): Promise<void> {
   const db = getDb(env);
   const queue = new FireblocksReconciliationRepository(db);
   const ledger = systemProposalLedger(env);
-  await queue.adoptLegacySigning(environment, FIREBLOCKS_RECONCILIATION_LIMIT);
   const candidates = await queue.list(environment, FIREBLOCKS_RECONCILIATION_LIMIT);
   const results = await mapSettledWithConcurrency(
     candidates,

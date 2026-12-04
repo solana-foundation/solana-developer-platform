@@ -74,8 +74,8 @@ const UNALERTED_STATES_SQL = CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES.map
   (state) => `'${state}'`
 ).join(", ");
 const WORKER_INTERVAL_MS = 60_000;
-// A status read or authority wake may adopt a payment before its creator has
-// claimed submission. Only recovery waits; the create transition stays immediate.
+// A status read may create a payment's proposal before its creator has claimed
+// submission. Only recovery waits; the create transition stays immediate.
 const SUBMISSION_GRACE_SQL = `(cp.provider_phase <> '${INITIAL_STATE.providerPhase}' OR pt.created_at <= ?)`;
 
 function recoveryScopeWhere(input: CustodyProposalRecoveryScope): {
@@ -104,7 +104,7 @@ export function createPostgresCustodyProposalsRepository(
   db: DatabaseExecutor,
   tenantScope?: TenantScope
 ): CustodyProposalsRepository {
-  const assertScope = (identity: CustodyProposalIdentity): void => {
+  const assertScope = (identity: Pick<CustodyProposalIdentity, "organizationId" | "projectId">) => {
     if (tenantScope) assertTenantClaim(tenantScope, identity, "CustodyProposalsRepository");
   };
   const assertSystem = (operation: string): void => {
@@ -125,6 +125,24 @@ export function createPostgresCustodyProposalsRepository(
   };
   return {
     getForTransfer,
+    async listForWallet(input) {
+      assertScope(input);
+      const rows = await db.queryMany(
+        `SELECT * FROM custody_proposals
+          WHERE organization_id = ? AND project_id = ? AND custody_wallet_id = ?
+            AND kind = 'transfer' AND provider = ? AND status = 'active'
+          ORDER BY created_at DESC, id DESC LIMIT ? OFFSET ?`,
+        [
+          input.organizationId,
+          input.projectId,
+          input.custodyWalletId,
+          z.enum(CUSTODY_PROVIDERS).parse(input.provider),
+          z.number().int().positive().max(1000).parse(input.limit),
+          z.number().int().nonnegative().parse(input.offset),
+        ]
+      );
+      return rows.map(mapProposal);
+    },
     async ensureForTransfer(input) {
       const identity = {
         transferId: input.transfer.id,
@@ -176,41 +194,7 @@ export function createPostgresCustodyProposalsRepository(
       );
       if (!existing)
         throw new Error("Custody proposal payment or immutable binding does not match");
-      const current = mapProposal(existing);
-      // During rolling deployment an older image may claim submission after
-      // this image adopted the unsent intent. Absorb only that forward fact;
-      // never replace a canonical refusal, observed state or terminal outcome.
-      if (
-        current.state.providerPhase === "unsent" &&
-        current.state.authorizationState === "authorized" &&
-        state.providerPhase !== "unsent"
-      ) {
-        const synchronized = await db.queryOne(
-          `UPDATE custody_proposals cp
-              SET ${STATE_COLUMNS.map((column) => `${column} = ?`).join(", ")},
-                  version = version + 1, updated_at = ?
-            WHERE cp.payment_transfer_id = ? AND cp.organization_id = ? AND cp.project_id = ?
-              AND cp.version = ? AND cp.status = 'active'
-              AND cp.provider_phase = '${INITIAL_STATE.providerPhase}' AND cp.authorization_state = '${INITIAL_STATE.authorizationState}'
-              AND EXISTS (SELECT 1 FROM payment_transfers pt WHERE pt.id = cp.payment_transfer_id
-                AND (pt.provider_reference IS NOT NULL
-                  OR pt.provider_data->>'fireblocksSubmissionStartedAt' IS NOT NULL
-                  OR pt.status <> 'processing'))
-            RETURNING cp.*`,
-          [
-            ...stateValues(state),
-            now,
-            identity.transferId,
-            identity.organizationId,
-            identity.projectId,
-            current.version,
-          ]
-        );
-        if (synchronized) return mapProposal(synchronized);
-        const fresh = await getForTransfer(identity);
-        if (fresh) return fresh;
-      }
-      return current;
+      return mapProposal(existing);
     },
     async transition(input) {
       assertScope(input);

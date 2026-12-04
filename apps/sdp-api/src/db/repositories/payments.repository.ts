@@ -234,13 +234,6 @@ type GetTransferByProviderReferenceInput = {
 );
 
 export interface PaymentsRepository {
-  /** Exactly one provider submission attempt per durable Fireblocks intent. */
-  claimFireblocksTransferSubmission(input: {
-    transferId: string;
-    organizationId: string;
-    projectId: string;
-    now: string;
-  }): Promise<PaymentTransferRow | null>;
   createTransfer(input: CreatePaymentTransferInput): Promise<PaymentTransferRow | null>;
   /**
    * Claims an awaiting off-ramp row for its crypto deposit transaction through
