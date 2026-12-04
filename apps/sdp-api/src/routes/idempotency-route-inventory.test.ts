@@ -49,7 +49,7 @@ const EXEMPT = {
   "POST /internal/dashboard/custody/connections/:connectionId/complete-installation": CONNECTION,
   "POST /internal/dashboard/custody/connections/:connectionId/deactivate": CONNECTION,
   "POST /internal/dashboard/wallets/:walletId/faucet":
-    "dashboard-internal devnet faucet: airdrops free devnet SOL and stores nothing, so each press is a new airdrop",
+    "dashboard-internal devnet faucet: airdrops free devnet SOL, or asks an issuer faucet for test stablecoins under a one-hour claim per wallet and token that refuses a repeat, so a key would add nothing",
   "POST /pay/:token/tx":
     "public and unauthenticated (no organization to scope a key to); the payment request token is the unit of retry",
   "POST /v1/payments/transfer-batches/estimate": "read-only estimate; moves and stores nothing",

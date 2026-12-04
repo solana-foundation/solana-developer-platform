@@ -28,7 +28,8 @@ internalWallets.post(
   validateBody(walletFaucetSchema),
   authorize(authorizeWalletFaucet),
   // One press can walk the devnet pool and poll its status: the org ceiling
-  // keeps one tenant from draining the shared faucet providers.
+  // keeps one tenant from draining the shared faucet providers. The handler
+  // also meters issuer drips per wallet and asset.
   meteredQuota({ name: "wallet-faucet", actorMax: 5, orgMax: 20 }),
   requestWalletFaucet
 );
