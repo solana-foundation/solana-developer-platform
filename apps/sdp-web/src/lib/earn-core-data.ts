@@ -164,9 +164,11 @@ export function useEarnOperations() {
   const key = earnQueryKeys.operations();
   const pagingKey = earnQueryKeys.operationsPaging();
   const { data: paging } = useSWR<EarnOperationsPaging>(pagingKey, null);
-  // These private keys are written only with the typed feed and paging below or the action
-  // callback.
+  // SAFETY: `key` is private to the feed: this hook's fetcher and mutations and the action
+  // callback write it, always with an EarnOperationsFeed.
   const currentFeed = () => cache.get(key)?.data as EarnOperationsFeed | undefined;
+  // SAFETY: `pagingKey` is private to this hook and written only through `updatePaging`, which
+  // stores an EarnOperationsPaging.
   const currentPaging = () =>
     (cache.get(pagingKey)?.data as EarnOperationsPaging | undefined) ?? IDLE_PAGING;
   const updatePaging = (next: (current: EarnOperationsPaging) => EarnOperationsPaging) =>
