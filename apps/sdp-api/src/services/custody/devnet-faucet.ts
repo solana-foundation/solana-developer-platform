@@ -19,14 +19,7 @@ import {
   solToLamports,
 } from "@solana/kit";
 import { z } from "zod";
-import {
-  AppError,
-  forbidden,
-  providerNotConfigured,
-  rateLimited,
-  serviceUnavailable,
-  solanaRpcError,
-} from "@/lib/errors";
+import { AppError, forbidden, solanaRpcError } from "@/lib/errors";
 import { fetchProviderJson } from "@/lib/provider-json";
 import { getLogger } from "@/runtime/logger";
 
@@ -132,12 +125,24 @@ export async function requestDevnetStablecoinDrip(
   return { asset, status: "requested" };
 }
 
-function circleFaucetUnavailable() {
-  return providerNotConfigured("Circle's faucet API is not available on this deployment.");
+function circleFaucetUnavailable(): AppError {
+  return new AppError(
+    "PROVIDER_NOT_CONFIGURED",
+    "Circle's faucet API is not available on this deployment.",
+    { reason: ISSUER_FAUCET_NOT_SENT_REASON }
+  );
 }
 
-/** Why an issuer drip failed: a timed-out drip may still arrive, so its meter claim stands. */
-export const ISSUER_FAUCET_TIMEOUT_REASON = "issuer_timeout";
+/**
+ * `details.reason` when SDP cannot tell whether the issuer sent the drip (no answer, a cut
+ * connection, an unreadable acceptance): the tokens may still arrive.
+ */
+export const ISSUER_FAUCET_UNKNOWN_REASON = "issuer_outcome_unknown";
+/**
+ * `details.reason` when the issuer surely sent nothing: it answered a refusal, or SDP never
+ * called it. Only this gives a wallet's drip hour back.
+ */
+export const ISSUER_FAUCET_NOT_SENT_REASON = "issuer_not_sent";
 
 /**
  * One POST to an issuer's faucet; a 2xx (Circle's is an empty 204) is acceptance. The shared
@@ -164,40 +169,52 @@ async function postIssuerFaucet(
   }
 }
 
-/** Maps the provider client's PROVIDER_UNAVAILABLE onto what the faucet's caller can act on. */
+/** The HTTP status the provider client records when the issuer answered at all. */
+const providerStatusSchema = z.number().int();
+
+/**
+ * Maps the provider client's PROVIDER_UNAVAILABLE onto what the faucet's caller can act on. Only
+ * an issuer's non-2xx answer is a refusal; anything else leaves the drip's fate unknown.
+ */
 function issuerFaucetRefusal(
   issuer: "circle" | "paxos",
   asset: WalletStablecoinFaucetAsset,
   error: unknown
 ): AppError {
-  if (!(error instanceof AppError) || error.code !== "PROVIDER_UNAVAILABLE") {
-    return serviceUnavailable("The token's faucet could not be reached. Try again later.");
-  }
-  const status = error.details?.providerStatus;
-  const reason = error.details?.reason;
+  const details = error instanceof AppError ? error.details : undefined;
+  const status = providerStatusSchema.safeParse(details?.providerStatus).data;
   getLogger().warn(
-    { event: "wallet_faucet_issuer_refused", issuer, asset, http_status: status, reason },
+    {
+      event: "wallet_faucet_issuer_refused",
+      issuer,
+      asset,
+      http_status: status,
+      reason: details?.reason,
+    },
     "Issuer faucet refused the drip"
   );
+  if (status === undefined || (status >= 200 && status < 300)) {
+    return new AppError(
+      "SERVICE_UNAVAILABLE",
+      "The token's faucet did not answer. The tokens may still arrive, so check the balance before trying again.",
+      { reason: ISSUER_FAUCET_UNKNOWN_REASON }
+    );
+  }
   if (issuer === "circle" && (status === 401 || status === 403)) {
     return circleFaucetUnavailable();
   }
   if (status === 429) {
-    return rateLimited(
-      "The token's faucet has sent this wallet its limit for now. Try again later."
-    );
-  }
-  if (reason === "TimeoutError") {
     return new AppError(
-      "SERVICE_UNAVAILABLE",
-      "The token's faucet did not answer in time. The tokens may still arrive, so check the balance before trying again.",
-      { reason: ISSUER_FAUCET_TIMEOUT_REASON }
+      "RATE_LIMITED",
+      "The token's faucet has sent this wallet its limit for now. Try again later.",
+      { reason: ISSUER_FAUCET_NOT_SENT_REASON }
     );
   }
-  if (status === undefined) {
-    return serviceUnavailable("The token's faucet could not be reached. Try again later.");
-  }
-  return serviceUnavailable("The token's faucet refused the request. Try again later.");
+  return new AppError(
+    "SERVICE_UNAVAILABLE",
+    "The token's faucet refused the request. Try again later.",
+    { reason: ISSUER_FAUCET_NOT_SENT_REASON }
+  );
 }
 
 function assertDevnetScope(): void {

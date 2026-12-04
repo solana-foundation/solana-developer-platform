@@ -11,6 +11,7 @@ import type {
 import { isIdempotencyErrorCode } from "@sdp/types/idempotency";
 import { decimalFixedPointToNumber, lamports, lamportsToSol } from "@solana/kit";
 import { revalidatePath } from "next/cache";
+import { z } from "zod";
 import { getTranslations } from "@/i18n/server";
 import {
   type ApiAnswer,
@@ -431,8 +432,13 @@ export async function requestDevnetFaucetAction(
   }
 }
 
-/** The API's reason for an issuer drip that timed out: the tokens may still arrive. */
-const ISSUER_TIMEOUT_REASON = "issuer_timeout";
+/** The API's reason when the issuer may or may not have sent the drip: the tokens may still arrive. */
+const ISSUER_OUTCOME_UNKNOWN_REASON = "issuer_outcome_unknown";
+
+/** The one field of an sdp-api error body this action reads. */
+const faucetErrorBodySchema = z.object({
+  error: z.object({ details: z.object({ reason: z.string() }).partial().optional() }),
+});
 
 function toFaucetActionError(
   error: unknown,
@@ -447,11 +453,11 @@ function toFaucetActionError(
       retryLater: true,
     };
   }
-  const isIssuerTimeout = status === 503 && errorReason(error) === ISSUER_TIMEOUT_REASON;
+  const isOutcomeUnknown = status === 503 && errorReason(error) === ISSUER_OUTCOME_UNKNOWN_REASON;
   return {
     status: "error",
     message: message.trim() || t("DashboardCustody.requestFailed"),
-    retryLater: isIssuerTimeout,
+    retryLater: isOutcomeUnknown,
   };
 }
 
@@ -460,10 +466,11 @@ function errorReason(error: unknown): string | undefined {
   if (!(error instanceof Error)) return undefined;
   const body = /^SDP API request failed \(\d+\):\s*([\s\S]*)$/.exec(error.message)?.[1];
   if (!body) return undefined;
+  let json: unknown;
   try {
-    const reason: unknown = JSON.parse(body)?.error?.details?.reason;
-    return typeof reason === "string" ? reason : undefined;
+    json = JSON.parse(body);
   } catch {
     return undefined;
   }
+  return faucetErrorBodySchema.safeParse(json).data?.error.details?.reason;
 }

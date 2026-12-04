@@ -341,14 +341,14 @@ describe("requestDevnetFaucetAction", () => {
     });
   });
 
-  it("marks an issuer timeout as try later, keeping the API's message", async () => {
+  it("marks an issuer outcome SDP cannot know as try later, keeping the API's message", async () => {
     client.fetch.mockRejectedValue(
       new Error(
         `SDP API request failed (503): ${JSON.stringify({
           error: {
             code: "SERVICE_UNAVAILABLE",
             message: "The tokens may still arrive.",
-            details: { reason: "issuer_timeout" },
+            details: { reason: "issuer_outcome_unknown" },
           },
         })}`
       )
