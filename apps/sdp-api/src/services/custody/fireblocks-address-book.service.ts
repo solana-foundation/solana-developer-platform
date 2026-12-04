@@ -32,12 +32,14 @@ export interface FireblocksDestinationResult {
   state: DestinationState;
   assetId: string;
 }
-function transferProposer(handle: CustodyTransferHandle): CustodyTransferProposer {
+function destinationAdvisor(
+  handle: CustodyTransferHandle
+): Pick<CustodyTransferProposer, "checkDestination"> {
   switch (handle.kind) {
     case "signer":
       throw badRequest("An active Fireblocks BYOK wallet is required");
     case "transfer_proposer":
-      return handle.proposer;
+      return { checkDestination: handle.proposer.checkDestination };
     default: {
       const unhandled: never = handle;
       throw new Error(`Unhandled transfer handle: ${JSON.stringify(unhandled)}`);
@@ -58,7 +60,7 @@ async function resolveFireblocksDestinationContext(
     { organizationId, projectId, custodyWalletId: input.walletId },
     "payments.transfer"
   );
-  const advisor = transferProposer(handle);
+  const advisor = destinationAdvisor(handle);
   const [account, contact] = await Promise.all([
     createCounterpartyAccountsRepository(
       c.env,
