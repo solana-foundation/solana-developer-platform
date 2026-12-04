@@ -66,11 +66,14 @@ The Editor user cannot read policies, so this setup shows **Provider policy not
 verified**; ask an authorized operator to review the published policy.
 
 When SDP can read the policy, it checks Transfer, RAW and Program Call rules for
-the vault. Each needs a rule that requires approval, blocks, or is an `ALLOW`
-with a designated signer and limits. For Transfer the limit is whitelisted or
-named destinations; for RAW and Program Call it is a source naming this vault.
-A missing rule, or an `ALLOW` without those limits, shows **No provider policy
-detected**.
+the vault's Solana asset. A rule counts when it requires approval, blocks, or is
+an `ALLOW` with a designated signer and limits. For Transfer the limit is
+whitelisted or named destinations; for RAW and Program Call it is a source naming
+this vault. A missing Transfer rule, or any `ALLOW` without those limits, shows
+**No provider policy detected**.
+
+Fireblocks blocks RAW and Program Call requests no rule allows, so leaving those
+rules out does not raise the warning.
 
 A workspace that prefers automated verification can register the connection
 with an API user whose role may read the workspace's active policy, accepting
