@@ -422,7 +422,6 @@
     "playgroundListWallets": "Liệt kê Wallets",
     "playgroundListWalletConfigs": "Liệt kê cấu hình Wallet",
     "playgroundGetWallet": "Lấy Wallet",
-    "playgroundGetWalletPublicKey": "Lấy khóa công khai Wallet",
     "playgroundAggregateBalances": "Gộp số dư Wallet",
     "playgroundCreateWallet": "Tạo Wallet",
     "playgroundSignerCheck": "Kiểm tra Signer",

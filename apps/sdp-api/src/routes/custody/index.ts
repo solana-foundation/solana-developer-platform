@@ -18,7 +18,6 @@ import {
   createWallet,
   deleteWallet,
   findCustodyWalletCreateReplay,
-  getPublicKey,
   getWalletAggregate,
   getWalletById,
   listWallets,
@@ -85,5 +84,4 @@ wallets.post(
 // Read wallets
 wallets.get("/", requireAction("wallets.read"), listWallets);
 wallets.get("/balances/aggregate", requireAction("wallets.read"), getWalletAggregate);
-wallets.get("/public-key", requireAction("wallets.read"), getPublicKey);
 wallets.get("/:walletId", requireAction("wallets.read"), getWalletById);

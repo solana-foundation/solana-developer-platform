@@ -4,7 +4,6 @@ import { z } from "zod";
 import { errorResponseSchema, walletIdParamSchema } from "@/openapi/schemas/base";
 import {
   createCustodyWalletRequestSchema,
-  custodyPublicKeyResponseSchema,
   deleteWalletRequestSchema,
   orgCustodyProviderSchema,
   signerCheckRequestSchema,
@@ -203,29 +202,6 @@ export function registerCustodyPaths(registry: OpenAPIRegistry) {
         content: jsonContent(custodyWalletAggregateResponse),
       },
       ...errorResponses(errorResponseSchema, [400, 401, 403, 409, 500, 503]),
-    },
-  });
-
-  registry.registerPath({
-    method: "get",
-    path: "/v1/wallets/public-key",
-    tags: ["Wallets"],
-    summary: "Get wallet public key",
-    operationId: "getWalletPublicKey",
-    description:
-      "Returns the persisted public key for an exact active walletId. walletId is required (400 without it); an API key with selected wallets gets 404 for a wallet it does not list. Resolution is DB-backed only.",
-    security: [{ apiKeyAuth: [] }],
-    request: {
-      query: z.object({
-        walletId: walletIdParamSchema,
-      }),
-    },
-    responses: {
-      200: {
-        description: "Wallet public key",
-        content: jsonContent(custodyPublicKeyResponseSchema),
-      },
-      ...errorResponses(errorResponseSchema, [400, 401, 403, 404, 409, 500]),
     },
   });
 

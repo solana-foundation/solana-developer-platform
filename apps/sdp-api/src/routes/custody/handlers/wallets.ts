@@ -49,10 +49,7 @@ import { withIssuedTokenLabels } from "@/routes/payments/token-accounts";
 import { resolveIssuedTokenLabelsByMint } from "@/routes/payments/token-labels";
 import { getLogger } from "@/runtime/logger";
 import { AuditService } from "@/services/audit.service";
-import {
-  CustodyRuntimeTargets,
-  type CustodyRuntimeWalletProjection,
-} from "@/services/custody/signing/custody-runtime-target";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import * as signingServiceModule from "@/services/custody/signing.service";
 import { assertCustodyProviderCanDeleteWallet } from "@/services/custody-provider-lifecycle.service";
 import {
@@ -61,7 +58,6 @@ import {
   attachTokenSymbolsToBalanceMap,
   attachUsdValuesToBalances,
 } from "@/services/helius-das.service";
-import { assertCustodyProviderAvailable } from "@/services/provider-availability.service";
 import type { CustodyWalletIdempotency } from "@/services/stores/custody-config.store";
 import { CustodyPolicyStore } from "@/services/stores/custody-policy.store";
 
@@ -631,60 +627,3 @@ export const getWalletById = async (c: AppContext) => {
   return success(c, response);
 };
 
-/**
- * Refuses a persisted wallet whose (provider, custody mode) pair the release channel
- * leaves out, for read paths that answer from the wallet row and build no adapter.
- * A Connection wallet is BYOK custody, a Config wallet Managed.
- *
- * @param c - Request context carrying the release channel.
- * @param wallet - The operational wallet about to be answered from.
- * @throws 403 when the pair is outside the release channel.
- */
-function assertWalletInReleaseChannel(c: AppContext, wallet: CustodyRuntimeWalletProjection): void {
-  assertCustodyProviderAvailable(
-    c.env,
-    wallet.provider,
-    wallet.custodyConnectionId ? "byok" : "managed"
-  );
-}
-
-export const getPublicKey = async (c: AppContext) => {
-  const actor = resolveActor(c);
-  const auth = getAuth(c);
-  const projectId = requireProjectId(c);
-  const requestedWalletId = c.req.query("walletId");
-
-  const signingService = signingServiceModule.createSigningService(c.env, getRequestTenantScope(c));
-  const runtimeTargets = new CustodyRuntimeTargets(getDb(c.env), c.env);
-
-  try {
-    const walletId = requestedWalletId?.trim();
-    if (!walletId) {
-      throw badRequest("walletId is required");
-    }
-    const wallet = await runtimeTargets.findOperationalWallet({
-      organizationId: actor.organizationId,
-      projectId,
-      walletId,
-    });
-    // A wallet detail read: a selected key sees only the wallets it lists.
-    if (!wallet || !walletAccessAllows(auth.walletAccess, wallet.id)) {
-      throw new AppError("NOT_FOUND", "Wallet not found");
-    }
-    if (wallet.custodyConnectionId) {
-      assertWalletInReleaseChannel(c, wallet);
-      return success(c, { publicKey: wallet.publicKey });
-    }
-    const publicKey = await signingService.getPublicKey(
-      actor.organizationId,
-      projectId,
-      wallet.walletId
-    );
-    return success(c, { publicKey });
-  } catch (error) {
-    if (error instanceof SigningError) {
-      throw new AppError("NOT_FOUND", "No signing key configured for this organization");
-    }
-    throw error;
-  }
-};
