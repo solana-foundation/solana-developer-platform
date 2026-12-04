@@ -4,14 +4,11 @@ import type { ProviderResponse, Sender } from "#/provider";
 const MAX_RESPONSE_BYTES = 256 * 1024;
 
 export interface HttpSenderTarget {
-  /** Read per request, so it follows the call's cluster. */
   origin: () => string;
-  /** `body` is the exact text sent ("" when none), for auth that signs the body. */
   headers: (sent: { path: string; body: string }) => Promise<Record<string, string>>;
   idempotencyKeyHeader: string;
 }
 
-// A body that is not JSON reads as null, so provider text never reaches a caller.
 export function createHttpSender(target: HttpSenderTarget): Sender {
   return async (request, signal) => {
     const body = request.body === undefined ? "" : JSON.stringify(request.body);
