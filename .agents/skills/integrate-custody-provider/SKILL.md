@@ -47,8 +47,8 @@ A capability exists when its handler is present. A provider that cannot do somet
 | Handler | Name | What happens |
 |---|---|---|
 | `sign` | Direct Signing | One request, answered with `SignResult`: `signed` with a signature, or `failed`. |
-| `proposal` | sign-only Custody Proposal | SDP builds the transaction. The provider holds it until its approvers decide. SDP reads it until it is `signed`, `failed` or `cancelled`. |
-| `transfer` | provider-built transfer | The provider builds, signs and broadcasts the transfer itself. SDP reads it until it is `completed`, `failed` or `cancelled`. |
+| `proposal` | sign-only Custody Proposal | SDP builds the transaction. The provider holds it until its approvers decide. SDP reads it until it is `signed``, `failed` or `cancelled`. |
+| `transfer` | provider-built transfer | The provider builds, signs and broadcasts the transfer itself. SDP reads it until it is `completed``, `failed` or `cancelled`. |
 
 `proposesInsteadOfSigning(provider)` is true when the definition has no `sign` and has `proposal` or `transfer`. In the API, `isProposingTarget` (`custody-runtime-target.ts`) applies it only to Connection (BYOK) wallets. A Managed wallet always gets a signer. If its provider has only `proposal`, `signWithWallet` creates the proposal and waits for it inside the request.
 
@@ -74,7 +74,7 @@ export const CUSTODY_PROPOSAL_OBSERVED_PHASES_BY_KIND = {
 | `executing` | both | Open, past the point where a cancel is known to stop it. |
 | `signed` | sign_only | The provider signed. Carries the signature, checked by the client. |
 | `completed` | transfer | The provider reports it settled under a transaction signature (`TransferSettlement`). |
-| `failed` | both | Ended without a result. Carries a `CustodySigningFailureReason`: `policy`, `blocked`, `approver` or `provider`. |
+| `failed` | both | Ended without a result. Carries a `CustodySigningFailureReason`: `policy``, `blocked``, `approver` or `provider`. |
 | `cancelled` | both | The provider confirms it is cancelled. |
 
 The `Proposal`, `SignResult` and `Transfer` unions in `packages/sdp-custody/src/outcome.ts` carry these phases plus `providerStatus`, the provider's own word, kept for logs and records.
@@ -98,8 +98,8 @@ App code never calls `createCustodyClient`. It builds `new CustodyRuntimeTargets
 | Method | Returns | Use |
 |---|---|---|
 | `signer(wallet, movement)` | Kit `TransactionSigner` | SDP builds the transaction. Admission runs before every signature. |
-| `transferHandle(wallet, movement)` | `{ kind: "signer" }` or `{ kind: "transfer_proposer", proposer }` | Payments. The proposer has `prepare`, `propose` and `checkDestination`. |
-| `transactionHandle(wallet, movement)` | `{ kind: "signer" }` or `{ kind: "transaction_proposer", proposer }` | Earn only (`WaistMovement<"earn">`). Sign-only proposals with `prepare`, `propose`, `read`, `cancel` and `admit`. |
+| `transferHandle(wallet, movement)` | `{ kind: "signer" }` or `{ kind: "transfer_proposer", proposer }` | Payments. The proposer has `prepare``, `propose` and `checkDestination`. |
+| `transactionHandle(wallet, movement)` | `{ kind: "signer" }` or `{ kind: "transaction_proposer", proposer }` | Earn only (`WaistMovement<"earn">`). Sign-only proposals with `prepare``, `propose``, `read``, `cancel` and `admit`. |
 | `proposalReader(wallet, binding)` | `CustodyProposalReader` | Reads a recorded transfer. |
 | `proposalRecovery(wallet, binding, movement)` | `CustodyProposalRecovery` | Read, admit, prepare and cancel. Refuses unless the database identity is the `cron:reconcile-custody-proposals` worker. |
 | `proposalCanceller(wallet, binding)` | `CustodyProposalCanceller` | Read, prepare and cancel a recorded transfer. |
@@ -128,9 +128,9 @@ Branch on the handle's `kind` with an exhaustive `switch`, as `resolveTransferPr
    } as const satisfies { [Id in CustodyProvider]?: CustodyProviderDefinition & { id: Id } };
    ```
 
-8. **Managed and BYOK wiring.** For Managed, add a `managed<Id>Credential` and a `managedSenderCredential` case in `provider-config.ts`, and a `walletSignerFactories` entry in `provider-adapter-factory.ts` (typed over `DefinedCustodyProvider`). For BYOK, extend `byokRegistrationSchema`, `byokCredentialAuthenticationSchema` and `credentialPayload` in `services/custody/byok-credential.ts`. `credentialPayload` chooses a schema with a two-way ternary today, so make it a `switch`.
+8. **Managed and BYOK wiring.** For Managed, add a `managed<Id>Credential` and a `managedSenderCredential` case in `provider-config.ts`, and a `walletSignerFactories` entry in `provider-adapter-factory.ts` (typed over `DefinedCustodyProvider`). For BYOK, extend `byokRegistrationSchema`, `byokCredentialAuthenticationSchema` and `credentialPayload` in `services/custody/byok-credential.ts`. Add a case to `byokAuthenticationSchema`; its exhaustive `switch` fails the typecheck until you do.
 9. **Value-movement guard.** Add `create<Id>Sender` to the `custody-provider-sender` symbols in `scripts/check-value-movement.mjs`. Its allowlist stays `custody-sender.ts`.
-10. **Tests.** The `test-writer` agent writes them. Ask for `definition.test.ts` and `status.test.ts` beside the provider, as `providers/fireblocks/` has: every handler's request, every answer status, the refusal shape, a malformed body, and a signature over the wrong bytes.
+10. **Tests.** Add `definition.test.ts` and `status.test.ts` beside the provider, as `providers/fireblocks/` has: every handler's request, every answer status, the refusal shape, a malformed body, and a signature over the wrong bytes.
 
 ### (b) A provider that proposes
 
@@ -147,24 +147,16 @@ Do steps 1–10, with these changes:
 
 **Places in apps/sdp-api that still name a provider on the proposing path**
 
-| Path:line | What to change for a new provider |
+| Where | What to change for a new provider |
 |---|---|
-| `services/custody/signing/admitted-transfer-proposer.ts:93`, `:298` | The `provider` field of `CustodyTransferProposer` is the literal `"fireblocks"`. Widen it. |
-| `services/custody/signing/admitted-transfer-proposer.ts:181`–`199` | The v1 binding records the account as `{ vaultAccountId }` (`v1VaultAccountId`, `isV1BoundAccount`). Record the new provider's account shape. |
-| `services/custody/signing/admitted-transfer-proposer.ts:207`, `:258` | `isFireblocksNativeAsset` checks the Connection's asset. Use the new provider's cluster asset. |
-| `services/custody/signing/admitted-transfer-proposer.ts:260` | `isFireblocksPaymentMint` limits tokens to SOL and USDC. Give the new provider its own token rule. |
-| `services/custody/signing/admitted-transaction-proposer.ts:43`, `:162` | `fireblocksProposals` is the default `proposalsFor`. Choose by provider. |
-| `services/custody/signing/admitted-transaction-proposer.ts:49`, `:176`, `:182` | Provider literal, and the binding's `provider`, which `operationProposalBindingSchema` pins to `"fireblocks"` (`packages/sdp-types/src/operations.ts:165`). |
-| `services/custody/signing/admitted-transaction-proposer.ts:90`–`91` | `isFireblocksNativeAsset` on access and binding. |
-| `services/custody/signing/custody-runtime-target.ts:1047` | `loadProposalAccess` refuses any credential whose provider is not `"fireblocks"`, and builds the Fireblocks credential fields. |
-| `services/custody/signing/custody-runtime-target.ts:1237` | Only a Fireblocks Connection signer gets proposal tracking (`trackFireblocksProposals`). |
-| `custody-runtime-target.ts:755`, `:839`, `:863`, `:941`, `:958`, `:1043`, `:1048`; `admitted-transfer-proposer.ts:209`, `:259`, `:261`, `:268`, `:302`, `:331`, `:416`; `signing-proposal-observer.ts:38` | Error messages name Fireblocks. Make them provider-neutral or per provider. |
-| `routes/payments/transfers/handlers.ts:277`–`289` | `fireblocksTransferProposal` writes `provider: "fireblocks"` and parses `fireblocksProposalBindingSchema`. |
-| `routes/payments/transfers/handlers.ts:1246`, `:1266`, `:1271`, `:1290`–`1298`, `:1339`–`1341` | The prepared intent travels as `fireblocks`. It feeds the `fireblocksTransfer` key of `providerData`, the binding and the fee choice, and gates the direct-payment and SOL-rent rules. |
-| `routes/payments/transfers/handlers.ts:1824`, `:1862` | Status refresh goes through `isFireblocksTransfer` and `refreshFireblocksTransfer`. |
+| `services/custody/signing/admitted-transfer-proposer.ts` | `CustodyTransferProposer.provider` is the literal `"fireblocks"`. The v1 binding records the account as `{ vaultAccountId }` (`v1VaultAccountId`, `isV1BoundAccount`). `isFireblocksNativeAsset` checks the Connection's asset and `isFireblocksPaymentMint` limits tokens to SOL and USDC. |
+| `services/custody/signing/admitted-transaction-proposer.ts` | `fireblocksProposals` is the default `proposalsFor`. The provider literal and the binding's `provider`, which `operationProposalBindingSchema` (`packages/sdp-types/src/operations.ts`) pins to `"fireblocks"`. `isFireblocksNativeAsset` on access and binding. |
+| `services/custody/signing/custody-runtime-target.ts` | `loadProposalAccess` refuses any credential whose provider is not `"fireblocks"`. Only a Fireblocks Connection signer gets proposal tracking (`trackFireblocksProposals`). |
+| `routes/payments/transfers/handlers.ts` | `fireblocksTransferProposal` builds the binding. The prepared intent travels as `fireblocks` into `providerData`, the binding and the fee choice. Status refresh goes through `isFireblocksTransfer` and `refreshFireblocksTransfer`. |
+| Error messages in the files above and `signing-proposal-observer.ts` | They name Fireblocks. Make them provider-neutral. |
 
 ## 5. Checks before a PR
 
-- `verify-changed <base>`: biome on changed files plus the full typecheck. Without it, run `pnpm --filter @sdp/custody typecheck`, `pnpm --filter @sdp/types typecheck` and `pnpm --filter @sdp/api typecheck`.
+- Biome on the changed files, then `pnpm --filter @sdp/custody typecheck`, `pnpm --filter @sdp/types typecheck` and `pnpm --filter @sdp/api typecheck`.
 - `node scripts/check-value-movement.mjs`. It must pass with no allowlist growth beyond the new sender symbol.
 - Docs. Record the provider's quirks (status words, idempotency, rate limits, sandbox host) in an ops page like `docs/ops/fireblocks-byok.md`. Update the customer guide under `apps/sdp-docs/content/docs/wallet-operations/` and `docs/ops/custody-provider-policy.md` when they apply. If the money path changes, add to `docs/decisions/0007-money-admission.md`.
