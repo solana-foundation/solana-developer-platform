@@ -163,7 +163,7 @@ describe("fireblocksTransfer", () => {
         amount: "1.5",
         netAmount: "1.5",
         requestedAmount: "1.5",
-        networkFee: { asset: "SOL_TEST", amount: "0.000005" },
+        networkFeeLamports: 5000n,
       },
     });
   });
@@ -182,10 +182,28 @@ describe("fireblocksTransfer", () => {
         amount: null,
         netAmount: null,
         requestedAmount: null,
-        networkFee: null,
+        networkFeeLamports: null,
       },
     });
   });
+
+  it.each<[string, string, string, bigint | null]>([
+    ["in SOL under mainnet's name", "SOL", "0.000005", 5000n],
+    ["in another asset", "USDC_SOL_TEST", "0.000005", null],
+    ["in SOL finer than a lamport", "SOL_TEST", "0.0000050001", null],
+  ])(
+    "reads the lamports of a network fee charged %s",
+    (_case, feeCurrency, networkFee, lamports) => {
+      expect(
+        transferOn({
+          status: "COMPLETED",
+          txHash: TX_SIGNATURE,
+          feeCurrency,
+          feeInfo: { networkFee },
+        })
+      ).toMatchObject({ phase: "completed", settlement: { networkFeeLamports: lamports } });
+    }
+  );
 
   it.each<[string, Record<string, unknown>, Transfer]>([
     [
