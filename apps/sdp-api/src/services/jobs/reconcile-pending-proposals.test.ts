@@ -10,7 +10,7 @@ import {
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { signature } from "@solana/kit";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { DatabaseExecutor } from "@/db/client";
+import * as dbClient from "@/db/client";
 import { currentDatabaseIdentity, runWithSystemDatabaseIdentity } from "@/db/identity";
 import type { CustodyProposalRow } from "@/db/repositories/custody-proposals.repository";
 import { createPostgresCustodyProposalsRepository } from "@/db/repositories/custody-proposals.repository.postgres";
@@ -157,7 +157,7 @@ const completion: Transfer = {
 function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
   const payments = new Map(initialRows.map((row) => [row.id, row]));
   const states = new Map(initialRows.map((row) => [row.id, proposal(row)]));
-  const database: DatabaseExecutor = {
+  const database: dbClient.DatabaseClient = {
     prepare: () => {
       throw new Error("Unexpected database query");
     },
@@ -170,7 +170,14 @@ function harness(initialRows: PaymentTransferRow[] = [transfer()]) {
     execute: async () => {
       throw new Error("Unexpected database query");
     },
+    batch: async () => {
+      throw new Error("Unexpected database query");
+    },
+    transaction: async () => {
+      throw new Error("Unexpected database query");
+    },
   };
+  vi.spyOn(dbClient, "getDb").mockReturnValue(database);
   const repo = createPostgresPaymentsRepository(database);
   const proposals = createPostgresCustodyProposalsRepository(database);
   function payment(id = "xfr_recovery") {
