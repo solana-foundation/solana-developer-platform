@@ -23,18 +23,18 @@ describe("provider policy advisory", () => {
     render(view({ status: "missing", reason: "no_policy", checkedAt: null }));
     expect(screen.getByText("No provider policy detected")).toBeTruthy();
     expect(screen.getByText(/At least one connected wallet/)).toBeTruthy();
-    expect(screen.getByText(/SDP still allows signing/)).toBeTruthy();
+    expect(screen.getByText(/Signing is not blocked/)).toBeTruthy();
     expect(screen.queryByRole("button")).toBeNull();
   });
   it("scopes the missing-policy copy to the wallet it warns about", () => {
     render(view({ status: "missing", reason: "no_policy", checkedAt: null }, "wallet"));
-    expect(screen.getByText(/This wallet has no matching provider policy/)).toBeTruthy();
+    expect(screen.getByText(/signing for this wallet on its own/)).toBeTruthy();
     expect(screen.queryByText(/At least one connected wallet/)).toBeNull();
   });
   it("distinguishes denied reads from confirmed absence", () => {
     render(view({ status: "unknown", reason: "access_denied", checkedAt: null }));
     expect(screen.getByText("Provider policy not verified")).toBeTruthy();
-    expect(screen.getByText(/credential cannot read policies/)).toBeTruthy();
+    expect(screen.getByText(/not allowed to read policies/)).toBeTruthy();
     expect(screen.queryByText("No provider policy detected")).toBeNull();
   });
   it("does not describe a detected policy as secure and renders server markup", () => {
@@ -44,6 +44,19 @@ describe("provider policy advisory", () => {
     expect(html).toContain("Provider policy detected");
     expect(html).toContain("does not assess how restrictive");
     expect(html).toContain("Last checked");
+  });
+  it.each([
+    ["provider_unavailable", /could not reach Fireblocks/, true],
+    ["unsupported_response", /cannot interpret/, false],
+    ["not_checked", /has not checked/, false],
+    ["stale", /more than two hours old/, false],
+    ["credential_changed", /credential changed/, false],
+  ] as const)("says one thing for an unknown %s observation", (reason, body, retries) => {
+    render(view({ status: "unknown", reason, checkedAt: null }));
+    expect(screen.getByText("Provider policy not verified")).toBeTruthy();
+    expect(screen.getByText(body)).toBeTruthy();
+    // The next hourly check is named only where it can change the result on its own.
+    expect(screen.queryByText(/within the hour/) !== null).toBe(retries);
   });
   it("omits the advisory where there is no BYOK observation", () => {
     expect(renderToStaticMarkup(view(undefined))).toBe("");
