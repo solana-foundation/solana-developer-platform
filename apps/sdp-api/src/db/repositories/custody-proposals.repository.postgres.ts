@@ -20,10 +20,7 @@ import type {
   CustodyProposalRow,
   CustodyProposalsRepository,
 } from "./custody-proposals.repository";
-import {
-  adoptLegacyCustodyProposals,
-  CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS,
-} from "./proposal-recovery.repository";
+import { CUSTODY_PROPOSAL_DISCOVERY_GRACE_MS } from "./proposal-recovery.repository";
 
 const timestampSchema = z.string().datetime();
 const nullableTimestampSchema = timestampSchema.nullable();
@@ -280,10 +277,6 @@ export function createPostgresCustodyProposalsRepository(
         ]
       );
       return rows.map(mapProposal);
-    },
-    async adoptLegacyTransfers(input) {
-      assertSystem("adoptLegacyTransfers");
-      return adoptLegacyCustodyProposals(db, input);
     },
   };
 }

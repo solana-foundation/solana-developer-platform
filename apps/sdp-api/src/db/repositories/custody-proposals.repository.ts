@@ -84,10 +84,4 @@ export interface CustodyProposalsRepository {
   listUnalerted(
     input: CustodyProposalRecoveryScope & { environment: SdpEnvironment; limit: number }
   ): Promise<CustodyProposalRow[]>;
-  /** System only; also discovers payments written by older live revisions. */
-  adoptLegacyTransfers(input: {
-    environment: SdpEnvironment;
-    now: string;
-    limit: number;
-  }): Promise<number>;
 }
