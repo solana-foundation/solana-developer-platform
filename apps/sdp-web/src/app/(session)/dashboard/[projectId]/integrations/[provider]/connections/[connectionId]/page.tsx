@@ -9,7 +9,6 @@ import {
   fetchCredentialLifecycle,
 } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connection-detail.data";
 import { ConnectionDetailView } from "@/app/(session)/dashboard/[projectId]/wallets/connections/connection-detail-view";
-import { providerSupportsStoredCredentialSetup } from "@/app/(session)/dashboard/[projectId]/wallets/provider-catalog";
 import { isModuleInDeploymentReleaseChannel } from "@/flags/release-channel";
 import { resolveDashboardAccess } from "@/lib/dashboard-access";
 import { offersCustodyMode } from "@/lib/provider-availability";
@@ -77,7 +76,7 @@ export default async function CustodyConnectionPage({
   // against the wrong account. Send the user to the connection's real home
   // rather than render it under a borrowed identity.
   if (connection.provider !== provider) {
-    if (providerSupportsStoredCredentialSetup(connection.provider)) {
+    if (isByokCustodyProvider(connection.provider)) {
       redirect(
         await requestProjectHref(
           `/dashboard/integrations/${connection.provider}/connections/${encodeURIComponent(connectionId)}`
