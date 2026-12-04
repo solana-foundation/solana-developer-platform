@@ -67,13 +67,13 @@ const ROWS = [
 }[];
 
 const IDLE: RowState = { state: "idle" };
-const INITIAL_ROWS: Record<WalletFaucetAsset, RowState> = {
+const INITIAL_ROWS = {
   sol: IDLE,
   usdc: IDLE,
   eurc: IDLE,
   pyusd: IDLE,
   usdg: IDLE,
-};
+} as const satisfies Record<WalletFaucetAsset, RowState>;
 
 /**
  * Devnet funds for a sandbox wallet: SOL from the cluster's airdrop, USDC and EURC from Circle's
@@ -96,7 +96,7 @@ export function GetTestFundsDialog({
   const t = useTranslations();
   const router = useRouter();
   const { mutate } = useSWRConfig();
-  const [rows, setRows] = useState(INITIAL_ROWS);
+  const [rows, setRows] = useState<Record<WalletFaucetAsset, RowState>>(INITIAL_ROWS);
   // Bumped by each request SDP could not wait on; restarts the balance watch below.
   const [watch, setWatch] = useState(0);
 

@@ -51,10 +51,7 @@ export const requestWalletFaucet = async (
   }
 
   try {
-    return success(
-      c,
-      await requestDevnetStablecoinDrip(walletAddress, asset, c.env.CIRCLE_FAUCET_API_KEY)
-    );
+    return success(c, await requestDevnetStablecoinDrip(walletAddress, asset));
   } catch (error) {
     if (
       error instanceof AppError &&

@@ -152,11 +152,13 @@ describe("requestDevnetFaucetAirdrop", () => {
 describe("requestDevnetStablecoinDrip", () => {
   afterEach(() => {
     vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
   });
 
   function dripInSandbox(apiKey: string | undefined) {
+    vi.stubEnv("CIRCLE_FAUCET_API_KEY", apiKey);
     return runInClusterScope({ projectId: "prj_devnet_drip_sandbox", environment: "sandbox" }, () =>
-      requestDevnetStablecoinDrip(syntheticAddress(1), "usdc", apiKey)
+      requestDevnetStablecoinDrip(syntheticAddress(1), "usdc")
     );
   }
 
@@ -167,7 +169,7 @@ describe("requestDevnetStablecoinDrip", () => {
     await expect(
       runInClusterScope(
         { projectId: "prj_devnet_drip_production", environment: "production" },
-        () => requestDevnetStablecoinDrip(syntheticAddress(1), "usdc", "circle-faucet-fixture")
+        () => requestDevnetStablecoinDrip(syntheticAddress(1), "usdc")
       )
     ).rejects.toMatchObject({ code: "FORBIDDEN", details: { reason: "faucet_devnet_only" } });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -259,7 +261,7 @@ describe("requestDevnetStablecoinDrip from Paxos", () => {
 
     await expect(
       runInClusterScope({ projectId: "prj_paxos_drip_sandbox", environment: "sandbox" }, () =>
-        requestDevnetStablecoinDrip(syntheticAddress(1), asset, undefined)
+        requestDevnetStablecoinDrip(syntheticAddress(1), asset)
       )
     ).resolves.toEqual({ asset, status: "requested" });
 
@@ -283,7 +285,7 @@ describe("requestDevnetStablecoinDrip from Paxos", () => {
 
     await expect(
       runInClusterScope({ projectId: "prj_paxos_drip_sandbox", environment: "sandbox" }, () =>
-        requestDevnetStablecoinDrip(syntheticAddress(1), "usdg", undefined)
+        requestDevnetStablecoinDrip(syntheticAddress(1), "usdg")
       )
     ).rejects.toMatchObject({ code: "RATE_LIMITED" });
   });

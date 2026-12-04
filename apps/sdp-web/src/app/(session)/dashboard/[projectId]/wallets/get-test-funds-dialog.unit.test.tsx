@@ -162,7 +162,7 @@ describe("GetTestFundsDialog", () => {
       await within(row("PYUSD")).findByText("Requested");
       dashboardRouter.refresh.mockClear();
 
-      await vi.advanceTimersByTimeAsync(BALANCE_WATCH_DELAYS_MS.at(-1) ?? 0);
+      await vi.advanceTimersByTimeAsync(BALANCE_WATCH_DELAYS_MS[3]);
       expect(dashboardRouter.refresh).toHaveBeenCalledTimes(BALANCE_WATCH_DELAYS_MS.length);
 
       await vi.advanceTimersByTimeAsync(120_000);

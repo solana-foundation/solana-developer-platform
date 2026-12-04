@@ -208,15 +208,13 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
   );
 
   describe("stablecoins from their issuers", () => {
-    const originalKey = env.CIRCLE_FAUCET_API_KEY;
-
     afterEach(() => {
-      env.CIRCLE_FAUCET_API_KEY = originalKey;
+      vi.unstubAllEnvs();
       vi.unstubAllGlobals();
     });
 
     it("asks Circle to send devnet USDC to the wallet's own address, with no RPC call", async () => {
-      env.CIRCLE_FAUCET_API_KEY = "circle-faucet-fixture";
+      vi.stubEnv("CIRCLE_FAUCET_API_KEY", "circle-faucet-fixture");
       const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
       vi.stubGlobal("fetch", fetchMock);
 
@@ -241,7 +239,7 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
     });
 
     it("refuses a stablecoin when no Circle faucet key is configured, before calling Circle", async () => {
-      env.CIRCLE_FAUCET_API_KEY = undefined;
+      vi.stubEnv("CIRCLE_FAUCET_API_KEY", undefined);
       const fetchMock = vi.fn();
       vi.stubGlobal("fetch", fetchMock);
 
@@ -282,7 +280,7 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
       const again = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" });
       expect(errorSchema.parse(await again.json()).error.code).toBe("RATE_LIMITED");
 
-      env.CIRCLE_FAUCET_API_KEY = "circle-faucet-fixture";
+      vi.stubEnv("CIRCLE_FAUCET_API_KEY", "circle-faucet-fixture");
       const reset = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "eurc" });
       expect(errorSchema.parse(await reset.json()).error.code).toBe("SERVICE_UNAVAILABLE");
       const afterReset = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "eurc" });

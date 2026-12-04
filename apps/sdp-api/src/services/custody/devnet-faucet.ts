@@ -29,6 +29,7 @@ import {
   solanaRpcError,
 } from "@/lib/errors";
 import { fetchProviderJson } from "@/lib/provider-json";
+import { getProcessEnv } from "@/lib/runtime-env";
 import { getLogger } from "@/runtime/logger";
 
 const DEVNET_FAUCET_LAMPORTS = solToLamports(sol("1"));
@@ -89,7 +90,6 @@ const ISSUER_FAUCET_MAX_BODY_BYTES = 4_096;
  * and EURC, Paxos for PYUSD and USDG. The issuer signs and sends the transfer itself and names
  * no transaction SDP could wait on. No RPC calls; one HTTPS request to the issuer.
  *
- * @param circleApiKey - `CIRCLE_FAUCET_API_KEY`, needed for USDC and EURC only.
  * @throws AppError FORBIDDEN (`faucet_devnet_only`) when the open cluster scope is not devnet.
  * @throws AppError PROVIDER_NOT_CONFIGURED when Circle's faucet is not open to this deployment:
  *   no key, or a key Circle refuses (its faucet API needs a mainnet-upgraded account).
@@ -99,8 +99,7 @@ const ISSUER_FAUCET_MAX_BODY_BYTES = 4_096;
  */
 export async function requestDevnetStablecoinDrip(
   walletAddress: Address,
-  asset: WalletStablecoinFaucetAsset,
-  circleApiKey: string | undefined
+  asset: WalletStablecoinFaucetAsset
 ): Promise<WalletStablecoinFaucetResponse> {
   assertDevnetScope();
   const issuer = WALLET_STABLECOIN_FAUCET_ISSUERS[asset];
@@ -112,7 +111,8 @@ export async function requestDevnetStablecoinDrip(
       });
       break;
     case "circle": {
-      const key = circleApiKey?.trim();
+      // Only USDC and EURC need Circle's key, so it is read here, where Circle is called.
+      const key = getProcessEnv().CIRCLE_FAUCET_API_KEY?.trim();
       if (!key) throw circleFaucetUnavailable();
       await postIssuerFaucet("circle", asset, CIRCLE_FAUCET_URL, {
         headers: { Authorization: `Bearer ${key}` },
