@@ -1352,7 +1352,7 @@ One wallet's holding in one strategy. The positions endpoints return these:
 | `tokenValue` | The live value in the deposit token, `tokenMint`. |
 | `costBasisKnown` | `false` when SDP doesn't know what was paid, so earnings are unknown. |
 | `costBasis` | The net principal in `tokenMint`: deposits minus payouts. `null` while SDP can't state it exactly. |
-| `earned` | The live value minus `costBasis`. `null` while either one is unknown. |
+| `earned` | The live value minus `costBasis`. `null` while either one is unknown or a movement just settled. |
 
 SDP leaves out a live value it can't read instead of showing zero. See
 [Balances and earnings](/docs/earn/balances).
@@ -1767,8 +1767,9 @@ Both are `null`, never `0`, while SDP can't state them exactly:
 - A deposit or payout amount isn't observed yet.
 - A movement is still settling, or a queued withdrawal is open.
 
-`earned` is also `null` while the live value is unavailable. Each token total
-carries both fields. They stay `null` while `summary.costBasisCoverage` is
+`earned` is also `null` while the live value is unavailable, and for 30
+seconds after a movement settles, until a fresh balance reflects it. Each token
+total carries both fields. They stay `null` while `summary.costBasisCoverage` is
 `unknown`, which means some position in the selection has no purchase history.
 A closed position leaves the totals, along with what it earned.
 
@@ -36290,7 +36291,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
       - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-        What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit, it's the yield the position realized. A loss makes it negative. Null when `costBasis` is null or the live value is unavailable. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value.
+        What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit, it's the yield the position realized. A loss makes it negative. Null when `costBasis` is null, the live value is unavailable, or a movement settled in the last 30 seconds, before the live value can reflect it. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value.
 
     - **`hasMore`** · `boolean` · required
 
@@ -36742,7 +36743,7 @@ Requires an [API key](/docs/developing-with-sdp/authentication) with the `earn.r
 
     - **`earned`** · `string | null` · required · max length 128 · pattern `^-?\d+(\.\d+)?$` · example `0.37`
 
-      What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit, it's the yield the position realized. A loss makes it negative. Null when `costBasis` is null or the live value is unavailable. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value.
+      What the position has earned, in the deposit token. It's the live value, `tokenValue` plus any `parIntermediate.tokenValue`, minus `costBasis`. After a full exit, it's the yield the position realized. A loss makes it negative. Null when `costBasis` is null, the live value is unavailable, or a movement settled in the last 30 seconds, before the live value can reflect it. The live value is the wallet's whole balance in the strategy, so shares moved in or out of the wallet outside this position shift `earned` by their value.
 
     - **`balanceReadContext`** · `object`
 

@@ -63,7 +63,8 @@ export interface EarnCorePosition extends Omit<EarnVaultPosition, "custodyWallet
   costBasis: string | null;
   /**
    * The holding's live value (`tokenValue` plus any `parIntermediate.tokenValue`)
-   * minus `costBasis`. Null whenever either one is unknown.
+   * minus `costBasis`. Null whenever either one is unknown, or while a movement
+   * that just settled may be missing from the live value.
    */
   earned: string | null;
   /** Slot floor for refreshing the funding balance alongside this holding. */

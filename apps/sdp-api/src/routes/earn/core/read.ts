@@ -222,8 +222,10 @@ function positionSummary(
   if (!query.includeSummary) return undefined;
   // Historical wallet-ID and owner-address claims can name one physical holding.
   // Its live value counts once, against every claim's ledger together.
-  const unique = new Map<string, EarnPositionHolding>();
-  const claims = new Map<string, (EarnSettledPrincipal | null)[]>();
+  const unique = new Map<
+    string,
+    { holding: EarnPositionHolding; claims: (EarnSettledPrincipal | null)[] }
+  >();
   for (const holding of holdings) {
     if (discoveredIds.has(holding.id) && !observedIds.has(holding.id)) continue;
     const identity = JSON.stringify([
@@ -233,17 +235,17 @@ function positionSummary(
       holding.tokenMint,
       holding.shareMint,
     ]);
+    // A holding the ledger read left out has unknown history.
     const principal = principals.get(holding.id) ?? null;
     const existing = unique.get(identity);
     if (!existing) {
-      unique.set(identity, holding);
-      claims.set(identity, [principal]);
+      unique.set(identity, { holding, claims: [principal] });
     } else {
-      claims.get(identity)?.push(principal);
-      if (holding.costBasisKnown === false) existing.costBasisKnown = false;
+      existing.claims.push(principal);
+      if (holding.costBasisKnown === false) existing.holding.costBasisKnown = false;
     }
   }
-  const scope = [...unique.values()];
+  const scope = [...unique.values()].map((entry) => entry.holding);
   const unknownCostBasisPositionCount = scope.filter(
     (holding) => holding.costBasisKnown === false
   ).length;
@@ -252,9 +254,9 @@ function positionSummary(
   const scopePrincipals = new Map(
     unknownCostBasisPositionCount > 0
       ? []
-      : [...unique].map(([identity, holding]) => [
-          holding.id,
-          combineSettledPrincipals(claims.get(identity) ?? [null]),
+      : [...unique.values()].map((entry) => [
+          entry.holding.id,
+          combineSettledPrincipals(entry.claims),
         ])
   );
   const summary = summarizeEarnPositions(
@@ -420,6 +422,8 @@ async function loadEarnPositions(
       discoverAll: query.discover,
       discoveryObservations: query.discover ? discoveryObservations : undefined,
     });
+  // One cutoff for every live read below, continuation pages included.
+  const liveReadStartedAt = Date.now();
   const { holdings, live, closedPositionIds } = await hydrate(candidateRows);
   const hydratedRows = [...candidateRows];
   const observedRows = candidateRows.filter((row) => {
@@ -460,7 +464,7 @@ async function loadEarnPositions(
     repo,
     scope,
     query.includeSummary ? hydratedRows : visible,
-    discoveredIds
+    liveReadStartedAt
   );
   const positions: EarnCorePosition[] = visible.map((row) => {
     const holding = holdingsById.get(row.id);

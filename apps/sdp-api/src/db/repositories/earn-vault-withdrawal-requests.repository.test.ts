@@ -2219,6 +2219,7 @@ describe("Earn queued withdrawal repository", () => {
         organizationId: ORG,
         environment: "sandbox",
         positionIds: [OWNER_POSITION, POSITION],
+        changedSince: new Date(0).toISOString(),
       }
     );
     expect(totals.get(OWNER_POSITION)).toMatchObject({
@@ -2239,12 +2240,52 @@ describe("Earn queued withdrawal repository", () => {
   it("counts an open custody request against its position's earnings", async () => {
     await createRequest();
     const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements(
-      { organizationId: ORG, environment: "sandbox", positionIds: [POSITION] }
+      {
+        organizationId: ORG,
+        environment: "sandbox",
+        positionIds: [POSITION],
+        changedSince: new Date(0).toISOString(),
+      }
     );
     expect(totals.get(POSITION)).toMatchObject({
       finalizedWithdrawals: "0",
       openWithdrawalRequestCount: 1,
     });
+  });
+
+  it("counts ledger changes since a cutoff, a persisted payout included", async () => {
+    await createRequest();
+    const external = await createRequest({
+      positionId: OWNER_POSITION,
+      custodyWalletId: null,
+      ownerAddress: OWNER_ADDRESS,
+    });
+    // An old fulfilment time: only the update time marks the payout as recent.
+    await repository.advanceRequest({
+      withdrawalRequestId: external.request.id,
+      organizationId: ORG,
+      toStatus: "fulfilled",
+      nonce: "9",
+      closingSignature: "recent-fulfilled-signature",
+      assetsPaid: "9.8",
+      fulfilledAt: "2026-09-18T01:00:00.000Z",
+    });
+    const aggregate = (offsetMs: number) =>
+      createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements({
+        organizationId: ORG,
+        environment: "sandbox",
+        positionIds: [POSITION, OWNER_POSITION],
+        changedSince: new Date(Date.now() + offsetMs).toISOString(),
+      });
+    const recent = await aggregate(-60_000);
+    expect(recent.get(POSITION)?.recentChangeCount).toBe(1);
+    expect(recent.get(OWNER_POSITION)).toMatchObject({
+      finalizedWithdrawals: "9.8",
+      recentChangeCount: 1,
+    });
+    const later = await aggregate(60_000);
+    expect(later.get(POSITION)?.recentChangeCount).toBe(0);
+    expect(later.get(OWNER_POSITION)?.recentChangeCount).toBe(0);
   });
 
   it("records every payout in a batched solver transaction exactly once", async () => {
@@ -2272,7 +2313,12 @@ describe("Earn queued withdrawal repository", () => {
     expect(await fulfill(first.request.id, "9.9")).toBeNull();
     expect(await fulfill(second.request.id, "9.8")).toBeNull();
     const totals = await createPostgresEarnMovementsRepository(getDb(env)).aggregateWalletMovements(
-      { organizationId: ORG, environment: "sandbox", positionIds: [OWNER_POSITION] }
+      {
+        organizationId: ORG,
+        environment: "sandbox",
+        positionIds: [OWNER_POSITION],
+        changedSince: new Date(0).toISOString(),
+      }
     );
     expect(totals.get(OWNER_POSITION)).toMatchObject({
       finalizedWithdrawals: "19.7",

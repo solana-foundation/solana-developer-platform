@@ -125,7 +125,8 @@ export function earnStrategyIdsByInstrument(
 
 /**
  * Every position surface preserves the same source, units and unknown values.
- * `principal` is the holding's own settled ledger, null when unknown.
+ * `principal` is the holding's own settled ledger from `readSettledPrincipals`,
+ * null when unknown.
  */
 export function projectEarnCorePosition(
   row: EarnPositionRow,
@@ -138,10 +139,7 @@ export function projectEarnCorePosition(
     principal: EarnSettledPrincipal | null;
   }
 ): EarnCorePosition {
-  const { costBasis, earned } =
-    input.discovered || row.cost_basis_known === false
-      ? { costBasis: null, earned: null }
-      : earnedFigures(input.principal, hydratedHoldingTokenValue(live));
+  const { costBasis, earned } = earnedFigures(input.principal, hydratedHoldingTokenValue(live));
   return {
     id: row.id,
     source: row.custody_wallet_id

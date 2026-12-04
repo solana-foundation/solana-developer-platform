@@ -117,8 +117,9 @@ Both are `null`, never `0`, while SDP can't state them exactly:
 - A deposit or payout amount isn't observed yet.
 - A movement is still settling, or a queued withdrawal is open.
 
-`earned` is also `null` while the live value is unavailable. Each token total
-carries both fields. They stay `null` while `summary.costBasisCoverage` is
+`earned` is also `null` while the live value is unavailable, and for 30
+seconds after a movement settles, until a fresh balance reflects it. Each token
+total carries both fields. They stay `null` while `summary.costBasisCoverage` is
 `unknown`, which means some position in the selection has no purchase history.
 A closed position leaves the totals, along with what it earned.
 

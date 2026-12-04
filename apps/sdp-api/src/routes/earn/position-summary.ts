@@ -94,6 +94,8 @@ interface MutableTokenTotal {
   payouts: string[];
   /** A counted holding whose principal is unknown withholds this total's ledger figures. */
   principalUnknown: boolean;
+  /** A counted holding's ledger changed near its live read, so `earned` waits. */
+  changedNearLiveRead: boolean;
   positionCount: number;
   unavailablePositionCount: number;
 }
@@ -122,11 +124,8 @@ interface MutableStrategyTotal {
 export function summarizeEarnPositions(
   holdings: readonly EarnPositionHolding[],
   live: ReadonlyMap<string, HydratedVaultPositionValue>,
-  options: { includeOwnerAddresses: boolean; includePositions: boolean } = {
-    includeOwnerAddresses: false,
-    includePositions: false,
-  },
-  principals: ReadonlyMap<string, EarnSettledPrincipal | null> = new Map()
+  options: { includeOwnerAddresses: boolean; includePositions: boolean },
+  principals: ReadonlyMap<string, EarnSettledPrincipal | null>
 ): EarnPositionScopeTotals {
   const owners = new Set<string>();
   const strategies = new Map<string, MutableStrategyTotal>();
@@ -219,6 +218,7 @@ function addToTokenTotal(
       deposits: [],
       payouts: [],
       principalUnknown: false,
+      changedNearLiveRead: false,
       positionCount: 0,
       unavailablePositionCount: 0,
     };
@@ -232,6 +232,7 @@ function addToTokenTotal(
   else {
     total.deposits.push(principal.deposits);
     total.payouts.push(principal.payouts);
+    if (principal.changedNearLiveRead) total.changedNearLiveRead = true;
   }
 }
 
@@ -240,7 +241,11 @@ function finalizeTokenTotal(total: MutableTokenTotal): EarnCoreTokenTotal {
     total.unavailablePositionCount === 0 ? sumDecimalAmounts(total.values) : undefined;
   const principal = total.principalUnknown
     ? null
-    : { deposits: sumDecimalAmounts(total.deposits), payouts: sumDecimalAmounts(total.payouts) };
+    : {
+        deposits: sumDecimalAmounts(total.deposits),
+        payouts: sumDecimalAmounts(total.payouts),
+        changedNearLiveRead: total.changedNearLiveRead,
+      };
   return {
     tokenMint: total.tokenMint,
     walletCount: total.owners.size,

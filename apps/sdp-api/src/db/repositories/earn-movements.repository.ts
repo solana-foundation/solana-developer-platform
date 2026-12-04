@@ -352,8 +352,9 @@ export interface EarnMovementsRepository {
    * (PRO-1772, PRO-2671): finalized deposit total and finalized withdrawal
    * payout total (both in deposit-token units, so the SUMs never cross
    * denominations), how many finalized movements carry NO observed amount,
-   * how many movements are still unsettled, and how many queued withdrawal
-   * requests are still open. Failed movements add nothing: that money never
+   * how many movements are still unsettled, how many queued withdrawal
+   * requests are still open, and how many movements or requests changed at or
+   * after `changedSince`. Failed movements add nothing: that money never
    * moved.
    *
    * Keyed by position, not owner, so custody and owner-address holdings read
@@ -365,6 +366,8 @@ export interface EarnMovementsRepository {
     organizationId: string;
     environment: SdpEnvironment;
     positionIds: readonly string[];
+    /** ISO time, compared with each row's `updated_at` (the `sdp_iso_now()` shape). */
+    changedSince: string;
   }): Promise<Map<string, WalletMovementTotals>>;
   /**
    * SDP-wide money INTO one vault, summed across every organization on the
@@ -652,6 +655,12 @@ export interface WalletMovementTotals {
    * the owner's wallet whose payout the ledger does not yet hold.
    */
   openWithdrawalRequestCount: number;
+  /**
+   * Movements and requests that changed at or after `changedSince`. Only
+   * financial transitions bump `updated_at`; scheduling and polling writes
+   * leave it alone.
+   */
+  recentChangeCount: number;
 }
 
 interface AdvanceVaultMovementInput {
@@ -1365,7 +1374,8 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                          THEN 1 ELSE 0 END AS unvalued_withdrawal_count,
                     CASE WHEN status IN ('requested', 'submitted', 'confirmed')
                          THEN 1 ELSE 0 END AS unsettled_movement_count,
-                    0 AS open_withdrawal_request_count
+                    0 AS open_withdrawal_request_count,
+                    CASE WHEN updated_at >= ? THEN 1 ELSE 0 END AS recent_change_count
                FROM earn_movements
               WHERE organization_id = ?
                 AND environment = ?
@@ -1383,7 +1393,10 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                      CASE WHEN request.status = 'fulfilled' AND request.assets_paid IS NULL
                           THEN 1 ELSE 0 END,
                      0,
-                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END
+                     CASE WHEN request.status IN (${sqlLiteralList(EARN_OPEN_VAULT_WITHDRAWAL_REQUEST_STATUSES)}) THEN 1 ELSE 0 END,
+                     -- A request the filter below drops still counts: its
+                     -- fulfilment movement carries the update time of the request.
+                     CASE WHEN request.updated_at >= ? THEN 1 ELSE 0 END
                 FROM earn_vault_withdrawal_requests request
                WHERE request.organization_id = ?
                  AND request.environment = ?
@@ -1407,14 +1420,17 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
                   COALESCE(SUM(unvalued_withdrawal_count), 0) AS unvalued_withdrawal_count,
                   COALESCE(SUM(unsettled_movement_count), 0) AS unsettled_movement_count,
                   COALESCE(SUM(open_withdrawal_request_count), 0)
-                    AS open_withdrawal_request_count
+                    AS open_withdrawal_request_count,
+                  COALESCE(SUM(recent_change_count), 0) AS recent_change_count
              FROM facts
             GROUP BY position_id`
         )
         .bind(
+          params.changedSince,
           params.organizationId,
           params.environment,
           positionIds,
+          params.changedSince,
           params.organizationId,
           params.environment,
           positionIds
@@ -1428,6 +1444,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           unvalued_withdrawal_count: number;
           unsettled_movement_count: number;
           open_withdrawal_request_count: number;
+          recent_change_count: number;
         }>();
       const totals = new Map<string, WalletMovementTotals>();
       for (const row of result.results ?? []) {
@@ -1439,6 +1456,7 @@ export function createPostgresEarnMovementsRepository(db: AppDb): EarnMovementsR
           unvaluedWithdrawalCount: Number(row.unvalued_withdrawal_count),
           unsettledMovementCount: Number(row.unsettled_movement_count),
           openWithdrawalRequestCount: Number(row.open_withdrawal_request_count),
+          recentChangeCount: Number(row.recent_change_count),
         });
       }
       return totals;

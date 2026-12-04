@@ -66,15 +66,17 @@ async function readPersistedClosure(
   return { ...row, closed_at: current?.closed_at ?? null };
 }
 
-/** The holding's settled principal, read after its live read as the list does. */
+/**
+ * The holding's settled principal, read after its live read as the list does.
+ * A discovered holding has unknown history, so it reads as null with no query.
+ */
 async function readPositionPrincipal(
   repository: EarnMovementsRepository,
   row: EarnPositionRow,
-  discovered: boolean
+  liveReadStartedAt: number
 ): Promise<EarnSettledPrincipal | null> {
-  if (discovered) return null;
   const scope = { organizationId: row.organization_id, environment: row.environment };
-  const principals = await readSettledPrincipals(repository, scope, [row]);
+  const principals = await readSettledPrincipals(repository, scope, [row], liveReadStartedAt);
   return principals.get(row.id) ?? null;
 }
 
@@ -158,6 +160,7 @@ export async function readEarnPosition(
     ownerAddress: row.owner_address ?? undefined,
     position: { id: row.id, provider: row.provider, providerReference: row.vault_address },
   });
+  const liveReadStartedAt = Date.now();
   const { holdings, live, closedPositionIds } = await hydrateEarnPositionRows(c, [row], addresses, {
     sourceType: row.custody_wallet_id ? "wallet" : "address",
     discoveredIds: discovered ? new Set([row.id]) : undefined,
@@ -168,7 +171,7 @@ export async function readEarnPosition(
   const value = live.get(row.id);
   if (discovered) requireDiscoveredHolding(value);
   const [principal, current] = await Promise.all([
-    readPositionPrincipal(repository, row, discovered),
+    readPositionPrincipal(repository, row, liveReadStartedAt),
     readPersistedClosure(repository, row, closedPositionIds.has(row.id)),
   ]);
   row = current;

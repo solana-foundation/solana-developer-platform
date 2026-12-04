@@ -5,6 +5,13 @@ next to the routes that consume it, which means they are easy to miss from
 here — this file exists to point at the ones that will break money movement if
 you don't know them.
 
+## SQL text
+
+`replacePositionalPlaceholders` (`../client.ts`) skips quoted strings but not
+`--` comments. An apostrophe in a SQL comment opens a phantom string, so every
+`?` after it stays unbound (`syntax error at or near "THEN"`). Keep apostrophes
+out of SQL comments.
+
 ## Earn: one movement ledger
 
 `earn_movements` is the single authoritative record of every Earn money

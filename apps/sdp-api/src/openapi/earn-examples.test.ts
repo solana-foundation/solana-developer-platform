@@ -186,13 +186,9 @@ describe("Earn position examples", () => {
   it("only shows states the API can return", () => {
     const page: EarnPositionsResponse = EARN_POSITIONS_EXAMPLE;
     const detail: EarnCorePosition = EARN_POSITION_DETAIL_EXAMPLE;
-    // value minus a signed cost basis, with unsigned decimal helpers
-    const minus = (value: string, costBasis: string) =>
-      costBasis.startsWith("-")
-        ? addDecimalAmounts(value, costBasis.slice(1))
-        : subtractDecimalAmounts(value, costBasis);
+    // The curated examples keep a non-negative cost basis, an unsigned input here.
     const expectedEarned = (value: string | undefined, costBasis: string | null) =>
-      value === undefined || costBasis === null ? null : minus(value, costBasis);
+      value === undefined || costBasis === null ? null : subtractDecimalAmounts(value, costBasis);
     expect(page.nextCursor === null).toBe(!page.hasMore);
     for (const position of [...page.positions, detail]) {
       if (position.closedAt !== null && position.createdAt !== null) {
