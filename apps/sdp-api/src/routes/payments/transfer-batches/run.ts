@@ -1,12 +1,13 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { getRecentBlockhash } from "@sdp/rpc/solana";
+import { getDb } from "@/db/client";
 import type {
   PaymentTransferBatchRow,
   PaymentTransferRecipientRow,
 } from "@/db/repositories/payment-transfer-batches.repository";
 import { badRequest, internalError } from "@/lib/errors";
 import { type AppContext, getPaymentTransferBatchesRepository } from "@/routes/payments/context";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import {
   createSponsorshipFeePayment,
   resolveRequestSponsorshipScope,
@@ -48,12 +49,14 @@ export async function prepareBatchChunks(
     "payments.transfer_batch",
     { custodyWalletId: resolved.sourceWallet.id }
   );
+  const custody = new CustodyRuntimeTargets(getDb(c.env), c.env);
   const [signer, feePayer, lifetime] = await Promise.all([
-    createOrgSignerForCustodyWallet<"payments">(
-      c.env,
-      resolved.scope.auth.organizationId,
-      resolved.projectId,
-      resolved.sourceWallet.id,
+    custody.signer<"payments">(
+      {
+        organizationId: resolved.scope.auth.organizationId,
+        projectId: resolved.projectId,
+        custodyWalletId: resolved.sourceWallet.id,
+      },
       "payments.transfer_batch"
     ),
     feePayment.getFeePayer(),

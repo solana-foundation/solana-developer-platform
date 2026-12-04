@@ -57,7 +57,6 @@ import { getLogger } from "@/runtime/logger";
 import { logEvent } from "@/runtime/money-path-events";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import { isDefiniteSubmissionError } from "@/services/sponsorship-submission";
 import type { CustodyWallet } from "@/services/stores/custody-config.store";
 import type { Env } from "@/types/env";
@@ -792,11 +791,13 @@ async function runRecurringPaymentCancel(input: {
 
     const delegation = await delegationToCancel(endsNow, onChainDelegation, readDelegation);
 
-    const sourceSigner = await createOrgSignerForCustodyWallet<"recurring_payments">(
-      input.env,
-      input.organizationId,
-      input.projectId,
-      input.sourceWallet.id,
+    const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+    const sourceSigner = await custody.signer<"recurring_payments">(
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      },
       CANCEL_MOVEMENT
     );
     if (sourceSigner.address !== input.sourceWallet.publicKey) {

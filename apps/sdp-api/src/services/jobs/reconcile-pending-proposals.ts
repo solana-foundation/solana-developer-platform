@@ -7,6 +7,7 @@ import {
   isCustodyProposalCancellationInFlight,
   isTerminalCustodyProposalPhase,
 } from "@sdp/types/custody-proposals";
+import { getDb } from "@/db/client";
 import type {
   ClaimCustodyProposalsInput,
   CustodyProposalRecoveryScope,
@@ -22,6 +23,7 @@ import {
   ProposalAdmissionRefusedError,
   transferProposalIntentSchema,
 } from "@/services/custody/signing/admitted-transfer-proposer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { systemProposalLedger } from "@/services/jobs/proposal-recovery-ledger";
 import type {
   ProposalEventResult,
@@ -32,7 +34,6 @@ import {
   applyProposalObservation,
   reconcileRecordedProposalOutcome,
 } from "@/services/payments/fireblocks-transfer";
-import { createOrgTransferProposalRecovery } from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 
 const RECOVERY_PAGE_SIZE = 50;
@@ -93,11 +94,13 @@ async function recoverProposalPass(
   }
   if (snapshot.custody_wallet_id === null)
     throw internalError("Custody proposal wallet is missing");
-  const recovery = await createOrgTransferProposalRecovery<"payments">(
-    env,
-    snapshot.organization_id,
-    snapshot.project_id,
-    snapshot.custody_wallet_id,
+  const custody = new CustodyRuntimeTargets(getDb(env), env);
+  const recovery = await custody.proposalRecovery<"payments">(
+    {
+      organizationId: snapshot.organization_id,
+      projectId: snapshot.project_id,
+      custodyWalletId: snapshot.custody_wallet_id,
+    },
     {
       ...transferProposalIntentSchema.parse(snapshot.binding),
       sourceAddress: initial.source_address,
