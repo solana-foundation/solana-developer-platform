@@ -1,5 +1,6 @@
 import { SOL_MINT } from "@sdp/types/well-known-tokens";
 import { isAddress } from "@solana/addresses";
+import { getDb } from "@/db/client";
 import {
   createCounterpartiesRepository,
   createCounterpartyAccountsRepository,
@@ -8,8 +9,12 @@ import { getAuth, requireProjectId, walletAccessAllows } from "@/lib/auth";
 import { badRequest, conflict, notFound } from "@/lib/errors";
 import { getRequestTenantScope } from "@/lib/tenant-scope";
 import type { AppContext } from "@/routes/payments/context";
-import type { DestinationState } from "@/services/custody/signing/admitted-transfer-proposer";
-import { createOrgTransferDestinationCheckForCustodyWallet } from "@/services/solana/signer";
+import type {
+  CustodyTransferHandle,
+  CustodyTransferProposer,
+  DestinationState,
+} from "@/services/custody/signing/admitted-transfer-proposer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 
 /**
  * Pay's Fireblocks destination advisory. It resolves the wallet through the custody waist, as the
@@ -27,6 +32,19 @@ export interface FireblocksDestinationResult {
   state: DestinationState;
   assetId: string;
 }
+function transferProposer(handle: CustodyTransferHandle): CustodyTransferProposer {
+  switch (handle.kind) {
+    case "signer":
+      throw badRequest("An active Fireblocks BYOK wallet is required");
+    case "transfer_proposer":
+      return handle.proposer;
+    default: {
+      const unhandled: never = handle;
+      throw new Error(`Unhandled transfer handle: ${JSON.stringify(unhandled)}`);
+    }
+  }
+}
+
 async function resolveFireblocksDestinationContext(
   c: AppContext,
   input: FireblocksDestinationInput
@@ -35,14 +53,12 @@ async function resolveFireblocksDestinationContext(
   const projectId = requireProjectId(c);
   if (!walletAccessAllows(getAuth(c).walletAccess, input.walletId))
     throw notFound("Custody wallet");
-  const advisor = await createOrgTransferDestinationCheckForCustodyWallet<"payments">(
-    c.env,
-    organizationId,
-    projectId,
-    input.walletId,
+  const custody = new CustodyRuntimeTargets(getDb(c.env), c.env);
+  const handle = await custody.transferHandle<"payments">(
+    { organizationId, projectId, custodyWalletId: input.walletId },
     "payments.transfer"
   );
-  if (!advisor) throw badRequest("An active Fireblocks BYOK wallet is required");
+  const advisor = transferProposer(handle);
   const [account, contact] = await Promise.all([
     createCounterpartyAccountsRepository(
       c.env,

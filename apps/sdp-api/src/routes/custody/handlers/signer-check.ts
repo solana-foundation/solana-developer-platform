@@ -24,7 +24,6 @@ import { success } from "@/lib/response";
 import type { ValidatedBodyContext } from "@/middleware/validate";
 import type { signerCheckSchema } from "@/routes/custody/schemas";
 import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   resolveRequestSponsorshipScope,
   resolveSponsoredFeePayer,
@@ -68,12 +67,10 @@ export const signerCheck = async (c: ValidatedBodyContext<typeof signerCheckSche
     // a signer check is diagnostics, and diagnostics must not be able to spend
     // sponsorship — the transaction below is verified locally and in RPC
     // simulation, and is never broadcast.
+    const custody = new CustodyRuntimeTargets(getDb(c.env), c.env);
     const [signer, feePayer] = await Promise.all([
-      createOrgSignerForCustodyWallet<"custody">(
-        c.env,
-        auth.organizationId,
-        projectId,
-        wallet.id,
+      custody.signer<"custody">(
+        { organizationId: auth.organizationId, projectId, custodyWalletId: wallet.id },
         "custody.signer_check"
       ),
       resolveSponsoredFeePayer(c.env, resolveRequestSponsorshipScope(c)),

@@ -3,7 +3,7 @@
  * (HOO-1955; see the money admission ADR in docs/decisions).
  *
  * Money admission is enforced inside the two narrow waists every signature
- * passes: the custody signer (`CustodyRuntimeTargets#getTransactionSignerForWalletRecord`)
+ * passes: the custody signer (`CustodyRuntimeTargets#signer`)
  * and the fee sponsor (`createSponsorshipFeePayment`). Wrappers above them are
  * harmless, because they still reach the waist. What would bypass admission is
  * code below them: building a signing adapter from an encrypted config or a

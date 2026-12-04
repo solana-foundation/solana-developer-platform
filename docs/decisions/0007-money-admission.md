@@ -29,7 +29,7 @@ dropped.
    never asks. A refused recurring collection skips the period.
 3. **The two signing waists decide again, from live rows, when asked to sign.**
    Every custody signature comes from
-   `CustodyRuntimeTargets#getTransactionSignerForWalletRecord`, and every
+   `CustodyRuntimeTargets#signer`, and every
    tenant sponsor signature from `createSponsorshipFeePayment`. There is no unscoped sponsor:
    every sponsor has a tenant and a movement. Each caller names its
    movement (`MOVEMENTS` in `@sdp/types`); a start the organization may not make

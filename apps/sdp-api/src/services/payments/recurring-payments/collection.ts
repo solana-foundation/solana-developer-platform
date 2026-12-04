@@ -91,7 +91,6 @@ import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtim
 import { resolveSolanaCounterpartyAccount } from "@/services/payments/counterparty-account-resolution";
 import type { TransferSignedSubmissionStore } from "@/services/payments/signed-submission";
 import { loadPaymentMint, loadPaymentMintFacts } from "@/services/payments/token-amount";
-import { createOrgSignerForCustodyWallet } from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveProjectSponsorshipScope,
@@ -2198,11 +2197,13 @@ export async function collectRecurringPayment(input: {
       "destinationAddress"
     );
     const mint = assertValidAddress(input.recurringPayment.token, "token");
-    const sourceSigner = await createOrgSignerForCustodyWallet<"recurring_payments">(
-      input.env,
-      input.organizationId,
-      input.projectId,
-      input.sourceWallet.id,
+    const custody = new CustodyRuntimeTargets(getDb(input.env), input.env);
+    const sourceSigner = await custody.signer<"recurring_payments">(
+      {
+        organizationId: input.organizationId,
+        projectId: input.projectId,
+        custodyWalletId: input.sourceWallet.id,
+      },
       "recurring.collect"
     );
     if (sourceSigner.address !== input.sourceWallet.publicKey) {

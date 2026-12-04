@@ -118,6 +118,7 @@ import {
   criticalOutcomeEntry,
 } from "@/services/audit.service";
 import type { CustodyTransferProposer } from "@/services/custody/signing/admitted-transfer-proposer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { callerInsufficientFundsError } from "@/services/fee-payment-errors";
 import {
   assertPaymentProjectScope,
@@ -137,10 +138,6 @@ import { createTransferSignedSubmissionStore } from "@/services/payments/signed-
 import { assertNoSolRentShortfall } from "@/services/payments/sol-rent-minimum";
 import { SPONSORED_WALLET_FEE_LAMPORTS } from "@/services/payments/sponsored-fee";
 import { loadPaymentMint, parseStaticPaymentAmount } from "@/services/payments/token-amount";
-import {
-  createOrgSignerForCustodyWallet,
-  createOrgTransferHandleForCustodyWallet,
-} from "@/services/solana/signer";
 import {
   createSponsorshipFeePayment,
   resolveRequestSponsorshipScope,
@@ -859,11 +856,13 @@ async function executeSponsoredTransfer(
   }
 ): Promise<{ signature: string; slot: number | null; blockTime: string | null }> {
   const auth = getAuth(c);
-  const signer = await createOrgSignerForCustodyWallet<"payments">(
-    c.env,
-    auth.organizationId,
-    requireProjectId(c),
-    params.sourceWallet.id,
+  const custody = new CustodyRuntimeTargets(getDb(c.env), c.env);
+  const signer = await custody.signer<"payments">(
+    {
+      organizationId: auth.organizationId,
+      projectId: requireProjectId(c),
+      custodyWalletId: params.sourceWallet.id,
+    },
     "payments.transfer"
   );
 
@@ -1208,11 +1207,13 @@ async function resolveTransferProposal(
       fireblocks: Awaited<ReturnType<CustodyTransferProposer["prepare"]>>;
     }
 > {
-  const handle = await createOrgTransferHandleForCustodyWallet<"payments">(
-    c.env,
-    getAuth(c).organizationId,
-    requireProjectId(c),
-    operation.sourceWallet.id,
+  const custody = new CustodyRuntimeTargets(getDb(c.env), c.env);
+  const handle = await custody.transferHandle<"payments">(
+    {
+      organizationId: getAuth(c).organizationId,
+      projectId: requireProjectId(c),
+      custodyWalletId: operation.sourceWallet.id,
+    },
     "payments.transfer"
   );
   switch (handle.kind) {

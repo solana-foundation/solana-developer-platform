@@ -42,10 +42,10 @@ import {
   ProposalAdmissionRefusedError,
   ProposalNotSentError,
 } from "@/services/custody/signing/admitted-transfer-proposer";
+import { CustodyRuntimeTargets } from "@/services/custody/signing/custody-runtime-target";
 import { SPONSORSHIP_REFUSAL_MESSAGE } from "@/services/fee-payment-errors";
 import { acceptOperationExecution } from "@/services/operation-execution-audit.service";
 import { createOperationsService } from "@/services/operations.service";
-import { createOrgTransactionHandleForCustodyWallet } from "@/services/solana/signer";
 import type { Env } from "@/types/env";
 import { assertVaultDepositEligible } from "./deposit-eligibility";
 import { resolveEarnExecutionClient } from "./execution-registry";
@@ -395,11 +395,9 @@ async function admitRecordedCustodyBroadcast(
   if (refusal !== null) return refusal;
   try {
     if (claim.attempt.signedTransaction !== null && claim.attempt.proposalBinding !== null) {
-      const handle = await createOrgTransactionHandleForCustodyWallet(
-        env,
-        scope.organizationId,
-        scope.projectId,
-        custodyWalletId,
+      const custody = new CustodyRuntimeTargets(getDb(env), env);
+      const handle = await custody.transactionHandle(
+        { organizationId: scope.organizationId, projectId: scope.projectId, custodyWalletId },
         built.movement
       );
       switch (handle.kind) {
@@ -877,11 +875,9 @@ export async function advanceEarnOperation(
     const movement = built.movement;
     const custodyWalletId = transactionScope.custodyWalletId;
     if (custodyWalletId === null) throw internalError("Custody signing has no wallet");
-    const handle = await createOrgTransactionHandleForCustodyWallet(
-      env,
-      scope.organizationId,
-      scope.projectId,
-      custodyWalletId,
+    const custody = new CustodyRuntimeTargets(getDb(env), env);
+    const handle = await custody.transactionHandle(
+      { organizationId: scope.organizationId, projectId: scope.projectId, custodyWalletId },
       movement
     );
     switch (handle.kind) {
