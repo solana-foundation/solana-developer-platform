@@ -2,7 +2,6 @@ import { CUSTODY_PROVIDERS } from "@sdp/types/custody";
 import {
   CUSTODY_PROPOSAL_UNALERTED_AUTHORIZATION_STATES,
   createCustodyProposalState,
-  custodyProposalStateSchema,
 } from "@sdp/types/custody-proposals";
 import { z } from "zod";
 import type { DatabaseExecutor } from "@/db/client";
@@ -150,7 +149,6 @@ export function createPostgresCustodyProposalsRepository(
         projectId: input.transfer.project_id,
       };
       assertScope(identity);
-      const state = custodyProposalStateSchema.parse(input.state);
       const binding = z.record(z.string(), z.unknown()).parse(input.binding);
       const provider = z.enum(CUSTODY_PROVIDERS).parse(input.provider);
       const now = timestampSchema.parse(input.now);
@@ -169,7 +167,7 @@ export function createPostgresCustodyProposalsRepository(
           `cproposal_${crypto.randomUUID()}`,
           provider,
           JSON.stringify(binding),
-          ...stateValues(state),
+          ...stateValues(INITIAL_STATE),
           now,
           now,
           identity.transferId,
