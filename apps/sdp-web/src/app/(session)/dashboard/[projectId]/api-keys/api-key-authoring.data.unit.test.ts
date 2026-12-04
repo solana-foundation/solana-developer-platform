@@ -7,7 +7,6 @@ const WALLET = {
   walletId: "wallet_a",
   publicKey: "So11111111111111111111111111111111111111112",
   label: "Treasury",
-  custodyConfigId: "cfg_1",
   isRuntimeExecutionAllowed: true,
 };
 

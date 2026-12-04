@@ -41,14 +41,13 @@ describe("fetchPaymentsWallets", () => {
     expect(result).toEqual({ ok: true, data: wallets });
   });
 
-  it("keeps a Config wallet and its balances, asking for balances when told", async () => {
+  it("keeps a Managed wallet, which names no Connection, and its balances when asked", async () => {
     const wallet = {
-      id: "config-wallet",
+      id: "managed-wallet",
       walletId: "provider-wallet",
       publicKey: "address",
       label: null,
       provider: "privy",
-      custodyConfigId: "config",
       isRuntimeExecutionAllowed: false,
       balances: [
         {
@@ -70,12 +69,7 @@ describe("fetchPaymentsWallets", () => {
   });
 
   it.each([
-    { name: "no owner", fields: {} },
-    {
-      name: "two owners",
-      fields: { custodyConfigId: "config", custodyConnectionId: "connection" },
-    },
-    { name: "an empty owner", fields: { custodyConfigId: "" } },
+    { name: "an empty Connection", fields: { custodyConnectionId: "" } },
     {
       name: "no execution admission",
       fields: { custodyConnectionId: "connection", isRuntimeExecutionAllowed: undefined },

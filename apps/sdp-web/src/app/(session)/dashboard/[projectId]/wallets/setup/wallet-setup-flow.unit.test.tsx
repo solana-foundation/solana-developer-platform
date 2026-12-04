@@ -12,6 +12,7 @@ import { availableCustodyProviders } from "@/lib/provider-availability";
 import { stubClerkSession } from "@/test/clerk";
 import {
   dashboardDataResponse,
+  dashboardErrorResponse,
   sentDashboardRequests,
   stubDashboardFetch,
 } from "@/test/dashboard-fetch";
@@ -89,7 +90,7 @@ const PRODUCTION_BYOK_PAIR_AVAILABILITY = availableCustodyProviders(
   })
 );
 
-/** Local signing, the one Managed provider the setup action sets up. */
+/** Local signing, the Managed provider that holds one wallet per project. */
 const LOCAL_FLOW: Partial<FlowProps> = {
   custodyAvailability: availableCustodyProviders(
     projectProviderAvailability({
@@ -183,7 +184,6 @@ function submitted(action: { mock: { calls: [FormData][] } }, call = 0): FormDat
 }
 
 let createWallet: Mock<typeof custodyActions.createCustodySetupWalletAction>;
-let initialize: Mock<typeof custodyActions.initializeCustodySetupAction>;
 let submitCredential: Mock<typeof byokActions.submitPrivyCredentialAction>;
 let toastSuccess: Mock<typeof toast.success>;
 let dashboardFetch: Mock<typeof fetch>;
@@ -197,16 +197,11 @@ beforeEach(() => {
     status: "success",
     walletId: "wallet_created",
   }));
-  initialize = vi.fn<typeof custodyActions.initializeCustodySetupAction>(async () => ({
-    status: "success",
-    walletId: "wallet_initialized",
-  }));
   submitCredential = vi.fn<typeof byokActions.submitPrivyCredentialAction>(async () => ({
     status: "success",
     connectionId: "conn_new",
   }));
   vi.spyOn(custodyActions, "createCustodySetupWalletAction").mockImplementation(createWallet);
-  vi.spyOn(custodyActions, "initializeCustodySetupAction").mockImplementation(initialize);
   vi.spyOn(byokActions, "submitPrivyCredentialAction").mockImplementation(submitCredential);
   // A created wallet is confirmed with a toast; no Toaster is mounted to show it.
   toastSuccess = vi.fn<typeof toast.success>(() => "toast");
@@ -399,26 +394,6 @@ describe("details", () => {
     expect(dashboardRouter.refresh).not.toHaveBeenCalled();
   });
 
-  it("sets local signing up through the setup action, fixing its first wallet as a transfer wallet", async () => {
-    renderFlow(LOCAL_FLOW);
-    expect(screen.queryByRole("combobox", { name: "Purpose" })).toBeNull();
-    expect(within(createdWith()).getByText("Transfers")).toBeTruthy();
-
-    typeLabel("Treasury");
-    await act(async () => {
-      fireEvent.click(createButton());
-    });
-    expect(Object.fromEntries(submitted(initialize))).toEqual({
-      provider: "local",
-      walletLabel: "Treasury",
-      idempotencyKey: expect.any(String),
-    });
-    expect(createWallet).not.toHaveBeenCalled();
-    expect(dashboardRouter.push).toHaveBeenCalledWith(
-      "/dashboard/prj_test_sandbox/wallets/wallet_initialized"
-    );
-  });
-
   it("shows the API's refusal and stays on the page", async () => {
     createWallet.mockResolvedValueOnce({
       status: "error",
@@ -523,23 +498,6 @@ describe("details", () => {
     expect(submitted(createWallet, 1).get("idempotencyKey")).not.toBe(refusedKey);
   });
 
-  it("says local signing is already set up when it was set up in the meantime", async () => {
-    initialize.mockResolvedValueOnce({
-      status: "provider_already_set_up",
-      answer: { status: 409, replayed: false, code: null },
-    });
-    renderFlow(LOCAL_FLOW);
-    typeLabel("Ops");
-    await act(async () => {
-      fireEvent.click(createButton());
-    });
-    expect(screen.getByRole("alert").textContent).toBe(
-      "Local signing is already set up for this project. Use its wallet."
-    );
-    expect(dashboardRouter.refresh).toHaveBeenCalledTimes(1);
-    expect(dashboardRouter.push).not.toHaveBeenCalled();
-  });
-
   it("names the production environment on a production project", () => {
     setDashboardUrl(`/dashboard/${PRODUCTION_PROJECT.id}/wallets/setup`, {});
     renderFlow({
@@ -548,6 +506,86 @@ describe("details", () => {
       initialProvider: "turnkey",
     });
     expect(within(createdWith()).getByText("Production · mainnet")).toBeTruthy();
+  });
+});
+
+describe("a provider that holds one wallet per project", () => {
+  const LOCAL_WALLETS_PATH = "/api/dashboard/wallets?view=summary&provider=local";
+
+  /** Answers the project's local wallet read with `answer`, in order, one per read. */
+  function answerLocalWalletReads(...answers: (() => Response | Promise<Response>)[]) {
+    const reads = vi.fn<() => Response | Promise<Response>>();
+    for (const answer of answers) reads.mockImplementationOnce(answer);
+    stubDashboardFetch((request) => {
+      if (request.path === LOCAL_WALLETS_PATH) return reads();
+      throw new Error(`Unexpected dashboard request: ${request.path}`);
+    });
+    return reads;
+  }
+  const noWallets = () => dashboardDataResponse(200, { wallets: [] });
+
+  it("creates the project's local wallet once the check finds none", async () => {
+    answerLocalWalletReads(noWallets);
+    renderFlow(LOCAL_FLOW);
+    await act(async () => {});
+
+    expect(footerHint()).toBe("Name the wallet first.");
+    typeLabel("Treasury");
+    await act(async () => {
+      fireEvent.click(createButton());
+    });
+
+    expect(Object.fromEntries(submitted(createWallet))).toEqual({
+      provider: "local",
+      label: "Treasury",
+      purpose: "transfer",
+      idempotencyKey: expect.any(String),
+    });
+    expect(dashboardRouter.push).toHaveBeenCalledWith(
+      "/dashboard/prj_test_sandbox/wallets/wallet_created"
+    );
+  });
+
+  it("creates nothing once the project already holds its local wallet", async () => {
+    answerLocalWalletReads(() => dashboardDataResponse(200, { wallets: [{ id: "cw_local" }] }));
+    renderFlow(LOCAL_FLOW);
+    await act(async () => {});
+    typeLabel("Treasury");
+
+    expect(footerHint()).toBe("This project already has its wallet from this provider.");
+    expect(createButton().disabled).toBe(true);
+  });
+
+  it("says it is checking while the read is out", async () => {
+    answerLocalWalletReads(() => new Promise<Response>(() => {}));
+    renderFlow(LOCAL_FLOW);
+    typeLabel("Treasury");
+
+    expect(footerHint()).toBe(
+      "Checking whether this project already has a wallet from this provider…"
+    );
+    expect(createButton().disabled).toBe(true);
+  });
+
+  it("offers a retry when the check fails, and reads again from it", async () => {
+    const reads = answerLocalWalletReads(
+      () => dashboardErrorResponse(500, "Unavailable"),
+      noWallets
+    );
+    renderFlow(LOCAL_FLOW);
+    await act(async () => {});
+    typeLabel("Treasury");
+
+    expect(footerHint()).toBe(
+      "Couldn't check whether this project already has a wallet from this provider."
+    );
+    expect(createButton().disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    });
+
+    expect(reads).toHaveBeenCalledTimes(2);
+    expect(createButton().disabled).toBe(false);
   });
 });
 
@@ -582,7 +620,6 @@ describe("whose account", () => {
       purpose: "transfer",
       idempotencyKey: expect.any(String),
     });
-    expect(initialize).not.toHaveBeenCalled();
   });
 
   it("puts the credential form under the question for the project's own account, keeping the label", async () => {
@@ -815,7 +852,6 @@ describe("whose account", () => {
     const formData = submitted(createWallet);
     expect(formData.get("provider")).toBe("privy");
     expect(formData.get("connectionId")).toBeNull();
-    expect(initialize).not.toHaveBeenCalled();
   });
 
   it("connects another account of the project's own from the list", () => {
@@ -906,9 +942,9 @@ describe("whose account", () => {
     );
   });
 
-  // A BYOK-only project has no Managed config, so nothing is connected; the active connection
-  // alone must offer the wallet a place to go.
-  it("offers an active connection when the provider has no Managed config", () => {
+  // SDP provides no Managed account to a Production project; the active connection alone must
+  // offer the wallet a place to go.
+  it("offers an active connection when SDP provides no Managed account", () => {
     renderFlow({
       initialProvider: "privy",
       custodyAvailability: PRODUCTION_AVAILABILITY,

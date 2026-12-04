@@ -24,7 +24,7 @@ const INTEGRATIONS = projectProviderAvailability({
     { provider: "privy", modes: ["byok"] },
     { provider: "fireblocks", modes: ["byok"] },
   ],
-  connected: [{ provider: "privy", mode: "byok" }],
+  connected: ["privy"],
   compliance: [],
   ramps: ["moonpay"],
   earn: ["kamino"],
