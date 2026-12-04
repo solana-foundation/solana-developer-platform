@@ -35,6 +35,24 @@ function renderDialog(onClose: () => void = () => {}) {
   return userEvent.setup();
 }
 
+/** The dialog behind its trigger button, as the wallet page renders it. */
+function TriggeredDialog() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <button type="button" data-test-funds-trigger="wallet_1" onClick={() => setOpen(true)}>
+        Get test funds
+      </button>
+      <GetTestFundsDialog
+        isOpen={open}
+        onClose={() => setOpen(false)}
+        walletId="wallet_1"
+        walletAddress={syntheticWalletAddress(1)}
+      />
+    </>
+  );
+}
+
 function row(symbol: string): HTMLElement {
   const item = screen.getByText(symbol, { selector: "span" }).closest("li");
   if (!item) throw new Error(`No row for ${symbol}`);
@@ -218,23 +236,7 @@ describe("GetTestFundsDialog", () => {
 
   it("moves focus into the dialog, keeps Tab inside, and returns it to the trigger on close", async () => {
     const user = userEvent.setup();
-    function Harness() {
-      const [open, setOpen] = useState(false);
-      return (
-        <>
-          <button type="button" data-test-funds-trigger="wallet_1" onClick={() => setOpen(true)}>
-            Get test funds
-          </button>
-          <GetTestFundsDialog
-            isOpen={open}
-            onClose={() => setOpen(false)}
-            walletId="wallet_1"
-            walletAddress={syntheticWalletAddress(1)}
-          />
-        </>
-      );
-    }
-    render(<Harness />, { wrapper: walletsWorkspace("admin") });
+    render(<TriggeredDialog />, { wrapper: walletsWorkspace("admin") });
     const trigger = screen.getByRole("button", { name: "Get test funds" });
 
     trigger.focus();
