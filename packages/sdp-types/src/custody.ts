@@ -855,6 +855,16 @@ export const PROVIDER_CREDENTIAL_STATUSES = [
 export type ProviderCredentialStatus = (typeof PROVIDER_CREDENTIAL_STATUSES)[number];
 
 /**
+ * Statuses lifecycle has not ended: the credential is neither still being
+ * created nor revoked. Deleting its organization deactivates it from these.
+ */
+export const PROVIDER_CREDENTIAL_UNENDED_STATUSES = [
+  "pending",
+  "active",
+  "failed_validation",
+] as const satisfies readonly ProviderCredentialStatus[];
+
+/**
  * Whether credential lifecycle explicitly withdrew its authority, rather than
  * awaiting validation.
  */

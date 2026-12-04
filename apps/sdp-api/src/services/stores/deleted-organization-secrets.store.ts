@@ -1,3 +1,4 @@
+import { PROVIDER_CREDENTIAL_UNENDED_STATUSES } from "@sdp/types/custody";
 import type { DatabaseClient, DatabaseExecutor } from "@/db/client";
 import { ACTIVE_PHASES_SQL } from "@/db/repositories/custody-proposal-lifecycle";
 import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repository.postgres";
@@ -21,6 +22,7 @@ import { insertSecretRetirement } from "@/db/repositories/secret-retirement.repo
 const IN_FLIGHT_GRACE = "interval '7 days'";
 
 const CONTAINER_PROVIDERS = "('privy', 'fireblocks')";
+const UNENDED = `(${PROVIDER_CREDENTIAL_UNENDED_STATUSES.map((status) => `'${status}'`).join(", ")})`;
 
 // Each clause is a secret the retirement below still has to move. A row it has
 // moved matches none of them, so the sweep stops selecting the organization.
@@ -29,7 +31,7 @@ const HOLDS_SECRETS = `(
     WHERE pc.organization_id = o.id AND pc.source = 'stored' AND (
       (pc.storage_backend = 'encrypted_db' AND pc.encrypted_secret_payload IS NOT NULL)
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider IN ${CONTAINER_PROVIDERS}
-        AND (pc.status IN ('pending', 'active', 'failed_validation')
+        AND (pc.status IN ${UNENDED}
           OR (pc.status = 'retired' AND pc.secret_retention_expires_at::timestamptz > clock_timestamp())))
       OR (pc.storage_backend = 'gcp_secret_manager' AND pc.provider NOT IN ${CONTAINER_PROVIDERS}
         AND pc.secret_version_ref IS NOT NULL)))
@@ -159,9 +161,9 @@ async function retireWithin(
   // ciphertext carries no retention marker (provider_credentials_secret_location_check).
   const encrypted = await tx.execute(
     `UPDATE provider_credentials SET encrypted_secret_payload = NULL,
-       status = CASE WHEN status IN ('pending', 'active', 'failed_validation') THEN 'deactivated'
+       status = CASE WHEN status IN ${UNENDED} THEN 'deactivated'
                      ELSE status END,
-       deactivated_at = CASE WHEN status IN ('pending', 'active', 'failed_validation')
+       deactivated_at = CASE WHEN status IN ${UNENDED}
                              THEN sdp_iso_now() ELSE deactivated_at END,
        secret_retention_expires_at = NULL, updated_at = sdp_iso_now()
      WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'encrypted_db'
@@ -176,7 +178,7 @@ async function retireWithin(
     `UPDATE provider_credentials SET status = 'deactivated', deactivated_at = sdp_iso_now(),
        secret_retention_expires_at = sdp_iso_now(), updated_at = sdp_iso_now()
      WHERE organization_id = ? AND source = 'stored' AND storage_backend = 'gcp_secret_manager'
-       AND provider IN ${CONTAINER_PROVIDERS} AND status IN ('pending', 'active', 'failed_validation')`,
+       AND provider IN ${CONTAINER_PROVIDERS} AND status IN ${UNENDED}`,
     [organizationId]
   );
   const retiredDue = await tx.execute(

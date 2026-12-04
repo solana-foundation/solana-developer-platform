@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, type MockInstance, vi } from "vitest";
 import { getDb } from "@/db/client";
 import { FireblocksProposalsRepository } from "@/db/repositories/fireblocks-proposals.repository";
-import type { CredentialSecretStore } from "@/services/credential-secret-store";
+import { GcpSecretManagerCredentialSecretStore } from "@/services/credential-secret-store";
 import { TEST_CUSTODY_PUBLIC_KEY } from "@/test/fixtures/custody";
-import { env } from "@/test/helpers/env";
+import { env as baseEnv } from "@/test/helpers/env";
 import { seedDefaultProjects } from "@/test/helpers/projects";
 import { seedTestDatabase } from "@/test/mocks/db";
 import { cleanupRetiredProviderCredentialSecrets } from "./cleanup-provider-credential-secrets";
@@ -13,14 +13,9 @@ import {
 } from "./retire-deleted-organization-secrets";
 import { retireOrphanedSecrets } from "./retire-orphaned-secrets";
 
-const createCredentialSecretStore = vi.hoisted(() => vi.fn());
-const destroyVersion = vi.hoisted(() => vi.fn());
-const listVersions = vi.hoisted(() => vi.fn());
-
-vi.mock("@/services/credential-secret-store", async (importOriginal) => ({
-  ...(await importOriginal<typeof import("@/services/credential-secret-store")>()),
-  createCredentialSecretStore,
-}));
+// The real Secret Manager store, built from the deployment's settings; only its
+// two network calls are stubbed.
+const env = { ...baseEnv, GCP_SECRET_MANAGER_PROJECT_ID: "sdp-test-project" };
 
 const ORG = "org_deleted_secrets";
 const PROJECT = "prj_deleted_secrets";
@@ -172,21 +167,19 @@ async function credentials() {
   );
 }
 
+let destroyVersion: MockInstance<GcpSecretManagerCredentialSecretStore["destroyVersion"]>;
+
 beforeEach(async () => {
-  vi.clearAllMocks();
-  createCredentialSecretStore.mockReset().mockReturnValue({
-    predictFirstVersionRef: () => null,
-    storageBackend: "gcp_secret_manager",
-    write: vi.fn(),
-    read: vi.fn(),
-    destroyVersion: destroyVersion.mockReset().mockResolvedValue(undefined),
-    // Secret Manager lists each container's one live version.
-    listVersions: listVersions
-      .mockReset()
-      .mockImplementation(async ({ secretRef: ref }: { secretRef: string }) => ({
-        versions: [{ secretVersionRef: `${ref}/versions/1`, state: "ENABLED" }],
-      })),
-  } satisfies CredentialSecretStore);
+  vi.restoreAllMocks();
+  destroyVersion = vi
+    .spyOn(GcpSecretManagerCredentialSecretStore.prototype, "destroyVersion")
+    .mockResolvedValue(undefined);
+  // Secret Manager lists each container's one live version.
+  vi.spyOn(GcpSecretManagerCredentialSecretStore.prototype, "listVersions").mockImplementation(
+    async ({ secretRef: ref }) => ({
+      versions: [{ secretVersionRef: `${ref}/versions/1`, state: "ENABLED" }],
+    })
+  );
   await seedTestDatabase(env);
   await db().execute(
     `INSERT INTO organizations (id, name, slug, tier, status)
@@ -313,6 +306,44 @@ describe("retireOrganizationSecrets", () => {
       waiting: 0,
       failed: 0,
     });
+  });
+
+  it("rolls every move back when a later write fails", async () => {
+    await seedSecrets();
+    await markDeleted();
+    const before = {
+      credentials: await credentials(),
+      connections: await db().queryMany(
+        "SELECT id, status FROM custody_connections WHERE organization_id = ? ORDER BY id",
+        [ORG]
+      ),
+    };
+    // The private channel write is the retirement's last; fail it after every
+    // Credential, Connection and queued version has moved.
+    await db().execute(`CREATE FUNCTION test_fail_spc_erasure() RETURNS trigger
+      LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'spc erasure failed'; END $$`);
+    await db().execute(`CREATE TRIGGER test_fail_spc_erasure BEFORE UPDATE ON private_channel_users
+      FOR EACH ROW EXECUTE FUNCTION test_fail_spc_erasure()`);
+    try {
+      await expect(retireOrganizationSecrets(env, ORG)).rejects.toThrow("spc erasure failed");
+    } finally {
+      await db().execute("DROP TRIGGER test_fail_spc_erasure ON private_channel_users");
+      await db().execute("DROP FUNCTION test_fail_spc_erasure()");
+    }
+
+    expect(await credentials()).toEqual(before.credentials);
+    expect(
+      await db().queryMany(
+        "SELECT id, status FROM custody_connections WHERE organization_id = ? ORDER BY id",
+        [ORG]
+      )
+    ).toEqual(before.connections);
+    expect(await db().queryMany("SELECT id FROM secret_retirements")).toEqual([]);
+    expect(
+      await db().queryOne(
+        "SELECT encrypted_private_key FROM fireblocks_csr_requests WHERE id = 'csr_deleted'"
+      )
+    ).toEqual({ encrypted_private_key: "v2.key" });
   });
 
   it("stops a pending Fireblocks request and waits until it can no longer be cancelled", async () => {
