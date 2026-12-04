@@ -1,6 +1,6 @@
-import { z } from "zod";
 import type { CustodyProvisioningRuntime } from "#/shared/runtime";
 import { SigningError } from "#/signing";
+import { type FireblocksSupportedAsset, fireblocksSupportedAssetsSchema } from "./api";
 import { fireblocksRequest } from "./http";
 
 export interface FireblocksTransferAccess {
@@ -8,20 +8,10 @@ export interface FireblocksTransferAccess {
   apiSecretPem: string;
 }
 
-const optionalText = z
-  .string()
-  .max(256)
-  .nullish()
-  .transform((value) => value ?? undefined);
-const assetSchema = z.object({
-  id: z.string().min(1).max(256),
-  type: z.string(),
-  nativeAsset: optionalText,
-  issuerAddress: optionalText,
-  decimals: z.number().int().min(0).max(255).optional(),
-});
-type Asset = z.infer<typeof assetSchema>;
-const catalogues = new Map<string, { expires: number; value: Promise<Asset[]> }>();
+const catalogues = new Map<
+  string,
+  { expires: number; value: Promise<FireblocksSupportedAsset[]> }
+>();
 
 function invalid(): never {
   throw new SigningError("Invalid Fireblocks transfer response", "NETWORK_ERROR");
@@ -46,7 +36,7 @@ export async function resolveFireblocksTransferAsset(
       method: "GET",
       uri: "/v1/supported_assets",
     }).then((assets) => {
-      const parsed = z.array(assetSchema).max(100_000).safeParse(assets);
+      const parsed = fireblocksSupportedAssetsSchema.safeParse(assets);
       return parsed.success ? parsed.data : invalid();
     });
     entry = { expires: runtime.now() + 300_000, value };

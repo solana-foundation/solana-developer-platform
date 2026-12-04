@@ -21,11 +21,14 @@ import type {
   CreateTransferRequest,
   CreateWalletRequest,
   CustodyProviderDefinition,
+  DestinationState,
   ProposalRef,
   ProposalStatus,
+  ProviderAccount,
   Send,
   Sender,
   SignRequest,
+  TransferAsset,
   TransferExpectation,
   WalletRef,
 } from "#/provider";
@@ -78,6 +81,8 @@ export const CUSTODY_OPERATIONS = [
   "transfer.create",
   "transfer.read",
   "transfer.cancel",
+  "transfer.asset",
+  "transfer.destination",
 ] as const;
 export type CustodyOperation = (typeof CUSTODY_OPERATIONS)[number];
 
@@ -95,6 +100,8 @@ const ASKS_ADMISSION = {
   "transfer.create": true,
   "transfer.read": false,
   "transfer.cancel": false,
+  "transfer.asset": false,
+  "transfer.destination": false,
 } as const satisfies Record<CustodyOperation, boolean>;
 
 interface Verdict {
@@ -122,6 +129,8 @@ export interface CustodyClientHooks {
 type ClientSign = (request: SignRequest, signal?: AbortSignal) => Promise<SignResult>;
 
 export interface CustodyClient {
+  /** Parses and compares a proposal's bound account. Pure: it never calls the provider. */
+  account: ProviderAccount<unknown> | undefined;
   getWallet(walletId: string, signal?: AbortSignal): Promise<{ address: Address }>;
   /** The wallet id comes back as SDP stores it, under the provider's prefix. */
   createWallet:
@@ -154,6 +163,11 @@ export interface CustodyClient {
           signal?: AbortSignal
         ): Promise<Transfer | null>;
         cancel(providerId: string, signal?: AbortSignal): Promise<boolean>;
+        asset(token: { mint: Address | null }, signal?: AbortSignal): Promise<TransferAsset | null>;
+        destination(
+          destination: { assetId: string; address: string },
+          signal?: AbortSignal
+        ): Promise<DestinationState>;
       }
     | undefined;
 }
@@ -281,8 +295,9 @@ export function createCustodyClient(
   const storedWalletId = (walletId: string): string =>
     definition.walletIdPrefix === null ? walletId : `${definition.walletIdPrefix}${walletId}`;
 
-  const { createWallet, sign, proposal, transfer } = definition;
+  const { account, createWallet, sign, proposal, transfer } = definition;
   return {
+    account,
     getWallet: (walletId, signal) =>
       call(
         "wallet.get",
@@ -369,6 +384,20 @@ export function createCustodyClient(
               "transfer.cancel",
               signal,
               (send) => transfer.cancel(send, providerId),
+              () => null
+            ),
+          asset: (token, signal) =>
+            call(
+              "transfer.asset",
+              signal,
+              (send) => transfer.asset(send, token),
+              () => null
+            ),
+          destination: (destination, signal) =>
+            call(
+              "transfer.destination",
+              signal,
+              (send) => transfer.destination(send, destination),
               () => null
             ),
         }
