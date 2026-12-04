@@ -636,14 +636,42 @@ const policyWalletSchema = z.object({
   provider: z.enum(CUSTODY_PROVIDERS),
 });
 
-/** The wallet as a policy alert names it, its label and provider, while it is the organization's. */
+/**
+ * The wallet as a policy alert names it, its label and provider, or null when the organization
+ * has no such wallet. A row that does not parse is logged as an error and raises no alert rather
+ * than throwing: the money cursor has to move past it, or one bad wallet row would stop every
+ * organization's digests and alerts (as `parseAuditMetadata` does for the audit ledger).
+ */
 async function policyWallet(db: DatabaseExecutor, refusal: PolicyRefusalRow) {
   const wallet = await db.queryOne<Record<string, unknown>>(
     "SELECT label, provider FROM custody_wallets WHERE id = ? AND organization_id = ?",
     [refusal.custody_wallet_id, refusal.organization_id]
   );
+  if (!wallet) {
+    getLogger().warn(
+      {
+        event: "sdp_admin_alert_policy_wallet_missing",
+        organizationId: refusal.organization_id,
+        custodyWalletId: refusal.custody_wallet_id,
+        flow: refusal.flow,
+      },
+      "a custody policy refusal names no wallet of its organization, so it raised no admin alert"
+    );
+    return null;
+  }
   const parsed = policyWalletSchema.safeParse(wallet);
-  return parsed.success ? parsed.data : null;
+  if (parsed.success) return parsed.data;
+  getLogger().error(
+    {
+      event: "sdp_admin_alert_policy_wallet_unreadable",
+      organizationId: refusal.organization_id,
+      custodyWalletId: refusal.custody_wallet_id,
+      flow: refusal.flow,
+      issues: parsed.error.issues,
+    },
+    "a custody policy refusal's wallet row does not parse, so it raised no admin alert"
+  );
+  return null;
 }
 
 /**

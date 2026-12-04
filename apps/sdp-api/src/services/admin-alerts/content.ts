@@ -389,7 +389,7 @@ export function adminAlertEmail(input: {
 }): AdminAlertEmail {
   const { kind, details } = input;
   const { heading, summary } = describe(kind, details);
-  const welcome = isMainnetWelcome(kind, details);
+  const closing = emailClosing(input);
   return {
     subject: `${heading} in ${details.organizationName}`,
     content: {
@@ -398,18 +398,10 @@ export function adminAlertEmail(input: {
       summary,
       details: detailRows(kind, details, input.occurredAt),
       action: {
-        label: welcome
-          ? "Open dashboard"
-          : kind === "custody_policy_refused"
-            ? "Open wallet"
-            : "Review in dashboard",
+        label: closing.label,
         url: `${input.dashboardOrigin}${dashboardPath(kind, details)}`,
       },
-      note: welcome
-        ? `You get this email because you're an admin of ${details.organizationName}.`
-        : kind === "custody_policy_refused"
-          ? policyNote(policyAlertDetailsSchema.parse(details))
-          : alertNote(input.audience, details.organizationName),
+      note: closing.note,
     },
   };
 }
@@ -423,9 +415,41 @@ function policyNote(details: PolicyAlertDetails): string {
 }
 
 /**
- * Mainnet turned on: the answer to the organization's request, so it reads as a welcome, not as an
- * alert to review.
+ * How an email reads at its end. Mainnet turned on is the answer to the organization's request,
+ * so it reads as a welcome, not as an alert to review; a policy refusal says how to fix it.
  */
-function isMainnetWelcome(kind: AdminAlertKind, details: AdminAlertDetails): boolean {
-  return kind === "mainnet_entitlement_changed" && details.enabled === true;
+type EmailVariant = "welcome" | "policy" | "alert";
+
+function emailVariant(kind: AdminAlertKind, details: AdminAlertDetails): EmailVariant {
+  if (kind === "mainnet_entitlement_changed" && details.enabled === true) return "welcome";
+  if (kind === "custody_policy_refused") return "policy";
+  return "alert";
+}
+
+/** The action's label and the closing note, chosen once per email. */
+function emailClosing(input: {
+  kind: AdminAlertKind;
+  audience: AdminAlertAudience;
+  details: AdminAlertDetails;
+}): { label: string; note: string } {
+  const { details } = input;
+  const variant = emailVariant(input.kind, details);
+  switch (variant) {
+    case "welcome":
+      return {
+        label: "Open dashboard",
+        note: `You get this email because you're an admin of ${details.organizationName}.`,
+      };
+    case "policy":
+      return { label: "Open wallet", note: policyNote(policyAlertDetailsSchema.parse(details)) };
+    case "alert":
+      return {
+        label: "Review in dashboard",
+        note: alertNote(input.audience, details.organizationName),
+      };
+    default: {
+      const unreachable: never = variant;
+      throw new Error(`Unhandled admin alert email variant: ${String(unreachable)}`);
+    }
+  }
 }
