@@ -23,8 +23,6 @@ const SWEEP_LIMIT = 25;
 /** How long a deleted organization may wait on custody work before the sweep warns. */
 const WAIT_WARNING_MS = 24 * 60 * 60 * 1000;
 
-export type { OrganizationSecretRetirement };
-
 /**
  * Stop the organization's in-flight custody work, then retire its secrets once
  * nothing needs them to cancel at the provider. Idempotent.
