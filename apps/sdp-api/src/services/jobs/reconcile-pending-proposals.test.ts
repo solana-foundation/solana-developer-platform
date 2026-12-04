@@ -156,7 +156,7 @@ const completion: Transfer = {
     amount: "1",
     netAmount: "1",
     requestedAmount: "1",
-    networkFee: null,
+    networkFeeLamports: null,
   },
 };
 
