@@ -148,7 +148,7 @@ export const walletIdParamsSchema = z.object({
 });
 
 // The asset is the caller's, the amount the server's: a body naming one is refused. No body
-// (or no asset) asks for SOL, as the route did before it sent stablecoins.
+// (or no asset) asks for SOL.
 export const walletFaucetSchema = z
   .object({ asset: z.enum(WALLET_FAUCET_ASSETS).default("sol") })
   .strict();

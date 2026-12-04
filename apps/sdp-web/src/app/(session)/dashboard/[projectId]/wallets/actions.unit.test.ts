@@ -21,8 +21,7 @@ import {
   checkWalletSignerMemoAction,
   createCustodySetupWalletAction,
   initializeCustodySetupAction,
-  requestDevnetSolanaFaucetAction,
-  requestDevnetStablecoinFaucetAction,
+  requestDevnetFaucetAction,
 } from "./actions";
 
 const WALLETS_PATH = `/dashboard/${PRODUCTION_PROJECT.id}/wallets`;
@@ -256,7 +255,7 @@ describe("checkWalletSignerMemoAction", () => {
   });
 });
 
-describe("requestDevnetSolanaFaucetAction", () => {
+describe("requestDevnetFaucetAction", () => {
   it("revalidates the wallet pages once the API has waited for the airdrop", async () => {
     client.fetch.mockResolvedValue({
       asset: "sol",
@@ -265,10 +264,11 @@ describe("requestDevnetSolanaFaucetAction", () => {
       lamports: "1000000000",
     });
 
-    const result = await requestDevnetSolanaFaucetAction("wallet_one");
+    const result = await requestDevnetFaucetAction("wallet_one", "sol");
 
     expect(result).toEqual({
       status: "success",
+      asset: "sol",
       walletId: "wallet_one",
       signature: "sig_airdrop",
       amountSol: 1,
@@ -276,22 +276,25 @@ describe("requestDevnetSolanaFaucetAction", () => {
     });
     expect(client.fetch).toHaveBeenCalledWith("/internal/dashboard/wallets/wallet_one/faucet", {
       method: "POST",
+      body: JSON.stringify({ asset: "sol" }),
     });
     expect(revalidatePath.mock.calls).toEqual([[WALLETS_PATH], [`${WALLETS_PATH}/wallet_one`]]);
   });
 
   it("reports an airdrop that failed on-chain instead of success", async () => {
     client.fetch.mockResolvedValue({
+      asset: "sol",
       signature: "sig_airdrop",
       status: "failed",
       lamports: "1000000000",
     });
 
-    const result = await requestDevnetSolanaFaucetAction("wallet_one");
+    const result = await requestDevnetFaucetAction("wallet_one", "sol");
 
     expect(result).toEqual({
       status: "error",
       message: "DashboardCustody.devnetFaucetTransactionFailed",
+      retryLater: false,
     });
     expect(revalidatePath).not.toHaveBeenCalled();
   });
@@ -304,18 +307,16 @@ describe("requestDevnetSolanaFaucetAction", () => {
       lamports: "1000000000",
     });
 
-    await expect(requestDevnetSolanaFaucetAction("wallet_one")).resolves.toMatchObject({
+    await expect(requestDevnetFaucetAction("wallet_one", "sol")).resolves.toMatchObject({
       status: "success",
       confirmed: false,
     });
   });
-});
 
-describe("requestDevnetStablecoinFaucetAction", () => {
-  it("asks the API for the asset and revalidates the wallet page", async () => {
+  it("asks the API for a stablecoin and leaves the refresh to the dialog's balance watch", async () => {
     client.fetch.mockResolvedValue({ asset: "pyusd", status: "requested" });
 
-    await expect(requestDevnetStablecoinFaucetAction("wallet_one", "pyusd")).resolves.toEqual({
+    await expect(requestDevnetFaucetAction("wallet_one", "pyusd")).resolves.toEqual({
       status: "success",
       asset: "pyusd",
     });
@@ -323,6 +324,34 @@ describe("requestDevnetStablecoinFaucetAction", () => {
       method: "POST",
       body: JSON.stringify({ asset: "pyusd" }),
     });
-    expect(revalidatePath.mock.calls).toEqual([[`${WALLETS_PATH}/wallet_one`]]);
+    expect(revalidatePath).not.toHaveBeenCalled();
+  });
+
+  it("answers a 429 as retry later, without the HTTP status", async () => {
+    client.fetch.mockRejectedValue(
+      new Error(
+        'SDP API request failed (429): {"error":{"code":"RATE_LIMITED","message":"Rate limit exceeded."}}'
+      )
+    );
+
+    await expect(requestDevnetFaucetAction("wallet_one", "usdc")).resolves.toEqual({
+      status: "error",
+      message: "DashboardCustody.testFunds.retryLater",
+      retryLater: true,
+    });
+  });
+
+  it("passes another refusal's message through without the HTTP status", async () => {
+    client.fetch.mockRejectedValue(
+      new Error(
+        'SDP API request failed (503): {"error":{"code":"SERVICE_UNAVAILABLE","message":"The token\'s faucet refused the request. Try again later."}}'
+      )
+    );
+
+    await expect(requestDevnetFaucetAction("wallet_one", "usdg")).resolves.toEqual({
+      status: "error",
+      message: "The token's faucet refused the request. Try again later.",
+      retryLater: false,
+    });
   });
 });

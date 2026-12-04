@@ -138,7 +138,7 @@
     "httpRequestFailed": "{error} (HTTP {status})",
     "walletIdRequired": "Cần ID Wallet.",
     "validWalletAddressRequired": "Cần địa chỉ Wallet hợp lệ.",
-    "signInToRequestDevnetSol": "Đăng nhập để yêu cầu SOL devnet.",
+    "signInToRequestTestFunds": "Đăng nhập để yêu cầu tiền thử nghiệm.",
     "devnetFaucetHttpError": "Provider RPC faucet Devnet {provider} trả HTTP {status}.",
     "devnetFaucetEmptyResponse": "Faucet Devnet trả phản hồi RPC trống.",
     "devnetFaucetProviderError": "Provider RPC faucet Devnet {provider} trả: {error}",

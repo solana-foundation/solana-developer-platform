@@ -167,7 +167,7 @@ describe("requestDevnetStablecoinDrip", () => {
     await expect(
       runInClusterScope(
         { projectId: "prj_devnet_drip_production", environment: "production" },
-        () => requestDevnetStablecoinDrip(syntheticAddress(1), "usdc", "TEST_API_KEY:id:secret")
+        () => requestDevnetStablecoinDrip(syntheticAddress(1), "usdc", "circle-faucet-fixture")
       )
     ).rejects.toMatchObject({ code: "FORBIDDEN", details: { reason: "faucet_devnet_only" } });
     expect(fetchMock).not.toHaveBeenCalled();
@@ -185,16 +185,16 @@ describe("requestDevnetStablecoinDrip", () => {
     const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
     vi.stubGlobal("fetch", fetchMock);
 
-    await expect(dripInSandbox("TEST_API_KEY:id:secret")).resolves.toEqual({
+    await expect(dripInSandbox("circle-faucet-fixture")).resolves.toEqual({
       asset: "usdc",
       status: "requested",
     });
     expect(fetchMock).toHaveBeenCalledOnce();
     const init = required(required(fetchMock.mock.calls[0])[1]);
-    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer TEST_API_KEY:id:secret");
+    expect(new Headers(init.headers).get("Authorization")).toBe("Bearer circle-faucet-fixture");
   });
 
-  it("maps Circle's limit refusal to RATE_LIMITED without echoing Circle's wording", async () => {
+  it("treats Circle's 400 limit refusal as unavailable, not a limit, without echoing its wording", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn(
@@ -203,8 +203,8 @@ describe("requestDevnetStablecoinDrip", () => {
       )
     );
 
-    await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
-      code: "RATE_LIMITED",
+    await expect(dripInSandbox("circle-faucet-fixture")).rejects.toMatchObject({
+      code: "SERVICE_UNAVAILABLE",
       message: expect.not.stringContaining("Limit Exceeded"),
     });
   });
@@ -217,7 +217,7 @@ describe("requestDevnetStablecoinDrip", () => {
       )
     );
 
-    await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
+    await expect(dripInSandbox("circle-faucet-fixture")).rejects.toMatchObject({
       code: "PROVIDER_NOT_CONFIGURED",
     });
   });
@@ -227,7 +227,7 @@ describe("requestDevnetStablecoinDrip", () => {
       "fetch",
       vi.fn(async () => new Response("nope", { status: 500 }))
     );
-    await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
+    await expect(dripInSandbox("circle-faucet-fixture")).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
     });
 
@@ -237,7 +237,7 @@ describe("requestDevnetStablecoinDrip", () => {
         throw new TypeError("fetch failed");
       })
     );
-    await expect(dripInSandbox("TEST_API_KEY:id:secret")).rejects.toMatchObject({
+    await expect(dripInSandbox("circle-faucet-fixture")).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
     });
   });

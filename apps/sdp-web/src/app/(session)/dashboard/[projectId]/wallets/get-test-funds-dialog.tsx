@@ -5,27 +5,25 @@ import { WELL_KNOWN_TOKENS } from "@sdp/types/well-known-tokens";
 import { Badge } from "@sdp/ui/badge";
 import { Button } from "@sdp/ui/button";
 import { Modal } from "@sdp/ui/modal";
-import { ArrowUpRight, Copy } from "lucide-react";
+import { ArrowUpRight } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
-import { toast } from "sonner";
 import { useSWRConfig } from "swr";
-import {
-  requestDevnetSolanaFaucetAction,
-  requestDevnetStablecoinFaucetAction,
-} from "@/app/(session)/dashboard/[projectId]/wallets/actions";
+import { requestDevnetFaucetAction } from "@/app/(session)/dashboard/[projectId]/wallets/actions";
 import { custodyQueryKeys } from "@/app/(session)/dashboard/[projectId]/wallets/custody-query-key";
 import { BALANCE_WATCH_DELAYS_MS } from "@/app/(session)/dashboard/[projectId]/wallets/test-funds-balance-watch";
+import { WalletAddressCopyButton } from "@/app/(session)/dashboard/[projectId]/wallets/wallet-address-copy-button";
 import { useTranslations } from "@/i18n/provider";
 
 /**
  * The dialog's own view of one row, not a status the API returns. `received`: SOL confirmed;
  * `requested`: sent on, not yet seen on chain (any stablecoin, or SOL that outlived the API's
- * wait); `fallback`: SDP's request failed (a limit, an outage, an API closed to SDP, a lost
+ * wait); `limited`: the faucet's per-wallet limit refused it, so the row says to retry later;
+ * `fallback`: SDP's request failed otherwise (an outage, an API closed to SDP, a lost
  * connection), so the row links out.
  */
 type RowState =
-  | { state: "idle" | "pending" | "received" | "requested" }
+  | { state: "idle" | "pending" | "received" | "requested" | "limited" }
   | { state: "fallback"; reason: string };
 
 /** Each token's own faucet site: where a person requests by hand when SDP's request fails. */
@@ -79,9 +77,9 @@ const INITIAL_ROWS: Record<WalletFaucetAsset, RowState> = {
 /**
  * Devnet funds for a sandbox wallet: SOL from the cluster's airdrop, USDC and EURC from Circle's
  * faucet, PYUSD and USDG from Paxos's, each requested by SDP. Each row keeps its own state, so
- * one asset's refusal leaves the others usable. A refused request, whatever the cause, turns
- * that row into a link to the token's own faucet site with the reason, and the address below to
- * paste there. Closing the dialog resets the rows, so reopening it can request again.
+ * one asset's refusal leaves the others usable. A limit says to retry later; any other refusal
+ * turns that row into a link to the token's own faucet site with the reason, and the address
+ * below to paste there. Closing the dialog resets the rows, so reopening it can request again.
  */
 export function GetTestFundsDialog({
   isOpen,
@@ -122,17 +120,16 @@ export function GetTestFundsDialog({
     setRows((current) => ({ ...current, [asset]: state }));
 
   const requestAsset = async (asset: WalletFaucetAsset): Promise<RowState> => {
-    if (asset === "sol") {
-      const result = await requestDevnetSolanaFaucetAction(walletId);
-      if (result.status === "error") return { state: "fallback", reason: result.message };
-      return { state: result.confirmed ? "received" : "requested" };
+    const result = await requestDevnetFaucetAction(walletId, asset);
+    if (result.status === "error") {
+      return result.retryLater
+        ? { state: "limited" }
+        : { state: "fallback", reason: result.message };
     }
-    const result = await requestDevnetStablecoinFaucetAction(walletId, asset);
-    if (result.status === "error") return { state: "fallback", reason: result.message };
-    return { state: "requested" };
+    return { state: result.asset === "sol" && result.confirmed ? "received" : "requested" };
   };
 
-  const request = async (asset: WalletFaucetAsset, symbol: string) => {
+  const request = async (asset: WalletFaucetAsset) => {
     setRow(asset, { state: "pending" });
     let next: RowState;
     try {
@@ -142,24 +139,14 @@ export function GetTestFundsDialog({
       next = { state: "fallback", reason: t("DashboardCustody.testFunds.requestFailed") };
     }
     setRow(asset, next);
-    if (next.state === "fallback") return;
+    if (next.state !== "received" && next.state !== "requested") return;
     void mutate(custodyQueryKeys.isWalletLiveDataKey);
     if (next.state === "requested") setWatch((count) => count + 1);
-    if (asset !== "sol") {
-      toast.success(t("DashboardCustody.testFunds.stablecoinRequested", { asset: symbol }), {
-        position: "bottom-right",
-      });
-    }
   };
 
   const close = () => {
     setRows(INITIAL_ROWS);
     onClose();
-  };
-
-  const copyAddress = async () => {
-    await navigator.clipboard.writeText(walletAddress);
-    toast.success(t("DashboardCustody.testFunds.addressCopied"), { position: "bottom-right" });
   };
 
   const isPending = Object.values(rows).some((row) => row.state === "pending");
@@ -190,7 +177,9 @@ export function GetTestFundsDialog({
                   <span className="text-tertiary text-xs">
                     {row.state === "fallback"
                       ? `${row.reason} ${t("DashboardCustody.testFunds.useFaucetSite")}`
-                      : t(`DashboardCustody.testFunds.${detail}`)}
+                      : row.state === "limited"
+                        ? t("DashboardCustody.testFunds.retryLater")
+                        : t(`DashboardCustody.testFunds.${detail}`)}
                   </span>
                 </div>
                 <RowAction
@@ -199,7 +188,7 @@ export function GetTestFundsDialog({
                   site={site}
                   isPrimary={asset === "sol"}
                   isBlocked={isPending}
-                  onRequest={() => void request(asset, token.symbol)}
+                  onRequest={() => void request(asset)}
                 />
               </li>
             );
@@ -211,15 +200,7 @@ export function GetTestFundsDialog({
             {t("DashboardCustody.testFunds.walletAddress")}
           </span>
           <span className="min-w-0 grow truncate text-primary text-sm">{walletAddress}</span>
-          <Button
-            type="button"
-            size="icon-sm"
-            variant="ghost"
-            onClick={() => void copyAddress()}
-            aria-label={t("DashboardCustody.testFunds.copyAddress")}
-          >
-            <Copy className="size-4" />
-          </Button>
+          <WalletAddressCopyButton address={walletAddress} />
         </div>
 
         <div className="flex justify-end">
@@ -269,6 +250,8 @@ function RowAction({
     case "received":
     case "requested":
       return <Badge variant="success">{t(`DashboardCustody.testFunds.${row.state}`)}</Badge>;
+    case "limited":
+      return <Badge variant="warning">{t("DashboardCustody.testFunds.limited")}</Badge>;
     case "fallback":
       return (
         <Button asChild size="sm" variant="ghost">

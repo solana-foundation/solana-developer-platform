@@ -4,8 +4,9 @@ import { auth } from "@clerk/nextjs/server";
 import type {
   CustodyWalletResponse,
   InitializeSigningResponse,
-  WalletSolFaucetResponse,
-  WalletStablecoinFaucetResponse,
+  WalletFaucetAsset,
+  WalletFaucetResponse,
+  WalletStablecoinFaucetAsset,
 } from "@sdp/types/custody";
 import { isIdempotencyErrorCode } from "@sdp/types/idempotency";
 import { decimalFixedPointToNumber, lamports, lamportsToSol } from "@solana/kit";
@@ -312,22 +313,22 @@ export type WalletSignerCheckActionResult =
       message: string;
     };
 
-export type WalletStablecoinFaucetActionResult =
-  | { status: "success"; asset: WalletStablecoinFaucetResponse["asset"] }
-  | { status: "error"; message: string };
-
 export type WalletFaucetActionResult =
   | {
       status: "success";
+      asset: "sol";
       walletId: string;
       signature: string;
       amountSol: number;
       /** False when the API stopped waiting before the airdrop confirmed: it may still land. */
       confirmed: boolean;
     }
+  | { status: "success"; asset: WalletStablecoinFaucetAsset }
   | {
       status: "error";
       message: string;
+      /** The faucet's per-wallet limit refused it: the same request works later, not elsewhere. */
+      retryLater: boolean;
     };
 
 /**
@@ -365,83 +366,93 @@ export async function checkWalletSignerMemoAction(
   }
 }
 
-/** Airdrops devnet SOL to the wallet. */
-export async function requestDevnetSolanaFaucetAction(
-  walletId: string
+/**
+ * Asks the API's devnet faucet for `asset`: SOL from the cluster's airdrop, which the API waits
+ * on (bounded), or a stablecoin from its issuer's faucet, which sends on its own schedule. A
+ * refusal carries the API's message without its HTTP status, and says whether it was a limit.
+ */
+export async function requestDevnetFaucetAction(
+  walletId: string,
+  asset: WalletFaucetAsset
 ): Promise<WalletFaucetActionResult> {
   const t = await getTranslations();
   const resolvedWalletId = walletId.trim();
   if (!resolvedWalletId) {
-    return { status: "error", message: t("DashboardCustody.walletIdRequired") };
+    return { status: "error", message: t("DashboardCustody.walletIdRequired"), retryLater: false };
   }
 
   try {
     const { orgId, userId } = await auth();
     if (!userId || !orgId) {
-      return { status: "error", message: t("DashboardCustody.signInToRequestDevnetSol") };
+      return {
+        status: "error",
+        message: t("DashboardCustody.signInToRequestTestFunds"),
+        retryLater: false,
+      };
     }
 
     const client = await createSdpApiClient();
-    // The API waits (bounded) for the airdrop to confirm, so revalidating next reads the funded balance.
-    const airdrop = await client.fetch<WalletSolFaucetResponse>(
+    const result = await client.fetch<WalletFaucetResponse>(
       `/internal/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}/faucet`,
-      { method: "POST" }
+      { method: "POST", body: JSON.stringify({ asset }) }
     );
-    if (airdrop.status === "failed") {
-      return { status: "error", message: t("DashboardCustody.devnetFaucetTransactionFailed") };
+    if (result.asset !== "sol") return { status: "success", asset: result.asset };
+    if (result.status === "failed") {
+      return {
+        status: "error",
+        message: t("DashboardCustody.devnetFaucetTransactionFailed"),
+        retryLater: false,
+      };
     }
 
+    // The API waited (bounded) for the airdrop, so revalidating next reads the funded balance.
     revalidatePath(await requestProjectHref("/dashboard/wallets"));
     revalidatePath(
       await requestProjectHref(`/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}`)
     );
-
     return {
       status: "success",
+      asset: "sol",
       walletId: resolvedWalletId,
-      signature: airdrop.signature,
-      amountSol: decimalFixedPointToNumber(lamportsToSol(lamports(BigInt(airdrop.lamports)))),
-      confirmed: airdrop.status === "confirmed",
+      signature: result.signature,
+      amountSol: decimalFixedPointToNumber(lamportsToSol(lamports(BigInt(result.lamports)))),
+      confirmed: result.status === "confirmed",
     };
   } catch (error) {
-    return {
-      status: "error",
-      message: toApiActionErrorMessage(error, t),
-    };
+    return toFaucetActionError(error, t);
   }
 }
 
-/**
- * Asks the issuer's faucet (Circle or Paxos) to send a devnet stablecoin to the wallet. The issuer
- * sends it on its own schedule, so there is no signature to show; the dialog re-reads the balance
- * for a short while after.
- */
-export async function requestDevnetStablecoinFaucetAction(
-  walletId: string,
-  asset: WalletStablecoinFaucetResponse["asset"]
-): Promise<WalletStablecoinFaucetActionResult> {
-  const t = await getTranslations();
-  const resolvedWalletId = walletId.trim();
-  if (!resolvedWalletId) {
-    return { status: "error", message: t("DashboardCustody.walletIdRequired") };
+function toFaucetActionError(
+  error: unknown,
+  t: Awaited<ReturnType<typeof getTranslations>>
+): Extract<WalletFaucetActionResult, { status: "error" }> {
+  if (isOutcomeUnknownAnswer(sdpApiAnswer(error))) {
+    return {
+      status: "error",
+      message: t("Shared.idempotency.outcomeUnknownCheckList"),
+      retryLater: false,
+    };
   }
-
-  try {
-    const { orgId, userId } = await auth();
-    if (!userId || !orgId) {
-      return { status: "error", message: t("DashboardCustody.signInToRequestDevnetSol") };
-    }
-
-    const client = await createSdpApiClient();
-    const drip = await client.fetch<WalletStablecoinFaucetResponse>(
-      `/internal/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}/faucet`,
-      { method: "POST", body: JSON.stringify({ asset }) }
-    );
-    revalidatePath(
-      await requestProjectHref(`/dashboard/wallets/${encodeURIComponent(resolvedWalletId)}`)
-    );
-    return { status: "success", asset: drip.asset };
-  } catch (error) {
-    return { status: "error", message: toApiActionErrorMessage(error, t) };
+  const raw = extractErrorMessage(error).trim();
+  const match = /^SDP API request failed \((\d+)\):\s*([\s\S]*)$/.exec(raw);
+  if (!match) {
+    return {
+      status: "error",
+      message: raw || t("DashboardCustody.unknownError"),
+      retryLater: false,
+    };
   }
+  if (match[1] === "429") {
+    return {
+      status: "error",
+      message: t("DashboardCustody.testFunds.retryLater"),
+      retryLater: true,
+    };
+  }
+  return {
+    status: "error",
+    message: getApiErrorMessageFromText(match[2] ?? "") || t("DashboardCustody.requestFailed"),
+    retryLater: false,
+  };
 }

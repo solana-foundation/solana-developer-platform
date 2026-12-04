@@ -216,7 +216,7 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
     });
 
     it("asks Circle to send devnet USDC to the wallet's own address, with no RPC call", async () => {
-      env.CIRCLE_FAUCET_API_KEY = "TEST_API_KEY:id:secret";
+      env.CIRCLE_FAUCET_API_KEY = "circle-faucet-fixture";
       const fetchMock = vi.fn<typeof fetch>(async () => new Response(null, { status: 204 }));
       vi.stubGlobal("fetch", fetchMock);
 
@@ -271,6 +271,19 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
         network: "SOLANA",
         address: TEST_SOLANA_ADDRESSES.wallet1,
       });
+    });
+
+    it("meters issuer drips per wallet and asset, refusing a second before calling Paxos", async () => {
+      const fetchMock = vi.fn<typeof fetch>(
+        async () => new Response(JSON.stringify({ id: "transfer" }))
+      );
+      vi.stubGlobal("fetch", fetchMock);
+
+      expect((await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" })).status).toBe(200);
+      const again = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" });
+      expect(errorSchema.parse(await again.json()).error.code).toBe("RATE_LIMITED");
+      expect((await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "pyusd" })).status).toBe(200);
+      expect(fetchMock).toHaveBeenCalledTimes(2);
     });
 
     it("refuses an asset the faucet does not send", async () => {

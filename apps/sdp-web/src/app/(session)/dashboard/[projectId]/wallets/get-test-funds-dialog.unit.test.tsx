@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 import { cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { toast } from "sonner";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubClerkSession } from "@/test/clerk";
 import { dashboardRouter, resetDashboardNavigation } from "@/test/dashboard-navigation";
@@ -44,9 +43,8 @@ function row(symbol: string): HTMLElement {
 describe("GetTestFundsDialog", () => {
   it("asks Circle for USDC through the API and marks the row requested", async () => {
     const drip = vi
-      .spyOn(custodyActions, "requestDevnetStablecoinFaucetAction")
+      .spyOn(custodyActions, "requestDevnetFaucetAction")
       .mockResolvedValue({ status: "success", asset: "usdc" });
-    vi.spyOn(toast, "success").mockReturnValue("toast");
     const user = renderDialog();
 
     await user.click(within(row("USDC")).getByRole("button", { name: /^Request USDC/ }));
@@ -57,9 +55,10 @@ describe("GetTestFundsDialog", () => {
     expect(within(row("EURC")).getByRole("button", { name: /^Request EURC/ })).toBeTruthy();
   });
 
-  it("airdrops SOL through the existing action and marks the row received", async () => {
-    const airdrop = vi.spyOn(custodyActions, "requestDevnetSolanaFaucetAction").mockResolvedValue({
+  it("airdrops SOL through the faucet action and marks the row received", async () => {
+    const airdrop = vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
       status: "success",
+      asset: "sol",
       walletId: "wallet_1",
       signature: "sig_airdrop",
       amountSol: 1,
@@ -69,13 +68,14 @@ describe("GetTestFundsDialog", () => {
 
     await user.click(within(row("SOL")).getByRole("button", { name: /^Request SOL/ }));
 
-    expect(airdrop.mock.calls).toEqual([["wallet_1"]]);
+    expect(airdrop.mock.calls).toEqual([["wallet_1", "sol"]]);
     expect(await within(row("SOL")).findByText("Received")).toBeTruthy();
   });
 
   it("marks SOL requested, not received, when the airdrop outlived the API's wait", async () => {
-    vi.spyOn(custodyActions, "requestDevnetSolanaFaucetAction").mockResolvedValue({
+    vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
       status: "success",
+      asset: "sol",
       walletId: "wallet_1",
       signature: "sig_airdrop",
       amountSol: 1,
@@ -90,7 +90,7 @@ describe("GetTestFundsDialog", () => {
   });
 
   it("links out instead of staying pending when the server action rejects", async () => {
-    vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockRejectedValue(
+    vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockRejectedValue(
       new TypeError("Failed to fetch")
     );
     const user = renderDialog();
@@ -104,11 +104,10 @@ describe("GetTestFundsDialog", () => {
   });
 
   it("resets the rows on close, so reopening can request again", async () => {
-    vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
+    vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
       status: "success",
       asset: "usdc",
     });
-    vi.spyOn(toast, "success").mockReturnValue("toast");
     const onClose = vi.fn();
     const user = renderDialog(onClose);
 
@@ -123,11 +122,10 @@ describe("GetTestFundsDialog", () => {
   it("re-reads the page's balances on a bounded schedule after a drip", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     try {
-      vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
+      vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
         status: "success",
         asset: "pyusd",
       });
-      vi.spyOn(toast, "success").mockReturnValue("toast");
       const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
       render(
         <GetTestFundsDialog
@@ -155,22 +153,22 @@ describe("GetTestFundsDialog", () => {
 
   it.each([
     [
-      "EURC",
-      "https://faucet.circle.com",
-      "The token's faucet has sent this wallet its limit for now.",
-    ],
-    [
       "USDC",
       "https://faucet.circle.com",
       "Circle's faucet API is not available on this deployment.",
     ],
-    ["PYUSD", "https://faucet.paxos.com", "The token's faucet did not answer. Try again later."],
+    [
+      "PYUSD",
+      "https://faucet.paxos.com",
+      "The token's faucet could not be reached. Try again later.",
+    ],
   ] as const)(
     "turns a refused %s request into a link to its own faucet, with the reason",
     async (symbol, site, message) => {
-      vi.spyOn(custodyActions, "requestDevnetStablecoinFaucetAction").mockResolvedValue({
+      vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
         status: "error",
         message,
+        retryLater: false,
       });
       const user = renderDialog();
 
@@ -188,10 +186,26 @@ describe("GetTestFundsDialog", () => {
     }
   );
 
+  it("says to retry later, with no link, when the faucet's limit refuses", async () => {
+    vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
+      status: "error",
+      message: "This wallet reached the faucet’s limit. Try again later.",
+      retryLater: true,
+    });
+    const user = renderDialog();
+
+    await user.click(within(row("EURC")).getByRole("button", { name: /^Request EURC/ }));
+
+    expect(await within(row("EURC")).findByText("Limit reached")).toBeTruthy();
+    expect(within(row("EURC")).getByText(/Try again later\./)).toBeTruthy();
+    expect(within(row("EURC")).queryByRole("link")).toBeNull();
+  });
+
   it("sends a refused SOL airdrop to Solana's faucet", async () => {
-    vi.spyOn(custodyActions, "requestDevnetSolanaFaucetAction").mockResolvedValue({
+    vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
       status: "error",
       message: "The devnet faucet refused the airdrop. Try again later.",
+      retryLater: false,
     });
     const user = renderDialog();
 
@@ -206,9 +220,8 @@ describe("GetTestFundsDialog", () => {
     ["USDG", "usdg"],
   ] as const)("requests %s from Paxos through the API", async (symbol, asset) => {
     const drip = vi
-      .spyOn(custodyActions, "requestDevnetStablecoinFaucetAction")
+      .spyOn(custodyActions, "requestDevnetFaucetAction")
       .mockResolvedValue({ status: "success", asset });
-    vi.spyOn(toast, "success").mockReturnValue("toast");
     const user = renderDialog();
 
     await user.click(

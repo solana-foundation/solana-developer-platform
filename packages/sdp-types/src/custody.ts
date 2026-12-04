@@ -1,4 +1,3 @@
-import { z } from "zod";
 import type { SdpEnvironment } from "./api-keys";
 
 export const PROVIDER_POLICY_STATUSES = ["present", "missing", "unknown"] as const;
@@ -799,31 +798,39 @@ export type WalletStablecoinFaucetAsset = (typeof WALLET_STABLECOIN_FAUCET_ASSET
 export const WALLET_FAUCET_ASSETS = ["sol", ...WALLET_STABLECOIN_FAUCET_ASSETS] as const;
 export type WalletFaucetAsset = (typeof WALLET_FAUCET_ASSETS)[number];
 
+/** The issuer whose faucet sends each stablecoin, and the token name that faucet takes. */
+export type WalletStablecoinFaucetIssuer =
+  | { name: "circle"; token: "USDC" | "EURC" }
+  | { name: "paxos"; token: "PYUSD" | "USDG" };
+export const WALLET_STABLECOIN_FAUCET_ISSUERS: Record<
+  WalletStablecoinFaucetAsset,
+  WalletStablecoinFaucetIssuer
+> = {
+  usdc: { name: "circle", token: "USDC" },
+  eurc: { name: "circle", token: "EURC" },
+  pyusd: { name: "paxos", token: "PYUSD" },
+  usdg: { name: "paxos", token: "USDG" },
+};
+
 /** A devnet SOL airdrop, waited on (bounded) so the next balance read sees it. */
-const walletSolFaucetResponseSchema = z.object({
-  asset: z.literal("sol"),
-  signature: z.string(),
-  status: z.enum(WALLET_FAUCET_STATUSES),
+export interface WalletSolFaucetResponse {
+  asset: "sol";
+  signature: string;
+  status: WalletFaucetStatus;
   /** The airdropped amount in lamports, as a decimal string. */
-  lamports: z.string(),
-});
+  lamports: string;
+}
 
 /**
  * A stablecoin drip the issuer's faucet accepted. The issuer sends it on its own schedule and
  * names no transaction, so there is no signature to wait on.
  */
-const walletStablecoinFaucetResponseSchema = z.object({
-  asset: z.enum(WALLET_STABLECOIN_FAUCET_ASSETS),
-  status: z.literal("requested"),
-});
+export interface WalletStablecoinFaucetResponse {
+  asset: WalletStablecoinFaucetAsset;
+  status: "requested";
+}
 
-export const walletFaucetResponseSchema = z.discriminatedUnion("asset", [
-  walletSolFaucetResponseSchema,
-  walletStablecoinFaucetResponseSchema,
-]);
-export type WalletFaucetResponse = z.infer<typeof walletFaucetResponseSchema>;
-export type WalletSolFaucetResponse = z.infer<typeof walletSolFaucetResponseSchema>;
-export type WalletStablecoinFaucetResponse = z.infer<typeof walletStablecoinFaucetResponseSchema>;
+export type WalletFaucetResponse = WalletSolFaucetResponse | WalletStablecoinFaucetResponse;
 
 /**
  * Lifecycle a custody Connection can be in. Counts of these are safe to publish

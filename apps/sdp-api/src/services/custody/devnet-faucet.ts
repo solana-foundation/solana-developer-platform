@@ -1,9 +1,12 @@
+import { readProviderBody } from "@sdp/payments/ramps/fetch";
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
-import type {
-  WalletFaucetStatus,
-  WalletSolFaucetResponse,
-  WalletStablecoinFaucetResponse,
+import {
+  WALLET_STABLECOIN_FAUCET_ISSUERS,
+  type WalletFaucetStatus,
+  type WalletSolFaucetResponse,
+  type WalletStablecoinFaucetAsset,
+  type WalletStablecoinFaucetResponse,
 } from "@sdp/types/custody";
 import {
   type Address,
@@ -35,8 +38,6 @@ const FAUCET_CONFIRMATION_POLL_MS = 1_000;
  * a caller that reads the balance next sees the funds. RPC: one `requestAirdrop` and one
  * `getSignatureStatuses` per poll interval that ends inside the window, 14 at most.
  *
- * @param walletAddress - The custody wallet to fund.
- * @returns The airdrop's signature, where it stood when the wait ended, and its amount.
  * @throws AppError FORBIDDEN (`faucet_devnet_only`) when the open cluster scope is not devnet.
  * @throws AppError SOLANA_RPC_ERROR when every provider refused the airdrop.
  */
@@ -77,53 +78,55 @@ const CIRCLE_FAUCET_URL = "https://api.circle.com/v1/faucet/drips";
  */
 const PAXOS_FAUCET_URL = "https://api.sandbox.paxos.com/v2/treasury/faucet/transfers";
 const ISSUER_FAUCET_TIMEOUT_MS = 10_000;
-
-type StablecoinAsset = WalletStablecoinFaucetResponse["asset"];
-
-const PAXOS_TOKENS = { pyusd: "PYUSD", usdg: "USDG" } as const satisfies Partial<
-  Record<StablecoinAsset, string>
->;
+/** An issuer's refusal is read for the log only; anything longer is cut off unread. */
+const ISSUER_FAUCET_MAX_BODY_BYTES = 4_096;
 
 /**
  * Asks the stablecoin's issuer faucet to send devnet `asset` to `walletAddress`: Circle for USDC
  * and EURC, Paxos for PYUSD and USDG. The issuer signs and sends the transfer itself and names
  * no transaction SDP could wait on. No RPC calls; one HTTPS request to the issuer.
  *
- * @param walletAddress - The custody wallet to fund.
- * @param asset - The stablecoin to request.
  * @param circleApiKey - `CIRCLE_FAUCET_API_KEY`, needed for USDC and EURC only.
- * @returns That the issuer accepted the drip.
  * @throws AppError FORBIDDEN (`faucet_devnet_only`) when the open cluster scope is not devnet.
  * @throws AppError PROVIDER_NOT_CONFIGURED when Circle's faucet is not open to this deployment:
  *   no key, or a key Circle refuses (its faucet API needs a mainnet-upgraded account).
- * @throws AppError RATE_LIMITED when the issuer refuses because the wallet's window is not over.
- * @throws AppError SERVICE_UNAVAILABLE when the issuer cannot be reached or refuses otherwise.
+ * @throws AppError RATE_LIMITED when the issuer answers 429.
+ * @throws AppError SERVICE_UNAVAILABLE when the issuer cannot be reached or refuses otherwise,
+ *   including a timeout, after which the issuer may still send the drip.
  */
 export async function requestDevnetStablecoinDrip(
   walletAddress: Address,
-  asset: StablecoinAsset,
+  asset: WalletStablecoinFaucetAsset,
   circleApiKey: string | undefined
 ): Promise<WalletStablecoinFaucetResponse> {
   assertDevnetScope();
-  if (asset === "pyusd" || asset === "usdg") {
-    await postIssuerFaucet("paxos", asset, PAXOS_FAUCET_URL, {
-      headers: {},
-      body: { token: PAXOS_TOKENS[asset], network: "SOLANA", address: walletAddress },
-    });
-    return { asset, status: "requested" };
+  const issuer = WALLET_STABLECOIN_FAUCET_ISSUERS[asset];
+  switch (issuer.name) {
+    case "paxos":
+      await postIssuerFaucet("paxos", asset, PAXOS_FAUCET_URL, {
+        headers: {},
+        body: { token: issuer.token, network: "SOLANA", address: walletAddress },
+      });
+      break;
+    case "circle": {
+      const key = circleApiKey?.trim();
+      if (!key) throw circleFaucetUnavailable();
+      await postIssuerFaucet("circle", asset, CIRCLE_FAUCET_URL, {
+        headers: { Authorization: `Bearer ${key}` },
+        body: {
+          address: walletAddress,
+          blockchain: "SOL-DEVNET",
+          usdc: issuer.token === "USDC",
+          eurc: issuer.token === "EURC",
+        },
+      });
+      break;
+    }
+    default: {
+      const unreachable: never = issuer;
+      throw unreachable;
+    }
   }
-
-  const key = circleApiKey?.trim();
-  if (!key) throw circleFaucetUnavailable();
-  await postIssuerFaucet("circle", asset, CIRCLE_FAUCET_URL, {
-    headers: { Authorization: `Bearer ${key}` },
-    body: {
-      address: walletAddress,
-      blockchain: "SOL-DEVNET",
-      usdc: asset === "usdc",
-      eurc: asset === "eurc",
-    },
-  });
   return { asset, status: "requested" };
 }
 
@@ -133,11 +136,12 @@ function circleFaucetUnavailable() {
 
 /**
  * One POST to an issuer's faucet; a 2xx is acceptance. The issuer's own wording is not ours to
- * show: its status decides the message, and the log keeps its words.
+ * show: its status decides the message, and the log keeps its words. Neither issuer documents an
+ * error code for its per-wallet limit, so only a 429 reads as one.
  */
 async function postIssuerFaucet(
   issuer: "circle" | "paxos",
-  asset: StablecoinAsset,
+  asset: WalletStablecoinFaucetAsset,
   url: string,
   request: { headers: Record<string, string>; body: Record<string, unknown> }
 ): Promise<void> {
@@ -159,12 +163,31 @@ async function postIssuerFaucet(
       },
       "Issuer faucet request failed"
     );
-    throw serviceUnavailable("The token's faucet did not answer. Try again later.");
+    // A timed-out request may have reached the issuer, which then sends the drip anyway.
+    throw serviceUnavailable(
+      error instanceof DOMException && error.name === "TimeoutError"
+        ? "The token's faucet did not answer in time. The tokens may still arrive, so check the balance before trying again."
+        : "The token's faucet could not be reached. Try again later."
+    );
   }
 
   if (response.ok) return;
 
-  const body = await response.text().catch(() => "");
+  let body = "";
+  try {
+    body = await readProviderBody(response, ISSUER_FAUCET_MAX_BODY_BYTES);
+  } catch (error) {
+    getLogger().warn(
+      {
+        event: "wallet_faucet_issuer_body_unread",
+        issuer,
+        asset,
+        http_status: response.status,
+        error: error instanceof Error ? error.name : typeof error,
+      },
+      "Issuer faucet refusal body could not be read"
+    );
+  }
   getLogger().warn(
     {
       event: "wallet_faucet_issuer_refused",
@@ -178,7 +201,7 @@ async function postIssuerFaucet(
   if (issuer === "circle" && (response.status === 401 || response.status === 403)) {
     throw circleFaucetUnavailable();
   }
-  if (response.status === 429 || /limit/i.test(body)) {
+  if (response.status === 429) {
     throw rateLimited(
       "The token's faucet has sent this wallet its limit for now. Try again later."
     );
@@ -199,10 +222,6 @@ function assertDevnetScope(): void {
 /**
  * Polls the airdrop's status once per interval until it is confirmed or failed, or the window
  * closes. A failed read is not the airdrop's outcome, so the poll goes on within the window.
- *
- * @param rpc - The scope's cluster client.
- * @param signature - The airdrop transaction.
- * @returns Where the airdrop stood when the wait ended.
  */
 async function waitForAirdropConfirmation(
   rpc: Rpc<GetSignatureStatusesApi>,
