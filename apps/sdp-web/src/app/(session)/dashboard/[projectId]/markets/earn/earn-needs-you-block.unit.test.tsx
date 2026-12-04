@@ -111,7 +111,7 @@ describe("EarnNeedsYou", () => {
       "Steakhouse USDCThe wallet was short of SOL for the fee.$400.0022d"
     );
     expect(rows[1]?.textContent).toBe(
-      "Kamino Vault USDCThis withdrawal's shares can come back. Choose how to recover them.All holdings5h"
+      "Kamino Vault USDCThis withdrawal needs a route. Choose one to continue.All holdings5h"
     );
     // A strategy off the shelf still names the movement.
     expect(rows[2]?.textContent).toBe("DepositThe wallet was short of SOL for the fee.$150.0012m");

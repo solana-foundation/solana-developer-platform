@@ -10,6 +10,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { DashboardTabLink } from "@/components/dashboard-tab-link";
+import { NEEDS_YOU_LIMIT, shownNeedsYouRows } from "@/components/needs-you-rows";
 
 export type StateBandTone = "ok" | "warn" | "error" | "info" | "neutral";
 
@@ -149,9 +150,6 @@ export interface NeedsYouRow {
   href: string;
 }
 
-/** The rows a Needs you block lists before it links to the rest. */
-const NEEDS_YOU_LIMIT = 5;
-
 /**
  * What waits on a person, oldest first: five rows at most, each naming the thing, why it waits,
  * its amount and how long, and opening what it waits on; beyond five, a link to the rest. The
@@ -186,7 +184,7 @@ export function NeedsYou({
       }
     >
       <ul className="flex min-w-0 flex-col">
-        {rows.slice(0, NEEDS_YOU_LIMIT).map((row) => (
+        {shownNeedsYouRows(rows).map((row) => (
           <li key={row.id} className="border-b border-border-subtle last:border-b-0">
             <DashboardTabLink
               className="-mx-3 flex items-start justify-between gap-4 rounded-control px-3 py-3 transition-colors hover:bg-primary/4"

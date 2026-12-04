@@ -1168,12 +1168,12 @@
       "allHoldings": "All holdings",
       "expired": "These terms have expired. Refresh them before approving execution."
     },
-    "refreshHoldings": "Refresh positions and balances",
+    "refreshHoldings": "Refresh positions, balances and activity",
     "needsYou": {
       "title": "Needs you",
       "waiting": "waiting",
       "depositFailed": "This deposit failed. Send it again.",
-      "chooseRoute": "This withdrawal's shares can come back. Choose how to recover them.",
+      "chooseRoute": "This withdrawal needs a route. Choose one to continue.",
       "showAll": "Show all movements",
       "waitedMinutes": "{count}m",
       "waitedHours": "{count}h",

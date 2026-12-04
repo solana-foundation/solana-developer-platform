@@ -1706,6 +1706,43 @@ describe("TreasurySolutionsWorkspace", () => {
     expect(screen.queryByRole("link", { name: "Recovery options" })).toBeNull();
   });
 
+  it("keeps the escrowed exit's link when its recovery sits past the rows Needs you shows", async () => {
+    renderWorkspace();
+    // Five older failures fill Needs you, so the recovery is its sixth item and has no row.
+    const failures = Array.from({ length: 5 }, (_, index) =>
+      failedDeposit({
+        id: `failed-deposit-${index}`,
+        intent: {
+          kind: "earn.deposit",
+          strategyId: `earn_strategy_${index}`,
+          source: { walletId: "cwlt_live" },
+          amount: { mint: USDC_MINT, value: "400" },
+        },
+      })
+    );
+    const recovery: Operation = {
+      ...escrowedExit(),
+      id: "chosen-recovery",
+      status: "prepared",
+      nextAction: { type: "select_option" },
+      resourceRef: null,
+      createdAt: "2026-11-20T00:00:00Z",
+    };
+    await publishFeed([recovery, ...failures, escrowedExit()]);
+    const block = screen.getByRole("heading", { name: "Needs you 6 waiting" }).closest("section");
+    if (!block) throw new Error("Expected the Needs you block");
+    expect(
+      within(block)
+        .getAllByRole("link")
+        .map((link) => link.getAttribute("href"))
+    ).not.toContain(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=chosen-recovery"
+    );
+    expect(screen.getByRole("link", { name: "Recovery options" }).getAttribute("href")).toBe(
+      "/dashboard/prj_test_sandbox/markets/earn?tab=movements&transaction=escrowed-exit"
+    );
+  });
+
   it("links Strategies to the Movements row of an exit its provider request holds", async () => {
     renderWorkspace();
     // The exited fixture is off the table, but nothing waits on its provider yet.
@@ -1956,7 +1993,7 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
     vi.clearAllMocks();
 
     await user.click(
-      within(tabRow).getByRole("button", { name: "Refresh positions and balances" })
+      within(tabRow).getByRole("button", { name: "Refresh positions, balances and activity" })
     );
     await waitFor(() => expect(mocks.refreshWalletBalances).toHaveBeenCalledOnce());
     expect(mocks.refreshPositions).toHaveBeenCalledOnce();
@@ -1974,7 +2011,9 @@ describe("TreasurySolutionsWorkspace — combined strategy catalogue (PRO-1742)"
     });
     mocks.refreshStrategies.mockReturnValueOnce(shelves).mockReturnValueOnce(shelves);
     renderWorkspace();
-    const stamp = within(tabRow).getByRole("button", { name: "Refresh positions and balances" });
+    const stamp = within(tabRow).getByRole("button", {
+      name: "Refresh positions, balances and activity",
+    });
 
     await userEvent.setup().click(stamp);
     await waitFor(() => expect(mocks.refreshWalletBalances).toHaveBeenCalled());

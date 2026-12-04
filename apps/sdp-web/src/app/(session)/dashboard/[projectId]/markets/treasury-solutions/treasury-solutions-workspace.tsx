@@ -32,6 +32,7 @@ import {
   firstRecoverableWithdrawal,
 } from "@/app/(session)/dashboard/[projectId]/markets/earn/earn-withdrawal-recovery";
 import { DashboardWorkspaceOverviewPanel } from "@/components/dashboard-workspace-panel";
+import { shownNeedsYouRows } from "@/components/needs-you-rows";
 import { ReadStamp } from "@/components/read-stamp";
 import { RecordStack } from "@/components/refresh-record";
 import { useCanWrite, useDashboardWorkspace } from "@/contexts/dashboard-workspace-context";
@@ -409,10 +410,10 @@ export function TreasurySolutionsWorkspace({
     [canWrite, operations]
   );
   // Strategies no longer lists an escrowed position, so it links to the Movements row that
-  // offers its recovery, skipping a position whose recovery Needs you already lists.
+  // offers its recovery, skipping a position whose recovery Needs you shows a row for.
   const recoveryLinkId = useMemo(() => {
     const covered = new Set(
-      needsYou.flatMap(({ operation }) => earnWithdrawalPositionIds(operation))
+      shownNeedsYouRows(needsYou).flatMap(({ operation }) => earnWithdrawalPositionIds(operation))
     );
     return firstRecoverableWithdrawal(
       operations?.filter(
