@@ -55,6 +55,16 @@ export function hasCustodyDefinition(
   return Object.hasOwn(CUSTODY_PROVIDER_DEFINITIONS, provider);
 }
 
+/** Whether a provider's wallets propose instead of signing: it offers proposals and no direct signing. */
+export function proposesInsteadOfSigning(provider: CustodyProvider): boolean {
+  if (!hasCustodyDefinition(provider)) return false;
+  const definition: CustodyProviderDefinition = CUSTODY_PROVIDER_DEFINITIONS[provider];
+  return (
+    definition.sign === undefined &&
+    (definition.proposal !== undefined || definition.transfer !== undefined)
+  );
+}
+
 /** How long one provider request may take, the answer's body included. */
 const PROVIDER_REQUEST_TIMEOUT_MS = 10_000;
 
