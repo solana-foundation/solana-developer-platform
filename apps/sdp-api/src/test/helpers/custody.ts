@@ -186,6 +186,7 @@ function resolveWallet(fields: TestCustodyWalletFields): SeededTestCustodyWallet
 /**
  * Seed a Managed custody wallet: the deployment's own provider account, under the project's
  * config for the provider, which this seeds or reuses (see {@link seedManagedCustodyConfig}).
+ * The wallet carries its organization, project, provider and its project's environment.
  * @param db - Executor the writes run on.
  * @param seed - The wallet's project, provider, and the columns the suite names.
  * @returns The config id and the wallet as written.
@@ -202,10 +203,15 @@ export async function seedManagedCustodyWallet(
     status: seed.custodyConfigStatus,
   });
   const wallet = resolveWallet(seed);
-  await db.execute(
+  const inserted = await db.execute(
     `INSERT INTO custody_wallets
-       (id, custody_config_id, wallet_id, public_key, label, purpose, status, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, COALESCE(?::text, sdp_iso_now()))`,
+       (id, custody_config_id, wallet_id, public_key, label, purpose, status, created_at,
+        organization_id, project_id, provider, environment)
+     SELECT ?, ?, ?, ?, ?, ?, ?, COALESCE(?::text, sdp_iso_now()),
+            project.organization_id, project.id, ?, project.environment
+       FROM projects project
+      WHERE project.id = ?
+        AND project.organization_id = ?`,
     [
       wallet.id,
       custodyConfigId,
@@ -215,8 +221,16 @@ export async function seedManagedCustodyWallet(
       wallet.purpose,
       wallet.status,
       seed.createdAt ?? null,
+      seed.provider,
+      seed.projectId,
+      seed.organizationId,
     ]
   );
+  if (inserted !== 1) {
+    throw new Error(
+      `Project ${seed.projectId} is not a project of organization ${seed.organizationId}`
+    );
+  }
   return { custodyConfigId, wallet };
 }
 
@@ -234,9 +248,13 @@ export async function seedByokCustodyWallet(
   const wallet = resolveWallet(seed);
   const inserted = await db.execute(
     `INSERT INTO custody_wallets
-       (id, custody_connection_id, wallet_id, public_key, label, purpose, status, created_at)
-     SELECT ?, connection.id, ?, ?, ?, ?, ?, COALESCE(?::text, sdp_iso_now())
+       (id, custody_connection_id, wallet_id, public_key, label, purpose, status, created_at,
+        organization_id, project_id, provider, environment)
+     SELECT ?, connection.id, ?, ?, ?, ?, ?, COALESCE(?::text, sdp_iso_now()),
+            connection.organization_id, connection.project_id, connection.provider,
+            project.environment
        FROM custody_connections connection
+       JOIN projects project ON project.id = connection.project_id
       WHERE connection.id = ?
         AND connection.organization_id = ?
         AND connection.project_id = ?
