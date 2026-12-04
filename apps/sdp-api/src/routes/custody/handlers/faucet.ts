@@ -1,11 +1,13 @@
+import { WALLET_FAUCET_FAILURE_REASONS } from "@sdp/types/custody";
 import { address } from "@solana/kit";
 import { getAuth } from "@/lib/auth";
 import { AppError, notFound, rateLimited, serviceUnavailable } from "@/lib/errors";
 import { success } from "@/lib/response";
 import type { ValidatedContext } from "@/middleware/validate";
 import type { walletFaucetSchema, walletIdParamsSchema } from "@/routes/custody/schemas";
+import { getLogger } from "@/runtime/logger";
 import {
-  ISSUER_FAUCET_NOT_SENT_REASON,
+  assertDevnetScope,
   requestDevnetFaucetAirdrop,
   requestDevnetStablecoinDrip,
 } from "@/services/custody/devnet-faucet";
@@ -29,6 +31,8 @@ export const requestWalletFaucet = async (
     return success(c, await requestDevnetFaucetAirdrop(walletAddress));
   }
 
+  // A claim is spent only where a drip could be sent, so the cluster is checked first.
+  assertDevnetScope();
   // The claim is taken before the issuer call, so two presses cannot both reach it, and given
   // back only when the issuer surely sent nothing; a drip whose fate is unknown spends the hour.
   const kv = c.var.kv?.rateLimits;
@@ -52,8 +56,20 @@ export const requestWalletFaucet = async (
       await requestDevnetStablecoinDrip(walletAddress, asset, c.env.CIRCLE_FAUCET_API_KEY)
     );
   } catch (error) {
-    if (error instanceof AppError && error.details?.reason === ISSUER_FAUCET_NOT_SENT_REASON) {
-      await kv.compareAndDelete(claimKey, claim).catch(() => undefined);
+    if (
+      error instanceof AppError &&
+      error.details?.reason === WALLET_FAUCET_FAILURE_REASONS.notSent
+    ) {
+      await kv.compareAndDelete(claimKey, claim).catch((releaseError: unknown) => {
+        getLogger().warn(
+          {
+            event: "wallet_faucet_claim_release_failed",
+            asset,
+            error: releaseError instanceof Error ? releaseError.name : typeof releaseError,
+          },
+          "Could not give a refused drip's hour back"
+        );
+      });
     }
     throw error;
   }

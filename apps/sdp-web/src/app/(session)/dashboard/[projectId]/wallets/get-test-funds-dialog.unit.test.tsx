@@ -116,7 +116,9 @@ describe("GetTestFundsDialog", () => {
 
     await user.click(within(row("USDG")).getByRole("button", { name: /^Request USDG/ }));
 
-    expect(await within(row("USDG")).findByRole("link", { name: "Open faucet USDG" })).toBeTruthy();
+    expect(
+      await within(row("USDG")).findByRole("link", { name: "Open the USDG faucet" })
+    ).toBeTruthy();
     expect(within(row("USDG")).getByText(/The request did not reach SDP\./)).toBeTruthy();
     // Nothing is left pending, so Done closes the dialog.
     expect(screen.getByRole("button", { name: "Done" }).hasAttribute("disabled")).toBe(false);
@@ -176,11 +178,7 @@ describe("GetTestFundsDialog", () => {
       "https://faucet.circle.com",
       "Circle's faucet API is not available on this deployment.",
     ],
-    [
-      "PYUSD",
-      "https://faucet.paxos.com",
-      "The token's faucet could not be reached. Try again later.",
-    ],
+    ["PYUSD", "https://faucet.paxos.com", "The token's faucet refused the request."],
   ] as const)(
     "turns a refused %s request into a link to its own faucet, with the reason",
     async (symbol, site, message) => {
@@ -195,7 +193,9 @@ describe("GetTestFundsDialog", () => {
         within(row(symbol)).getByRole("button", { name: new RegExp(`^Request ${symbol}`) })
       );
 
-      const link = await within(row(symbol)).findByRole("link", { name: `Open faucet ${symbol}` });
+      const link = await within(row(symbol)).findByRole("link", {
+        name: `Open the ${symbol} faucet`,
+      });
       expect(link.getAttribute("href")).toBe(site);
       expect(
         within(row(symbol)).getByText(new RegExp(message.replace(/[.()]/g, "\\$&")))
@@ -230,14 +230,14 @@ describe("GetTestFundsDialog", () => {
   it("sends a refused SOL airdrop to Solana's faucet", async () => {
     vi.spyOn(custodyActions, "requestDevnetFaucetAction").mockResolvedValue({
       status: "error",
-      message: "The devnet faucet refused the airdrop. Try again later.",
+      message: "The devnet faucet refused the airdrop.",
       retryLater: false,
     });
     const user = renderDialog();
 
     await user.click(within(row("SOL")).getByRole("button", { name: /^Request SOL/ }));
 
-    const link = await within(row("SOL")).findByRole("link", { name: "Open faucet SOL" });
+    const link = await within(row("SOL")).findByRole("link", { name: "Open the SOL faucet" });
     expect(link.getAttribute("href")).toBe("https://faucet.solana.com");
   });
 

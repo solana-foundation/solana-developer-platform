@@ -1,3 +1,4 @@
+import { WALLET_FAUCET_FAILURE_REASONS } from "@sdp/types/custody";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SdpApiResponseError } from "@/lib/sdp-api";
 import { translateServerMessagesToKeys } from "@/test/i18n-server";
@@ -327,30 +328,37 @@ describe("requestDevnetFaucetAction", () => {
     expect(revalidatePath).not.toHaveBeenCalled();
   });
 
-  it("answers a 429 as retry later, without the HTTP status", async () => {
+  it("passes the API's 429 message through as retry later, without the HTTP status", async () => {
     client.fetch.mockRejectedValue(
-      new Error(
-        'SDP API request failed (429): {"error":{"code":"RATE_LIMITED","message":"Rate limit exceeded."}}'
+      new SdpApiResponseError(
+        429,
+        JSON.stringify({
+          error: {
+            code: "RATE_LIMITED",
+            message: "This wallet already asked for this token in the last hour. Try again later.",
+          },
+        })
       )
     );
 
     await expect(requestDevnetFaucetAction("wallet_one", "usdc")).resolves.toEqual({
       status: "error",
-      message: "DashboardCustody.testFunds.retryLater",
+      message: "This wallet already asked for this token in the last hour. Try again later.",
       retryLater: true,
     });
   });
 
   it("marks an issuer outcome SDP cannot know as try later, keeping the API's message", async () => {
     client.fetch.mockRejectedValue(
-      new Error(
-        `SDP API request failed (503): ${JSON.stringify({
+      new SdpApiResponseError(
+        503,
+        JSON.stringify({
           error: {
             code: "SERVICE_UNAVAILABLE",
             message: "The tokens may still arrive.",
-            details: { reason: "issuer_outcome_unknown" },
+            details: { reason: WALLET_FAUCET_FAILURE_REASONS.outcomeUnknown },
           },
-        })}`
+        })
       )
     );
 
@@ -361,16 +369,23 @@ describe("requestDevnetFaucetAction", () => {
     });
   });
 
-  it("passes another refusal's message through without the HTTP status", async () => {
+  it("passes a refusal's message through without the HTTP status", async () => {
     client.fetch.mockRejectedValue(
-      new Error(
-        'SDP API request failed (503): {"error":{"code":"SERVICE_UNAVAILABLE","message":"The token\'s faucet refused the request. Try again later."}}'
+      new SdpApiResponseError(
+        503,
+        JSON.stringify({
+          error: {
+            code: "SERVICE_UNAVAILABLE",
+            message: "The token's faucet refused the request.",
+            details: { reason: WALLET_FAUCET_FAILURE_REASONS.notSent },
+          },
+        })
       )
     );
 
     await expect(requestDevnetFaucetAction("wallet_one", "usdg")).resolves.toEqual({
       status: "error",
-      message: "The token's faucet refused the request. Try again later.",
+      message: "The token's faucet refused the request.",
       retryLater: false,
     });
   });

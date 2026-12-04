@@ -376,16 +376,16 @@ export function signingBlocked(cause: Error): AppError {
   return new AppError("SIGNING_BLOCKED", undefined, undefined, { cause });
 }
 
-export function rateLimited(message?: string): AppError {
-  return new AppError("RATE_LIMITED", message);
+export function rateLimited(message?: string, details?: Record<string, unknown>): AppError {
+  return new AppError("RATE_LIMITED", message, details);
 }
 
 export function payloadTooLarge(message?: string): AppError {
   return new AppError("PAYLOAD_TOO_LARGE", message);
 }
 
-export function serviceUnavailable(message?: string): AppError {
-  return new AppError("SERVICE_UNAVAILABLE", message);
+export function serviceUnavailable(message?: string, details?: Record<string, unknown>): AppError {
+  return new AppError("SERVICE_UNAVAILABLE", message, details);
 }
 
 export function internalError(message?: string): AppError {
@@ -404,8 +404,11 @@ export function accountFrozen(message?: string, details?: Record<string, unknown
   return new AppError("ACCOUNT_FROZEN", message, details);
 }
 
-export function providerNotConfigured(message?: string): AppError {
-  return new AppError("PROVIDER_NOT_CONFIGURED", message);
+export function providerNotConfigured(
+  message?: string,
+  details?: Record<string, unknown>
+): AppError {
+  return new AppError("PROVIDER_NOT_CONFIGURED", message, details);
 }
 
 /**

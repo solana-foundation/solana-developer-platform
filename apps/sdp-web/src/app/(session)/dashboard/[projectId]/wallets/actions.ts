@@ -1,27 +1,29 @@
 "use server";
 
 import { auth } from "@clerk/nextjs/server";
-import type {
-  CustodyWalletResponse,
-  InitializeSigningResponse,
-  WalletFaucetAsset,
-  WalletFaucetResponse,
-  WalletStablecoinFaucetAsset,
+import {
+  type CustodyWalletResponse,
+  type InitializeSigningResponse,
+  WALLET_FAUCET_FAILURE_REASONS,
+  type WalletFaucetAsset,
+  type WalletFaucetResponse,
+  type WalletStablecoinFaucetAsset,
 } from "@sdp/types/custody";
 import { isIdempotencyErrorCode } from "@sdp/types/idempotency";
 import { decimalFixedPointToNumber, lamports, lamportsToSol } from "@solana/kit";
 import { revalidatePath } from "next/cache";
-import { z } from "zod";
 import { getTranslations } from "@/i18n/server";
 import {
   type ApiAnswer,
   actionIdempotencyHeaders,
+  apiErrorReason,
   isOutcomeUnknownAnswer,
 } from "@/lib/idempotency";
 import {
   createSdpApiClient,
   extractSdpApiError,
   requestProjectHref,
+  SdpApiResponseError,
   sdpApiAnswer,
 } from "@/lib/sdp-api";
 import { isKnownCustodyProvider, type KnownCustodyProvider } from "./provider-catalog";
@@ -432,45 +434,25 @@ export async function requestDevnetFaucetAction(
   }
 }
 
-/** The API's reason when the issuer may or may not have sent the drip: the tokens may still arrive. */
-const ISSUER_OUTCOME_UNKNOWN_REASON = "issuer_outcome_unknown";
-
-/** The one field of an sdp-api error body this action reads. */
-const faucetErrorBodySchema = z.object({
-  error: z.object({ details: z.object({ reason: z.string() }).partial().optional() }),
-});
-
 function toFaucetActionError(
   error: unknown,
   t: Awaited<ReturnType<typeof getTranslations>>
 ): Extract<WalletFaucetActionResult, { status: "error" }> {
   const { status, message } = extractSdpApiError(error);
-  // SDP's own quota and the issuer's limit both answer 429; either way the same request works later.
+  const fallbackMessage = t("DashboardCustody.requestFailed");
+  // SDP's own hour per wallet and token, its per-user quota and the issuer's limit all answer
+  // 429; the API's message says which, and the same request works later.
   if (status === 429) {
     return {
       status: "error",
-      message: t("DashboardCustody.testFunds.retryLater"),
+      message: message.trim() || t("DashboardCustody.testFunds.retryLater"),
       retryLater: true,
     };
   }
-  const isOutcomeUnknown = status === 503 && errorReason(error) === ISSUER_OUTCOME_UNKNOWN_REASON;
+  const reason = error instanceof SdpApiResponseError ? apiErrorReason(error.responseBody) : null;
   return {
     status: "error",
-    message: message.trim() || t("DashboardCustody.requestFailed"),
-    retryLater: isOutcomeUnknown,
+    message: message.trim() || fallbackMessage,
+    retryLater: reason === WALLET_FAUCET_FAILURE_REASONS.outcomeUnknown,
   };
-}
-
-/** `error.details.reason` from an sdp-api error body, when it names one. */
-function errorReason(error: unknown): string | undefined {
-  if (!(error instanceof Error)) return undefined;
-  const body = /^SDP API request failed \(\d+\):\s*([\s\S]*)$/.exec(error.message)?.[1];
-  if (!body) return undefined;
-  let json: unknown;
-  try {
-    json = JSON.parse(body);
-  } catch {
-    return undefined;
-  }
-  return faucetErrorBodySchema.safeParse(json).data?.error.details?.reason;
 }

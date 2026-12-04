@@ -267,7 +267,7 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
     it("gives the hour back only when the issuer refused, keeping it when the outcome is unknown", async () => {
       const fetchMock = vi
         .fn<typeof fetch>()
-        .mockResolvedValueOnce(new Response("", { status: 500 }))
+        .mockResolvedValueOnce(new Response("", { status: 400 }))
         .mockResolvedValueOnce(new Response(JSON.stringify({ id: "transfer" })))
         .mockRejectedValueOnce(new DOMException("The operation timed out.", "TimeoutError"))
         .mockRejectedValueOnce(new TypeError("fetch failed: connection reset"));
@@ -288,6 +288,17 @@ describe("POST /internal/dashboard/wallets/:walletId/faucet", () => {
       const afterReset = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "eurc" });
       expect(errorSchema.parse(await afterReset.json()).error.code).toBe("RATE_LIMITED");
       expect(fetchMock).toHaveBeenCalledTimes(4);
+    });
+
+    it("keeps the hour after an issuer 5xx, which may follow a sent drip", async () => {
+      const fetchMock = vi.fn<typeof fetch>(async () => new Response("", { status: 502 }));
+      vi.stubGlobal("fetch", fetchMock);
+
+      const failed = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" });
+      expect(errorSchema.parse(await failed.json()).error.code).toBe("SERVICE_UNAVAILABLE");
+      const again = await requestFaucetAsMember(CUSTODY_WALLET_ID, { asset: "usdg" });
+      expect(errorSchema.parse(await again.json()).error.code).toBe("RATE_LIMITED");
+      expect(fetchMock).toHaveBeenCalledOnce();
     });
 
     it("refuses an asset the faucet does not send", async () => {

@@ -1,6 +1,7 @@
 import { createClusterRpc } from "@sdp/rpc/factory";
 import { currentClusterScope } from "@sdp/rpc/scope";
 import {
+  WALLET_FAUCET_FAILURE_REASONS,
   WALLET_STABLECOIN_FAUCET_ISSUERS,
   type WalletFaucetStatus,
   type WalletSolFaucetResponse,
@@ -19,7 +20,14 @@ import {
   solToLamports,
 } from "@solana/kit";
 import { z } from "zod";
-import { AppError, forbidden, solanaRpcError } from "@/lib/errors";
+import {
+  AppError,
+  forbidden,
+  providerNotConfigured,
+  rateLimited,
+  serviceUnavailable,
+  solanaRpcError,
+} from "@/lib/errors";
 import { fetchProviderJson } from "@/lib/provider-json";
 import { getLogger } from "@/runtime/logger";
 
@@ -53,7 +61,7 @@ export async function requestDevnetFaucetAirdrop(
       { event: "wallet_faucet_airdrop_refused", solana_error_code: error.context.__code },
       "Devnet faucet refused the airdrop"
     );
-    throw solanaRpcError("The devnet faucet refused the airdrop. Try again later.");
+    throw solanaRpcError("The devnet faucet refused the airdrop.");
   }
 
   return {
@@ -126,23 +134,10 @@ export async function requestDevnetStablecoinDrip(
 }
 
 function circleFaucetUnavailable(): AppError {
-  return new AppError(
-    "PROVIDER_NOT_CONFIGURED",
-    "Circle's faucet API is not available on this deployment.",
-    { reason: ISSUER_FAUCET_NOT_SENT_REASON }
-  );
+  return providerNotConfigured("Circle's faucet API is not available on this deployment.", {
+    reason: WALLET_FAUCET_FAILURE_REASONS.notSent,
+  });
 }
-
-/**
- * `details.reason` when SDP cannot tell whether the issuer sent the drip (no answer, a cut
- * connection, an unreadable acceptance): the tokens may still arrive.
- */
-export const ISSUER_FAUCET_UNKNOWN_REASON = "issuer_outcome_unknown";
-/**
- * `details.reason` when the issuer surely sent nothing: it answered a refusal, or SDP never
- * called it. Only this gives a wallet's drip hour back.
- */
-export const ISSUER_FAUCET_NOT_SENT_REASON = "issuer_not_sent";
 
 /**
  * One POST to an issuer's faucet; a 2xx (Circle's is an empty 204) is acceptance. The shared
@@ -174,7 +169,8 @@ const providerStatusSchema = z.number().int();
 
 /**
  * Maps the provider client's PROVIDER_UNAVAILABLE onto what the faucet's caller can act on. Only
- * an issuer's non-2xx answer is a refusal; anything else leaves the drip's fate unknown.
+ * an issuer's 4xx is a refusal: no answer, an unreadable 2xx or a 5xx (which may come after the
+ * drip went out) leaves the drip's fate unknown.
  */
 function issuerFaucetRefusal(
   issuer: "circle" | "paxos",
@@ -183,41 +179,46 @@ function issuerFaucetRefusal(
 ): AppError {
   const details = error instanceof AppError ? error.details : undefined;
   const status = providerStatusSchema.safeParse(details?.providerStatus).data;
+  const refusal = mapIssuerStatus(issuer, status);
   getLogger().warn(
     {
-      event: "wallet_faucet_issuer_refused",
+      event: "wallet_faucet_issuer_outcome",
       issuer,
       asset,
       http_status: status,
-      reason: details?.reason,
+      provider_reason: details?.reason,
+      reason: refusal.details?.reason,
     },
-    "Issuer faucet refused the drip"
+    "Issuer faucet drip did not succeed"
   );
-  if (status === undefined || (status >= 200 && status < 300)) {
-    return new AppError(
-      "SERVICE_UNAVAILABLE",
+  return refusal;
+}
+
+function mapIssuerStatus(issuer: "circle" | "paxos", status: number | undefined): AppError {
+  if (status === undefined || status < 400 || status >= 500) {
+    return serviceUnavailable(
       "The token's faucet did not answer. The tokens may still arrive, so check the balance before trying again.",
-      { reason: ISSUER_FAUCET_UNKNOWN_REASON }
+      { reason: WALLET_FAUCET_FAILURE_REASONS.outcomeUnknown }
     );
   }
   if (issuer === "circle" && (status === 401 || status === 403)) {
     return circleFaucetUnavailable();
   }
   if (status === 429) {
-    return new AppError(
-      "RATE_LIMITED",
+    return rateLimited(
       "The token's faucet has sent this wallet its limit for now. Try again later.",
-      { reason: ISSUER_FAUCET_NOT_SENT_REASON }
+      { reason: WALLET_FAUCET_FAILURE_REASONS.notSent }
     );
   }
-  return new AppError(
-    "SERVICE_UNAVAILABLE",
-    "The token's faucet refused the request. Try again later.",
-    { reason: ISSUER_FAUCET_NOT_SENT_REASON }
-  );
+  return serviceUnavailable("The token's faucet refused the request.", {
+    reason: WALLET_FAUCET_FAILURE_REASONS.notSent,
+  });
 }
 
-function assertDevnetScope(): void {
+/**
+ * @throws AppError FORBIDDEN (`faucet_devnet_only`) when the open cluster scope is not devnet.
+ */
+export function assertDevnetScope(): void {
   const { cluster } = currentClusterScope();
   if (cluster !== "devnet") {
     throw forbidden("The faucet funds devnet wallets only", {

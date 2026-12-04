@@ -1,5 +1,5 @@
 import { runInClusterScope } from "@sdp/rpc/scope";
-import type { WalletFaucetResponse } from "@sdp/types/custody";
+import { WALLET_FAUCET_FAILURE_REASONS, type WalletFaucetResponse } from "@sdp/types/custody";
 import { SOLANA_ERROR__JSON_RPC__SERVER_ERROR_NODE_UNHEALTHY } from "@solana/kit";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -205,7 +205,7 @@ describe("requestDevnetStablecoinDrip", () => {
 
     await expect(dripInSandbox("circle-faucet-fixture")).rejects.toMatchObject({
       code: "SERVICE_UNAVAILABLE",
-      message: expect.not.stringContaining("Limit Exceeded"),
+      details: { reason: WALLET_FAUCET_FAILURE_REASONS.notSent },
     });
   });
 

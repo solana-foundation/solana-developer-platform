@@ -787,6 +787,20 @@ export interface SignerCheckResponse {
 /** Where a devnet faucet airdrop stood when the endpoint stopped waiting for it. */
 export const WALLET_FAUCET_STATUSES = ["confirmed", "failed", "timeout"] as const;
 export type WalletFaucetStatus = (typeof WALLET_FAUCET_STATUSES)[number];
+/** A stablecoin drip's only status: the issuer took it and sends on its own schedule. */
+export const WALLET_STABLECOIN_FAUCET_STATUSES = ["requested"] as const;
+export type WalletStablecoinFaucetStatus = (typeof WALLET_STABLECOIN_FAUCET_STATUSES)[number];
+
+/**
+ * `error.details.reason` on a failed stablecoin drip. `outcomeUnknown`: SDP cannot tell whether
+ * the issuer sent it (no answer, a cut connection, an issuer 5xx), so the tokens may still arrive
+ * and the wallet's hour stays spent. `notSent`: the issuer refused (a 4xx) or was never called,
+ * so the hour is given back.
+ */
+export const WALLET_FAUCET_FAILURE_REASONS = {
+  outcomeUnknown: "issuer_outcome_unknown",
+  notSent: "issuer_not_sent",
+} as const;
 
 /**
  * What the devnet faucet can send a sandbox wallet. SOL is the cluster's own airdrop; the
@@ -824,7 +838,7 @@ export interface WalletSolFaucetResponse {
  */
 export interface WalletStablecoinFaucetResponse {
   asset: WalletStablecoinFaucetAsset;
-  status: "requested";
+  status: WalletStablecoinFaucetStatus;
 }
 
 export type WalletFaucetResponse = WalletSolFaucetResponse | WalletStablecoinFaucetResponse;

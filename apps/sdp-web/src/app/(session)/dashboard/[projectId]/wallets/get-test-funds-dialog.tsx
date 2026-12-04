@@ -278,7 +278,7 @@ function RowAction({
           loading={row.state === "pending"}
           disabled={isBlocked && row.state === "idle"}
           onClick={onRequest}
-          aria-label={`${t("DashboardCustody.testFunds.request")} ${symbol}`}
+          aria-label={t("DashboardCustody.testFunds.requestToken", { symbol })}
         >
           {t("DashboardCustody.testFunds.request")}
         </Button>
@@ -295,7 +295,7 @@ function RowAction({
             href={site}
             target="_blank"
             rel="noreferrer"
-            aria-label={`${t("DashboardCustody.testFunds.openFaucet")} ${symbol}`}
+            aria-label={t("DashboardCustody.testFunds.openTokenFaucet", { symbol })}
           >
             {t("DashboardCustody.testFunds.openFaucet")}
             <ArrowUpRight className="size-3.5" />
