@@ -59,8 +59,10 @@ alike: the holdings workspace watches the feed
 (`useEarnOperationStatusChanges`) whichever of the three is open.
 A transaction's View in Earn opens
 `?tab=movements&transaction=<earn movement id>`; the list marks and scrolls to
-the loaded row whose operation id or `earn.movement` reference matches, and
-names nothing when the row is not loaded. Once shown, the row drops
+the loaded row whose operation id or `earn.movement` reference matches. No read
+finds an operation by its ledger row, so the list pages back through older
+history, one page at a time and at most 20, until that row loads, and names
+nothing when it never does. Once shown, the row drops
 `transaction` from the URL and stays marked for that visit, so switching back
 to Movements later opens unmarked. A recovery refreshes holdings and
 cash observations without becoming withdrawal proceeds. Hastra releases report
