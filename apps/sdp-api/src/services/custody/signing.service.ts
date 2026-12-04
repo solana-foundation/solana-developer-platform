@@ -1,22 +1,11 @@
 import { SigningError } from "@sdp/custody/signing";
 import type { CustodyProvider } from "@sdp/types/custody";
 import { getDb } from "@/db/client";
-import { isCustodyWalletRequestRecorded, isPostgresUniqueViolation } from "@/db/postgres-utils";
-import { AppError, conflict } from "@/lib/errors";
 import { assertTenantClaim, type TenantScope } from "@/lib/tenant-scope";
-import {
-  assertManagedModeAdmitted,
-  assertManagedProviderEnabled,
-  assertManagedUseAdmitted,
-} from "@/services/custody/managed-custody";
+import { assertManagedUseAdmitted } from "@/services/custody/managed-custody";
+import { createManagedWallet } from "@/services/custody/managed-wallets";
 import type { ManagedScope } from "@/services/custody/signing/custody-runtime-target";
-import type { ProviderConfigRecord } from "@/services/custody/signing/provider-config";
-import {
-  createProviderWallet,
-  deleteProviderWallet,
-} from "@/services/custody/signing/provider-wallet-lifecycle";
 import { assertCustodyProviderCanDeleteWallet } from "@/services/custody-provider-lifecycle.service";
-import { assertCustodySetupAdmitted } from "@/services/provider-availability.service";
 import {
   CustodyConfigStore,
   type CustodyWalletIdempotency,
@@ -44,61 +33,7 @@ export class SigningService {
       idempotency?: CustodyWalletIdempotency | null;
     }
   ): Promise<ManagedCustodyWallet> {
-    const scope: ManagedScope = { organizationId: orgId, projectId, provider: params.provider };
-    await assertManagedModeAdmitted(this.env, scope);
-    await assertCustodySetupAdmitted(this.env, getDb(this.env), { ...scope, mode: "managed" });
-    await assertManagedProviderEnabled(this.env, scope);
-
-    const parsed: ProviderConfigRecord = { provider: params.provider };
-
-    const { walletId, publicKey } = await createProviderWallet({
-      env: this.env,
-      orgId,
-      projectId,
-      params: {
-        label: params.label,
-        requestId: params.idempotency?.requestId,
-      },
-      parsed,
-    });
-
-    let wallet: ManagedCustodyWallet;
-    try {
-      wallet = await this.configStore.createWallet(scope, {
-        walletId,
-        publicKey,
-        label: params.label,
-        purpose: params.purpose,
-        idempotency: params.idempotency,
-      });
-    } catch (error) {
-      if (error instanceof AppError) {
-        throw error;
-      }
-      // The route answers this one from the row the other attempt recorded.
-      if (
-        await isCustodyWalletRequestRecorded(
-          getDb(this.env),
-          error,
-          params.idempotency?.requestId ?? null
-        )
-      ) {
-        throw error;
-      }
-      // The provider answered with a wallet the project already holds: a one-wallet
-      // provider (local) created again.
-      if (isPostgresUniqueViolation(error)) {
-        throw conflict(`The project already holds this ${params.provider} wallet`);
-      }
-      // No database text in the message: it reaches the caller.
-      throw new SigningError(
-        "Failed to persist wallet record",
-        "NETWORK_ERROR",
-        error instanceof Error ? error : undefined
-      );
-    }
-
-    return wallet;
+    return createManagedWallet(this.env, { organizationId: orgId, projectId, ...params });
   }
 
   async deleteWallet(
@@ -120,15 +55,13 @@ export class SigningService {
       throw new SigningError("Custody wallet not found", "WALLET_NOT_FOUND");
     }
 
-    const parsed: ProviderConfigRecord = { provider: scope.provider };
     await this.configStore.deactivateWallet(scope, targetWallet.walletId);
 
     try {
-      await deleteProviderWallet({
-        env: this.env,
-        walletId: targetWallet.walletId,
-        parsed,
-      });
+      throw new SigningError(
+        `Wallet deletion not supported for provider: ${scope.provider}`,
+        "INVALID_REQUEST"
+      );
     } catch (error) {
       await this.configStore.reactivateWallet(scope, targetWallet.id);
       throw error;

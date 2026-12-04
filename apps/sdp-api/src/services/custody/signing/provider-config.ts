@@ -1,55 +1,9 @@
+import type { DefinedCustodyProvider } from "@sdp/custody/registry";
 import { normalizePem } from "@sdp/custody/shared/common";
 import { SigningError } from "@sdp/custody/signing";
 import { assertLocalSigningAllowed } from "@/services/adapters/signing";
 import type { Env } from "@/types/env";
 import type { CustodySenderCredential } from "./custody-sender";
-
-export interface LocalProviderConfig {
-  provider: "local";
-}
-
-export interface FireblocksProviderConfig {
-  provider: "fireblocks";
-}
-
-export interface PrivyProviderConfig {
-  provider: "privy";
-}
-
-export interface CoinbaseCdpProviderConfig {
-  provider: "coinbase_cdp";
-}
-
-export interface ParaProviderConfig {
-  provider: "para";
-}
-
-export interface TurnkeyProviderConfig {
-  provider: "turnkey";
-}
-
-export interface DfnsProviderConfig {
-  provider: "dfns";
-}
-
-export interface IbmHavenProviderConfig {
-  provider: "ibm_haven";
-}
-
-export interface UtilaProviderConfig {
-  provider: "utila";
-}
-
-export type ProviderConfigRecord =
-  | LocalProviderConfig
-  | FireblocksProviderConfig
-  | PrivyProviderConfig
-  | CoinbaseCdpProviderConfig
-  | ParaProviderConfig
-  | TurnkeyProviderConfig
-  | DfnsProviderConfig
-  | IbmHavenProviderConfig
-  | UtilaProviderConfig;
 
 export function managedFireblocksCredential(
   env: Env
@@ -81,4 +35,37 @@ export function managedLocalCredential(
     );
   }
   return { provider: "local", privateKeyBase58 };
+}
+
+export function managedPrivyCredential(
+  env: Env
+): Extract<CustodySenderCredential, { provider: "privy" }> {
+  const appId = env.PRIVY_APP_ID;
+  const appSecret = env.PRIVY_APP_SECRET;
+  if (!appId || !appSecret) {
+    throw new SigningError(
+      "Privy environment variables not configured: PRIVY_APP_ID, PRIVY_APP_SECRET",
+      "PROVIDER_NOT_CONFIGURED"
+    );
+  }
+  return { provider: "privy", appId, appSecret };
+}
+
+/** The deployment's own credential for a provider SDP's client serves. */
+export function managedSenderCredential(
+  env: Env,
+  provider: DefinedCustodyProvider
+): CustodySenderCredential {
+  switch (provider) {
+    case "fireblocks":
+      return managedFireblocksCredential(env);
+    case "local":
+      return managedLocalCredential(env);
+    case "privy":
+      return managedPrivyCredential(env);
+    default: {
+      const unhandled: never = provider;
+      throw new Error(`Unhandled managed custody provider: ${String(unhandled)}`);
+    }
+  }
 }
